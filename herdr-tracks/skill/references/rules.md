@@ -56,3 +56,11 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 ```
 git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user <帳號>)"; }; f' push -u origin <分支>
 ```
+
+## 合併規則（#96）
+
+- 只允許 merge commit：由 admin 以 `gh pr merge --merge` 合併；不 squash、不 rebase；agent 帳號不合併。
+- 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`）並附紅綠 commit 對與 Red evidence。
+- 預檢會唯讀檢查 repo 的合併方式設定與 base 分支保護，不符就列出補法，由 owner 決定是否調整；工具本身不修改 repo 設定。
+- 空 repo 的起步：`main` 無法經 PR 建立，由 owner 放一個空的初始 commit 作為唯一一次例外，之後一律走 PR。
+- workflow 的共同規則已寫入上述限制，dry-run 計畫中每個任務都會帶上。
