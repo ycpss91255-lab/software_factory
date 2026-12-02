@@ -5,6 +5,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import preflight  # noqa: E402
+
+preflight.DEFAULT_SETTINGS = ()   # 不讀真實的 Claude 設定檔（#161 的 hook 檢查），讓測試不受執行環境影響
 from fake_pane import FakePanes  # noqa: E402
 
 CFG = {
