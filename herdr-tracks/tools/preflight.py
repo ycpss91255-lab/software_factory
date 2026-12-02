@@ -12,7 +12,7 @@ PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMI
 # 各角色對目標 repo 的最低權限（依 #53）；可用設定檔 [forge.min_permission] 覆寫
 # builder 直接推 feature branch 到主 repo 並開 PR，需要 write；管理 issue 與 sub-issue 需要 triage 以上；
 # admin 負責合併與連結 sub-issue。agent 帳號（admin 以外的角色）不得為 admin。
-DEFAULT_MIN = {"admin": "MAINTAIN", "supervisor": "TRIAGE", "builder": "WRITE",
+DEFAULT_MIN = {"admin": "MAINTAIN", "lead": "WRITE", "supervisor": "TRIAGE", "builder": "WRITE",
                "tester": "TRIAGE", "reviewer": "TRIAGE", "researcher": "TRIAGE"}
 
 
