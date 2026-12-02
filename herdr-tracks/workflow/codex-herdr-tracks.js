@@ -222,7 +222,10 @@ function buildPlan() {
       command: `python3 -I ${toolsDir}decisions.py audit --comments-file ${box}/i${n}.comments.json`,
       when: '收尾前由 admin 執行：交接留言裡的每個決定都要有決策留言與權限，缺就標未完成（#124）',
     },
-    cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
+    cleanup: {
+      run: `python3 -I ${toolsDir}cleanup.py --issue ${n} --pr <PR> --repo ${A.repo} --gh-user ${ACCT.admin || '<admin>'} --ws ${ws} --branch ${branch} --prune ${A.wtPrune || '<tools>/worktree-prune.sh'} --box ${box}${A.machine ? ` --machine ${A.machine}` : ''}`,
+      execute: '同上指令加 --execute；預設只 dry-run，PR 必須已合併才會清；清完把 --comment-out 的留言貼到該 issue（內容為 phase=cleanup 的交接留言）',
+      command: pruneCmd, when: '清理範圍與步驟見 references/cleanup.md。PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
   }
 }
 
