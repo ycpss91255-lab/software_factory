@@ -45,7 +45,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(out["result"]["mode"], "single")
         self.assertEqual(out["agentCalls"], 0)
         s = steps(out)
-        self.assertEqual(set(s), {"i7-claude-supervisor", "i7-claude-review-logic"})
+        self.assertEqual(set(s), {"i7-claude-supervisor", "i7-claude-review-logic", "i7-claude-review-standards"})
         self.assertEqual(s["i7-claude-supervisor"]["kind"], "claude")
         self.assertEqual(s["i7-claude-supervisor"]["ghUser"], "sup")
         self.assertEqual(s["i7-claude-review-logic"]["ghUser"], "sup")  # reviewer 回退 supervisor
