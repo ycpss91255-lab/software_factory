@@ -333,6 +333,20 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
+def check_trust(add, ws, kinds, home):
+    """各 agent 對 workspace 的資料夾信任（#160）；唯讀。路徑本身或其上層有記錄才算已信任。"""
+    import trust
+    for k in sorted(kinds):
+        if k not in trust.KINDS:
+            continue
+        st = trust.state(k, home, ws)
+        if st == "unknown":
+            add(True, f"資料夾信任：{k}", "無法判定（設定檔無法解析）")
+            continue
+        add(st == "trusted", f"資料夾信任：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
+            f"python3 herdr-tracks/tools/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
+
+
 def check_language(add, cfg):
     """產出語言（#127）：顯示目前生效的語言；設定不合法為 ✗。"""
     try:
@@ -375,6 +389,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
     for k in sorted(need):
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
+    if wsc.get("ws_dir"):
+        check_trust(add, os.path.expanduser(wsc["ws_dir"]), need, os.path.expanduser("~"))
     # forge
     f = cfg.get("forge", {})
     # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測

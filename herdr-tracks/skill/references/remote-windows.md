@@ -53,3 +53,12 @@ python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --sc
 - 遠端 pane 初始化用 PowerShell 語法：`$env:GH_TOKEN=(gh auth token --user <帳號>)`，token 在遠端取得。
 - 結果 JSON 由 agent 寫在遠端，driver 以 scp 取回本機後用 schema 驗證，最多重新提示 3 次。
 - 結束碼：0 ok、3 blocked（印出畫面，處理後以相同參數重跑會接續）、4 failed。
+
+## 資料夾信任（#160）
+
+遠端 Windows 的 claude、codex、agy 同樣會問信任，設定檔位置與本機相同（在遠端使用者家目錄下）。
+
+- 遠端 `~/.claude.json` 含非 cp950 字元，用 Python 讀寫時要明確指定 UTF-8（`python -X utf8`、`encoding="utf-8"`），否則 `UnicodeDecodeError`
+- 路徑是 `C:\...` 形式；信任工具把反斜線視同 `/` 比對並不分大小寫，寫入 TOML 時會跳脫反斜線
+- 目前預檢只檢查本機；遠端請在遠端的 herdr pane 內執行 `python herdr-tracks\tools\trust.py --path <遠端 ws>`（先 dry-run，再 `--apply`）
+- 實測：遠端 claude 已有信任記錄的格式；codex 的設定檔存在但沒有任何 `trust_level` 項目，需要寫入

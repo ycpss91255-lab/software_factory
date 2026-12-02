@@ -42,6 +42,10 @@ python3 -I tools/preflight.py herdr-tracks.toml
 權限檢查只在該帳號已登入時進行（未登入先補登入）。
 
 
+## 資料夾信任（#160）
+
+有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：路徑本身或其上層有記錄才算 ✓，沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
+
 ## 行為保證
 
 權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 issue、留言，也不修改任何 repo 設定。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 在 herdr 遠端臨時 pane（互動 session）內以 `gh auth token --user` 取出，只存在 pane 內的環境變數，用完即 `Remove-Item Env:GH_TOKEN`；沒有 token 時直接回報未登入，**不會退回 active 帳號**。臨時 pane 用完一定關閉（含逾時與輸出無法解析的路徑）。
