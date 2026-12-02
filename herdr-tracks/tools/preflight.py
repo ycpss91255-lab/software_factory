@@ -4,12 +4,65 @@
 import json, os, shutil, subprocess, sys, tomllib
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
-def run(cmd, timeout=15):
+PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMIN": 5}
+# 各角色對目標 repo 的最低權限；可用設定檔 [forge.min_permission] 覆寫
+DEFAULT_MIN = {"admin": "MAINTAIN", "supervisor": "READ", "builder": "READ"}
+
+
+def run(cmd, timeout=15, env=None):
+    """env 只用來在行程內帶入 GH_TOKEN，不會出現在參數列。"""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, env={**os.environ, **env} if env else None)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
     except Exception as e:
         return 99, "", str(e)
+
+
+def _json(text):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _scopes(text):
+    """從 `gh api -i` 輸出讀 X-OAuth-Scopes；沒有該標頭（如 fine-grained token）回傳 None。"""
+    for line in text.splitlines():
+        if line.lower().startswith("x-oauth-scopes:"):
+            return {x.strip() for x in line.split(":", 1)[1].split(",") if x.strip()}
+    return None
+
+
+def check_permissions(add, role, acct, f, gh, prefix=""):
+    """唯讀：只用 GET（repo view、api）。gh(args) -> (rc, out, err)，由呼叫端決定如何帶入該帳號的 token。"""
+    repo = f["repo"]
+    need = f.get("min_permission", {}).get(role) or DEFAULT_MIN.get(role, "READ")
+    rc, out, _ = gh(["repo", "view", repo, "--json", "viewerPermission"])
+    data = _json(out) if rc == 0 else None
+    perm = data.get("viewerPermission") if isinstance(data, dict) else None
+    if perm is None:
+        add(False, f"{prefix}權限 {role}={acct}", "無法查詢", f"確認 {acct} 可存取 {repo}（需 ≥{need}）且 token 有 repo scope")
+    else:
+        add(PERM_RANK.get(perm, 0) >= PERM_RANK[need], f"{prefix}權限 {role}={acct}", f"{perm}（需要 ≥{need}）",
+            f"請 owner 把 {acct} 加為 {repo} 的 collaborator，權限 {need} 以上")
+    rc, out, _ = gh(["api", "-i", f"repos/{repo}"])
+    scopes = _scopes(out) if rc == 0 else None
+    if scopes is None:
+        add(True, f"{prefix}token scope {role}={acct}", "無法判定（回應沒有 X-OAuth-Scopes，可能是 fine-grained token）")
+    else:
+        add(bool(scopes & {"repo", "public_repo"}), f"{prefix}token scope {role}={acct}", ", ".join(sorted(scopes)),
+            f"請 {acct} 自己重新登入並加上 repo scope：gh auth refresh -s repo")
+    if role == "builder":
+        name = repo.split("/")[-1]
+        rc, out, _ = gh(["repo", "view", f"{acct}/{name}", "--json", "viewerPermission,isFork,parent"])
+        d = _json(out) if rc == 0 else None
+        d = d if isinstance(d, dict) else {}
+        par = d.get("parent") or {}
+        parent = f"{(par.get('owner') or {}).get('login', '')}/{par.get('name', '')}".lower()
+        ok = bool(d.get("isFork")) and parent == repo.lower() and PERM_RANK.get(d.get("viewerPermission"), 0) >= PERM_RANK["WRITE"]
+        add(ok, f"{prefix}fork {role}={acct}", f"{acct}/{name}" if rc == 0 else "找不到 fork",
+            f"請 {acct} 自己執行 gh repo fork {repo} --clone=false（預檢不會替你建立）")
 
 
 def collect(cfg, run=run, which=shutil.which):
@@ -35,12 +88,19 @@ def collect(cfg, run=run, which=shutil.which):
     f = cfg.get("forge", {})
     if f.get("type", "github") == "github":
         if which("gh"):
+            tokens = {}   # 只留在記憶體，用於帶入環境變數；絕不寫檔、不印出
             for role, acct in f.get("accounts", {}).items():
-                rc, _, _ = run(["gh", "auth", "token", "--user", acct, "--hostname", f.get("host", "github.com")])
+                rc, tok, _ = run(["gh", "auth", "token", "--user", acct, "--hostname", f.get("host", "github.com")])
                 add(rc == 0, f"gh 帳號 {role}={acct}", "", f"gh auth login（登入 {acct}）")
+                if rc == 0 and tok:
+                    tokens[acct] = tok
             if f.get("repo"):
                 rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"])
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號對該 repo 有權限")
+                for role, acct in f.get("accounts", {}).items():
+                    if acct in tokens:
+                        check_permissions(add, role, acct, f,
+                                          lambda a, acct=acct: run(["gh", *a], env={"GH_TOKEN": tokens[acct]}))
         else:
             add(False, "gh 已安裝", "", "安裝 gh")
     else:
@@ -62,10 +122,21 @@ def collect(cfg, run=run, which=shutil.which):
             rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], f"where {k}"])
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
         # 遠端 forge 帳號：只看結束碼，不讀取、不回傳 token
+        host = f.get("host", "github.com")
+        remote_ok = []
         for role, acct in f.get("accounts", {}).items():
             rc, _, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"],
-                            f"gh auth token --user {acct} --hostname {f.get('host', 'github.com')}"])
+                            f"gh auth token --user {acct} --hostname {host}"])
             add(rc == 0, f"遠端 gh 帳號 {role}={acct}", "", f"在遠端自己執行 gh auth login（登入 {acct}）；token 不從本機傳")
+            if rc == 0:
+                remote_ok.append((role, acct))
+        if f.get("repo"):
+            for role, acct in remote_ok:
+                # 遠端 shell 為 cmd：token 只在遠端行程的環境變數內，不經過本機
+                def rgh(a, acct=acct):
+                    return run(["ssh", "-i", key, *SSHQ, m["ssh_target"],
+                                f"for /f %t in ('gh auth token --user {acct} --hostname {host}') do @set GH_TOKEN=%t&& gh {' '.join(a)}"])
+                check_permissions(add, role, acct, f, rgh, "遠端 ")
     return rows
 
 
