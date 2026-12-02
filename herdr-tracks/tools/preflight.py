@@ -361,17 +361,29 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
-def check_trust(add, ws, kinds, home):
-    """各 agent 對 workspace 的資料夾信任（#160）；唯讀。路徑本身或其上層有記錄才算已信任。"""
+def check_trust(add, ws, kinds, home, auto_worktrees=None):
+    """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
+    上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
+    ws 是 `.worktree` 根目錄時，每個 worktree 是建立時才存在的新路徑，改看 [trust] auto_worktrees：
+    開啟 = 建立時自動寫入該 worktree 的信任記錄（OK）；未開啟 = ✗ 並提示補法。"""
     import trust
+    is_wt_root = ws.replace("\\", "/").rstrip("/").endswith("/.worktree")
+    label = "資料夾信任（worktree）" if is_wt_root else "資料夾信任"
     for k in sorted(kinds):
         if k not in trust.KINDS:
             continue
-        st = trust.state(k, home, ws)
+        st = trust.state(k, home, ws, strict=True)
         if st == "unknown":
-            add(True, f"資料夾信任：{k}", "無法判定（設定檔無法解析）")
+            add(True, f"{label}：{k}", "無法判定（設定檔無法解析）")
             continue
-        add(st == "trusted", f"資料夾信任：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
+        if is_wt_root and st != "trusted":
+            if auto_worktrees:
+                add(True, f"{label}：{k}", "auto_worktrees 已開啟：每個 worktree 建立時自動信任")
+            else:
+                add(False, f"{label}：{k}", f"{ws} 底下的新 worktree 不會自動信任（信任不涵蓋子資料夾，agent 第一次啟動會卡住）",
+                    "在設定檔加 [trust] auto_worktrees = true（建立 worktree 時自動寫入該路徑的信任記錄），或每個 worktree 手動執行 trust.py --apply")
+            continue
+        add(st == "trusted", f"{label}：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
             f"python3 herdr-tracks/tools/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
 
 
@@ -446,7 +458,10 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     for k in sorted(need):
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
     if wsc.get("ws_dir"):
-        check_trust(add, os.path.expanduser(wsc["ws_dir"]), need, os.path.expanduser("~"))
+        wsd = os.path.expanduser(wsc["ws_dir"])
+        check_trust(add, wsd, need, os.path.expanduser("~"))
+        check_trust(add, os.path.join(wsd, ".worktree"), need, os.path.expanduser("~"),
+                    auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
     # forge
     f = cfg.get("forge", {})
     # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測

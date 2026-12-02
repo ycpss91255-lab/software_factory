@@ -38,7 +38,7 @@ def _herdr(machine):
 
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
-         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None):
+         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None):
     """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。"""
     if pr_state != "MERGED":
         return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理", "items": [], "skipped": []}
@@ -65,6 +65,10 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
                       "command": h + ["pane", "close", a["pane_id"]]})
     items.append({"kind": "worktree", "id": branch, "name": branch,
                   "command": ["bash", prune, ws, "--branch", branch]})
+    if trust_script:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
+        wt_path = f"{ws}/.worktree/{branch.replace('/', '-')}"
+        items.append({"kind": "trust", "id": wt_path, "name": f".worktree/{branch.replace('/', '-')}",
+                      "command": ["python3", trust_script, "--path", wt_path, "--remove", "--apply"]})
     if machine and ssh_target and remote_box:
         opts = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + (["-i", ssh_key] if ssh_key else [])
         rb = remote_box.replace("/", "\\")
@@ -132,7 +136,7 @@ def render_comment(issue, pr, head_sha, result, ws):
     """清理留言：人看的清單 + 機器可讀區塊（phase=cleanup）。"""
     lines = [f"workflow 完成後的清理結果（issue #{issue}，PR #{pr}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
-             "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "local_files": "driver 狀態與結果檔"}
+             "trust": "資料夾信任記錄", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "local_files": "driver 狀態與結果檔"}
     failed = [r for r in result["results"] if r["status"] == "failed"]
     for kind, title in names.items():
         rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]
@@ -202,7 +206,7 @@ def main(argv=None):
         ap.add_argument(f"--{a}", type=int, required=True)
     for a in ("repo", "gh-user", "ws", "branch", "prune"):
         ap.add_argument(f"--{a}", required=True)
-    for a in ("machine", "ssh-target", "ssh-key", "remote-box", "remote-worktree", "box", "comment-out"):
+    for a in ("machine", "ssh-target", "ssh-key", "remote-box", "remote-worktree", "box", "comment-out", "trust-script"):
         ap.add_argument(f"--{a}")
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
@@ -219,7 +223,7 @@ def main(argv=None):
     agents, tabs = collect(_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
-             a.remote_box, a.box, files, closed, a.remote_worktree)
+             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
