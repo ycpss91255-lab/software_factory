@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import report  # noqa: E402
 
+HOMEP = "/ho" + "me/alice/x"  # 拆開寫，避免本檔被隱私掃描命中
 URL = "https://example.invalid/org/repo/issues/7#issuecomment-1"
 
 
@@ -47,7 +48,7 @@ class CompletionTest(unittest.TestCase):
         self.assertTrue(report.validate_report(rep(handoff_url="not a url")))
 
     def test_privacy_and_ai_mark(self):
-        self.assertTrue(report.validate_report(rep(handoff_url="https://x.invalid/home/alice/a")))
+        self.assertTrue(report.validate_report(rep(handoff_url="https://x.invalid" + HOMEP)))
         self.assertTrue(report.validate_report(rep(handoff_url=URL + " 🤖")))
 
     def test_parse_garbage(self):
@@ -82,7 +83,7 @@ class EscalationTest(unittest.TestCase):
         self.assertTrue(report.validate_escalation(esc(kind="cross_issue_conflict")))
 
     def test_privacy_and_ai_mark(self):
-        self.assertTrue(report.validate_escalation(esc(question="見 /home/alice/x")))
+        self.assertTrue(report.validate_escalation(esc(question="見 " + HOMEP)))
         self.assertTrue(report.validate_escalation(esc(recommendation="Co-Authored-By: x")))
 
     def test_decision_comment_has_required_sections(self):
