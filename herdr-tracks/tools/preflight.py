@@ -68,6 +68,39 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
             f"請 {acct} 自己執行 gh repo fork {repo} --clone=false（預檢不會替你建立）")
 
 
+def check_merge_policy(add, f, gh):
+    """唯讀：只用 GET。合併只准 merge commit；base 分支（預設 main）須受保護（需 PR、禁 force push）。
+    預檢只回報，不修改任何 repo 設定；補法由 owner 自己決定是否採用。"""
+    repo, base = f["repo"], f.get("base", "main")
+    name = "合併方式：只允許 merge commit"
+    rc, out, _ = gh(["api", f"repos/{repo}"])
+    d = _json(out) if rc == 0 else None
+    if not isinstance(d, dict):
+        add(False, name, "無法查詢", f"確認 admin 帳號可讀取 {repo} 的設定")
+    else:
+        on = [k for k, label in (("allow_squash_merge", "squash"), ("allow_rebase_merge", "rebase")) if d.get(k)]
+        ok = bool(d.get("allow_merge_commit")) and not on
+        detail = "merge commit 已開、squash 與 rebase 已關" if ok else (
+            ("仍允許 " + "、".join(label for label in ("squash", "rebase") if f"allow_{label}_merge" in on)) if on else "merge commit 未開")
+        add(ok, name, detail, f"請 owner 到 {repo} 的 Settings → General → Pull Requests：只勾 Allow merge commits，取消 squash 與 rebase（預檢不會修改設定）")
+    pname = f"{base} 受保護：需 PR、禁 force push"
+    rc, out, _ = gh(["api", f"repos/{repo}/rules/branches/{base}"])
+    rules = _json(out) if rc == 0 else None
+    types = {r.get("type") for r in rules if isinstance(r, dict)} if isinstance(rules, list) else set()
+    if {"pull_request", "non_fast_forward"} <= types:
+        add(True, pname, "ruleset：" + ", ".join(sorted(types)))
+        return
+    rc, out, _ = gh(["api", f"repos/{repo}/branches/{base}/protection"])
+    c = _json(out) if rc == 0 else None
+    if isinstance(c, dict) and c.get("required_pull_request_reviews") is not None \
+            and not (c.get("allow_force_pushes") or {}).get("enabled"):
+        add(True, pname, "傳統分支保護")
+        return
+    missing = sorted({"pull_request", "non_fast_forward"} - types)
+    add(False, pname, "缺少規則：" + ", ".join(missing) if types else "沒有 ruleset 或分支保護（缺 " + ", ".join(missing) + "）",
+        f"請 owner 在 {repo} 的 Settings → Rules 建立 ruleset，target 為 {base}：Require a pull request、Block force pushes（預檢不會修改設定）")
+
+
 def collect(cfg, run=run, which=shutil.which):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which 可注入，方便測試。"""
     rows = []
@@ -116,6 +149,9 @@ def collect(cfg, run=run, which=shutil.which):
             if f.get("repo"):
                 rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"])
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號對該 repo 有權限")
+                adm = f.get("accounts", {}).get("admin")
+                if adm in tokens:
+                    check_merge_policy(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:
                         check_permissions(add, role, acct, f,
