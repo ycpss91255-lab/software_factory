@@ -32,7 +32,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 每個行為先 commit 會失敗的測試（`test(<scope>): red — ...`），再 commit 讓它通過的最小實作（`feat/fix(<scope>): ...`）。
 - PR 描述列出紅→綠 commit 對。
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
-- 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
+- 修訂提案（#152）：#82 規則 4 改為「測試與實作合在同一個 commit，**或**依 TDD 以紅、綠兩個 commit 呈現（紅 commit 只含會失敗的測試）」；其餘「最小單元」原則不變，兩種做法都必須在 PR 附「## Red evidence」。此修訂需 owner 在 PR review 通過後才生效，並以決策留言記錄在 #82（#16 格式）。
 
 ### 三種 commit：RED、GREEN、REFACTOR（#120）
 

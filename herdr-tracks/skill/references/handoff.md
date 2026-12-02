@@ -19,7 +19,7 @@
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | `phase` | 字串 | `research`、`build`、`test`、`review`、`fix`、`report`、`cleanup` |
-| `role` | 字串 | `admin`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher` |
+| `role` | 字串 | `admin`、`lead`、`supervisor`（lead 的舊別名，仍接受）、`builder`、`tester`、`reviewer`、`researcher` |
 | `issue` | 整數 | issue 編號 |
 | `pr` | 整數或 null | PR 編號 |
 | `head_sha` | 字串 | 本階段結束時的 commit SHA（7 到 40 位十六進位，或空字串） |

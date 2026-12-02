@@ -33,6 +33,16 @@ class AuthorityTest(unittest.TestCase):
         for kind in decisions.KINDS:
             self.assertTrue(decisions.can_decide("admin", kind), kind)
 
+    def test_lead_decides_approve_reject_return_merge_only(self):
+        for kind in ("approve", "reject", "return", "merge"):
+            self.assertTrue(decisions.can_decide("lead", kind), kind)
+        for kind in ("skip", "scope_change", "seam_change", "destructive"):
+            self.assertFalse(decisions.can_decide("lead", kind), kind)
+
+    def test_lead_decision_is_valid_and_scope_change_rejected(self):
+        self.assertEqual(decisions.check_decision(dec(by="lead", kind="merge")), [])
+        self.assertTrue(decisions.check_decision(dec(by="lead", kind="scope_change")))
+
     def test_supervisor_limited(self):
         for kind in ("approve", "reject", "return"):
             self.assertTrue(decisions.can_decide("supervisor", kind), kind)
