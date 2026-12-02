@@ -212,6 +212,36 @@ def close_issue_resources(n, run, machine=None):
     return closed
 
 
+def read_issue_screens(n, run, machine=None, lines=80):
+    """唯讀：讀取 `i<n>-` 開頭 agent 的 pane 畫面（只讀不按鍵），經 redact 遮蔽後串接。
+    任何一步失敗都忽略（回傳已取得的部分），不影響後續清理。"""
+    import herdr_drive
+    try:
+        rc, out = run(_h(machine, ["agent", "list"]))
+        agents = json.loads(out)["result"]["agents"] if rc == 0 else []
+    except Exception:  # noqa: BLE001
+        return ""
+    texts = []
+    for a in agents:
+        if not (a.get("name") or "").startswith(f"i{n}-") or not a.get("pane_id"):
+            continue
+        try:
+            rc, out = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "recent-unwrapped", "--lines", str(lines)]))
+        except Exception:  # noqa: BLE001
+            continue
+        if rc == 0 and out:
+            texts.append(herdr_drive.redact(out))
+    return "\n".join(texts)
+
+
+def refine_reason(n, run, machine, reason, hint):
+    """先讀 pane 再歸類；歸類得出已知原因就取代通用原因，未知則保留原值。"""
+    import herdr_drive
+    text = read_issue_screens(n, run, machine)
+    c = herdr_drive.classify_block(text)
+    return (reason, hint) if c["reason"] == "unknown" else (c["reason"], c["hint"])
+
+
 def _herdr_run(argv):
     p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, (p.stdout + p.stderr).strip()
@@ -281,6 +311,10 @@ def main(argv=None, run=None, launcher=None, now=None):
             name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
             reason, hint = classify_failure(str(e))
+            try:   # 先讀 pane 再關閉（#177）；讀不到就保留通用原因
+                reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint)
+            except Exception:  # noqa: BLE001
+                pass
             result = {"error": str(e)[:300], "blocked": a.issue, "reason": reason, "hint": hint}
             try:
                 result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine)
