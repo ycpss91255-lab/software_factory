@@ -28,7 +28,11 @@ def build(evidence, status="done"):
     return r
 
 
-FINDINGS = {"findings": []}
+SPEC_OK = {"axis": "spec", "findings": [], "checks": [
+    {"id": i, "pass": True, "reason": "符合"} for i in ("requirements_met", "evidence_verified", "single_event")]}
+STD_OK = {"axis": "standards", "findings": [], "checks": [
+    {"id": i, "pass": True, "reason": "符合"}
+    for i in ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs")]}
 
 
 @unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
@@ -66,7 +70,7 @@ class BuilderEvidencePromptTest(unittest.TestCase):
 @unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
 class EvidenceGateTest(unittest.TestCase):
     def test_sup_schema_requires_evidence(self):
-        rc, out = run_real([build(EVIDENCE_OK), FINDINGS])
+        rc, out = run_real([build(EVIDENCE_OK), SPEC_OK, STD_OK])
         sup = out["schemas"][0]
         self.assertIn("evidence", sup["required"])
         ev = sup["properties"]["evidence"]
@@ -75,9 +79,9 @@ class EvidenceGateTest(unittest.TestCase):
             self.assertIn(k, ev["required"])
 
     def test_complete_evidence_proceeds_to_review(self):
-        rc, out = run_real([build(EVIDENCE_OK), FINDINGS])
+        rc, out = run_real([build(EVIDENCE_OK), SPEC_OK, STD_OK])
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out["agentCalls"], 2)  # supervisor + reviewer
+        self.assertEqual(out["agentCalls"], 3)  # supervisor + spec reviewer + standards reviewer
         self.assertNotIn("incomplete", out["result"])
 
     def _incomplete(self, evidence, needle):
@@ -106,9 +110,9 @@ class EvidenceGateTest(unittest.TestCase):
 
     def test_docs_only_change_needs_only_local_test(self):
         ev = {"local_tests": True, "behavior_change": False, "red": False, "green": False, "red_reason": "", "pairs": 0}
-        rc, out = run_real([build(ev), FINDINGS])
+        rc, out = run_real([build(ev), SPEC_OK, STD_OK])
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out["agentCalls"], 2)
+        self.assertEqual(out["agentCalls"], 3)
         self.assertNotIn("incomplete", out["result"])
 
     def test_docs_only_change_still_needs_local_test(self):
