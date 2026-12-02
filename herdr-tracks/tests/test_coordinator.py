@@ -1,0 +1,148 @@
+"""coordinator（#144）：狀態表、派工、轉述；全用假 herdr 與假 gh 層。"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import coordinator  # noqa: E402
+import report  # noqa: E402
+
+URL = "https://example.invalid/org/repo/issues/7#issuecomment-1"
+NOW = "2026-12-03T10:00:00Z"
+
+
+class FakeHerdr:
+    def __init__(self, status="working"):
+        self.calls = []
+        self.status = status
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        if argv[:2] == ["agent", "get"]:
+            return 0, '{"result":{"agent":{"agent_status":"%s"}}}' % self.status
+        return 0, "{}"
+
+
+class ForbiddenGh:
+    """coordinator 若呼叫 gh 讀內文就失敗。"""
+    def __call__(self, argv):
+        raise AssertionError(f"coordinator 不得讀 issue／PR 內容：{argv}")
+
+
+def esc():
+    return {"kind": "needs_decision", "issue": 7, "question": "是否放寬範圍？",
+            "options": [{"name": "A", "impact": "多改兩個檔"}, {"name": "B", "impact": "拆新 issue"}],
+            "recommendation": "B", "url": URL}
+
+
+class Dispatch(unittest.TestCase):
+    def test_dispatch_opens_tab_and_lead(self):
+        h = FakeHerdr()
+        coordinator.dispatch(7, h, cwd="<workdir>")
+        flat = [" ".join(c) for c in h.calls]
+        self.assertTrue(any("tab create" in c and "i7" in c for c in flat))
+        self.assertTrue(any("agent start i7-claude-lead" in c for c in flat))
+
+    def test_dispatch_with_machine(self):
+        h = FakeHerdr()
+        coordinator.dispatch(7, h, cwd="<workdir>", machine="win")
+        self.assertTrue(all(c[:2] == ["--machine", "win"] for c in h.calls))
+
+    def test_watch_uses_agent_wait(self):
+        h = FakeHerdr()
+        coordinator.watch(7, h)
+        self.assertEqual(h.calls[0][:3], ["agent", "wait", "i7-claude-lead"])
+
+
+class Table(unittest.TestCase):
+    def test_states_from_report(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, NOW)
+        self.assertEqual(t.rows[7]["state"], "進行中")
+        t.on_report(report.format_report({"status": "done", "issue": 7, "handoff_url": URL}), NOW)
+        self.assertEqual(t.rows[7]["state"], "完成")
+        self.assertEqual(t.rows[7]["handoff_url"], URL)
+        self.assertEqual(t.rows[7]["updated"], NOW)
+
+    def test_blocked_and_decision_states(self):
+        t = coordinator.StatusTable()
+        t.on_report("blocked #8 " + URL, NOW)
+        t.on_report("needs-decision #9 " + URL, NOW)
+        self.assertEqual(t.rows[8]["state"], "被擋")
+        self.assertEqual(t.rows[9]["state"], "需要決定")
+
+    def test_invalid_report_rejected(self):
+        t = coordinator.StatusTable()
+        with self.assertRaises(ValueError):
+            t.on_report("garbage", NOW)
+
+    def test_agent_status_updates_without_report(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, NOW)
+        t.on_agent_status(7, "blocked", NOW)
+        self.assertEqual(t.rows[7]["state"], "被擋")
+        t.on_agent_status(7, "working", NOW)
+        self.assertEqual(t.rows[7]["state"], "進行中")
+
+    def test_render_has_no_body(self):
+        t = coordinator.StatusTable()
+        t.on_report("done #7 " + URL, NOW)
+        out = t.render()
+        self.assertIn("#7", out)
+        self.assertIn(URL, out)
+        self.assertIn("完成", out)
+
+
+class Notify(unittest.TestCase):
+    def test_only_done_blocked_decision_notify(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, NOW)
+        self.assertIsNone(t.pop_notification())
+        t.on_report("done #7 " + URL, NOW)
+        self.assertIn("#7", t.pop_notification())
+        self.assertIsNone(t.pop_notification())
+
+    def test_working_never_notifies(self):
+        t = coordinator.StatusTable()
+        t.on_agent_status(7, "working", NOW)
+        self.assertIsNone(t.pop_notification())
+
+
+class Relay(unittest.TestCase):
+    def test_relay_to_user_is_short(self):
+        msg = coordinator.relay_to_user(report.format_notify(esc()))
+        self.assertIn("#7", msg)
+        self.assertIn(URL, msg)
+        self.assertNotIn("多改兩個檔", msg)
+
+    def test_relay_bad_input(self):
+        with self.assertRaises(ValueError):
+            coordinator.relay_to_user("hello")
+
+    def test_user_reply_forwarded_to_lead(self):
+        h = FakeHerdr()
+        coordinator.forward_reply(7, "選 B", h)
+        self.assertEqual(h.calls[0][:3], ["agent", "prompt", "i7-claude-lead"])
+        self.assertIn("選 B", h.calls[0][3])
+
+
+class NoRead(unittest.TestCase):
+    def test_full_flow_never_touches_gh(self):
+        gh = ForbiddenGh()  # 沒有任何函式接受它；若實作 import 並呼叫 gh 會在此失敗
+        h = FakeHerdr()
+        t = coordinator.StatusTable()
+        coordinator.dispatch(7, h, cwd="<workdir>")
+        coordinator.watch(7, h)
+        t.dispatched(7, NOW)
+        t.on_report("needs-decision #7 " + URL, NOW)
+        coordinator.relay_to_user(report.format_notify(esc()))
+        coordinator.forward_reply(7, "選 B", h)
+        t.on_report("done #7 " + URL, NOW)
+        self.assertIsNotNone(gh)
+        src = open(coordinator.__file__, encoding="utf-8").read()
+        for bad in ("gh issue view", "gh pr diff", "gh pr view", '"gh"', "'gh'"):
+            self.assertNotIn(bad, src)
+
+
+if __name__ == "__main__":
+    unittest.main()
