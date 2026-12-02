@@ -73,6 +73,10 @@ class LeadIO:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
         return rc, out
 
+    def gh(self, *args):
+        """唯讀查詢用的公開入口：以指定角色帳號執行 gh，回傳輸出文字；失敗丟 GhError（#164）。"""
+        return self._gh(*args)[1]
+
     def _scrub(self, text):
         tok = (self._env or {}).get("GH_TOKEN")
         return text.replace(tok, "<REDACTED>") if tok else text
