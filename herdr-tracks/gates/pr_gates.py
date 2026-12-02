@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""PR 品質閘門（#126）：輸入 PR 快照 JSON，輸出閘門、警示與判斷清單。唯讀，不連 GitHub。
+
+用法：pr_gates.py <snapshot.json> [--config gates.toml] [--checklist]
+結束碼：0 = 沒有閘門失敗（警示不影響）；1 = 至少一個閘門失敗
+
+快照格式（由使用者以 GET 類指令取得後整理成檔案，詳見 skill/references/gates.md）：
+{"title": str, "body": str,
+ "commits": [{"sha": str, "subject": str, "files": [{"path": str, "additions": int, "deletions": int}]}],
+ "files": [{"path": str, "additions": int, "deletions": int}],
+ "comments": [{"body": str}]}
+"""
+import json
+import re
+import sys
+import tomllib
+
+DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
+                 "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
+
+DEFAULTS = {
+    "max_commit_lines": 300,
+    "max_commit_files": 15,
+    "max_pr_files": 40,
+    "max_pr_lines": 1000,
+    "max_pr_commits": 20,
+    "require_handoff": False,
+}
+
+CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
+RED_RX = re.compile(r"(?:test\([^)]*\):\s*red\b|（RED）|\(RED\))", re.I)
+GREEN_RX = re.compile(r"^(?:feat|fix|perf)\b", re.I)
+REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
+DOC_RX = re.compile(r"(?:\.md$|^docs?/|/docs?/|\.txt$|^LICENSE|\.gitignore$)")
+TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
+JSON_BLOCK_RX = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+
+HANDOFF_KEYS = ("phase", "role", "issue", "pr", "head_sha", "status",
+                "decisions", "blockers", "next", "task_hash")
+HANDOFF_STATUS = ("ok", "blocked", "failed")
+
+# 隱私規則（與 tests/test_privacy.py 一致）；以片段組合，避免本檔自己命中
+PRIVACY = {
+    "內網 IP": re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|192\." + "168|10\\.\\d+)\\.\\d+\\.\\d+\\b"),
+    "Linux 家目錄路徑": re.compile(r"/ho" + r"me/(?!<)[A-Za-z0-9_.-]+"),
+    "Windows 家目錄路徑": re.compile(r"[A-Za-z]:[\\/]+Us" + r"ers[\\/]+(?!<)[A-Za-z0-9_.-]+"),
+    "非 noreply 信箱": re.compile(r"[\w.+-]+@(?!users\.noreply\.github\.com)[\w-]+\.(?:com|net|org|io|tw)\b"),
+}
+
+
+def load_config(path):
+    return tomllib.load(open(path, "rb"))
+
+
+def _res(name, level, status, detail=""):
+    return {"name": name, "level": level, "status": status, "detail": detail}
+
+
+def is_behavior_change(pr):
+    return any(not DOC_RX.search(f["path"]) for f in pr.get("files", []))
+
+
+def _section(body, title):
+    m = re.search(r"^##\s*" + re.escape(title) + r"\s*\n(.*?)(?=^##\s|\Z)", body, re.S | re.M | re.I)
+    return m.group(1).strip() if m else None
+
+
+def gate_closes(pr):
+    ids = sorted(set(CLOSES_RX.findall(pr.get("body", ""))))
+    ok = len(ids) == 1
+    return _res("closes_exactly_one", "gate", "pass" if ok else "fail",
+                f"關閉 {len(ids)} 個 issue：{', '.join('#' + i for i in ids) or '無'}")
+
+
+def gate_evidence(pr):
+    if not is_behavior_change(pr):
+        return _res("red_green_evidence", "gate", "skip", "只改文件，不需要紅綠證據")
+    red = _section(pr.get("body", ""), "Red evidence")
+    green = _section(pr.get("body", ""), "Green evidence")
+    missing = [n for n, v in (("Red evidence", red), ("Green evidence", green)) if not v]
+    return _res("red_green_evidence", "gate", "fail" if missing else "pass",
+                ("缺少或為空：" + "、".join(missing)) if missing else "兩段證據齊全")
+
+
+def gate_pair(pr):
+    if not is_behavior_change(pr):
+        return _res("red_green_commit_pair", "gate", "skip", "只改文件")
+    subjects = [c["subject"] for c in pr.get("commits", [])]
+    for i, s in enumerate(subjects):
+        if RED_RX.search(s) and any(GREEN_RX.search(t) and not RED_RX.search(t) for t in subjects[i + 1:]):
+            return _res("red_green_commit_pair", "gate", "pass", "有先紅後綠的 commit 對")
+    return _res("red_green_commit_pair", "gate", "fail", "找不到「紅 commit 之後接綠 commit」的組合")
+
+
+def gate_refactor(pr):
+    rcs = [c for c in pr.get("commits", []) if REFACTOR_RX.search(c["subject"])]
+    if not rcs:
+        return _res("refactor_no_test_change", "gate", "skip", "沒有 REFACTOR commit")
+    bad = [f["path"] for c in rcs for f in c.get("files", []) if TEST_RX.search(f["path"])]
+    return _res("refactor_no_test_change", "gate", "fail" if bad else "pass",
+                ("REFACTOR 動到測試檔：" + "、".join(sorted(set(bad)))) if bad else
+                "REFACTOR 未動測試檔（檔案層級的代理判斷；斷言層級仍由 reviewer 檢查）")
+
+
+def gate_privacy(pr):
+    texts = [("title", pr.get("title", "")), ("body", pr.get("body", ""))]
+    texts += [(f"comment[{i}]", c.get("body", "")) for i, c in enumerate(pr.get("comments", []))]
+    texts += [(f"commit[{i}]", c.get("subject", "")) for i, c in enumerate(pr.get("commits", []))]
+    hits = [f"{where}[{name}]" for where, t in texts for name, rx in PRIVACY.items() if rx.search(t)]
+    return _res("privacy_clean", "gate", "fail" if hits else "pass",
+                ("命中：" + "、".join(hits)) if hits else "沒有個資")
+
+
+def gate_handoff(pr, cfg):
+    blocks = []
+    for c in pr.get("comments", []):
+        blocks += JSON_BLOCK_RX.findall(c.get("body", ""))
+    if not blocks:
+        if cfg["require_handoff"]:
+            return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
+        return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
+    errs = []
+    for i, raw in enumerate(blocks):
+        try:
+            d = json.loads(raw)
+        except json.JSONDecodeError as e:
+            errs.append(f"區塊 {i}：不是合法 JSON（{e.msg}）")
+            continue
+        miss = [k for k in HANDOFF_KEYS if k not in d]
+        if miss:
+            errs.append(f"區塊 {i}：缺欄位 {', '.join(miss)}")
+        if d.get("status") not in HANDOFF_STATUS:
+            errs.append(f"區塊 {i}：status 必須是 {'／'.join(HANDOFF_STATUS)}")
+    return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
+
+
+def _lines(f):
+    return f.get("additions", 0) + f.get("deletions", 0)
+
+
+def _warn(name, value, limit, what):
+    status = "warn" if value > limit else "pass"
+    return _res(name, "warn", status, f"{what} {value}（門檻 {limit}）")
+
+
+def warnings(pr, cfg):
+    out = []
+    worst = max(pr.get("commits", []) or [{"files": []}], key=lambda c: sum(_lines(f) for f in c["files"]))
+    out.append(_warn("commit_lines", sum(_lines(f) for f in worst["files"]), cfg["max_commit_lines"], "單一 commit 最大變更行數"))
+    wf = max((len(c["files"]) for c in pr.get("commits", [])), default=0)
+    out.append(_warn("commit_files", wf, cfg["max_commit_files"], "單一 commit 最大檔案數"))
+    out.append(_warn("pr_files", len(pr.get("files", [])), cfg["max_pr_files"], "PR 檔案數"))
+    out.append(_warn("pr_lines", sum(_lines(f) for f in pr.get("files", [])), cfg["max_pr_lines"], "PR 變更行數"))
+    out.append(_warn("pr_commits", len(pr.get("commits", [])), cfg["max_pr_commits"], "PR commit 數"))
+    return out
+
+
+def evaluate(pr, config=None):
+    cfg = dict(DEFAULTS)
+    cfg.update(config or {})
+    gates = [gate_closes(pr), gate_evidence(pr), gate_pair(pr), gate_refactor(pr),
+             gate_privacy(pr), gate_handoff(pr, cfg)]
+    return gates + warnings(pr, cfg)
+
+
+def exit_code(results):
+    return 1 if any(r["level"] == "gate" and r["status"] == "fail" for r in results) else 0
+
+
+def judgment_checklist():
+    """第三層：無法量化的項目，reviewer 逐項回答是／否並寫一句理由。"""
+    qs = [
+        "測試是否只透過 issue 約定的公開介面（seam）？",
+        "有沒有 mock 自己的模組或內部協作者？",
+        "期望值是否來自獨立來源，而不是用與實作相同的算法算出？",
+        "紅燈的失敗原因是否與預期行為吻合？",
+        "這個 PR 是否真的只處理單一事件？",
+        "留言與描述是否聚焦、沒有冗餘或重複？",
+        "每個影響結果的決定是否都有記錄與理由？",
+    ]
+    return [{"question": q, "require_reason": True} for q in qs]
+
+
+ICON = {"pass": "✓", "fail": "✗", "warn": "!", "skip": "-"}
+
+
+def render(results):
+    lines = []
+    for lvl, title in (("gate", "閘門（不通過不能合併）"), ("warn", "警示（超過門檻提醒，不擋合併）")):
+        lines.append(f"## {title}")
+        for r in results:
+            if r["level"] == lvl:
+                lines.append(f"{ICON[r['status']]} {r['name']}  {r['detail']}")
+        lines.append("")
+    lines.append("備註：" + DEFAULTS_NOTE)
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cfg = {}
+    if "--config" in argv:
+        i = argv.index("--config")
+        cfg = load_config(argv[i + 1])
+        del argv[i:i + 2]
+    show_list = "--checklist" in argv
+    argv = [a for a in argv if a != "--checklist"]
+    if not argv:
+        print(__doc__)
+        return 2
+    pr = json.load(open(argv[0], encoding="utf-8"))
+    res = evaluate(pr, cfg)
+    print(render(res))
+    if show_list:
+        print("\n## 判斷（reviewer 逐項回答是／否，並寫一句理由）")
+        for it in judgment_checklist():
+            print(f"- [ ] {it['question']}")
+    return exit_code(res)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
