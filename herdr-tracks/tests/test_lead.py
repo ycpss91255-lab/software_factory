@@ -1,0 +1,193 @@
+"""issue lead（#143）：以假 herdr 與假 io 測試通過、退回、上報三種路徑。不連 GitHub。"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import handoff  # noqa: E402
+import lead  # noqa: E402
+import report  # noqa: E402
+
+URL = "https://example.invalid/org/repo/issues/7"
+CMT = URL + "#issuecomment-9"
+
+
+class FakeHerdr:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("tab", "create"):
+            return {"result": {"root_pane": {"pane_id": "p1"}}}
+        return {}
+
+
+class FakeIO:
+    def __init__(self, results):
+        self.results = list(results)
+        self.log = []
+        self.comments = []
+
+    def issue_url(self, issue):
+        return f"https://example.invalid/org/repo/issues/{issue}"
+
+    def verify(self, issue):
+        self.log.append("verify")
+        return self.results.pop(0)
+
+    def fix(self, issue, feedback):
+        self.log.append(("fix", feedback))
+
+    def record_decision(self, issue, decision):
+        self.log.append(("decision", decision["kind"]))
+
+    def merge(self, issue):
+        self.log.append("merge")
+        return {"pr": 12, "head_sha": "abc1234"}
+
+    def cleanup(self, issue):
+        self.log.append("cleanup")
+
+    def comment(self, issue, body):
+        self.comments.append(body)
+        self.log.append("comment")
+        return CMT
+
+    def add_label(self, issue, label):
+        self.log.append(("label", label))
+
+    def notify(self, line):
+        self.log.append(("notify", line))
+
+
+OK = {"gates_ok": True, "review": "pass"}
+BAD = {"gates_ok": False, "review": "return", "feedback": "缺紅燈證據"}
+
+
+class NamingTest(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(lead.lead_name(7), "i7-claude-lead")
+        self.assertEqual(lead.tab_label(7), "i7")
+
+
+class LaunchTest(unittest.TestCase):
+    def test_launch_uses_herdr_in_issue_tab(self):
+        h = FakeHerdr()
+        lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", herdr=h, model="m", effort="high", sleep=lambda s: None)
+        c = h.calls
+        self.assertEqual(c[0][:2], ("tab", "create"))
+        self.assertIn("i7", c[0])
+        self.assertEqual(c[1][:2], ("pane", "run"))
+        self.assertIn("GH_TOKEN", c[1][-1])
+        self.assertIn("lead-acct", c[1][-1])
+        start = next(x for x in c if x[:2] == ("agent", "start"))
+        self.assertEqual(start[2], "i7-claude-lead")
+        self.assertIn("--kind", start)
+        self.assertIn("claude", start)
+        self.assertIn("--model", start)
+        prompt = next(x for x in c if x[:2] == ("agent", "prompt"))
+        self.assertEqual(prompt[2], "i7-claude-lead")
+        self.assertIn("#7", prompt[3])
+        self.assertIn("cfg.toml", prompt[3])
+
+    def test_prompt_has_no_token_or_pii(self):
+        p = lead.prompt(7, "cfg.toml")
+        self.assertEqual(report._scan({"p": p}), [])
+        self.assertIn("needs-owner", p)
+
+
+class JudgeTest(unittest.TestCase):
+    def test_pass(self):
+        self.assertEqual(lead.judge(OK, 0)["action"], "merge")
+
+    def test_gate_fail_returns(self):
+        a = lead.judge(BAD, 0)
+        self.assertEqual(a["action"], "return")
+        self.assertEqual(a["feedback"], "缺紅燈證據")
+
+    def test_review_return_even_if_gates_ok(self):
+        self.assertEqual(lead.judge({"gates_ok": True, "review": "return", "feedback": "x"}, 0)["action"], "return")
+
+    def test_failures_over_limit_escalate_unrecoverable(self):
+        a = lead.judge(BAD, 3, max_failures=3)
+        self.assertEqual(a["action"], "escalate")
+        self.assertEqual(a["escalation"]["kind"], "unrecoverable")
+
+    def test_scope_change_escalates(self):
+        d = {"kind": "scope_change", "question": "要放寬範圍嗎？",
+             "options": [{"name": "A", "impact": "多改"}], "recommendation": "A"}
+        a = lead.judge({**OK, "decision": d}, 0)
+        self.assertEqual(a["action"], "escalate")
+        self.assertEqual(a["escalation"]["kind"], "needs_decision")
+
+    def test_lead_may_decide_return(self):
+        a = lead.judge({**OK, "decision": {"kind": "return", "summary": "退回"}}, 0)
+        self.assertEqual(a["action"], "merge")
+        self.assertEqual(a["decisions"][0]["kind"], "return")
+
+    def test_conflict_escalates(self):
+        a = lead.judge({**OK, "conflict": 9}, 0)
+        self.assertEqual(a["escalation"]["kind"], "cross_issue_conflict")
+        self.assertEqual(a["escalation"]["other_issue"], 9)
+
+    def test_blocker_escalates(self):
+        a = lead.judge({"blocker": "權限不足"}, 0)
+        self.assertEqual(a["escalation"]["kind"], "unrecoverable")
+
+
+class RunTest(unittest.TestCase):
+    def test_pass_path(self):
+        io = FakeIO([OK])
+        r = lead.run_issue(7, io)
+        self.assertEqual(r["status"], "done")
+        self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(handoff.check_comment(io.comments[0]), [])
+        self.assertEqual(report.parse_report(r["report"])["handoff_url"], CMT)
+        self.assertNotIn(("label", "needs-owner"), io.log)
+
+    def test_return_then_pass(self):
+        io = FakeIO([BAD, OK])
+        r = lead.run_issue(7, io)
+        self.assertEqual(r["status"], "done")
+        self.assertIn(("fix", "缺紅燈證據"), io.log)
+        self.assertEqual(io.log.count("verify"), 2)
+
+    def test_gate_fail_over_limit_escalates_no_endless_retry(self):
+        io = FakeIO([BAD] * 10)
+        r = lead.run_issue(7, io, max_failures=2)
+        self.assertEqual(r["status"], "blocked")
+        self.assertEqual(io.log.count("verify"), 3)
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "fix"].__len__(), 2)
+        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertNotIn("merge", io.log)
+
+    def test_escalate_needs_decision(self):
+        d = {"kind": "seam_change", "question": "改 seam？",
+             "options": [{"name": "A", "impact": "x"}], "recommendation": "A"}
+        io = FakeIO([{**OK, "decision": d}])
+        r = lead.run_issue(7, io)
+        self.assertEqual(r["status"], "needs-decision")
+        self.assertEqual(io.log[-2:], [("label", "needs-owner"), ("notify", f"needs-owner #7 {URL}")])
+        self.assertEqual(handoff.check_comment(io.comments[0]), [])
+        self.assertNotIn("merge", io.log)
+        self.assertNotIn("cleanup", io.log)
+
+    def test_lead_decision_is_recorded_before_merge(self):
+        io = FakeIO([{**OK, "decision": {"kind": "approve", "summary": "單次批准"}}])
+        lead.run_issue(7, io)
+        self.assertLess(io.log.index(("decision", "approve")), io.log.index("merge"))
+
+    def test_only_three_escalation_kinds(self):
+        self.assertEqual(set(lead.ESCALATION_KINDS), set(report.KINDS))
+
+    def test_every_run_ends_with_comment_and_notify(self):
+        for res in ([OK], [{"blocker": "x"}], [{**OK, "conflict": 9}]):
+            io = FakeIO(res)
+            lead.run_issue(7, io)
+            self.assertEqual(io.log[-1][0], "notify")
+            self.assertIn("comment", io.log)
+
+
+if __name__ == "__main__":
+    unittest.main()

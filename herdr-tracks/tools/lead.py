@@ -1,0 +1,120 @@
+"""issue lead（#143）：每個 issue 一個 herdr 長駐 agent，全權負責該 issue 到完成並主動回報。
+
+全部以 herdr 啟動：coordinator 呼叫 launch() 開 `i<n>` tab 與 `i<n>-claude-lead`；lead 在自己的 tab 內
+跑該 issue 的 workflow（workflow 只是薄層）。本模組只含判斷與流程，對外動作（驗收、修正、合併、清理、
+留言、label、通知）一律經注入的 io，所以能以假資料測試；實際的 gh 呼叫由 io 實作者負責（帳號明確、不用 gh auth switch）。
+
+只在三種情況上報（report.KINDS）：需要使用者決定、無法恢復的阻礙（含閘門連續失敗超過上限）、跨 issue 衝突。
+其餘由 lead 自己處理。完成時一定留最終交接留言（#122）並以 report.py 的一行格式回報。
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
+import report  # noqa: E402
+
+ESCALATION_KINDS = report.KINDS
+# lead 能自己決定並記錄的類別（#124）；範圍、seam、跳過、不可逆操作一律上報。
+LEAD_DECIDES = ("approve", "reject", "return", "merge")
+MAX_FAILURES = 3
+ROLE = "supervisor"  # 交接區塊的角色列舉尚未含 lead（#122）；lead 取代 supervisor 的驗收職責
+
+
+def lead_name(issue):
+    return f"i{issue}-claude-lead"
+
+
+def tab_label(issue):
+    return f"i{issue}"
+
+
+def prompt(issue, config_path):
+    """啟動 lead 的 prompt：只含 issue 編號與設定檔路徑，其餘規則在 skill 的 references/lead.md。"""
+    return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
+            f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。"
+            f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 加 needs-owner 並留決策請求）；"
+            f"完成時留最終交接留言並回報一行狀態。")
+
+
+def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None):
+    """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。"""
+    herdr = herdr or herdr_drive.herdr
+    sleep = sleep or time.sleep
+    name = lead_name(issue)
+    r = herdr("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", tab_label(issue), "--no-focus")
+    pane = r["result"]["root_pane"]["pane_id"]
+    herdr("pane", "run", pane, herdr_drive.pane_init_cmd(gh_user, cwd))
+    sleep(3)
+    herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
+          "--", *herdr_drive.start_args("claude", name, model, effort))
+    herdr("agent", "prompt", name, prompt(issue, config_path))
+    return name
+
+
+def judge(result, failures, max_failures=MAX_FAILURES):
+    """依一次驗收結果決定下一步，回傳 {"action": merge|return|escalate, ...}。
+
+    result 欄位：gates_ok、review（pass／return）、feedback、decision（需要決定的事）、conflict（他 issue）、blocker。
+    """
+    if result.get("blocker"):
+        return {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": result["blocker"]}}
+    if result.get("conflict") is not None:
+        return {"action": "escalate", "escalation": {
+            "kind": "cross_issue_conflict", "other_issue": result["conflict"],
+            "question": f"與 #{result['conflict']} 的改動衝突，需要排定順序或調整範圍"}}
+    decisions = []
+    d = result.get("decision")
+    if d:
+        if d.get("kind") not in LEAD_DECIDES:
+            return {"action": "escalate", "escalation": {
+                "kind": "needs_decision", "question": d.get("question", ""),
+                "options": d.get("options"), "recommendation": d.get("recommendation")}}
+        decisions.append(d)
+    if result.get("gates_ok") and result.get("review") == "pass":
+        return {"action": "merge", "decisions": decisions}
+    if failures >= max_failures:
+        return {"action": "escalate", "escalation": {
+            "kind": "unrecoverable",
+            "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}；最後的回饋：{result.get('feedback', '')}"}}
+    return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
+
+
+def _block(issue, status, pr, sha, decisions, blockers, nxt):
+    return {"phase": "report", "role": ROLE, "issue": issue, "pr": pr, "head_sha": sha or "",
+            "status": status, "decisions": decisions, "blockers": blockers, "next": nxt, "task_hash": ""}
+
+
+def run_issue(issue, io, max_failures=MAX_FAILURES):
+    """一個 issue 的完整流程；回傳 {"status": done|blocked|needs-decision, "report": 一行回報}。"""
+    failures = 0
+    while True:
+        res = io.verify(issue)
+        act = judge(res, failures, max_failures)
+        if act["action"] == "return":
+            io.fix(issue, act["feedback"])
+            failures += 1
+            continue
+        break
+    if act["action"] == "merge":
+        for d in act["decisions"]:
+            io.record_decision(issue, d)
+        m = io.merge(issue)
+        io.cleanup(issue)
+        prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{m['pr']}），清理完成。"
+        url = io.comment(issue, handoff.render(prose, _block(
+            issue, "ok", m["pr"], m.get("head_sha"), [d.get("summary", "") for d in act["decisions"]], [], "無")))
+        line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
+        io.notify(line)
+        return {"status": "done", "report": line}
+    e = {**act["escalation"], "issue": issue, "url": io.issue_url(issue)}
+    prose = report.format_decision_request(e, time.strftime("%Y-%m-%d"))
+    status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
+    io.comment(issue, handoff.render(prose, _block(
+        issue, "blocked", None, "", [], [e["question"]], "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙")))
+    plan = report.escalation_plan(e)
+    io.add_label(issue, plan["add_label"])
+    io.notify(plan["notify"])
+    return {"status": status, "report": plan["notify"]}
