@@ -142,6 +142,15 @@ def start_args(kind, name):
     raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
 
 
+def pane_init_cmd(gh_user, cwd, remote=False):
+    """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
+    遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
+    if remote:
+        return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
+                f"$env:HERDR_TRACKS_AGENT=1; cd {cwd}")
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1; cd {cwd}"
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -158,12 +167,7 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    if MACHINE:   # 遠端為 Windows PowerShell；token 在遠端自己的 gh 現取，不從本機傳
-        herdr("pane", "run", pane,
-              f"$env:GH_TOKEN=(gh auth token --user {a.gh_user}); $env:GH_PROMPT_DISABLED=1; cd {a.cwd}")
-    else:
-        herdr("pane", "run", pane,
-              f"export GH_TOKEN=$(gh auth token --user {a.gh_user}) GH_PROMPT_DISABLED=1; cd {a.cwd}")
+    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE)))
     time.sleep(3)
     herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
           "--", *start_args(a.kind, a.name))
