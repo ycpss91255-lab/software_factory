@@ -1,0 +1,35 @@
+# 已知的坑
+
+## 遠端與 herdr
+
+- `--remote-box` 必須在遠端 agent 的 cwd 底下，否則 blocked（讀取工作目錄外的權限提示）。
+- 信任資料夾提示（Quick safety check）每個新 cwd 都會出現一次，只能由使用者在遠端按；driver 遇到會回傳 blocked（exit 3）。
+- 遠端預設 shell 是 cmd，不是 PowerShell：不能用 `;` 串命令、巢狀 `mkdir` 要用反斜線（driver 已處理）。
+- cmd 輸出是 cp950，Python 解碼需 `errors="replace"`（driver 已處理），否則 `UnicodeDecodeError`。
+- 遠端路徑：scp 用相對家目錄的路徑（`herdr_ctest/.box/x`），給遠端 agent 看的訊息用絕對路徑（`C:/Users/<user>/...`）。
+- `herdr machine reconnect` 與 `herdr machine add` 需使用者互動輸入密碼，agent 不代跑。
+- 遠端 gh 帳號需在遠端自己登入。
+- herdr 轉發連線失敗不代表遠端沒套用變更；重試前先檢查遠端狀態。
+- 裸 `herdr`（沒有子命令）會開 TUI，不要拿來探測。
+- agent 完成回報是 `idle`／`done`；啟動 `--wait` 前剛送出時可能仍是 idle，所以用 `prompt --wait` 確認真的開始動作。
+
+## agent 與流程
+
+- codex 的 sandbox 連不到 docker socket，每個指令需個別批准（supervisor 只按單次 `y`）。
+- workflow 原生 subagent 無法中途傳訊；要改規則必須停掉重啟。herdr pane 內的 agent 可即時引導。
+- agent 帳號（pull-only）不能連結 sub-issue、不能開 issue，必須由 owner 帳號處理。
+- 預設不要讓 agent 修改 SSH 授權、`~/.bashrc`、`curl | sh`；使用者明確允許才做。
+
+## 全域 Bash hook（global_guard）
+
+- `gh issue create` 必須帶 `--label` 與 `--body-file`。
+- body 檔不可和 `gh issue create`／`gh issue comment` 寫在同一個 command：先用 Write 工具寫檔，再用另一個命令呼叫 gh。
+- `--body-file` 的路徑必須是字面值，不可含 `$VAR`、`$(...)` 等 shell 展開，否則 hook 判定讀不到而擋下。
+- 標題含 shell 展開也會被擋。
+- `git commit` 必須明示作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；不使用私人 email。`<id>` 用 `gh api user --jq .id` 取得（先單獨執行取得，再把數字字面寫進 commit 命令）。
+- 全域 hook 與使用者設定屬於「閘門」，agent 不自行修改。
+
+## 其他
+
+- 不用 `git add -A` 把 `__pycache__` 帶進 commit；用 `python3 -I`、明確指定要 add 的路徑。
+- 空的 repo 沒有任何分支；第一次 push 直接建立分支，不會有 PR 的 base。
