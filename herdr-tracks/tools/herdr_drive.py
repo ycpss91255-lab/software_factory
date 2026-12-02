@@ -129,6 +129,18 @@ def tab_pane(workspace, label, cwd):
     return r["root_pane"]["pane_id"], None
 
 
+def start_args(kind, name):
+    """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
+    claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。"""
+    if kind == "claude":
+        return ["--permission-mode", "auto", "-n", name]
+    if kind == "codex":
+        return ["-s", "workspace-write", "-a", "on-request"]
+    if kind == "agy":
+        return []
+    raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -150,8 +162,8 @@ def ensure_agent(a):
         herdr("pane", "run", pane,
               f"export GH_TOKEN=$(gh auth token --user {a.gh_user}) GH_PROMPT_DISABLED=1; cd {a.cwd}")
     time.sleep(3)
-    herdr("agent", "start", a.name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
-          "--", "--permission-mode", "auto", "-n", a.name)
+    herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
+          "--", *start_args(a.kind, a.name))
 
 
 def main():
@@ -163,6 +175,8 @@ def main():
     g.add_argument("--use-pane", help="直接使用這個空 shell pane")
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進標籤為此值的 tab（不存在就建立），例如 i35")
+    ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
+                    help="要啟動的 agent 種類（預設 claude，行為不變）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default="ycpss91255-agent")
     ap.add_argument("--cwd", default="/home/cyc/seggpt_ws")
