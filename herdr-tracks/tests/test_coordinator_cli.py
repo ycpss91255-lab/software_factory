@@ -272,5 +272,84 @@ class DispatchFailureTest(Env):
         self.assertIsNone(coordinator.StatusTable.load(self.state).pop_notification())
 
 
+class ScreenHerdr(FakeHerdr):
+    """pane read 回傳預設畫面；記錄 read 與 close 的順序。"""
+
+    def __init__(self, screen="", **kw):
+        super().__init__(**kw)
+        self.screen = screen
+
+    def __call__(self, argv):
+        a = [x for x in argv if x != "--machine"]
+        if a[:2] == ["pane", "read"]:
+            self.calls.append(a)
+            return 0, self.screen
+        return super().__call__(argv)
+
+
+class DispatchClassifyTest(Env):
+    """啟動失敗時先讀 pane，用 classify_block 歸類實際原因（#177）。"""
+    ARGV = DispatchFailureTest.ARGV
+    argv = DispatchFailureTest.argv
+    failing = DispatchFailureTest.failing
+    AGENTS = [{"name": "i7-claude-lead", "tab_id": "t7", "pane_id": "p7"}]
+    TABS = [{"tab_id": "t7", "label": "i7"}]
+
+    def herdr(self, screen):
+        return ScreenHerdr(screen, agents=self.AGENTS, tabs=self.TABS)
+
+    def test_trust_prompt_is_classified(self):
+        h = self.herdr("Accessing workspace\n1. Yes, I trust this folder\n2. No, exit")
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(rc, 5)
+        res = json.loads(out.splitlines()[0])
+        self.assertEqual(res["reason"], "trust_folder")
+        self.assertIn("trust.py", res["hint"])
+
+    def test_login_prompt_is_classified(self):
+        h = self.herdr("Please sign in to continue")
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(json.loads(out.splitlines()[0])["reason"], "login_required")
+
+    def test_unknown_screen_keeps_generic_hint(self):
+        h = self.herdr("some unrelated text")
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        res = json.loads(out.splitlines()[0])
+        self.assertEqual(res["reason"], "agent_not_ready")
+        self.assertIn("pane read", res["hint"])
+
+    def test_screen_read_before_close(self):
+        h = self.herdr("trust this folder")
+        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        kinds = [c[1] for c in h.calls if c[0] == "pane" or c[:2] == ["tab", "close"]]
+        self.assertEqual(kinds[0], "read")
+        self.assertIn("close", kinds)
+
+    def test_only_own_panes_are_read_and_no_keys_sent(self):
+        h = ScreenHerdr("trust this folder",
+                        agents=self.AGENTS + [{"name": "i8-claude-lead", "tab_id": "t8", "pane_id": "p8"}],
+                        tabs=self.TABS)
+        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        reads = [c for c in h.calls if c[:2] == ["pane", "read"]]
+        self.assertEqual([c[2] for c in reads], ["p7"])
+        self.assertFalse([c for c in h.calls if c[0] == "pane" and c[1] in ("send-keys", "send", "run", "type")])
+
+    def test_read_failure_falls_back(self):
+        class Boom(FakeHerdr):
+            def __call__(self, argv):
+                if "read" in argv:
+                    raise OSError("gone")
+                return super().__call__(argv)
+        h = Boom(agents=self.AGENTS, tabs=self.TABS)
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(rc, 5)
+        self.assertEqual(json.loads(out.splitlines()[0])["reason"], "agent_not_ready")
+
+    def test_screen_secrets_not_in_output(self):
+        h = self.herdr("trust this folder ghp_" + "A" * 30)
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertNotIn("ghp_" + "A" * 30, out)
+
+
 if __name__ == "__main__":
     unittest.main()
