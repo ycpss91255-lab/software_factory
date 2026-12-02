@@ -197,6 +197,14 @@ function evidenceGaps(ev) {
   return g
 }
 
+function seamBlock() {
+  const l = seamList()
+  if (!l) return ''
+  return `Test seams（issue 約定的 seam，測試只能經由這些介面）：
+${l}
+builder 只測約定的 seam；若認為 seam 不合適，不自行更改，在 issue 留言請 admin 同意後再改，等回覆才繼續。`
+}
+
 function supervisorTask(goal) {
   const wt = wtPath
   const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : [])
@@ -210,6 +218,7 @@ builder agent 名為 "${builderName}"：
 - 存在就沿用（先 herdr agent read 了解現況）。
 目標（交給 builder，並監督到完成）：
 ${goal}
+${seamBlock()}
 ${I.tdd ? 'TDD 項目（每項先 red 再 green）：\n' + I.tdd : ''}
 交付：分支 ${branch} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
 迴圈：herdr agent wait ${builderName} --timeout 3000000 → blocked：依準則批准或拒絕 → idle/done：讀畫面（herdr agent read ${builderName} --source recent-unwrapped --lines 60）判斷；未完成就 herdr agent prompt ${builderName} 給明確指示。不替它寫程式碼。
@@ -236,7 +245,7 @@ function standardsTask(build) {
 你是 PR ${build.pr}（issue #${I.number}）的 reviewer，面向「Standards」，帳號 ${ACCT.reviewer || supAcct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。實作摘要：${build.summary}
 ${FRESH}
 Standards 面向：是否符合 repo 的規範與慣例，以及測試與程式碼品質。以 code smell 清單（例如重複、過長函式、過大類別、發散的修改、依戀情結）當判斷題，repo 規範優先；refactor 需求只提出，不自己改。若 PR 含「（REFACTOR）」commit，用 python3 ${A.refactorCheck || 'refactor_check.py'} <base>..<head> 驗證它們沒有修改測試檔，並確認整理後測試仍全綠。
-一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話，未通過要在 findings 附證據）：
+${seamBlock() ? seamBlock().split('\n').slice(0, -1).join('\n') + '\n檢查測試只用了約定的 seam，沒有繞過它們測內部細節。\n' : ''}一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話，未通過要在 findings 附證據）：
 - seam_only：測試只透過 issue 約定的公開介面，不測 private 方法、不斷言呼叫次數或順序；
 - no_internal_mock：不 mock 自己的模組或內部協作者，只在系統邊界（外部 API、時間與隨機、檔案系統）mock；
 - independent_expected：期望值來自獨立來源（字面值、手算範例、規格），不是用與實作相同的算法算出；
@@ -269,11 +278,23 @@ function mkStep(name, kind, ghUser, phase, schemaName, task, axis) {
 }
 const SCHEMAS = { SUP, FIND, RES }
 
+// issue 須先約定 Test seams（#121）；研究、無行為變更（noBehavior）與大型 issue 不適用
+function seamGate() {
+  if (I.kind === 'research' || I.noBehavior) return null
+  const sm = I.seams || []
+  if (!sm.length) return `#${n} 沒有約定 Test seams：不能進入 builder 階段。請 admin 或 triage 角色在 issue 的「## Test seams」欄位補上（介面｜抓得到｜抓不到），再重新啟動。`
+  const bad = sm.find(x => !x.interface || !x.catches || !x.misses)
+  if (bad) return `#${n} 的 Test seams 不完整（${bad.interface || '?'} 缺介面、抓得到或抓不到）：不能進入 builder 階段，請 admin 或 triage 角色補齊。`
+  return null
+}
+const seamList = () => (I.seams || []).map(x => `- ${x.interface}｜抓得到：${x.catches}｜抓不到：${x.misses}`).join('\n')
+
 function buildPlan() {
   if ((I.subIssues || []).length) return { kind: 'split', steps: [], conditional: [] }
   if (I.kind === 'research') {
     return { kind: 'research', steps: [mkStep(`i${n}-${ROLES.triage}-research`, ROLES.triage, ACCT.researcher || supAcct, 'Research', 'RES', researchTask())], conditional: [] }
   }
+  const blocked = seamGate()
   const supName = `i${n}-${ROLES.supervise}-supervisor`
   const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal))]
   const stub = { number: n, pr: '<PR>', summary: '<實作摘要>' }
@@ -283,7 +304,7 @@ function buildPlan() {
   steps.push(mkStep(`i${n}-${ROLES.review}-review-standards`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', standardsTask(stub), 'standards'))
   if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub), 'tester'))
   return {
-    kind: 'implement', steps,
+    kind: 'implement', steps, ...(blocked ? { blocked } : {}),
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
     worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
     cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
@@ -331,6 +352,8 @@ if (plan.kind === 'research') {
   phase('Research')
   return { mode: 'single', issue: n, research: await drive(s, s.task, RES) }
 }
+
+if (plan.blocked) return { mode: 'single', issue: n, blocked: plan.blocked }
 
 phase('Build')
 const sup = plan.steps[0]
