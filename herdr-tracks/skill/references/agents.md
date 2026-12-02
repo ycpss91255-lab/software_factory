@@ -32,3 +32,14 @@
 - claude 的信任資料夾提示是持久的信任決定，driver 遇到只回報 `blocked`（結束碼 3），由使用者處理。
 - 在跑其他 workflow 的 herdr 環境裡，`herdr agent list` 會列出所有 agent，操作時只針對自己建立的名稱。
 - agy 的批准機制沒有實測到，若日後遇到 blocked，請把畫面特徵補進此表。
+
+## model 與 effort 旗標（以各 CLI 的 `--help` 實查，2026-12-03）
+
+| agent | model | effort |
+|---|---|---|
+| claude | `--model <model>`（可用別名如 `fable`、`opus`、`sonnet`，或完整名稱） | `--effort <level>`：`low`、`medium`、`high`、`xhigh`、`max` |
+| codex | `-m, --model <MODEL>` | **未確認**：`--help` 沒列出專用旗標，只有通用的 `-c <key=value>`；不臆測設定鍵名，指定 effort 會被預檢擋下 |
+| agy | `--model`（`agy models` 可列出可用 model） | `--effort`：`low`、`medium`、`high`、`xhigh`、`max` |
+
+- `herdr_drive.py` 的 `--model`、`--effort` 依 `--kind` 轉成上表的旗標，接在 `herdr agent start … --` 之後；**沒指定就不傳**。
+- codex 的 effort 之後若查到可靠的設定方式，補進 `tools/herdr_drive.py` 的 `EFFORT_FLAG` 與此表即可，不需改其他地方。
