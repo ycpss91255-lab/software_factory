@@ -24,6 +24,10 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | gh active 帳號／遠端 gh active 帳號（資訊列） | 只顯示目前 gh 的 active 帳號（`gh auth status`），**永遠視為通過、不影響結束碼**。active 帳號不在設定檔任何角色中就提示「與本工具無關，可自由切換」；在其中也註明本工具不依賴它。提醒：同一台機器上 `gh auth logout` 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失（「gh 帳號」登入檢查會偵測到）。遠端與本機的 active 各自獨立 |
 | 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
 | `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
+| 佈局：src 是 git 工作樹 | 有設定 `[workspace] ws_dir` 才檢查。`<name>_ws/src` 不存在或不是 git 工作樹：把 repo clone 到 `<name>_ws/src`（只放 main），或修正 `ws_dir` |
+| 佈局：src 在 main 且沒有未提交變更 | src 只放最新 main，不在 src 修改或 commit：把變更移到 `.worktree/<branch>`，src 回到 main |
+| 佈局：worktree 都在 .worktree 底下 | 有 worktree 建在 `<name>_ws/.worktree/` 以外：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的 |
+| 佈局：worktree 目錄名與分支名一致 | 目錄名必須是分支名且 `/` 轉 `-`：用 `worktree-add.sh` 重建 |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
 | SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md） |
