@@ -22,7 +22,8 @@ def run(args, check=False):
 def base_args(accounts=None, **issue):
     cfg = {"forge": {"accounts": accounts or ACCTS}}
     iss = {"number": 7, "slug": "demo", "kind": "implement", "goal": "做 demo",
-           "tdd": "- 行為 A", "lenses": [{"key": "logic", "prompt": "檢查邏輯"}]}
+           "tdd": "- 行為 A", "lenses": [{"key": "logic", "prompt": "檢查邏輯"}],
+           "seams": [{"interface": "demo.run(x)", "catches": "輸入輸出對應", "misses": "效能"}]}
     iss.update(issue)
     return {"dryRun": True, "repo": "<org>/<repo>", "base": "main", "workspace": "w1",
             "cwd": "<workdir>", "box": "<workdir>/.cache/agents", "driver": "<tools>/herdr_drive.py",
