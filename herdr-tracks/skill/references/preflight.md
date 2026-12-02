@@ -15,6 +15,8 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | agent CLI：claude／codex／agy | 安裝該 CLI 並確認在 PATH |
 | gh 帳號 `<角色>=<帳號>` | 使用者自己 `gh auth login` 登入該帳號（不用 `gh auth switch`） |
 | repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
+| 操作邊界政策 | 政策檔格式錯誤（版本、正規表示式、deny 缺 reason、未知角色）。修正 `[policy] file` 指定的檔案，或移除該設定改用預設政策；格式見 `boundaries.md` |
+| 必要 hook：gh_explicit_account.py | 這個 hook 沒有出現在 `~/.claude/settings.json` 或 `settings.local.json`。預檢不會替你安裝；步驟見 `hooks.md`（唯讀檢查，只讀設定檔） |
 | 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |

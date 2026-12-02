@@ -48,6 +48,10 @@ builder    = "ycpss91256-agent"
 # ws_dir       = "<name>_ws"     # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
 # worktree_dir = ".worktree"     # 可省略；單一目錄名，預設隱藏目錄 .worktree
 
+# 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
+# [policy]
+# file = "<路徑>/policy.toml"
+
 # 可省略；要在遠端機器跑就填
 [machine]
 label       = "Windows"                # herdr machine add 時的 label
