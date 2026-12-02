@@ -21,8 +21,8 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | SSH 免密碼登入 | 把公鑰加進遠端的 authorized_keys；管理員群組帳號要寫 `administrators_authorized_keys`（見 remote-windows.md） |
 | 遠端 herdr 轉發 | 遠端要先啟動 herdr；斷線時由使用者執行 `herdr machine reconnect <label>`（互動式，agent 不代跑） |
 | 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
+| 遠端 gh 帳號 <角色>=<帳號> | 在遠端自己 `gh auth login` 登入該帳號；預檢只看 `gh auth token --user` 的結束碼，token 不離開遠端 |
 
-尚未涵蓋：遠端機器上的 gh 帳號是否已登入。啟動遠端 agent 前，請使用者在遠端自己 `gh auth login`，並用 `gh auth token --user <帳號>` 確認。
 
 ## 行為保證
 
