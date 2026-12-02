@@ -31,6 +31,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/remote-windows.md`：遠端 Windows 電腦完整建置步驟
 - `references/pitfalls.md`：已知的坑
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
+- `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
 
 ## 限制
 

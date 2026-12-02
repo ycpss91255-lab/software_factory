@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-BOX_DEFAULT = "/home/cyc/seggpt_ws/.cache/agents"
+BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
 
 
 MACHINE = None   # 由 --machine 設定；有值時所有 herdr 呼叫都轉發到該已存 SSH machine
@@ -144,6 +144,8 @@ def start_args(kind, name):
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
+    if not a.gh_user:
+        raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
     if a.use_pane:
         pane = a.use_pane
     elif a.tab:
@@ -178,13 +180,13 @@ def main():
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
                     help="要啟動的 agent 種類（預設 claude，行為不變）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
-    ap.add_argument("--gh-user", default="ycpss91255-agent")
-    ap.add_argument("--cwd", default="/home/cyc/seggpt_ws")
+    ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
+    ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")
     ap.add_argument("--box", default=BOX_DEFAULT)
     ap.add_argument("--machine", help="herdr 已存 SSH machine 的 label；有值就在遠端執行 agent")
-    ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 ycpss@172.18.176.1（用 scp 同步 task／schema／結果）")
+    ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 <user>@<host>（用 scp 同步 task／schema／結果）")
     ap.add_argument("--ssh-key", help="免密碼登入用的私鑰路徑")
-    ap.add_argument("--remote-home", help="遠端家目錄絕對路徑（給遠端 agent 看），如 C:/Users/ycpss")
+    ap.add_argument("--remote-home", help="遠端家目錄絕對路徑（給遠端 agent 看），如 C:/Users/<user>")
     ap.add_argument("--remote-box", default="herdr_box", help="遠端暫存目錄（相對家目錄）")
     ap.add_argument("--timeout-s", type=int, default=6 * 3600)
     ap.add_argument("--max-fixes", type=int, default=3)
