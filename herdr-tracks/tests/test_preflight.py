@@ -241,7 +241,7 @@ class PermissionTest(unittest.TestCase):
         self.assertIn("遠端 權限 admin=a1", names(rows, False))
 
     def test_remote_not_logged_in_skips_permissions(self):
-        rows = self._remote(fail=["--user a1 --hostname github.com') do"])
+        rows = self._remote(fail=["u@h gh auth token --user a1"])
         self.assertNotIn("遠端 權限 admin=a1", [r[1] for r in rows])
 
     def test_permission_checks_are_read_only(self):
