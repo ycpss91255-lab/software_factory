@@ -189,5 +189,26 @@ class RunTest(unittest.TestCase):
             self.assertIn("comment", io.log)
 
 
+class SeamsAutoTest(unittest.TestCase):
+    BODY = "## 目標\nx\n\n## Test seams\n- cli｜抓得到：參數錯誤｜抓不到：網路\n"
+
+    class IO:
+        def __init__(self, body):
+            self.body = body
+
+        def issue_body(self, issue):
+            return self.body
+
+    def test_load_seams_reads_issue_body_through_io(self):
+        seams, errs = lead.load_seams(7, self.IO(self.BODY))
+        self.assertEqual(errs, [])
+        self.assertEqual(seams[0]["interface"], "cli")
+
+    def test_load_seams_reports_missing_field(self):
+        seams, errs = lead.load_seams(7, self.IO("## 目標\nx\n"))
+        self.assertEqual(seams, [])
+        self.assertTrue(errs)
+
+
 if __name__ == "__main__":
     unittest.main()
