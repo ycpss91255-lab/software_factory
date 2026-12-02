@@ -125,8 +125,21 @@ const SUP = {
     pr: { type: 'string' },
     blockers: { type: 'array', items: { type: 'string' } },
     approvals: { type: 'array', items: { type: 'string' } },
+    // 本機測試與紅綠證據（#118）：證據不齊 workflow 判定未完成
+    evidence: {
+      type: 'object',
+      properties: {
+        local_tests: { type: 'boolean' },
+        behavior_change: { type: 'boolean' },
+        red: { type: 'boolean' },
+        green: { type: 'boolean' },
+        red_reason: { type: 'string' },
+        pairs: { type: 'integer' },
+      },
+      required: ['local_tests', 'behavior_change', 'red', 'green', 'red_reason', 'pairs'],
+    },
   },
-  required: ['status', 'summary', 'pr', 'blockers', 'approvals'],
+  required: ['status', 'summary', 'pr', 'blockers', 'approvals', 'evidence'],
 }
 const FIND = {
   type: 'object',
@@ -147,6 +160,32 @@ function driveCommand(name, kind, ghUser) {
   return c
 }
 
+const EVIDENCE = `
+【完成前的本機測試與紅綠證據】（builder 與監督者都適用）
+- builder 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數，不得宣告完成。
+- PR 描述寫兩段：
+  ## Red evidence：修正前失敗的測試指令與輸出，加一句話說明為何因預期的原因失敗（不是別的原因的紅燈）。
+  ## Green evidence：同一指令在實作後通過的輸出，並列出紅綠 commit 對。
+- 紅燈若是靠修改程式或 fixture 才製造出來的，附 diff 證明該修改確實生效。
+- 貼出的輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
+- 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
+- 只改文件或註解、沒有行為變更時，不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+- 監督者驗收：builder 回報完成時，逐項核對上述證據與 evidence 欄位（local_tests、behavior_change、red、green、red_reason、pairs）；證據不齊就退回 builder 補齊，不要回報 done。
+`
+
+function evidenceGaps(ev) {
+  if (!ev) return ['缺 evidence 欄位（本機測試與紅綠證據）']
+  const g = []
+  if (!ev.local_tests) g.push('缺本機測試記錄')
+  if (ev.behavior_change) {
+    if (!ev.red) g.push('缺紅燈記錄')
+    if (!ev.green) g.push('缺綠燈記錄')
+    if (!String(ev.red_reason || '').trim()) g.push('缺紅燈原因')
+    if (!(ev.pairs >= 1)) g.push('缺紅綠 commit 對')
+  }
+  return g
+}
+
 function supervisorTask(goal) {
   const wt = wtPath
   const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : [])
@@ -163,6 +202,7 @@ ${goal}
 ${I.tdd ? 'TDD 項目（每項先 red 再 green）：\n' + I.tdd : ''}
 交付：分支 ${branch} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
 迴圈：herdr agent wait ${builderName} --timeout 3000000 → blocked：依準則批准或拒絕 → idle/done：讀畫面（herdr agent read ${builderName} --source recent-unwrapped --lines 60）判斷；未完成就 herdr agent prompt ${builderName} 給明確指示。不替它寫程式碼。
+${EVIDENCE}
 結束時以 ${supAcct} 在 PR 留監督摘要（含核准/拒絕清單、TDD 遵守情況），並回報 PR 的 CI 狀態。`
 }
 
@@ -265,6 +305,8 @@ const sup = plan.steps[0]
 const build = await drive(sup, sup.task, SUP)
 log(`#${n} build: ${build ? build.status + ' ' + build.pr : 'null'}`)
 if (!build || build.status !== 'done') return { mode: 'single', issue: n, build }
+const gaps = evidenceGaps(build.evidence)
+if (gaps.length) return { mode: 'single', issue: n, build, incomplete: `證據不齊：${gaps.join('；')}` }
 
 phase('Review')
 const reviewers = (I.lenses || []).map(l => () => {
@@ -285,5 +327,7 @@ if (major.length) {
   const fixStep = { ...sup, phase: 'Fix' }
   const fixTask = supervisorTask(`逐條處理 PR ${build.pr} 上的 review／tester 意見（每個修正同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由），重跑受影響的驗證，更新 PR 描述數字，push origin 到本 track 的 feature branch，並以 ${builderAcct} 在 PR 逐條回覆：\n${list}`)
   fix = await drive(fixStep, fixTask, SUP)
+  const fixGaps = fix && fix.status === 'done' ? evidenceGaps(fix.evidence) : []
+  if (fixGaps.length) return { mode: 'single', issue: n, build, findings, fix, incomplete: `修正後證據不齊：${fixGaps.join('；')}` }
 }
 return { mode: 'single', issue: n, build, findings, fix, worktree: plan.worktree, cleanup: plan.cleanup }
