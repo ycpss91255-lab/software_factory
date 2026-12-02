@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唯讀預檢：herdr + agent CLI + forge 帳號 + 遠端機器（SSH 金鑰）。不修改任何東西。
 用法：preflight.py [config.toml]    結束碼 0=全過、1=有失敗"""
-import json, os, shutil, subprocess, sys, tomllib
+import json, os, re, shutil, subprocess, sys, tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghscan  # noqa: E402
@@ -102,6 +102,28 @@ def check_merge_policy(add, f, gh):
         f"請 owner 在 {repo} 的 Settings → Rules 建立 ruleset，target 為 {base}：Require a pull request、Block force pushes（預檢不會修改設定）")
 
 
+def parse_active(text):
+    """從 `gh auth status` 輸出找出 active 帳號；找不到回傳 None。"""
+    acct = None
+    for line in (text or "").splitlines():
+        m = re.search(r"account (\S+)", line)
+        if m:
+            acct = m.group(1)
+        if "Active account: true" in line:
+            return acct
+    return None
+
+
+def active_detail(active, roles_of, where="", extra=""):
+    """資訊列內容：本工具不依賴 gh 的 active 帳號，所以手動切換是安全的。"""
+    if active is None:
+        return "無法判定 active 帳號；本工具每個 gh 呼叫都明確帶帳號，不依賴它"
+    use = roles_of.get(active)
+    base = (f"{where}目前 active：{active}（同時是角色 {', '.join(use)}；本工具不依賴 active 帳號，切換不影響）" if use
+            else f"{where}目前 active：{active}（與本工具無關，可自由切換）")
+    return base + "。注意：在同一台機器 gh auth logout 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失" + extra
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root 可注入，方便測試。"""
     rows = []
@@ -147,6 +169,11 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None):
         add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱")
     if f.get("type", "github") == "github":
         if which("gh"):
+            roles_of = {}
+            for r_, a_ in f.get("accounts", {}).items():
+                roles_of.setdefault(a_, []).append(r_)
+            rc, out, _ = run(["gh", "auth", "status"])
+            add(True, "gh active 帳號", active_detail(parse_active(out) if rc == 0 else None, roles_of))
             tokens = {}   # 只留在記憶體，用於帶入環境變數；絕不寫檔、不印出
             for role, acct in f.get("accounts", {}).items():
                 rc, tok, _ = run(["gh", "auth", "token", "--user", acct, "--hostname", f.get("host", "github.com")])
@@ -189,6 +216,11 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None):
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
         # 遠端 forge 帳號：只看結束碼，不讀取、不回傳 token
         host = f.get("host", "github.com")
+        rroles = {}
+        for r_, a_ in f.get("accounts", {}).items():
+            rroles.setdefault(a_, []).append(r_)
+        rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], "gh auth status"])
+        add(True, "遠端 gh active 帳號", active_detail(parse_active(out) if rc == 0 else None, rroles, "遠端", "；遠端與本機各自獨立"))
         remote_ok = []
         for role, acct in f.get("accounts", {}).items():
             rc, _, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"],

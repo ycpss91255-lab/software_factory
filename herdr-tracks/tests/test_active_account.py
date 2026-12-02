@@ -7,11 +7,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import preflight  # noqa: E402
 
 STATUS = """github.com
-  ✓ Logged in to github.com account alice (/home/u/.config/gh/hosts.yml)
+  ✓ Logged in to github.com account alice (<home>/.config/gh/hosts.yml)
   - Active account: false
   - Git operations protocol: https
 
-  ✓ Logged in to github.com account bob (/home/u/.config/gh/hosts.yml)
+  ✓ Logged in to github.com account bob (<home>/.config/gh/hosts.yml)
   - Active account: true
   - Git operations protocol: https
 """
