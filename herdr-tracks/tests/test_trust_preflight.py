@@ -37,7 +37,7 @@ class TrustCheckTest(unittest.TestCase):
                       agy=json.dumps({"trustedWorkspaces": [WS]}))
         rows = rows_for(h)
         self.assertEqual([r[0] for r in rows], [True, True, True])
-        self.assertIn("資料夾信任：claude", rows[0][1])
+        self.assertEqual([r[1] for r in rows], ["資料夾信任：agy", "資料夾信任：claude", "資料夾信任：codex"])   # 依名稱排序
 
     def test_untrusted_fails_with_init_fix(self):
         rows = rows_for(home_with())
