@@ -181,6 +181,12 @@ def pane_init_cmd(gh_user, cwd, remote=False):
     return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1; cd {cwd}"
 
 
+def _opt(a, key):
+    """命令列選項的值；沒有這個屬性或不是字串（例如測試用的假物件）就視為未指定。"""
+    v = getattr(a, key, None)
+    return v if isinstance(v, str) else None
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -200,7 +206,7 @@ def ensure_agent(a):
     herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE)))
     time.sleep(3)
     herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-          "--", *start_args(a.kind, a.name, getattr(a, "model", None), getattr(a, "effort", None)))
+          "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort")))
 
 
 def main():
