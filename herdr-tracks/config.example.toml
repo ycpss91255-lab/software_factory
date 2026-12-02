@@ -49,6 +49,13 @@ builder    = "ycpss91256-agent"
 # worktree_dir = ".worktree"     # 可省略；單一目錄名，預設隱藏目錄 .worktree
 # default_branch = "main"        # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 
+# 可省略；worktree 資料夾信任（#168）。實測 claude 的信任不涵蓋子資料夾，每個 issue 的新 worktree 都要各自信任。
+# [trust]
+# auto_worktrees = false           # true = 同意工具在建立 worktree 時，對該路徑自動寫入信任記錄（寫前備份，清理時移除）；預設 false
+# roots = ["<name>_ws/.worktree"]  # 只允許在這些根目錄之下自動信任；沒填就用 [workspace] ws_dir 的 .worktree
+# kinds = ["claude", "codex", "agy"]  # 要處理的 agent CLI
+# 使用：建立 worktree 前設定環境變數 HERDR_TRACKS_CONFIG=<此設定檔路徑>，worktree-add.sh 建好後會呼叫 trust.py
+
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]
 # file = "<路徑>/policy.toml"
