@@ -61,6 +61,11 @@ def collect(cfg, run=run, which=shutil.which):
         for k in sorted(need | {"git", "gh"}):
             rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], f"where {k}"])
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
+        # 遠端 forge 帳號：只看結束碼，不讀取、不回傳 token
+        for role, acct in f.get("accounts", {}).items():
+            rc, _, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"],
+                            f"gh auth token --user {acct} --hostname {f.get('host', 'github.com')}"])
+            add(rc == 0, f"遠端 gh 帳號 {role}={acct}", "", f"在遠端自己執行 gh auth login（登入 {acct}）；token 不從本機傳")
     return rows
 
 
