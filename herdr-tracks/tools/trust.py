@@ -59,11 +59,17 @@ def _trusted_paths(kind, text):
     return [k for k, v in (d.get("projects") or {}).items() if isinstance(v, dict) and v.get("trust_level") == "trusted"]
 
 
-def state(kind, home, path):
-    """trusted／untrusted／unknown（設定檔無法解析）。"""
+def _same(rec, path):
+    return _norm(rec) == _norm(path)
+
+
+def state(kind, home, path, strict=False):
+    """trusted／untrusted／unknown（設定檔無法解析）。
+    strict=True 只認「該路徑本身」有記錄：實測 claude 的信任不涵蓋子資料夾（#168），預檢與寫入都用嚴格比對。"""
+    match = _same if strict else _covers
     try:
         _, text = _read(home, kind)
-        return "trusted" if any(_covers(r, path) for r in _trusted_paths(kind, text)) else "untrusted"
+        return "trusted" if any(match(r, path) for r in _trusted_paths(kind, text)) else "untrusted"
     except (ValueError, OSError):
         return "unknown"
 
@@ -78,7 +84,7 @@ def plan(home, path, kinds):
     for k in kinds:
         if k not in KINDS:
             raise ValueError(f"不支援的 agent：{k}（可用：{', '.join(KINDS)}）")
-        if state(k, home, path) == "trusted":
+        if state(k, home, path, strict=True) == "trusted":   # 上層有記錄不算（不涵蓋子資料夾）
             continue
         if k == "claude":
             prev = f'projects[{json.dumps(path)}].hasTrustDialogAccepted = true'
@@ -126,18 +132,119 @@ def apply(home, changes, stamp=None):
     return done
 
 
+def _remove_toml_block(text, path):
+    """從 codex 的 config.toml 移除 [projects."<path>"] 表；只動該表，其餘原樣保留。"""
+    header = f"[projects.{_toml_str(path)}]"
+    lines = text.splitlines(keepends=True)
+    out, skipping, removed = [], False, False
+    for ln in lines:
+        st = ln.strip()
+        if st == header:
+            skipping, removed = True, True
+            continue
+        if skipping and st.startswith("["):
+            skipping = False
+        if skipping:
+            continue
+        out.append(ln)
+    new = "".join(out)
+    return (new.rstrip("\n") + "\n" if new.strip() else ""), removed
+
+
+def unapply(home, path, kinds, stamp=None):
+    """移除該路徑本身的信任記錄（只動精確相同的路徑，不動上層或其他路徑）。
+    寫前備份；原檔無法解析就丟 ValueError 且不動。回傳實際修改的檔案。"""
+    stamp = stamp or datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    done = []
+    for k in kinds:
+        if k not in KINDS:
+            raise ValueError(f"不支援的 agent：{k}（可用：{', '.join(KINDS)}）")
+        p, text = _read(home, k)
+        recs = _trusted_paths(k, text)
+        if text is None or not any(_same(r, path) for r in recs):
+            continue
+        if k == "codex":
+            new = text
+            for r in [r for r in recs if _same(r, path)]:
+                new, _ = _remove_toml_block(new, r)
+        else:
+            d = json.loads(text)
+            if k == "claude":
+                proj = d.get("projects") or {}
+                for key in [x for x in proj if _same(x, path)]:
+                    if isinstance(proj[key], dict):
+                        proj[key].pop("hasTrustDialogAccepted", None)
+                        if not proj[key]:
+                            del proj[key]
+            else:
+                d["trustedWorkspaces"] = [x for x in d.get("trustedWorkspaces", []) if not (isinstance(x, str) and _same(x, path))]
+            new = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
+        _atomic_write(p + ".bak-" + stamp, text)
+        _atomic_write(p, new)
+        done.append(p)
+    return done
+
+
+def _under(path, root):
+    """path 在 root 之下（正規化後以目錄邊界比對，擋 .. 逃逸）。"""
+    if ".." in path.replace("\\", "/").split("/"):
+        return False
+    r, p = _norm(root), _norm(path)
+    return p.startswith(r.rstrip("/") + "/")
+
+
+def _auto_settings(cfg_path):
+    """讀設定檔的 [trust]／[workspace]：回傳 (auto_worktrees, roots, kinds)。"""
+    with open(cfg_path, "rb") as f:
+        cfg = tomllib.load(f)
+    t = cfg.get("trust") or {}
+    roots = t.get("roots")
+    if not roots:
+        ws = (cfg.get("workspace") or {}).get("ws_dir")
+        roots = [os.path.join(os.path.expanduser(ws), ".worktree")] if ws else []
+    return bool(t.get("auto_worktrees", False)), [os.path.expanduser(r) for r in roots], list(t.get("kinds") or KINDS)
+
+
 def main(argv=None, out=print):
     ap = argparse.ArgumentParser(description="預先信任 workspace（預設 dry-run）")
     ap.add_argument("--path", required=True, help="要信任的絕對路徑（<name>_ws 或其 .worktree 的上層）")
     ap.add_argument("--kinds", default=",".join(KINDS), help="claude,codex,agy（逗號分隔）")
     ap.add_argument("--home", default=os.path.expanduser("~"))
     ap.add_argument("--apply", action="store_true", help="明確同意：實際寫入（寫前備份）")
+    ap.add_argument("--remove", action="store_true", help="移除該路徑本身的信任記錄（預設 dry-run，加 --apply 才寫）")
+    ap.add_argument("--auto-config", help="設定檔；其 [trust] auto_worktrees=true 且路徑在 roots 之下才寫入（建立 worktree 時用，#168）")
     a = ap.parse_args(argv)
     if not (a.path.startswith("/") or (len(a.path) > 2 and a.path[1] == ":")):
         out("✗ --path 必須是絕對路徑")
         return 2
+    kinds = [k for k in a.kinds.split(",") if k]
+    if a.auto_config:
+        try:
+            auto, roots, kinds = _auto_settings(a.auto_config)
+        except (OSError, ValueError) as e:
+            out(f"✗ 讀不到設定檔 [trust]：{e}")
+            return 2
+        if not auto:
+            out(f"此路徑尚未信任：{a.path}（[trust] auto_worktrees 未開啟；agent 第一次啟動會卡在信任提示。"
+                "要自動信任請在 init 時把 auto_worktrees 設為 true，或手動執行 trust.py --apply）")
+            return 0
+        if not any(_under(a.path, r) for r in roots):
+            out(f"✗ {a.path} 不在 [trust] roots 之下，拒絕寫入")
+            return 2
+        a.apply = True                      # 設定檔的 auto_worktrees = true 即為使用者的明確同意
+    if a.remove:
+        try:
+            if not a.apply:
+                out(f"dry-run：將移除 {a.path} 的信任記錄（{', '.join(kinds)}）；加 --apply 才會寫入（寫前備份）")
+                return 0
+            for p in unapply(a.home, a.path, kinds):
+                out(f"已移除記錄 {p}（原檔備份為 {os.path.basename(p)}.bak-*）")
+        except ValueError as e:
+            out(f"✗ {e}")
+            return 1
+        return 0
     try:
-        ch = plan(a.home, a.path, [k for k in a.kinds.split(",") if k])
+        ch = plan(a.home, a.path, kinds)
     except ValueError as e:
         out(f"✗ {e}")
         return 2
