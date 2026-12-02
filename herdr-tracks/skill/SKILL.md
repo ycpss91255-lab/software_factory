@@ -28,6 +28,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/config.md`：設定檔欄位、角色分配、forge 帳號
 - `references/agents.md`：claude／codex／agy 在 herdr 下的啟動、完成偵測、blocked 特徵與批准按鍵（實測）
 - `references/preflight.md`：預檢項目與每個失敗項的補法
+- `references/install.md`：安裝到 `~/.claude/skills/` 的做法、更新與驗證（以 repo 為準）
 - `references/remote-windows.md`：遠端 Windows 電腦完整建置步驟
 - `references/pitfalls.md`：已知的坑
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
