@@ -384,6 +384,7 @@ class MainTest(unittest.TestCase):
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
+                    '[workspace]\ndefault_branch="main"\n'
                     '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
         return p
 
@@ -422,6 +423,55 @@ class MainTest(unittest.TestCase):
                     '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="x"\nbuilder="x"\nreviewer="rev"\n')
         rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--dry-run"])
         self.assertEqual(rc, 1)
+
+
+class BaseResolveTest(unittest.TestCase):
+    """--base 沒給時取 repo 預設分支（#176）：設定檔 default_branch 優先，其次 gh 查詢，查不到報錯；--base 明確指定則以指定為準。"""
+    CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
+           '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+
+    def go(self, extra_ws, extra_args=(), run=None):
+        import io as _io
+        from contextlib import redirect_stdout
+        tmp = tempfile.mkdtemp()
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(self.CFG % extra_ws)
+        buf = _io.StringIO()
+        with redirect_stdout(buf):
+            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
+                                "--dry-run", *extra_args], run=run)
+        return rc, json.loads(buf.getvalue())
+
+    def test_config_default_branch_wins_without_calling_gh(self):
+        calls = []
+        rc, out = self.go('[workspace]\ndefault_branch="agent"\n', run=lambda *a, **k: calls.append(a) or (0, "x", ""))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["base"], "agent")
+        self.assertEqual(calls, [])
+
+    def test_gh_lookup_when_not_in_config(self):
+        def run(cmd, timeout=15, env=None):
+            if cmd[:3] == ["gh", "auth", "token"]:
+                return 0, "tok", ""
+            return 0, "agent", ""
+        rc, out = self.go("", run=run)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["base"], "agent")
+
+    def test_unresolvable_is_error_not_guess(self):
+        rc, out = self.go("", run=lambda *a, **k: (1, "", "boom"))
+        self.assertEqual(rc, 1)
+        self.assertIn("預設分支", out["error"])
+        self.assertIn("--base", out["error"])
+
+    def test_explicit_base_overrides_and_skips_lookup(self):
+        calls = []
+        rc, out = self.go('[workspace]\ndefault_branch="agent"\n', ("--base", "release"),
+                          run=lambda *a, **k: calls.append(a) or (0, "x", ""))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["base"], "release")
+        self.assertEqual(calls, [])
 
 
 class ExitCodeTest(unittest.TestCase):
