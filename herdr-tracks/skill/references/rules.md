@@ -58,6 +58,13 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user <帳號>)"; }; f' push -u origin <分支>
 ```
 
+### 權限與不使用 fork（#112，依 #53）
+
+- 最低權限：admin≥MAINTAIN（連結 sub-issue、合併）；builder=WRITE（直接推 feature branch 到主 repo 的 `origin`、開 PR，**不使用 fork**）；supervisor、reviewer、tester、researcher≥TRIAGE（管理 issue 與 sub-issue、留言、review）。
+- agent 帳號（admin 以外）不得為 admin、不得在 ruleset 的 bypass 名單；builder 有寫入權，所以 `main` 必須有 ruleset（需 PR、禁直接 push 與 force push）。預檢會檢查，細節見 `preflight.md`。
+- 與 seggpt 原做法不同：seggpt 讓 agent 只有 pull、推到自己的 fork 再開 PR；本工具依 #53 不用 fork（fork 的 PR 會被當外部 PR，受 #83 限制）。
+- 與 #53 的 `GH_CONFIG_DIR` 建議的關係：#53 建議 agent 用獨立 `GH_CONFIG_DIR`（裡面只有 agent 帳號的 token），讓 agent 沒有可切換到高權限帳號的路徑；本工具的 #99 規則是「每個 gh 呼叫都帶明確帳號」，兩者互補：#99 保證手動切換 active 帳號不會影響工作中的 agent，`GH_CONFIG_DIR` 則進一步限制 agent 能取得哪些 token。後者只是慣例層級的隔離（同一個作業系統使用者仍讀得到其他設定檔），目前不強制，要啟用就在 agent 的 pane 啟動前設定該變數。
+
 ## 合併規則（#96）
 
 - 只允許 merge commit：由 admin 以 `gh pr merge --merge` 合併；不 squash、不 rebase；agent 帳號不合併。
