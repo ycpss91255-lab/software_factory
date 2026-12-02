@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import preflight  # noqa: E402
+from fake_pane import FakePanes  # noqa: E402
 
 STATUS = """github.com
   ✓ Logged in to github.com account alice (<home>/.config/gh/hosts.yml)
@@ -20,21 +21,24 @@ MACHINE = {"label": "Win", "ssh_target": "<user>@<host>", "ssh_key": "/k"}
 
 
 def make_run(status=STATUS, rc=0, remote_status=None, calls=None):
+    panes = FakePanes(lambda a, acct: (0, "{}", ""), status=remote_status if remote_status is not None else status)
+
     def run(cmd, timeout=15, env=None):
         if calls is not None:
             calls.append((cmd, env))
         line = " ".join(cmd)
         if cmd[:3] == ["gh", "auth", "status"]:
             return rc, status, ""
-        if cmd[0] == "ssh" and "gh auth status" in line:
-            return 0, remote_status if remote_status is not None else status, ""
+        if cmd[:2] == ["herdr", "--machine"] and cmd[3:4] == ["pane"]:
+            return panes.handle(cmd)
         return 0, "", ""
     return run
 
 
 def row(cfg, name="gh active 帳號", **kw):
     with tempfile.TemporaryDirectory() as d:
-        rows = preflight.collect(cfg, run=make_run(**kw), which=lambda c: "/bin/" + c, scan_root=d)
+        rows = preflight.collect(cfg, run=make_run(**kw), which=lambda c: "/bin/" + c, scan_root=d,
+                                 sleep=lambda s: None)
     found = [r for r in rows if r[1] == name]
     return found[0] if found else None
 

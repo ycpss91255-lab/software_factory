@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import preflight  # noqa: E402
+from fake_pane import FakePanes  # noqa: E402
 
 CFG = {
     "roles": {"coding": "codex", "review": "claude", "research": "agy"},
@@ -15,13 +16,15 @@ MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
 
 def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:org",
-             remote_perms=None, calls=None):
+             remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status=""):
     """fail: 命令字串含有其中任一片段就回傳失敗。
     perms: 帳號 → 對目標 repo 的 viewerPermission；forks: 帳號 → fork 資訊（None 代表沒有 fork）。
     scopes: X-OAuth-Scopes 標頭內容；None 代表回應沒有該標頭。calls: 若給串列，記錄 (cmd, env)。"""
     perms = {"a1": "ADMIN", "a2": "READ", "a3": "READ", **(perms or {})}
     forks = {"a2": {"perm": "ADMIN", "parent": "o/r"}, **(forks or {})}
     rperms = {**perms, **(remote_perms or {})}
+    fake_panes = panes if panes is not None else FakePanes(
+        lambda a, acct: gh(a, acct, rperms), logged_out=remote_logged_out, status=remote_status)
 
     def gh(args, acct, pm):
         if args[:2] == ["repo", "view"] and "isFork" in args[-1]:
@@ -55,9 +58,8 @@ def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:
         if cmd[0] == "gh" and (cmd[1:3] == ["repo", "view"] or cmd[1:2] == ["api"]):
             acct = (env or {}).get("GH_TOKEN", "tok-a1")[4:]
             return gh(cmd[1:], acct, perms)
-        if cmd[0] == "ssh" and "&& gh " in line:
-            acct = line.split("--user ", 1)[1].split()[0]
-            return gh(line.split("&& gh ", 1)[1].split(), acct, rperms)
+        if cmd[:2] == ["herdr", "--machine"] and cmd[3:4] == ["pane"]:
+            return fake_panes.handle(cmd)
         return 0, "ok", ""
     return run
 
@@ -117,13 +119,14 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(bad[0][0])
         self.assertIn("authorized_keys", bad[0][3])
 
-    def _remote(self, fail=()):
+    def _remote(self, fail=(), **kw):
         cfg = dict(CFG, machine=MACHINE)
         saved = [{"label": "Win", "enabled": True}]
         orig = os.path.exists
         os.path.exists = lambda p: True if p == "/k" else orig(p)
         try:
-            return preflight.collect(cfg, run=fake_run(machines=saved, fail=fail), which=lambda c: "/bin/" + c)
+            return preflight.collect(cfg, run=fake_run(machines=saved, fail=fail, **kw),
+                                     which=lambda c: "/bin/" + c, sleep=lambda s: None)
         finally:
             os.path.exists = orig
 
@@ -133,7 +136,7 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("遠端 gh 帳號 builder=a2", names(rows, True))
 
     def test_remote_gh_account_missing_has_fix(self):
-        rows = self._remote(fail=["u@h gh auth token --user a2"])
+        rows = self._remote(remote_logged_out=["a2"])
         bad = [r for r in rows if not r[0]]
         self.assertEqual([r[1] for r in bad], ["遠端 gh 帳號 builder=a2"])
         self.assertIn("gh auth login", bad[0][3])
@@ -168,7 +171,7 @@ class PermissionTest(unittest.TestCase):
         os.path.exists = lambda p: True if p == "/k" else orig(p)
         try:
             return preflight.collect(
-                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], **kw), which=W)
+                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], **kw), which=W, sleep=lambda s: None)
         finally:
             os.path.exists = orig
 
@@ -245,7 +248,7 @@ class PermissionTest(unittest.TestCase):
         self.assertIn("遠端 權限 admin=a1", names(rows, False))
 
     def test_remote_not_logged_in_skips_permissions(self):
-        rows = self._remote(fail=["u@h gh auth token --user a1"])
+        rows = self._remote(remote_logged_out=["a1"])
         self.assertNotIn("遠端 權限 admin=a1", [r[1] for r in rows])
 
     def test_permission_checks_are_read_only(self):
@@ -255,6 +258,94 @@ class PermissionTest(unittest.TestCase):
             joined = " ".join(cmd)
             for bad in ("repo fork", "issue ", "comment", "create", " -X", "--method", " edit"):
                 self.assertNotIn(bad, joined)
+
+
+class RemotePaneTest(unittest.TestCase):
+    """#103：遠端 gh 檢查在 herdr 遠端 pane（互動 session）內執行，不經 SSH。"""
+
+    def _go(self, **kw):
+        panes = FakePanes(lambda a, acct: (0, json.dumps({"viewerPermission": "READ"}), ""),
+                          **{k: kw.pop(k) for k in ("logged_out", "split_fail", "never_end", "garble", "status") if k in kw})
+        cfg = dict(CFG, machine=MACHINE)
+        orig = os.path.exists
+        os.path.exists = lambda p: True if p == "/k" else orig(p)
+        calls = []
+        try:
+            rows = preflight.collect(
+                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], panes=panes, calls=calls, **kw),
+                which=W, sleep=lambda s: None)
+        finally:
+            os.path.exists = orig
+        return rows, panes, calls
+
+    def test_gh_checks_do_not_use_ssh(self):
+        _, _, calls = self._go()
+        for cmd, _ in calls:
+            if cmd[0] == "ssh":
+                self.assertNotIn("gh ", " ".join(cmd[1:]).replace("where gh", ""), cmd)
+
+    def test_logged_in_accounts_pass_via_pane(self):
+        rows, panes, _ = self._go()
+        self.assertIn("遠端 gh 帳號 admin=a1", names(rows, True))
+        self.assertIn("遠端 gh 帳號 builder=a2", names(rows, True))
+        self.assertTrue(panes.scripts)
+
+    def test_not_logged_in_fails_with_fix(self):
+        rows, _, _ = self._go(logged_out=["a2"])
+        bad = [r for r in rows if r[1] == "遠端 gh 帳號 builder=a2"]
+        self.assertFalse(bad[0][0])
+        self.assertIn("gh auth login", bad[0][3])
+
+    def test_temp_pane_is_closed(self):
+        _, panes, _ = self._go()
+        self.assertEqual(len(panes.opened), 1)
+        self.assertEqual(panes.closed, panes.opened)
+
+    def test_temp_pane_closed_even_when_output_never_ends(self):
+        rows, panes, _ = self._go(never_end=True)
+        self.assertEqual(panes.closed, panes.opened)
+        bad = [r for r in rows if r[1].startswith("遠端 gh 帳號") and not r[0]]
+        self.assertTrue(bad)
+        self.assertIn("逾時", bad[0][2])
+
+    def test_garbled_output_is_reported_not_crash(self):
+        rows, panes, _ = self._go(garble=True)
+        self.assertEqual(panes.closed, panes.opened)
+        self.assertTrue([r for r in rows if r[1].startswith("遠端 gh 帳號") and not r[0]])
+
+    def test_pane_split_failure_reports_one_row_and_skips_gh_checks(self):
+        rows, panes, _ = self._go(split_fail=True)
+        bad = [r for r in rows if r[1] == "遠端 gh 檢查（herdr pane）"]
+        self.assertEqual(len(bad), 1)
+        self.assertFalse(bad[0][0])
+        self.assertIn("reconnect", bad[0][3])
+        self.assertFalse([r for r in rows if r[1].startswith("遠端 gh 帳號")])
+
+    def test_echoed_command_is_not_mistaken_for_output(self):
+        rows, panes, _ = self._go()
+        self.assertTrue(any("'<<'+'E:" in s for s in panes.scripts))
+        self.assertTrue(all(r[0] for r in rows if r[1].startswith("遠端 gh 帳號")))
+
+    def test_token_never_printed_or_in_argv(self):
+        rows, panes, calls = self._go()
+        for s in panes.scripts:
+            self.assertIn("Remove-Item Env:GH_TOKEN", s) if "$env:GH_TOKEN=$t" in s else None
+            self.assertNotIn("Write-Output $t", s)
+            self.assertNotIn("echo $t", s)
+        for r in rows:
+            if r[1].startswith("遠端 gh 帳號"):
+                self.assertEqual(r[2], "")
+
+    def test_missing_token_never_falls_back_to_active_account(self):
+        _, panes, _ = self._go()
+        for s in panes.scripts:
+            if "gh auth status" not in s and "$env:GH_TOKEN=$t" in s:
+                self.assertIn("if ($t)", s)
+
+    def test_args_are_single_quoted_for_powershell(self):
+        _, panes, _ = self._go()
+        joined = " ".join(panes.scripts)
+        self.assertIn("'viewerPermission'", joined)
 
 
 class SeparationPreflightTest(unittest.TestCase):
