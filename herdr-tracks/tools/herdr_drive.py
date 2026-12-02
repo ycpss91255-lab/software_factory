@@ -20,8 +20,15 @@ import time
 BOX_DEFAULT = "/home/cyc/seggpt_ws/.cache/agents"
 
 
+MACHINE = None   # 由 --machine 設定；有值時所有 herdr 呼叫都轉發到該已存 SSH machine
+
+
+def hbase():
+    return ["herdr", "--machine", MACHINE] if MACHINE else ["herdr"]
+
+
 def herdr(*args, check=True):
-    p = subprocess.run(["herdr", *args], capture_output=True, text=True)
+    p = subprocess.run([*hbase(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and p.returncode != 0:
         raise RuntimeError(f"herdr {' '.join(args)} 失敗：{p.stderr.strip() or p.stdout.strip()}")
     if p.returncode != 0:
@@ -34,16 +41,43 @@ def herdr(*args, check=True):
 
 
 def agent_status(name):
-    p = subprocess.run(["herdr", "agent", "get", name], capture_output=True, text=True)
+    p = subprocess.run([*hbase(), "agent", "get", name], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if p.returncode != 0:
         return None
     return json.loads(p.stdout)["result"]["agent"]["agent_status"]
 
 
 def screen(name, lines=80):
-    p = subprocess.run(["herdr", "agent", "read", name, "--source", "recent-unwrapped", "--lines", str(lines)],
-                       capture_output=True, text=True)
+    p = subprocess.run([*hbase(), "agent", "read", name, "--source", "recent-unwrapped", "--lines", str(lines)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.stdout
+
+
+SSH = {}   # target / key / home / box（遠端模式）
+
+
+def _ssh_opts():
+    o = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"]
+    if SSH.get("key"):
+        o += ["-i", SSH["key"]]
+    return o
+
+
+def scp_put(local, name):
+    r = subprocess.run(["scp", "-q", *_ssh_opts(), local, f"{SSH['target']}:{SSH['box']}/{name}"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError(f"scp 上傳失敗：{r.stderr.strip()}")
+
+
+def scp_get(name, local):
+    r = subprocess.run(["scp", "-q", *_ssh_opts(), f"{SSH['target']}:{SSH['box']}/{name}", local],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.returncode == 0
+
+
+def ssh_run(cmd):
+    return subprocess.run(["ssh", *_ssh_opts(), SSH["target"], cmd], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 # ---- 最小 JSON Schema 驗證（type/properties/required/items/enum）----
@@ -109,8 +143,12 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    herdr("pane", "run", pane,
-          f"export GH_TOKEN=$(gh auth token --user {a.gh_user}) GH_PROMPT_DISABLED=1; cd {a.cwd}")
+    if MACHINE:   # 遠端為 Windows PowerShell；token 在遠端自己的 gh 現取，不從本機傳
+        herdr("pane", "run", pane,
+              f"$env:GH_TOKEN=(gh auth token --user {a.gh_user}); $env:GH_PROMPT_DISABLED=1; cd {a.cwd}")
+    else:
+        herdr("pane", "run", pane,
+              f"export GH_TOKEN=$(gh auth token --user {a.gh_user}) GH_PROMPT_DISABLED=1; cd {a.cwd}")
     time.sleep(3)
     herdr("agent", "start", a.name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", "--permission-mode", "auto", "-n", a.name)
@@ -129,10 +167,21 @@ def main():
     ap.add_argument("--gh-user", default="ycpss91255-agent")
     ap.add_argument("--cwd", default="/home/cyc/seggpt_ws")
     ap.add_argument("--box", default=BOX_DEFAULT)
+    ap.add_argument("--machine", help="herdr 已存 SSH machine 的 label；有值就在遠端執行 agent")
+    ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 ycpss@172.18.176.1（用 scp 同步 task／schema／結果）")
+    ap.add_argument("--ssh-key", help="免密碼登入用的私鑰路徑")
+    ap.add_argument("--remote-home", help="遠端家目錄絕對路徑（給遠端 agent 看），如 C:/Users/ycpss")
+    ap.add_argument("--remote-box", default="herdr_box", help="遠端暫存目錄（相對家目錄）")
     ap.add_argument("--timeout-s", type=int, default=6 * 3600)
     ap.add_argument("--max-fixes", type=int, default=3)
     a = ap.parse_args()
 
+    global MACHINE
+    if a.machine:
+        if not (a.ssh_target and a.remote_home):
+            sys.exit("--machine 需搭配 --ssh-target 與 --remote-home")
+        MACHINE = a.machine
+        SSH.update(target=a.ssh_target, key=a.ssh_key, box=a.remote_box)
     os.makedirs(a.box, exist_ok=True)
     task = open(a.task_file, encoding="utf-8").read()
     schema = json.load(open(a.schema_file, encoding="utf-8"))
@@ -146,6 +195,8 @@ def main():
         sys.exit(code)
 
     def check_result():
+        if MACHINE:
+            scp_get(os.path.basename(result_path), result_path)
         if not os.path.exists(result_path):
             return None, "結果檔不存在"
         try:
@@ -162,9 +213,19 @@ def main():
 
     ensure_agent(a)
 
+    rbase = f"{a.remote_home}/{a.remote_box}" if MACHINE else None
+    task_ref = f"{rbase}/{os.path.basename(a.task_file)}" if MACHINE else a.task_file
+    schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
+    result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
+
     def submit(extra=""):
-        msg = (f"請完整閱讀並執行 {a.task_file}。完成後把結果以 JSON 寫到 {result_path}，"
-               f"必須符合 JSON Schema {a.schema_file}。{extra}最後只回覆 DONE。")
+        if MACHINE:
+            rb = a.remote_box.replace("/", "\\")
+            ssh_run(f"if not exist {rb} mkdir {rb}")  # 遠端預設 shell 為 cmd
+            scp_put(a.task_file, os.path.basename(a.task_file))
+            scp_put(a.schema_file, os.path.basename(a.schema_file))
+        msg = (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}，"
+               f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
         # --wait 會先確認 agent 開始動作，避免剛送出時仍是 idle 被誤判為「完成但沒結果」
         r = herdr("agent", "prompt", a.name, msg, "--wait", "--timeout", "600000", check=False)
         if "agent_prompt_stalled" in json.dumps(r):
