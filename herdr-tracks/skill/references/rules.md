@@ -42,7 +42,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 ## 角色分工（預設）
 
 - research：claude 驅動 agy 查資料，結果貼回該 issue。
-- build：claude supervisor 在獨立 git worktree 啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
+- build：claude supervisor 在該 issue 專屬的 `<name>_ws/.worktree/<type>-<issue>-<slug>`（見 `worktree.md`）啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
 - review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，用 `gh pr review --comment` 留言。
 - fix：有 blocker／major 時 supervisor 驅動 builder 以 TDD 修。
 - 明顯不可行就把原因記在 issue 並停止。
