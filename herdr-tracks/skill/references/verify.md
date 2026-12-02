@@ -1,0 +1,64 @@
+# 如何驗證
+
+## 單元測試（不連真實主機、不跑真實 agent）
+
+在 `herdr-tracks/` 目錄：
+
+```
+python3 -I -m unittest discover -s tests -v
+```
+
+預期：`Ran 19 tests ... OK`（`test_drive.py` 10 個、`test_preflight.py` 9 個）。只需 Python 3.11 以上（用到 `tomllib`），不需額外套件。
+
+## 預檢
+
+```
+python3 -I tools/preflight.py config.example.toml
+```
+
+範例檔的 repo 是佔位字串 `owner/repo`，所以會有 1 項不通過（17/18）；換成真實 repo 後應全數通過。
+
+## Windows 端對端
+
+前置：已完成 `references/remote-windows.md`，遠端有一個已信任的資料夾，且該資料夾的 pane 內已有 claude agent（或讓 driver 啟動）。
+
+task.md：
+
+```
+這是連線測試。不要修改任何檔案，只需回報目前的作業系統名稱與目前工作目錄。
+```
+
+schema.json：
+
+```
+{"type":"object","required":["os","cwd"],"properties":{"os":{"type":"string"},"cwd":{"type":"string"}}}
+```
+
+執行：
+
+```
+python3 -I tools/herdr_drive.py --name ctest-claude --task-file $PWD/task.md --schema-file $PWD/schema.json \
+  --use-pane <遠端 pane id> --machine <label> --ssh-target <user@host> --ssh-key ~/.ssh/id_ed25519_herdr \
+  --remote-home C:/Users/<user> --remote-box <遠端工作資料夾>/.box --cwd 'C:\Users\<user>\<遠端工作資料夾>' \
+  --box $PWD/.box --timeout-s 240
+```
+
+預期輸出（欄位值依機器而異）：
+
+```
+{"status": "ok", "result": {"os": "Windows 11 Pro (win32, 10.0.26300)", "cwd": "C:\\Users\\<user>\\<遠端工作資料夾>"}, "cached": false}
+```
+
+相同參數重跑：`"cached": true`，不會重新交派。
+
+## 免密碼登入與傳檔
+
+```
+ssh -i ~/.ssh/id_ed25519_herdr -o IdentitiesOnly=yes -o BatchMode=yes <user@host> 'echo ok'
+scp -i ~/.ssh/id_ed25519_herdr -o IdentitiesOnly=yes -o BatchMode=yes -q <本機檔> <user@host>:<相對家目錄的路徑>
+```
+
+## 本次已驗證 vs 未驗證
+
+- 已驗證：herdr 轉發（agent list／pane list／pane run／agent start／prompt --wait／wait）、免密碼 SSH、scp 雙向、driver 端對端 `status: ok`。
+- 未驗證：遠端 pane 以遠端 `gh auth token` 設定 `GH_TOKEN`（遠端 gh 帳號未登入）、codex 與 agy 在 herdr 下的批准與完成偵測（#88）。
