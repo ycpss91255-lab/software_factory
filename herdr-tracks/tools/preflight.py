@@ -3,6 +3,9 @@
 用法：preflight.py [config.toml]    結束碼 0=全過、1=有失敗"""
 import json, os, shutil, subprocess, sys, tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import roles  # noqa: E402
+
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
 PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMIN": 5}
 # 各角色對目標 repo 的最低權限；可用設定檔 [forge.min_permission] 覆寫
@@ -86,6 +89,22 @@ def collect(cfg, run=run, which=shutil.which):
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
     # forge
     f = cfg.get("forge", {})
+    # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測
+    try:
+        accts = roles.resolve_accounts(cfg)
+        pairs = f.get("separation")
+        pairs = [tuple(p) for p in pairs] if pairs is not None else list(roles.DEFAULT_SEPARATION)
+        bad = {(a, b): acct for a, b, acct in roles.check_separation(cfg)}
+        for a, b in pairs:
+            if a in accts and b in accts:
+                name = f"帳號分離：{a}≠{b}"
+                if (a, b) in bad:
+                    add(False, name, f"兩個角色都用 {bad[(a, b)]}",
+                        f"把 {a} 或 {b} 改用不同的 GitHub 帳號（[forge.accounts]；未設定的角色會回退到 supervisor）")
+                else:
+                    add(True, name, f"{accts[a]} ≠ {accts[b]}")
+    except ValueError as e:
+        add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱")
     if f.get("type", "github") == "github":
         if which("gh"):
             tokens = {}   # 只留在記憶體，用於帶入環境變數；絕不寫檔、不印出
