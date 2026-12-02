@@ -26,7 +26,8 @@ class LoadTest(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
         f = os.path.join(d, "policy.toml")
-        open(f, "w", encoding="utf-8").write(text)
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(text)
         return f
 
     def test_invalid_regex_rejected(self):
