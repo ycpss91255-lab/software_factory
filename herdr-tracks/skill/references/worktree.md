@@ -4,7 +4,7 @@
 
 ```
 <name>_ws/
-├── src/                      只放最新 main；不在這裡修改或 commit
+├── src/                      只放最新預設分支（多數 repo 是 main；software_factory 是 agent）；不在這裡修改或 commit
 └── .worktree/<branch>/       一個 issue 一個 worktree（分支名的 / 轉為 -）
 ```
 
@@ -61,4 +61,4 @@ PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`�
 
 ## 預檢
 
-設定檔有 `[workspace] ws_dir` 才檢查（唯讀，不建立目錄、不改 index）：`src` 是 git 工作樹、`src` 在 main 且沒有未提交變更、所有 worktree 都在 `.worktree` 底下、目錄名與分支名一致。補法見 `preflight.md`。
+設定檔有 `[workspace] ws_dir` 才檢查（唯讀，不建立目錄、不改 index）：`src` 是 git 工作樹、`src` 在預設分支（`[workspace] default_branch` 優先，否則以 admin 帳號查 repo，#165；查不到標「無法判定」不算失敗）且沒有未提交變更、所有 worktree 都在 `.worktree` 底下、目錄名與分支名一致。補法見 `preflight.md`。

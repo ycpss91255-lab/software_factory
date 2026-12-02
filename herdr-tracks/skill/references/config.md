@@ -41,6 +41,7 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 [workspace]             # 可省略；有填 ws_dir 預檢才檢查佈局（唯讀）
 # ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
 # worktree_dir = ".worktree"  # 單一目錄名，預設隱藏目錄 .worktree（owner 於 #26 決定）
+# default_branch = "main"     # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 
 [policy]                # 可省略；操作邊界政策檔（#161），沒填就用隨 skill 提供的預設政策
 # file = "<路徑>/policy.toml"  # 格式與預設值見 boundaries.md
