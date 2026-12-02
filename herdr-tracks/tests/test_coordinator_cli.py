@@ -157,5 +157,120 @@ class SourceTest(unittest.TestCase):
             self.assertNotIn(bad, src)
 
 
+class DispatchPassThroughTest(Env):
+    """#169：branch-type 與 no-behavior 要傳給 lead_run.py，純文件 issue 才不會用 feat 且要求 Test seams。"""
+
+    def _cmd(self, extra):
+        seen = {}
+
+        def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
+            seen["cmd"] = kw.get("cmd")
+            return f"i{issue}-claude-lead"
+        rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
+                     "--cwd", self.tmp, "--state", self.state, *extra], launcher=launcher, now=1)
+        self.assertEqual(rc, 0)
+        return seen["cmd"]
+
+    def test_defaults_add_nothing(self):
+        cmd = self._cmd([])
+        self.assertNotIn("--branch-type", cmd)
+        self.assertNotIn("--no-behavior", cmd)
+
+    def test_branch_type_passed_through(self):
+        self.assertIn("--branch-type docs", self._cmd(["--branch-type", "docs"]))
+
+    def test_no_behavior_passed_through(self):
+        self.assertIn("--no-behavior", self._cmd(["--no-behavior"]))
+
+    def test_bad_branch_type_rejected(self):
+        with self.assertRaises(SystemExit):
+            self._cmd(["--branch-type", "weird"])
+
+
+class FakeHerdr:
+    """記錄呼叫的假 herdr；agent／tab 清單可預設。"""
+
+    def __init__(self, agents=(), tabs=()):
+        self.calls = []
+        self.agents, self.tabs = list(agents), list(tabs)
+
+    def __call__(self, argv):
+        argv = [a for a in argv if a not in ("--machine",)]
+        self.calls.append(argv)
+        if argv[:2] == ["agent", "list"]:
+            return 0, json.dumps({"result": {"agents": self.agents}})
+        if argv[:2] == ["tab", "list"]:
+            return 0, json.dumps({"result": {"tabs": self.tabs}})
+        return 0, ""
+
+    def closed(self):
+        return [c for c in self.calls if c[1] == "close"]
+
+
+class DispatchFailureTest(Env):
+    ARGV = ["dispatch", "--config", "{cfg}", "--issue", "7", "--slug", "demo", "--ws", "{tmp}/p_ws", "--cwd", "{tmp}",
+            "--state", "{state}"]
+
+    def argv(self):
+        return [a.format(cfg=self.cfg, tmp=self.tmp, state=self.state) for a in self.ARGV]
+
+    def failing(self, msg="herdr agent start i7-claude-lead 失敗：agent_not_ready: blocked during startup"):
+        def launcher(*a, **k):
+            raise RuntimeError(msg)
+        return launcher
+
+    def test_failure_records_blocked_and_exit_5(self):
+        h = FakeHerdr()
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=100)
+        self.assertEqual(rc, 5)
+        t = coordinator.StatusTable.load(self.state)
+        self.assertEqual(t.rows[7]["state"], "被擋")
+        res = json.loads(out)
+        self.assertEqual(res["blocked"], 7)
+        self.assertEqual(res["reason"], "agent_not_ready")
+        self.assertTrue(res["hint"])
+
+    def test_failure_closes_own_tab_and_panes_only(self):
+        h = FakeHerdr(
+            agents=[{"name": "i7-claude-lead", "tab_id": "t7", "pane_id": "p7"},
+                    {"name": "i8-claude-lead", "tab_id": "t8", "pane_id": "p8"}],
+            tabs=[{"tab_id": "t7", "label": "󰄛 i7"}, {"tab_id": "t8", "label": "i8"}, {"tab_id": "t9", "label": "mine"}])
+        rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(rc, 5)
+        self.assertEqual(h.closed(), [["tab", "close", "t7"]])
+        self.assertEqual(json.loads(out)["closed"], ["tab t7"])
+
+    def test_orphan_pane_of_own_agent_is_closed(self):
+        h = FakeHerdr(agents=[{"name": "i7-claude-lead", "tab_id": "tx", "pane_id": "p7"}], tabs=[])
+        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(h.closed(), [["pane", "close", "p7"]])
+
+    def test_tab_with_foreign_agent_is_kept(self):
+        h = FakeHerdr(agents=[{"name": "i7-claude-lead", "tab_id": "t7", "pane_id": "p7"},
+                              {"name": "user-shell", "tab_id": "t7", "pane_id": "p9"}],
+                      tabs=[{"tab_id": "t7", "label": "i7"}])
+        cli(self.argv(), launcher=self.failing(), run=h, now=1)
+        self.assertEqual(h.closed(), [["pane", "close", "p7"]])
+
+    def test_unknown_failure_has_generic_reason(self):
+        h = FakeHerdr()
+        rc, out = cli(self.argv(), launcher=self.failing("boom"), run=h, now=1)
+        self.assertEqual(rc, 5)
+        self.assertEqual(json.loads(out)["reason"], "launch_failed")
+
+    def test_cleanup_failure_is_reported_not_raised(self):
+        def bad(argv):
+            raise OSError("herdr gone")
+        rc, out = cli(self.argv(), launcher=self.failing(), run=bad, now=1)
+        self.assertEqual(rc, 5)
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "被擋")
+        self.assertIn("cleanup_error", json.loads(out))
+
+    def test_blocked_notifies_once(self):
+        cli(self.argv(), launcher=self.failing(), run=FakeHerdr(), now=1)
+        t = coordinator.StatusTable.load(self.state)
+        self.assertEqual(t.pop_notification(), "#7 被擋")
+
+
 if __name__ == "__main__":
     unittest.main()
