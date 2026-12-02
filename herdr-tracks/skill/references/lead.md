@@ -66,3 +66,9 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 全程沒有讀 issue 內文。
 6. 另跑一次故意讓閘門連續失敗，確認上報（`needs-owner` label 加決策請求留言）。
 
+
+## 設定檔路徑的傳遞（#174）
+- `coordinator.py dispatch` 啟動 lead 時，指令前綴 `HERDR_TRACKS_CONFIG=<設定檔路徑>`（路徑經 shlex.quote，只傳路徑、不傳 token），lead 的 pane 內即可使用。前綴是 POSIX shell 語法；Windows 遠端的 lead 尚不支援（`lead_run.py` 本身不支援 `--machine`）。
+- `lead_run.py` 以自己的 `--config` 為準：呼叫 `worktree-add.sh` 時以 `env HERDR_TRACKS_CONFIG=<--config>` 帶入（與 `WT_DIR_NAME` 並存），不讀取環境中的其他值，也就不會被環境變數覆寫成別的檔案。
+- 清理時 `cleanup.py` 帶 `--trust-script <tools>/trust.py`，移除該 worktree 的信任記錄；沒給 `--config` 就不帶。
+- `[trust] auto_worktrees` 未開啟時，`trust.py --auto-config` 不寫任何信任記錄，只提示「此路徑尚未信任」。
