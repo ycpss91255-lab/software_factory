@@ -53,3 +53,15 @@ remote_home = "C:/Users/<user>"
 - **可 import 的介面**（供 workflow 使用）：`tools/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
 - agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。
+
+## 給 workflow 的解析結果
+
+workflow 不自己實作角色與帳號規則，只讀 `tools/roles.py` 的輸出：
+
+```
+python3 -I tools/roles.py <設定檔>      # 輸出 JSON：roles、accounts、separation_violations、start_args
+```
+
+- 結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤（stdout 為 `{"error": ...}`）。
+- 把輸出整份放進 workflow 的 `args.resolved`；`separation_violations` 非空時 workflow 會拒絕執行，連 dry-run 也一樣。
+- `start_args` 內的 `{name}` 由 workflow 代入 agent 名稱。
