@@ -201,6 +201,15 @@ class PermissionTest(unittest.TestCase):
         f2 = dict(f, min_permission={"supervisor": "READ"})
         self.assertEqual(names(self._local({"forge": f2}, perms={"a3": "READ"}), False), [])
 
+    def test_lead_default_requires_write(self):
+        f = dict(CFG["forge"], accounts={"admin": "a1", "lead": "a4"})
+        self.assertEqual(names(self._local({"forge": f}, perms={"a4": "WRITE"}), False), [])
+        self.assertIn("權限 lead=a4", names(self._local({"forge": f}, perms={"a4": "TRIAGE"}), False))
+
+    def test_lead_separation_rows(self):
+        f = dict(CFG["forge"], accounts={"admin": "a1", "lead": "b1", "builder": "b1"})
+        self.assertIn("帳號分離：builder≠lead", names(self._local({"forge": f}), False))
+
     def test_builder_default_requires_write(self):
         rows = self._local(perms={"a2": "READ"})
         bad = [r for r in rows if not r[0]]

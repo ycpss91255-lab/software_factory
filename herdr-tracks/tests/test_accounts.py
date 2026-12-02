@@ -80,5 +80,44 @@ class SeparationTest(unittest.TestCase):
         self.assertEqual(roles.check_separation(c), [("reviewer", "admin", "a")])
 
 
+LEAD = {"admin": "a", "lead": "l", "builder": "b"}
+
+
+class LeadRoleTest(unittest.TestCase):
+    def test_lead_is_a_known_role(self):
+        self.assertIn("lead", roles.ACCOUNT_ROLES)
+        self.assertEqual(roles.resolve_accounts(cfg(LEAD))["lead"], "l")
+
+    def test_lead_does_not_fall_back_to_other_accounts(self):
+        r = roles.resolve_accounts(cfg({"admin": "a", "builder": "b", "reviewer": "r"}))
+        self.assertNotIn("lead", r)
+
+    def test_supervisor_is_alias_of_lead(self):
+        r = roles.resolve_accounts(cfg(BASE))
+        self.assertEqual(r["lead"], "s")
+
+    def test_explicit_lead_wins_over_supervisor(self):
+        r = roles.resolve_accounts(cfg(dict(BASE, lead="l")))
+        self.assertEqual(r["lead"], "l")
+
+    def test_builder_equals_lead_fails(self):
+        v = roles.check_separation(cfg(dict(LEAD, lead="b")))
+        self.assertIn(("builder", "lead", "b"), v)
+
+    def test_lead_equals_reviewer_fails(self):
+        v = roles.check_separation(cfg(dict(LEAD, reviewer="l")))
+        self.assertIn(("lead", "reviewer", "l"), v)
+
+    def test_builder_equals_tester_still_fails_with_lead(self):
+        v = roles.check_separation(cfg(dict(LEAD, tester="b")))
+        self.assertIn(("builder", "tester", "b"), v)
+
+    def test_distinct_lead_passes(self):
+        self.assertEqual(roles.check_separation(cfg(dict(LEAD, reviewer="r", tester="t"))), [])
+
+    def test_legacy_supervisor_reviewer_fallback_not_flagged_as_lead_reviewer(self):
+        self.assertNotIn(("lead", "reviewer", "s"), roles.check_separation(cfg(BASE)))
+
+
 if __name__ == "__main__":
     unittest.main()
