@@ -33,6 +33,10 @@ def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:
                                   "parent": {"name": name, "owner": {"login": owner}}}), ""
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
+        if args[:1] == ["api"] and args[1:2] != ["-i"]:   # #96 合併方式與 main 保護（唯讀 GET）
+            if args[1].endswith("/rules/branches/main"):
+                return 0, json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]), ""
+            return 0, json.dumps({"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}), ""
         if args[0] == "api":
             head = "HTTP/2.0 200 OK\r\n" + (f"X-Oauth-Scopes: {scopes}\r\n" if scopes is not None else "")
             return 0, head + "\r\n{}", ""
@@ -48,7 +52,7 @@ def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:
             return 0, json.dumps(machines if machines is not None else []), ""
         if cmd[:3] == ["gh", "auth", "token"]:
             return 0, "tok-" + cmd[4], ""
-        if cmd[0] == "gh" and cmd[1:3] in (["repo", "view"], ["api", "-i"]):
+        if cmd[0] == "gh" and (cmd[1:3] == ["repo", "view"] or cmd[1:2] == ["api"]):
             acct = (env or {}).get("GH_TOKEN", "tok-a1")[4:]
             return gh(cmd[1:], acct, perms)
         if cmd[0] == "ssh" and "&& gh " in line:

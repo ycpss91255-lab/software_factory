@@ -19,6 +19,8 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
 | fork `builder=<帳號>` | builder 帳號下沒有目標 repo 的 fork、fork 的父 repo 不符，或對 fork 沒有 WRITE：由 builder 帳號自己 `gh repo fork <repo> --clone=false`（預檢不代建） |
+| 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
+| `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
 | SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md） |
@@ -33,6 +35,6 @@ python3 -I tools/preflight.py herdr-tracks.toml
 
 ## 行為保證
 
-權限類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 由遠端 cmd 以 `for /f` 取出後只存在該行程的環境變數內。
+權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 由遠端 cmd 以 `for /f` 取出後只存在該行程的環境變數內。
 
 `tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。

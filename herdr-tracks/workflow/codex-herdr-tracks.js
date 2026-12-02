@@ -73,6 +73,7 @@ const RULES = `
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方、不改 git 全域設定。
   supervisor=${supAcct}、builder=${builderAcct || '（未設定）'}、reviewer=${ACCT.reviewer || supAcct}${ACCT.tester ? '、tester=' + ACCT.tester : ''}。立場相對的角色絕不共用帳號。
 - issue 的開立與 parent/sub 關係只由 admin（${ACCT.admin || '主控帳號'}）處理：agent 不開 issue、不連結 sub-issue、不合併 PR、不排 merge queue。
+- 合併規則：只允許 merge commit（由 admin 以 gh pr merge --merge 合併；不 squash、不 rebase）；不直接 push 到 ${base}，所有變更先有 issue、再以 feature branch 開 PR。
 - 一個 issue 一個 PR（Closes #<issue>）；git push 一律用：
   git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user ${builderAcct})"; }; f' push <remote> <branch>
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
