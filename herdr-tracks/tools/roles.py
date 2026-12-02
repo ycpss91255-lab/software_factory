@@ -35,6 +35,57 @@ def kind_for(role, roles):
     return roles[role]
 
 
+# ---- model／effort：角色 → 設定（未指定 = 該 agent 的預設值，不傳參數）----
+# 可指定設定的角色：[roles] 的角色，加上 tester（沿用 review 的 agent）與 driver（薄驅動，claude）
+AGENT_SETTING_ROLES = tuple(DEFAULT_ROLES) + ("tester", "driver")
+_KIND_ROLE_FALLBACK = {"tester": "review"}   # tester 的 agent 沿用 review 角色
+DRIVER_KIND = "claude"
+
+
+def load_agent_settings(cfg):
+    """設定檔 [agents.<角色>] 的 model／effort → {角色: {"model": str|None, "effort": str|None}}。
+    空字串視為未指定；未知角色或非字串丟 ValueError。"""
+    given = (cfg or {}).get("agents", {}) or {}
+    for role in given:
+        if role not in AGENT_SETTING_ROLES:
+            raise ValueError(f"未知的 agent 設定角色 {role!r}；可用角色：{', '.join(AGENT_SETTING_ROLES)}")
+    out = {}
+    for role in AGENT_SETTING_ROLES:
+        one = given.get(role, {}) or {}
+        cur = {}
+        for key in ("model", "effort"):
+            v = one.get(key)
+            if v is not None and not isinstance(v, str):
+                raise ValueError(f"[agents.{role}] {key} 必須是字串，目前是 {type(v).__name__}")
+            cur[key] = v or None
+        out[role] = cur
+    return out
+
+
+def settings_for(cfg):
+    """每個角色的 agent 種類與啟動參數：{角色: {"kind", "model", "effort", "args"}}。
+    設定不被該 agent 支援時丟 ValueError（訊息含角色）。"""
+    import os
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+        sys.path.insert(0, here)
+    from herdr_drive import settings_args
+    kinds = load_roles(cfg)
+    out = {}
+    for role, st in load_agent_settings(cfg).items():
+        if role == "driver":
+            kind = DRIVER_KIND
+        else:
+            kind = kinds[_KIND_ROLE_FALLBACK.get(role, role)]
+        try:
+            args = settings_args(kind, st["model"], st["effort"])
+        except ValueError as e:
+            raise ValueError(f"角色 {role}：{e}") from None
+        out[role] = {"kind": kind, "model": st["model"], "effort": st["effort"], "args": args}
+    return out
+
+
 # ---- GitHub 帳號：角色 → 帳號 ----
 ACCOUNT_ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
 # 未指定時回退到 supervisor 的帳號（admin、builder、tester 不回退）
@@ -78,6 +129,7 @@ def resolve_all(cfg):
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
+        "agent_settings": settings_for(cfg),
     }
 
 
