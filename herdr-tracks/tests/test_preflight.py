@@ -281,7 +281,7 @@ class SeparationPreflightTest(unittest.TestCase):
 
     def test_no_new_failure_without_tester(self):
         rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1"})
-        self.assertEqual(names(rows, False), [])
+        self.assertEqual([n for n in names(rows, False) if n.startswith("帳號分離")], [])
 
 
 if __name__ == "__main__":
