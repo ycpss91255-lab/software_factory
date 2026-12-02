@@ -10,8 +10,9 @@
 連結 sub-issue（owner 帳號，REST）：
 
 ```
-pid=<parent 編號>; cid=$(gh api repos/<owner>/<repo>/issues/<子編號> --jq .id)
-gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F sub_issue_id=$cid
+export GH_TOKEN=$(gh auth token --user <admin 帳號>)   # 只對本行程有效，不改 active 帳號
+pid=<parent 編號>; cid=$(GH_TOKEN=$GH_TOKEN gh api repos/<owner>/<repo>/issues/<子編號> --jq .id)
+GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F sub_issue_id=$cid
 ```
 
 查進度：`gh api repos/<owner>/<repo>/issues/<parent> --jq '.sub_issues_summary'`。
