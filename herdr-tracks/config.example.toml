@@ -24,8 +24,9 @@ builder    = "ycpss91256-agent"
 
 [forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN"   # 預設
-# supervisor = "READ"       # 預設
-# builder    = "READ"       # 預設；另要求 builder 帳號下有 fork 且對 fork 有 WRITE
+# supervisor = "TRIAGE"     # 預設（reviewer、tester、researcher 預設也是 TRIAGE）
+# builder    = "WRITE"      # 預設；直接推 feature branch 到主 repo，不使用 fork（#53）
+# agent 帳號（admin 以外）不得是 repo 的 admin，也不得在 ruleset 的 bypass 名單
 
 # 可省略；要在遠端機器跑就填
 [machine]

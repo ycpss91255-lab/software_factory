@@ -15,10 +15,11 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | agent CLI：claude／codex／agy | 安裝該 CLI 並確認在 PATH |
 | gh 帳號 `<角色>=<帳號>` | 使用者自己 `gh auth login` 登入該帳號（不用 `gh auth switch`） |
 | repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
-| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（預設 admin≥MAINTAIN、supervisor≥READ、builder≥READ）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
+| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
-| fork `builder=<帳號>` | builder 帳號下沒有目標 repo 的 fork、fork 的父 repo 不符，或對 fork 沒有 WRITE：由 builder 帳號自己 `gh repo fork <repo> --clone=false`（預檢不代建） |
+| 最小權限 `<角色>=<帳號>` | agent 帳號（admin 以外的角色）對 repo 是 ADMIN：agent 不得為 admin（admin 可繞過分支保護）。請 owner 把該帳號降到 WRITE 以下，且不要放進 ruleset 的 bypass 名單 |
+| ruleset bypass 名單 | 以 admin 帳號唯讀讀取 ruleset 的 bypass actor。**只回報、不當作失敗**：讀不到（需 admin 權限）或有 bypass actor 時顯示「無法判定」並列出類型，因為無法把 actor 對應到個別帳號；請 owner 自行確認 agent 帳號不在其中 |
 | gh 呼叫皆帶明確帳號 | `tools/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I tools/ghscan.py` |
 | gh active 帳號／遠端 gh active 帳號（資訊列） | 只顯示目前 gh 的 active 帳號（`gh auth status`），**永遠視為通過、不影響結束碼**。active 帳號不在設定檔任何角色中就提示「與本工具無關，可自由切換」；在其中也註明本工具不依賴它。提醒：同一台機器上 `gh auth logout` 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失（「gh 帳號」登入檢查會偵測到）。遠端與本機的 active 各自獨立 |
 | 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
@@ -31,14 +32,14 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
 | 遠端 gh 帳號 <角色>=<帳號> | 在遠端的**互動終端機**自己 `gh auth login` 登入該帳號；預檢在 herdr 遠端臨時 pane 內只看 `gh auth token --user` 是否取得 token，token 不離開遠端 |
 | 遠端 gh 檢查（herdr pane） | 臨時 pane 建不起來時的唯一一列失敗，並略過其餘遠端 gh 檢查；確認遠端 herdr 在跑，必要時由使用者執行 `herdr machine reconnect <label>` |
-| 遠端 權限／token scope／fork | 與本機相同的三項檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗；同樣在 herdr 遠端 pane 內執行 |
+| 遠端 權限／token scope／最小權限 | 與本機相同的檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗；同樣在 herdr 遠端 pane 內執行 |
 
 權限檢查只在該帳號已登入時進行（未登入先補登入）。
 
 
 ## 行為保證
 
-權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 在 herdr 遠端臨時 pane（互動 session）內以 `gh auth token --user` 取出，只存在 pane 內的環境變數，用完即 `Remove-Item Env:GH_TOKEN`；沒有 token 時直接回報未登入，**不會退回 active 帳號**。臨時 pane 用完一定關閉（含逾時與輸出無法解析的路徑）。
+權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 issue、留言，也不修改任何 repo 設定。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 在 herdr 遠端臨時 pane（互動 session）內以 `gh auth token --user` 取出，只存在 pane 內的環境變數，用完即 `Remove-Item Env:GH_TOKEN`；沒有 token 時直接回報未登入，**不會退回 active 帳號**。臨時 pane 用完一定關閉（含逾時與輸出無法解析的路徑）。
 
 `tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。
 
@@ -51,6 +52,6 @@ python3 -I tools/preflight.py herdr-tracks.toml
 Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有互動式登入的 session 讀得到。經 SSH（非互動）執行 `gh auth status`，每個帳號都會顯示 `The token in default is invalid`；在 herdr 遠端 pane 內執行同一個指令則顯示 `Logged in ... (keyring)`。所以：
 
 - SSH 只用於免密碼登入、scp 傳檔、遠端 CLI 是否存在（`where <cmd>`）
-- 遠端 gh 的登入、權限、scope、fork、active 帳號一律在 herdr 遠端臨時 pane 內檢查
+- 遠端 gh 的登入、權限、scope、active 帳號一律在 herdr 遠端臨時 pane 內檢查
 - 輸出以 `<<B:nonce>>`／`<<E:nonce:rc>>` 標記截取；回顯的指令行把標記拆開，不會被誤認為輸出
 - Linux／macOS 遠端的行為未另行驗證

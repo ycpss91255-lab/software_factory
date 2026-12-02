@@ -17,7 +17,8 @@
 
 - codex 的 sandbox 連不到 docker socket，每個指令需個別批准（supervisor 只按單次 `y`）。
 - workflow 原生 subagent 無法中途傳訊；要改規則必須停掉重啟。herdr pane 內的 agent 可即時引導。
-- agent 帳號（pull-only）不能連結 sub-issue、不能開 issue，必須由 owner 帳號處理。
+- sub-issue 連結只由 owner 帳號（admin）處理。#53 實測：只有 pull 權限的 agent 無法建立 sub-issue 關聯；agent 至少要 triage（builder 要 write），但 agent 不開 issue、不連結 sub-issue、不合併，由 admin 處理。
+- 不使用 fork：seggpt 專案原本讓 agent 只有 pull、把分支推到自己的 fork 再開 PR；本工具依 #53 改成 builder 有 write、直接推 feature branch 到主 repo（`push origin <branch>`）。fork 的 PR 會被視為外部 PR，受 #83（外部 PR 不可用 self-hosted runner）限制；同 repo 的 feature branch 不受影響。代價是 builder 對主 repo 有寫入權，所以 `main` 必須有 ruleset（需 PR、禁直接 push 與 force push，見 #96），agent 帳號不得為 admin、不得在 bypass 名單。
 - 預設不要讓 agent 修改 SSH 授權、`~/.bashrc`、`curl | sh`；使用者明確允許才做。
 
 ## 全域 Bash hook（global_guard）

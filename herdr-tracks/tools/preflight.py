@@ -9,8 +9,11 @@ import roles  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
 PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMIN": 5}
-# 各角色對目標 repo 的最低權限；可用設定檔 [forge.min_permission] 覆寫
-DEFAULT_MIN = {"admin": "MAINTAIN", "supervisor": "READ", "builder": "READ"}
+# 各角色對目標 repo 的最低權限（依 #53）；可用設定檔 [forge.min_permission] 覆寫
+# builder 直接推 feature branch 到主 repo 並開 PR，需要 write；管理 issue 與 sub-issue 需要 triage 以上；
+# admin 負責合併與連結 sub-issue。agent 帳號（admin 以外的角色）不得為 admin。
+DEFAULT_MIN = {"admin": "MAINTAIN", "supervisor": "TRIAGE", "builder": "WRITE",
+               "tester": "TRIAGE", "reviewer": "TRIAGE", "researcher": "TRIAGE"}
 
 
 def run(cmd, timeout=15, env=None):
@@ -150,16 +153,38 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
     else:
         add(bool(scopes & {"repo", "public_repo"}), f"{prefix}token scope {role}={acct}", ", ".join(sorted(scopes)),
             f"請 {acct} 自己重新登入並加上 repo scope：gh auth refresh -s repo")
-    if role == "builder":
-        name = repo.split("/")[-1]
-        rc, out, _ = gh(["repo", "view", f"{acct}/{name}", "--json", "viewerPermission,isFork,parent"])
+    if role != "admin" and perm == "ADMIN":
+        # #53：agent 帳號不可為 admin（admin 可繞過分支保護，等於沒有保護）
+        add(False, f"{prefix}最小權限 {role}={acct}", "ADMIN",
+            f"agent 帳號不得為 admin：請 owner 把 {acct} 對 {repo} 的權限降到 {need}（write 以下），且不要放進 ruleset 的 bypass 名單")
+
+
+def check_ruleset_bypass(add, f, gh):
+    """唯讀：只用 GET。列出 ruleset 的 bypass 名單；無法對應到個別帳號，所以只回報事實，
+    讀不到或有 bypass actor 時標「無法判定」（不當作失敗），請 owner 自行確認 agent 帳號不在其中。"""
+    repo = f["repo"]
+    name = "ruleset bypass 名單"
+    rc, out, _ = gh(["api", f"repos/{repo}/rulesets"])
+    lst = _json(out) if rc == 0 else None
+    if not isinstance(lst, list):
+        add(True, name, "無法判定（讀不到 ruleset：需要 admin 權限，或 repo 沒有啟用）")
+        return
+    kinds = []
+    for r in lst:
+        rid = r.get("id") if isinstance(r, dict) else None
+        if rid is None:
+            continue
+        rc, out, _ = gh(["api", f"repos/{repo}/rulesets/{rid}"])
         d = _json(out) if rc == 0 else None
-        d = d if isinstance(d, dict) else {}
-        par = d.get("parent") or {}
-        parent = f"{(par.get('owner') or {}).get('login', '')}/{par.get('name', '')}".lower()
-        ok = bool(d.get("isFork")) and parent == repo.lower() and PERM_RANK.get(d.get("viewerPermission"), 0) >= PERM_RANK["WRITE"]
-        add(ok, f"{prefix}fork {role}={acct}", f"{acct}/{name}" if rc == 0 else "找不到 fork",
-            f"請 {acct} 自己執行 gh repo fork {repo} --clone=false（預檢不會替你建立）")
+        if not isinstance(d, dict):
+            add(True, name, f"無法判定（讀不到 ruleset {rid} 的細節）")
+            return
+        kinds += [str(a.get("actor_type", "?")) for a in d.get("bypass_actors") or [] if isinstance(a, dict)]
+    if not kinds:
+        add(True, name, "沒有 bypass actor" if lst else "沒有 ruleset")
+    else:
+        add(True, name, f"無法判定哪些帳號受影響（{len(kinds)} 個 bypass actor，類型：{', '.join(sorted(set(kinds)))}）；"
+                        "請 owner 確認 agent 帳號不在其中")
 
 
 def check_merge_policy(add, f, gh):
@@ -283,6 +308,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
                     check_merge_policy(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                    check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:
                         check_permissions(add, role, acct, f,

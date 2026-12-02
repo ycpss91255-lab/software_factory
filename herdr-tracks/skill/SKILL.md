@@ -37,4 +37,4 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 
 ## 限制
 
-目前只支援 GitHub；GitLab 尚未實作（#91）。角色分配（#88）：設定檔、`roles.py` 與 `herdr_drive.py --kind` 已完成；流程腳本（#89）已改為一個 issue 一次、角色與帳號依 `roles.py` 解析結果、含 tester 階段與 `dryRun`；尚未對真實 repo 完整實跑。
+目前只支援 GitHub；GitLab 尚未實作（#91）。權限對齊 #53：builder=write、其餘 triage、agent 不得為 admin，不使用 fork（#112）。角色分配（#88）：設定檔、`roles.py` 與 `herdr_drive.py --kind` 已完成；流程腳本（#89）已改為一個 issue 一次、角色與帳號依 `roles.py` 解析結果、含 tester 階段與 `dryRun`；尚未對真實 repo 完整實跑。

@@ -75,7 +75,7 @@ const RULES = `
 - issue 的開立與 parent/sub 關係只由 admin（${ACCT.admin || '主控帳號'}）處理：agent 不開 issue、不連結 sub-issue、不合併 PR、不排 merge queue。
 - 合併規則：只允許 merge commit（由 admin 以 gh pr merge --merge 合併；不 squash、不 rebase）；不直接 push 到 ${base}，所有變更先有 issue、再以 feature branch 開 PR。
 - 一個 issue 一個 PR（Closes #<issue>）；git push 一律用：
-  git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user ${builderAcct})"; }; f' push <remote> <branch>
+  git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user ${builderAcct})"; }; f' push origin <branch>
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
@@ -86,7 +86,7 @@ ${A.extraRules || ''}
 
 const APPROVE = `
 【審核 ${builderKind} 指令的準則】（以 on-request 類模式執行，提權指令會跳出核准畫面）
-可核准：只讀寫 ${cwd} 內的指令；容器內的套件安裝與下載；本 track 分支上的本地 commit；builder 帳號的 gh（fork、PR 建立/編輯/留言、issue 留言）；push 到 PR 規則指定的 remote（本 track 的分支，非 ${base}）；唯讀 agy 查詢；以及專案規則允許的 docker/just 指令。
+可核准：只讀寫 ${cwd} 內的指令；容器內的套件安裝與下載；本 track 分支上的本地 commit；builder 帳號的 gh（PR 建立/編輯/留言、issue 留言）；push origin 到本 track 的 feature branch（不是 ${base}）；唯讀 agy 查詢；以及專案規則允許的 docker/just 指令。
 必須拒絕：push 到 ${base}、gh pr merge/merge queue、gh issue create、builder 用 supervisor 或 admin 身分、gh auth switch/login、寫入 ${cwd} 以外、主機層級的 apt/pip/cargo install、sudo、--privileged、force push 到本 track 分支以外、刪除非 builder 產生的檔案、違反 TDD 或單一職責（例如一個 commit 同時加測試和實作）。疑慮就拒絕並說明。
 ${APPROVE_KEY[builderKind] || ''}
 `
@@ -135,7 +135,7 @@ builder agent 名為 "${builderName}"：
 目標（交給 builder，並監督到完成）：
 ${goal}
 ${I.tdd ? 'TDD 項目（每項先 red 再 green）：\n' + I.tdd : ''}
-交付：分支 ${tab}-${I.slug} 依 PR 規則 push，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
+交付：分支 ${tab}-${I.slug} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
 迴圈：herdr agent wait ${builderName} --timeout 3000000 → blocked：依準則批准或拒絕 → idle/done：讀畫面（herdr agent read ${builderName} --source recent-unwrapped --lines 60）判斷；未完成就 herdr agent prompt ${builderName} 給明確指示。不替它寫程式碼。
 結束時以 ${supAcct} 在 PR 留監督摘要（含核准/拒絕清單、TDD 遵守情況），並回報 PR 的 CI 狀態。`
 }
@@ -252,7 +252,7 @@ if (major.length) {
   phase('Fix')
   const list = major.map((f, i) => `${i + 1}. [${f.severity}] ${f.file}: ${f.issue} → ${f.fix}`).join('\n')
   const fixStep = { ...sup, phase: 'Fix' }
-  const fixTask = supervisorTask(`逐條處理 PR ${build.pr} 上的 review／tester 意見（每個修正同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由），重跑受影響的驗證，更新 PR 描述數字，依 PR 規則 push，並以 ${builderAcct} 在 PR 逐條回覆：\n${list}`)
+  const fixTask = supervisorTask(`逐條處理 PR ${build.pr} 上的 review／tester 意見（每個修正同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由），重跑受影響的驗證，更新 PR 描述數字，push origin 到本 track 的 feature branch，並以 ${builderAcct} 在 PR 逐條回覆：\n${list}`)
   fix = await drive(fixStep, fixTask, SUP)
 }
 return { mode: 'single', issue: n, build, findings, fix }

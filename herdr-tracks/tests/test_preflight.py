@@ -15,28 +15,29 @@ CFG = {
 MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
 
-def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:org",
+def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, read:org",
              remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status=""):
     """fail: 命令字串含有其中任一片段就回傳失敗。
-    perms: 帳號 → 對目標 repo 的 viewerPermission；forks: 帳號 → fork 資訊（None 代表沒有 fork）。
+    perms: 帳號 → 對目標 repo 的 viewerPermission（預設對齊 #53：admin=ADMIN、builder=WRITE、其餘 TRIAGE）。
+    rulesets: ruleset 清單（每項含 id 與 bypass_actors）；None 代表 API 讀不到。
     scopes: X-OAuth-Scopes 標頭內容；None 代表回應沒有該標頭。calls: 若給串列，記錄 (cmd, env)。"""
-    perms = {"a1": "ADMIN", "a2": "READ", "a3": "READ", **(perms or {})}
-    forks = {"a2": {"perm": "ADMIN", "parent": "o/r"}, **(forks or {})}
+    perms = {"a1": "ADMIN", "a2": "WRITE", "a3": "TRIAGE", **(perms or {})}
+    rulesets = [] if rulesets is None else rulesets
     rperms = {**perms, **(remote_perms or {})}
     fake_panes = panes if panes is not None else FakePanes(
         lambda a, acct: gh(a, acct, rperms), logged_out=remote_logged_out, status=remote_status)
 
     def gh(args, acct, pm):
         if args[:2] == ["repo", "view"] and "isFork" in args[-1]:
-            info = forks.get(args[2].split("/")[0])
-            if info is None:
-                return 1, "", "not found"
-            owner, name = info["parent"].split("/")
-            return 0, json.dumps({"viewerPermission": info["perm"], "isFork": True,
-                                  "parent": {"name": name, "owner": {"login": owner}}}), ""
+            return 1, "", "not found"   # fork 不再是需求（#112）；若還有人查，視為找不到
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
         if args[:1] == ["api"] and args[1:2] != ["-i"]:   # #96 合併方式與 main 保護（唯讀 GET）
+            if args[1].endswith("/rulesets"):
+                return (0, json.dumps([{"id": r["id"]} for r in rulesets]), "") if rulesets is not False else (1, "", "403")
+            if "/rulesets/" in args[1]:
+                rid = int(args[1].rsplit("/", 1)[1])
+                return 0, json.dumps(next(r for r in rulesets if r["id"] == rid)), ""
             if args[1].endswith("/rules/branches/main"):
                 return 0, json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]), ""
             return 0, json.dumps({"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}), ""
@@ -193,25 +194,61 @@ class PermissionTest(unittest.TestCase):
         self.assertEqual(names(self._local(cfg, perms={"a1": "ADMIN"}), False), [])
         self.assertIn("權限 admin=a1", names(self._local(cfg, perms={"a1": "MAINTAIN"}), False))
 
-    def test_supervisor_default_read_and_triage_override(self):
+    def test_supervisor_default_triage_and_override(self):
         f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3"})
         self.assertEqual(names(self._local({"forge": f}), False), [])
-        f2 = dict(f, min_permission={"supervisor": "TRIAGE"})
-        self.assertIn("權限 supervisor=a3", names(self._local({"forge": f2}), False))
+        self.assertIn("權限 supervisor=a3", names(self._local({"forge": f}, perms={"a3": "READ"}), False))
+        f2 = dict(f, min_permission={"supervisor": "READ"})
+        self.assertEqual(names(self._local({"forge": f2}, perms={"a3": "READ"}), False), [])
 
-    def test_builder_without_fork_fails_with_fix(self):
-        rows = self._local(forks={"a2": None})
+    def test_builder_default_requires_write(self):
+        rows = self._local(perms={"a2": "READ"})
         bad = [r for r in rows if not r[0]]
-        self.assertEqual([r[1] for r in bad], ["fork builder=a2"])
-        self.assertIn("gh repo fork", bad[0][3])
+        self.assertEqual([r[1] for r in bad], ["權限 builder=a2"])
+        self.assertIn("WRITE", bad[0][2])
+        self.assertIn("collaborator", bad[0][3])
 
-    def test_builder_fork_of_other_repo_fails(self):
-        rows = self._local(forks={"a2": {"perm": "ADMIN", "parent": "x/other"}})
-        self.assertIn("fork builder=a2", names(rows, False))
+    def test_triage_roles_default(self):
+        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3", "builder": "a2",
+                                         "reviewer": "r1", "tester": "t1", "researcher": "s1"})
+        perms = {"r1": "TRIAGE", "t1": "TRIAGE", "s1": "TRIAGE"}
+        self.assertEqual(names(self._local({"forge": f}, perms=perms), False), [])
+        low = self._local({"forge": f}, perms=dict(perms, t1="READ"))
+        self.assertIn("權限 tester=t1", names(low, False))
 
-    def test_builder_fork_without_write_fails(self):
-        rows = self._local(forks={"a2": {"perm": "READ", "parent": "o/r"}})
-        self.assertIn("fork builder=a2", names(rows, False))
+    def test_no_fork_check_anywhere(self):
+        rows = self._local(perms={"a2": "WRITE"})
+        self.assertFalse([r for r in rows if "fork" in r[1].lower() or "fork" in r[3].lower()])
+        self.assertEqual(names(rows, False), [])
+
+    def test_agent_account_must_not_be_admin(self):
+        rows = self._local(perms={"a2": "ADMIN"})
+        bad = [r for r in rows if not r[0]]
+        self.assertEqual([r[1] for r in bad], ["最小權限 builder=a2"])
+        self.assertIn("admin", bad[0][3])
+
+    def test_admin_account_may_be_admin(self):
+        rows = self._local()
+        self.assertNotIn("最小權限 admin=a1", names(rows, False))
+
+    def test_ruleset_bypass_none_is_ok(self):
+        rows = self._local(rulesets=[{"id": 1, "bypass_actors": []}])
+        row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
+        self.assertTrue(row[0])
+        self.assertIn("沒有", row[2])
+
+    def test_ruleset_bypass_present_is_undeterminable_not_failure(self):
+        rows = self._local(rulesets=[{"id": 1, "bypass_actors": [{"actor_type": "Team", "actor_id": 9}]}])
+        row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
+        self.assertTrue(row[0])
+        self.assertIn("無法判定", row[2])
+        self.assertIn("Team", row[2])
+
+    def test_ruleset_unreadable_is_undeterminable(self):
+        rows = self._local(rulesets=False)
+        row = [r for r in rows if r[1] == "ruleset bypass 名單"][0]
+        self.assertTrue(row[0])
+        self.assertIn("無法判定", row[2])
 
     def test_missing_repo_scope_fails(self):
         rows = self._local(scopes="gist")
@@ -241,7 +278,7 @@ class PermissionTest(unittest.TestCase):
         rows = self._remote()
         self.assertEqual(names(rows, False), [])
         self.assertIn("遠端 權限 admin=a1", names(rows, True))
-        self.assertIn("遠端 fork builder=a2", names(rows, True))
+        self.assertFalse([r for r in rows if "fork" in r[1].lower()])
 
     def test_remote_permission_insufficient_fails(self):
         rows = self._remote(remote_perms={"a1": "READ"})
