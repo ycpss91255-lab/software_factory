@@ -30,6 +30,6 @@ builder    = "ycpss91256-agent"
 # 可省略；要在遠端機器跑就填
 [machine]
 label       = "Windows"                # herdr machine add 時的 label
-ssh_target  = "ycpss@172.18.176.1"
+ssh_target  = "<user>@<host>"
 ssh_key     = "~/.ssh/id_ed25519_herdr"
-remote_home = "C:/Users/ycpss"
+remote_home = "C:/Users/<user>"

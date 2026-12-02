@@ -32,7 +32,8 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/pitfalls.md`：已知的坑
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
+- `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
 
 ## 限制
 
-目前只支援 GitHub；GitLab 尚未實作（#91）。角色分配（#88）：設定檔、`roles.py` 與 `herdr_drive.py --kind` 已完成；流程腳本把角色接上與路徑參數化（#89）尚未完成，現行腳本仍把 codex 實作、claude 監督與 review、agy 研究寫死。
+目前只支援 GitHub；GitLab 尚未實作（#91）。角色分配（#88）：設定檔、`roles.py` 與 `herdr_drive.py --kind` 已完成；流程腳本（#89）已改為一個 issue 一次、角色與帳號依 `roles.py` 解析結果、含 tester 階段與 `dryRun`；尚未對真實 repo 完整實跑。
