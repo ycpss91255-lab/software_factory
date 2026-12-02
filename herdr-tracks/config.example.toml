@@ -6,6 +6,20 @@ review    = "claude"   # PR review
 triage    = "claude"   # issue / PR 審核
 research  = "agy"      # 研究查詢
 
+# 可省略；各角色的 model 與 effort（#117）。沒寫、或寫空字串 = 用該 agent 的預設值，不傳任何參數
+# 角色：coding、supervise、review、triage、research、tester（沿用 review 的 agent）、driver（薄驅動，預設 sonnet／low）
+# effort 只有 claude、agy 支援（low|medium|high|xhigh|max）；codex 的 effort 旗標未確認，指定會被預檢擋下
+# [agents.review]
+# model  = "opus"
+# effort = "high"
+
+# 可省略；產出語言（issue、PR、留言、commit 訊息）由使用者指定（#127）。沒寫就是 zh-TW
+# 機器可讀區塊的鍵名與列舉值是協定的一部分，固定英文，不受這裡影響
+# [language]
+# default         = "zh-TW"
+# external        = "en"                 # 寫到組織外 repo 時使用；空字串 = 同 default
+# internal_owners = ["<org>", "<user>"]  # 屬於自己的 repo owner；清單為空就一律用 default
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"

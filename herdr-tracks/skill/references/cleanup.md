@@ -1,0 +1,46 @@
+# 完成後清理並明確記錄（#114）
+
+workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫存都要關閉，並把清理結果寫回 issue。實作在 `tools/cleanup.py`。遠端分支由平台刪除（repo 設定 `delete_branch_on_merge`，見 #115），不在本工具範圍。
+
+## 清理範圍
+
+| 對象 | 動作 | 依據 |
+|---|---|---|
+| 本機 worktree 與本機分支 | 呼叫 `worktree-prune.sh <ws> --branch <分支>`：已併入 main 才刪；有未提交變更或未推送提交的保留並警告 | #35、#36 |
+| herdr tab（標籤 `i<n>`） | `herdr tab close`；tab 內有非本 issue 的 agent 時不關 tab，只關本 issue 的 pane，並記為未清理 | 一個 issue 一個 tab |
+| herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的 agent，關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則 |
+| 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的） | #86 |
+| driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的檔案；未關閉就保留並記為未清理 | `herdr_drive.py` |
+
+## 安全
+1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕。
+2. 只動屬於該 issue 的資源，不動其他 issue 或使用者自己開的 tab 與 agent。
+3. 預設只 dry-run（唯讀預覽，worktree 只跑 `--dry-run`）；加 `--execute` 才動手。
+4. 單項失敗不中止其餘項目；失敗項會列在留言的「未清理」並使結束碼為 1。
+5. 不使用任何強制刪除（沒有 `--force`、`branch -D`）。
+
+## 用法
+```bash
+# 先 dry-run（預設）
+python3 -I tools/cleanup.py --issue 7 --pr 12 --repo <org>/<repo> --gh-user <admin帳號> \
+  --ws <name>_ws --branch feat/7-demo --prune tools/../worktree-tools/scripts/worktree-prune.sh --box <box>
+# 確認後執行，並輸出清理留言
+python3 -I tools/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
+```
+遠端另加 `--machine <標籤> --ssh-target <user@host> --ssh-key <私鑰> --remote-box <遠端家目錄下的相對目錄>`。`--gh-user` 的 token 只在行程內取得，不出現在參數列與輸出。
+
+## 清理留言
+`--comment-out` 產生的留言同時是一則 `phase=cleanup` 的交接留言（格式見 `handoff.md`）：
+
+- 人看的清單：已清理的 worktree 與分支、tab、pane 與 agent（名稱與 id）、遠端暫存檔、driver 檔案；以及**未清理的項目與原因**。
+- 路徑一律改寫成相對於 `<name>_ws` 的形式，不留絕對家目錄路徑；通過隱私掃描。
+- 機器區塊：有失敗項 `status` 為 `failed`，否則 `ok`；`task_hash` 為 `cleanup-i<n>-pr<m>`，重跑不重貼。
+
+貼到 issue 的指令（admin 帳號）：
+
+```bash
+GH_TOKEN=$(gh auth token --user <admin帳號>) gh issue comment <n> -R <org>/<repo> --body-file <box>/i<n>.cleanup.md
+```
+
+## 與自動清理的分工
+#37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後會自動觸發本機 worktree 的清理；herdr 資源與清理留言仍由本工具負責。
