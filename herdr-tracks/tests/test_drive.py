@@ -71,5 +71,40 @@ class MachineTest(unittest.TestCase):
         self.assertIn("--ssh-target", str(cm.exception))
 
 
+class KindTest(unittest.TestCase):
+    def test_start_args_claude_keeps_current_behaviour(self):
+        self.assertEqual(hd.start_args("claude", "n1"), ["--permission-mode", "auto", "-n", "n1"])
+
+    def test_start_args_codex_on_request(self):
+        self.assertEqual(hd.start_args("codex", "n1"), ["-s", "workspace-write", "-a", "on-request"])
+
+    def test_start_args_agy_none(self):
+        self.assertEqual(hd.start_args("agy", "n1"), [])
+
+    def test_start_args_unsupported_kind(self):
+        with self.assertRaises(ValueError):
+            hd.start_args("gemini", "n1")
+
+    def _ensure(self, kind):
+        a = mock.Mock(name="args", use_pane="p1", gh_user="u", cwd="/w", kind=kind)
+        a.name = "n1"
+        calls = []
+        with mock.patch.object(hd, "agent_status", return_value=None), \
+                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd.time, "sleep"):
+            hd.ensure_agent(a)
+        return [c for c in calls if c[:2] == ("agent", "start")][0]
+
+    def test_ensure_agent_uses_kind(self):
+        c = self._ensure("codex")
+        self.assertEqual(c[c.index("--kind") + 1], "codex")
+        self.assertEqual(c[c.index("--") + 1:], ("-s", "workspace-write", "-a", "on-request"))
+
+    def test_ensure_agent_default_claude(self):
+        c = self._ensure("claude")
+        self.assertEqual(c[c.index("--kind") + 1], "claude")
+        self.assertIn("auto", c)
+
+
 if __name__ == "__main__":
     unittest.main()
