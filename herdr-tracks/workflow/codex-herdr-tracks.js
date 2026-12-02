@@ -143,8 +143,18 @@ const SUP = {
 }
 const FIND = {
   type: 'object',
-  properties: { findings: { type: 'array', items: { type: 'object', properties: { file: { type: 'string' }, issue: { type: 'string' }, fix: { type: 'string' }, severity: { type: 'string', enum: ['blocker', 'major', 'minor'] } }, required: ['file', 'issue', 'fix', 'severity'] } } },
-  required: ['findings'],
+  properties: {
+    axis: { type: 'string', enum: ['spec', 'standards', 'tester'] },
+    findings: { type: 'array', items: { type: 'object', properties: { file: { type: 'string' }, issue: { type: 'string' }, fix: { type: 'string' }, severity: { type: 'string', enum: ['blocker', 'major', 'minor'] } }, required: ['file', 'issue', 'fix', 'severity'] } },
+    // 逐項回答是／否並寫一句理由（#119）；未通過的項目由 workflow 轉成 major 意見
+    checks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, pass: { type: 'boolean' }, reason: { type: 'string' } }, required: ['id', 'pass', 'reason'] } },
+  },
+  required: ['axis', 'findings', 'checks'],
+}
+const REQUIRED_CHECKS = {
+  spec: ['requirements_met', 'evidence_verified', 'single_event'],
+  standards: ['seam_only', 'no_internal_mock', 'independent_expected', 'red_reason_match', 'slice_pairs'],
+  tester: [],
 }
 const RES = { type: 'object', properties: { summary: { type: 'string' }, posted: { type: 'string' } }, required: ['summary', 'posted'] }
 
@@ -206,12 +216,32 @@ ${EVIDENCE}
 結束時以 ${supAcct} 在 PR 留監督摘要（含核准/拒絕清單、TDD 遵守情況），並回報 PR 的 CI 狀態。`
 }
 
+const FRESH = `你用全新的 context 審查，不要參考其他 reviewer 的結論；結果只回報本面向，不與另一個面向合併或排序。`
+
 function reviewTask(lens, build) {
   return `${RULES}
-你是 PR ${build.pr}（issue #${I.number}）的 reviewer，視角「${lens.key}」，帳號 ${ACCT.reviewer || supAcct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。實作摘要：${build.summary}
-審查重點：${lens.prompt}
-另外一律檢查：是否真的 TDD（red commit 的測試在 green 前會失敗）、commit 是否單一職責、PR 是否只處理 #${I.number}、是否含個資。
-只回報有證據、影響正確性或可重現性的問題。完成後以 gh pr review --comment 對 PR 送出 review，標題註明視角「${lens.key}」。`
+你是 PR ${build.pr}（issue #${I.number}）的 reviewer，面向「Spec」，視角「${lens.key}」，帳號 ${ACCT.reviewer || supAcct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。實作摘要：${build.summary}
+${FRESH}
+Spec 面向：實作是否符合 issue 的需求與驗收標準。審查重點：${lens.prompt}
+一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話）：
+- requirements_met：是否滿足 issue #${I.number} 的需求與每一項驗收標準；
+- evidence_verified：紅綠證據是否真實——自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 之後通過，而不是只看 PR 描述的自述；
+- single_event：PR 是否只處理 #${I.number}，沒有夾帶無關修改或個資。
+只回報有證據、影響正確性或可重現性的問題。axis 填 spec。完成後以 gh pr review --comment 對 PR 送出 review，標題註明面向「Spec」與視角「${lens.key}」。`
+}
+
+function standardsTask(build) {
+  return `${RULES}
+你是 PR ${build.pr}（issue #${I.number}）的 reviewer，面向「Standards」，帳號 ${ACCT.reviewer || supAcct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。實作摘要：${build.summary}
+${FRESH}
+Standards 面向：是否符合 repo 的規範與慣例，以及測試與程式碼品質。以 code smell 清單（例如重複、過長函式、過大類別、發散的修改、依戀情結）當判斷題，repo 規範優先；refactor 需求只提出，不自己改。
+一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話，未通過要在 findings 附證據）：
+- seam_only：測試只透過 issue 約定的公開介面，不測 private 方法、不斷言呼叫次數或順序；
+- no_internal_mock：不 mock 自己的模組或內部協作者，只在系統邊界（外部 API、時間與隨機、檔案系統）mock；
+- independent_expected：期望值來自獨立來源（字面值、手算範例、規格），不是用與實作相同的算法算出；
+- red_reason_match：紅燈的失敗原因與預期行為吻合，不是別的原因的紅；
+- slice_pairs：以 commit 歷史確認一個行為對應一組紅綠 commit，沒有先寫完所有測試再寫實作。
+另外檢查 commit 是否單一職責、是否含個資。axis 填 standards。完成後以 gh pr review --comment 對 PR 送出 review，標題註明面向「Standards」。`
 }
 
 function testerTask(build) {
@@ -221,7 +251,7 @@ function testerTask(build) {
 2. 另外試至少三個 builder 沒涵蓋的邊界或反例。
 3. 只讀不改：不修改 PR 分支、不操作 builder。
 實作摘要：${build.summary}
-完成後以 gh pr review --comment 送出 tester 結果（附指令與輸出，輸出中的個資用佔位），並回報發現。`
+完成後以 gh pr review --comment 送出 tester 結果（附指令與輸出，輸出中的個資用佔位），並回報發現。axis 填 tester，checks 填空陣列。`
 }
 
 function researchTask() {
@@ -233,8 +263,8 @@ function researchTask() {
 }
 
 // ---- 計畫：純資料，dry-run 與實跑共用 ----
-function mkStep(name, kind, ghUser, phase, schemaName, task) {
-  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser) }
+function mkStep(name, kind, ghUser, phase, schemaName, task, axis) {
+  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser), ...(axis ? { axis } : {}) }
 }
 const SCHEMAS = { SUP, FIND, RES }
 
@@ -247,9 +277,10 @@ function buildPlan() {
   const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal))]
   const stub = { number: n, pr: '<PR>', summary: '<實作摘要>' }
   for (const l of I.lenses || []) {
-    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub)))
+    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub), 'spec'))
   }
-  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub)))
+  steps.push(mkStep(`i${n}-${ROLES.review}-review-standards`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', standardsTask(stub), 'standards'))
+  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub), 'tester'))
   return {
     kind: 'implement', steps,
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
@@ -313,10 +344,29 @@ const reviewers = (I.lenses || []).map(l => () => {
   const s = plan.steps.find(x => x.name === `i${n}-${ROLES.review}-review-${l.key}`)
   return drive(s, reviewTask(l, build), FIND)
 })
+const standards = plan.steps.find(x => x.name === `i${n}-${ROLES.review}-review-standards`)
 const tester = plan.steps.find(x => x.name === `i${n}-${ROLES.review}-tester`)
-const jobs = tester ? reviewers.concat([() => drive(tester, testerTask(build), FIND)]) : reviewers
-const results = await parallel(jobs)
-const findings = results.filter(Boolean).flatMap(r => r.findings)
+const jobs = reviewers.concat([() => drive(standards, standardsTask(build), FIND)])
+if (tester) jobs.push(() => drive(tester, testerTask(build), FIND))
+const results = (await parallel(jobs)).filter(Boolean)
+
+// 兩個面向分開回報、不合併排序（#119）；未通過的檢查項轉成 major 意見，缺必填檢查項視為 review 不完整
+const reviews = { spec: [], standards: [], tester: [] }
+const missingChecks = []
+for (const r of results) {
+  const axis = r.axis
+  reviews[axis] = reviews[axis] || []
+  reviews[axis].push(...r.findings)
+  const ids = (r.checks || []).map(c => c.id)
+  for (const id of REQUIRED_CHECKS[axis] || []) if (!ids.includes(id)) missingChecks.push(`${axis}:${id}`)
+  for (const c of r.checks || []) {
+    if (!c.pass) reviews[axis].push({ file: '(檢查項)', issue: `${axis}:${c.id} 未通過：${c.reason}`, fix: '依理由修正後重新驗證', severity: 'major' })
+  }
+}
+if (missingChecks.length) {
+  return { mode: 'single', issue: n, build, reviews, reviewIncomplete: `review 缺必填檢查項：${missingChecks.join('、')}` }
+}
+const findings = Object.values(reviews).flat()
 const major = findings.filter(f => f.severity !== 'minor')
 log(`#${n} review/test: ${major.length} blocker/major, ${findings.length - major.length} minor`)
 
@@ -330,4 +380,4 @@ if (major.length) {
   const fixGaps = fix && fix.status === 'done' ? evidenceGaps(fix.evidence) : []
   if (fixGaps.length) return { mode: 'single', issue: n, build, findings, fix, incomplete: `修正後證據不齊：${fixGaps.join('；')}` }
 }
-return { mode: 'single', issue: n, build, findings, fix, worktree: plan.worktree, cleanup: plan.cleanup }
+return { mode: 'single', issue: n, build, reviews, findings, fix, worktree: plan.worktree, cleanup: plan.cleanup }
