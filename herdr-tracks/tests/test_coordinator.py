@@ -200,5 +200,19 @@ class PersistAndHeartbeatTest(unittest.TestCase):
         self.assertEqual(t.check_stale(99999, timeout_s=600), [])
 
 
+class HeartbeatSemanticsTest(unittest.TestCase):
+    def test_working_agent_counts_as_heartbeat(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_agent_status(7, "working", 1500)
+        self.assertEqual(t.check_stale(1900, timeout_s=600), [])
+
+    def test_idle_agent_does_not_refresh_heartbeat(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_agent_status(7, "idle", 1500)
+        self.assertEqual(t.check_stale(1700, timeout_s=600), [7])
+
+
 if __name__ == "__main__":
     unittest.main()
