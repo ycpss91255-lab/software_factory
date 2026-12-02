@@ -4,14 +4,16 @@
 不讀 issue 內文與 PR diff；狀態只來自 lead 的一行回報（report.py）與 herdr agent 狀態。
 herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的。
 """
+import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
 
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
-NOTIFY_STATES = ("完成", "被擋", "需要決定")
+NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住")
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
@@ -78,6 +80,48 @@ class StatusTable:
         if row and row["state"] in ("完成", "需要決定") and agent_status != "blocked":
             return  # 已有明確回報，不被 herdr 狀態覆蓋
         self._set(n, STATE_BY_AGENT.get(agent_status, "進行中"), now)
+
+    def check_stale(self, now, timeout_s):
+        """心跳：進行中的 issue 超過 timeout_s 秒沒有任何更新就標成「疑似卡住」並通知一次；now 與 updated 須為數字（epoch 秒）。
+        之後 lead 的回報或 herdr 狀態會把狀態更新回來。回傳這次新標記的 issue 清單。"""
+        out = []
+        for n in sorted(self.rows):
+            row = self.rows[n]
+            if row["state"] != "進行中":
+                continue
+            try:
+                idle = float(now) - float(row["updated"])
+            except (TypeError, ValueError):
+                continue
+            if idle > timeout_s:
+                self._set(n, "疑似卡住", row["updated"])  # 保留最後更新時間，不重設計時
+                out.append(n)
+        return out
+
+    def save(self, path):
+        """原子寫入（先寫暫存檔再 replace），重啟後以 load 續跑；檔案只含狀態與連結，不含 token 或內文。"""
+        d = os.path.dirname(os.path.abspath(path))
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".status-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"rows": {str(n): r for n, r in self.rows.items()}, "pending": self._pending}, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
+
+    @classmethod
+    def load(cls, path):
+        t = cls()
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            t.rows = {int(n): r for n, r in data["rows"].items()}
+            t._pending = list(data.get("pending", []))
+        except (OSError, ValueError, KeyError, AttributeError):
+            return cls()   # 檔案不存在或損毀：從空表開始，狀態會由 lead 回報與 herdr 重新推導
+        return t
 
     def pop_notification(self):
         return self._pending.pop(0) if self._pending else None
