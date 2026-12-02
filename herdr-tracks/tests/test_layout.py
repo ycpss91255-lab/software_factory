@@ -76,7 +76,8 @@ class LayoutTest(unittest.TestCase):
     def test_custom_dir_name(self):
         git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/4-d", os.path.join(self.ws, ".wt", "feat-4-d"))
         self.assertEqual(bad(layout_rows(self.ws, ".wt")), [])
-        self.assertIn("佈局：worktree 都在 .worktree 底下".replace(".worktree", ".wt"), bad(layout_rows(self.ws, ".worktree")) + ["佈局：worktree 都在 .wt 底下"])
+        # 設定的目錄名與實際不同時，worktree 算在目錄外
+        self.assertIn("佈局：worktree 都在 .worktree 底下", bad(layout_rows(self.ws, ".worktree")))
 
     def test_read_only(self):
         before = subprocess.run([*G, "-C", os.path.join(self.ws, "src"), "status", "--porcelain=v2", "--branch"], capture_output=True, text=True).stdout
