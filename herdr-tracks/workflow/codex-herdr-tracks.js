@@ -14,8 +14,12 @@ export const meta = {
 args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專屬值以佔位表示）：
 {
   repo: '<org>/<repo>', base: 'main', workspace: 'w1',
-  cwd: '<工作目錄>',                     // agent 的工作目錄（worktree 建在其下）
-  repoDir: '<工作目錄>/src/<repo>',       // 可省略，預設同 cwd
+  cwd: '<工作目錄>',                     // agent 的工作目錄
+  ws: '<name>_ws',                       // 可省略，預設同 cwd；佈局 <ws>/src（只放 main）與 <ws>/.worktree/<branch>（#26、#105）
+  wtDir: '.worktree',                    // 可省略；worktree 目錄名（單一目錄名）
+  wtAdd: '<tools>/worktree-add.sh',      // 可省略；#35 的建立腳本，沒給就用等價的 git 指令
+  wtPrune: '<tools>/worktree-prune.sh',  // 可省略；#36 的清理腳本，merge 後由 admin 執行
+  repoDir: '<name>_ws/src',              // 可省略，預設 <ws>/src
   box: '<工作目錄>/.cache/agents',        // 任務檔與結果檔
   driver: '<herdr-tracks>/tools/herdr_drive.py',
   brief: '<規格檔路徑>',                  // 可省略
@@ -25,6 +29,7 @@ args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專
   resolved: <python3 tools/roles.py <設定檔> 的輸出 JSON>,         // 必填：角色→agent、角色→帳號、啟動參數
   issue: {
     number: 35, slug: 'example', kind: 'implement' | 'research',
+    branchType: 'feat',   // 可省略；feat|fix|docs|chore|test|refactor，分支名為 <type>/<number>-<slug>
     goal: '...', tdd: '...', lenses: [{ key: 'logic', prompt: '...' }],   // implement
     task: '...',                                                          // research
     subIssues: [36, 37],   // 有值代表這是大型 issue：workflow 不執行，只回傳拆分提示
@@ -45,11 +50,20 @@ const ROLES = R.roles
 const ACCT = R.accounts || {}
 const I = A.issue
 const n = I.number
+if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(I.slug || '')) throw new Error(`slug 只能是小寫英數與 -（例 onnx-export）：'${I.slug}'`)
+const BRANCH_TYPES = ['feat', 'fix', 'docs', 'chore', 'test', 'refactor']
+const branchType = I.branchType || 'feat'
+if (!BRANCH_TYPES.includes(branchType)) throw new Error(`branchType 必須是 ${BRANCH_TYPES.join('／')} 之一：'${branchType}'`)
 const base = A.base || 'main'
 const workspace = A.workspace || 'w1'
 const cwd = A.cwd
 if (!cwd) throw new Error('缺少 cwd（agent 的工作目錄）')
-const repoDir = A.repoDir || cwd
+const ws = A.ws || cwd
+const wtDir = A.wtDir || '.worktree'
+if (!/^[A-Za-z0-9._-]+$/.test(wtDir) || wtDir === '.' || wtDir === '..') {
+  throw new Error(`wtDir 必須是單一目錄名（不含 / 與 ..）：${wtDir}`)
+}
+const repoDir = A.repoDir || `${ws}/src`
 const box = A.box || `${cwd}/.cache/agents`
 const driver = A.driver
 if (!driver) throw new Error('缺少 driver（herdr_drive.py 的路徑）')
@@ -58,6 +72,18 @@ const builderKind = ROLES.coding
 const builderName = `i${n}-${builderKind}-builder`
 const builderAcct = ACCT.builder
 const supAcct = ACCT.supervisor
+
+// ---- 佈局（#26、#105）：一個 issue 一條 feature branch、一個 worktree；src 只放 main ----
+const branch = `${branchType}/${n}-${I.slug}`
+const dirName = branch.replace(/\//g, '-')
+const wtPath = `${ws}/${wtDir}/${dirName}`
+const envPrefix = wtDir !== '.worktree' && !A.machine ? `WT_DIR_NAME=${wtDir} ` : ''
+const addCmd = A.wtAdd
+  ? `${envPrefix}${A.wtAdd} ${ws} ${branch}`
+  : `git -C ${repoDir} fetch origin ${base} && git -C ${repoDir} worktree add ${wtPath} -b ${branch} origin/${base}`
+const pruneCmd = A.wtPrune
+  ? `${envPrefix}${A.wtPrune} ${ws} --branch ${branch}`
+  : `git -C ${repoDir} worktree remove ${wtPath} && git -C ${repoDir} branch -d ${branch}`
 
 const startArgsFor = (kind, name) => (R.start_args[kind] || []).map(x => x.replace('{name}', name))
 // 各 agent 在 herdr 下 blocked 時的「單次」批准做法（references/agents.md 實測）
@@ -122,20 +148,20 @@ function driveCommand(name, kind, ghUser) {
 }
 
 function supervisorTask(goal) {
-  const wt = `${cwd}/.worktrees/${tab}-${I.slug}`
-  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', cwd] : [])
+  const wt = wtPath
+  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : [])
   return `${RULES}${APPROVE}
 你是 issue #${I.number} 的監督者（repo ${A.repo}）。
 builder agent 名為 "${builderName}"：
 - 若 herdr agent get ${builderName} 不存在：
-  git -C ${repoDir} fetch origin；若 ${wt} 不存在就 git -C ${repoDir} worktree add ${wt} -b ${tab}-${I.slug} origin/${base}；
+  若 ${wt} 不存在就建立（一個 issue 一個 worktree，src 只放 ${base}、不在 src 修改或 commit）：${addCmd}；
   herdr pane split --current --direction right --cwd ${wt} --no-focus（取 .result.pane.pane_id）；
   herdr agent start ${builderName} --kind ${builderKind} --pane <pane> --timeout 90000 -- ${sa.join(' ')}
 - 存在就沿用（先 herdr agent read 了解現況）。
 目標（交給 builder，並監督到完成）：
 ${goal}
 ${I.tdd ? 'TDD 項目（每項先 red 再 green）：\n' + I.tdd : ''}
-交付：分支 ${tab}-${I.slug} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
+交付：分支 ${branch} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
 迴圈：herdr agent wait ${builderName} --timeout 3000000 → blocked：依準則批准或拒絕 → idle/done：讀畫面（herdr agent read ${builderName} --source recent-unwrapped --lines 60）判斷；未完成就 herdr agent prompt ${builderName} 給明確指示。不替它寫程式碼。
 結束時以 ${supAcct} 在 PR 留監督摘要（含核准/拒絕清單、TDD 遵守情況），並回報 PR 的 CI 狀態。`
 }
@@ -151,7 +177,7 @@ function reviewTask(lens, build) {
 function testerTask(build) {
   return `${RULES}
 你是 PR ${build.pr}（issue #${I.number}）的 tester，帳號 ${ACCT.tester}（與 builder 立場相對，不是 builder 的帳號）。獨立驗證，不信任 builder 的自述：
-1. 在另一個乾淨的 worktree 取得 PR 分支，自己跑測試與驗收項目，確認 red commit 的測試在 green 之前確實失敗、green 之後通過。
+1. 在另一個乾淨的 worktree（${ws}/${wtDir}/ 底下，不要用 builder 的）取得 PR 分支，自己跑測試與驗收項目，確認 red commit 的測試在 green 之前確實失敗、green 之後通過。
 2. 另外試至少三個 builder 沒涵蓋的邊界或反例。
 3. 只讀不改：不修改 PR 分支、不操作 builder。
 實作摘要：${build.summary}
@@ -184,7 +210,12 @@ function buildPlan() {
     steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub)))
   }
   if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub)))
-  return { kind: 'implement', steps, conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }] }
+  return {
+    kind: 'implement', steps,
+    conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
+    worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
+    cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
+  }
 }
 
 // 薄驅動：寫任務/schema 檔 → herdr_drive.py（確定性、可重入、schema 驗證）→ 結果經 schema 回到 workflow
@@ -255,4 +286,4 @@ if (major.length) {
   const fixTask = supervisorTask(`逐條處理 PR ${build.pr} 上的 review／tester 意見（每個修正同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由），重跑受影響的驗證，更新 PR 描述數字，push origin 到本 track 的 feature branch，並以 ${builderAcct} 在 PR 逐條回覆：\n${list}`)
   fix = await drive(fixStep, fixTask, SUP)
 }
-return { mode: 'single', issue: n, build, findings, fix }
+return { mode: 'single', issue: n, build, findings, fix, worktree: plan.worktree, cleanup: plan.cleanup }
