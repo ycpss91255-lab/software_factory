@@ -34,6 +34,19 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
 
+### 三種 commit：RED、GREEN、REFACTOR（#120）
+
+| 種類 | 主旨 | 限制 |
+|---|---|---|
+| （RED）紅 | `test(<scope>): red — ...（#n）` | 只加會失敗的測試，先實際看到失敗 |
+| （GREEN）綠 | `feat/fix(<scope>): ...（#n）` | 讓測試通過的最小實作 |
+| （REFACTOR）整理，可選 | `refactor(<scope>): （REFACTOR）...（#n）` | 不得改變行為，也不得新增或修改測試的斷言（不動任何測試檔），整理前後測試都要是綠的 |
+
+- 不設獨立 refactor 角色：refactor 由 builder 做成可選的 REFACTOR commit；是否需要整理，由 reviewer 的 Standards 面向（code smell 當判斷題）提出，reviewer 不自己改，需要時回給 builder 或另開 issue。
+- 大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。
+- 驗證：`python3 tools/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
+- 為何不另設角色：agent 傾向不自己做 refactor、也容易把 refactor 與行為變更混在一起；多一個角色會增加帳號、issue 與協調成本，而「測試仍綠」的安全網已可由 CI 與 reviewer 驗證。之後若有大型架構整理的需求，再評估獨立角色（輸入為綠色分支、smell 清單與明確範圍，輸出為只含 REFACTOR commit 的 PR，帳號與 builder 不同）。
+
 ### 完成前的本機測試與紅綠證據（#118）
 
 builder 宣告完成前，必須在本機實際跑過全部相關測試，並把紅燈與綠燈記錄寫進 PR 描述，讓 reviewer 直接驗證，不必相信自述。
