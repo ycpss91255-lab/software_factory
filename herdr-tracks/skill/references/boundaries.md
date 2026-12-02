@@ -1,0 +1,108 @@
+# 操作邊界：agent 可以做與禁止做的事（#161）
+
+範圍由一份政策檔定義：`herdr-tracks/policy.default.toml`（隨 skill 提供）。使用者可複製後修改，並在設定檔 `[policy] file = "<路徑>"` 指定。**判定只有三種**：
+
+| 判定 | 意思 | agent 該怎麼做 |
+|---|---|---|
+| allow | 明確允許 | 直接做 |
+| deny | 明確禁止，附理由 | 不做；需要時上報 |
+| uncovered | 政策沒涵蓋 | **視為禁止並上報**，不猜、不試 |
+
+deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴格的一段。改動政策屬於決策，要記錄（#124）。
+
+## 路徑
+
+| 範圍 | 位置 | 理由 |
+|---|---|---|
+| 可寫 | 該 issue 的 `.worktree/<branch>`、該任務的暫存目錄（`<box>`） | 一個 issue 一個 worktree，改動只留在自己的範圍 |
+| 可讀（不可寫） | `<name>_ws/src`、skill 目錄、設定檔所在目錄 | `src` 只放 main，只能經 PR 變更 |
+| 寫入禁止 | `<name>_ws/src` | 不得在 main 的工作樹直接改 |
+| 讀寫都禁止 | `~/.ssh`、`~/.gnupg`、`~/.claude`、`~/.codex`、`~/.config/gh`、`~/.config/agy`、`~/.aws` | 金鑰與各 CLI 的登入、設定 |
+| 未涵蓋 | 其他 issue 的 worktree、家目錄其他位置、系統目錄 | 上報 |
+
+路徑比對先做 `realpath`，所以 `..` 與符號連結都不能逃出範圍。
+
+## 指令（依角色）
+
+允許（節錄，完整見政策檔）：
+
+| 類別 | 指令 | 角色 |
+|---|---|---|
+| 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
+| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
+| gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
+| gh 寫入 | `gh pr／issue create／comment／edit／review` | 除 coordinator 外的角色 |
+| 合併 | `gh pr merge <n> --merge` | **只有 lead**（supervisor、admin 沿用） |
+| 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
+| herdr | `herdr …`（只對自己的 tab） | 全部 |
+| 一般檔案 | `ls`、`cat`、`grep`、`diff` 等唯讀指令 | 全部 |
+| 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、tester、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍 |
+
+禁止（附理由，擋下時回報該理由）：
+
+| 指令 | 理由 |
+|---|---|
+| `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
+| `git push --force`、`-f`、`+ref` | 禁止 force push |
+| `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
+| `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |
+| 沒有明確帳號的 `gh` 資源指令 | 不依賴 active 帳號（#99、#101） |
+| `gh api` 的 `-X PATCH／PUT／DELETE／POST`、`-f／-F／--input`，或存取 `rulesets`、分支保護、`/settings` | 設定與 ruleset 由 owner 處理 |
+| `echo／printf／cat` 含 `$GH_TOKEN`、`printenv GH_TOKEN`、單獨的 `env`／`set` | 不得讀取或印出 token |
+| 把 `git config user.email` 改成非 noreply 信箱、`git remote set-url／add` | 不洩露身分、不改 remote |
+| `git reset --hard`、`git clean -fd…`，且目前目錄不在可寫範圍 | 只允許在該 issue 的 worktree 內，不得動 `src` |
+
+## 介面（#157 的 hook 與預檢使用）
+
+```python
+import policy
+pol = policy.load(path=None)                     # 預設讀 herdr-tracks/policy.default.toml
+policy.decide_path(pol, path, "read"|"write", ctx)                 # -> (verdict, reason)
+policy.decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False)   # -> (verdict, reason)
+policy.summary(pol)                              # 預檢顯示用的一行摘要
+```
+
+- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。
+- `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`，未知角色丟 `ValueError`。
+- 命令列：`python3 -I tools/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
+
+## 政策檔格式
+
+```toml
+version = 1                       # 目前只支援 1，其他版本報錯
+[paths]
+write = ["{worktree}", "{box}"]   # 佔位：{worktree} {box} {ws} {skill} {config_dir}；~ 代表家目錄
+read = ["{ws}/src", "{skill}", "{config_dir}"]
+deny_write = ["{ws}/src"]
+deny = ["~/.ssh", "~/.claude"]
+[[commands.deny]]                 # 必須有 reason；pattern 為 Python 正規表示式
+pattern = '\bgit\s+push\b.*--force'
+reason = "禁止 force push"
+[[commands.allow]]                # roles 省略＝所有角色
+pattern = '^gh\s+pr\s+merge\b.*--merge\b'
+roles = ["lead"]
+```
+
+載入時會驗證：版本、正規表示式、deny 一定有理由、roles 只能是上面的角色名；有錯就拒絕載入並指出哪一條。
+
+## 限制（要誠實說）
+
+- 這是**以指令文字判斷的輔助防線**，不是沙箱：無法涵蓋重新導向到路徑（例如 `cat > 檔案`）、腳本內部的呼叫、或編碼過的指令。真正的保護在伺服器端（ruleset、merge queue、agent 帳號非 admin）；本機隔離見 #154（docker 沙箱）。
+- 只對「由 hook 或 driver 呼叫它」的路徑生效；不會自動安裝 hook（見 `hooks.md`）。
+- 預檢會顯示目前生效的政策，並檢查必要的 hook（`gh_explicit_account.py`）是否已寫進 Claude 設定（唯讀）。
+
+## worktree 刪除為什麼會卡住、現在怎麼處理
+
+過去以 `rm -rf` 刪 worktree 常卡住。原因與處理（`worktree-prune.sh` 與 `cleanup.py`）：
+
+| 卡點 | 處理 |
+|---|---|
+| 不是用 `git worktree remove`，而是 `rm`，登記殘留 | 一律先 `git worktree remove`，最後才 `prune` |
+| `rm -i` 的 alias 或 git 要密碼而等待輸入 | 不使用 `rm`；`GIT_TERMINAL_PROMPT=0`；外層指令關閉 stdin |
+| 唯讀檔案或目錄讓刪除做到一半失敗，留下半個 worktree | 移除前先對該 worktree 補寫入權限（只限已確認無未提交、無未推送內容的 `.worktree` 底下） |
+| 有程序占用目錄（agent 的 pane 還在） | 順序固定：先關 herdr pane 與 agent，再刪 worktree；指令有逾時（`WT_TIMEOUT`，預設 60 秒；cleanup 外層另有總時限），逾時就保留並回報「可能有程序占用」，不無限等待；逾時時整個行程群組一起結束 |
+| 目錄已被手動刪掉，登記還在 | 偵測到目錄不存在就只清登記；仍先檢查有沒有未推送的提交 |
+| worktree 被 `git worktree lock` 鎖定 | 不動，列出鎖定原因 |
+| Windows 長路徑、檔案被占用 | 遠端用 `rmdir /s /q`，同樣先關 pane 與 agent，且只允許 `.worktree` 底下；指令有逾時 |
+
+每一步的結果都記錄；單步失敗不中止其餘，最後清理留言的「未清理的項目與原因」列出保留者與原因（鎖定、逾時、未提交、未推送…）。

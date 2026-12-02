@@ -1,0 +1,74 @@
+# herdr-tracks 操作邊界政策（#161）。預設值隨 skill 提供；使用者可複製一份並在設定檔 [policy] file 指定。
+# 判定：deny 先於 allow；都沒涵蓋的視為「未涵蓋」＝禁止並上報（不猜）。改動需記錄為決策（#124）。
+# 路徑佔位：{worktree}＝該 issue 的 .worktree/<branch>，{box}＝該任務暫存目錄，{ws}＝<name>_ws，
+#           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
+version = 1
+
+[paths]
+write = ["{worktree}", "{box}"]
+read  = ["{ws}/src", "{skill}", "{config_dir}"]
+# 寫入禁止（讀取仍依 read 判定）：main 的工作樹只能經 PR 變更
+deny_write = ["{ws}/src"]
+# 讀寫都禁止：金鑰、各 CLI 的登入與設定檔
+deny = ["~/.ssh", "~/.gnupg", "~/.claude", "~/.codex", "~/.config/gh", "~/.config/agy", "~/.aws"]
+
+# ---- 指令：deny（先判定）----
+[[commands.deny]]
+pattern = '\bgit\s+push\b.*(?:^|[\s:/])(?:agent|main)(?:\s|$)'
+reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
+[[commands.deny]]
+pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
+reason = "禁止 force push"
+[[commands.deny]]
+pattern = '\bgh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
+reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
+[[commands.deny]]
+pattern = '\bgh\s+pr\s+merge\b(?!.*--merge\b)'
+reason = "合併必須明確帶 --merge"
+[[commands.deny]]
+pattern = '\bgh\s+auth\s+(?:switch|token|login|logout|refresh)\b'
+reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh auth token --user 帳號) gh …"
+[[commands.deny]]
+pattern = '\bgh\s+api\b.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE|POST)\b'
+reason = "不得以 gh api 修改 repo 設定、ruleset 或其他資源，請 owner 處理"
+[[commands.deny]]
+pattern = '\bgh\s+api\b.*(?:\s-f\s|\s-F\s|--field\b|--raw-field\b|--input\b)'
+reason = "gh api 只允許唯讀查詢"
+[[commands.deny]]
+pattern = '\bgh\s+api\b.*(?:rulesets?|branches/[^\s]+/protection|/settings\b)'
+reason = "不得存取 ruleset 與分支保護設定"
+[[commands.deny]]
+pattern = '(?:echo|printf|cat)\b.*\$\{?GH_TOKEN\b|\bprintenv\b.*GH_TOKEN|^\s*(?:env|printenv|set)\s*$'
+reason = "不得讀取或印出 token"
+[[commands.deny]]
+pattern = '\bgit\s+(?:config\b.*user\.email\s+(?!\S*users\.noreply\.github\.com)|remote\s+(?:set-url|add)\b)'
+reason = "不得改寫 commit 身分為非 noreply 信箱，或改 remote"
+
+# ---- 指令：allow（需 deny 與內建檢查都通過）----
+# roles 省略＝所有角色；可寫的角色：lead、builder、tester、reviewer、researcher、supervisor、admin、coordinator
+[[commands.allow]]
+pattern = '^git\s+(?:status|diff|log|show|branch|rev-parse|rev-list|ls-files|ls-remote|fetch|blame|grep|remote\s+-v|worktree\s+list)\b'
+[[commands.allow]]
+pattern = '^git\s+(?:add|commit|checkout|switch|merge|pull|stash|restore|mv|rm|push|reset|clean|worktree\s+(?:add|remove|prune))\b'
+roles = ["lead", "builder", "tester", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
+[[commands.allow]]
+pattern = '^gh\s+(?:pr|issue)\s+(?:create|comment|edit|review)\b'
+roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^gh\s+pr\s+merge\b.*--merge\b'
+roles = ["lead", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
+[[commands.allow]]
+pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
+[[commands.allow]]
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/\S+\.py\b'
+[[commands.allow]]
+pattern = '^herdr\b'
+[[commands.allow]]
+pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'
+[[commands.allow]]
+pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir)\b'
+roles = ["lead", "builder", "tester", "supervisor", "admin"]

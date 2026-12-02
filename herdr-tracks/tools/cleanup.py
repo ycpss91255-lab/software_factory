@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -112,7 +113,10 @@ def execute(p, run, dry_run=True, remove=os.remove):
             else:
                 results.append({**base, "status": "dry-run"})
             continue
-        rc, out = run(it["command"])
+        try:
+            rc, out = run(it["command"])
+        except Exception as e:   # 單項例外也不中止其餘清理，記錄成失敗
+            rc, out = 1, f"{type(e).__name__}：{e}"
         results.append({**base, "status": "done" if rc == 0 else "failed", "output": out})
     return {"results": results, "skipped": p["skipped"]}
 
@@ -166,10 +170,30 @@ def collect(run, machine=None):
     return agents, tabs
 
 
-def _run(cmd, env=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       env={**os.environ, **(env or {})})
-    return p.returncode, (p.stdout + p.stderr).strip()
+def _run(cmd, env=None, timeout=120):
+    """執行外部指令：有逾時（結束碼 124）、不讀 stdin、git 不跳互動提示；逾時時整個行程群組一起結束，
+    不留下占用資料夾的子行程。找不到指令回 127，不丟例外。"""
+    e = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace", env=e, start_new_session=True)
+    except FileNotFoundError:
+        return 127, f"找不到指令：{cmd[0]}"
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        return 124, f"逾時（{timeout} 秒）：{cmd[0]}"
+    return proc.returncode, (out + err).strip()
+
+
+def _step_run(cmd):
+    """清理流程用：worktree-prune.sh 自己對每個 git 步驟另有逾時，外層給較長的總時限。"""
+    return _run(cmd, timeout=300 if cmd and cmd[0] == "bash" else 120)
 
 
 def main(argv=None):
@@ -199,7 +223,7 @@ def main(argv=None):
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
-    result = execute(p, _run, dry_run=not a.execute)
+    result = execute(p, _step_run, dry_run=not a.execute)
     print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))
     if a.execute:
         comment = render_comment(a.issue, a.pr, (pr.get("headRefOid") or "")[:12], result, a.ws)

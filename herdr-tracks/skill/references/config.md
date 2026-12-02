@@ -42,6 +42,9 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 # ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
 # worktree_dir = ".worktree"  # 單一目錄名，預設隱藏目錄 .worktree（owner 於 #26 決定）
 
+[policy]                # 可省略；操作邊界政策檔（#161），沒填就用隨 skill 提供的預設政策
+# file = "<路徑>/policy.toml"  # 格式與預設值見 boundaries.md
+
 [machine]               # 可省略；要在遠端跑才填
 label       = "Windows"                 # herdr machine add 時的 --label
 ssh_target  = "user@host"

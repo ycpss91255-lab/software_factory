@@ -51,7 +51,8 @@ PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`�
 ```
 
 - 只清已併入 main 的 worktree 與本機分支；有未提交變更或未推送提交的不刪（#36）。
-- 預設不用 `--closed-unmerged`（PR 關閉未合併才手動用）；全程不用 `--force`。
+- 預設不用 `--closed-unmerged`（PR 關閉未合併才手動用）。
+- 不使用 `rm`；每個 git 步驟有逾時（`WT_TIMEOUT`，預設 60 秒）；被鎖定的、有程序占用而逾時的、有未提交或未推送內容的都保留並在 stderr 說明原因；目錄已消失的只清登記（#161，細節見 `boundaries.md`）。
 - 目前沒有自動觸發：#37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後才會自動；在那之前，merge 後手動執行上面的指令。
 
 ## 遠端機器

@@ -5,6 +5,7 @@ import json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghscan  # noqa: E402
+import policy  # noqa: E402
 import roles  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
@@ -358,7 +359,33 @@ def check_language(add, cfg):
     add(True, "產出語言", f"{eff}（default={lang['default']}，external={lang['external']}）")
 
 
-def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
+REQUIRED_HOOKS = ("gh_explicit_account.py",)
+DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 測試可改成空 tuple 以免讀到真實設定
+
+
+def check_policy(add, cfg, settings_files=None):
+    """操作邊界政策（#161）：顯示目前生效的政策摘要；檢查必要的 hook 是否已寫進 Claude 設定。
+    唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（安裝由使用者自己決定，見 references/hooks.md）。"""
+    pf = (cfg.get("policy") or {}).get("file")
+    try:
+        pol = policy.load(os.path.expanduser(pf) if pf else None)
+        add(True, "操作邊界政策", f"{'自訂' if pf else '預設'}政策；{policy.summary(pol)}")
+    except (ValueError, OSError) as e:
+        add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
+    files = settings_files if settings_files is not None else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
+    text = ""
+    for f in files:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                text += fh.read()
+        except OSError:
+            continue
+    for hook in REQUIRED_HOOKS:
+        add(hook in text, f"必要 hook：{hook}", "" if hook in text else "設定檔內找不到",
+            f"自行把 herdr-tracks/hooks/{hook} 加進 Claude 設定的 PreToolUse（步驟見 references/hooks.md；預檢不會替你安裝）")
+
+
+def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, settings_files=None):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
 
@@ -385,6 +412,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
         add(False, "herdr 已安裝", "", "安裝 herdr")
     check_agent_settings(add, cfg)
     check_language(add, cfg)
+    check_policy(add, cfg, settings_files)
     # agent CLIs
     need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
     for k in sorted(need):

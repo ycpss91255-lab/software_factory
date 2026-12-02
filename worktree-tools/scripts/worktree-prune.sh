@@ -6,10 +6,17 @@
 # 安全條件：有未提交變更或未推送提交的 worktree 不刪，輸出警告。
 # --closed-unmerged：PR 關閉但未合併時的手動清理（唯一會用 branch -D 的情形，仍遵守上面的安全條件）。
 # 只處理 <name_ws>/<WT_DIR_NAME>（預設 .worktree）底下的 worktree，從不動 src 與 main。
+# 穩健化（#161）：不用 rm、不問互動式提示；每個 git 刪除動作都有逾時（WT_TIMEOUT 秒，預設 60），逾時就保留並回報，
+#   絕不無限等待；被鎖定的 worktree 不動；目錄已消失的登記直接清掉；移除前先補寫入權限（唯讀檔案不會讓刪除卡一半）。
+#   順序：移除 worktree → 刪本機分支 → 最後 prune；單一 worktree 失敗不中止其餘。
 set -u
+export GIT_TERMINAL_PROMPT=0
 
 BASE="${WT_BASE:-main}"
 WT_DIR="${WT_DIR_NAME:-.worktree}"
+TMO="${WT_TIMEOUT:-60}"
+# 以逾時執行；沒有 timeout 指令時直接執行。逾時的結束碼為 124。
+tmo() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$TMO" "$@"; else "$@"; fi; }
 die() { local code=$1; shift; echo "worktree-prune: $*" >&2; exit "$code"; }
 
 [ $# -ge 1 ] || die 1 "用法：worktree-prune.sh <name_ws> [--dry-run] [--branch <分支> [--closed-unmerged]]"
@@ -32,6 +39,14 @@ ROOT="$(cd "$WS" && pwd -P)/$WT_DIR/"
 
 MERGED=$(git -C "$SRC" branch --merged "$BASE" --format='%(refname:short)')
 is_merged() { printf '%s\n' "$MERGED" | grep -Fxq -- "$1"; }
+
+# 該 worktree 是否被 git worktree lock 鎖定；有的話輸出原因（可為空字串）並回傳 0
+locked_reason() {
+  git -C "$SRC" worktree list --porcelain | awk -v p="$1" '
+    /^worktree / { cur=substr($0,10) }
+    cur==p && /^locked/ { sub(/^locked ?/,""); print; found=1 }
+    END { exit found?0:1 }'
+}
 
 # 列出 .worktree 底下的 worktree：每行「路徑<TAB>分支」
 list_wts() {
@@ -56,8 +71,17 @@ while IFS=$'\t' read -r path branch; do
     is_merged "$branch" || continue
   fi
 
-  if [ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then
-    echo "警告：$path（$branch）有未提交變更，不刪除" >&2; kept=$((kept+1)); continue
+  if reason=$(locked_reason "$path"); then
+    echo "警告：$path（$branch）已鎖定${reason:+（$reason）}，不刪除" >&2; kept=$((kept+1)); continue
+  fi
+  if [ -d "$path" ]; then
+    st=$(tmo git -C "$path" status --porcelain 2>/dev/null); rc=$?
+    if [ "$rc" = 124 ]; then
+      echo "警告：$path（$branch）檢查狀態逾時（${TMO} 秒），保留" >&2; kept=$((kept+1)); continue
+    fi
+    if [ -n "$st" ]; then
+      echo "警告：$path（$branch）有未提交變更，不刪除" >&2; kept=$((kept+1)); continue
+    fi
   fi
   if [ "$(git -C "$SRC" rev-list "$branch" --not --remotes | wc -l)" -gt 0 ]; then
     echo "警告：$path（$branch）有未推送的提交，不刪除" >&2; kept=$((kept+1)); continue
@@ -66,15 +90,33 @@ while IFS=$'\t' read -r path branch; do
   if [ "$DRY" = 1 ]; then
     echo "將刪除：$path（分支 $branch）"; continue
   fi
-  git -C "$SRC" worktree remove "$path" || { echo "警告：移除 $path 失敗，保留" >&2; kept=$((kept+1)); continue; }
-  if is_merged "$branch"; then
-    git -C "$SRC" branch -d "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
+  if [ -d "$path" ]; then
+    # 先補寫入權限：唯讀檔案或目錄會讓 git 刪到一半失敗，並留下半個 worktree（此時已確認無未提交與未推送內容）
+    tmo chmod -R u+w "$path" 2>/dev/null
+    tmo git -C "$SRC" worktree remove "$path" 2>/dev/null; rc=$?
+    if [ "$rc" = 124 ]; then
+      echo "警告：移除 $path 逾時（${TMO} 秒），保留（可能有程序占用該目錄）" >&2; kept=$((kept+1)); continue
+    fi
+    if [ "$rc" != 0 ]; then
+      # 其他原因（例如含子模組）：已確認無未提交與未推送內容，以 --force 重試（仍有逾時）
+      tmo git -C "$SRC" worktree remove --force "$path" 2>/dev/null; rc=$?
+      if [ "$rc" = 124 ]; then
+        echo "警告：移除 $path 逾時（${TMO} 秒），保留（可能有程序占用該目錄）" >&2; kept=$((kept+1)); continue
+      elif [ "$rc" != 0 ]; then
+        echo "警告：移除 $path 失敗（結束碼 $rc，可能被程序占用或權限不足），保留" >&2; kept=$((kept+1)); continue
+      fi
+    fi
   else
-    git -C "$SRC" branch -D "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
+    tmo git -C "$SRC" worktree prune   # 目錄已消失：只清登記
+  fi
+  if is_merged "$branch"; then
+    tmo git -C "$SRC" branch -d "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
+  else
+    tmo git -C "$SRC" branch -D "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
   fi
   echo "已刪除：$path（分支 $branch）"; removed=$((removed+1))
 done < <(list_wts)
 
 [ -z "$ONLY" ] || [ "$found" = 1 ] || die 1 "找不到分支 '$ONLY' 的 worktree"
-[ "$DRY" = 1 ] || git -C "$SRC" worktree prune
+[ "$DRY" = 1 ] || tmo git -C "$SRC" worktree prune
 echo "完成：刪除 $removed 個，保留 $kept 個"

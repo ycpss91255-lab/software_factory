@@ -35,6 +35,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `.worktree/<branch>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
 - `references/hooks.md`：hook 範本——agent pane 內缺明確帳號的 gh 一律擋下（不自動安裝，由使用者決定）
+- `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
 

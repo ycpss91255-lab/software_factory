@@ -17,7 +17,8 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 2. 只動屬於該 issue 的資源，不動其他 issue 或使用者自己開的 tab 與 agent。
 3. 預設只 dry-run（唯讀預覽，worktree 只跑 `--dry-run`）；加 `--execute` 才動手。
 4. 單項失敗不中止其餘項目；失敗項會列在留言的「未清理」並使結束碼為 1。
-5. 不使用任何強制刪除（沒有 `--force`、`branch -D`）。
+5. 不使用 `rm`；沒有 `branch -D`（`--closed-unmerged` 的手動情形除外）；`git worktree remove --force` 只在一般移除失敗、且已確認無未提交與未推送內容時才重試。
+6. 每個外部指令都有逾時（`worktree-prune.sh` 的每個 git 步驟預設 60 秒，由 `WT_TIMEOUT` 調整；外層另有總時限），不讀 stdin、git 不跳互動提示；逾時結束碼 124，記為失敗並繼續。順序固定：關 pane 與 agent → 刪 worktree → 刪本機分支 → prune。卡點與處理見 `boundaries.md`。
 
 ## 用法
 ```bash
