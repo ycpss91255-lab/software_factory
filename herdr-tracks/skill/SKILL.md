@@ -7,7 +7,7 @@ description: 以 herdr 平行開發 issue 的完整流程（研究→實作→re
 
 在 herdr pane 內驅動多個 agent（claude、codex、agy）平行處理 issue，所有進度記錄在 forge（GitHub）的 issue／PR。可在本機或 herdr 已存的 SSH 遠端機器上執行。
 
-程式與測試在 software_factory 的 `agent` 分支 `herdr-tracks/`：`tools/herdr_drive.py`（驅動 agent）、`tools/preflight.py`（預檢）、`config.example.toml`、`tests/`。母 issue #85。
+程式與測試在 software_factory 的 `agent` 分支 `herdr-tracks/`：`tools/herdr_drive.py`（驅動 agent）、`tools/preflight.py`（預檢）、`tools/roles.py`（角色分配）、`config.example.toml`、`tests/`。母 issue #85。
 
 ## 主控 session 規則
 
@@ -18,7 +18,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `config.example.toml` 為底，與使用者確認角色分配、forge 帳號、是否用遠端機器（欄位見 `references/config.md`）。設定檔只存帳號名稱，絕不存 token。
 2. **預檢（唯讀）**：`python3 -I tools/preflight.py <config.toml>`。有 ✗ 就把「→」後的補法列給使用者，由使用者決定；不得自行改 SSH 授權、shell 設定或登入帳號。全過才往下（失敗項補法見 `references/preflight.md`）。
 3. **確認 issue**：一個 workflow 只負責一個 issue。大型 issue 先由 owner 帳號拆成 parent／sub-issue，每個 sub-issue 各啟動一個 workflow、各開一個 PR（規則見 `references/rules.md`）。
-4. **啟動**：以 Workflow 工具執行流程腳本（目前 `codex-herdr-tracks`，角色參數化見 #88、#89 進度），args 依設定檔組出。使用者輸入本 skill 視為同意多 agent 流程。
+4. **啟動**：以 Workflow 工具執行流程腳本（目前 `codex-herdr-tracks`，角色接入見 #89 進度），args 依設定檔組出。使用者輸入本 skill 視為同意多 agent 流程。
 5. **遠端**：`herdr_drive.py` 加 `--machine <label> --ssh-target <user@host> --ssh-key <路徑> --remote-home <絕對路徑> --remote-box <遠端 cwd 底下的相對路徑>`。遠端建置見 `references/remote-windows.md`。
 6. **回報**：在 issue／PR 留言記錄結果，向使用者彙整。
 
@@ -26,6 +26,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 
 - `references/rules.md`：流程與工作規則（issue、PR、commit、TDD、命名、帳號）
 - `references/config.md`：設定檔欄位、角色分配、forge 帳號
+- `references/agents.md`：claude／codex／agy 在 herdr 下的啟動、完成偵測、blocked 特徵與批准按鍵（實測）
 - `references/preflight.md`：預檢項目與每個失敗項的補法
 - `references/remote-windows.md`：遠端 Windows 電腦完整建置步驟
 - `references/pitfalls.md`：已知的坑
@@ -33,4 +34,4 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 
 ## 限制
 
-目前只支援 GitHub；GitLab 尚未實作（#91）。角色參數化（#88）與「一個 workflow 一個 issue」的路徑參數化（#89）尚未完成：現行腳本仍把 codex 實作、claude 監督與 review、agy 研究寫死。
+目前只支援 GitHub；GitLab 尚未實作（#91）。角色分配（#88）：設定檔、`roles.py` 與 `herdr_drive.py --kind` 已完成；流程腳本把角色接上與路徑參數化（#89）尚未完成，現行腳本仍把 codex 實作、claude 監督與 review、agy 研究寫死。
