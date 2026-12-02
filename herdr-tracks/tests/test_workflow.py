@@ -140,3 +140,19 @@ class WorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowHandoffTest(unittest.TestCase):
+    def test_tasks_require_handoff_comment(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        for name, s in steps(out).items():
+            self.assertIn("交接留言", s["task"], name)
+            self.assertIn("task_hash", s["task"], name)
+            self.assertIn("references/handoff.md", s["task"], name)
+
+    def test_handoff_rule_forbids_agent_names(self):
+        rc, out, _ = run(base_args())
+        task = steps(out)["i7-claude-supervisor"]["task"]
+        self.assertIn("不寫 agent 名稱", task)

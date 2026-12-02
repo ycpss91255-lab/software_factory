@@ -113,6 +113,7 @@ const RULES = `
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
+- 交接留言：階段結束時在該 issue 或 PR 留一則交接留言（做了什麼、決定與理由、證據連結、未涵蓋、下一步；完整敘述、聚焦重點、不寫客套與重貼），結尾附機器可讀 JSON 區塊（phase、role、issue、pr、head_sha、status、decisions、blockers、next、task_hash）；只寫角色與編號，不寫 agent 名稱與版本，task_hash 已貼過就不重貼。格式見 references/handoff.md。
 - herdr agent 命名：i<issue>-<agent>-<任務>。查資料一律先用 agy（agy -p "<問題，附來源 URL>" --mode plan），agy 沒有 token 才自己查。
 ${A.brief ? `- 規格與專案限制：${A.brief}（先讀）。` : ''}
 ${A.extraRules || ''}
