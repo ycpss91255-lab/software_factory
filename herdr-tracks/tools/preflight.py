@@ -4,6 +4,7 @@
 import json, os, shutil, subprocess, sys, tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ghscan  # noqa: E402
 import roles  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
@@ -101,13 +102,19 @@ def check_merge_policy(add, f, gh):
         f"請 owner 在 {repo} 的 Settings → Rules 建立 ruleset，target 為 {base}：Require a pull request、Block force pushes（預檢不會修改設定）")
 
 
-def collect(cfg, run=run, which=shutil.which):
-    """回傳 [(ok, 名稱, 細節, 補法)]。run／which 可注入，方便測試。"""
+def collect(cfg, run=run, which=shutil.which, scan_root=None):
+    """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root 可注入，方便測試。"""
     rows = []
 
     def add(ok, name, detail="", fix=""):
         rows.append((ok, name, detail, fix))
 
+    # 靜態掃描：工具與 skill 內的 gh 呼叫都要帶明確帳號（不依賴 active 帳號，#99）
+    root = scan_root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    viol = ghscan.scan_tree(root)
+    add(not viol, "gh 呼叫皆帶明確帳號",
+        "，".join(f"{os.path.relpath(p, root)}:{n}" for p, n, _ in viol[:3]) + (f" 等 {len(viol)} 處" if len(viol) > 3 else "") if viol else "",
+        "改成 GH_TOKEN=$(gh auth token --user <帳號>) gh …；Python 以 run([\"gh\", …], env={\"GH_TOKEN\": 權杖}) 帶入")
     # herdr
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
@@ -147,9 +154,13 @@ def collect(cfg, run=run, which=shutil.which):
                 if rc == 0 and tok:
                     tokens[acct] = tok
             if f.get("repo"):
-                rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"])
-                add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號對該 repo 有權限")
                 adm = f.get("accounts", {}).get("admin")
+                who = adm if adm in tokens else next(iter(tokens), None)   # 明確帶帳號，不依賴 active 帳號（#99）
+                if who is None:
+                    rc, out = 1, ""
+                else:
+                    rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"], env={"GH_TOKEN": tokens[who]})
+                add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
                     check_merge_policy(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
