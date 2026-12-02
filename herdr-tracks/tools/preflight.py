@@ -283,19 +283,46 @@ def _worktrees(porcelain):
     return out
 
 
+def resolve_default_branch(cfg, run):
+    """預設分支（#165）：設定檔 [workspace] default_branch 優先；否則以 admin 角色帳號查 gh repo view。
+    查不到回 None（呼叫端標「無法判定」，不當作失敗）。權杖只放子行程環境變數，不寫檔、不印出。"""
+    ws = cfg.get("workspace") or {}
+    if ws.get("default_branch"):
+        return ws["default_branch"]
+    f = cfg.get("forge") or {}
+    repo, adm = f.get("repo"), (f.get("accounts") or {}).get("admin")
+    if not repo or not adm:
+        return None
+    rc, tok, _ = run(["gh", "auth", "token", "--user", adm, "--hostname", f.get("host", "github.com")])
+    if rc != 0 or not tok:
+        return None
+    rc, out, _ = run(["gh", "repo", "view", repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], env={"GH_TOKEN": tok})
+    out = (out or "").strip()
+    return out if rc == 0 and out else None
+
+
 def check_layout(add, ws, wt_dir=".worktree", base="main"):
-    """專案符合 <name>_ws/src（只放 base）與 <name>_ws/<wt_dir>/<branch>（#26、#105）；唯讀。"""
+    """專案符合 <name>_ws/src（只放預設分支 base）與 <name>_ws/<wt_dir>/<branch>（#26、#105）；唯讀。
+    base 為 None 表示查不到預設分支：不比對分支名，只檢查沒有未提交變更，並標「無法判定」（#165）。"""
     src = os.path.join(ws, "src")
     ok_git = os.path.exists(os.path.join(src, ".git"))
+    shown = base or "預設分支"
     add(ok_git, "佈局：src 是 git 工作樹", src if ok_git else f"找不到 {src}",
-        f"建立 {ws}/src（git clone 到該處，只放 {base}），或在設定檔 [workspace] ws_dir 指向正確的 <name>_ws")
+        f"建立 {ws}/src（git clone 到該處，只放 {shown}），或在設定檔 [workspace] ws_dir 指向正確的 <name>_ws")
     if not ok_git:
         return
     rc, br = _git(src, "rev-parse", "--abbrev-ref", "HEAD")
     rc2, st = _git(src, "status", "--porcelain")
-    add(rc == 0 and rc2 == 0 and br == base and not st, f"佈局：src 在 {base} 且沒有未提交變更",
-        "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else ""),
-        f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}")
+    if base is None:
+        add(rc == 0 and rc2 == 0 and not st, "佈局：src 在預設分支且沒有未提交變更",
+            "無法判定預設分支（設定 [workspace] default_branch，或讓 admin 帳號可讀 repo）；" + (f"目前分支 {br}" if rc == 0 else "讀不到分支")
+            + ("，有未提交變更" if st else ""),
+            f"src 只放最新預設分支，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>；"
+            "並在 [workspace] 設定 default_branch 讓預檢可比對")
+    else:
+        add(rc == 0 and rc2 == 0 and br == base and not st, f"佈局：src 在 {base} 且沒有未提交變更",
+            "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else ""),
+            f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}")
     rc, out = _git(src, "worktree", "list", "--porcelain")
     root = os.path.join(os.path.realpath(ws), wt_dir) + os.sep
     outside, mismatch = [], []
@@ -401,7 +428,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     # workspace 佈局（可省略；有設定 [workspace] ws_dir 才檢查，唯讀，#105）
     wsc = cfg.get("workspace") or {}
     if wsc.get("ws_dir"):
-        check_layout(add, os.path.expanduser(wsc["ws_dir"]), wsc.get("worktree_dir", ".worktree"))
+        check_layout(add, os.path.expanduser(wsc["ws_dir"]), wsc.get("worktree_dir", ".worktree"),
+                     resolve_default_branch(cfg, run))
     # herdr
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
