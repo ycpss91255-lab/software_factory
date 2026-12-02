@@ -6,6 +6,13 @@ review    = "claude"   # PR review
 triage    = "claude"   # issue / PR 審核
 research  = "agy"      # 研究查詢
 
+# 可省略；各角色的 model 與 effort（#117）。沒寫、或寫空字串 = 用該 agent 的預設值，不傳任何參數
+# 角色：coding、supervise、review、triage、research、tester（沿用 review 的 agent）、driver（薄驅動，預設 sonnet／low）
+# effort 只有 claude、agy 支援（low|medium|high|xhigh|max）；codex 的 effort 旗標未確認，指定會被預檢擋下
+# [agents.review]
+# model  = "opus"
+# effort = "high"
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
