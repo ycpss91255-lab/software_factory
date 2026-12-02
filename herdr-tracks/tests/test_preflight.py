@@ -14,14 +14,46 @@ CFG = {
 MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
 
-def fake_run(fail=(), machines=None):
-    """fail: 命令字串含有其中任一片段就回傳失敗。"""
-    def run(cmd, timeout=15):
+def fake_run(fail=(), machines=None, perms=None, forks=None, scopes="repo, read:org",
+             remote_perms=None, calls=None):
+    """fail: 命令字串含有其中任一片段就回傳失敗。
+    perms: 帳號 → 對目標 repo 的 viewerPermission；forks: 帳號 → fork 資訊（None 代表沒有 fork）。
+    scopes: X-OAuth-Scopes 標頭內容；None 代表回應沒有該標頭。calls: 若給串列，記錄 (cmd, env)。"""
+    perms = {"a1": "ADMIN", "a2": "READ", "a3": "READ", **(perms or {})}
+    forks = {"a2": {"perm": "ADMIN", "parent": "o/r"}, **(forks or {})}
+    rperms = {**perms, **(remote_perms or {})}
+
+    def gh(args, acct, pm):
+        if args[:2] == ["repo", "view"] and "isFork" in args[-1]:
+            info = forks.get(args[2].split("/")[0])
+            if info is None:
+                return 1, "", "not found"
+            owner, name = info["parent"].split("/")
+            return 0, json.dumps({"viewerPermission": info["perm"], "isFork": True,
+                                  "parent": {"name": name, "owner": {"login": owner}}}), ""
+        if args[:2] == ["repo", "view"]:
+            return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
+        if args[0] == "api":
+            head = "HTTP/2.0 200 OK\r\n" + (f"X-Oauth-Scopes: {scopes}\r\n" if scopes is not None else "")
+            return 0, head + "\r\n{}", ""
+        return 0, "ok", ""
+
+    def run(cmd, timeout=15, env=None):
+        if calls is not None:
+            calls.append((cmd, env))
         line = " ".join(cmd)
         if any(f in line for f in fail):
             return 1, "", "boom"
         if cmd[:3] == ["herdr", "machine", "list"]:
             return 0, json.dumps(machines if machines is not None else []), ""
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return 0, "tok-" + cmd[4], ""
+        if cmd[0] == "gh" and cmd[1:3] in (["repo", "view"], ["api", "-i"]):
+            acct = (env or {}).get("GH_TOKEN", "tok-a1")[4:]
+            return gh(cmd[1:], acct, perms)
+        if cmd[0] == "ssh" and "&& gh " in line:
+            acct = line.split("--user ", 1)[1].split()[0]
+            return gh(line.split("&& gh ", 1)[1].split(), acct, rperms)
         return 0, "ok", ""
     return run
 
@@ -110,13 +142,115 @@ class PreflightTest(unittest.TestCase):
     def test_preflight_never_mutates(self):
         seen = []
 
-        def run(cmd, timeout=15):
+        def run(cmd, timeout=15, env=None):
             seen.append(cmd)
             return 0, "[]", ""
         preflight.collect(dict(CFG, machine=MACHINE), run=run, which=lambda c: "/bin/" + c)
         forbidden = {"add", "remove", "enable", "disable", "reconnect", "login", "switch", "start", "run", "prompt"}
         for cmd in seen:
             self.assertFalse(forbidden & set(cmd[1:3]), cmd)
+
+
+W = lambda c: "/bin/" + c  # noqa: E731
+
+
+class PermissionTest(unittest.TestCase):
+    def _local(self, cfg=CFG, **kw):
+        return preflight.collect(cfg, run=fake_run(**kw), which=W)
+
+    def _remote(self, cfg=CFG, **kw):
+        cfg = dict(cfg, machine=MACHINE)
+        orig = os.path.exists
+        os.path.exists = lambda p: True if p == "/k" else orig(p)
+        try:
+            return preflight.collect(
+                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], **kw), which=W)
+        finally:
+            os.path.exists = orig
+
+    def test_default_permissions_pass(self):
+        rows = self._local()
+        self.assertEqual(names(rows, False), [])
+        self.assertIn("權限 admin=a1", names(rows, True))
+        self.assertIn("權限 builder=a2", names(rows, True))
+
+    def test_admin_below_maintain_fails_with_fix(self):
+        rows = self._local(perms={"a1": "WRITE"})
+        bad = [r for r in rows if not r[0]]
+        self.assertEqual([r[1] for r in bad], ["權限 admin=a1"])
+        self.assertIn("WRITE", bad[0][2])
+        self.assertIn("collaborator", bad[0][3])
+
+    def test_min_permission_override(self):
+        cfg = {"forge": dict(CFG["forge"], min_permission={"admin": "ADMIN"})}
+        self.assertEqual(names(self._local(cfg, perms={"a1": "ADMIN"}), False), [])
+        self.assertIn("權限 admin=a1", names(self._local(cfg, perms={"a1": "MAINTAIN"}), False))
+
+    def test_supervisor_default_read_and_triage_override(self):
+        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3"})
+        self.assertEqual(names(self._local({"forge": f}), False), [])
+        f2 = dict(f, min_permission={"supervisor": "TRIAGE"})
+        self.assertIn("權限 supervisor=a3", names(self._local({"forge": f2}), False))
+
+    def test_builder_without_fork_fails_with_fix(self):
+        rows = self._local(forks={"a2": None})
+        bad = [r for r in rows if not r[0]]
+        self.assertEqual([r[1] for r in bad], ["fork builder=a2"])
+        self.assertIn("gh repo fork", bad[0][3])
+
+    def test_builder_fork_of_other_repo_fails(self):
+        rows = self._local(forks={"a2": {"perm": "ADMIN", "parent": "x/other"}})
+        self.assertIn("fork builder=a2", names(rows, False))
+
+    def test_builder_fork_without_write_fails(self):
+        rows = self._local(forks={"a2": {"perm": "READ", "parent": "o/r"}})
+        self.assertIn("fork builder=a2", names(rows, False))
+
+    def test_missing_repo_scope_fails(self):
+        rows = self._local(scopes="gist")
+        self.assertIn("token scope admin=a1", names(rows, False))
+
+    def test_undeterminable_scope_is_not_a_failure(self):
+        rows = self._local(scopes=None)
+        row = [r for r in rows if r[1] == "token scope admin=a1"][0]
+        self.assertTrue(row[0])
+        self.assertIn("無法判定", row[2])
+
+    def test_skipped_when_not_logged_in(self):
+        rows = self._local(fail=["--user a1"])
+        self.assertEqual(names(rows, False), ["gh 帳號 admin=a1"])
+        self.assertNotIn("權限 admin=a1", [r[1] for r in rows])
+
+    def test_token_goes_through_env_not_argv(self):
+        calls = []
+        self._local(calls=calls)
+        gh_calls = [(c, e) for c, e in calls if c[:2] == ["gh", "repo"] and "viewerPermission" in c[-1]]
+        self.assertTrue(gh_calls)
+        for cmd, env in calls:
+            self.assertFalse(any("tok-" in a for a in cmd), cmd)
+        self.assertTrue(any(e and e.get("GH_TOKEN") == "tok-a1" for _, e in gh_calls))
+
+    def test_remote_permissions_pass(self):
+        rows = self._remote()
+        self.assertEqual(names(rows, False), [])
+        self.assertIn("遠端 權限 admin=a1", names(rows, True))
+        self.assertIn("遠端 fork builder=a2", names(rows, True))
+
+    def test_remote_permission_insufficient_fails(self):
+        rows = self._remote(remote_perms={"a1": "READ"})
+        self.assertIn("遠端 權限 admin=a1", names(rows, False))
+
+    def test_remote_not_logged_in_skips_permissions(self):
+        rows = self._remote(fail=["--user a1 --hostname github.com') do"])
+        self.assertNotIn("遠端 權限 admin=a1", [r[1] for r in rows])
+
+    def test_permission_checks_are_read_only(self):
+        calls = []
+        self._remote(calls=calls)
+        for cmd, _ in calls:
+            joined = " ".join(cmd)
+            for bad in ("repo fork", "issue ", "comment", "create", " -X", "--method", " edit"):
+                self.assertNotIn(bad, joined)
 
 
 if __name__ == "__main__":
