@@ -106,6 +106,19 @@ class WorkflowWorktreeTest(unittest.TestCase):
         w = plan(a)["worktree"]
         self.assertEqual(w["path"], "<workdir>/.worktree/feat-7-demo")
 
+    def test_remote_machine_uses_given_remote_paths(self):
+        """遠端同樣佈局：路徑以遠端的 ws 為準；遠端 shell 不一定是 posix，不加 WT_DIR_NAME= 前綴。"""
+        a = args(ws="C:/<ws>", wtDir=".wt", wtAdd="C:/<tools>/worktree-add.sh")
+        a["machine"] = {"label": "M", "sshTarget": "<user>@<host>", "remoteHome": "C:/Users/<user>"}
+        w = plan(a)["worktree"]
+        self.assertEqual(w["path"], "C:/<ws>/.wt/feat-7-demo")
+        self.assertEqual(w["add"], "C:/<tools>/worktree-add.sh C:/<ws> feat/7-demo")
+        self.assertNotIn("WT_DIR_NAME", w["add"])
+
+    def test_local_custom_dir_passes_env_to_scripts(self):
+        w = plan(args(wtDir=".wt", wtAdd="<tools>/worktree-add.sh"))["worktree"]
+        self.assertTrue(w["add"].startswith("WT_DIR_NAME=.wt "), w["add"])
+
 
 if __name__ == "__main__":
     unittest.main()
