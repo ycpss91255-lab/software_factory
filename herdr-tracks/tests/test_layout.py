@@ -111,5 +111,123 @@ class CollectLayoutTest(unittest.TestCase):
         self.assertTrue(all(r[0] for r in rows if r[1].startswith("佈局")))
 
 
+def fake_run(default="agent", token_ok=True, view_ok=True, calls=None):
+    def run(c, timeout=15, env=None):
+        if calls is not None:
+            calls.append((list(c), dict(env or {})))
+        if c[:3] == ["gh", "auth", "token"]:
+            return (0, "tok-adm", "") if token_ok else (1, "", "no login")
+        if c[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in c:
+            return (0, default, "") if view_ok else (1, "", "boom")
+        return 0, "", ""
+    return run
+
+
+class DefaultBranchTest(unittest.TestCase):
+    """#165：預設分支以設定檔 default_branch 優先，否則以 admin 帳號查 gh repo view；查不到回 None。"""
+
+    def test_config_wins_and_no_gh_call(self):
+        calls = []
+        r = preflight.resolve_default_branch({"workspace": {"default_branch": "agent"}}, fake_run("main", calls=calls))
+        self.assertEqual(r, "agent")
+        self.assertEqual(calls, [])
+
+    def test_queries_gh_with_admin_token_in_env_only(self):
+        calls = []
+        cfg = {"forge": {"repo": "o/r", "accounts": {"admin": "adm"}}}
+        self.assertEqual(preflight.resolve_default_branch(cfg, fake_run("agent", calls=calls)), "agent")
+        view = [c for c in calls if c[0][:3] == ["gh", "repo", "view"]][0]
+        self.assertEqual(view[1].get("GH_TOKEN"), "tok-adm")
+        self.assertNotIn("tok-adm", " ".join(view[0]))
+
+    def test_none_when_no_repo(self):
+        self.assertIsNone(preflight.resolve_default_branch({}, fake_run()))
+
+    def test_none_when_token_missing(self):
+        cfg = {"forge": {"repo": "o/r", "accounts": {"admin": "adm"}}}
+        self.assertIsNone(preflight.resolve_default_branch(cfg, fake_run(token_ok=False)))
+
+    def test_none_when_view_fails_or_empty(self):
+        cfg = {"forge": {"repo": "o/r", "accounts": {"admin": "adm"}}}
+        self.assertIsNone(preflight.resolve_default_branch(cfg, fake_run(view_ok=False)))
+        self.assertIsNone(preflight.resolve_default_branch(cfg, fake_run(default="")))
+
+
+class LayoutBaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = make_ws(self.tmp.name)
+        self.src = os.path.join(self.ws, "src")
+
+    def rows(self, base):
+        rows = []
+        preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), self.ws, ".worktree", base)
+        return rows
+
+    def test_src_on_default_branch_agent_passes(self):
+        git(self.src, "checkout", "-q", "-b", "agent")
+        rows = self.rows("agent")
+        self.assertEqual(bad(rows), [])
+        self.assertIn("佈局：src 在 agent 且沒有未提交變更", [r[1] for r in rows])
+
+    def test_src_on_main_fails_when_default_is_agent(self):
+        self.assertIn("佈局：src 在 agent 且沒有未提交變更", bad(self.rows("agent")))
+
+    def test_unknown_base_is_not_a_failure_but_says_so(self):
+        git(self.src, "checkout", "-q", "-b", "feat/x")
+        rows = self.rows(None)
+        self.assertEqual(bad(rows), [])
+        unk = [r for r in rows if "無法判定" in r[2]]
+        self.assertTrue(unk)
+
+    def test_unknown_base_still_flags_dirty_src(self):
+        open(os.path.join(self.src, "f.txt"), "w").write("x")
+        self.assertTrue(bad(self.rows(None)))
+
+    def test_unknown_base_still_checks_other_rows(self):
+        git(self.src, "worktree", "add", "-q", "-b", "feat/2-b", os.path.join(self.tmp.name, "elsewhere"))
+        self.assertIn("佈局：worktree 都在 .worktree 底下", bad(self.rows(None)))
+
+
+class CollectDefaultBranchTest(unittest.TestCase):
+    def collect(self, cfg, run):
+        with tempfile.TemporaryDirectory() as d:
+            return preflight.collect(cfg, run=run, which=lambda c: "/bin/" + c, scan_root=d)
+
+    def lay(self, rows):
+        return [r for r in rows if r[1].startswith("佈局")]
+
+    def test_agent_default_from_config_passes_when_src_on_agent(self):
+        with tempfile.TemporaryDirectory() as d:
+            ws = make_ws(d)
+            git(os.path.join(ws, "src"), "checkout", "-q", "-b", "agent")
+            rows = self.collect({"workspace": {"ws_dir": ws, "default_branch": "agent"}}, fake_run())
+        self.assertTrue(all(r[0] for r in self.lay(rows)), self.lay(rows))
+
+    def test_default_from_gh_when_not_configured(self):
+        with tempfile.TemporaryDirectory() as d:
+            ws = make_ws(d)
+            git(os.path.join(ws, "src"), "checkout", "-q", "-b", "agent")
+            cfg = {"workspace": {"ws_dir": ws}, "forge": {"repo": "o/r", "accounts": {"admin": "adm"}}}
+            rows = self.collect(cfg, fake_run("agent"))
+        self.assertTrue(all(r[0] for r in self.lay(rows)), self.lay(rows))
+
+    def test_src_on_main_fails_when_gh_says_agent(self):
+        with tempfile.TemporaryDirectory() as d:
+            ws = make_ws(d)
+            cfg = {"workspace": {"ws_dir": ws}, "forge": {"repo": "o/r", "accounts": {"admin": "adm"}}}
+            rows = self.collect(cfg, fake_run("agent"))
+        self.assertIn("佈局：src 在 agent 且沒有未提交變更", [r[1] for r in self.lay(rows) if not r[0]])
+
+    def test_undeterminable_when_no_config_and_no_repo(self):
+        with tempfile.TemporaryDirectory() as d:
+            ws = make_ws(d)
+            rows = self.collect({"workspace": {"ws_dir": ws}}, fake_run())
+        lay = self.lay(rows)
+        self.assertTrue(all(r[0] for r in lay))
+        self.assertTrue([r for r in lay if "無法判定" in r[2]])
+
+
 if __name__ == "__main__":
     unittest.main()
