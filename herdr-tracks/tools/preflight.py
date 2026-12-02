@@ -242,6 +242,57 @@ def active_detail(active, roles_of, where="", extra=""):
     return base + "。注意：在同一台機器 gh auth logout 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失" + extra
 
 
+def _git(src, *args):
+    """唯讀 git 指令（--no-optional-locks，不重寫 index）；回傳 (rc, stdout)。"""
+    p = subprocess.run(["git", "--no-optional-locks", "-C", src, *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout.strip()
+
+
+def _worktrees(porcelain):
+    """解析 git worktree list --porcelain → [(路徑, 分支或 None)]。"""
+    out, cur = [], None
+    for line in porcelain.splitlines() + [""]:
+        if line.startswith("worktree "):
+            cur = [line[9:], None]
+        elif line.startswith("branch ") and cur:
+            cur[1] = line[7:].removeprefix("refs/heads/")
+        elif not line and cur:
+            out.append(tuple(cur))
+            cur = None
+    return out
+
+
+def check_layout(add, ws, wt_dir=".worktree", base="main"):
+    """專案符合 <name>_ws/src（只放 base）與 <name>_ws/<wt_dir>/<branch>（#26、#105）；唯讀。"""
+    src = os.path.join(ws, "src")
+    ok_git = os.path.exists(os.path.join(src, ".git"))
+    add(ok_git, "佈局：src 是 git 工作樹", src if ok_git else f"找不到 {src}",
+        f"建立 {ws}/src（git clone 到該處，只放 {base}），或在設定檔 [workspace] ws_dir 指向正確的 <name>_ws")
+    if not ok_git:
+        return
+    rc, br = _git(src, "rev-parse", "--abbrev-ref", "HEAD")
+    rc2, st = _git(src, "status", "--porcelain")
+    add(rc == 0 and rc2 == 0 and br == base and not st, f"佈局：src 在 {base} 且沒有未提交變更",
+        "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else ""),
+        f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}")
+    rc, out = _git(src, "worktree", "list", "--porcelain")
+    root = os.path.join(os.path.realpath(ws), wt_dir) + os.sep
+    outside, mismatch = [], []
+    for path, branch in _worktrees(out) if rc == 0 else []:
+        rp = os.path.realpath(path)
+        if rp == os.path.realpath(src):
+            continue
+        if not (rp + os.sep).startswith(root):
+            outside.append(path)
+        elif branch and os.path.basename(rp) != branch.replace("/", "-"):
+            mismatch.append(f"{os.path.basename(rp)}≠{branch.replace('/', '-')}")
+    add(not outside, f"佈局：worktree 都在 {wt_dir} 底下", "，".join(outside[:3]),
+        f"只在 {ws}/{wt_dir}/ 建立 worktree；用 worktree-add.sh 建立，或移除外面的 worktree（git worktree remove）")
+    add(not mismatch, "佈局：worktree 目錄名與分支名一致", "，".join(mismatch[:3]),
+        "目錄名＝分支名且 / 轉為 -；用 worktree-add.sh 重建")
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
@@ -255,6 +306,10 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     add(not viol, "gh 呼叫皆帶明確帳號",
         "，".join(f"{os.path.relpath(p, root)}:{n}" for p, n, _ in viol[:3]) + (f" 等 {len(viol)} 處" if len(viol) > 3 else "") if viol else "",
         "改成 GH_TOKEN=$(gh auth token --user <帳號>) gh …；Python 以 run([\"gh\", …], env={\"GH_TOKEN\": 權杖}) 帶入")
+    # workspace 佈局（可省略；有設定 [workspace] ws_dir 才檢查，唯讀，#105）
+    wsc = cfg.get("workspace") or {}
+    if wsc.get("ws_dir"):
+        check_layout(add, os.path.expanduser(wsc["ws_dir"]), wsc.get("worktree_dir", ".worktree"))
     # herdr
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
