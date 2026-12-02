@@ -130,16 +130,46 @@ def tab_pane(workspace, label, cwd):
     return r["root_pane"]["pane_id"], None
 
 
-def start_args(kind, name):
+# 各 agent 的 model／effort 旗標（以各 CLI 的 --help 實查，見 references/agents.md）。
+# 沒有的項目表示「未確認」：指定了就報錯，不臆測、不靜默忽略。
+MODEL_FLAG = {"claude": "--model", "codex": "-m", "agy": "--model"}
+EFFORT_FLAG = {"claude": "--effort", "agy": "--effort"}   # codex 的 effort 旗標未確認
+EFFORT_LEVELS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
+}
+
+
+def settings_args(kind, model=None, effort=None):
+    """model／effort → 該 agent 的啟動參數。未指定（None 或空字串）不產生任何參數。
+    該 agent 不支援或未確認的設定、不合法的 effort 丟 ValueError。"""
+    args = []
+    if model:
+        if kind not in MODEL_FLAG:
+            raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
+        args += [MODEL_FLAG[kind], model]
+    if effort:
+        if kind not in EFFORT_FLAG:
+            raise ValueError(f"{kind} 的 effort 旗標未確認，不能指定 effort（移除設定，或改用 claude／agy）")
+        if effort not in EFFORT_LEVELS[kind]:
+            raise ValueError(f"{kind} 的 effort {effort!r} 不合法；可用：{', '.join(EFFORT_LEVELS[kind])}")
+        args += [EFFORT_FLAG[kind], effort]
+    return args
+
+
+def start_args(kind, name, model=None, effort=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
-    claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。"""
+    claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
+    model／effort 未指定時與原行為完全相同。"""
     if kind == "claude":
-        return ["--permission-mode", "auto", "-n", name]
-    if kind == "codex":
-        return ["-s", "workspace-write", "-a", "on-request"]
-    if kind == "agy":
-        return []
-    raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
+        base = ["--permission-mode", "auto", "-n", name]
+    elif kind == "codex":
+        base = ["-s", "workspace-write", "-a", "on-request"]
+    elif kind == "agy":
+        base = []
+    else:
+        raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
+    return base + settings_args(kind, model, effort)
 
 
 def pane_init_cmd(gh_user, cwd, remote=False):
@@ -149,6 +179,12 @@ def pane_init_cmd(gh_user, cwd, remote=False):
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f"$env:HERDR_TRACKS_AGENT=1; cd {cwd}")
     return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1; cd {cwd}"
+
+
+def _opt(a, key):
+    """命令列選項的值；沒有這個屬性或不是字串（例如測試用的假物件）就視為未指定。"""
+    v = getattr(a, key, None)
+    return v if isinstance(v, str) else None
 
 
 def ensure_agent(a):
@@ -170,7 +206,7 @@ def ensure_agent(a):
     herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE)))
     time.sleep(3)
     herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-          "--", *start_args(a.kind, a.name))
+          "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort")))
 
 
 def main():
@@ -184,6 +220,8 @@ def main():
     g.add_argument("--tab", help="放進標籤為此值的 tab（不存在就建立），例如 i35")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
                     help="要啟動的 agent 種類（預設 claude，行為不變）")
+    ap.add_argument("--model", help="agent 使用的 model；未指定就用該 agent 的預設值（不傳參數）")
+    ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
     ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")

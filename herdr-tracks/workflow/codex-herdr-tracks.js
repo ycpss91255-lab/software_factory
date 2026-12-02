@@ -66,6 +66,7 @@ if (!/^[A-Za-z0-9._-]+$/.test(wtDir) || wtDir === '.' || wtDir === '..') {
 const repoDir = A.repoDir || `${ws}/src`
 const box = A.box || `${cwd}/.cache/agents`
 const driver = A.driver
+const toolsDir = driver ? driver.replace(/[^/]+$/, '') : ''
 if (!driver) throw new Error('缺少 driver（herdr_drive.py 的路徑）')
 const tab = `i${n}`
 const builderKind = ROLES.coding
@@ -85,6 +86,14 @@ const pruneCmd = A.wtPrune
   ? `${envPrefix}${A.wtPrune} ${ws} --branch ${branch}`
   : `git -C ${repoDir} worktree remove ${wtPath} && git -C ${repoDir} branch -d ${branch}`
 
+// 各角色的 model／effort（#117）：未指定就不傳旗標，由各 agent 的預設值決定；薄驅動預設 sonnet／low
+const AS = R.agent_settings || {}
+const settingsOf = role => AS[role] || {}
+const DRIVER = { model: settingsOf('driver').model || 'sonnet', effort: settingsOf('driver').effort || 'low' }
+// 產出語言（#127）：由設定檔 [language] 決定，resolved.language 是這次實際使用的語言代碼
+const LANG_NAMES = { 'zh-TW': '繁體中文', 'zh-CN': '簡體中文', en: 'English', ja: '日本語' }
+const LANG = R.language || 'zh-TW'
+const LANG_TEXT = LANG_NAMES[LANG] || LANG
 const startArgsFor = (kind, name) => (R.start_args[kind] || []).map(x => x.replace('{name}', name))
 // 各 agent 在 herdr 下 blocked 時的「單次」批准做法（references/agents.md 實測）
 const APPROVE_KEY = {
@@ -95,7 +104,7 @@ const APPROVE_KEY = {
 
 const RULES = `
 【共同規則】
-- 所有 GitHub 文字用繁體中文，進度記錄在對應 issue／PR。
+- ${LANG === 'en' ? 'All GitHub text in English' : `所有 GitHub 文字用${LANG_TEXT}`}，進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方、不改 git 全域設定。
   supervisor=${supAcct}、builder=${builderAcct || '（未設定）'}、reviewer=${ACCT.reviewer || supAcct}${ACCT.tester ? '、tester=' + ACCT.tester : ''}。立場相對的角色絕不共用帳號。
 - issue 的開立與 parent/sub 關係只由 admin（${ACCT.admin || '主控帳號'}）處理：agent 不開 issue、不連結 sub-issue、不合併 PR、不排 merge queue。
@@ -105,6 +114,8 @@ const RULES = `
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
+- 交接留言：階段結束時在該 issue 或 PR 留一則交接留言（做了什麼、決定與理由、證據連結、未涵蓋、下一步；完整敘述、聚焦重點、不寫客套與重貼），結尾附機器可讀 JSON 區塊（phase、role、issue、pr、head_sha、status、decisions、blockers、next、task_hash）；只寫角色與編號，不寫 agent 名稱與版本，task_hash 已貼過就不重貼。格式見 references/handoff.md。
+- 決策記錄：任何影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（標題「<角色> 決定（日期）」，寫決定、理由、依據，並帶 [decision:<id>] 標記），並列入交接留言的 decisions 欄；只在 pane 或對話裡做的決定視為沒發生。權限：admin 全部；supervisor 只能單次批准、拒絕、退回；builder、tester、reviewer 只能提出，不能自行放行。格式見 references/decisions.md。
 - herdr agent 命名：i<issue>-<agent>-<任務>。查資料一律先用 agy（agy -p "<問題，附來源 URL>" --mode plan），agy 沒有 token 才自己查。
 ${A.brief ? `- 規格與專案限制：${A.brief}（先讀）。` : ''}
 ${A.extraRules || ''}
@@ -158,9 +169,12 @@ const REQUIRED_CHECKS = {
 }
 const RES = { type: 'object', properties: { summary: { type: 'string' }, posted: { type: 'string' } }, required: ['summary', 'posted'] }
 
-function driveCommand(name, kind, ghUser) {
+function driveCommand(name, kind, ghUser, role) {
   let c = `python3 ${driver} --name ${name} --task-file ${box}/${name}.task.md --schema-file ${box}/${name}.schema.json`
     + ` --tab ${tab} --workspace ${workspace} --kind ${kind} --gh-user ${ghUser} --cwd ${cwd} --box ${box} --poll-s 480`
+  const st = settingsOf(role)
+  if (st.model) c += ` --model ${st.model}`
+  if (st.effort) c += ` --effort ${st.effort}`
   const m = A.machine
   if (m) {
     c += ` --machine ${m.label} --ssh-target ${m.sshTarget} --remote-home ${m.remoteHome}`
@@ -198,7 +212,7 @@ function evidenceGaps(ev) {
 
 function supervisorTask(goal) {
   const wt = wtPath
-  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : [])
+  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : []).concat(settingsOf('coding').args || [])
   return `${RULES}${APPROVE}
 你是 issue #${I.number} 的監督者（repo ${A.repo}）。
 builder agent 名為 "${builderName}"：
@@ -263,29 +277,37 @@ function researchTask() {
 }
 
 // ---- 計畫：純資料，dry-run 與實跑共用 ----
-function mkStep(name, kind, ghUser, phase, schemaName, task, axis) {
-  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser), ...(axis ? { axis } : {}) }
+function mkStep(name, kind, ghUser, phase, schemaName, task, role, axis) {
+  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser, role), ...(axis ? { axis } : {}) }
 }
 const SCHEMAS = { SUP, FIND, RES }
 
 function buildPlan() {
   if ((I.subIssues || []).length) return { kind: 'split', steps: [], conditional: [] }
   if (I.kind === 'research') {
-    return { kind: 'research', steps: [mkStep(`i${n}-${ROLES.triage}-research`, ROLES.triage, ACCT.researcher || supAcct, 'Research', 'RES', researchTask())], conditional: [] }
+    return { kind: 'research', steps: [mkStep(`i${n}-${ROLES.triage}-research`, ROLES.triage, ACCT.researcher || supAcct, 'Research', 'RES', researchTask(), 'triage')], conditional: [], driver: DRIVER }
   }
   const supName = `i${n}-${ROLES.supervise}-supervisor`
-  const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal))]
+  const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal), 'supervise')]
   const stub = { number: n, pr: '<PR>', summary: '<實作摘要>' }
   for (const l of I.lenses || []) {
-    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub), 'spec'))
+    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub), 'review', 'spec'))
   }
-  steps.push(mkStep(`i${n}-${ROLES.review}-review-standards`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', standardsTask(stub), 'standards'))
-  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub), 'tester'))
+  steps.push(mkStep(`i${n}-${ROLES.review}-review-standards`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', standardsTask(stub), 'review', 'standards'))
+  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub), 'tester', 'tester'))
   return {
-    kind: 'implement', steps,
+    kind: 'implement', steps, driver: DRIVER,
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
     worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
-    cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
+    audit: {
+      fetch: `GH_TOKEN=$(gh auth token --user ${ACCT.admin || '<admin>'}) gh api repos/${A.repo}/issues/${n}/comments --paginate --jq '[.[].body]' > ${box}/i${n}.comments.json`,
+      command: `python3 -I ${toolsDir}decisions.py audit --comments-file ${box}/i${n}.comments.json`,
+      when: '收尾前由 admin 執行：交接留言裡的每個決定都要有決策留言與權限，缺就標未完成（#124）',
+    },
+    cleanup: {
+      run: `python3 -I ${toolsDir}cleanup.py --issue ${n} --pr <PR> --repo ${A.repo} --gh-user ${ACCT.admin || '<admin>'} --ws ${ws} --branch ${branch} --prune ${A.wtPrune || '<tools>/worktree-prune.sh'} --box ${box}${A.machine ? ` --machine ${A.machine}` : ''}`,
+      execute: '同上指令加 --execute；預設只 dry-run，PR 必須已合併才會清；清完把 --comment-out 的留言貼到該 issue（內容為 phase=cleanup 的交接留言）',
+      command: pruneCmd, when: '清理範圍與步驟見 references/cleanup.md。PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
   }
 }
 
@@ -308,7 +330,7 @@ ${JSON.stringify(schema)}
 任務：
 -----
 ${task}
------`, { label: `drive:${step.name}`, phase: step.phase, model: 'sonnet', effort: 'low', schema })
+-----`, { label: `drive:${step.name}`, phase: step.phase, model: DRIVER.model, effort: DRIVER.effort, schema })
 }
 
 const plan = buildPlan()

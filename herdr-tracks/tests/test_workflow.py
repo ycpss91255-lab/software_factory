@@ -140,3 +140,48 @@ class WorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowHandoffTest(unittest.TestCase):
+    def test_tasks_require_handoff_comment(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        for name, s in steps(out).items():
+            self.assertIn("交接留言", s["task"], name)
+            self.assertIn("task_hash", s["task"], name)
+            self.assertIn("references/handoff.md", s["task"], name)
+
+    def test_handoff_rule_forbids_agent_names(self):
+        rc, out, _ = run(base_args())
+        task = steps(out)["i7-claude-supervisor"]["task"]
+        self.assertIn("不寫 agent 名稱", task)
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowDecisionTest(unittest.TestCase):
+    def test_tasks_require_recording_decisions(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        for name, s in steps(out).items():
+            self.assertIn("只在 pane 或對話裡做的決定視為沒發生", s["task"], name)
+            self.assertIn("references/decisions.md", s["task"], name)
+
+    def test_plan_has_decision_audit(self):
+        rc, out, _ = run(base_args())
+        audit = out["result"]["plan"]["audit"]
+        self.assertIn("decisions.py audit", audit["command"])
+        self.assertIn("--comments-file", audit["command"])
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowCleanupTest(unittest.TestCase):
+    def test_cleanup_step_in_plan(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        c = out["result"]["plan"]["cleanup"]
+        self.assertIn("cleanup.py", c["run"])
+        self.assertIn("--issue 7", c["run"])
+        self.assertIn("--execute", c["execute"])
+        self.assertNotIn("--execute", c["run"])        # 預設只 dry-run
+        self.assertIn("references/cleanup.md", c["when"])
