@@ -2,7 +2,7 @@
 """issue lead 的命令列入口（#164）：把 lead.run_issue 需要的 verify／fix／cleanup 接到 herdr_drive.py。
 
 用法（lead agent 在自己的 herdr pane 內執行）：
-  python3 -I lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base agent] [--dry-run]
+  python3 -I lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--dry-run]
 
 做的事：建 worktree（一個 issue 一個）→ 驅動 builder（紅綠證據）→ PR 閘門（#126）→ 驅動 reviewer（Spec、Standards）
 與 tester → 依結果退回修正或合併（--merge）→ 清理 → 最終交接留言與回報。
@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import lead  # noqa: E402
 import lead_io  # noqa: E402
+import preflight  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import seams  # noqa: E402
@@ -386,7 +387,15 @@ def plan(runner, lead_acct):
             "lead": lead_acct, "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
-def main(argv=None):
+def resolve_base(explicit, cfg, run=None):
+    """PR 的目標分支（#176）：--base 明確指定優先；否則取 repo 預設分支（#165 的 resolve_default_branch：
+    設定檔 [workspace] default_branch 優先，其次以 admin 帳號查 gh）。查不到回 None，由呼叫端報錯，不猜。"""
+    if explicit:
+        return explicit
+    return preflight.resolve_default_branch(cfg, run or preflight.run)
+
+
+def main(argv=None, run=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
@@ -394,7 +403,7 @@ def main(argv=None):
     ap.add_argument("--ws", required=True, help="<name>_ws 目錄")
     ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
     ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
-    ap.add_argument("--base", default="main", help="PR 的目標分支（預設分支）")
+    ap.add_argument("--base", default=None, help="PR 的目標分支；沒給就取 repo 預設分支（設定檔 [workspace] default_branch 優先，其次查 gh）")
     ap.add_argument("--box", help="任務檔與結果檔目錄（預設 <cwd>/.cache/agents）")
     ap.add_argument("--driver", default=os.path.join(HERE, "herdr_drive.py"))
     ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
@@ -428,10 +437,15 @@ def main(argv=None):
         print(json.dumps({"error": f"設定缺少：{', '.join(missing + ([] if repo else ['forge.repo']))}"}, ensure_ascii=False))
         return 1
 
+    base = resolve_base(a.base, cfg, run)
+    if not base:
+        print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
+        return 1
+
     box = a.box or os.path.join(a.cwd, ".cache", "agents")
     io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
-                    a.ws, a.cwd, box, a.driver, a.workspace, base=a.base, prune=a.prune, add=a.add,
+                    a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config)
     if a.dry_run:
         print(json.dumps(plan(runner, acct["lead"]), ensure_ascii=False))

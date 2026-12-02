@@ -6,12 +6,13 @@
 lead agent 不自己摸索流程，而是在自己的 pane 執行 `tools/lead_run.py`，由它走完 `run_issue`：
 
 ```
-python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --base <預設分支> [--coordinator <名稱>] [--no-behavior] [--dry-run]
+python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--no-behavior] [--dry-run]
 ```
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
 - 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh 與合併。
 - 重跑安全：driver 以任務內容 hash 記錄，同一任務不會重複交派；每輪審查的任務帶輪次，退回修正後會重新審。
 - 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`。
+- `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
 - `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
 
 | 結束碼 | 意義 | lead 要做的事 |
