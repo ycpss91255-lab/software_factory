@@ -33,3 +33,32 @@ def kind_for(role, roles):
     if role not in roles:
         raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(roles)}")
     return roles[role]
+
+
+# ---- GitHub 帳號：角色 → 帳號 ----
+ACCOUNT_ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
+# 未指定時回退到 supervisor 的帳號（admin、builder、tester 不回退）
+FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
+# 立場相對的角色組：兩邊必須是不同帳號（可用 [forge.separation] 整組覆寫）
+DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"))
+
+
+def resolve_accounts(cfg):
+    """設定檔 [forge.accounts] → {角色: 帳號}，含回退；未知角色丟 ValueError。"""
+    given = ((cfg or {}).get("forge") or {}).get("accounts", {})
+    for role in given:
+        if role not in ACCOUNT_ROLES:
+            raise ValueError(f"未知的帳號角色 {role!r}；可用角色：{', '.join(ACCOUNT_ROLES)}")
+    out = dict(given)
+    if "supervisor" in given:
+        for role in FALLBACK_TO_SUPERVISOR:
+            out.setdefault(role, given["supervisor"])
+    return out
+
+
+def check_separation(cfg):
+    """回傳違規清單 [(角色A, 角色B, 共用帳號)]；沒解析到帳號的角色（如未設定的 tester）不比對。"""
+    pairs = ((cfg or {}).get("forge") or {}).get("separation")
+    pairs = [tuple(p) for p in pairs] if pairs is not None else list(DEFAULT_SEPARATION)
+    accts = resolve_accounts(cfg)
+    return [(a, b, accts[a]) for a, b in pairs if a in accts and b in accts and accts[a] == accts[b]]
