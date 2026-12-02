@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 從最新 main 建立 <name>_ws/worktree/<branch>（#35，佈局見 #26）
+# 從最新 main 建立 <name>_ws/.worktree/<branch>（#35，佈局見 #26；目錄名依 owner 決定為 .worktree）
+# 目錄名可用環境變數 WT_DIR_NAME 覆寫（預設 .worktree）
 # 用法：worktree-add.sh <name_ws 目錄> <branch>
 #       worktree-add.sh <name_ws 目錄> --pr <編號>   審查他人 PR（需 GH_TOKEN，見 #99）
 # 結束碼：0 成功；1 用法或前置條件錯誤；2 目錄名或分支衝突；3 本機 main 落後遠端
@@ -7,6 +8,7 @@
 set -u
 
 BASE="${WT_BASE:-main}"
+WT_DIR="${WT_DIR_NAME:-.worktree}"
 die() { local code=$1; shift; echo "worktree-add: $*" >&2; exit "$code"; }
 
 [ $# -ge 2 ] || die 1 "用法：worktree-add.sh <name_ws> <branch> | --pr <編號>"
@@ -33,7 +35,7 @@ if [ "$BEHIND" -gt 0 ]; then
 fi
 
 DIRNAME=${BRANCH//\//-}
-TARGET="$WS/worktree/$DIRNAME"
+TARGET="$WS/$WT_DIR/$DIRNAME"
 
 # 衝突：同名目錄已存在（含 feat/foo 與 feat-foo 轉換後相同），一律報錯，不自動處理
 if [ -e "$TARGET" ]; then
@@ -43,7 +45,7 @@ if [ -z "$PR" ] && git -C "$SRC" show-ref --verify --quiet "refs/heads/$BRANCH";
   die 2 "分支衝突：本機已有分支 '$BRANCH'"
 fi
 
-mkdir -p "$WS/worktree"
+mkdir -p "$WS/$WT_DIR"
 if [ -z "$PR" ]; then
   git -C "$SRC" worktree add -q -b "$BRANCH" "$TARGET" "$BASE" || die 1 "建立 worktree 失敗"
 else
