@@ -14,9 +14,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不�
 import handoff  # noqa: E402
 
 KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "destructive", "merge")
-# 決策權限（#124）：owner／admin 全部；supervisor 只能單次批准、拒絕、退回；其餘角色只提出，不決定。
+# 決策權限（#124、#152）：owner／admin 全部；lead 可單次批准、拒絕、退回與合併；supervisor（lead 的舊別名）只能單次批准、拒絕、退回；其餘角色只提出，不決定。
 AUTHORITY = {
     "admin": set(KINDS),
+    "lead": {"approve", "reject", "return", "merge"},
     "supervisor": {"approve", "reject", "return"},
     "builder": set(), "tester": set(), "reviewer": set(), "researcher": set(),
 }

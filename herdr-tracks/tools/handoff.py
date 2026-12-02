@@ -8,7 +8,7 @@ import re
 
 PHASES = ("research", "build", "test", "review", "fix", "report", "cleanup")
 STATUSES = ("ok", "blocked", "failed")
-ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
+ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
 KEYS = ("phase", "role", "issue", "pr", "head_sha", "status", "decisions", "blockers", "next", "task_hash")
 
 _BLOCK = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
