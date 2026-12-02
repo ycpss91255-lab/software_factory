@@ -220,6 +220,25 @@ def check_merge_policy(add, f, gh):
         f"請 owner 在 {repo} 的 Settings → Rules 建立 ruleset，target 為 {base}：Require a pull request、Block force pushes（預檢不會修改設定）")
 
 
+def check_delete_branch(add, f, gh):
+    """唯讀（單一 GET）：repo 是否開啟「merge 後自動刪除 head branch」。
+    遠端分支由平台刪、本機由 worktree-prune.sh 刪；缺這項遠端會殘留已合併的分支。
+    讀不到或權限不足（API 不回該欄位）標「無法判定」而非失敗；預檢不修改任何設定。"""
+    repo = f["repo"]
+    name = "merge 後自動刪除分支"
+    rc, out, _ = gh(["api", f"repos/{repo}"])
+    d = _json(out) if rc == 0 else None
+    flag = d.get("delete_branch_on_merge") if isinstance(d, dict) else None
+    if flag is None:
+        add(True, name, "無法判定（讀不到設定或權限不足）；請 owner 確認 Settings → General → Pull Requests")
+    elif flag:
+        add(True, name, "已開啟")
+    else:
+        add(False, name, "未開啟",
+            f"請 owner 到 {repo} 的 Settings → General → Pull Requests 勾選 Automatically delete head branches"
+            f"（或 gh api -X PATCH repos/{repo} -f delete_branch_on_merge=true；預檢不會修改設定）")
+
+
 def parse_active(text):
     """從 `gh auth status` 輸出找出 active 帳號；找不到回傳 None。"""
     acct = None
@@ -293,6 +312,38 @@ def check_layout(add, ws, wt_dir=".worktree", base="main"):
         "目錄名＝分支名且 / 轉為 -；用 worktree-add.sh 重建")
 
 
+def check_agent_settings(add, cfg):
+    """各角色的 model／effort 設定（#117）：全部未指定就是一列資訊；有指定的逐角色檢查該 agent 是否支援。"""
+    try:
+        sets = roles.load_agent_settings(cfg)
+    except ValueError as e:
+        add(False, "agent model／effort 設定", str(e), "修正 [agents.<角色>] 的角色名稱與值（見 references/config.md）")
+        return
+    given = {r: st for r, st in sets.items() if st["model"] or st["effort"]}
+    if not given:
+        add(True, "agent model／effort", "全部使用各 agent 的預設值")
+        return
+    for role, st in given.items():
+        try:
+            out = roles.settings_for({**cfg, "agents": {role: st}})[role]
+        except ValueError as e:
+            add(False, f"agent 設定：{role}", str(e), "移除該設定，或改用支援的 agent（見 references/agents.md）")
+            continue
+        add(True, f"agent 設定：{role}",
+            f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
+
+
+def check_language(add, cfg):
+    """產出語言（#127）：顯示目前生效的語言；設定不合法為 ✗。"""
+    try:
+        lang = roles.load_language(cfg)
+        eff = roles.effective_language(cfg, (cfg.get("forge") or {}).get("repo"))
+    except ValueError as e:
+        add(False, "產出語言", str(e), "修正 [language] 的 default／external（例：zh-TW、en）與 internal_owners（字串清單）")
+        return
+    add(True, "產出語言", f"{eff}（default={lang['default']}，external={lang['external']}）")
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
@@ -318,6 +369,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
         add(rc == 0, "herdr server 可連線", "" if rc == 0 else err[:80], "啟動 herdr 並確認在 herdr pane 內（HERDR_ENV=1）")
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
+    check_agent_settings(add, cfg)
+    check_language(add, cfg)
     # agent CLIs
     need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
     for k in sorted(need):
@@ -363,6 +416,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
                     check_merge_policy(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                    check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
                     if acct in tokens:

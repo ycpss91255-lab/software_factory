@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""workflow 完成後的清理（#114）：本機 worktree 與分支、herdr tab／pane／agent、遠端暫存、driver 檔案，
+並產出「明確記錄」用的清理留言（也是一則 phase=cleanup 的交接留言，格式見 #122）。
+
+安全：PR 必須已合併才清；只動屬於該 issue 的資源（agent 名稱 i<issue>-<agent>-<任務>、tab 標籤 i<issue>）；
+預設只 dry-run，加 --execute 才動手；單項失敗不中止其餘項目；未提交變更的 worktree 由 worktree-prune.sh 保留。
+
+用法：cleanup.py --issue N --pr M --repo ORG/REPO --gh-user 帳號 --ws <name>_ws --branch 分支 --prune <worktree-prune.sh>
+                 [--machine 標籤 --ssh-target user@host --ssh-key 私鑰 --remote-box 遠端暫存目錄(相對家目錄)]
+                 [--box 本機暫存目錄] [--comment-out 檔案] [--execute]
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+import handoff  # noqa: E402
+
+
+def owned_agent(issue, name):
+    """agent 名稱 i<issue>-<agent>-<任務>；issue 後一定接「-」，所以 i7 不會誤中 i70。"""
+    return bool(name) and re.fullmatch(rf"i{issue}-[a-z0-9]+-[a-z0-9][a-z0-9-]*", name) is not None
+
+
+def owned_tab(issue, label):
+    """tab 標籤可能帶圖示前綴（例如「󰄛 i7」），比對最後一個詞。"""
+    parts = (label or "").split()
+    return bool(parts) and parts[-1] == f"i{issue}"
+
+
+def _herdr(machine):
+    return ["herdr", "--machine", machine] if machine else ["herdr"]
+
+
+def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
+         remote_box=None, box=None, box_files=(), issue_closed=False):
+    """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。"""
+    if pr_state != "MERGED":
+        return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理", "items": [], "skipped": []}
+    h = _herdr(machine)
+    items, skipped = [], []
+    mine = [a for a in agents if owned_agent(issue, a.get("name"))]
+    closed_panes = set()
+    for t in tabs:
+        if not owned_tab(issue, t.get("label")):
+            continue
+        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
+        foreign = [a for a in inside if not owned_agent(issue, a.get("name"))]
+        if foreign:
+            skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）",
+                            "reason": "內有非本 issue 的 agent，tab 保留，只關閉屬於本 issue 的 pane"})
+            continue
+        items.append({"kind": "tab", "id": t["tab_id"], "name": t["label"].split()[-1],
+                      "command": h + ["tab", "close", t["tab_id"]]})
+        closed_panes.update(a["pane_id"] for a in inside)
+    for a in mine:
+        if a["pane_id"] in closed_panes:
+            continue
+        items.append({"kind": "pane", "id": a["pane_id"], "name": a["name"],
+                      "command": h + ["pane", "close", a["pane_id"]]})
+    items.append({"kind": "worktree", "id": branch, "name": branch,
+                  "command": ["bash", prune, ws, "--branch", branch]})
+    if machine and ssh_target and remote_box:
+        opts = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + (["-i", ssh_key] if ssh_key else [])
+        rb = remote_box.replace("/", "\\")
+        items.append({"kind": "remote_box", "id": remote_box, "name": f"{remote_box}\\i{issue}-*",
+                      "command": ["ssh", *opts, ssh_target, f"del /q /f {rb}\\i{issue}-*"]})
+    if box and box_files:
+        mine_files = sorted(f for f in box_files if f.startswith(f"i{issue}-"))
+        if issue_closed:
+            if mine_files:
+                items.append({"kind": "local_files", "id": box, "name": f"i{issue}-*",
+                              "paths": [f"{box}/{f}" for f in mine_files], "command": None})
+        elif mine_files:
+            skipped.append({"what": f"driver 檔案 i{issue}-*（{len(mine_files)} 個）", "reason": "issue 尚未關閉，保留 state 與 result 檔"})
+    return {"allowed": True, "reason": "", "items": items, "skipped": skipped}
+
+
+def execute(p, run, dry_run=True, remove=os.remove):
+    """執行計畫。dry-run 只對 worktree 跑預覽（--dry-run，唯讀）；其餘項目一律不動。單項失敗繼續。
+    run(cmd) -> (returncode, 輸出)。"""
+    results = []
+    for it in p["items"]:
+        base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
+        if it["kind"] == "local_files":
+            if dry_run:
+                results.append({**base, "status": "dry-run", "output": "、".join(os.path.basename(x) for x in it["paths"])})
+                continue
+            try:
+                for path in it["paths"]:
+                    remove(path)
+                results.append({**base, "status": "done"})
+            except OSError as e:
+                results.append({**base, "status": "failed", "output": str(e)})
+            continue
+        if dry_run:
+            if it["kind"] == "worktree":
+                rc, out = run(it["command"] + ["--dry-run"])
+                results.append({**base, "status": "preview" if rc == 0 else "failed", "output": out})
+            else:
+                results.append({**base, "status": "dry-run"})
+            continue
+        rc, out = run(it["command"])
+        results.append({**base, "status": "done" if rc == 0 else "failed", "output": out})
+    return {"results": results, "skipped": p["skipped"]}
+
+
+def _rel(text, ws):
+    """路徑一律寫成相對 <name>_ws，不留絕對家目錄路徑。"""
+    base = os.path.abspath(ws).rstrip("/") + "/" if ws else ""
+    out = text.replace(base, "") if base else text
+    return out.replace(ws.rstrip("/") + "/", "") if ws else out
+
+
+def render_comment(issue, pr, head_sha, result, ws):
+    """清理留言：人看的清單 + 機器可讀區塊（phase=cleanup）。"""
+    lines = [f"workflow 完成後的清理結果（issue #{issue}，PR #{pr}）。"]
+    names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
+             "remote_box": "遠端暫存檔", "local_files": "driver 狀態與結果檔"}
+    failed = [r for r in result["results"] if r["status"] == "failed"]
+    for kind, title in names.items():
+        rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]
+        if rs:
+            lines.append(f"\n已清理的 {title}：")
+            for r in rs:
+                if kind == "worktree":
+                    done = [ln for ln in r["output"].splitlines() if ln.startswith("已刪除：")]
+                    lines += [f"- {_rel(ln[len('已刪除：'):], ws)}" for ln in done] or [f"- 分支 {r['id']}（無可刪除的 worktree）"]
+                elif kind in ("tab", "pane"):
+                    lines.append(f"- {r['name']}（{r['id']}）")
+                else:
+                    lines.append(f"- {_rel(str(r['name']), ws)}")
+    left = [f"- {s['what']}：{s['reason']}" for s in result["skipped"]]
+    for r in result["results"]:   # worktree-prune.sh 保留的項目（未提交變更、未推送提交）會以「警告：」輸出
+        left += [f"- {_rel(ln[len('警告：'):], ws)}" for ln in r["output"].splitlines() if ln.startswith("警告：")]
+    left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
+    lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
+    lines += left
+    block = {"phase": "cleanup", "role": "admin", "issue": issue, "pr": pr, "head_sha": head_sha,
+             "status": "failed" if failed else "ok", "decisions": [],
+             "blockers": [f"{r['kind']} {_rel(str(r['name']), ws)} 清理失敗" for r in failed],
+             "next": "人工處理未清理項目後關閉 issue" if (failed or result["skipped"]) else "關閉 issue",
+             "task_hash": f"cleanup-i{issue}-pr{pr}"}
+    return handoff.render("\n".join(lines), block)
+
+
+def collect(run, machine=None):
+    """從 herdr 取得 agent 與 tab 清單（唯讀）。"""
+    h = _herdr(machine)
+    rc, out = run(h + ["agent", "list"])
+    agents = json.loads(out)["result"]["agents"] if rc == 0 else []
+    rc, out = run(h + ["tab", "list"])
+    tabs = json.loads(out)["result"]["tabs"] if rc == 0 else []
+    return agents, tabs
+
+
+def _run(cmd, env=None):
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env={**os.environ, **(env or {})})
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for a in ("issue", "pr"):
+        ap.add_argument(f"--{a}", type=int, required=True)
+    for a in ("repo", "gh-user", "ws", "branch", "prune"):
+        ap.add_argument(f"--{a}", required=True)
+    for a in ("machine", "ssh-target", "ssh-key", "remote-box", "box", "comment-out"):
+        ap.add_argument(f"--{a}")
+    ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
+    a = ap.parse_args(argv)
+
+    rc, tok = _run(["gh", "auth", "token", "--user", a.gh_user])
+    if rc != 0:
+        print(json.dumps({"error": f"取不到帳號 {a.gh_user} 的 token"}, ensure_ascii=False))
+        return 2
+    env = {"GH_TOKEN": tok}
+    rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env)
+    pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
+    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env)
+    closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    agents, tabs = collect(_run, a.machine)
+    files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
+    p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
+             a.remote_box, a.box, files, closed)
+    if not p["allowed"]:
+        print(json.dumps(p, ensure_ascii=False))
+        return 1
+    result = execute(p, _run, dry_run=not a.execute)
+    print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))
+    if a.execute:
+        comment = render_comment(a.issue, a.pr, (pr.get("headRefOid") or "")[:12], result, a.ws)
+        if a.comment_out:
+            open(a.comment_out, "w", encoding="utf-8").write(comment)
+        return 1 if any(r["status"] == "failed" for r in result["results"]) else 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

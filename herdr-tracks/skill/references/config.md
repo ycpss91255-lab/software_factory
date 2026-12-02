@@ -10,6 +10,15 @@ review    = "claude"    # PR review
 triage    = "claude"    # issue / PR 審核
 research  = "agy"       # 研究查詢
 
+# [agents.review]       # 可省略；各角色的 model／effort，沒寫或空字串 = 該 agent 的預設值（#117）
+# model  = "opus"
+# effort = "high"
+
+# [language]            # 可省略；產出語言由使用者指定，沒寫就是 zh-TW（#127）
+# default         = "zh-TW"
+# external        = "en"               # 寫到組織外 repo 時使用；空字串 = 同 default
+# internal_owners = ["<org>"]          # 屬於自己的 repo owner；清單為空就一律用 default
+
 [forge]
 type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
@@ -48,6 +57,23 @@ remote_home = "C:/Users/<user>"
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - 流程腳本（Workflow）把角色接到 `--kind` 的部分屬於 #89，尚未完成。
+
+## model 與 effort（#117）
+
+- 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）與 `driver`（workflow 的薄驅動）。
+- **沒指定（沒寫或空字串）就用該 agent 的預設值，不傳任何參數**；薄驅動的預設是 sonnet／low，由 workflow 的 `agent()` 呼叫帶入。
+- 旗標以各 CLI 的 `--help` 實查（對照見 `agents.md`）：claude、agy 支援 model 與 effort；codex 只支援 model，**effort 旗標未確認，指定會被預檢擋下**，不靜默忽略。
+- `tools/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，workflow 依角色接到 driver 指令（`--model`、`--effort`）、builder 的啟動參數與薄驅動。
+- 預檢逐角色檢查設定是否被該 agent 支援；全部未指定時只顯示一列資訊「全部使用各 agent 的預設值」。
+- 使用者什麼都沒輸入時的詢問流程與建議值見 `init-settings.md`。
+
+## 語言（#127）
+
+- 產出語言（issue、PR、留言、commit 訊息）由使用者在 `[language]` 指定：`default` 預設 `zh-TW`；`external` 是寫到組織外 repo 時用的語言，空字串或沒寫就同 `default`。
+- 「組織外」的判斷：目標 repo 的 owner 不在 `internal_owners` 清單裡（清單非空時才判斷；清單為空就一律用 `default`）。沿用 #82 規則 5 的做法就是 `default = "zh-TW"`、`external = "en"`、`internal_owners = ["<自己的組織>"]`。
+- 語言代碼格式如 `zh-TW`、`en`、`ja`；workflow 認得 `zh-TW`、`zh-CN`、`en`、`ja` 的名稱，其他代碼原樣寫進 prompt。
+- **機器可讀區塊的鍵名與列舉值固定英文**，是協定的一部分，不受語言設定影響。
+- 預檢顯示目前生效的語言；設定不合法為 ✗。`resolve_all` 的輸出有 `language`（這次實際使用的語言代碼），workflow 的共同規則依它產出。
 
 ## workspace 佈局與 worktree
 
