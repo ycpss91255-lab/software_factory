@@ -46,6 +46,19 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試，並把
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
 - 監督者驗收：supervisor 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
 
+### reviewer 的兩個面向與測試品質檢查（#119）
+
+reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agent），結果分開回報，不合併、不排序：
+
+| 面向 | 看什麼 | 必答檢查項（`checks`，是／否加一句理由） |
+|---|---|---|
+| Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述）、`single_event` |
+| Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit） |
+
+- tester 面向沿用既有流程，`checks` 為空陣列。
+- 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
+- refactor 需求只提出，不由 reviewer 自己改。
+
 ## 命名與 herdr 配置
 
 - agent 名稱：`i<issue>-<role>-<task>`，例如 `i35-codex-builder`、`i35-claude-supervisor`、`i35-claude-review-export`、`i37-agy-research`。
