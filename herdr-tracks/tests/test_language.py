@@ -97,9 +97,13 @@ class WorkflowLanguageTest(unittest.TestCase):
         task, _ = self._task({"default": "fr"})
         self.assertIn("fr", task)
 
-    def test_machine_keys_stay_english(self):
-        _, out = self._task({"default": "en"})
-        self.assertIn("status", json.dumps(out["result"]["plan"]["steps"][0]["task"]))
+    def test_machine_keys_do_not_depend_on_language(self):
+        keys = {}
+        for lang in ("zh-TW", "en"):
+            _, out = self._task({"default": lang})
+            keys[lang] = sorted(out["result"]["plan"]["steps"][0])
+        self.assertEqual(keys["zh-TW"], keys["en"])
+        self.assertIn("ghUser", keys["en"])
 
 
 if __name__ == "__main__":
