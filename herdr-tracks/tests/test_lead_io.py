@@ -218,6 +218,15 @@ class BodyAndUrlTest(unittest.TestCase):
         self.assertEqual(io.issue_body(7), "## Test seams\n- x")
 
 
+class PublicGhTest(unittest.TestCase):
+    def test_gh_returns_output_with_explicit_account(self):
+        r = FakeRun()
+        r.on("gh", "pr", "view", out='{"title":"t"}')
+        io, _ = mk(r)
+        self.assertEqual(io.gh("pr", "view", "5", "--json", "title"), '{"title":"t"}')
+        self.assertTrue(all(tok == SECRET for c, tok in r.calls if c[:3] != ["gh", "auth", "token"]))
+
+
 class DecisionTest(unittest.TestCase):
     def test_record_decision_posts_comment_with_marker(self):
         r = FakeRun()
