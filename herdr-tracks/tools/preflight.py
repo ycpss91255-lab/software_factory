@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唯讀預檢：herdr + agent CLI + forge 帳號 + 遠端機器（SSH 金鑰）。不修改任何東西。
 用法：preflight.py [config.toml]    結束碼 0=全過、1=有失敗"""
-import json, os, re, shutil, subprocess, sys, tomllib
+import json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghscan  # noqa: E402
@@ -21,6 +21,99 @@ def run(cmd, timeout=15, env=None):
         return p.returncode, p.stdout.strip(), p.stderr.strip()
     except Exception as e:
         return 99, "", str(e)
+
+
+NOT_LOGGED_IN = 90   # 遠端 pane 內「該帳號沒有 token」的結束碼（不使用 gh 的結束碼）
+
+
+def _q(s):
+    """PowerShell 單引號字串；每個參數都加引號，避免逗號被當成陣列。"""
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+class RemotePaneError(Exception):
+    pass
+
+
+class RemotePane:
+    """在 herdr 遠端 pane（互動 session）內唯讀地執行 gh。
+
+    Windows 的 gh 把 token 放在 keyring，只有互動 session 讀得到；經 SSH 檢查會誤判成「token invalid」（#103）。
+    token 只存在 pane 內的環境變數，用完即移除，不會被印出，也不會經過本機。
+    輸出以 <<B:nonce>> / <<E:nonce:rc>> 標記截取；回顯的指令行把標記拆成 '<<'+'B:..'，不會被誤認。"""
+
+    def __init__(self, run, label, host="github.com", sleep=time.sleep, attempts=60, interval=0.5):
+        self.run, self.label, self.host = run, label, host
+        self.sleep, self.attempts, self.interval = sleep, attempts, interval
+        self.pane = None
+
+    def _herdr(self, *args):
+        return self.run(["herdr", "--machine", self.label, "pane", *args])
+
+    def open(self):
+        rc, out, err = self._herdr("list")
+        d = _json(out) if rc == 0 else None
+        panes = ((d or {}).get("result") or {}).get("panes") or [] if isinstance(d, dict) else []
+        if not panes:
+            raise RemotePaneError("無法列出遠端 pane")
+        rc, out, err = self._herdr("split", "--pane", panes[0]["pane_id"], "--direction", "down", "--no-focus")
+        d = _json(out) if rc == 0 else None
+        try:
+            self.pane = d["result"]["pane"]["pane_id"]
+        except (TypeError, KeyError):
+            raise RemotePaneError("無法建立臨時 pane")
+        return self
+
+    def close(self):
+        if self.pane:
+            self._herdr("close", self.pane)
+            self.pane = None
+
+    def __enter__(self):
+        return self.open()
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def _exec(self, body, n=None):
+        """body 內必須設定 $c（結束碼）。回傳 (rc, 輸出)；逾時或無法解析時 rc 為 None。"""
+        n = n or uuid.uuid4().hex[:8]
+        line = f"Write-Output ('<<'+'B:{n}>>'); {body}; Write-Output ('<<'+'E:{n}:'+$c+'>>')"
+        self._herdr("run", self.pane, line)
+        end = re.compile(rf"^<<E:{n}:(\d+)>>\s*$")
+        for _ in range(self.attempts):
+            rc, out, _ = self._herdr("read", self.pane, "--source", "recent-unwrapped", "--lines", "400")
+            lines = out.splitlines() if rc == 0 else []
+            for i, ln in enumerate(lines):
+                m = end.match(ln.strip())
+                if m:
+                    start = max([j for j, x in enumerate(lines[:i]) if x.strip() == f"<<B:{n}>>"], default=-1)
+                    return int(m.group(1)), "\n".join(lines[start + 1:i]).strip()
+            self.sleep(self.interval)
+        return None, ""
+
+    def _token(self, acct):
+        return f"$t=(gh auth token --user {_q(acct)} --hostname {_q(self.host)} 2>$null)"
+
+    def logged_in(self, acct):
+        rc, _ = self._exec(f"{self._token(acct)}; if ($t) {{ $t=$null; $c=0 }} else {{ $c={NOT_LOGGED_IN} }}")
+        return rc
+
+    def gh(self, acct, args):
+        """以該帳號的 token 執行 gh；沒有 token 時絕不退回 active 帳號。回傳 (rc, out, err)。"""
+        a = " ".join(_q(x) for x in args)
+        rc, out = self._exec(
+            f"{self._token(acct)}; if ($t) {{ $env:GH_TOKEN=$t; $o=(gh {a} 2>&1 | Out-String -Width 4096); "
+            f"$c=$LASTEXITCODE; Remove-Item Env:GH_TOKEN; $o }} else {{ $c={NOT_LOGGED_IN} }}")
+        if rc is None:
+            return 99, "", "逾時或輸出無法解析"
+        return rc, out, ""
+
+    def status(self):
+        """gh auth status（不帶 token，看遠端 active 帳號）。"""
+        rc, out = self._exec("$o=(gh auth status 2>&1 | Out-String -Width 4096); $c=$LASTEXITCODE; $o")
+        return (99 if rc is None else rc), out
 
 
 def _json(text):
@@ -124,8 +217,8 @@ def active_detail(active, roles_of, where="", extra=""):
     return base + "。注意：在同一台機器 gh auth logout 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失" + extra
 
 
-def collect(cfg, run=run, which=shutil.which, scan_root=None):
-    """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root 可注入，方便測試。"""
+def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
+    """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
 
     def add(ok, name, detail="", fix=""):
@@ -209,32 +302,35 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None):
         rc, out, err = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], "echo ok"])
         add(rc == 0, "SSH 免密碼登入", "" if rc == 0 else "被拒絕", "把公鑰加進遠端（管理員帳號寫 C:\\ProgramData\\ssh\\administrators_authorized_keys）")
         rc, out, _ = run(["herdr", "--machine", m["label"], "agent", "list"])
+        fwd_ok = rc == 0
         add(rc == 0, "遠端 herdr 轉發", "", "遠端需先啟動 herdr；必要時 herdr machine reconnect")
         # 遠端 CLI 檢查走 ssh（遠端預設 shell 為 cmd）
         for k in sorted(need | {"git", "gh"}):
             rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], f"where {k}"])
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
-        # 遠端 forge 帳號：只看結束碼，不讀取、不回傳 token
+        # 遠端 forge 帳號：在 herdr 遠端 pane（互動 session）內檢查；只看登入狀態、權限、scope，不讀取、不輸出 token。
+        # 不能走 SSH：Windows 的 gh token 在 keyring，非互動 session 讀不到，會誤判（#103）
         host = f.get("host", "github.com")
         rroles = {}
         for r_, a_ in f.get("accounts", {}).items():
             rroles.setdefault(a_, []).append(r_)
-        rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], "gh auth status"])
-        add(True, "遠端 gh active 帳號", active_detail(parse_active(out) if rc == 0 else None, rroles, "遠端", "；遠端與本機各自獨立"))
-        remote_ok = []
-        for role, acct in f.get("accounts", {}).items():
-            rc, _, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"],
-                            f"gh auth token --user {acct} --hostname {host}"])
-            add(rc == 0, f"遠端 gh 帳號 {role}={acct}", "", f"在遠端自己執行 gh auth login（登入 {acct}）；token 不從本機傳")
-            if rc == 0:
-                remote_ok.append((role, acct))
-        if f.get("repo"):
-            for role, acct in remote_ok:
-                # 遠端 shell 為 cmd：token 只在遠端行程的環境變數內，不經過本機
-                def rgh(a, acct=acct):
-                    return run(["ssh", "-i", key, *SSHQ, m["ssh_target"],
-                                f"for /f %t in ('gh auth token --user {acct} --hostname {host}') do @set GH_TOKEN=%t&& gh {' '.join(a)}"])
-                check_permissions(add, role, acct, f, rgh, "遠端 ")
+        if fwd_ok:
+            try:
+                with RemotePane(run, m["label"], host, sleep=sleep) as rp:
+                    rc, out = rp.status()
+                    add(True, "遠端 gh active 帳號", active_detail(parse_active(out) if rc == 0 else None, rroles, "遠端", "；遠端與本機各自獨立"))
+                    remote_ok = []
+                    for role, acct in f.get("accounts", {}).items():
+                        rc = rp.logged_in(acct)
+                        add(rc == 0, f"遠端 gh 帳號 {role}={acct}", "逾時或輸出無法解析" if rc is None else "",
+                            f"在遠端的互動終端機自己執行 gh auth login（登入 {acct}）；token 不從本機傳")
+                        if rc == 0:
+                            remote_ok.append((role, acct))
+                    if f.get("repo"):
+                        for role, acct in remote_ok:
+                            check_permissions(add, role, acct, f, lambda a, acct=acct: rp.gh(acct, a), "遠端 ")
+            except RemotePaneError as e:
+                add(False, "遠端 gh 檢查（herdr pane）", str(e), "確認遠端 herdr 在跑；必要時 herdr machine reconnect（需要你自己輸入密碼）")
     return rows
 
 
