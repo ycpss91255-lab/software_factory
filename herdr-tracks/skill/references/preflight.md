@@ -29,18 +29,28 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | SSH 免密碼登入 | 把公鑰加進遠端的 authorized_keys；管理員群組帳號要寫 `administrators_authorized_keys`（見 remote-windows.md） |
 | 遠端 herdr 轉發 | 遠端要先啟動 herdr；斷線時由使用者執行 `herdr machine reconnect <label>`（互動式，agent 不代跑） |
 | 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
-| 遠端 gh 帳號 <角色>=<帳號> | 在遠端自己 `gh auth login` 登入該帳號；預檢只看 `gh auth token --user` 的結束碼，token 不離開遠端 |
-| 遠端 權限／token scope／fork | 與本機相同的三項檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗 |
+| 遠端 gh 帳號 <角色>=<帳號> | 在遠端的**互動終端機**自己 `gh auth login` 登入該帳號；預檢在 herdr 遠端臨時 pane 內只看 `gh auth token --user` 是否取得 token，token 不離開遠端 |
+| 遠端 gh 檢查（herdr pane） | 臨時 pane 建不起來時的唯一一列失敗，並略過其餘遠端 gh 檢查；確認遠端 herdr 在跑，必要時由使用者執行 `herdr machine reconnect <label>` |
+| 遠端 權限／token scope／fork | 與本機相同的三項檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗；同樣在 herdr 遠端 pane 內執行 |
 
 權限檢查只在該帳號已登入時進行（未登入先補登入）。
 
 
 ## 行為保證
 
-權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 由遠端 cmd 以 `for /f` 取出後只存在該行程的環境變數內。
+權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 在 herdr 遠端臨時 pane（互動 session）內以 `gh auth token --user` 取出，只存在 pane 內的環境變數，用完即 `Remove-Item Env:GH_TOKEN`；沒有 token 時直接回報未登入，**不會退回 active 帳號**。臨時 pane 用完一定關閉（含逾時與輸出無法解析的路徑）。
 
 `tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。
 
 ## 為什麼要明確帳號
 
 沒帶 `GH_TOKEN` 的 gh 使用目前 active 帳號；帶了就只用該帳號，與 active 無關。所有呼叫都明確帶帳號時，使用者手動 `gh auth switch` 不會影響工作中的 agent。
+
+## 為什麼遠端 gh 不走 SSH（#103）
+
+Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有互動式登入的 session 讀得到。經 SSH（非互動）執行 `gh auth status`，每個帳號都會顯示 `The token in default is invalid`；在 herdr 遠端 pane 內執行同一個指令則顯示 `Logged in ... (keyring)`。所以：
+
+- SSH 只用於免密碼登入、scp 傳檔、遠端 CLI 是否存在（`where <cmd>`）
+- 遠端 gh 的登入、權限、scope、fork、active 帳號一律在 herdr 遠端臨時 pane 內檢查
+- 輸出以 `<<B:nonce>>`／`<<E:nonce:rc>>` 標記截取；回顯的指令行把標記拆開，不會被誤認為輸出
+- Linux／macOS 遠端的行為未另行驗證
