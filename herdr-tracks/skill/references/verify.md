@@ -62,3 +62,12 @@ scp -i ~/.ssh/id_ed25519_herdr -o IdentitiesOnly=yes -o BatchMode=yes -q <本機
 
 - 已驗證：herdr 轉發（agent list／pane list／pane run／agent start／prompt --wait／wait）、免密碼 SSH、scp 雙向、driver 端對端 `status: ok`。
 - 未驗證：遠端 pane 以遠端 `gh auth token` 設定 `GH_TOKEN`（遠端 gh 帳號未登入）、codex 與 agy 在 herdr 下的批准與完成偵測（#88）。
+
+## workflow 的 dry-run 驗證（不啟動任何 agent、不碰 GitHub）
+
+```
+node tests/workflow_harness.js workflow/codex-herdr-tracks.js --check        # 語法檢查（腳本含 export 與頂層 return，不能直接 node --check）
+python3 -I -m unittest discover -s tests -p test_workflow.py -v               # dry-run 計畫、split、tester、帳號分離
+```
+
+預期：測試全過；harness 在任何 `agent()` 被呼叫時會失敗，所以 dry-run 不會誤啟動 agent。

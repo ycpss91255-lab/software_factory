@@ -4,7 +4,7 @@
 
 - workflow 的輸入是一個 issue 編號，只負責這個 issue。
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
-- 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。
+- 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
 - 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理；agent 帳號不開 issue、不能連結 sub-issue、不合併 PR。
 
 連結 sub-issue（owner 帳號，REST）：

@@ -62,3 +62,44 @@ def check_separation(cfg):
     pairs = [tuple(p) for p in pairs] if pairs is not None else list(DEFAULT_SEPARATION)
     accts = resolve_accounts(cfg)
     return [(a, b, accts[a]) for a, b in pairs if a in accts and b in accts and accts[a] == accts[b]]
+
+
+def resolve_all(cfg):
+    """workflow 用的一次解析：角色→agent、角色→帳號（含回退）、相對角色違規、各 agent 的啟動參數。
+    {name} 為 agent 名稱的佔位，由呼叫端代入。設定有誤時丟 ValueError。"""
+    import os
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+        sys.path.insert(0, here)
+    from herdr_drive import start_args
+    return {
+        "roles": load_roles(cfg),
+        "accounts": resolve_accounts(cfg),
+        "separation_violations": [list(v) for v in check_separation(cfg)],
+        "start_args": {k: start_args(k, "{name}") for k in AGENTS},
+    }
+
+
+def main(argv=None):
+    """python3 tools/roles.py <config.toml> → 印出 resolve_all 的 JSON。
+    結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤。"""
+    import json
+    import sys
+    import tomllib
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        print(json.dumps({"error": "用法：roles.py <config.toml>"}, ensure_ascii=False))
+        return 2
+    try:
+        with open(argv[0], "rb") as f:
+            out = resolve_all(tomllib.load(f))
+    except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False))
+        return 2
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if out["separation_violations"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,6 +7,7 @@
 
 結束碼：0 = ok（stdout 為 {"status":"ok","result":{...}}）
         3 = blocked（stdout 為 {"status":"blocked","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
+        5 = running（--poll-s 時間到但 agent 還在做；以相同參數重跑即可接續等待，不會重複交派）
         4 = failed（stdout 為 {"status":"failed","error":"..."}）
 """
 import argparse
@@ -190,6 +191,8 @@ def main():
     ap.add_argument("--remote-box", default="herdr_box", help="遠端暫存目錄（相對家目錄）")
     ap.add_argument("--timeout-s", type=int, default=6 * 3600)
     ap.add_argument("--max-fixes", type=int, default=3)
+    ap.add_argument("--poll-s", type=int, default=480,
+                    help="這次呼叫最多等幾秒就回傳 running（exit 5），讓呼叫端不必長時間阻塞")
     a = ap.parse_args()
 
     global MACHINE
@@ -254,10 +257,13 @@ def main():
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))
 
-    deadline = time.time() + a.timeout_s
+    deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
         time.sleep(2)
-        st = herdr("agent", "wait", a.name, "--timeout", "600000", check=False)
+        left_ms = max(5000, int((deadline - time.time()) * 1000))
+        st = herdr("agent", "wait", a.name, "--timeout", str(left_ms), check=False)
+        if "timeout" in json.dumps(st.get("error", "")):
+            break
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
             emit({"status": "blocked", "screen": screen(a.name)}, 3)
@@ -274,7 +280,7 @@ def main():
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
         if status is None:
             emit({"status": "failed", "error": "agent 已不存在"}, 4)
-    emit({"status": "failed", "error": "逾時"}, 4)
+    emit({"status": "running", "agent_status": agent_status(a.name)}, 5)
 
 
 if __name__ == "__main__":
