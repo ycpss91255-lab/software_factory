@@ -57,6 +57,11 @@ class ValidateTest(unittest.TestCase):
             self.assertTrue(handoff.validate(blk(next=bad)), bad)
         self.assertTrue(handoff.validate(blk(blockers=["codex 卡住"])))
 
+    def test_lead_role_accepted_and_supervisor_kept(self):
+        self.assertEqual(handoff.validate(blk(role="lead")), [])
+        self.assertEqual(handoff.validate(blk(role="supervisor")), [])
+        self.assertTrue(handoff.validate(blk(role="coordinator-x")))
+
     def test_roles_are_fine(self):
         self.assertEqual(handoff.validate(blk(next="supervisor 驗收")), [])
 
