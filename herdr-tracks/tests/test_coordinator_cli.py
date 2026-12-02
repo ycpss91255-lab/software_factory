@@ -225,7 +225,7 @@ class DispatchFailureTest(Env):
         self.assertEqual(rc, 5)
         t = coordinator.StatusTable.load(self.state)
         self.assertEqual(t.rows[7]["state"], "被擋")
-        res = json.loads(out)
+        res = json.loads(out.splitlines()[0])
         self.assertEqual(res["blocked"], 7)
         self.assertEqual(res["reason"], "agent_not_ready")
         self.assertTrue(res["hint"])
@@ -238,7 +238,7 @@ class DispatchFailureTest(Env):
         rc, out = cli(self.argv(), launcher=self.failing(), run=h, now=1)
         self.assertEqual(rc, 5)
         self.assertEqual(h.closed(), [["tab", "close", "t7"]])
-        self.assertEqual(json.loads(out)["closed"], ["tab t7"])
+        self.assertEqual(json.loads(out.splitlines()[0])["closed"], ["tab t7"])
 
     def test_orphan_pane_of_own_agent_is_closed(self):
         h = FakeHerdr(agents=[{"name": "i7-claude-lead", "tab_id": "tx", "pane_id": "p7"}], tabs=[])
@@ -256,7 +256,7 @@ class DispatchFailureTest(Env):
         h = FakeHerdr()
         rc, out = cli(self.argv(), launcher=self.failing("boom"), run=h, now=1)
         self.assertEqual(rc, 5)
-        self.assertEqual(json.loads(out)["reason"], "launch_failed")
+        self.assertEqual(json.loads(out.splitlines()[0])["reason"], "launch_failed")
 
     def test_cleanup_failure_is_reported_not_raised(self):
         def bad(argv):
@@ -264,12 +264,12 @@ class DispatchFailureTest(Env):
         rc, out = cli(self.argv(), launcher=self.failing(), run=bad, now=1)
         self.assertEqual(rc, 5)
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "被擋")
-        self.assertIn("cleanup_error", json.loads(out))
+        self.assertIn("cleanup_error", json.loads(out.splitlines()[0]))
 
     def test_blocked_notifies_once(self):
-        cli(self.argv(), launcher=self.failing(), run=FakeHerdr(), now=1)
-        t = coordinator.StatusTable.load(self.state)
-        self.assertEqual(t.pop_notification(), "#7 被擋")
+        rc, out = cli(self.argv(), launcher=self.failing(), run=FakeHerdr(), now=1)
+        self.assertEqual(out.splitlines()[1:], ["#7 被擋"])
+        self.assertIsNone(coordinator.StatusTable.load(self.state).pop_notification())
 
 
 if __name__ == "__main__":

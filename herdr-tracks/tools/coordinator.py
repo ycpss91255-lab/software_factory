@@ -73,6 +73,10 @@ class StatusTable:
     def dispatched(self, n, now):
         self._set(n, "進行中", now)
 
+    def blocked(self, n, now):
+        """派工失敗等無法由 lead 回報的阻礙：直接記為被擋並通知一次。"""
+        self._set(n, "被擋", now)
+
     def on_report(self, line, now):
         r = report.parse_report(line)
         if r is None:
@@ -145,14 +149,66 @@ class StatusTable:
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def lead_run_command(config, issue, slug, ws, cwd, base="main", coordinator=None):
+def lead_run_command(config, issue, slug, ws, cwd, base="main", coordinator=None, branch_type=None, no_behavior=False):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
     q = shlex.quote
     parts = ["python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
              "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd), "--base", q(base)]
     if coordinator:
         parts += ["--coordinator", q(coordinator)]
+    if branch_type:
+        parts += ["--branch-type", q(branch_type)]
+    if no_behavior:
+        parts.append("--no-behavior")
     return " ".join(parts)
+
+
+# ---- 派工失敗（#169）：分類原因、關閉本次開的 tab 與 pane ----
+BLOCKED_EXIT = 5
+BLOCK_REASONS = (
+    ("agent_not_ready", ("agent_not_ready", "blocked during startup"),
+     "agent 啟動時被擋（常見：信任資料夾、登入或授權提示）；用 herdr pane read 看畫面，處理後重新 dispatch"),
+)
+GENERIC_REASON = ("launch_failed", "啟動 lead 失敗；檢查 herdr 是否在執行、設定檔與帳號，修正後重新 dispatch")
+
+
+def classify_failure(message):
+    low = (message or "").lower()
+    for reason, needles, hint in BLOCK_REASONS:
+        if any(n in low for n in needles):
+            return reason, hint
+    return GENERIC_REASON
+
+
+def _owned_label(n, label):
+    parts = (label or "").split()   # tab 標籤可能帶圖示前綴
+    return bool(parts) and parts[-1] == f"i{n}"
+
+
+def close_issue_resources(n, run, machine=None):
+    """關閉 `i<n>` 的 tab 與 `i<n>-` 開頭的 agent pane（依命名比對，不動其他資源）；
+    tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane。回傳已關閉項目的描述清單。"""
+    def listing(kind, key):
+        rc, out = run(_h(machine, [kind, "list"]))
+        return json.loads(out)["result"][key] if rc == 0 else []
+    agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
+    mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
+    closed, closed_panes = [], set()
+    for t in tabs:
+        if not _owned_label(n, t.get("label")):
+            continue
+        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
+        if any(a not in mine for a in inside):
+            continue
+        run(_h(machine, ["tab", "close", t["tab_id"]]))
+        closed.append(f"tab {t['tab_id']}")
+        closed_panes.update(a["pane_id"] for a in inside)
+    for a in mine:
+        if a["pane_id"] in closed_panes:
+            continue
+        run(_h(machine, ["pane", "close", a["pane_id"]]))
+        closed.append(f"pane {a['pane_id']}")
+    return closed
 
 
 def _herdr_run(argv):
@@ -183,6 +239,10 @@ def main(argv=None, run=None, launcher=None, now=None):
     d.add_argument("--ws", required=True)
     d.add_argument("--cwd", required=True)
     d.add_argument("--base", default="main")
+    d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),
+                   help="分支類型，轉給 lead_run.py；沒給就用它的預設")
+    d.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：轉給 lead_run.py 略過 Test seams 檢查")
+    d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
@@ -214,8 +274,25 @@ def main(argv=None, run=None, launcher=None, now=None):
         if launcher is None:
             import lead
             launcher = lead.launch
-        cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator)
-        name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
+        cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator,
+                               a.branch_type, a.no_behavior)
+        try:
+            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
+        except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
+            reason, hint = classify_failure(str(e))
+            result = {"error": str(e)[:300], "blocked": a.issue, "reason": reason, "hint": hint}
+            try:
+                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine)
+            except Exception as ce:  # noqa: BLE001  清理失敗不能蓋掉原本的失敗原因
+                result["closed"] = []
+                result["cleanup_error"] = str(ce)[:200]
+            t.blocked(a.issue, ts)
+            notes = _flush_notifications(t)
+            t.save(a.state)
+            _emit(result)
+            for m in notes:
+                print(m)
+            return BLOCKED_EXIT
         t.dispatched(a.issue, ts)
         t.save(a.state)
         _emit({"dispatched": a.issue, "agent": name})
