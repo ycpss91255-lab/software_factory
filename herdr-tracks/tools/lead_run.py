@@ -169,11 +169,12 @@ def _default_sh(argv, timeout=300):
 
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
-                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree"):
+                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior, self.wt_dir = base, prune, add, no_behavior, wt_dir
+        self.config = config   # 設定檔路徑（#174）：只傳路徑給 worktree-add.sh 與 cleanup.py，不傳 token
         self.branch = f"{branch_type}/{issue}-{slug}"
         self.wt_path = f"{ws}/{wt_dir}/{self.branch.replace('/', '-')}"
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
@@ -289,8 +290,13 @@ class Runner:
         if not self.add:
             raise DriveFailed("沒有 worktree-add 腳本可用（--add）")
         argv = [self.add, self.ws, self.branch]
+        envs = []
         if self.wt_dir != ".worktree":
-            argv = ["env", f"WT_DIR_NAME={self.wt_dir}"] + argv
+            envs.append(f"WT_DIR_NAME={self.wt_dir}")
+        if self.config:
+            envs.append(f"HERDR_TRACKS_CONFIG={self.config}")
+        if envs:
+            argv = ["env"] + envs + argv
         rc, out = self.sh(argv, timeout=120)
         if rc != 0:
             raise DriveFailed(f"建立 worktree 失敗：{out[:300]}")
@@ -358,6 +364,8 @@ class Runner:
         try:
             argv = lead_io.cleanup_argv(issue, self.ctx["pr"], self.repo, self.acct["lead"], self.ws, self.branch,
                                         self.prune, HERE, box=self.box, comment_out=out)
+            if self.config:   # 清理時一併移除該 worktree 的信任記錄（#168、#174）
+                argv += ["--trust-script", os.path.join(HERE, "trust.py")]
             rc, msg = self.sh(argv, timeout=600)
             text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
             if text:
@@ -424,7 +432,7 @@ def main(argv=None):
     io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=a.base, prune=a.prune, add=a.add,
-                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir)
+                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config)
     if a.dry_run:
         print(json.dumps(plan(runner, acct["lead"]), ensure_ascii=False))
         return 0
