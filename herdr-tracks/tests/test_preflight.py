@@ -253,5 +253,36 @@ class PermissionTest(unittest.TestCase):
                 self.assertNotIn(bad, joined)
 
 
+class SeparationPreflightTest(unittest.TestCase):
+    def _rows(self, accounts, separation=None):
+        forge = dict(CFG["forge"], accounts=accounts)
+        if separation is not None:
+            forge["separation"] = separation
+        return preflight.collect(dict(CFG, forge=forge), run=fake_run(), which=lambda c: "/bin/" + c)
+
+    def test_distinct_accounts_pass_separation(self):
+        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1", "reviewer": "r1"})
+        sep = [r for r in rows if r[1].startswith("帳號分離")]
+        self.assertTrue(sep)
+        self.assertTrue(all(r[0] for r in sep))
+
+    def test_builder_equals_reviewer_fails_with_fix(self):
+        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1", "reviewer": "b1"})
+        bad = [r for r in rows if r[1].startswith("帳號分離") and not r[0]]
+        self.assertEqual(len(bad), 1)
+        self.assertIn("builder", bad[0][1])
+        self.assertIn("reviewer", bad[0][1])
+        self.assertIn("b1", bad[0][2] + bad[0][3])
+
+    def test_fallback_equality_reported(self):
+        rows = self._rows({"admin": "a1", "supervisor": "b1", "builder": "b1"})
+        bad = [r[1] for r in rows if r[1].startswith("帳號分離") and not r[0]]
+        self.assertTrue(any("reviewer" in n for n in bad))
+
+    def test_no_new_failure_without_tester(self):
+        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1"})
+        self.assertEqual(names(rows, False), [])
+
+
 if __name__ == "__main__":
     unittest.main()
