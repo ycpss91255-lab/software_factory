@@ -61,14 +61,14 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._run(["gh", "api", "user", "--jq", ".login"], env)
+            rc, login = self._run(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
         return self._env
 
     def _gh(self, *args, check=True):
-        rc, out = self._run(["gh", *args], self._auth_env())
+        rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]})
         if check and rc != 0:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
         return rc, out
