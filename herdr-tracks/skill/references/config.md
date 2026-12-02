@@ -29,6 +29,10 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 # supervisor = "TRIAGE"   # 預設；reviewer、tester、researcher 預設也是 TRIAGE
 # builder    = "WRITE"    # 預設；直接推 feature branch 到主 repo，不使用 fork
 
+[workspace]             # 可省略；有填 ws_dir 預檢才檢查佈局（唯讀）
+# ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
+# worktree_dir = ".worktree"  # 單一目錄名，預設隱藏目錄 .worktree（owner 於 #26 決定）
+
 [machine]               # 可省略；要在遠端跑才填
 label       = "Windows"                 # herdr machine add 時的 --label
 ssh_target  = "user@host"
@@ -44,6 +48,10 @@ remote_home = "C:/Users/<user>"
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - 流程腳本（Workflow）把角色接到 `--kind` 的部分屬於 #89，尚未完成。
+
+## workspace 佈局與 worktree
+
+一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtDir`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入。
 
 ## forge 帳號
 
