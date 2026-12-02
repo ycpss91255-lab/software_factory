@@ -44,7 +44,8 @@ class CliTest(unittest.TestCase):
     def run_cli(self, toml):
         d = tempfile.mkdtemp()
         p = os.path.join(d, "c.toml")
-        open(p, "w").write(toml)
+        with open(p, "w") as f:
+            f.write(toml)
         return subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "roles.py"), p],
                               capture_output=True, text=True)
 
