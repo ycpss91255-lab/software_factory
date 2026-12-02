@@ -103,6 +103,29 @@ class PruneTest(PruneCase):
         self.assertTrue(os.path.isdir(self.src))
         self.assertTrue(self.branch_exists("main"))
 
+    def test_worktree_outside_managed_dir_untouched(self):
+        outside = os.path.join(self.root, "elsewhere")
+        git(self.src, "worktree", "add", "-q", "-b", "feat/out", outside, "main")
+        self.commit(outside, "o", "x")
+        git(outside, "push", "-q", "origin", "feat/out")
+        self.merge_into_main("feat/out")
+        self.prune()
+        self.assertTrue(os.path.isdir(outside))
+        self.assertTrue(self.branch_exists("feat/out"))
+
+    def test_dir_name_overridable(self):
+        env = {"WT_DIR_NAME": "wt"}
+        p = self.script("worktree-add.sh", self.ws, "feat/o", env=env)
+        path = p.stdout.strip()
+        self.commit(path, "o", "x")
+        git(path, "push", "-q", "origin", "feat/o")
+        self.merge_into_main("feat/o")
+        self.assertEqual(self.prune().returncode, 0)
+        self.assertTrue(os.path.isdir(path))  # 預設目錄名不符，不處理
+        p = self.script("worktree-prune.sh", self.ws, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(os.path.exists(path))
+
     def test_missing_args(self):
         self.assertEqual(self.script("worktree-prune.sh").returncode, 1)
 
