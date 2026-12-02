@@ -9,7 +9,7 @@
 ## 狀態表
 | issue | 狀態 | 最後交接留言 | 更新 |
 |---|---|---|---|
-狀態只有：完成、進行中、被擋、需要決定。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
+狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時，見下）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
 
 ## 通知規則
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
@@ -19,3 +19,7 @@ lead 上報訊息 `needs-owner #<n> <url>` 經 `relay_to_user` 轉成一句請�
 
 ## 禁止
 coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。
+
+## 存檔續跑與心跳（#151）
+- `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 lead 回報與 herdr 重新推導。
+- `check_stale(now, timeout_s)`：「進行中」的 issue 超過逾時秒數沒有更新，就標成「疑似卡住」並通知一次；`now` 與更新時間須為 epoch 秒。herdr 的 `working` 算心跳，`idle`、`unknown` 不算；之後 lead 的回報會把狀態改回來。

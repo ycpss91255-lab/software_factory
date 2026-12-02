@@ -9,7 +9,7 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 | 本機 worktree 與本機分支 | 呼叫 `worktree-prune.sh <ws> --branch <分支>`：已併入 main 才刪；有未提交變更或未推送提交的保留並警告 | #35、#36 |
 | herdr tab（標籤 `i<n>`） | `herdr tab close`；tab 內有非本 issue 的 agent 時不關 tab，只關本 issue 的 pane，並記為未清理 | 一個 issue 一個 tab |
 | herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的 agent，關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則 |
-| 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的） | #86 |
+| 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的）；以 `--remote-worktree` 指定時，用 `rmdir /s /q` 刪遠端 `.worktree` 底下的 worktree（路徑不含 `\.worktree\` 就拒絕，絕不動 `src`） | #86、#151 |
 | driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的檔案；未關閉就保留並記為未清理 | `herdr_drive.py` |
 
 ## 安全
