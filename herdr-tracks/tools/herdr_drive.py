@@ -6,7 +6,7 @@
 - 同一個任務已交派但尚未完成 → 只繼續等待，不重新交派
 
 結束碼：0 = ok（stdout 為 {"status":"ok","result":{...}}）
-        3 = blocked（stdout 為 {"status":"blocked","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
+        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|outside_cwd|login_required|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
         5 = running（--poll-s 時間到但 agent 還在做；以相同參數重跑即可接續等待，不會重複交派）
         4 = failed（stdout 為 {"status":"failed","error":"..."}）
 """
@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -52,6 +53,43 @@ def screen(name, lines=80):
     p = subprocess.run([*hbase(), "agent", "read", name, "--source", "recent-unwrapped", "--lines", str(lines)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.stdout
+
+
+# agent 啟動或執行中被擋時的原因歸類：(reason, 比對規則, 補法)。由上而下第一個符合者為準；可擴充。
+BLOCK_RULES = [
+    ("trust_folder",
+     re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace", re.I),
+     "資料夾尚未被該 CLI 信任：用 trust.py（init 的信任步驟，需使用者同意）信任該路徑，或由使用者在 pane 內確認；driver 不會代按"),
+    ("outside_cwd",
+     re.compile(r"outside (of )?(the |your )?(working|current) director|outside the cwd|read.{0,40}outside", re.I),
+     "agent 想讀取工作目錄之外的檔案：把檔案放到 agent 的 cwd 底下（例如 --remote-box），或由使用者單次批准"),
+    ("login_required",
+     re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
+     "該 CLI 尚未登入或授權：由使用者在該機器上完成登入後，以相同參數重跑"),
+]
+_SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
+
+
+def redact(text):
+    """遮蔽可能的 token，避免寫進結果或日誌。"""
+    return _SECRET.sub("<REDACTED>", text or "")
+
+
+def classify_block(text):
+    """依 pane 內容歸類被擋的原因，回傳 {"reason", "hint"}；不認得就是 unknown（附通用補法）。"""
+    for reason, rx, hint in BLOCK_RULES:
+        if text and rx.search(text):
+            return {"reason": reason, "hint": hint}
+    return {"reason": "unknown",
+            "hint": "無法歸類：請讀 screen 欄位或 herdr pane read 判斷被什麼擋住；處理後以相同參數重跑"}
+
+
+class StartBlocked(Exception):
+    """agent 啟動時被擋（例如 agent_not_ready）。帶歸類結果與（已遮蔽的）畫面。"""
+
+    def __init__(self, reason, hint, screen_text):
+        super().__init__(reason)
+        self.reason, self.hint, self.screen = reason, hint, screen_text
 
 
 SSH = {}   # target / key / home / box（遠端模式）
@@ -205,8 +243,16 @@ def ensure_agent(a):
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
     herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE)))
     time.sleep(3)
-    herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-          "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort")))
+    try:
+        herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
+              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort")))
+    except RuntimeError as e:
+        if "not_ready" not in str(e) and "blocked during startup" not in str(e):
+            raise
+        r = herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "80", check=False)
+        text = redact(r.get("raw") or r.get("result", {}).get("text", "") if isinstance(r, dict) else "")
+        c = classify_block(text)
+        raise StartBlocked(c["reason"], c["hint"], text)  # 只讀不按鍵：不代使用者確認任何提示
 
 
 def main():
@@ -272,7 +318,10 @@ def main():
     if state.get("hash") == h and state.get("phase") == "done" and data is not None:
         emit({"status": "ok", "result": data, "cached": True}, 0)
 
-    ensure_agent(a)
+    try:
+        ensure_agent(a)
+    except StartBlocked as b:
+        emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
 
     rbase = f"{a.remote_home}/{a.remote_box}" if MACHINE else None
     task_ref = f"{rbase}/{os.path.basename(a.task_file)}" if MACHINE else a.task_file
@@ -308,7 +357,8 @@ def main():
             break
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
-            emit({"status": "blocked", "screen": screen(a.name)}, 3)
+            scr = redact(screen(a.name))
+            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if status in ("idle", "done"):
             data, err = check_result()
             if data is not None:
