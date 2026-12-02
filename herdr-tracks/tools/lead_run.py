@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""issue lead 的命令列入口（#164）：把 lead.run_issue 需要的 verify／fix／cleanup 接到 herdr_drive.py。
+
+用法（lead agent 在自己的 herdr pane 內執行）：
+  python3 -I lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base agent] [--dry-run]
+
+做的事：建 worktree（一個 issue 一個）→ 驅動 builder（紅綠證據）→ PR 閘門（#126）→ 驅動 reviewer（Spec、Standards）
+與 tester → 依結果退回修正或合併（--merge）→ 清理 → 最終交接留言與回報。
+所有 agent 都由 herdr_drive.py 在 herdr 內啟動；本檔不自己判斷程式內容，只組任務、驗證結構化結果、套用閘門。
+
+結束碼：0 done；2 blocked（已上報）；3 needs-decision（已上報）；
+        4 waiting（驅動中的 agent 需要處理或仍在工作，stdout 的 reason／detail 說明；處理後以相同參數重跑即可接續，不會重複交派）；
+        1 設定或參數錯誤。
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)   # python -I 不含腳本目錄
+sys.path.insert(0, os.path.join(HERE, "..", "gates"))
+import lead  # noqa: E402
+import lead_io  # noqa: E402
+import pr_gates  # noqa: E402
+import roles  # noqa: E402
+import seams  # noqa: E402
+
+BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
+_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+# 與 workflow/codex-herdr-tracks.js 的 SUP／FIND 相同的結構（#118、#119）
+BUILD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "summary": {"type": "string"},
+        "pr": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "approvals": {"type": "array", "items": {"type": "string"}},
+        "evidence": {
+            "type": "object",
+            "properties": {
+                "local_tests": {"type": "boolean"}, "behavior_change": {"type": "boolean"},
+                "red": {"type": "boolean"}, "green": {"type": "boolean"},
+                "red_reason": {"type": "string"}, "pairs": {"type": "integer"},
+            },
+            "required": ["local_tests", "behavior_change", "red", "green", "red_reason", "pairs"],
+        },
+    },
+    "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
+}
+FIND_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
+        "findings": {"type": "array", "items": {"type": "object", "properties": {
+            "file": {"type": "string"}, "issue": {"type": "string"}, "fix": {"type": "string"},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]}},
+            "required": ["file", "issue", "fix", "severity"]}},
+        "checks": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}},
+            "required": ["id", "pass", "reason"]}},
+    },
+    "required": ["axis", "findings", "checks"],
+}
+REQUIRED_CHECKS = {
+    "spec": ("requirements_met", "evidence_verified", "single_event"),
+    "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
+    "tester": (),
+}
+
+
+class Waiting(Exception):
+    """驅動中的 agent 需要處理（blocked）或還在工作（running）；lead 處理後重跑同一個指令即可接續。"""
+
+    def __init__(self, reason, detail=""):
+        super().__init__(f"{reason}: {detail}")
+        self.reason, self.detail = reason, detail
+
+
+class DriveFailed(RuntimeError):
+    pass
+
+
+def exit_code(status):
+    return {"done": 0, "blocked": 2, "needs-decision": 3}[status]
+
+
+def evidence_gaps(ev):
+    """builder 的本機測試與紅綠證據缺口（#118）；沒有缺口回傳空清單。"""
+    if not ev:
+        return ["缺 evidence 欄位（本機測試與紅綠證據）"]
+    gaps = []
+    if not ev.get("local_tests"):
+        gaps.append("缺本機測試記錄")
+    if ev.get("behavior_change"):
+        if not ev.get("red"):
+            gaps.append("缺紅燈記錄")
+        if not ev.get("green"):
+            gaps.append("缺綠燈記錄")
+        if not str(ev.get("red_reason") or "").strip():
+            gaps.append("缺紅燈原因")
+        if not (isinstance(ev.get("pairs"), int) and ev["pairs"] >= 1):
+            gaps.append("缺紅綠 commit 對")
+    return gaps
+
+
+def pr_number(text):
+    m = re.search(r"(?:/pull/|#)(\d+)\s*$", str(text or "")) or re.fullmatch(r"\s*(\d+)\s*", str(text or ""))
+    return int(m.group(1)) if m else None
+
+
+def review_result(results):
+    """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
+    回傳 (通過, 回饋文字)。"""
+    by = {r["axis"]: r for r in results if r}
+    lines = []
+    for axis in ("spec", "standards"):
+        if axis not in by:
+            lines.append(f"缺少 {axis} 面向的 review 結果")
+    for axis, r in by.items():
+        ids = [c["id"] for c in r.get("checks", [])]
+        for need in REQUIRED_CHECKS.get(axis, ()):
+            if need not in ids:
+                lines.append(f"{axis} review 缺必填檢查項 {need}")
+        for c in r.get("checks", []):
+            if not c["pass"]:
+                lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+        for f in r.get("findings", []):
+            if f["severity"] != "minor":
+                lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
+    return (not lines), "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
+
+
+def fetch_snapshot(io, repo, pr):
+    """以 io.gh 唯讀組出 pr_gates 需要的 PR 快照（每個 commit 的檔案另查）。"""
+    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
+    commits = []
+    for c in info.get("commits", []):
+        detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
+        commits.append({"sha": c["oid"], "subject": c.get("messageHeadline", ""),
+                        "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+                                  for f in detail.get("files", [])]})
+    return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits,
+            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+                      for f in info.get("files", [])],
+            "comments": [{"body": c.get("body", "")} for c in info.get("comments", [])]}
+
+
+def _default_drive(argv):
+    p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""
+
+
+def _default_sh(argv, timeout=300):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, f"逾時（{timeout} 秒）"
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+class Runner:
+    def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
+                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree"):
+        self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
+        self.R, self.n, self.repo = resolved, issue, repo
+        self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
+        self.base, self.prune, self.add, self.no_behavior, self.wt_dir = base, prune, add, no_behavior, wt_dir
+        self.branch = f"{branch_type}/{issue}-{slug}"
+        self.wt_path = f"{ws}/{wt_dir}/{self.branch.replace('/', '-')}"
+        self.roles, self.acct = resolved["roles"], resolved["accounts"]
+        self.settings = resolved.get("agent_settings") or {}
+        self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None}
+
+    # ---- 名稱 ----
+    def builder_name(self):
+        return f"i{self.n}-{self.roles['coding']}-builder"
+
+    def reviewer_name(self, axis):
+        return f"i{self.n}-{self.roles['review']}-{'review-' + axis if axis != 'tester' else 'tester'}"
+
+    def steps(self):
+        out = [{"name": self.builder_name(), "kind": self.roles["coding"], "gh_user": self.acct.get("builder"), "role": "coding"}]
+        for axis in ("spec", "standards", "tester"):
+            if axis == "tester" and not self.acct.get("tester"):
+                continue
+            user = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
+            out.append({"name": self.reviewer_name(axis), "kind": self.roles["review"], "gh_user": user,
+                        "role": "tester" if axis == "tester" else "review"})
+        return out
+
+    # ---- 驅動 ----
+    def _step(self, name, kind, gh_user, role, task, schema):
+        os.makedirs(self.box, exist_ok=True)
+        task_f, schema_f = os.path.join(self.box, f"{name}.task.md"), os.path.join(self.box, f"{name}.schema.json")
+        with open(task_f, "w", encoding="utf-8") as f:
+            f.write(task)
+        with open(schema_f, "w", encoding="utf-8") as f:
+            json.dump(schema, f, ensure_ascii=False)
+        cwd = self.wt_path if role == "coding" else self.cwd
+        argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
+                "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
+                "--cwd", cwd, "--box", self.box, "--poll-s", "480"]
+        st = self.settings.get(role) or {}
+        if st.get("model"):
+            argv += ["--model", st["model"]]
+        if st.get("effort"):
+            argv += ["--effort", st["effort"]]
+        rc, out = self.drive(argv)
+        try:
+            data = json.loads(out)
+        except ValueError:
+            raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）")
+        if rc == 0:
+            return data["result"]
+        if rc == 3:
+            raise Waiting("blocked", data.get("screen", ""))
+        if rc == 5:
+            raise Waiting("running", data.get("agent_status") or "")
+        raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    # ---- 任務文字 ----
+    def _rules(self):
+        lang = self.R.get("language", "zh-TW")
+        user = self.acct.get("builder")
+        return f"""【共同規則】
+- 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
+- 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
+- 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
+- git push 一律用：git -c credential.helper= -c credential.helper='!f() {{ echo username=x-access-token; echo "password=$(gh auth token --user {user})"; }}; f' push origin <branch>
+- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit。PR 描述列出 red→green 的 commit 對。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
+- commit 單一職責、訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
+- 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
+- 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
+- 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""
+
+    def _evidence(self):
+        return """【完成前的本機測試與紅綠證據】
+- 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。
+- PR 描述寫兩段：## Red evidence（修正前失敗的測試指令與輸出，加一句說明為何因預期的原因失敗）、## Green evidence（同一指令實作後通過的輸出，並列出紅綠 commit 對）。
+- 輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
+- 一個行為對應一組紅綠 commit；只改文件或註解、沒有行為變更時不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+- 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
+
+    def _seam_text(self):
+        sm, errs = seams.parse_seams(self.io.issue_body(self.n))
+        if errs:
+            return ""
+        lines = "\n".join(f"- {s['interface']}｜抓得到：{s['catches']}｜抓不到：{s['misses']}" for s in sm)
+        return (f"Test seams（issue 約定的 seam，測試只能經由這些介面）：\n{lines}\n"
+                "只測約定的 seam；認為 seam 不合適時不自行更改，在 issue 留言請 owner 同意後再改。")
+
+    def build_task(self, feedback=None):
+        head = (f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
+                f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
+                f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
+        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}"
+                if feedback else "")
+        return "\n\n".join(x for x in (self._rules(), head + body, self._seam_text(), self._evidence()) if x)
+
+    def review_task(self, axis, pr):
+        acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
+        common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
+                  f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
+                  f"第 {self.ctx['round']} 輪審查。你用全新的 context 審查，不參考其他 reviewer 的結論；結果只回報本面向。\n")
+        if axis == "spec":
+            return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
+                             "requirements_met、evidence_verified（自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
+                             "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 送出 review。")
+        if axis == "standards":
+            return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
+                             "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
+                             "另檢查 commit 單一職責與個資。若含（REFACTOR）commit，驗證它沒有修改測試檔。axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+        return common + ("獨立驗證，不信任 builder 的自述：在另一個乾淨的 worktree 取得 PR 分支，自己跑測試與驗收項目，"
+                         "確認紅燈在綠燈前確實失敗，並另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+
+    # ---- worktree ----
+    def ensure_worktree(self):
+        if os.path.exists(self.wt_path):
+            return
+        if not self.add:
+            raise DriveFailed("沒有 worktree-add 腳本可用（--add）")
+        argv = [self.add, self.ws, self.branch]
+        if self.wt_dir != ".worktree":
+            argv = ["env", f"WT_DIR_NAME={self.wt_dir}"] + argv
+        rc, out = self.sh(argv, timeout=120)
+        if rc != 0:
+            raise DriveFailed(f"建立 worktree 失敗：{out[:300]}")
+
+    # ---- lead.run_issue 需要的三個動作 ----
+    def _builder(self, feedback=None):
+        self.ensure_worktree()
+        r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                       self.build_task(feedback), BUILD_SCHEMA)
+        if r["status"] != "done":
+            self.ctx["blocker"] = "builder 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+            return
+        self.ctx["built"] = True
+        pr = pr_number(r["pr"])
+        if pr:
+            self.ctx["pr"] = pr
+        gaps = evidence_gaps(r["evidence"])
+        self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
+
+    def verify(self, issue):
+        try:
+            if self.ctx["blocker"]:
+                return {"blocker": self.ctx["blocker"]}
+            if not self.no_behavior:
+                _, errs = seams.parse_seams(self.io.issue_body(issue))
+                if errs:
+                    return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
+                                         "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。",
+                                         "options": None, "recommendation": None}}
+            if not self.ctx["built"]:
+                self._builder()
+                if self.ctx["blocker"]:
+                    return {"blocker": self.ctx["blocker"]}
+            if self.ctx["pending_feedback"]:
+                fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
+                return {"gates_ok": False, "review": "return", "feedback": fb}
+            if not self.ctx["pr"]:
+                return {"blocker": "builder 沒有回報可辨識的 PR"}
+            gates = pr_gates.evaluate(self.snapshot(self.ctx["pr"]))
+            if pr_gates.exit_code(gates) != 0:
+                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
+                return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
+            self.ctx["round"] += 1
+            results = []
+            for s in self.steps()[1:]:
+                axis = "tester" if s["role"] == "tester" else s["name"].rsplit("review-", 1)[-1]
+                results.append(self._step(s["name"], s["kind"], s["gh_user"], s["role"],
+                                          self.review_task(axis, self.ctx["pr"]), FIND_SCHEMA))
+            ok, fb = review_result(results)
+            return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
+        except DriveFailed as e:
+            return {"blocker": f"驅動 agent 失敗：{e}"}
+
+    def fix(self, issue, feedback):
+        try:
+            self._builder(feedback)
+        except DriveFailed as e:
+            self.ctx["blocker"] = f"驅動 builder 失敗：{e}"
+
+    def cleanup(self, issue):
+        if not self.ctx["pr"]:
+            raise lead_io.GhError("沒有 PR 編號，無法清理")
+        fd, out = tempfile.mkstemp(prefix="cleanup-", suffix=".md")
+        os.close(fd)
+        try:
+            argv = lead_io.cleanup_argv(issue, self.ctx["pr"], self.repo, self.acct["lead"], self.ws, self.branch,
+                                        self.prune, HERE, box=self.box, comment_out=out)
+            rc, msg = self.sh(argv, timeout=600)
+            text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
+            if text:
+                self.io.comment(issue, text)
+            if rc != 0:
+                raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+        finally:
+            if os.path.exists(out):
+                os.remove(out)
+
+    def bind(self, io):
+        io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
+        return io
+
+
+def plan(runner, lead_acct):
+    return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
+            "lead": lead_acct, "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--issue", type=int, required=True)
+    ap.add_argument("--slug", required=True)
+    ap.add_argument("--ws", required=True, help="<name>_ws 目錄")
+    ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
+    ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
+    ap.add_argument("--base", default="main", help="PR 的目標分支（預設分支）")
+    ap.add_argument("--box", help="任務檔與結果檔目錄（預設 <cwd>/.cache/agents）")
+    ap.add_argument("--driver", default=os.path.join(HERE, "herdr_drive.py"))
+    ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
+    ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
+    ap.add_argument("--wt-dir", default=".worktree")
+    ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
+    ap.add_argument("--coordinator", help="完成或上報時通知的 coordinator agent 名稱；沒給就只印出")
+    ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
+    ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
+    ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
+    a = ap.parse_args(argv)
+
+    if not _SLUG.match(a.slug):
+        print(json.dumps({"error": f"slug 只能是小寫英數與 -：{a.slug!r}"}, ensure_ascii=False))
+        return 1
+    try:
+        with open(a.config, "rb") as f:
+            cfg = tomllib.load(f)
+        resolved = roles.resolve_all(cfg)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
+        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+        return 1
+    if resolved["separation_violations"]:
+        v = "、".join(f"{x[0]}≠{x[1]}（共用 {x[2]}）" for x in resolved["separation_violations"])
+        print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
+        return 1
+    acct = resolved["accounts"]
+    missing = [r for r in ("lead", "builder", "reviewer") if not acct.get(r)]
+    repo = (cfg.get("forge") or {}).get("repo")
+    if missing or not repo:
+        print(json.dumps({"error": f"設定缺少：{', '.join(missing + ([] if repo else ['forge.repo']))}"}, ensure_ascii=False))
+        return 1
+
+    box = a.box or os.path.join(a.cwd, ".cache", "agents")
+    io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
+    runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
+                    a.ws, a.cwd, box, a.driver, a.workspace, base=a.base, prune=a.prune, add=a.add,
+                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir)
+    if a.dry_run:
+        print(json.dumps(plan(runner, acct["lead"]), ensure_ascii=False))
+        return 0
+    runner.bind(io)
+    if not a.coordinator:
+        io.notify = lambda line: None
+    try:
+        res = lead.run_issue(a.issue, io, a.max_failures)
+    except Waiting as w:
+        print(json.dumps({"status": "waiting", "reason": w.reason, "detail": w.detail}, ensure_ascii=False))
+        return 4
+    print(json.dumps(res, ensure_ascii=False))
+    return exit_code(res["status"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

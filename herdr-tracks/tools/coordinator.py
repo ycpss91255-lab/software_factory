@@ -4,10 +4,14 @@
 不讀 issue 內文與 PR diff；狀態只來自 lead 的一行回報（report.py）與 herdr agent 狀態。
 herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的。
 """
+import argparse
 import json
 import os
+import shlex
+import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
@@ -135,3 +139,134 @@ class StatusTable:
             r = self.rows[n]
             lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} |")
         return "\n".join(lines) + "\n"
+
+
+# ---- 命令列入口（#164）：dispatch、status、watch、report ----
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def lead_run_command(config, issue, slug, ws, cwd, base="main", coordinator=None):
+    """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
+    q = shlex.quote
+    parts = ["python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
+             "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd), "--base", q(base)]
+    if coordinator:
+        parts += ["--coordinator", q(coordinator)]
+    return " ".join(parts)
+
+
+def _herdr_run(argv):
+    p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def _emit(obj):
+    print(json.dumps(obj, ensure_ascii=False))
+
+
+def _flush_notifications(t):
+    out = []
+    while True:
+        m = t.pop_notification()
+        if m is None:
+            return out
+        out.append(m)
+
+
+def main(argv=None, run=None, launcher=None, now=None):
+    ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
+    d.add_argument("--config", required=True)
+    d.add_argument("--issue", type=int, required=True)
+    d.add_argument("--slug", required=True)
+    d.add_argument("--ws", required=True)
+    d.add_argument("--cwd", required=True)
+    d.add_argument("--base", default="main")
+    d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
+    d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它")
+    st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
+    w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
+    w.add_argument("--issue", type=int, required=True)
+    w.add_argument("--timeout-ms", type=int, default=600000)
+    w.add_argument("--machine")
+    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-owner）")
+    r.add_argument("--line", required=True)
+    for p in (d, st, w, r):
+        p.add_argument("--state", required=True, help="狀態表存檔路徑")
+    st.add_argument("--stale-timeout", type=int, help="進行中超過這麼多秒沒更新就標成疑似卡住")
+    a = ap.parse_args(argv)
+    ts = now if now is not None else time.time()
+    t = StatusTable.load(a.state)
+
+    if a.cmd == "dispatch":
+        import roles
+        try:
+            import tomllib
+            with open(a.config, "rb") as f:
+                resolved = roles.resolve_all(tomllib.load(f))
+            gh_user = resolved["accounts"].get("lead")
+            if not gh_user:
+                raise ValueError("設定缺少 lead 帳號")
+        except (OSError, ValueError) as e:
+            _emit({"error": f"設定檔有誤：{e}"})
+            return 1
+        if launcher is None:
+            import lead
+            launcher = lead.launch
+        cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator)
+        name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
+        t.dispatched(a.issue, ts)
+        t.save(a.state)
+        _emit({"dispatched": a.issue, "agent": name})
+        return 0
+
+    if a.cmd == "report":
+        parts = a.line.split()
+        try:
+            if parts and parts[0] == report.LABEL:
+                text = relay_to_user(a.line)
+                t.on_report(f"needs-decision {parts[1]} {parts[2]}", ts)
+                t.pop_notification()
+                t.save(a.state)
+                print(text)
+                return 0
+            t.on_report(a.line, ts)
+        except ValueError as e:
+            _emit({"error": str(e)})
+            return 1
+        notes = _flush_notifications(t)
+        t.save(a.state)
+        for m in notes:
+            print(m)
+        return 0
+
+    if a.cmd == "watch":
+        run = run or _herdr_run
+        rc, out = watch(a.issue, run, a.machine, a.timeout_ms)
+        try:
+            status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
+        except (ValueError, KeyError, TypeError):
+            status = None
+        if status:
+            t.on_agent_status(a.issue, status, ts)
+        notes = _flush_notifications(t)
+        t.save(a.state)
+        _emit({"issue": a.issue, "agent_status": status})
+        for m in notes:
+            print(m)
+        return 0
+
+    # status
+    if a.stale_timeout:
+        t.check_stale(ts, a.stale_timeout)
+    notes = _flush_notifications(t)
+    t.save(a.state)
+    print(t.render(), end="")
+    for m in notes:
+        print(m)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

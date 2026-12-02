@@ -136,6 +136,21 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(a["escalation"]["kind"], "unrecoverable")
 
 
+class MergeFailureTest(unittest.TestCase):
+    def test_merge_error_escalates_as_unrecoverable(self):
+        import lead_io
+
+        class IO(FakeIO):
+            def merge(self, issue):
+                raise lead_io.MergeError("PR #12 等待合併逾時")
+        io = IO([OK])
+        r = lead.run_issue(7, io)
+        self.assertEqual(r["status"], "blocked")
+        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertNotIn("cleanup", io.log)
+        self.assertIn("逾時", io.comments[-1])
+
+
 class RunTest(unittest.TestCase):
     def test_pass_path(self):
         io = FakeIO([OK])
