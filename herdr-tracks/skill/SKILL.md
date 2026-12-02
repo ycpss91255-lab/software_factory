@@ -32,6 +32,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/pitfalls.md`：已知的坑
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
+- `references/hooks.md`：hook 範本——agent pane 內缺明確帳號的 gh 一律擋下（不自動安裝，由使用者決定）
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
 
 ## 限制
