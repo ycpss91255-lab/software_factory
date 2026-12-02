@@ -86,6 +86,40 @@ def settings_for(cfg):
     return out
 
 
+# ---- 語言：由使用者在設定檔 [language] 指定（#127）----
+DEFAULT_LANGUAGE = "zh-TW"
+
+
+def _valid_tag(tag):
+    import re
+    return isinstance(tag, str) and re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]+)*", tag) is not None
+
+
+def load_language(cfg):
+    """設定檔 [language] → {"default", "external", "internal_owners"}。
+    external 空字串或沒寫 = 同 default；internal_owners 是「屬於自己組織」的 repo owner 清單；不合法的值丟 ValueError。"""
+    given = (cfg or {}).get("language", {}) or {}
+    default = given.get("default", DEFAULT_LANGUAGE)
+    if not _valid_tag(default):
+        raise ValueError(f"[language] default {default!r} 不是合法的語言代碼（例：zh-TW、en）")
+    external = given.get("external") or default
+    if not _valid_tag(external):
+        raise ValueError(f"[language] external {external!r} 不是合法的語言代碼（例：zh-TW、en）")
+    owners = given.get("internal_owners", [])
+    if not isinstance(owners, list) or not all(isinstance(o, str) for o in owners):
+        raise ValueError("[language] internal_owners 必須是字串清單")
+    return {"default": default, "external": external, "internal_owners": list(owners)}
+
+
+def effective_language(cfg, repo=None):
+    """這次執行實際使用的語言：repo 的 owner 不在 internal_owners（且清單非空）才用 external，否則用 default。"""
+    lang = load_language(cfg)
+    owner = (repo or "").split("/")[0]
+    if lang["internal_owners"] and owner and owner not in lang["internal_owners"]:
+        return lang["external"]
+    return lang["default"]
+
+
 # ---- GitHub 帳號：角色 → 帳號 ----
 ACCOUNT_ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
 # 未指定時回退到 supervisor 的帳號（admin、builder、tester 不回退）
@@ -130,6 +164,7 @@ def resolve_all(cfg):
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
+        "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
     }
 
 
