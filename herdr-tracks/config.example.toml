@@ -25,20 +25,21 @@ type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
 # 可省略；立場相對的角色組，兩邊必須是不同帳號（寫了就整組取代預設，須放在 [forge.accounts] 之前）
-# separation = [["builder", "tester"], ["builder", "reviewer"], ["builder", "supervisor"]]
+# separation = [["builder", "tester"], ["builder", "reviewer"], ["builder", "supervisor"], ["builder", "lead"], ["lead", "reviewer"]]
 
 [forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）
 admin      = "ycpss91255"
-supervisor = "ycpss91255-agent"
+lead       = "ycpss91255-agent"      # issue lead 專用帳號（supervisor 為其舊別名）；不得與 builder、reviewer 同帳號
 builder    = "ycpss91256-agent"
-# 可選；未設定時 reviewer、researcher 回退到 supervisor 的帳號，tester 不設就不啟用
+# 可選；lead 不回退到其他角色；reviewer、researcher 未設定時回退到 supervisor 的帳號（舊設定），tester 不設就不啟用
 # tester     = "..."    # 獨立測試；必須與 builder 不同帳號
 # reviewer   = "..."    # PR review；必須與 builder 不同帳號
 # researcher = "..."    # 研究留言
 
 [forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN"   # 預設
-# supervisor = "TRIAGE"     # 預設（reviewer、tester、researcher 預設也是 TRIAGE）
+# lead       = "WRITE"      # 預設（issue lead 要建 branch、更新 issue／PR 狀態；supervisor 舊別名為 TRIAGE）
+# reviewer、tester、researcher 預設 TRIAGE
 # builder    = "WRITE"      # 預設；直接推 feature branch 到主 repo，不使用 fork（#53）
 # agent 帳號（admin 以外）不得是 repo 的 admin，也不得在 ruleset 的 bypass 名單
 

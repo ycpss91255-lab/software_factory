@@ -121,11 +121,13 @@ def effective_language(cfg, repo=None):
 
 
 # ---- GitHub 帳號：角色 → 帳號 ----
-ACCOUNT_ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
-# 未指定時回退到 supervisor 的帳號（admin、builder、tester 不回退）
+ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+# lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
+# 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
 FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
 # 立場相對的角色組：兩邊必須是不同帳號（可用 [forge.separation] 整組覆寫）
-DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"))
+DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
+                      ("builder", "lead"), ("lead", "reviewer"))
 
 
 def resolve_accounts(cfg):
@@ -135,6 +137,8 @@ def resolve_accounts(cfg):
         if role not in ACCOUNT_ROLES:
             raise ValueError(f"未知的帳號角色 {role!r}；可用角色：{', '.join(ACCOUNT_ROLES)}")
     out = dict(given)
+    if "supervisor" in given and "lead" not in given:
+        out["lead"] = given["supervisor"]
     if "supervisor" in given:
         for role in FALLBACK_TO_SUPERVISOR:
             out.setdefault(role, given["supervisor"])
@@ -146,7 +150,16 @@ def check_separation(cfg):
     pairs = ((cfg or {}).get("forge") or {}).get("separation")
     pairs = [tuple(p) for p in pairs] if pairs is not None else list(DEFAULT_SEPARATION)
     accts = resolve_accounts(cfg)
-    return [(a, b, accts[a]) for a, b in pairs if a in accts and b in accts and accts[a] == accts[b]]
+    given = ((cfg or {}).get("forge") or {}).get("accounts", {})
+    out = []
+    for a, b in pairs:
+        if a not in accts or b not in accts or accts[a] != accts[b]:
+            continue
+        # 舊設定只有 supervisor：lead 是別名，reviewer 是回退，兩者相同不算違規（舊行為）
+        if {a, b} == {"lead", "reviewer"} and "lead" not in given and "reviewer" not in given:
+            continue
+        out.append((a, b, accts[a]))
+    return out
 
 
 def resolve_all(cfg):
