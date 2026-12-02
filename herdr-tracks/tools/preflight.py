@@ -314,6 +314,17 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
+def check_language(add, cfg):
+    """產出語言（#127）：顯示目前生效的語言；設定不合法為 ✗。"""
+    try:
+        lang = roles.load_language(cfg)
+        eff = roles.effective_language(cfg, (cfg.get("forge") or {}).get("repo"))
+    except ValueError as e:
+        add(False, "產出語言", str(e), "修正 [language] 的 default／external（例：zh-TW、en）與 internal_owners（字串清單）")
+        return
+    add(True, "產出語言", f"{eff}（default={lang['default']}，external={lang['external']}）")
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
@@ -340,6 +351,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
     check_agent_settings(add, cfg)
+    check_language(add, cfg)
     # agent CLIs
     need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
     for k in sorted(need):
