@@ -112,5 +112,23 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--remote-home C:/Users/<user>", cmd)
 
 
+    def test_merge_policy_in_every_task(self):
+        """合併只准 merge commit、禁直接改 base、一律 issue/PR（#96）。"""
+        _, out, _ = run(base_args())
+        for name, st in steps(out).items():
+            task = st["task"]
+            self.assertIn("gh pr merge --merge", task, name)
+            self.assertIn("不 squash、不 rebase", task, name)
+            self.assertIn("不直接 push 到 main", task, name)
+            for bad in ("--squash", "--rebase", "--admin"):
+                self.assertNotIn(bad + " ", task.replace("gh pr merge --merge", ""), name)
+
+    def test_merge_policy_follows_base_branch(self):
+        a = base_args()
+        a["base"] = "release"
+        _, out, _ = run(a)
+        self.assertIn("不直接 push 到 release", steps(out)["i7-claude-supervisor"]["task"])
+
+
 if __name__ == "__main__":
     unittest.main()
