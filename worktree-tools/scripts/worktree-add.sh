@@ -5,6 +5,8 @@
 #       worktree-add.sh <name_ws 目錄> --pr <編號>   審查他人 PR（需 GH_TOKEN，見 #99）
 # 結束碼：0 成功；1 用法或前置條件錯誤；2 目錄名或分支衝突；3 本機 main 落後遠端
 # 本腳本不修改 src 的 main，也不使用 --force。
+# 信任（#168）：設定環境變數 HERDR_TRACKS_CONFIG（設定檔路徑）時，建好 worktree 後呼叫 trust.py --auto-config；
+# 是否真的寫入由設定檔 [trust] auto_worktrees 決定（預設不寫）。trust.py 位置可用 TRUST_PY 覆寫。失敗只警告，不影響建立。
 set -u
 
 BASE="${WT_BASE:-main}"
@@ -51,5 +53,10 @@ if [ -z "$PR" ]; then
 else
   git -C "$SRC" worktree add -q --detach "$TARGET" "$BASE" || die 1 "建立 worktree 失敗"
   (cd "$TARGET" && gh pr checkout "$PR") || { git -C "$SRC" worktree remove "$TARGET" 2>/dev/null; die 1 "gh pr checkout $PR 失敗，已移除暫時的 worktree"; }
+fi
+if [ -n "${HERDR_TRACKS_CONFIG:-}" ]; then
+  TRUST_PY="${TRUST_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../herdr-tracks/tools/trust.py}"
+  python3 "$TRUST_PY" --path "$TARGET" --auto-config "$HERDR_TRACKS_CONFIG" >&2 \
+    || echo "worktree-add: 警告：trust 處理失敗（$TARGET 可能尚未信任，agent 第一次啟動會卡在信任提示）" >&2
 fi
 echo "$TARGET"
