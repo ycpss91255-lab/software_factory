@@ -1,9 +1,10 @@
 # agent 角色分配：誰負責什麼。可填 claude / codex / agy
 [roles]
-coding   = "codex"
-review   = "claude"
-triage   = "claude"   # issue / PR 審核
-research = "agy"
+coding    = "codex"    # 實作
+supervise = "claude"   # 監督實作中的 agent
+review    = "claude"   # PR review
+triage    = "claude"   # issue / PR 審核
+research  = "agy"      # 研究查詢
 
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）

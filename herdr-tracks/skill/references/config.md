@@ -4,10 +4,11 @@
 
 ```toml
 [roles]                 # 誰負責什麼：claude / codex / agy
-coding   = "codex"
-review   = "claude"
-triage   = "claude"     # issue / PR 審核
-research = "agy"
+coding    = "codex"     # 實作
+supervise = "claude"    # 監督實作中的 agent
+review    = "claude"    # PR review
+triage    = "claude"    # issue / PR 審核
+research  = "agy"       # 研究查詢
 
 [forge]
 type = "github"         # github | gitlab（gitlab 尚未實作）
@@ -33,10 +34,12 @@ remote_home = "C:/Users/<user>"
 
 ## 角色分配
 
-- 預設：codex 實作、claude 監督與 review、agy 研究。
-- 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR。
+- 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
+- 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR；沒寫的角色用預設值。
+- 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `tools/roles.py` 的 `load_roles` 丟出清楚的錯誤。
+- `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
-- 目前流程腳本仍把角色寫死，設定檔的 `[roles]` 尚未接上（#88）。
+- 流程腳本（Workflow）把角色接到 `--kind` 的部分屬於 #89，尚未完成。
 
 ## forge 帳號
 
