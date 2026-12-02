@@ -85,6 +85,10 @@ const pruneCmd = A.wtPrune
   ? `${envPrefix}${A.wtPrune} ${ws} --branch ${branch}`
   : `git -C ${repoDir} worktree remove ${wtPath} && git -C ${repoDir} branch -d ${branch}`
 
+// 各角色的 model／effort（#117）：未指定就不傳旗標，由各 agent 的預設值決定；薄驅動預設 sonnet／low
+const AS = R.agent_settings || {}
+const settingsOf = role => AS[role] || {}
+const DRIVER = { model: settingsOf('driver').model || 'sonnet', effort: settingsOf('driver').effort || 'low' }
 const startArgsFor = (kind, name) => (R.start_args[kind] || []).map(x => x.replace('{name}', name))
 // 各 agent 在 herdr 下 blocked 時的「單次」批准做法（references/agents.md 實測）
 const APPROVE_KEY = {
@@ -135,9 +139,12 @@ const FIND = {
 }
 const RES = { type: 'object', properties: { summary: { type: 'string' }, posted: { type: 'string' } }, required: ['summary', 'posted'] }
 
-function driveCommand(name, kind, ghUser) {
+function driveCommand(name, kind, ghUser, role) {
   let c = `python3 ${driver} --name ${name} --task-file ${box}/${name}.task.md --schema-file ${box}/${name}.schema.json`
     + ` --tab ${tab} --workspace ${workspace} --kind ${kind} --gh-user ${ghUser} --cwd ${cwd} --box ${box} --poll-s 480`
+  const st = settingsOf(role)
+  if (st.model) c += ` --model ${st.model}`
+  if (st.effort) c += ` --effort ${st.effort}`
   const m = A.machine
   if (m) {
     c += ` --machine ${m.label} --ssh-target ${m.sshTarget} --remote-home ${m.remoteHome}`
@@ -149,7 +156,7 @@ function driveCommand(name, kind, ghUser) {
 
 function supervisorTask(goal) {
   const wt = wtPath
-  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : [])
+  const sa = startArgsFor(builderKind, builderName).concat(builderKind === 'codex' ? ['--add-dir', ws] : []).concat(settingsOf('coding').args || [])
   return `${RULES}${APPROVE}
 你是 issue #${I.number} 的監督者（repo ${A.repo}）。
 builder agent 名為 "${builderName}"：
@@ -193,25 +200,25 @@ function researchTask() {
 }
 
 // ---- 計畫：純資料，dry-run 與實跑共用 ----
-function mkStep(name, kind, ghUser, phase, schemaName, task) {
-  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser) }
+function mkStep(name, kind, ghUser, phase, schemaName, task, role) {
+  return { name, kind, ghUser, tab, phase, schemaName, task, command: driveCommand(name, kind, ghUser, role) }
 }
 const SCHEMAS = { SUP, FIND, RES }
 
 function buildPlan() {
   if ((I.subIssues || []).length) return { kind: 'split', steps: [], conditional: [] }
   if (I.kind === 'research') {
-    return { kind: 'research', steps: [mkStep(`i${n}-${ROLES.triage}-research`, ROLES.triage, ACCT.researcher || supAcct, 'Research', 'RES', researchTask())], conditional: [] }
+    return { kind: 'research', steps: [mkStep(`i${n}-${ROLES.triage}-research`, ROLES.triage, ACCT.researcher || supAcct, 'Research', 'RES', researchTask(), 'triage')], conditional: [], driver: DRIVER }
   }
   const supName = `i${n}-${ROLES.supervise}-supervisor`
-  const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal))]
+  const steps = [mkStep(supName, ROLES.supervise, supAcct, 'Build', 'SUP', supervisorTask(I.goal), 'supervise')]
   const stub = { number: n, pr: '<PR>', summary: '<實作摘要>' }
   for (const l of I.lenses || []) {
-    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub)))
+    steps.push(mkStep(`i${n}-${ROLES.review}-review-${l.key}`, ROLES.review, ACCT.reviewer || supAcct, 'Review', 'FIND', reviewTask(l, stub), 'review'))
   }
-  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub)))
+  if (ACCT.tester) steps.push(mkStep(`i${n}-${ROLES.review}-tester`, ROLES.review, ACCT.tester, 'Review', 'FIND', testerTask(stub), 'tester'))
   return {
-    kind: 'implement', steps,
+    kind: 'implement', steps, driver: DRIVER,
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
     worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
     cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
@@ -237,7 +244,7 @@ ${JSON.stringify(schema)}
 任務：
 -----
 ${task}
------`, { label: `drive:${step.name}`, phase: step.phase, model: 'sonnet', effort: 'low', schema })
+-----`, { label: `drive:${step.name}`, phase: step.phase, model: DRIVER.model, effort: DRIVER.effort, schema })
 }
 
 const plan = buildPlan()
