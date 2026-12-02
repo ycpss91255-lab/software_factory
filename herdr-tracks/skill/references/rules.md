@@ -1,0 +1,58 @@
+# 流程與工作規則
+
+## 一個 workflow 一個 issue
+
+- workflow 的輸入是一個 issue 編號，只負責這個 issue。
+- 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
+- 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。
+- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理；agent 帳號不開 issue、不能連結 sub-issue、不合併 PR。
+
+連結 sub-issue（owner 帳號，REST）：
+
+```
+pid=<parent 編號>; cid=$(gh api repos/<owner>/<repo>/issues/<子編號> --jq .id)
+gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F sub_issue_id=$cid
+```
+
+查進度：`gh api repos/<owner>/<repo>/issues/<parent> --jq '.sub_issues_summary'`。
+
+## issue、PR、commit
+
+1. **先記錄再做**：先開 issue（或在既有 issue 留言）寫清楚現象與目標，才開始改；先開 issue 再 push。
+2. **單一事件**：一個 issue、一個 PR 只處理一件事；順手發現的另開 issue。PR 以 `Closes #n` 引用 issue。
+3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
+4. **語言**：commit、PR、issue、留言以中文（zh-TW）為主；只有寫到 org 以外的 repo 才用英文。
+5. **issue 建立**：必須帶 `--label` 與 `--body-file`（org #70）。
+
+## TDD：先紅後綠（與 #82 規則 4 的例外）
+
+org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附「## Red evidence」。herdr-tracks 的 agent 流程刻意不同：
+
+- 每個行為先 commit 會失敗的測試（`test(<scope>): red — ...`），再 commit 讓它通過的最小實作（`feat/fix(<scope>): ...`）。
+- PR 描述列出紅→綠 commit 對。
+- 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
+- 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
+
+## 命名與 herdr 配置
+
+- agent 名稱：`i<issue>-<role>-<task>`，例如 `i35-codex-builder`、`i35-claude-supervisor`、`i35-claude-review-export`、`i37-agy-research`。
+- 一個 issue 一個 herdr tab，標籤 `i<issue>`；tab 不存在就建立，存在就切分最大的 pane。
+
+## 角色分工（預設）
+
+- research：claude 驅動 agy 查資料，結果貼回該 issue。
+- build：claude supervisor 在獨立 git worktree 啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，用 `gh pr review --comment` 留言。
+- fix：有 blocker／major 時 supervisor 驅動 builder 以 TDD 修。
+- 明顯不可行就把原因記在 issue 並停止。
+
+## 帳號
+
+- 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
+- token 不寫進任何檔案、不傳到遠端機器。
+- git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
+- push 用行程內 credential helper，不留 token：
+
+```
+git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user <帳號>)"; }; f' push -u origin <分支>
+```
