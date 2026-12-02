@@ -1,0 +1,191 @@
+"""issue lead 的真實 io（#151）：把 lead.run_issue 需要的動作接到真實的 gh 與 herdr。
+
+原則：
+- gh 一律以指定角色帳號執行：`gh auth token --user <帳號>` 取 token，只放進子行程的環境變數 GH_TOKEN；
+  不用 `gh auth switch`（會影響其他 agent）、token 不進 argv、不寫檔、不出現在例外訊息。
+- 所有外部呼叫經注入的 run(cmd, env)->(rc, out) 與 herdr(*args)，測試用假的；不連 GitHub 與 herdr。
+- 合併只用 `--merge`（走 merge queue），輪詢到 MERGED；逾時、被移出 queue 都明確丟 MergeError，由 lead 上報。
+- verify／fix 由 workflow 驅動 builder、tester、reviewer 完成，這裡只接注入的 callable，不自己判斷內容。
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+import decisions  # noqa: E402
+
+LEAD_DECIDES = ("approve", "reject", "return", "merge")   # 與 lead.LEAD_DECIDES 相同（#124）
+LABEL_COLOR = "d93f0b"
+
+
+class GhError(RuntimeError):
+    pass
+
+
+class AccountError(GhError):
+    pass
+
+
+class MergeError(GhError):
+    pass
+
+
+def _default_run(cmd, env=None):
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env={**os.environ, **(env or {})})
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+class LeadIO:
+    def __init__(self, repo, gh_user, run=None, sleep=None, clock=None, merge_timeout=900, poll_s=10,
+                 verifier=None, fixer=None, cleaner=None, herdr=None, coordinator=None, tmpdir=None):
+        self.repo, self.gh_user = repo, gh_user
+        self._run = run or _default_run
+        self._sleep = sleep or time.sleep
+        self._clock = clock or time.monotonic
+        self.merge_timeout, self.poll_s = merge_timeout, poll_s
+        self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
+        self._herdr, self.coordinator = herdr, coordinator
+        self._tmpdir = tmpdir
+        self._env = None
+
+    # ---- 帳號 ----
+    def _auth_env(self):
+        if self._env is None:
+            rc, tok = self._run(["gh", "auth", "token", "--user", self.gh_user], None)
+            if rc != 0 or not tok.strip():
+                raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
+            env = {"GH_TOKEN": tok.strip()}
+            rc, login = self._run(["gh", "api", "user", "--jq", ".login"], env)
+            if rc != 0 or login.strip() != self.gh_user:
+                raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
+            self._env = env
+        return self._env
+
+    def _gh(self, *args, check=True):
+        rc, out = self._run(["gh", *args], self._auth_env())
+        if check and rc != 0:
+            raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
+        return rc, out
+
+    def _scrub(self, text):
+        tok = (self._env or {}).get("GH_TOKEN")
+        return text.replace(tok, "<REDACTED>") if tok else text
+
+    # ---- issue 資訊 ----
+    def issue_url(self, issue):
+        return f"https://github.com/{self.repo}/issues/{issue}"
+
+    def issue_body(self, issue):
+        return self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body")[1]
+
+    # ---- 留言與 label ----
+    def comment(self, issue, body):
+        fd, path = tempfile.mkstemp(dir=self._tmpdir, suffix=".md")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            _, out = self._gh("issue", "comment", str(issue), "-R", self.repo, "--body-file", path)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+        return out.strip().splitlines()[-1] if out.strip() else ""
+
+    def add_label(self, issue, label):
+        args = ("issue", "edit", str(issue), "-R", self.repo, "--add-label", label)
+        rc, out = self._gh(*args, check=False)
+        if rc == 0:
+            return
+        if "not found" not in out.lower():
+            raise GhError(f"gh issue edit 失敗：{self._scrub(out)[:300]}")
+        rc, out = self._gh("label", "create", label, "-R", self.repo, "--color", LABEL_COLOR, check=False)
+        if rc != 0 and "already exists" not in out.lower():
+            raise GhError(f"gh label create 失敗：{self._scrub(out)[:300]}")
+        self._gh(*args)
+
+    def remove_label(self, issue, label):
+        self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)
+
+    # ---- 決策 ----
+    def record_decision(self, issue, decision):
+        """lead 可自己決定並記錄的類別（#124）；其餘一律拒絕，必須上報。"""
+        kind = decision.get("kind")
+        if kind not in LEAD_DECIDES:
+            raise ValueError(f"lead 無權做 {kind!r} 類決定，必須上報")
+        summary = decision.get("summary", "")
+        did = decision.get("id") or f"i{issue}-{kind}-" + hashlib.sha256(summary.encode("utf-8")).hexdigest()[:6]
+        body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
+        return self.comment(issue, body)
+
+    # ---- 合併 ----
+    def _find_pr(self, issue):
+        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
+                          "--json", "number,body,headRefOid")
+        pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
+        hits = [p for p in json.loads(out or "[]") if pat.search(p.get("body") or "")]
+        if len(hits) != 1:
+            raise MergeError(f"找不到唯一對應 issue #{issue} 的 PR（符合 {len(hits)} 個）")
+        return hits[0]
+
+    def merge(self, issue):
+        pr = self._find_pr(issue)
+        n = pr["number"]
+        rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", check=False)
+        if rc != 0:
+            raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
+        deadline = self._clock() + self.merge_timeout
+        while True:
+            rc, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json", "state,headRefOid", check=False)
+            info = json.loads(out) if rc == 0 and out.startswith("{") else {}
+            state = info.get("state")
+            if state == "MERGED":
+                return {"pr": n, "head_sha": (info.get("headRefOid") or pr.get("headRefOid") or "")[:12]}
+            if state == "CLOSED":
+                raise MergeError(f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
+            if self._clock() >= deadline:
+                raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
+            self._sleep(self.poll_s)
+
+    # ---- 通知 ----
+    def notify(self, line):
+        if not self.coordinator:
+            raise GhError("未設定 coordinator agent 名稱，無法通知")
+        h = self._herdr
+        if h is None:
+            import herdr_drive
+            h = herdr_drive.herdr
+        return h("agent", "prompt", self.coordinator, line)
+
+    # ---- 委派給 workflow 的動作 ----
+    def verify(self, issue):
+        if not self._verifier:
+            raise NotImplementedError("未注入 verifier（由 workflow 驅動 builder、tester、reviewer 後回傳結果）")
+        return self._verifier(issue)
+
+    def fix(self, issue, feedback):
+        if not self._fixer:
+            raise NotImplementedError("未注入 fixer")
+        return self._fixer(issue, feedback)
+
+    def cleanup(self, issue):
+        if not self._cleaner:
+            raise NotImplementedError("未注入 cleaner（可用 cleanup_argv 組出 cleanup.py 指令）")
+        return self._cleaner(issue)
+
+
+def cleanup_argv(issue, pr, repo, admin_user, ws, branch, prune, tools_dir, machine=None, ssh_target=None,
+                 ssh_key=None, remote_box=None, remote_worktree=None, box=None, comment_out=None):
+    """組出 cleanup.py --execute 的指令（不含 token；cleanup.py 自己以 --gh-user 取 token）。"""
+    argv = ["python3", "-I", os.path.join(tools_dir, "cleanup.py"), "--issue", str(issue), "--pr", str(pr),
+            "--repo", repo, "--gh-user", admin_user, "--ws", ws, "--branch", branch, "--prune", prune, "--execute"]
+    for flag, val in (("--machine", machine), ("--ssh-target", ssh_target), ("--ssh-key", ssh_key),
+                      ("--remote-box", remote_box), ("--remote-worktree", remote_worktree),
+                      ("--box", box), ("--comment-out", comment_out)):
+        if val:
+            argv += [flag, val]
+    return argv
