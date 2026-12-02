@@ -89,6 +89,10 @@ const pruneCmd = A.wtPrune
 const AS = R.agent_settings || {}
 const settingsOf = role => AS[role] || {}
 const DRIVER = { model: settingsOf('driver').model || 'sonnet', effort: settingsOf('driver').effort || 'low' }
+// 產出語言（#127）：由設定檔 [language] 決定，resolved.language 是這次實際使用的語言代碼
+const LANG_NAMES = { 'zh-TW': '繁體中文', 'zh-CN': '簡體中文', en: 'English', ja: '日本語' }
+const LANG = R.language || 'zh-TW'
+const LANG_TEXT = LANG_NAMES[LANG] || LANG
 const startArgsFor = (kind, name) => (R.start_args[kind] || []).map(x => x.replace('{name}', name))
 // 各 agent 在 herdr 下 blocked 時的「單次」批准做法（references/agents.md 實測）
 const APPROVE_KEY = {
@@ -99,7 +103,7 @@ const APPROVE_KEY = {
 
 const RULES = `
 【共同規則】
-- 所有 GitHub 文字用繁體中文，進度記錄在對應 issue／PR。
+- ${LANG === 'en' ? 'All GitHub text in English' : `所有 GitHub 文字用${LANG_TEXT}`}，進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方、不改 git 全域設定。
   supervisor=${supAcct}、builder=${builderAcct || '（未設定）'}、reviewer=${ACCT.reviewer || supAcct}${ACCT.tester ? '、tester=' + ACCT.tester : ''}。立場相對的角色絕不共用帳號。
 - issue 的開立與 parent/sub 關係只由 admin（${ACCT.admin || '主控帳號'}）處理：agent 不開 issue、不連結 sub-issue、不合併 PR、不排 merge queue。
