@@ -103,6 +103,7 @@ const RULES = `
 - 一個 issue 一個 PR（Closes #<issue>）；git push 一律用：
   git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user ${builderAcct})"; }; f' push origin <branch>
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
+- REFACTOR：整理程式碼（不改行為）時另成一個 commit，主旨含「（REFACTOR）」，例如 refactor(<scope>): （REFACTOR）...；該 commit 不得改變行為，也不得新增或修改測試的斷言（不動任何測試檔），整理前後測試都要是綠的。大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。不設獨立的 refactor 角色，是否需要整理由 reviewer 的 Standards 面向提出。
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
 - herdr agent 命名：i<issue>-<agent>-<任務>。查資料一律先用 agy（agy -p "<問題，附來源 URL>" --mode plan），agy 沒有 token 才自己查。
@@ -234,7 +235,7 @@ function standardsTask(build) {
   return `${RULES}
 你是 PR ${build.pr}（issue #${I.number}）的 reviewer，面向「Standards」，帳號 ${ACCT.reviewer || supAcct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。實作摘要：${build.summary}
 ${FRESH}
-Standards 面向：是否符合 repo 的規範與慣例，以及測試與程式碼品質。以 code smell 清單（例如重複、過長函式、過大類別、發散的修改、依戀情結）當判斷題，repo 規範優先；refactor 需求只提出，不自己改。
+Standards 面向：是否符合 repo 的規範與慣例，以及測試與程式碼品質。以 code smell 清單（例如重複、過長函式、過大類別、發散的修改、依戀情結）當判斷題，repo 規範優先；refactor 需求只提出，不自己改。若 PR 含「（REFACTOR）」commit，用 python3 ${A.refactorCheck || 'refactor_check.py'} <base>..<head> 驗證它們沒有修改測試檔，並確認整理後測試仍全綠。
 一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話，未通過要在 findings 附證據）：
 - seam_only：測試只透過 issue 約定的公開介面，不測 private 方法、不斷言呼叫次數或順序；
 - no_internal_mock：不 mock 自己的模組或內部協作者，只在系統邊界（外部 API、時間與隨機、檔案系統）mock；
