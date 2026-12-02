@@ -293,6 +293,27 @@ def check_layout(add, ws, wt_dir=".worktree", base="main"):
         "目錄名＝分支名且 / 轉為 -；用 worktree-add.sh 重建")
 
 
+def check_agent_settings(add, cfg):
+    """各角色的 model／effort 設定（#117）：全部未指定就是一列資訊；有指定的逐角色檢查該 agent 是否支援。"""
+    try:
+        sets = roles.load_agent_settings(cfg)
+    except ValueError as e:
+        add(False, "agent model／effort 設定", str(e), "修正 [agents.<角色>] 的角色名稱與值（見 references/config.md）")
+        return
+    given = {r: st for r, st in sets.items() if st["model"] or st["effort"]}
+    if not given:
+        add(True, "agent model／effort", "全部使用各 agent 的預設值")
+        return
+    for role, st in given.items():
+        try:
+            out = roles.settings_for({**cfg, "agents": {role: st}})[role]
+        except ValueError as e:
+            add(False, f"agent 設定：{role}", str(e), "移除該設定，或改用支援的 agent（見 references/agents.md）")
+            continue
+        add(True, f"agent 設定：{role}",
+            f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
@@ -318,6 +339,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep):
         add(rc == 0, "herdr server 可連線", "" if rc == 0 else err[:80], "啟動 herdr 並確認在 herdr pane 內（HERDR_ENV=1）")
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
+    check_agent_settings(add, cfg)
     # agent CLIs
     need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
     for k in sorted(need):
