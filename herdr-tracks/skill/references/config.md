@@ -19,6 +19,11 @@ admin      = "..."      # 開 issue、設 sub-issue、驗收、合併
 supervisor = "..."      # 監督 agent、寫 review 與進度留言（pull-only）
 builder    = "..."      # 實作、push 到 fork、開 PR（pull-only）
 
+[forge.min_permission]  # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
+# admin      = "MAINTAIN" # 預設
+# supervisor = "READ"     # 預設
+# builder    = "READ"     # 預設；另外要求 builder 帳號下有該 repo 的 fork 且有 WRITE
+
 [machine]               # 可省略；要在遠端跑才填
 label       = "Windows"                 # herdr machine add 時的 --label
 ssh_target  = "user@host"
@@ -35,6 +40,6 @@ remote_home = "C:/Users/<user>"
 
 ## forge 帳號
 
-- 帳號角色對應的權限：admin 對 repo 要有 ADMIN；supervisor、builder 為 pull-only，builder 的 PR 從自己的 fork 開。
+- 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；supervisor、builder 為 pull-only（READ 即可），builder 的 PR 從自己的 fork 開，所以 builder 帳號下要有該 repo 的 fork 且對 fork 有 WRITE。token 還需要 `repo`（或 `public_repo`）scope。
 - agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。

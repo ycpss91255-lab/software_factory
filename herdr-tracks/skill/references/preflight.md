@@ -15,6 +15,9 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | agent CLI：claude／codex／agy | 安裝該 CLI 並確認在 PATH |
 | gh 帳號 `<角色>=<帳號>` | 使用者自己 `gh auth login` 登入該帳號（不用 `gh auth switch`） |
 | repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
+| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（預設 admin≥MAINTAIN、supervisor≥READ、builder≥READ）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
+| token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
+| fork `builder=<帳號>` | builder 帳號下沒有目標 repo 的 fork、fork 的父 repo 不符，或對 fork 沒有 WRITE：由 builder 帳號自己 `gh repo fork <repo> --clone=false`（預檢不代建） |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
 | SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md） |
@@ -22,8 +25,13 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | 遠端 herdr 轉發 | 遠端要先啟動 herdr；斷線時由使用者執行 `herdr machine reconnect <label>`（互動式，agent 不代跑） |
 | 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
 | 遠端 gh 帳號 <角色>=<帳號> | 在遠端自己 `gh auth login` 登入該帳號；預檢只看 `gh auth token --user` 的結束碼，token 不離開遠端 |
+| 遠端 權限／token scope／fork | 與本機相同的三項檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗 |
+
+權限檢查只在該帳號已登入時進行（未登入先補登入）。
 
 
 ## 行為保證
+
+權限類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 由遠端 cmd 以 `for /f` 取出後只存在該行程的環境變數內。
 
 `tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。

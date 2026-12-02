@@ -15,6 +15,11 @@ admin      = "ycpss91255"
 supervisor = "ycpss91255-agent"
 builder    = "ycpss91256-agent"
 
+[forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
+# admin      = "MAINTAIN"   # 預設
+# supervisor = "READ"       # 預設
+# builder    = "READ"       # 預設；另要求 builder 帳號下有 fork 且對 fork 有 WRITE
+
 # 可省略；要在遠端機器跑就填
 [machine]
 label       = "Windows"                # herdr machine add 時的 label
