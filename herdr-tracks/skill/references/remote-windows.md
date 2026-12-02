@@ -1,0 +1,55 @@
+# 遠端 Windows 電腦建置
+
+herdr 的全域參數 `herdr --machine <label> <子命令>` 會把指令轉發到已存的 SSH machine。檔案不共用，所以 driver 另用 scp 同步 task、schema、結果。
+
+## 需求
+
+- 本機：herdr、ssh、scp；遠端：Windows OpenSSH server 在跑、herdr server 在跑（遠端與本機的 herdr 都要支援 machine API 轉發）。
+- 遠端 CLI：claude、codex、agy、git、gh（本次實測為 PowerShell 7.6、Windows 11）。
+- 遠端 gh 帳號需在遠端自己登入；token 不從本機傳過去。
+
+## 步驟（使用者做的標 ★）
+
+1. ★ 加入 machine（密碼登入，需使用者輸入密碼，agent 不能代勞）：
+   `herdr machine add <user@host> --label <label>`
+   確認：`herdr machine list --json`、`herdr --machine <label> agent list`、`herdr --machine <label> pane list`。
+2. 本機產生專用金鑰（無 passphrase）：
+   `ssh-keygen -t ed25519 -N '' -C 'herdr-workflow@<host>' -f ~/.ssh/id_ed25519_herdr`
+3. ★ 判斷遠端帳號是否在 Administrators 群組。**不要**用 `IsInRole(Administrator)`：未提權的 token 會回傳 False 而誤判。改用：
+   `net localgroup administrators`（列出的成員就是管理員群組帳號）。
+4. ★ 把公鑰加到遠端（`<公鑰>` 是 `~/.ssh/id_ed25519_herdr.pub` 的整行）：
+
+   一般帳號（不在 Administrators）：
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null
+   Add-Content -Path "$HOME\.ssh\authorized_keys" -Value '<公鑰>' -Encoding ascii
+   ```
+
+   管理員群組帳號：sshd 的 `Match Group administrators` 只讀 `administrators_authorized_keys`，必須在**以系統管理員身分執行**的 PowerShell：
+
+   ```powershell
+   $f = 'C:\ProgramData\ssh\administrators_authorized_keys'
+   Add-Content -Path $f -Value '<公鑰>' -Encoding ascii
+   icacls $f /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
+   ```
+
+   只附加、不覆蓋既有金鑰。
+5. 驗證免密碼登入：
+   `ssh -i ~/.ssh/id_ed25519_herdr -o IdentitiesOnly=yes -o BatchMode=yes <user@host> 'echo ok'`
+   遠端預設 shell 是 cmd，所以 `echo ok; hostname` 會原樣印出，不要用分號串命令。若被拒，檢查 `C:\ProgramData\ssh\sshd_config` 的 `Match Group administrators` 與授權檔位置、`icacls` 權限、`Get-WinEvent -LogName OpenSSH/Operational`；公鑰內容可用雜湊與本機比對。
+6. ★ 遠端第一次在新資料夾啟動 claude 會跳「信任這個資料夾」；由使用者在遠端 pane 按 `Yes, I trust this folder`。agent 不替使用者按。
+7. 閒置約 10 分鐘會斷線：★ 使用者執行 `herdr machine reconnect <label>`（互動式驗證）。
+
+## driver 參數
+
+```
+python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --schema-file <本機 schema.json> \
+  --use-pane <遠端 pane id> --machine <label> --ssh-target <user@host> --ssh-key ~/.ssh/id_ed25519_herdr \
+  --remote-home C:/Users/<user> --remote-box <遠端 cwd 底下的相對路徑> --cwd 'C:\Users\<user>\<工作資料夾>'
+```
+
+- `--remote-box`：遠端暫存目錄，**必須在遠端 agent 的 cwd 底下**，例如 cwd 為 `herdr_ctest` 則用 `herdr_ctest/.box`；否則 agent 讀 task 會觸發「讀取工作目錄外」權限提示而 blocked。
+- 遠端 pane 初始化用 PowerShell 語法：`$env:GH_TOKEN=(gh auth token --user <帳號>)`，token 在遠端取得。
+- 結果 JSON 由 agent 寫在遠端，driver 以 scp 取回本機後用 schema 驗證，最多重新提示 3 次。
+- 結束碼：0 ok、3 blocked（印出畫面，處理後以相同參數重跑會接續）、4 failed。
