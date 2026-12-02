@@ -47,6 +47,17 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 驗證：`python3 tools/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
 - 為何不另設角色：agent 傾向不自己做 refactor、也容易把 refactor 與行為變更混在一起；多一個角色會增加帳號、issue 與協調成本，而「測試仍綠」的安全網已可由 CI 與 reviewer 驗證。之後若有大型架構整理的需求，再評估獨立角色（輸入為綠色分支、smell 清單與明確範圍，輸出為只含 REFACTOR commit 的 PR，帳號與 builder 不同）。
 
+### Test seams：先約定要測的介面（#121）
+
+issue 開立時先在「## Test seams」欄位約定要測的公開介面，builder 才能開始；範本在 `skill/templates/issue.md`。
+
+- 格式：每個 seam 一行，`介面｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
+- 填寫者：admin 或 triage 角色，於開 issue 時填寫。
+- 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
+- builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
+- Standards reviewer 檢查「測試只用了約定的 seam」。
+- 解析工具：`python3 tools/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
+
 ### 完成前的本機測試與紅綠證據（#118）
 
 builder 宣告完成前，必須在本機實際跑過全部相關測試，並把紅燈與綠燈記錄寫進 PR 描述，讓 reviewer 直接驗證，不必相信自述。
