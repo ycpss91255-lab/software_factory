@@ -10,11 +10,17 @@ research  = "agy"      # 研究查詢
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
+# 可省略；立場相對的角色組，兩邊必須是不同帳號（寫了就整組取代預設，須放在 [forge.accounts] 之前）
+# separation = [["builder", "tester"], ["builder", "reviewer"], ["builder", "supervisor"]]
 
 [forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）
 admin      = "ycpss91255"
 supervisor = "ycpss91255-agent"
 builder    = "ycpss91256-agent"
+# 可選；未設定時 reviewer、researcher 回退到 supervisor 的帳號，tester 不設就不啟用
+# tester     = "..."    # 獨立測試；必須與 builder 不同帳號
+# reviewer   = "..."    # PR review；必須與 builder 不同帳號
+# researcher = "..."    # 研究留言
 
 [forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN"   # 預設
