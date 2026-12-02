@@ -34,6 +34,18 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
 
+### 完成前的本機測試與紅綠證據（#118）
+
+builder 宣告完成前，必須在本機實際跑過全部相關測試，並把紅燈與綠燈記錄寫進 PR 描述，讓 reviewer 直接驗證，不必相信自述。
+
+- `## Red evidence`：修正前失敗的指令與輸出，加一句話說明**為何因預期的原因失敗**（避免「錯因的紅」）。
+- `## Green evidence`：同一指令在實作後通過的輸出，並列出紅綠 commit 對。
+- 紅燈若靠修改程式或 fixture 製造，附 `diff` 證明修改確實生效。
+- 輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
+- 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。
+- 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+- 監督者驗收：supervisor 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
+
 ## 命名與 herdr 配置
 
 - agent 名稱：`i<issue>-<role>-<task>`，例如 `i35-codex-builder`、`i35-claude-supervisor`、`i35-claude-review-export`、`i37-agy-research`。
