@@ -51,6 +51,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(s["i7-claude-review-logic"]["ghUser"], "sup")  # reviewer 回退 supervisor
         self.assertEqual({v["tab"] for v in s.values()}, {"i7"})
 
+    def test_prompts_have_no_fork_and_push_to_origin(self):
+        # #112：builder 對主 repo 有 write（#53），直接推 feature branch 到 origin，不使用 fork
+        _, out, _ = run(base_args())
+        text = json.dumps(out, ensure_ascii=False)
+        self.assertNotIn("fork", text.lower())
+        task = steps(out)["i7-claude-supervisor"]["task"]
+        self.assertIn("push origin", task)
+
     def test_builder_kind_follows_roles(self):
         a = base_args()
         a["resolved"] = roles.resolve_all({"roles": {"coding": "agy"}, "forge": {"accounts": ACCTS}})
