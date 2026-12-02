@@ -40,3 +40,6 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 - `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`、`needs-owner #<n> <連結>`）記入表；`needs-owner` 會轉成給使用者的一句請求（只含編號與連結）。
 - `status`：印出狀態表；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
 - 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
+
+## 啟動 lead 的環境（#174）
+`dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。

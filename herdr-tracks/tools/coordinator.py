@@ -152,7 +152,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def lead_run_command(config, issue, slug, ws, cwd, base="main", coordinator=None, branch_type=None, no_behavior=False):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
     q = shlex.quote
-    parts = ["python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
+    # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
+    parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
              "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd), "--base", q(base)]
     if coordinator:
         parts += ["--coordinator", q(coordinator)]

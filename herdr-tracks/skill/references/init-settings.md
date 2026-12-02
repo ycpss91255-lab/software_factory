@@ -52,3 +52,5 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 - codex 與 agy 是否涵蓋子資料夾尚未實測；先一律假設不涵蓋（和 claude 相同的嚴格比對）。實測步驟：對一個已信任上層的新子路徑啟動該 CLI，看是否仍詢問。
 
 **無法預先信任時：** 沒有找到各 CLI 可預先信任的命令列旗標（`--add-dir` 是授權額外目錄，不等於信任）。若仍遇到提示，由 driver 偵測 pane 內的信任提示並以 blocked（exit code 3）回報，**不自動按鍵確認**，由使用者決定。
+
+**傳遞（#174）：** 你不需要手動設定 `HERDR_TRACKS_CONFIG`。`coordinator.py dispatch` 啟動 lead 時會帶入，`lead_run.py` 建立與清理 worktree 時也以 `--config` 為準帶入；直接手動執行 `worktree-add.sh` 時才需要自行設定。
