@@ -19,6 +19,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
 | fork `builder=<帳號>` | builder 帳號下沒有目標 repo 的 fork、fork 的父 repo 不符，或對 fork 沒有 WRITE：由 builder 帳號自己 `gh repo fork <repo> --clone=false`（預檢不代建） |
+| gh 呼叫皆帶明確帳號 | `tools/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I tools/ghscan.py` |
 | 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
 | `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
 | forge：gitlab | 尚未實作（#91） |
@@ -38,3 +39,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 fork、issue、留言。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 由遠端 cmd 以 `for /f` 取出後只存在該行程的環境變數內。
 
 `tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。
+
+## 為什麼要明確帳號
+
+沒帶 `GH_TOKEN` 的 gh 使用目前 active 帳號；帶了就只用該帳號，與 active 無關。所有呼叫都明確帶帳號時，使用者手動 `gh auth switch` 不會影響工作中的 agent。
