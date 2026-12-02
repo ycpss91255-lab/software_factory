@@ -79,7 +79,10 @@ class StatusTable:
         row = self.rows.get(n)
         if row and row["state"] in ("完成", "需要決定") and agent_status != "blocked":
             return  # 已有明確回報，不被 herdr 狀態覆蓋
-        self._set(n, STATE_BY_AGENT.get(agent_status, "進行中"), now)
+        state = STATE_BY_AGENT.get(agent_status, "進行中")
+        if row and row["state"] == "進行中" and state == "進行中" and agent_status != "working":
+            return  # idle／unknown 不算心跳，避免閒置的 lead 永遠不被判定為卡住
+        self._set(n, state, now)
 
     def check_stale(self, now, timeout_s):
         """心跳：進行中的 issue 超過 timeout_s 秒沒有任何更新就標成「疑似卡住」並通知一次；now 與 updated 須為數字（epoch 秒）。
