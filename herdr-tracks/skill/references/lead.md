@@ -2,6 +2,26 @@
 
 每個 issue 一個 lead：herdr 裡的長駐 agent `i<n>-claude-lead`，在 `i<n>` tab 內全權負責該 issue 到完成。coordinator（與使用者互動的 main session）只派工與追蹤狀態，不審核內容（#141）。
 
+## 命令列入口（#164）
+lead agent 不自己摸索流程，而是在自己的 pane 執行 `tools/lead_run.py`，由它走完 `run_issue`：
+
+```
+python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --base <預設分支> [--coordinator <名稱>] [--no-behavior] [--dry-run]
+```
+- 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
+- 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh 與合併。
+- 重跑安全：driver 以任務內容 hash 記錄，同一任務不會重複交派；每輪審查的任務帶輪次，退回修正後會重新審。
+- 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`。
+- `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
+
+| 結束碼 | 意義 | lead 要做的事 |
+|---|---|---|
+| 0 | done | 結束 |
+| 2 | blocked（已上報） | 結束，等 owner 處理 |
+| 3 | needs-decision（已上報） | 結束，等 owner 決定 |
+| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 依 `agents.md` 的單次批准準則處理；信任資料夾的提示不代按，回報使用者（#160）；處理後以相同指令重跑 |
+| 1 | 參數或設定錯誤 | 回報使用者 |
+
 ## 啟動（全部用 herdr）
 coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
 1. `herdr tab create --label i<n>`，取得根 pane
@@ -9,7 +29,7 @@ coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd,
 3. `herdr agent start i<n>-claude-lead --kind claude`（可帶 model／effort）
 4. `herdr agent prompt` 送出 prompt 範本
 
-prompt 範本只含 issue 編號與設定檔路徑：
+`launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
 > 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 加 needs-owner 並留決策請求）；完成時留最終交接留言並回報一行狀態。
 
@@ -35,7 +55,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
 - label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。
 - 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。
-- `verify`、`fix` 由 workflow 驅動 builder、tester、reviewer 後以 callable 注入；`cleanup` 可用 `lead_io.cleanup_argv()` 組出 `cleanup.py --execute` 指令。
+- `verify`、`fix`、`cleanup` 由 `lead_run.py` 的 `Runner` 實作並注入（`Runner.bind(io)`）；`lead_io.gh()` 是唯讀查詢的公開入口，PR 快照經它取得。合併或清理失敗（`GhError`）一律上報為 `unrecoverable`，不中斷。
 - Test seams：`lead.load_seams(issue, io)` 經 `io.issue_body` 讀 issue 內文並解析「## Test seams」，不再由呼叫端手動帶入。
 
 ## 試跑步驟（尚未執行，由統籌者以真實小 issue 進行）
