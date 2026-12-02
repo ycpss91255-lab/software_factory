@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不�
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import report  # noqa: E402
+import seams  # noqa: E402
 
 ESCALATION_KINDS = report.KINDS
 # lead 能自己決定並記錄的類別（#124）；範圍、seam、跳過、不可逆操作一律上報。
@@ -52,6 +53,11 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
           "--", *herdr_drive.start_args("claude", name, model, effort))
     herdr("agent", "prompt", name, prompt(issue, config_path))
     return name
+
+
+def load_seams(issue, io):
+    """經 io.issue_body 讀 issue 內文並解析「## Test seams」（#121）；回傳 (seams, errors)，不再由呼叫端手動帶入。"""
+    return seams.parse_seams(io.issue_body(issue))
 
 
 def judge(result, failures, max_failures=MAX_FAILURES):

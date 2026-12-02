@@ -30,4 +30,19 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、加 `needs-owner` label、向 coordinator 發 `needs-owner #<n> <連結>`。使用者決定後由 lead 記錄決策並移除 label。
 
 ## io 介面
-`verify、fix、record_decision、merge、cleanup、comment、add_label、notify、issue_url`。io 實作負責實際的 gh 與 herdr 呼叫，每個 gh 呼叫都要帶明確帳號。
+`verify、fix、record_decision、merge、cleanup、comment、add_label、notify、issue_url`。io 的真實實作是 `tools/lead_io.py` 的 `LeadIO`（#151）：
+- 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
+- 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
+- label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。
+- 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。
+- `verify`、`fix` 由 workflow 驅動 builder、tester、reviewer 後以 callable 注入；`cleanup` 可用 `lead_io.cleanup_argv()` 組出 `cleanup.py --execute` 指令。
+- Test seams：`lead.load_seams(issue, io)` 經 `io.issue_body` 讀 issue 內文並解析「## Test seams」，不再由呼叫端手動帶入。
+
+## 試跑步驟（尚未執行，由統籌者以真實小 issue 進行）
+1. 準備：設定檔 `lead` 帳號至少 WRITE；本機與遠端 `gh` 皆已登入該帳號；跑預檢全綠（除已知項目）。
+2. 開一個只改文件的小 issue（宣告 `lite` 前先用完整模式），影響範圍一個檔案。
+3. coordinator 以 `coordinator.dispatch(<n>, …)` 開 `i<n>` tab 與 `i<n>-claude-lead`，用 `watch` 等待。
+4. lead 以 `LeadIO(repo, <lead 帳號>, verifier=…, fixer=…, cleaner=…, coordinator=<coordinator agent 名稱>)` 跑 `lead.run_issue`。
+5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 全程沒有讀 issue 內文。
+6. 另跑一次故意讓閘門連續失敗，確認上報（`needs-owner` label 加決策請求留言）。
+

@@ -88,6 +88,25 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn("i70", remote[0][-1])
         self.assertEqual(remote[0][-2], "<user>@<host>")
 
+    def test_remote_worktree_removed_with_rmdir(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", ssh_key="<key>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
+        item = [i for i in p["items"] if i["kind"] == "remote_worktree"]
+        self.assertEqual(len(item), 1)
+        self.assertEqual(item[0]["command"][0], "ssh")
+        self.assertIn("rmdir /s /q", item[0]["command"][-1])
+        self.assertIn("feat-7-demo", item[0]["command"][-1])
+
+    def test_remote_worktree_must_be_under_worktree_dir(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\src")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
+        self.assertTrue(any("不在 .worktree" in s["reason"] for s in p["skipped"]))
+
+    def test_no_remote_worktree_without_machine(self):
+        p = mkplan(remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
+
     def test_no_remote_items_without_machine(self):
         p = mkplan(remote_box="work\\.box")
         self.assertFalse([c for c in cmds(p) if c[0] == "ssh"])

@@ -1,0 +1,277 @@
+"""lead 的真實 io（#151）：以假的 gh 與假的 herdr 測試，不連 GitHub、不連 herdr。"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import lead_io  # noqa: E402
+
+SECRET = "tok-SECRET-123"
+REPO = "org/repo"
+
+
+class FakeRun:
+    """依指令前綴回傳預先設定的 (rc, out)；記錄每次的 (cmd, env 中的 GH_TOKEN)。"""
+
+    def __init__(self, user="lead-acct", token=SECRET):
+        self.calls = []
+        self.rules = []
+        self.user, self.token = user, token
+
+    def on(self, *prefix, rc=0, out="", seq=None):
+        self.rules.append({"prefix": list(prefix), "rc": rc, "out": out, "seq": list(seq) if seq else None})
+
+    def __call__(self, cmd, env=None):
+        self.calls.append((list(cmd), (env or {}).get("GH_TOKEN")))
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return (0, self.token) if cmd[-1] == self.user else (1, "no such account")
+        if cmd[:2] == ["gh", "api"] and cmd[2] == "user":
+            return 0, self.user
+        for r in self.rules:
+            if cmd[:len(r["prefix"])] == r["prefix"]:
+                if r["seq"] is not None:
+                    item = r["seq"].pop(0) if len(r["seq"]) > 1 else r["seq"][0]
+                    return item
+                return r["rc"], r["out"]
+        return 0, ""
+
+    def cmds(self):
+        return [c for c, _ in self.calls]
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 0
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def mk(run, **kw):
+    clk = FakeClock()
+    io = lead_io.LeadIO(REPO, "lead-acct", run=run, sleep=clk.sleep, clock=clk.now,
+                        merge_timeout=60, poll_s=10, **kw)
+    return io, clk
+
+
+class AccountTest(unittest.TestCase):
+    def test_token_injected_in_process_env_not_in_argv(self):
+        r = FakeRun()
+        io, _ = mk(r)
+        io.add_label(7, "needs-owner")
+        gh_calls = [(c, t) for c, t in r.calls if c[:3] != ["gh", "auth", "token"]]
+        self.assertTrue(gh_calls)
+        for cmd, tok in gh_calls:
+            self.assertEqual(tok, SECRET)
+            self.assertNotIn(SECRET, " ".join(cmd))
+
+    def test_never_uses_auth_switch(self):
+        r = FakeRun()
+        io, _ = mk(r)
+        io.add_label(7, "needs-owner")
+        self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "auth", "switch"]])
+
+    def test_unknown_account_raises(self):
+        r = FakeRun(user="someone-else")
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.AccountError):
+            io.add_label(7, "needs-owner")
+
+    def test_account_mismatch_raises(self):
+        r = FakeRun()
+        r.user = "lead-acct"
+        orig = r.__call__
+
+        def mismatch(cmd, env=None):
+            if cmd[:3] == ["gh", "api", "user"]:
+                return 0, "another-login"
+            return orig(cmd, env)
+        io = lead_io.LeadIO(REPO, "lead-acct", run=mismatch)
+        with self.assertRaises(lead_io.AccountError) as cm:
+            io.add_label(7, "needs-owner")
+        self.assertNotIn(SECRET, str(cm.exception))
+
+
+class LabelTest(unittest.TestCase):
+    def test_label_added(self):
+        r = FakeRun()
+        io, _ = mk(r)
+        io.add_label(7, "needs-owner")
+        self.assertIn(["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-owner"], r.cmds())
+
+    def test_missing_label_is_created_then_retried(self):
+        r = FakeRun()
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
+        io, _ = mk(r)
+        io.add_label(7, "needs-owner")
+        creates = [c for c in r.cmds() if c[:3] == ["gh", "label", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(len([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]]), 2)
+
+    def test_label_already_exists_is_not_an_error(self):
+        r = FakeRun()
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
+        r.on("gh", "label", "create", rc=1, out="label with name needs-owner already exists")
+        io, _ = mk(r)
+        io.add_label(7, "needs-owner")
+
+    def test_other_edit_failure_raises(self):
+        r = FakeRun()
+        r.on("gh", "issue", "edit", rc=1, out="HTTP 403")
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.GhError):
+            io.add_label(7, "needs-owner")
+
+
+class CommentTest(unittest.TestCase):
+    def test_comment_uses_body_file_and_returns_url(self):
+        r = FakeRun()
+        r.on("gh", "issue", "comment", out="https://example.invalid/org/repo/issues/7#issuecomment-5")
+        io, _ = mk(r)
+        url = io.comment(7, "內容")
+        self.assertEqual(url, "https://example.invalid/org/repo/issues/7#issuecomment-5")
+        cmd = [c for c in r.cmds() if c[:3] == ["gh", "issue", "comment"]][0]
+        self.assertIn("--body-file", cmd)
+        self.assertNotIn("內容", " ".join(cmd))
+        self.assertFalse(os.path.exists(cmd[cmd.index("--body-file") + 1]))   # 暫存檔用完即刪
+
+    def test_comment_failure_raises(self):
+        r = FakeRun()
+        r.on("gh", "issue", "comment", rc=1, out="boom")
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.GhError):
+            io.comment(7, "x")
+
+
+class MergeTest(unittest.TestCase):
+    PRS = '[{"number": 12, "body": "Closes #7", "headRefOid": "abc1234def"}]'
+
+    def base(self):
+        r = FakeRun()
+        r.on("gh", "pr", "list", out=self.PRS)
+        return r
+
+    def test_merge_uses_merge_commit_and_waits_for_merged(self):
+        r = self.base()
+        r.on("gh", "pr", "view", seq=[(0, '{"state": "OPEN"}'), (0, '{"state": "OPEN"}'),
+                                      (0, '{"state": "MERGED", "headRefOid": "abc1234def"}')])
+        io, _ = mk(r)
+        res = io.merge(7)
+        self.assertEqual(res["pr"], 12)
+        self.assertEqual(res["head_sha"], "abc1234def"[:12])
+        m = [c for c in r.cmds() if c[:3] == ["gh", "pr", "merge"]][0]
+        self.assertIn("--merge", m)
+        self.assertNotIn("--admin", m)
+        self.assertNotIn("--squash", m)
+        self.assertNotIn("--rebase", m)
+
+    def test_merge_timeout_raises(self):
+        r = self.base()
+        r.on("gh", "pr", "view", out='{"state": "OPEN"}')
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7)
+        self.assertIn("逾時", str(cm.exception))
+
+    def test_queue_failure_closed_pr_raises(self):
+        r = self.base()
+        r.on("gh", "pr", "view", out='{"state": "CLOSED"}')
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7)
+        self.assertIn("未合併", str(cm.exception))
+
+    def test_merge_command_rejected_raises(self):
+        r = self.base()
+        r.on("gh", "pr", "merge", rc=1, out="Pull request is not mergeable")
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.MergeError):
+            io.merge(7)
+
+    def test_no_matching_pr_raises(self):
+        r = FakeRun()
+        r.on("gh", "pr", "list", out='[{"number": 3, "body": "Closes #70", "headRefOid": "x"}]')
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.MergeError):
+            io.merge(7)
+
+    def test_pr_found_by_refs_or_closes(self):
+        r = FakeRun()
+        r.on("gh", "pr", "list", out='[{"number": 5, "body": "Refs #7", "headRefOid": "aa"}]')
+        r.on("gh", "pr", "view", out='{"state": "MERGED", "headRefOid": "aa"}')
+        io, _ = mk(r)
+        self.assertEqual(io.merge(7)["pr"], 5)
+
+
+class BodyAndUrlTest(unittest.TestCase):
+    def test_issue_url(self):
+        io, _ = mk(FakeRun())
+        self.assertEqual(io.issue_url(7), "https://github.com/org/repo/issues/7")
+
+    def test_issue_body_reads_via_gh(self):
+        r = FakeRun()
+        r.on("gh", "issue", "view", out="## Test seams\n- x")
+        io, _ = mk(r)
+        self.assertEqual(io.issue_body(7), "## Test seams\n- x")
+
+
+class DecisionTest(unittest.TestCase):
+    def test_record_decision_posts_comment_with_marker(self):
+        r = FakeRun()
+        r.on("gh", "issue", "comment", out="https://example.invalid/c")
+        io, _ = mk(r)
+        io.record_decision(7, {"kind": "approve", "summary": "批准單次例外"})
+        self.assertTrue([c for c in r.cmds() if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_record_decision_rejects_kind_lead_cannot_decide(self):
+        io, _ = mk(FakeRun())
+        with self.assertRaises(ValueError):
+            io.record_decision(7, {"kind": "scope_change", "summary": "放寬範圍"})
+
+
+class NotifyTest(unittest.TestCase):
+    def test_notify_prompts_coordinator_via_herdr(self):
+        calls = []
+        io, _ = mk(FakeRun(), herdr=lambda *a: calls.append(a) or {}, coordinator="main-claude")
+        io.notify("done #7 https://example.invalid/c")
+        self.assertEqual(calls, [("agent", "prompt", "main-claude", "done #7 https://example.invalid/c")])
+
+    def test_notify_without_coordinator_raises(self):
+        io, _ = mk(FakeRun(), herdr=lambda *a: {})
+        with self.assertRaises(lead_io.GhError):
+            io.notify("done #7 x")
+
+
+class DelegateTest(unittest.TestCase):
+    def test_verify_fix_cleanup_delegate_to_injected_callables(self):
+        seen = []
+        io, _ = mk(FakeRun(), verifier=lambda n: seen.append(("v", n)) or {"gates_ok": True, "review": "pass"},
+                   fixer=lambda n, f: seen.append(("f", n, f)),
+                   cleaner=lambda n: seen.append(("c", n)))
+        self.assertEqual(io.verify(7)["review"], "pass")
+        io.fix(7, "x")
+        io.cleanup(7)
+        self.assertEqual(seen, [("v", 7), ("f", 7, "x"), ("c", 7)])
+
+    def test_missing_verifier_raises(self):
+        io, _ = mk(FakeRun())
+        with self.assertRaises(NotImplementedError):
+            io.verify(7)
+
+
+class CleanupArgsTest(unittest.TestCase):
+    def test_cleanup_argv_has_execute_account_and_remote_worktree(self):
+        argv = lead_io.cleanup_argv(7, 12, "org/repo", "admin-acct", "<ws>", "feat/7-x", "<tools>/prune.sh",
+                                    tools_dir="<tools>", machine="Win", ssh_target="<user>@<host>",
+                                    remote_box="work\\.box", remote_worktree="work\\p_ws\\.worktree\\feat-7-x")
+        self.assertIn("--execute", argv)
+        self.assertEqual(argv[argv.index("--gh-user") + 1], "admin-acct")
+        self.assertEqual(argv[argv.index("--remote-worktree") + 1], "work\\p_ws\\.worktree\\feat-7-x")
+        self.assertNotIn("GH_TOKEN", " ".join(argv))
+
+
+if __name__ == "__main__":
+    unittest.main()

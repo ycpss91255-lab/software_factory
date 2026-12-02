@@ -144,5 +144,75 @@ class NoRead(unittest.TestCase):
             self.assertNotIn(bad, src)
 
 
+class PersistAndHeartbeatTest(unittest.TestCase):
+    def test_save_and_load_roundtrip_keeps_rows_and_pending(self):
+        import tempfile
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 1100)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "status.json")
+            t.save(path)
+            u = coordinator.StatusTable.load(path)
+        self.assertEqual(u.rows[7]["state"], "完成")
+        self.assertEqual(u.rows[7]["handoff_url"], "https://example.invalid/o/r/issues/7#issuecomment-1")
+        self.assertEqual(u.pop_notification(), t.pop_notification())
+
+    def test_load_missing_file_gives_empty_table(self):
+        self.assertEqual(coordinator.StatusTable.load("/nonexistent-dir/none.json").rows, {})
+
+    def test_load_corrupt_file_gives_empty_table(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "s.json")
+            open(path, "w").write("{broken")
+            self.assertEqual(coordinator.StatusTable.load(path).rows, {})
+
+    def test_save_is_atomic_no_tmp_left(self):
+        import tempfile
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1)
+        with tempfile.TemporaryDirectory() as d:
+            t.save(os.path.join(d, "s.json"))
+            self.assertEqual(os.listdir(d), ["s.json"])
+
+    def test_stale_marks_suspected_stuck_once_and_notifies(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        self.assertEqual(t.check_stale(1500, timeout_s=600), [])
+        self.assertEqual(t.check_stale(1700, timeout_s=600), [7])
+        self.assertEqual(t.rows[7]["state"], "疑似卡住")
+        self.assertIn("#7 疑似卡住", t.pop_notification())
+        self.assertEqual(t.check_stale(5000, timeout_s=600), [])  # 不重複通知
+
+    def test_report_after_stale_recovers(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.check_stale(2000, timeout_s=600)
+        t.pop_notification()
+        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 2100)
+        self.assertEqual(t.rows[7]["state"], "完成")
+
+    def test_finished_issue_never_stale(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 1010)
+        self.assertEqual(t.check_stale(99999, timeout_s=600), [])
+
+
+class HeartbeatSemanticsTest(unittest.TestCase):
+    def test_working_agent_counts_as_heartbeat(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_agent_status(7, "working", 1500)
+        self.assertEqual(t.check_stale(1900, timeout_s=600), [])
+
+    def test_idle_agent_does_not_refresh_heartbeat(self):
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1000)
+        t.on_agent_status(7, "idle", 1500)
+        self.assertEqual(t.check_stale(1700, timeout_s=600), [7])
+
+
 if __name__ == "__main__":
     unittest.main()
