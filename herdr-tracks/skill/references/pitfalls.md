@@ -7,6 +7,9 @@
 - 遠端預設 shell 是 cmd，不是 PowerShell：不能用 `;` 串命令、巢狀 `mkdir` 要用反斜線（driver 已處理）。
 - cmd 輸出是 cp950，Python 解碼需 `errors="replace"`（driver 已處理），否則 `UnicodeDecodeError`。
 - 遠端路徑：scp 用相對家目錄的路徑（`herdr_ctest/.box/x`），給遠端 agent 看的訊息用絕對路徑（`C:/Users/<user>/...`）。
+- agent 啟動被擋（herdr 回 `agent_not_ready`／`blocked during startup`）或執行中 blocked 時，driver 會讀 pane 最後 80 行、遮蔽 token，歸類後以 exit 3 回報 `{"status":"blocked","reason":…,"hint":…,"screen":…}`；driver 只讀不按鍵，不代使用者確認任何提示。
+  - `reason`：`trust_folder`（資料夾未信任，補法見 init 的信任步驟）、`outside_cwd`（讀取工作目錄外）、`login_required`（CLI 未登入）、`unknown`（讀 `screen` 判斷）。
+  - 歸類規則集中在 `herdr_drive.BLOCK_RULES`，新增提示樣式只需加一列；處理完後以相同參數重跑即可接續。
 - `herdr machine reconnect` 與 `herdr machine add` 需使用者互動輸入密碼，agent 不代跑。
 - 遠端 gh 帳號需在遠端自己登入。
 - herdr 轉發連線失敗不代表遠端沒套用變更；重試前先檢查遠端狀態。
