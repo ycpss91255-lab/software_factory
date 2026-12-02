@@ -42,7 +42,7 @@ class WsCase(unittest.TestCase):
         git(self.src, "checkout", "-q", "-b", "main")
         self.commit(self.src, "README", "init")
         git(self.src, "push", "-q", "-u", "origin", "main")
-        os.makedirs(os.path.join(self.ws, "worktree"))
+        os.makedirs(os.path.join(self.ws, ".worktree"))
 
     def commit(self, repo, name, content):
         with open(os.path.join(repo, name), "a", encoding="utf-8") as f:

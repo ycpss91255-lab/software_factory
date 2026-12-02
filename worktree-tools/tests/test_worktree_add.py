@@ -9,7 +9,7 @@ class WorktreeAddTest(WsCase):
     def test_plain_branch(self):
         p = self.script("worktree-add.sh", self.ws, "fix-42")
         self.assertEqual(p.returncode, 0, p.stderr)
-        path = os.path.join(self.ws, "worktree", "fix-42")
+        path = os.path.join(self.ws, ".worktree", "fix-42")
         self.assertEqual(p.stdout.strip(), path)
         self.assertTrue(os.path.isdir(path))
         self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "fix-42")
@@ -18,8 +18,8 @@ class WorktreeAddTest(WsCase):
     def test_slash_becomes_dash(self):
         p = self.script("worktree-add.sh", self.ws, "feat/89-workflow")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(os.path.isdir(os.path.join(self.ws, "worktree", "feat-89-workflow")))
-        path = os.path.join(self.ws, "worktree", "feat-89-workflow")
+        self.assertTrue(os.path.isdir(os.path.join(self.ws, ".worktree", "feat-89-workflow")))
+        path = os.path.join(self.ws, ".worktree", "feat-89-workflow")
         self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/89-workflow")
 
     def test_based_on_latest_main(self):
@@ -27,7 +27,7 @@ class WorktreeAddTest(WsCase):
         git(self.src, "push", "-q", "origin", "main")
         p = self.script("worktree-add.sh", self.ws, "fix-1")
         self.assertEqual(p.returncode, 0, p.stderr)
-        path = os.path.join(self.ws, "worktree", "fix-1")
+        path = os.path.join(self.ws, ".worktree", "fix-1")
         self.assertEqual(git(path, "rev-parse", "HEAD").stdout, git(self.src, "rev-parse", "main").stdout)
 
     def test_dir_name_conflict_exits_nonzero(self):
@@ -42,7 +42,13 @@ class WorktreeAddTest(WsCase):
         p = self.script("worktree-add.sh", self.ws, "fix-2")
         self.assertEqual(p.returncode, 3)
         self.assertIn("落後", p.stderr)
-        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree", "fix-2")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree", "fix-2")))
+
+    def test_dir_name_overridable(self):
+        p = self.script("worktree-add.sh", self.ws, "fix-9", env={"WT_DIR_NAME": "wt"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(os.path.isdir(os.path.join(self.ws, "wt", "fix-9")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree", "fix-9")))
 
     def test_missing_args(self):
         self.assertEqual(self.script("worktree-add.sh").returncode, 1)
@@ -72,7 +78,7 @@ class WorktreeAddPrTest(WsCase):
         env = {"PATH": self._fake_gh() + os.pathsep + os.environ["PATH"], "GH_TOKEN": "dummy"}
         p = self.script("worktree-add.sh", self.ws, "--pr", "7", env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
-        path = os.path.join(self.ws, "worktree", "feat-from-pr")
+        path = os.path.join(self.ws, ".worktree", "feat-from-pr")
         self.assertTrue(os.path.isdir(path))
         self.assertEqual(git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/from-pr")
 
