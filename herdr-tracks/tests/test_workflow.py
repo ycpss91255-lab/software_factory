@@ -172,3 +172,16 @@ class WorkflowDecisionTest(unittest.TestCase):
         audit = out["result"]["plan"]["audit"]
         self.assertIn("decisions.py audit", audit["command"])
         self.assertIn("--comments-file", audit["command"])
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowCleanupTest(unittest.TestCase):
+    def test_cleanup_step_in_plan(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        c = out["result"]["plan"]["cleanup"]
+        self.assertIn("cleanup.py", c["run"])
+        self.assertIn("--issue 7", c["run"])
+        self.assertIn("--execute", c["execute"])
+        self.assertNotIn("--execute", c["run"])        # 預設只 dry-run
+        self.assertIn("references/cleanup.md", c["when"])
