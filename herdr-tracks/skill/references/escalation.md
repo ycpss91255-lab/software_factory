@@ -28,3 +28,6 @@ lead 完成、受阻或需要決定時，向 coordinator 發一行：
 
 ## 檢查
 所有往來內容通過個資掃描（#95）與 AI 標記掃描（#24）；缺欄位、狀態或 kind 不合法時驗證失敗。`report.py` 只產生文字與計畫，不連 GitHub；label 與留言由呼叫者執行，且每個 `gh` 呼叫帶明確帳號（lead 專屬帳號，見 #142）。
+
+## 決策權限與角色（#152）
+上報的三種情況以外，lead 可自行做 `approve`、`reject`、`return`、`merge`；範圍、seam、跳過、破壞性操作一律上報 owner（權限表見 `decisions.md`）。交接與決策記錄中的角色用 `lead`，舊的 `supervisor` 仍被接受。

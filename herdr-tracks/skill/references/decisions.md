@@ -9,14 +9,15 @@
 - 交接留言（#122）的 `decisions` 欄列出本階段的決定；本文件定義每一筆決定的結構與權限。
 
 ## 必須記錄的決定
-supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
+lead（舊稱 supervisor）對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
 
 ## 決策權限
 
 | 角色 | 可決定 | 不可決定 |
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |
-| supervisor | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
+| lead | `approve`（單次指令批准）、`reject`、`return`（退回修正）、`merge`（以 merge commit 經 merge queue 合併） | 範圍與 seam 變更、跳過、破壞性操作（一律上報 owner，見 `escalation.md`） |
+| supervisor（lead 的舊別名） | `approve`、`reject`、`return` | 範圍與 seam 變更、跳過、破壞性操作、合併 |
 | builder、tester、reviewer、researcher | 只提出（留言），不決定 | 一律不可自行放行 |
 
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
@@ -25,13 +26,13 @@ supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼
 交接區塊 `decisions` 的每一筆是物件，不能只是一句話：
 
 ```json
-{"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
+{"id": "d1", "kind": "approve", "by": "lead", "summary": "核准 builder 在 worktree 內安裝測試相依"}
 ```
 
 對應的決策留言（`decisions.format_comment` 產生）：
 
 ```text
-supervisor 決定（2026-12-03）
+lead 決定（2026-12-03）
 
 決定：核准 builder 在 worktree 內安裝測試相依
 理由：只在 worktree 內，無外部影響
