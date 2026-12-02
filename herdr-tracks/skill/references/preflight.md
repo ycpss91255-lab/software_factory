@@ -17,6 +17,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
 | 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（預設 admin≥MAINTAIN、supervisor≥READ、builder≥READ）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
+| 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
 | fork `builder=<帳號>` | builder 帳號下沒有目標 repo 的 fork、fork 的父 repo 不符，或對 fork 沒有 WRITE：由 builder 帳號自己 `gh repo fork <repo> --clone=false`（預檢不代建） |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
