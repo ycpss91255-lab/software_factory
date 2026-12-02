@@ -1,26 +1,36 @@
 ---
 name: herdr-tracks
-description: 以 herdr 平行開發多個 issue 的完整流程（研究→實作→review→修正→回報）。先預檢 herdr、agent CLI、forge 帳號、遠端機器與 SSH 金鑰，再依使用者指定的角色分配啟動。使用者輸入 /herdr-tracks 或要求「平行跑多個 issue、codex/agy/claude 分工」時使用。
+description: 以 herdr 平行開發 issue 的完整流程（研究→實作→review→修正→回報）。一個 workflow 負責一個 issue，大型 issue 拆 parent/sub-issue。開工前先預檢 herdr、agent CLI、forge 帳號、遠端機器與 SSH 金鑰，再依使用者指定的角色分配啟動。使用者輸入 /herdr-tracks，或要求「平行跑多個 issue、codex/agy/claude 分工、派工到別台電腦」時使用。
 ---
 
-# herdr-tracks（原型）
+# herdr-tracks
 
-工具目錄：`~/agent_workflow`（`tools/preflight.py`、`tools/herdr_drive.py`、`config.example.toml`）。
-流程腳本：Workflow `codex-herdr-tracks`（目前在 `~/seggpt_ws/.claude/workflows/`，角色寫死為 codex 實作／claude 監督／agy 研究；角色參數化尚未完成）。
+在 herdr pane 內驅動多個 agent（claude、codex、agy）平行處理 issue，所有進度記錄在 forge（GitHub）的 issue／PR。可在本機或 herdr 已存的 SSH 遠端機器上執行。
+
+程式與測試在 software_factory 的 `agent` 分支 `herdr-tracks/`：`tools/herdr_drive.py`（驅動 agent）、`tools/preflight.py`（預檢）、`config.example.toml`、`tests/`。母 issue #85。
+
+## 主控 session 規則
+
+main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
 
 ## 步驟
 
-1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `~/agent_workflow/config.example.toml` 為底，和使用者確認：
-   - 角色分配 `[roles]`：coding / review / triage / research 各由哪個 agent（claude、codex、agy）負責
-   - forge 帳號 `[forge.accounts]`：admin / supervisor / builder 各用哪個帳號（只存帳號名，絕不存 token）
-   - 是否跑遠端機器 `[machine]`
-2. **預檢（唯讀）**：`python3 -I ~/agent_workflow/tools/preflight.py <config.toml>`。有 ✗ 就列出「→」後的補法給使用者，由使用者決定；不要自行改 SSH 授權、`~/.bashrc` 或登入帳號。全過才往下。
-3. **啟動**：向使用者確認 issue 清單與 track 分法，再以 Workflow 工具執行 `codex-herdr-tracks`，args 依設定檔組出。使用者輸入本 skill 即視為同意多 agent 流程。
-4. **遠端**：`herdr_drive.py` 加 `--machine <label> --ssh-target <user@host> --ssh-key <路徑> --remote-home <絕對路徑> --remote-box <遠端工作目錄內的相對路徑>`。`--remote-box` 必須在遠端 agent 的 cwd 底下，否則會跳「讀取工作目錄外」的權限提示而 blocked。遠端的信任資料夾提示要使用者自己按。
+1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `config.example.toml` 為底，與使用者確認角色分配、forge 帳號、是否用遠端機器（欄位見 `references/config.md`）。設定檔只存帳號名稱，絕不存 token。
+2. **預檢（唯讀）**：`python3 -I tools/preflight.py <config.toml>`。有 ✗ 就把「→」後的補法列給使用者，由使用者決定；不得自行改 SSH 授權、shell 設定或登入帳號。全過才往下（失敗項補法見 `references/preflight.md`）。
+3. **確認 issue**：一個 workflow 只負責一個 issue。大型 issue 先由 owner 帳號拆成 parent／sub-issue，每個 sub-issue 各啟動一個 workflow、各開一個 PR（規則見 `references/rules.md`）。
+4. **啟動**：以 Workflow 工具執行流程腳本（目前 `codex-herdr-tracks`，角色參數化見 #88、#89 進度），args 依設定檔組出。使用者輸入本 skill 視為同意多 agent 流程。
+5. **遠端**：`herdr_drive.py` 加 `--machine <label> --ssh-target <user@host> --ssh-key <路徑> --remote-home <絕對路徑> --remote-box <遠端 cwd 底下的相對路徑>`。遠端建置見 `references/remote-windows.md`。
+6. **回報**：在 issue／PR 留言記錄結果，向使用者彙整。
 
-## 規則
+## 參考文件（需要時再讀）
 
-- 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <acct>)` 指定帳號，不用 `gh auth switch`；token 不寫入檔案、不傳到遠端。
-- TDD（先紅後綠）、單一職責 commit、一 issue 一 PR、agent 命名 `i<issue>-<role>-<task>`、一 issue 一 herdr tab。
-- 明顯不可行就把原因記在 issue 並停止。
-- 目前只支援 GitHub；GitLab 尚未實作。
+- `references/rules.md`：流程與工作規則（issue、PR、commit、TDD、命名、帳號）
+- `references/config.md`：設定檔欄位、角色分配、forge 帳號
+- `references/preflight.md`：預檢項目與每個失敗項的補法
+- `references/remote-windows.md`：遠端 Windows 電腦完整建置步驟
+- `references/pitfalls.md`：已知的坑
+- `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
+
+## 限制
+
+目前只支援 GitHub；GitLab 尚未實作（#91）。角色參數化（#88）與「一個 workflow 一個 issue」的路徑參數化（#89）尚未完成：現行腳本仍把 codex 實作、claude 監督與 review、agy 研究寫死。
