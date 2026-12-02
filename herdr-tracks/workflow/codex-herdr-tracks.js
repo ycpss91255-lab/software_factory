@@ -66,6 +66,7 @@ if (!/^[A-Za-z0-9._-]+$/.test(wtDir) || wtDir === '.' || wtDir === '..') {
 const repoDir = A.repoDir || `${ws}/src`
 const box = A.box || `${cwd}/.cache/agents`
 const driver = A.driver
+const toolsDir = driver ? driver.replace(/[^/]+$/, '') : ''
 if (!driver) throw new Error('缺少 driver（herdr_drive.py 的路徑）')
 const tab = `i${n}`
 const builderKind = ROLES.coding
@@ -114,6 +115,7 @@ const RULES = `
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
 - 交接留言：階段結束時在該 issue 或 PR 留一則交接留言（做了什麼、決定與理由、證據連結、未涵蓋、下一步；完整敘述、聚焦重點、不寫客套與重貼），結尾附機器可讀 JSON 區塊（phase、role、issue、pr、head_sha、status、decisions、blockers、next、task_hash）；只寫角色與編號，不寫 agent 名稱與版本，task_hash 已貼過就不重貼。格式見 references/handoff.md。
+- 決策記錄：任何影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（標題「<角色> 決定（日期）」，寫決定、理由、依據，並帶 [decision:<id>] 標記），並列入交接留言的 decisions 欄；只在 pane 或對話裡做的決定視為沒發生。權限：admin 全部；supervisor 只能單次批准、拒絕、退回；builder、tester、reviewer 只能提出，不能自行放行。格式見 references/decisions.md。
 - herdr agent 命名：i<issue>-<agent>-<任務>。查資料一律先用 agy（agy -p "<問題，附來源 URL>" --mode plan），agy 沒有 token 才自己查。
 ${A.brief ? `- 規格與專案限制：${A.brief}（先讀）。` : ''}
 ${A.extraRules || ''}
@@ -226,6 +228,11 @@ function buildPlan() {
     kind: 'implement', steps, driver: DRIVER,
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
     worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
+    audit: {
+      fetch: `GH_TOKEN=$(gh auth token --user ${ACCT.admin || '<admin>'}) gh api repos/${A.repo}/issues/${n}/comments --paginate --jq '[.[].body]' > ${box}/i${n}.comments.json`,
+      command: `python3 -I ${toolsDir}decisions.py audit --comments-file ${box}/i${n}.comments.json`,
+      when: '收尾前由 admin 執行：交接留言裡的每個決定都要有決策留言與權限，缺就標未完成（#124）',
+    },
     cleanup: { command: pruneCmd, when: 'PR 以 merge commit 合併後由 admin 執行；只清已併入 ' + base + ' 的 worktree 與本機分支，有未提交變更或未推送提交的不會刪（#36）；#37／#38 的 hook 實作後會自動觸發' },
   }
 }

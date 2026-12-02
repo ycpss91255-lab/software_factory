@@ -156,3 +156,19 @@ class WorkflowHandoffTest(unittest.TestCase):
         rc, out, _ = run(base_args())
         task = steps(out)["i7-claude-supervisor"]["task"]
         self.assertIn("不寫 agent 名稱", task)
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
+class WorkflowDecisionTest(unittest.TestCase):
+    def test_tasks_require_recording_decisions(self):
+        rc, out, _ = run(base_args())
+        self.assertEqual(rc, 0, out)
+        for name, s in steps(out).items():
+            self.assertIn("只在 pane 或對話裡做的決定視為沒發生", s["task"], name)
+            self.assertIn("references/decisions.md", s["task"], name)
+
+    def test_plan_has_decision_audit(self):
+        rc, out, _ = run(base_args())
+        audit = out["result"]["plan"]["audit"]
+        self.assertIn("decisions.py audit", audit["command"])
+        self.assertIn("--comments-file", audit["command"])
