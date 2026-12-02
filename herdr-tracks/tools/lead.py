@@ -14,6 +14,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
+import lead_io  # noqa: E402
 import report  # noqa: E402
 import seams  # noqa: E402
 
@@ -32,15 +33,21 @@ def tab_label(issue):
     return f"i{issue}"
 
 
-def prompt(issue, config_path):
-    """啟動 lead 的 prompt：只含 issue 編號與設定檔路徑，其餘規則在 skill 的 references/lead.md。"""
+def prompt(issue, config_path, cmd=None):
+    """啟動 lead 的 prompt：只含 issue 編號與設定檔路徑，其餘規則在 skill 的 references/lead.md。
+    有 cmd（lead_run.py 的完整指令，#164）時，改為要求執行該指令並依結束碼處理。"""
+    if cmd:
+        return (f"你是 issue #{issue} 的 lead。在這個 pane 執行下列指令，並依結束碼處理：\n{cmd}\n"
+                f"結束碼 0 = 完成，4 = 驅動中的 agent 需要處理或仍在工作（讀 stdout 的 reason 與 detail：blocked 就依 references/agents.md 的"
+                f"單次批准準則處理畫面，信任資料夾的提示回報給使用者；running 就直接重跑），處理後以相同指令重跑即可接續，不會重複交派；"
+                f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 加 needs-owner 並留決策請求）；"
             f"完成時留最終交接留言並回報一行狀態。")
 
 
-def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None):
+def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None):
     """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。"""
     herdr = herdr or herdr_drive.herdr
     sleep = sleep or time.sleep
@@ -51,7 +58,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     sleep(3)
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", *herdr_drive.start_args("claude", name, model, effort))
-    herdr("agent", "prompt", name, prompt(issue, config_path))
+    herdr("agent", "prompt", name, prompt(issue, config_path, cmd))
     return name
 
 
@@ -105,16 +112,20 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             continue
         break
     if act["action"] == "merge":
-        for d in act["decisions"]:
-            io.record_decision(issue, d)
-        m = io.merge(issue)
-        io.cleanup(issue)
-        prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{m['pr']}），清理完成。"
-        url = io.comment(issue, handoff.render(prose, _block(
-            issue, "ok", m["pr"], m.get("head_sha"), [d.get("summary", "") for d in act["decisions"]], [], "無")))
-        line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
-        io.notify(line)
-        return {"status": "done", "report": line}
+        try:
+            for d in act["decisions"]:
+                io.record_decision(issue, d)
+            m = io.merge(issue)
+            io.cleanup(issue)
+        except lead_io.GhError as e:   # 合併被拒、逾時、被移出 queue：無法恢復的阻礙，上報而不是中斷（#164）
+            act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併或清理失敗：{e}"}}
+        else:
+            prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{m['pr']}），清理完成。"
+            url = io.comment(issue, handoff.render(prose, _block(
+                issue, "ok", m["pr"], m.get("head_sha"), [d.get("summary", "") for d in act["decisions"]], [], "無")))
+            line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
+            io.notify(line)
+            return {"status": "done", "report": line}
     e = {**act["escalation"], "issue": issue, "url": io.issue_url(issue)}
     prose = report.format_decision_request(e, time.strftime("%Y-%m-%d"))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
