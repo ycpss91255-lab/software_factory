@@ -81,6 +81,32 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(bad[0][0])
         self.assertIn("authorized_keys", bad[0][3])
 
+    def _remote(self, fail=()):
+        cfg = dict(CFG, machine=MACHINE)
+        saved = [{"label": "Win", "enabled": True}]
+        orig = os.path.exists
+        os.path.exists = lambda p: True if p == "/k" else orig(p)
+        try:
+            return preflight.collect(cfg, run=fake_run(machines=saved, fail=fail), which=lambda c: "/bin/" + c)
+        finally:
+            os.path.exists = orig
+
+    def test_remote_gh_accounts_logged_in(self):
+        rows = self._remote()
+        self.assertIn("遠端 gh 帳號 admin=a1", names(rows, True))
+        self.assertIn("遠端 gh 帳號 builder=a2", names(rows, True))
+
+    def test_remote_gh_account_missing_has_fix(self):
+        rows = self._remote(fail=["u@h gh auth token --user a2"])
+        bad = [r for r in rows if not r[0]]
+        self.assertEqual([r[1] for r in bad], ["遠端 gh 帳號 builder=a2"])
+        self.assertIn("gh auth login", bad[0][3])
+
+    def test_remote_gh_check_does_not_leak_token(self):
+        for r in self._remote():
+            if r[1].startswith("遠端 gh 帳號"):
+                self.assertEqual(r[2], "")
+
     def test_preflight_never_mutates(self):
         seen = []
 
