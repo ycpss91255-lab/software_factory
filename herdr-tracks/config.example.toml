@@ -1,0 +1,23 @@
+# agent 角色分配：誰負責什麼。可填 claude / codex / agy
+[roles]
+coding   = "codex"
+review   = "claude"
+triage   = "claude"   # issue / PR 審核
+research = "agy"
+
+[forge]
+type = "github"          # github | gitlab（gitlab 尚未實作）
+host = "github.com"
+repo = "owner/repo"
+
+[forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）
+admin      = "ycpss91255"
+supervisor = "ycpss91255-agent"
+builder    = "ycpss91256-agent"
+
+# 可省略；要在遠端機器跑就填
+[machine]
+label       = "Windows"                # herdr machine add 時的 label
+ssh_target  = "ycpss@172.18.176.1"
+ssh_key     = "~/.ssh/id_ed25519_herdr"
+remote_home = "C:/Users/ycpss"
