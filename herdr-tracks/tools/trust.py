@@ -37,6 +37,24 @@ def _norm(p):
     return p or "/"
 
 
+def _is_win(path):
+    return len(path) > 2 and path[1] == ":" and path[2] in "/\\"
+
+
+def _claude_key(path):
+    """claude 的專案 key：Windows 路徑用斜線形式（真實 .claude.json 的 key 絕大多數是斜線，#198）；POSIX 原樣。"""
+    return path.replace("\\", "/") if _is_win(path) else path
+
+
+def _utf8_stdio():
+    """cp950 等非 UTF-8 的 stdout 印 ✓／✗ 會 UnicodeEncodeError；強制 UTF-8 並容錯，不因編碼中斷（#198）。"""
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def _covers(rec, path):
     """記錄的路徑 rec 是 path 本身或其上層（以目錄邊界比對，/w/proj 不涵蓋 /w/proj_ws）。"""
     r, p = _norm(rec), _norm(path)
@@ -93,7 +111,7 @@ def plan(home, path, kinds):
         if state(k, home, path, strict=True) == "trusted":   # 上層有記錄不算（不涵蓋子資料夾）
             continue
         if k == "claude":
-            prev = f'projects[{json.dumps(path)}].hasTrustDialogAccepted = true'
+            prev = f'projects[{json.dumps(_claude_key(path))}].hasTrustDialogAccepted = true'
         elif k == "codex":
             prev = f'[projects.{_toml_str(path)}]\ntrust_level = "trusted"'
         else:
@@ -126,7 +144,7 @@ def apply(home, changes, stamp=None):
         else:
             d = json.loads(text) if text else {}
             if k == "claude":
-                d.setdefault("projects", {}).setdefault(path, {})["hasTrustDialogAccepted"] = True
+                d.setdefault("projects", {}).setdefault(_claude_key(path), {})["hasTrustDialogAccepted"] = True
             else:
                 lst = d.setdefault("trustedWorkspaces", [])
                 lst.append(path)
@@ -308,4 +326,5 @@ def main(argv=None, out=print):
 
 
 if __name__ == "__main__":
+    _utf8_stdio()
     sys.exit(main())
