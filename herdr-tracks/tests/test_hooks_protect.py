@@ -37,3 +37,14 @@ class ProtectHookTests(unittest.TestCase):
             self.assertEqual(verdict, "deny", command)
             self.assertIn('force', reason)
             self.assertNotIn("<workdir>", reason)
+
+    def test_api_write(self):
+        from protect import decide
+
+        for command in ('gh api repos/org/repo', 'gh api -X GET repos/org/repo'):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in ('gh api -X PATCH repos/org/repo', 'gh api repos/org/repo --method=PUT', 'gh api repos/org/repo -f private=true', "gh api repos/org/repo --input '<workdir>/payload.json'"):
+            verdict, reason = decide(command)
+            self.assertEqual(verdict, "deny", command)
+            self.assertIn('唯讀', reason)
+            self.assertNotIn("<workdir>", reason)
