@@ -62,3 +62,7 @@ python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --sc
 - 路徑是 `C:\...` 形式；信任工具把反斜線視同 `/` 比對並不分大小寫，寫入 TOML 時會跳脫反斜線
 - 目前預檢只檢查本機；遠端請在遠端的 herdr pane 內執行 `python herdr-tracks\tools\trust.py --path <遠端 ws>`（先 dry-run，再 `--apply`）
 - 實測：遠端 claude 已有信任記錄的格式；codex 的設定檔存在但沒有任何 `trust_level` 項目，需要寫入
+
+## 遠端刪除被占用時結束碼仍為 0（#197）
+
+實測：資料夾是某個 pane 的工作目錄時，`rmdir /s /q` 內容刪光、資料夾刪不掉，結束碼為 0。`cleanup.py` 刪除後會用 `if exist` 驗證並重試一次；仍存在就記為失敗並說明原因。補法：先關閉占用的 pane 再刪（關閉後即可成功）。
