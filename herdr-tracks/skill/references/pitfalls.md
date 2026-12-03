@@ -38,3 +38,11 @@
 
 - 不用 `git add -A` 把 `__pycache__` 帶進 commit；用 `python3 -I`、明確指定要 add 的路徑。
 - 空的 repo 沒有任何分支；第一次 push 直接建立分支，不會有 PR 的 base。
+
+## gh 的 stderr hint 會破壞 JSON 解析（#204）
+
+新版 `gh`（例如 `gh pr view`）會在 **stderr** 印「hint: if you need to wait…gh event listen…」。若把 stdout 與 stderr 合併後再 `json.loads`，會得到 `Extra data`，lead 在 builder 之後的步驟全部中斷。
+
+- 規則：解析 JSON 只用 stdout；成功（結束碼 0）時 `lead_io._default_run`、`coordinator._herdr_run`、`cleanup._run(stdout_only=True)` 都只回 stdout，失敗時才合併 stderr 供錯誤訊息使用
+- 防禦：`lead_io._parse_json` 容忍前後混入的文字，仍無法解析就丟含片段的 `GhError`，不丟 `JSONDecodeError`
+- `worktree-prune.sh` 等腳本的警告在 stderr，清理留言要看得到，所以 `cleanup._run` 預設仍合併兩者，只有解析 JSON 的呼叫加 `stdout_only=True`
