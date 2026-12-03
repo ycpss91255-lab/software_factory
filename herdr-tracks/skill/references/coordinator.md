@@ -45,15 +45,21 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 ## 啟動 lead 的環境（#174）
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。
 
-## 狀態隨 lead 更新（#187）
-狀態表不能在 lead 結束後永遠停在「進行中」。`refresh`（`status --refresh` 與 `watch` 的 wait 失敗時）只用 `herdr agent list` 與 `herdr agent read`，不讀 issue 內文與 PR diff：
-1. lead 的 agent 還在：依 herdr 狀態更新（規則同 `watch`）。
-2. lead 的 agent 已不在：唯讀讀它最後 80 行，取**最後一行**屬於本 issue 的回報（`done`／`blocked`／`needs-decision`，格式同 `report.py`），更新為對應狀態與交接留言連結。
-3. 讀不到任何回報：標成「疑似異常」並通知一次（再刷新不重複通知），請人確認 lead 是否異常結束。
-4. herdr 讀不到（連線失敗等）：不更新，狀態維持原樣。
-5. 已經是「完成」「被擋」「需要決定」「疑似異常」的 issue 不刷新，不被覆蓋。
+## 狀態隨 lead 更新（#187、#206）
+狀態表不能在 lead 結束後永遠停在「進行中」，也不能依賴已被關閉的 agent 畫面（關閉後 `agent read` 回 `agent_not_found`）。所以 lead 結束時由 `lead_run.py` 把最終回報行寫進**回報狀態檔**，coordinator 先讀它：
 
-`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`。與心跳（`--stale-timeout`）可同時使用。
+- 檔案位置：狀態表存檔旁的 `reports/lead-<issue>.report`（`coordinator.py dispatch` 以 `--report-file` 傳給 lead_run.py；單獨執行 lead_run.py 沒給時寫在 `<box>/lead-<issue>.report`）。
+- 內容只有一行回報（`done`／`blocked`／`needs-decision` ＋ issue ＋ 交接留言連結，格式同 `report.py`），原子寫入；等待中（exit 4）不寫；不含 token 與內文。
+
+`refresh`（`status --refresh`；`watch` 在回報檔存在或 wait 失敗時）只用狀態檔、`herdr agent list` 與 `herdr agent read`，不讀 issue 內文與 PR diff：
+1. 回報狀態檔存在且是本 issue 的合法回報：以它為準更新狀態與交接連結，不看 herdr 狀態（agent 即使是 `done`，回報寫 `blocked` 就是「被擋」）。
+2. 沒有狀態檔、lead 的 agent 還在且 `working`：依 herdr 狀態更新（規則同 `watch`）。
+3. 沒有狀態檔、agent 閒置或 `done` 或已不在：唯讀讀它最後 80 行，取**最後一行**屬於本 issue 的回報；有就更新。
+4. 仍讀不到回報：agent 還在就依 herdr 狀態；agent 已不在則標成「疑似異常」並通知一次（再刷新不重複通知）。
+5. herdr 讀不到（連線失敗等）：不更新，狀態維持原樣。
+6. 已經是「完成」「被擋」「需要決定」「疑似異常」的 issue 不刷新，不被覆蓋。
+
+先讀後關：`report --line done …` 與 `status --refresh` 都是先取得回報再關閉 lead 與 tab（見「完成即關閉」），回報檔不會因為關閉而消失。`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`（回報檔在 coordinator 本機）。與心跳（`--stale-timeout`）可同時使用。
 
 ## 完成即關閉（#188）
 - `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab，再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端。`blocked`、`needs-decision`、`needs-owner` 不關閉。
