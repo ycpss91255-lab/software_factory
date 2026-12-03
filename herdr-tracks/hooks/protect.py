@@ -11,6 +11,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from policy import _split
 
+PROTECTED_ENDPOINT = re.compile(
+    r"(?:^|/)(?:repos/[^/]+/[^/]+|orgs/[^/]+)/"
+    r"(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
+)
 TOKEN_ASSIGNMENT = re.compile(r"^GH_TOKEN=\$\(gh auth token --user [^()\n]+\)\s+")
 
 
@@ -18,16 +22,16 @@ def decide(command):
     """Return a verdict and a fixed reason that does not echo the input."""
     for segment in _split(command):
         try:
-            words = shlex.split(TOKEN_ASSIGNMENT.sub("", segment))
+            words = tuple(shlex.split(TOKEN_ASSIGNMENT.sub("", segment)))
         except ValueError:
             continue
-        if words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
+        if words[:3] == ("gh", "pr", "merge") and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
-        if words[:1] == ["git"]:
+        if words[:1] == ("git",):
             args = words[1:]
             while len(args) >= 2 and args[0] in {"-c", "-C", "--git-dir", "--work-tree"}:
                 args = args[2:]
-            if args[:1] == ["push"]:
+            if args[:1] == ("push",):
                 positional = [arg for arg in args[1:] if not arg.startswith("-")]
                 if any(
                     arg.split("=", 1)[0] in {"--force", "--force-with-lease"}
@@ -39,7 +43,7 @@ def decide(command):
                     destination = ref.lstrip("+").rsplit(":", 1)[-1]
                     if destination.removeprefix("refs/heads/") in {"agent", "main"}:
                         return "deny", "禁止直接 push 到主線"
-        if words[:2] == ["gh", "api"]:
+        if words[:2] == ("gh", "api"):
             args = words[2:]
             for index, arg in enumerate(args):
                 option, _, value = arg.partition("=")
@@ -53,8 +57,7 @@ def decide(command):
                     option.startswith("-X") or option == "--method"
                 ):
                     return "deny", "gh api 只允許唯讀查詢"
-            protected = r"(?:^|/)(?:repos/[^/]+/[^/]+|orgs/[^/]+)/(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
-            if any(re.search(protected, arg.split("?", 1)[0]) for arg in args):
+            if any(PROTECTED_ENDPOINT.search(arg.split("?", 1)[0]) for arg in args):
                 return "deny", "禁止存取 ruleset 與分支保護等設定"
     return "allow", ""
 
