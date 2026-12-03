@@ -299,7 +299,7 @@ class LeadIOResumeQueriesTest(unittest.TestCase):
         io, _ = mk(run)
         io.pr_state(7)
         cmd = [c for c in run.cmds() if c[:3] == ["gh", "pr", "list"]][0]
-        self.assertIn("number,state,body,headRefOid", cmd)
+        self.assertIn("number,state,body,headRefOid,headRefName", cmd)
         self.assertIn("all", cmd)
 
 

@@ -205,13 +205,15 @@ def _default_sh(argv, timeout=300):
 
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
-                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None):
+                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None,
+                 ignore_prs=()):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior, self.wt_dir = base, prune, add, no_behavior, wt_dir
         self.config = config   # 設定檔路徑（#174）：只傳路徑給 worktree-add.sh 與 cleanup.py，不傳 token
         self.branch = f"{branch_type}/{issue}-{slug}"
+        self.ignore_prs = {int(x) for x in ignore_prs}   # --ignore-pr：明確放棄的舊 PR（#216）
         self.wt_path = f"{ws}/{wt_dir}/{self.branch.replace('/', '-')}"
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
         self.settings = resolved.get("agent_settings") or {}
@@ -443,13 +445,17 @@ class Runner:
         """依 PR 與交接留言判定從哪裡接：start／verify／wrapup／blocked。
         builder 已完成 = 有 builder 角色、狀態 ok 的 build 或 fix 交接，且對應 PR 仍開著；此時不得再啟動 builder。
         PR 已合併 = 只補收尾；PR 已關閉但未合併 = 無法續跑，上報。"""
+        comments = self.io.issue_comments(issue)
+        # 先前以 --ignore-pr 放棄的舊 PR 記錄在 issue 留言，重跑不必再帶參數（#216）
+        self.io.ignore_prs = set(getattr(self.io, "ignore_prs", ())) | self.ignore_prs | lead_io.ignored_prs(comments)
         pr = self.io.pr_state(issue)
         if not pr:
             return {"stage": "start"}
-        blocks = [b for b in (handoff.parse(c) for c in self.io.issue_comments(issue)) if b and not handoff.validate(b)]
+        blocks = [b for b in (handoff.parse(c) for c in comments) if b and not handoff.validate(b)]
         n = pr["number"]
         if pr.get("state") == "CLOSED":
-            return {"stage": "blocked", "reason": f"PR #{n} 已關閉但未合併，無法續跑；需要決定重開或另開 PR"}
+            return {"stage": "blocked", "reason": f"PR #{n} 已關閉但未合併，無法續跑；要放棄它改以目前分支重做，"
+                                                  f"請加 --ignore-pr {n} 重跑（會在 issue 記錄），或決定重開 PR"}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
@@ -488,6 +494,7 @@ class Runner:
                 os.remove(out)
 
     def bind(self, io):
+        io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)   # 只認同分支名的 PR（#216）
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds   # 續跑掛鉤（#210）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
@@ -496,7 +503,17 @@ class Runner:
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+
+
+def apply_ignores(io, issue, prs):
+    """--ignore-pr：逐一記錄放棄的舊 PR；被拒絕（不是已關閉未合併）回傳錯誤訊息，成功回 None（#216）。"""
+    for n in prs:
+        try:
+            io.record_ignore_pr(issue, n)
+        except lead_io.GhError as e:
+            return str(e)
+    return None
 
 
 def resolve_base(explicit, cfg, run=None):
@@ -539,6 +556,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", help="完成或上報時通知的 coordinator agent 名稱；沒給就只印出")
     ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
+    ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
+                    help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
@@ -580,11 +599,16 @@ def main(argv=None, run=None, home=None):
     io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
-                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config)
+                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config,
+                    ignore_prs=a.ignore_pr)
     if a.dry_run:
         print(json.dumps(plan(runner, acct["lead"]), ensure_ascii=False))
         return 0
     runner.bind(io)
+    err = apply_ignores(io, a.issue, a.ignore_pr)
+    if err:
+        print(json.dumps({"error": f"--ignore-pr 被拒絕：{err}"}, ensure_ascii=False))
+        return 1
     if not a.coordinator:
         io.notify = lambda line: None
     try:

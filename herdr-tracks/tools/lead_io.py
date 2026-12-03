@@ -21,6 +21,8 @@ import decisions  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")   # 與 lead.LEAD_DECIDES 相同（#124）
 LABEL_COLOR = "d93f0b"
+IGNORE_MARKER = "<!-- herdr-tracks:ignore-pr:{n} -->"   # lead 明確放棄的舊 PR（#216）；續跑時讀回
+_IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
 
 
 class GhError(RuntimeError):
@@ -43,6 +45,11 @@ def _default_run(cmd, env=None):
     if p.returncode == 0:
         return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def ignored_prs(comments):
+    """issue 留言中記錄過的「已放棄的舊 PR」編號集合（#216）。"""
+    return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
 
 
 def _parse_json(text, what):
@@ -73,6 +80,9 @@ class LeadIO:
         self._herdr, self.coordinator = herdr, coordinator
         self._tmpdir = tmpdir
         self._env = None
+        # 同一次工作（#216）：設了 branch 就只認 head 分支名等於它的 PR；ignore_prs 是已明確放棄的舊 PR 編號。
+        # 沒設 branch 時維持舊行為（只看 Closes #n）。
+        self.branch, self.ignore_prs = None, set()
 
     # ---- 帳號 ----
     def _auth_env(self):
@@ -154,13 +164,21 @@ class LeadIO:
         data = _parse_json(out or "[]", "gh issue view")
         return [str(c) for c in data] if isinstance(data, list) else []
 
+    def _issue_prs(self, issue):
+        """對應本次工作的 PR 清單：內文有 Closes／Fixes／Resolves／Refs #n；設了 branch 時另要求 head 分支名相同，
+        並排除已放棄的 PR（#216）。分支名不同的舊 PR（含已關閉未合併者）不算同一次工作。"""
+        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
+                          "--json", "number,state,body,headRefOid,headRefName")
+        pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
+        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        if self.branch:
+            hits = [p for p in hits if p.get("headRefName") == self.branch]
+        return [p for p in hits if p.get("number") not in self.ignore_prs]
+
     def pr_state(self, issue):
         """對應 issue 的 PR（含已合併與已關閉）：沒有回 None；有未關閉的唯一一個就回它，只有已關閉的回編號最大者；
         同時有多個未關閉的 PR 無法判定，丟 MergeError（不猜）。"""
-        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
-                          "--json", "number,state,body,headRefOid")
-        pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
-        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        hits = self._issue_prs(issue)
         if not hits:
             return None
         live = [p for p in hits if p.get("state") != "CLOSED"]
@@ -168,12 +186,21 @@ class LeadIO:
             raise MergeError(f"issue #{issue} 同時有 {len(live)} 個未關閉的 PR，無法判定續跑位置")
         return live[0] if live else max(hits, key=lambda p: p["number"])
 
+    def record_ignore_pr(self, issue, n):
+        """明確放棄舊 PR（#216）：只允許已關閉未合併的 PR；在 issue 留言記錄（含機器標記），已記錄過不重複貼。"""
+        _, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json", "state")
+        state = _parse_json(out, "gh pr view").get("state")
+        if state != "CLOSED":
+            raise GhError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
+        if n in ignored_prs(self.issue_comments(issue)):
+            return
+        body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作，改以目前的分支重做。\n\n"
+                + IGNORE_MARKER.format(n=n) + "\n")
+        self.comment(issue, body)
+
     # ---- 合併 ----
     def _find_pr(self, issue):
-        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
-                          "--json", "number,body,headRefOid")
-        pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
-        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        hits = [p for p in self._issue_prs(issue) if p.get("state") != "CLOSED"]   # 已關閉的同分支 PR 不是合併對象
         if len(hits) != 1:
             raise MergeError(f"找不到唯一對應 issue #{issue} 的 PR（符合 {len(hits)} 個）")
         return hits[0]
