@@ -39,3 +39,17 @@
 ## 怎麼先看計畫
 
 用 `dryRun: true` 啟動：只組出每個 agent 的名稱、種類、帳號、tab 與驅動指令，不啟動 agent、不碰 GitHub。確認角色與帳號正確再實跑。
+
+## Test seams 欄位格式（#121、#186）
+
+implement 類 issue（有行為變更）開立時必須有「## Test seams」，lead 才會啟動 builder。**格式固定**，工具以 `tools/seams.py` 解析：
+
+```
+## Test seams
+- `decide(command)`｜抓得到：允許與拒絕的指令判定錯誤｜抓不到：hook 在真實環境是否被載入
+```
+
+- 每個 seam 一行，三個欄位都必填，用全形或半形的 `｜`／`|` 分隔：`介面｜抓得到：…｜抓不到：…`
+- 寫成自由文字、少了「抓得到」或「抓不到」、整個欄位缺漏，都會被判為不完整；純文件 issue 用 `--no-behavior` 略過。
+- 不完整時 lead 不啟動 builder，而是上報 `needs_decision`：留言會列出具體錯誤、格式範例，以及兩個選項（補齊 Test seams 後重跑／同意本 issue 不設 Test seams）與 lead 的建議。補上欄位後，用同一個指令重跑即可接續。
+

@@ -83,7 +83,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
     if d:
         if d.get("kind") not in LEAD_DECIDES:
             return {"action": "escalate", "escalation": {
-                "kind": "needs_decision", "question": d.get("question", ""),
+                "kind": "needs_decision", "question": d.get("question", ""), "decision_kind": d.get("kind"),
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
@@ -126,12 +126,61 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
             io.notify(line)
             return {"status": "done", "report": line}
-    e = {**act["escalation"], "issue": issue, "url": io.issue_url(issue)}
-    prose = report.format_decision_request(e, time.strftime("%Y-%m-%d"))
+    return _escalate(issue, io, act["escalation"])
+
+
+def _step(name, fn, incomplete):
+    """盡力執行一個記錄步驟；失敗只記入 incomplete，不中斷其餘步驟（#186）。"""
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001 - 記錄步驟失敗不得讓上報本身失敗
+        incomplete.append(name)
+        return None
+
+
+def _escalate(issue, io, escalation):
+    """上報：決策請求留言、加 needs-owner、通知 coordinator。缺欄位補預設；內容未通過格式或隱私檢查時改用泛用訊息；
+    任何一步失敗都不丟例外，只在回傳的 incomplete 列出（#186）。"""
+    incomplete = []
+    url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+    e = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
-    io.comment(issue, handoff.render(prose, _block(
-        issue, "blocked", None, "", [], [e["question"]], "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙")))
-    plan = report.escalation_plan(e)
-    io.add_label(issue, plan["add_label"])
-    io.notify(plan["notify"])
-    return {"status": status, "report": plan["notify"]}
+    date = time.strftime("%Y-%m-%d")
+    try:
+        prose = report.format_decision_request(e, date)
+        question = e["question"]
+    except ValueError as ve:
+        question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
+        prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
+    block = _block(issue, "blocked", None, "", [], [question],
+                   "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙")
+    _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+    _step("label", lambda: io.add_label(issue, report.LABEL), incomplete)
+    try:
+        line = report.format_notify(e)
+    except ValueError:
+        line = f"{report.LABEL} #{issue} {url}".strip()
+    _step("notify", lambda: io.notify(line), incomplete)
+    res = {"status": status, "report": line}
+    if incomplete:
+        res["incomplete"] = incomplete
+    return res
+
+
+def run_issue_safe(issue, io, max_failures=MAX_FAILURES, passthrough=(), err=None):
+    """run_issue 的外層保護（#186）：未預期的例外不得靜默中斷，一律記為 blocked 並盡力留下上報記錄。
+
+    passthrough：要原樣丟出的例外型別（例如「等待中」的信號，由呼叫端處理）。例外細節只寫標準錯誤，不貼到 GitHub。
+    """
+    err = err or sys.stderr
+    try:
+        return run_issue(issue, io, max_failures)
+    except passthrough:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"lead 未預期的例外：{type(exc).__name__}: {exc}", file=err)
+        res = _escalate(issue, io, {
+            "kind": "unrecoverable",
+            "question": f"lead 流程發生未預期的例外（{type(exc).__name__}），流程已中止並記為 blocked；詳細訊息見 lead 的終端輸出。"})
+        res.update({"status": "blocked", "reason": "unexpected_exception", "error": type(exc).__name__})
+        return res
