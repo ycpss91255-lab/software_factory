@@ -240,7 +240,7 @@ class Runner:
         退回修正需要時由 herdr_drive 重新啟動，狀態檔與結果檔沿用（#122）。"""
         try:
             rc, out = self.sh(["herdr", "agent", "list"], timeout=60)
-            agents = json.loads(out)["result"]["agents"] if rc == 0 else []
+            agents = lead_io._parse_json(out, "herdr agent list")["result"]["agents"] if rc == 0 else []
             pane = next((a.get("pane_id") for a in agents if a.get("name") == name), None)
             if not pane:
                 return

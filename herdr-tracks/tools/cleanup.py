@@ -217,7 +217,7 @@ def collect(run, machine=None):
     return agents, tabs
 
 
-def _run(cmd, env=None, timeout=120):
+def _run(cmd, env=None, timeout=120, stdout_only=False):
     """執行外部指令：有逾時（結束碼 124）、不讀 stdin、git 不跳互動提示；逾時時整個行程群組一起結束，
     不留下占用資料夾的子行程。找不到指令回 127，不丟例外。"""
     e = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
@@ -235,7 +235,14 @@ def _run(cmd, env=None, timeout=120):
             proc.kill()
         proc.communicate()
         return 124, f"逾時（{timeout} 秒）：{cmd[0]}"
+    if stdout_only and proc.returncode == 0:  # 解析 JSON 用：成功時不混入 stderr 的 hint（#204）
+        return 0, out.strip()
     return proc.returncode, (out + err).strip()
+
+
+def _json_run(cmd, env=None, timeout=120):
+    """herdr／gh 的 JSON 輸出用：成功只回 stdout（#204）。"""
+    return _run(cmd, env=env, timeout=timeout, stdout_only=True)
 
 
 def _step_run(cmd):
@@ -254,16 +261,16 @@ def main(argv=None):
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
 
-    rc, tok = _run(["gh", "auth", "token", "--user", a.gh_user])
+    rc, tok = _run(["gh", "auth", "token", "--user", a.gh_user], stdout_only=True)
     if rc != 0:
         print(json.dumps({"error": f"取不到帳號 {a.gh_user} 的 token"}, ensure_ascii=False))
         return 2
     env = {"GH_TOKEN": tok}
-    rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env)
+    rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env, stdout_only=True)
     pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
-    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env)
+    rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
-    agents, tabs = collect(_run, a.machine)
+    agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
              a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script)
@@ -273,7 +280,7 @@ def main(argv=None):
     result = execute(p, _step_run, dry_run=not a.execute)
     if a.execute:   # 關閉後再讀一次 agent 清單，列出殘留（#188）
         try:
-            result["residual"] = residual_agents(a.issue, collect(_run, a.machine)[0])
+            result["residual"] = residual_agents(a.issue, collect(_json_run, a.machine)[0])
         except Exception:  # noqa: BLE001
             result["residual"] = None
     print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))

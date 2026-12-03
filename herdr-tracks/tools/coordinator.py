@@ -369,6 +369,8 @@ def refine_reason(n, run, machine, reason, hint):
 
 def _herdr_run(argv):
     p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode == 0:  # 成功只回 stdout，stderr 的警告不得混進 JSON（#204）
+        return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
