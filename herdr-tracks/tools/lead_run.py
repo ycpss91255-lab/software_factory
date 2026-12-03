@@ -31,6 +31,7 @@ import preflight  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import seams  # noqa: E402
+import trust  # noqa: E402
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -395,7 +396,22 @@ def resolve_base(explicit, cfg, run=None):
     return preflight.resolve_default_branch(cfg, run or preflight.run)
 
 
-def main(argv=None, run=None):
+def src_trust_block(resolved, ws, home):
+    """lead 在 <ws>/src 工作（#180）：src 沒有被 init 信任時，agent 會卡在信任提示。回傳要印出的 blocked 結果，已信任或無法判定回 None。
+    只有 owner 的 init 能信任 src（lead 只管 worktree），所以這裡只回報補法，不寫任何設定檔。"""
+    kind = (resolved.get("roles") or {}).get("supervise") or "claude"
+    if kind not in trust.KINDS:
+        return None
+    src = os.path.join(ws, "src")
+    if trust.state(kind, home, src, strict=True) != "untrusted":
+        return None
+    return {"status": "blocked", "reason": "trust_folder",
+            "detail": f"{kind} 尚未信任 {src}（lead 的工作目錄）",
+            "hint": f"請 owner 執行：python3 {os.path.join(HERE, 'trust.py')} --role init --ws {ws} --path {src} --kinds {kind}"
+                    "（先看 dry-run，確認後加 --apply；寫前備份）"}
+
+
+def main(argv=None, run=None, home=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
@@ -436,6 +452,12 @@ def main(argv=None, run=None):
     if missing or not repo:
         print(json.dumps({"error": f"設定缺少：{', '.join(missing + ([] if repo else ['forge.repo']))}"}, ensure_ascii=False))
         return 1
+
+    if not a.dry_run:
+        blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))
+        if blocked:
+            print(json.dumps(blocked, ensure_ascii=False))
+            return exit_code("blocked")
 
     base = resolve_base(a.base, cfg, run)
     if not base:
