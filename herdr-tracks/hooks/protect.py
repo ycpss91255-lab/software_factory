@@ -29,6 +29,12 @@ def decide(command):
                 args = args[2:]
             if args[:1] == ["push"]:
                 positional = [arg for arg in args[1:] if not arg.startswith("-")]
+                if any(
+                    arg.split("=", 1)[0] in {"--force", "--force-with-lease"}
+                    or (arg.startswith("-") and not arg.startswith("--") and "f" in arg[1:])
+                    for arg in args[1:]
+                ) or any(ref.startswith("+") for ref in positional[1:]):
+                    return "deny", "禁止 force push"
                 for ref in positional[1:]:
                     destination = ref.lstrip("+").rsplit(":", 1)[-1]
                     if destination.removeprefix("refs/heads/") in {"agent", "main"}:
