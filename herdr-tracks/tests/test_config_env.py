@@ -74,3 +74,25 @@ class RunnerConfigEnvTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunnerWtBaseEnvTest(unittest.TestCase):
+    """#185：建立 worktree 時把解析後的 base 以 WT_BASE 傳給 worktree-add.sh。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def _add(self, **kw):
+        r, d, cmds = make(self.tmp, **kw)
+        r.ensure_worktree()
+        return [c for c in cmds if any("worktree-add.sh" in x for x in c)][0]
+
+    def test_worktree_add_gets_wt_base(self):
+        add = self._add(base="agent")
+        self.assertEqual(add[0], "env")
+        self.assertIn("WT_BASE=agent", add)
+
+    def test_wt_base_coexists_with_other_env(self):
+        add = self._add(base="agent", config="/c/c.toml", wt_dir=".wt")
+        for e in ("WT_BASE=agent", "HERDR_TRACKS_CONFIG=/c/c.toml", "WT_DIR_NAME=.wt"):
+            self.assertIn(e, add)
