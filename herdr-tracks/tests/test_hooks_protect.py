@@ -6,6 +6,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 
 
 class ProtectHookTests(unittest.TestCase):
+    def test_bulk_push(self):
+        from protect import decide
+
+        for option in ("--all", "--mirror", "--branches"):
+            with self.subTest(option=option):
+                verdict, reason = decide(f"git push {option}")
+                self.assertEqual(verdict, "deny")
+                self.assertIn("主線", reason)
+
     def test_git_global_options(self):
         from protect import decide
 
