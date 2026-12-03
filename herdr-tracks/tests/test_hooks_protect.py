@@ -6,6 +6,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 
 
 class ProtectHookTests(unittest.TestCase):
+    def test_git_global_options(self):
+        from protect import decide
+
+        for option in ("--no-pager", "-p", "--namespace=example", "--namespace example"):
+            with self.subTest(option=option):
+                self.assertEqual(decide(f"git {option} push origin feature/topic"), ("allow", ""))
+                self.assertEqual(decide(f"git {option} push origin main")[0], "deny")
+
     def test_gh_global_repo_option(self):
         from protect import decide
 
