@@ -361,14 +361,16 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
-def check_trust(add, ws, kinds, home, auto_worktrees=None):
+def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=None):
     """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
     上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
     ws 是 `.worktree` 根目錄時，每個 worktree 是建立時才存在的新路徑，改看 [trust] auto_worktrees：
-    開啟 = 建立時自動寫入該 worktree 的信任記錄（OK）；未開啟 = ✗ 並提示補法。"""
+    開啟 = 建立時自動寫入該 worktree 的信任記錄（OK）；未開啟 = ✗ 並提示補法。
+    init_ws 有給（#180）：ws 是工作區根或其 src，補法為 owner 的 init 步驟（`trust.py --role init --ws <工作區根>`）；
+    只有 init 能信任這兩個路徑，lead 只管各 worktree。"""
     import trust
     is_wt_root = ws.replace("\\", "/").rstrip("/").endswith("/.worktree")
-    label = "資料夾信任（worktree）" if is_wt_root else "資料夾信任"
+    label = label or ("資料夾信任（worktree）" if is_wt_root else "資料夾信任")
     for k in sorted(kinds):
         if k not in trust.KINDS:
             continue
@@ -383,7 +385,10 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None):
                 add(False, f"{label}：{k}", f"{ws} 底下的新 worktree 不會自動信任（信任不涵蓋子資料夾，agent 第一次啟動會卡住）",
                     "在設定檔加 [trust] auto_worktrees = true（建立 worktree 時自動寫入該路徑的信任記錄），或每個 worktree 手動執行 trust.py --apply")
             continue
+        role_args = f"--role init --ws {init_ws} " if init_ws else ""
         add(st == "trusted", f"{label}：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
+            f"python3 herdr-tracks/tools/trust.py {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
+            if init_ws else
             f"python3 herdr-tracks/tools/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
 
 
@@ -459,7 +464,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
     if wsc.get("ws_dir"):
         wsd = os.path.expanduser(wsc["ws_dir"])
-        check_trust(add, wsd, need, os.path.expanduser("~"))
+        check_trust(add, wsd, need, os.path.expanduser("~"), init_ws=wsd)
+        check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")
         check_trust(add, os.path.join(wsd, ".worktree"), need, os.path.expanduser("~"),
                     auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
     # forge

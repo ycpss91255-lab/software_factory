@@ -59,10 +59,11 @@ import policy
 pol = policy.load(path=None)                     # 預設讀 herdr-tracks/policy.default.toml
 policy.decide_path(pol, path, "read"|"write", ctx)                 # -> (verdict, reason)
 policy.decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False)   # -> (verdict, reason)
+policy.decide_trust(pol, role, path, ctx)        # -> (verdict, reason)；角色可否寫入或移除該路徑的信任記錄（#180）
 policy.summary(pol)                              # 預檢顯示用的一行摘要
 ```
 
-- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。
+- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。`decide_trust` 的 ctx 用 `{"ws", "worktree_dir"}`（`worktree_dir` 預設 `.worktree`）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`，未知角色丟 `ValueError`。
 - 命令列：`python3 -I tools/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -75,6 +76,9 @@ write = ["{worktree}", "{box}"]   # 佔位：{worktree} {box} {ws} {skill} {conf
 read = ["{ws}/src", "{skill}", "{config_dir}"]
 deny_write = ["{ws}/src"]
 deny = ["~/.ssh", "~/.claude"]
+[trust]                           # 信任記錄的寫入者（#180）：init、lead；沒列的角色一律拒絕
+init = ["{ws}", "{ws}/src"]       # owner 在 init 一次性同意
+lead = ["{ws}/{worktree_dir}/*"]  # `/*` ＝正好一層子資料夾（自己建立的 worktree），不含 src 與工作區根
 [[commands.deny]]                 # 必須有 reason；pattern 為 Python 正規表示式
 pattern = '\bgit\s+push\b.*--force'
 reason = "禁止 force push"
@@ -83,7 +87,19 @@ pattern = '^gh\s+pr\s+merge\b.*--merge\b'
 roles = ["lead"]
 ```
 
-載入時會驗證：版本、正規表示式、deny 一定有理由、roles 只能是上面的角色名；有錯就拒絕載入並指出哪一條。
+載入時會驗證：版本、正規表示式、deny 一定有理由、roles 只能是上面的角色名、`[trust]` 的角色只能是 `init` 或上面的角色名且值為字串清單；有錯就拒絕載入並指出哪一條。
+
+## 信任記錄的角色分權（#180）
+
+claude、codex、agy 的資料夾信任記錄在使用者的設定檔裡（本身在上面的「禁止」清單）。唯一的寫入者是 `trust.py`，它依 `--role` 查 `[trust]`：
+
+| 角色 | 可信任的路徑 |
+|---|---|
+| `init`（owner 一次性同意） | `<ws>`、`<ws>/src` |
+| `lead` | `<ws>/.worktree/<名稱>`（正好一層；`..` 逃逸與 `src`、工作區根一律拒絕） |
+| 其他（coordinator、builder、tester、reviewer、researcher、supervisor、admin、未知） | 無，結束碼 2 |
+
+lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked（`trust_folder`）並指向 owner 的 init 補法。限制同下：這是政策層輔助防線，隔離靠 docker 沙箱（#154）。
 
 ## 限制（要誠實說）
 

@@ -56,7 +56,7 @@ else
 fi
 if [ -n "${HERDR_TRACKS_CONFIG:-}" ]; then
   TRUST_PY="${TRUST_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../herdr-tracks/tools/trust.py}"
-  python3 "$TRUST_PY" --path "$TARGET" --auto-config "$HERDR_TRACKS_CONFIG" >&2 \
+  python3 "$TRUST_PY" --path "$TARGET" --role lead --auto-config "$HERDR_TRACKS_CONFIG" >&2 \
     || echo "worktree-add: 警告：trust 處理失敗（$TARGET 可能尚未信任，agent 第一次啟動會卡在信任提示）" >&2
 fi
 echo "$TARGET"

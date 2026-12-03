@@ -129,7 +129,7 @@ class AutoWorktreeTest(unittest.TestCase):
 
     def test_custom_roots_and_kinds(self):
         h = mkhome()
-        c = self.cfg(f'[trust]\nauto_worktrees = true\nroots = ["/r/wt"]\nkinds = ["claude"]\n')
+        c = self.cfg('[workspace]\nws_dir = "/r"\nworktree_dir = "wt"\n[trust]\nauto_worktrees = true\nroots = ["/r/wt"]\nkinds = ["claude"]\n')
         rc, _ = self.run_main(["--path", "/r/wt/a", "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
         self.assertEqual(trust.state("claude", h, "/r/wt/a", strict=True), "trusted")
