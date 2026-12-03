@@ -2,7 +2,7 @@
 """workflow 完成後的清理（#114）：本機 worktree 與分支、herdr tab／pane／agent、遠端暫存、driver 檔案，
 並產出「明確記錄」用的清理留言（也是一則 phase=cleanup 的交接留言，格式見 #122）。
 
-安全：PR 必須已合併才清；只動屬於該 issue 的資源（agent 名稱 i<issue>-<agent>-<任務>、tab 標籤 i<issue>）；
+安全：PR 必須已合併才清（--closed-unmerged 例外：PR 已關閉未合併且本機 tip 已在遠端、無未提交內容，#217）；只動屬於該 issue 的資源（agent 名稱 i<issue>-<agent>-<任務>、tab 標籤 i<issue>）；
 預設只 dry-run，加 --execute 才動手；單項失敗不中止其餘項目；未提交變更的 worktree 由 worktree-prune.sh 保留。
 
 用法：cleanup.py --issue N --pr M --repo ORG/REPO --gh-user 帳號 --ws <name>_ws --branch 分支 --prune <worktree-prune.sh>
@@ -43,10 +43,18 @@ def _herdr(machine):
 
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
-         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None):
-    """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。"""
-    if pr_state != "MERGED":
-        return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理", "items": [], "skipped": []}
+         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=()):
+    """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。
+    closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。"""
+    closing = False
+    if pr_state == "CLOSED" and closed_unmerged:
+        if tip_problems:
+            return {"allowed": False, "reason": "PR 已關閉未合併，但不符合清理條件：" + "；".join(tip_problems),
+                    "items": [], "skipped": []}
+        closing = True
+    elif pr_state != "MERGED":
+        hint = "；PR 已關閉未合併要清理請加 --closed-unmerged" if pr_state == "CLOSED" else ""
+        return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理{hint}", "items": [], "skipped": []}
     h = _herdr(machine)
     items, skipped = [], []
     mine = [a for a in agents if owned_agent(issue, a.get("name"))]
@@ -69,7 +77,7 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         items.append({"kind": "pane", "id": a["pane_id"], "name": a["name"],
                       "command": h + ["pane", "close", a["pane_id"]]})
     items.append({"kind": "worktree", "id": branch, "name": branch,
-                  "command": ["bash", prune, ws, "--branch", branch]})
+                  "command": ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])})
     if trust_script:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
         wt_path = f"{ws}/.worktree/{branch.replace('/', '-')}"
         items.append({"kind": "trust", "id": wt_path, "name": f".worktree/{branch.replace('/', '-')}",
@@ -98,6 +106,32 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         elif mine_files:
             skipped.append({"what": f"driver 檔案 i{issue}-*（{len(mine_files)} 個）", "reason": "issue 尚未關閉，保留 state 與 result 檔"})
     return {"allowed": True, "reason": "", "items": items, "skipped": skipped}
+
+
+def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir):
+    """PR 已關閉未合併時的放行條件（#217）：本機分支 tip 必須等於遠端同名分支的 tip，且 worktree 沒有未提交內容。
+    回傳不符合的原因清單（空 = 放行）。查不到就視為不符合，不猜。run(cmd) -> (rc, 輸出)。"""
+    src = f"{ws}/src"
+    problems = []
+    rc, local = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
+    local = local.strip() if rc == 0 else ""
+    if not local:
+        problems.append(f"找不到本機分支 {branch}")
+    else:
+        rc, out = run(["git", "-C", src, "ls-remote", "--heads", "origin", branch])
+        remote = next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [f"refs/heads/{branch}"]), "") if rc == 0 else ""
+        if rc != 0:
+            problems.append("查不到遠端分支（無法確認本機 tip 已推送）")
+        elif remote != local:
+            problems.append("本機 tip 不在遠端（遠端沒有同名分支，或 tip 不同）；請先推送，或確認不需要這些提交")
+    wt = f"{ws}/.worktree/{branch.replace('/', '-')}"
+    if isdir(wt):
+        rc, st = run(["git", "-C", wt, "status", "--porcelain"])
+        if rc != 0:
+            problems.append("無法檢查 worktree 是否有未提交內容")
+        elif st.strip():
+            problems.append("worktree 有未提交內容")
+    return problems
 
 
 STILL_EXISTS = "仍存在（可能被 pane 或程序占用；請先關閉占用的 pane 或程序再重試）"
@@ -258,6 +292,8 @@ def main(argv=None):
         ap.add_argument(f"--{a}", required=True)
     for a in ("machine", "ssh-target", "ssh-key", "remote-box", "remote-worktree", "box", "comment-out", "trust-script"):
         ap.add_argument(f"--{a}")
+    ap.add_argument("--closed-unmerged", action="store_true",
+                    help="PR 已關閉未合併時也清理（本機 tip 須已在遠端、worktree 無未提交內容，否則拒絕；#217）")
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
 
@@ -270,10 +306,11 @@ def main(argv=None):
     pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    problems = check_closed_unmerged(a.ws, a.branch, _step_run) if a.closed_unmerged and pr["state"] == "CLOSED" else ()
     agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
-             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script)
+             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
