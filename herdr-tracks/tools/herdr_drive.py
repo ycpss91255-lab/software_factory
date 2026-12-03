@@ -22,6 +22,36 @@ import time
 BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
 
 
+def default_box(ws=None):
+    """暫存（任務檔、結果檔、狀態檔）的預設位置（#211）：有 <ws> 就放 <ws>/.box（<ws> 本身不是 git 工作樹），
+    否則放使用者快取。絕不放在 src 或 worktree 之內，避免弄髒「只放預設分支」的 src。"""
+    return os.path.join(ws, ".box") if ws else BOX_DEFAULT
+
+
+def box_in_worktree(box):
+    """box 是否落在某個 git 工作樹內（src 或 linked worktree）。目錄還不存在時，以最近的既有上層判斷。"""
+    p = os.path.abspath(box)
+    while p and not os.path.isdir(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+    try:
+        r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0 or not r.stdout.strip():
+        return False
+    top = os.path.realpath(r.stdout.strip())
+    return (os.path.realpath(p) + os.sep).startswith(top + os.sep)
+
+
+def legacy_box(ws):
+    """舊版預設 <ws>/src/.cache/agents 還在就回傳路徑（只偵測，不刪除，#211）；沒有回傳 None。"""
+    p = os.path.join(ws, "src", ".cache", "agents")
+    return p if os.path.isdir(p) else None
+
+
 MACHINE = None   # 由 --machine 設定；有值時所有 herdr 呼叫都轉發到該已存 SSH machine
 
 
@@ -324,6 +354,9 @@ def main():
             sys.exit("--machine 需搭配 --ssh-target 與 --remote-home")
         MACHINE = a.machine
         SSH.update(target=a.ssh_target, key=a.ssh_key, box=a.remote_box)
+    if box_in_worktree(a.box):
+        print(f"警告：--box {a.box} 在 git 工作樹內，會弄髒 src 或 worktree（#211）；"
+              f"請改用 <ws>/.box（herdr_drive.default_box）", file=sys.stderr)
     os.makedirs(a.box, exist_ok=True)
     task = open(a.task_file, encoding="utf-8").read()
     schema = json.load(open(a.schema_file, encoding="utf-8"))
