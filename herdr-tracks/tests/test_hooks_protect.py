@@ -15,3 +15,14 @@ class ProtectHookTests(unittest.TestCase):
         self.assertEqual(verdict, "deny")
         self.assertIn("--admin", reason)
         self.assertNotIn("<user>", reason)
+
+    def test_branches(self):
+        from protect import decide
+
+        for command in ('git push origin feature/topic', 'git push origin main:feature/topic', 'git push origin feature/main'):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in ('git push origin agent', "git push origin 'HEAD:refs/heads/main'", 'git -c credential.helper= push origin main'):
+            verdict, reason = decide(command)
+            self.assertEqual(verdict, "deny", command)
+            self.assertIn('主線', reason)
+            self.assertNotIn("<workdir>", reason)
