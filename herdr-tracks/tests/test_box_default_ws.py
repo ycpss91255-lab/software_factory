@@ -1,0 +1,114 @@
+"""lead_run 與 coordinator 的 box 預設放在工作區的 .box，不寫進 src（#214）。"""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout, redirect_stderr
+
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import coordinator  # noqa: E402
+import herdr_drive  # noqa: E402
+import lead_run  # noqa: E402
+
+CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
+       '[workspace]\ndefault_branch="main"\n'
+       '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+
+
+def git(*a, cwd):
+    subprocess.run(["git", "-c", "user.email=a@users.noreply.github.com", "-c", "user.name=t", *a],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+class LeadRunBoxTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = os.path.join(self.tmp, "c.toml")
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write(CFG)
+        self.ws = os.path.join(self.tmp, "p_ws")
+        self.src = os.path.join(self.ws, "src")
+        os.makedirs(self.src)
+
+    def build_runner(self, extra=()):
+        captured = {}
+        orig = lead_run.Runner
+
+        class Spy(orig):
+            def __init__(s, *a, **k):
+                captured["box"] = a[10]
+                super().__init__(*a, **k)
+        lead_run.Runner = Spy
+        try:
+            with redirect_stdout(io.StringIO()):
+                rc = lead_run.main(["--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.ws,
+                                    "--cwd", self.src, "--dry-run", *extra])
+        finally:
+            lead_run.Runner = orig
+        return rc, captured["box"]
+
+    def test_default_box_is_ws_dot_box_not_cwd_cache(self):
+        rc, box = self.build_runner()
+        self.assertEqual(rc, 0)
+        self.assertEqual(box, herdr_drive.default_box(self.ws))
+        self.assertEqual(box, os.path.join(self.ws, ".box"))
+        self.assertNotIn(self.src, box)
+
+    def test_explicit_box_still_wins(self):
+        rc, box = self.build_runner(["--box", os.path.join(self.tmp, "mybox")])
+        self.assertEqual(box, os.path.join(self.tmp, "mybox"))
+
+    def test_src_stays_clean_after_runner_writes_state(self):
+        git("init", "-q", cwd=self.src)
+        rc, box = self.build_runner()
+        os.makedirs(box, exist_ok=True)
+        with open(os.path.join(box, "lead-7.state.json"), "w") as f:
+            f.write("{}")
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=self.src, capture_output=True, text=True).stdout
+        self.assertEqual(st.strip(), "")
+
+
+class CoordinatorStateWarnTest(unittest.TestCase):
+    def test_state_inside_worktree_warns(self):
+        tmp = tempfile.mkdtemp()
+        cfg = os.path.join(tmp, "c.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(CFG)
+        src = os.path.join(tmp, "p_ws", "src")
+        os.makedirs(src)
+        git("init", "-q", cwd=src)
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
+                              "--cwd", src, "--state", os.path.join(src, "s.json")],
+                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
+        self.assertIn("git 工作樹", err.getvalue())
+
+    def test_state_outside_worktree_no_warning(self):
+        tmp = tempfile.mkdtemp()
+        cfg = os.path.join(tmp, "c.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(CFG)
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
+                              "--cwd", tmp, "--state", os.path.join(tmp, "s.json")],
+                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
+        self.assertNotIn("git 工作樹", err.getvalue())
+
+
+class NoLegacyDefaultTest(unittest.TestCase):
+    def test_source_has_no_cache_agents_default(self):
+        for name in ("lead_run.py", "coordinator.py"):
+            with open(os.path.join(HERE, "..", "tools", name), encoding="utf-8") as f:
+                self.assertNotIn('".cache", "agents"', f.read(), name)
+                f.seek(0)
+                self.assertNotIn("<cwd>/.cache/agents", f.read(), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
