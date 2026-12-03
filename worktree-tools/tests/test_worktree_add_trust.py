@@ -24,6 +24,12 @@ class WorktreeAddTrustTest(WsCase):
         self.assertIn("--auto-config /cfg.toml", line)
         self.assertEqual(p.stdout.strip(), target)          # stdout 仍只有路徑
 
+    def test_calls_trust_as_lead_role(self):
+        tp, log, _ = self.fake_trust()
+        p = self.script("worktree-add.sh", self.ws, "fix-12", env={"HERDR_TRACKS_CONFIG": "/cfg.toml", "TRUST_PY": tp})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("--role lead", open(log, encoding="utf-8").read())
+
     def test_no_call_without_config(self):
         tp, log, _ = self.fake_trust()
         p = self.script("worktree-add.sh", self.ws, "fix-10", env={"TRUST_PY": tp})
