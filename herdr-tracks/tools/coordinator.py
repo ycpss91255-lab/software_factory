@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
 
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
-NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住")
+NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", "疑似異常")
+LIVE_STATES = ("進行中", "疑似卡住")   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
@@ -92,6 +93,10 @@ class StatusTable:
             return  # idle／unknown 不算心跳，避免閒置的 lead 永遠不被判定為卡住
         self._set(n, state, now)
 
+    def lead_gone(self, n, now):
+        """lead 已結束（agent 與 tab 都不在）卻沒有任何最終回報：標成「疑似異常」並通知一次。"""
+        self._set(n, "疑似異常", now)
+
     def check_stale(self, now, timeout_s):
         """心跳：進行中的 issue 超過 timeout_s 秒沒有任何更新就標成「疑似卡住」並通知一次；now 與 updated 須為數字（epoch 秒）。
         之後 lead 的回報或 herdr 狀態會把狀態更新回來。回傳這次新標記的 issue 清單。"""
@@ -147,6 +152,47 @@ class StatusTable:
 
 # ---- 命令列入口（#164）：dispatch、status、watch、report ----
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def final_report(n, run, machine=None, lines=80):
+    """唯讀：讀 lead 最後的畫面，取最後一行屬於本 issue 的回報（report.py 格式）；讀不到或沒有回傳 None。"""
+    try:
+        rc, out = run(_h(machine, ["agent", "read", lead_name(n), "--source", "recent-unwrapped", "--lines", str(lines)]))
+    except Exception:  # noqa: BLE001
+        return None
+    if rc != 0 or not out:
+        return None
+    for raw in reversed(out.splitlines()):
+        r = report.parse_report(raw)
+        if r and r["issue"] == n:
+            return raw.strip()
+    return None
+
+
+def refresh(n, run, machine, table, now):
+    """依 herdr 的 lead 狀態更新狀態表（#187），只用 agent list／agent read，不讀 issue 內文與 PR diff。
+    回傳 skipped（已有明確回報，不動）、unknown（herdr 讀不到，不動）、alive、reported、abnormal。"""
+    row = table.rows.get(n)
+    if row and row["state"] not in LIVE_STATES:
+        return "skipped"
+    try:
+        rc, out = run(_h(machine, ["agent", "list"]))
+        agents = json.loads(out)["result"]["agents"] if rc == 0 else None
+    except Exception:  # noqa: BLE001
+        agents = None
+    if agents is None:
+        return "unknown"
+    mine = next((a for a in agents if a.get("name") == lead_name(n)), None)
+    if mine:
+        table.on_agent_status(n, mine.get("agent_status"), now)
+        return "alive"
+    line = final_report(n, run, machine)
+    if line:
+        table.on_report(line, now)
+        return "reported"
+    if not row or row["state"] != "疑似異常":
+        table.lead_gone(n, now)
+    return "abnormal"
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False):
@@ -288,6 +334,8 @@ def main(argv=None, run=None, launcher=None, now=None):
     r.add_argument("--line", required=True)
     for p in (d, st, w, r):
         p.add_argument("--state", required=True, help="狀態表存檔路徑")
+    st.add_argument("--refresh", action="store_true", help="讀 herdr 的 lead 狀態與最終回報更新狀態表（#187）；沒給就只讀存檔")
+    st.add_argument("--machine", help="與 --refresh 搭配：lead 所在的機器")
     st.add_argument("--stale-timeout", type=int, help="進行中超過這麼多秒沒更新就標成疑似卡住")
     a = ap.parse_args(argv)
     ts = now if now is not None else time.time()
@@ -365,6 +413,8 @@ def main(argv=None, run=None, launcher=None, now=None):
             status = None
         if status:
             t.on_agent_status(a.issue, status, ts)
+        else:   # wait 失敗（agent 已結束或不存在）：改讀 lead 的實際狀態與最終回報（#187）
+            refresh(a.issue, run, a.machine, t, ts)
         notes = _flush_notifications(t)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
@@ -373,6 +423,10 @@ def main(argv=None, run=None, launcher=None, now=None):
         return 0
 
     # status
+    if a.refresh:
+        run = run or _herdr_run
+        for n in sorted(t.rows):
+            refresh(n, run, a.machine, t, ts)
     if a.stale_timeout:
         t.check_stale(ts, a.stale_timeout)
     notes = _flush_notifications(t)
