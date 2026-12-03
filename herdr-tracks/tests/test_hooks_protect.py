@@ -6,6 +6,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 
 
 class ProtectHookTests(unittest.TestCase):
+    def test_gh_global_repo_option(self):
+        from protect import decide
+
+        for option in ("-R org/repo", "--repo org/repo", "--repo=org/repo"):
+            with self.subTest(option=option):
+                self.assertEqual(decide(f"gh {option} pr merge 157 --merge"), ("allow", ""))
+                self.assertIn("--admin", decide(f"gh {option} pr merge 157 --admin")[1])
+                self.assertIn("設定", decide(f"gh {option} api repos/org/repo/rulesets")[1])
+
     def test_admin_merge(self):
         from protect import decide
 
