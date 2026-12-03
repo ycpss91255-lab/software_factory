@@ -28,6 +28,7 @@ def make_ws(tmp):
     git(src, "remote", "add", "origin", bare)
     git(src, "commit", "--allow-empty", "-m", "init")
     git(src, "push", "-q", "origin", "main")
+    git(src, "remote", "set-head", "origin", "main")   # 真實 clone 會有 origin/HEAD；預設分支不再寫死（#185）
     return ws, src
 
 
