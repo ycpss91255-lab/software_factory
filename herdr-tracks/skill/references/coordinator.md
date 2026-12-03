@@ -27,6 +27,8 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 ## 命令列入口（#164）
 狀態表存成 JSON 檔（`--state`），每次呼叫讀取、更新、原子寫回；只含狀態、連結與待通知清單，不含 token 與內文。
 
+`--state` 與旁邊的 `reports/` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
+
 ```
 python3 -I tools/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
 python3 -I tools/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>]
