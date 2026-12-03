@@ -6,6 +6,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 
 
 class ProtectHookTests(unittest.TestCase):
+    def test_push_repo_option(self):
+        from protect import decide
+
+        for option in ("--repo=example", "--repo example"):
+            with self.subTest(option=option):
+                self.assertEqual(decide(f"git push {option} feature/topic"), ("allow", ""))
+                self.assertEqual(decide(f"git push {option} main")[0], "deny")
+                self.assertEqual(decide(f"git push {option} HEAD:refs/heads/agent")[0], "deny")
+                self.assertIn("force", decide(f"git push {option} +HEAD:feature/topic")[1])
+
     def test_bulk_push(self):
         from protect import decide
 
