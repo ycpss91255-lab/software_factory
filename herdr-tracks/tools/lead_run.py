@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
 import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -530,7 +531,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
     ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
     ap.add_argument("--base", default=None, help="PR 的目標分支；沒給就取 repo 預設分支（設定檔 [workspace] default_branch 優先，其次查 gh）")
-    ap.add_argument("--box", help="任務檔與結果檔目錄（預設 <cwd>/.cache/agents）")
+    ap.add_argument("--box", help="任務檔與結果檔目錄（預設 <ws>/.box；絕不放在 src 或 worktree 內，#211、#214）")
     ap.add_argument("--driver", default=os.path.join(HERE, "herdr_drive.py"))
     ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
     ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
@@ -575,7 +576,7 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    box = a.box or os.path.join(a.cwd, ".cache", "agents")
+    box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
