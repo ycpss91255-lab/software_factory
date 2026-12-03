@@ -34,6 +34,14 @@
 - `git commit` 必須明示作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；不使用私人 email。`<id>` 用 `gh api user --jq .id` 取得（先單獨執行取得，再把數字字面寫進 commit 命令）。
 - 全域 hook 與使用者設定屬於「閘門」，agent 不自行修改。
 
+## 已關閉未合併的舊 PR 永久擋住重做（#216）
+
+續跑偵測原本只看 PR 內文的 `Closes #<n>`，不看分支名；舊 PR 關閉未合併後，改用乾淨分支重做仍找到舊 PR，判為「已關閉未合併，無法續跑」而 blocked（第七次試跑 #157、#158 的 #194、#195）。
+
+- 規則：只有 head 分支名等於本次分支的 PR 才是「同一次工作」；分支名不同的已關閉舊 PR 視為可新開
+- 沿用同一個分支名重做時，用 `lead_run.py --ignore-pr <n>` 明確放棄（只限已關閉未合併；issue 留下記錄與機器標記，重跑自動讀回）
+- 不要用刪除或改寫舊 PR 的方式繞過；舊 PR 與遠端分支保留作為歷史
+
 ## 其他
 
 - 不用 `git add -A` 把 `__pycache__` 帶進 commit；用 `python3 -I`、明確指定要 add 的路徑。

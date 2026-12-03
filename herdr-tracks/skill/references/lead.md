@@ -15,7 +15,9 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
   - 沒有對應 PR，或有 PR 但沒有 builder 的成功交接（`role=builder`、`phase=build|fix`、`status=ok`）→ 從頭開始。
   - 有 builder 的成功交接且 PR 仍開著 → **不得再啟動 builder**，直接進入閘門與審查（verify）。
   - PR 已合併 → 不再驗收、不再合併，只補收尾（清理、最終交接留言、回報）；最終交接留言已存在就不重貼。
-  - PR 已關閉但未合併 → 無法續跑，上報 `needs_decision`。
+  - PR 已關閉但未合併 → 無法續跑，上報 `needs_decision`；留言提示 `--ignore-pr <n>`。
+  - **只認同一次工作的 PR（#216）：** PR 必須內文有 `Closes #<n>` **且** head 分支名等於本次分支（`<type>/<n>-<slug>`）才算。舊 PR 已關閉未合併、分支名不同（例如換 slug 或改用乾淨分支重做）→ 視為可新開，不 blocked；合併時同樣只認同分支名的未關閉 PR。
+  - **`--ignore-pr <n>`（可重複）：** 同分支名的舊 PR 已關閉未合併、仍要重做時，明確放棄它。只允許已關閉未合併的 PR（開著或已合併的拒絕，結束碼 1）；會在 issue 留言記錄並附機器標記 `<!-- herdr-tracks:ignore-pr:<n> -->`，同一個 PR 不重複記錄；之後重跑讀取標記，不必再帶參數。
   - 同一 issue 同時有兩個以上未關閉的 PR → 無法判定，記為 blocked，不猜。
   - 退回修正才會重啟 builder，而且一律以新增 commit 修正，不改寫、重排或刪除既有 commit（含紅綠對），不 force push。`<box>` 預設是 `<ws>/.box`（`herdr_drive.default_box(ws)`，`--box` 可覆寫；不再是 `<cwd>/.cache/agents`，lead 在 `src` 啟動時也不會弄髒 `src`，#214）。已用掉的退回輪數存在 `<box>/lead-<n>.state.json`，重跑時計入上限，不會因重跑而重置。
 - **合併後收尾必定完成（#210）：** 合併成功後依序清理、貼最終交接留言、輸出回報行並寫回報檔。每一步失敗只記錄並繼續，最後仍回報 `done`，最終交接留言與結果的 `incomplete` 欄位列出未完成項（`cleanup`、`comment`、`notify`）；收尾失敗不再被當成合併失敗而上報。重跑只補做收尾，不會再嘗試合併。
