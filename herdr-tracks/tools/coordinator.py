@@ -348,7 +348,10 @@ def read_issue_screens(n, run, machine=None, lines=80):
         if not (a.get("name") or "").startswith(f"i{n}-") or not a.get("pane_id"):
             continue
         try:
-            rc, out = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "recent-unwrapped", "--lines", str(lines)]))
+            # #196：visible 優先（Windows 的 recent-unwrapped 幾乎全空白），空白才退回
+            rc, out = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "visible"]))
+            if rc != 0 or not (out or "").strip():
+                rc, out = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "recent-unwrapped", "--lines", str(lines)]))
         except Exception:  # noqa: BLE001
             continue
         if rc == 0 and out:
