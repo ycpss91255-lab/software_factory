@@ -23,6 +23,16 @@ def decide(command):
             continue
         if words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
+        if words[:1] == ["git"]:
+            args = words[1:]
+            while len(args) >= 2 and args[0] in {"-c", "-C", "--git-dir", "--work-tree"}:
+                args = args[2:]
+            if args[:1] == ["push"]:
+                positional = [arg for arg in args[1:] if not arg.startswith("-")]
+                for ref in positional[1:]:
+                    destination = ref.lstrip("+").rsplit(":", 1)[-1]
+                    if destination.removeprefix("refs/heads/") in {"agent", "main"}:
+                        return "deny", "禁止直接 push 到主線"
     return "allow", ""
 
 
