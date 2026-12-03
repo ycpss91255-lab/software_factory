@@ -40,7 +40,11 @@
 - supervisor 在 builder 啟動前建立 worktree，builder 的 pane `--cwd` 就是該 worktree，不碰 `src`。
 - dry-run 的計畫列出 `worktree`（`branch`、`dirName`、`path`、`src`、`add`）與 `cleanup`（`command`、`when`），不啟動任何 agent。
 - 大型 issue（有 `subIssues`）與研究 issue 不建立 worktree。
-- 本機的自訂目錄名會以 `WT_DIR_NAME=<名稱>` 傳給腳本；遠端 shell 不一定是 posix（Windows 為 PowerShell／cmd），不加環境變數前綴，改在遠端用該機的設定處理。
+- 本機的自訂目錄名會以 `WT_DIR_NAME=<名稱>` 傳給腳本；解析後的預設分支（`--base`，或設定檔 `default_branch`，或 repo 預設分支）會以 `WT_BASE=<分支>` 傳給 `worktree-add.sh`（#185）；遠端 shell 不一定是 posix（Windows 為 PowerShell／cmd），不加環境變數前綴，改在遠端用該機的設定處理。
+
+## 預設分支（#185）
+
+`worktree-add.sh` 與 `worktree-prune.sh` 都不寫死 `main`：`WT_BASE` 優先；沒有時取 `src` 的 `origin/HEAD`（一般 clone 會有）；仍取不到就以結束碼 1 報錯並說明補法（設定 `WT_BASE=<分支>`，或在 `src` 執行 `git remote set-head origin -a`），不猜分支。software_factory 的預設分支是 `agent`。
 
 ## merge 後清理
 
@@ -50,7 +54,7 @@ PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`�
 <worktree-prune.sh> <name>_ws --branch <type>/<issue>-<slug>
 ```
 
-- 只清已併入 main 的 worktree 與本機分支；有未提交變更或未推送提交的不刪（#36）。
+- 只清已併入預設分支的 worktree 與本機分支；有未提交變更或未推送提交的不刪（#36）。
 - 預設不用 `--closed-unmerged`（PR 關閉未合併才手動用）。
 - 不使用 `rm`；每個 git 步驟有逾時（`WT_TIMEOUT`，預設 60 秒）；被鎖定的、有程序占用而逾時的、有未提交或未推送內容的都保留並在 stderr 說明原因；目錄已消失的只清登記（#161，細節見 `boundaries.md`）。
 - 目前沒有自動觸發：#37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後才會自動；在那之前，merge 後手動執行上面的指令。
