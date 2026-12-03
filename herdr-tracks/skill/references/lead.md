@@ -11,7 +11,7 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
 - 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh 與合併。
 - 重跑安全：driver 以任務內容 hash 記錄，同一任務不會重複交派；每輪審查的任務帶輪次，退回修正後會重新審。
-- 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`。
+- 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`（留言含具體錯誤、`介面｜抓得到：…｜抓不到：…` 的格式範例與兩個預設選項；格式見 `issue-scope.md`）。
 - `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
 - `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
 
@@ -74,3 +74,11 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 清理時 `cleanup.py` 帶 `--trust-script <tools>/trust.py`，移除該 worktree 的信任記錄；沒給 `--config` 就不帶。
 - `[trust] auto_worktrees` 未開啟時，`trust.py --auto-config` 不寫任何信任記錄，只提示「此路徑尚未信任」。
 - 信任分權（#180）：lead 只能對自己建立的 worktree 寫入與移除信任記錄（`worktree-add.sh`、`cleanup.py` 以 `--role lead` 呼叫）；`src` 與工作區根由 owner 的 init 信任。`lead_run.py` 啟動前檢查 `src` 已信任，沒信任就回報 `blocked`（`reason=trust_folder`，結束碼 2）並指向補法，lead 不得自行寫入、也不代按信任提示。
+
+## 上報與例外不中斷（#186）
+
+- 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
+- 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
+- 留言、加 label、通知三步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。
+- `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-owner` 並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
+
