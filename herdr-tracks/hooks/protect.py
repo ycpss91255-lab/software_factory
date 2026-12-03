@@ -46,6 +46,8 @@ def decide(command):
                 else:
                     args = args[1:]
             if args[:1] == ("push",):
+                if any(arg in {"--all", "--branches", "--mirror"} for arg in args[1:]):
+                    return "deny", "禁止可能包含主線的批次 push"
                 positional = [arg for arg in args[1:] if not arg.startswith("-")]
                 if any(
                     arg.split("=", 1)[0] in {"--force", "--force-with-lease"}
