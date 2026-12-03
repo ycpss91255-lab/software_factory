@@ -73,3 +73,7 @@ python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --sc
 ## 遠端刪除被占用時結束碼仍為 0（#197）
 
 實測：資料夾是某個 pane 的工作目錄時，`rmdir /s /q` 內容刪光、資料夾刪不掉，結束碼為 0。`cleanup.py` 刪除後會用 `if exist` 驗證並重試一次；仍存在就記為失敗並說明原因。補法：先關閉占用的 pane 再刪（關閉後即可成功）。
+
+## 暫存位置（#211）
+
+遠端 `--remote-box` 是遠端 agent cwd 底下的相對路徑，應是專用資料夾（例如 `herdr_ctest/.box`），不要放在遠端的 git 工作樹（src 或 worktree）之內；本機的暫存預設放 `<ws>/.box`，見 `worktree.md`。

@@ -59,6 +59,10 @@ PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`�
 - 不使用 `rm`；每個 git 步驟有逾時（`WT_TIMEOUT`，預設 60 秒）；被鎖定的、有程序占用而逾時的、有未提交或未推送內容的都保留並在 stderr 說明原因；目錄已消失的只清登記（#161，細節見 `boundaries.md`）。
 - 目前沒有自動觸發：#37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後才會自動；在那之前，merge 後手動執行上面的指令。
 
+## 暫存位置（#211）
+
+driver、lead、coordinator 的暫存（`*.task.md`、`*.schema.json`、結果與狀態檔、`lead-<n>.report`、核准稽核檔）一律放 `<ws>/.box`（`herdr_drive.default_box(ws)`），`<ws>` 本身不是 git 工作樹，所以 `src` 與各 worktree 保持乾淨。`--box` 指到 git 工作樹內時 driver 會在 stderr 警告。舊版預設 `<ws>/src/.cache/agents` 會讓預檢報「src 有未提交變更」，並提示搬移；**工具不會自動刪除**舊資料夾，請確認沒有進行中的任務後自行搬到 `<ws>/.box`。
+
 ## 遠端機器
 
 遠端用同樣的佈局，路徑以遠端的 `ws` 為準（例如 `C:/<ws>`）；`wtAdd`／`wtPrune` 要填遠端上的路徑。預檢的佈局檢查只檢查本機的 `ws_dir`；遠端佈局檢查尚未涵蓋。
