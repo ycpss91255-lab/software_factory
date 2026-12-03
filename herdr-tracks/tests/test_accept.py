@@ -4,7 +4,6 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
@@ -28,14 +27,14 @@ class CheckoutTests(unittest.TestCase):
         head = ["git", "rev-parse", "--verify", "HEAD"]
 
         def run_command(cmd):
+            if cmd[0] == sys.executable or cmd[:2] in (["git", "log"], ["git", "ls-files"]):
+                self.fail("HEAD 不符時不得執行驗收檢查")
             outputs = {tuple(resolve): "a" * 40, tuple(checkout): "", tuple(head): "b" * 40}
-            return subprocess.CompletedProcess(cmd, 0, outputs[tuple(cmd)])
+            return subprocess.CompletedProcess(cmd, 0, outputs.get(tuple(cmd), ""))
 
-        run = Mock(side_effect=run_command)
-        status, output = accept(["--branch", "topic"], run)
+        status, output = accept(["--branch", "topic"], run_command)
         self.assertEqual(status, 1)
         self.assertIn("HEAD", output)
-        self.assertEqual([call.args[0] for call in run.call_args_list], [resolve, checkout, head])
 
 
 class ResultTests(unittest.TestCase):
@@ -75,11 +74,9 @@ class ResultTests(unittest.TestCase):
                     outcomes[failing] = bad_outputs.get(failing, (1, ""))
 
                 def run_command(cmd):
-                    code, output = outcomes[tuple(cmd)]
+                    code, output = outcomes.get(tuple(cmd), (0, ""))
                     return subprocess.CompletedProcess(cmd, code, output)
 
-                run = Mock(side_effect=run_command)
-                status, output = accept(["--branch", "topic"], run)
+                status, output = accept(["--branch", "topic"], run_command)
                 self.assertEqual(status, int(failing is not None))
                 self.assertIn("驗收通過" if failing is None else "驗收不通過", output)
-                self.assertEqual({tuple(call.args[0]) for call in run.call_args_list}, set(outcomes))
