@@ -48,3 +48,14 @@ class ProtectHookTests(unittest.TestCase):
             self.assertEqual(verdict, "deny", command)
             self.assertIn('唯讀', reason)
             self.assertNotIn("<workdir>", reason)
+
+    def test_rulesets(self):
+        from protect import decide
+
+        for command in ('gh api repos/org/rulesets',):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in ('gh api repos/org/repo/rulesets', "gh api -X GET '/repos/org/repo/rulesets/2?includes_parents=true'", 'gh api repos/org/repo/branches/main/protection', 'gh api orgs/org/rulesets', 'gh api repos/org/repo/settings'):
+            verdict, reason = decide(command)
+            self.assertEqual(verdict, "deny", command)
+            self.assertIn('設定', reason)
+            self.assertNotIn("<workdir>", reason)
