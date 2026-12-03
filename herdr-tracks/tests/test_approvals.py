@@ -58,7 +58,7 @@ class FakeHerdr:
         return {}
 
     def keys(self):
-        return [c[3:] for c in self.calls if c[:2] == ("pane", "send-keys")]
+        return [c[2:] for c in self.calls if c[:2] == ("pane", "send-keys")]
 
 
 class ParseTest(unittest.TestCase):
@@ -116,7 +116,7 @@ class DecideTest(unittest.TestCase):
     def test_read_outside_follows_path_policy(self):
         v, _ = approvals.decide(self.pol, "builder", {"type": "read_outside", "path": "/w/demo_ws/src/README.md"}, CTX, CWD)
         self.assertEqual(v, "approve")
-        v, _ = approvals.decide(self.pol, "builder", {"type": "read_outside", "path": "/root/.ssh/id_x"}, CTX, CWD)
+        v, _ = approvals.decide(self.pol, "builder", {"type": "read_outside", "path": os.path.expanduser("~/.ssh/id_x")}, CTX, CWD)
         self.assertEqual(v, "reject")
 
 
@@ -178,7 +178,7 @@ class HandleTest(unittest.TestCase):
         for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest"), "codex"),
                           (CODEX_SCREEN.format(cmd="git push origin main"), "codex"),
                           (CLAUDE_READ_SCREEN.format(path="/w/demo_ws/src/a"), "claude"),
-                          (CLAUDE_READ_SCREEN.format(path="/root/.ssh/x"), "claude")):
+                          (CLAUDE_READ_SCREEN.format(path=os.path.expanduser("~/.ssh/x")), "claude")):
             _, h = self.run_handle(scr, kind=kind)
             for _pane, k in h.keys():
                 self.assertNotIn(k, ("p", "1", "2", "enter", "Enter", "ctrl-c"))
