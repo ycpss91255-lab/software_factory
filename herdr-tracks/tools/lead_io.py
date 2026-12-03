@@ -146,6 +146,28 @@ class LeadIO:
         body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
         return self.comment(issue, body)
 
+    # ---- 續跑偵測（#210）：只讀 ----
+    def issue_comments(self, issue):
+        """issue 的留言內文，依時間由舊到新；只取 stdout 解析。"""
+        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
+                       "--jq", "[.comments[].body]")[1]
+        data = _parse_json(out or "[]", "gh issue view")
+        return [str(c) for c in data] if isinstance(data, list) else []
+
+    def pr_state(self, issue):
+        """對應 issue 的 PR（含已合併與已關閉）：沒有回 None；有未關閉的唯一一個就回它，只有已關閉的回編號最大者；
+        同時有多個未關閉的 PR 無法判定，丟 MergeError（不猜）。"""
+        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
+                          "--json", "number,state,body,headRefOid")
+        pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
+        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
+        if not hits:
+            return None
+        live = [p for p in hits if p.get("state") != "CLOSED"]
+        if len(live) > 1:
+            raise MergeError(f"issue #{issue} 同時有 {len(live)} 個未關閉的 PR，無法判定續跑位置")
+        return live[0] if live else max(hits, key=lambda p: p["number"])
+
     # ---- 合併 ----
     def _find_pr(self, issue):
         _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
