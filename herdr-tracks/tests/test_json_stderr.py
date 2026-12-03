@@ -96,6 +96,24 @@ class ParseTolerantTest(unittest.TestCase):
         self.assertIn("JSON", str(cm.exception))
 
 
+class CloseAgentTolerantTest(unittest.TestCase):
+    def test_close_agent_parses_list_with_warning_mixed_in(self):
+        import lead_run
+        calls = []
+
+        def sh(argv, timeout=300):
+            calls.append(argv)
+            if argv[:3] == ["herdr", "agent", "list"]:
+                return 0, '{"result":{"agents":[{"name":"i9-codex-build","pane_id":"w1:p2"}]}}\nwarn: x'
+            return 0, ""
+
+        r = lead_run.Runner.__new__(lead_run.Runner)
+        r.sh, r.ctx = sh, {}
+        r._close_agent("i9-codex-build")
+        self.assertIn(["herdr", "pane", "close", "w1:p2"], calls)
+        self.assertEqual(r.ctx.get("closed_agents"), ["i9-codex-build"])
+
+
 class SourceScanTest(unittest.TestCase):
     def test_json_calls_use_stdout_only_helpers(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "cleanup.py"), encoding="utf-8").read()

@@ -38,7 +38,27 @@ class MergeError(GhError):
 def _default_run(cmd, env=None):
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env={**os.environ, **(env or {})})
+    # 成功時只回 stdout：gh 會在 stderr 印 hint（gh event listen…），混進去會讓 json.loads 失敗（#204）。
+    # 失敗時才合併 stderr，供錯誤訊息使用。
+    if p.returncode == 0:
+        return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def _parse_json(text, what):
+    """解析 gh 的 JSON 輸出；容忍前後混入的非 JSON 文字（防禦），仍失敗就丟清楚的 GhError。"""
+    text = (text or "").strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"[\[{]", text):
+        try:
+            return dec.raw_decode(text[m.start():])[0]
+        except ValueError:
+            continue
+    raise GhError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
 
 
 class LeadIO:
@@ -131,7 +151,7 @@ class LeadIO:
         _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
                           "--json", "number,body,headRefOid")
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
-        hits = [p for p in json.loads(out or "[]") if pat.search(p.get("body") or "")]
+        hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
         if len(hits) != 1:
             raise MergeError(f"找不到唯一對應 issue #{issue} 的 PR（符合 {len(hits)} 個）")
         return hits[0]
@@ -145,7 +165,7 @@ class LeadIO:
         deadline = self._clock() + self.merge_timeout
         while True:
             rc, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json", "state,headRefOid", check=False)
-            info = json.loads(out) if rc == 0 and out.startswith("{") else {}
+            info = _parse_json(out, "gh pr view") if rc == 0 and "{" in out else {}
             state = info.get("state")
             if state == "MERGED":
                 return {"pr": n, "head_sha": (info.get("headRefOid") or pr.get("headRefOid") or "")[:12]}
