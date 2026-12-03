@@ -44,5 +44,19 @@ python3 -I tools/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
 GH_TOKEN=$(gh auth token --user <admin帳號>) gh issue comment <n> -R <org>/<repo> --body-file <box>/i<n>.cleanup.md
 ```
 
+## 完成即關閉、不保留（#188）
+issue 完成後，與它相關的 herdr agent、pane、tab 全部關閉，不留閒置：
+
+| 時機 | 誰關 | 關什麼 |
+|---|---|---|
+| 階段結果收齊後 | `lead_run.py` | 剛完成的 builder、tester、reviewer 的 agent pane（只關名稱完全相符者）；退回修正需要時由 herdr_drive 重新啟動 |
+| 本 issue 清理時 | `cleanup.py` | 本 issue 的其餘 pane 與 tab；結束後再讀一次 agent 清單，列出殘留 |
+| 收到 `done` 回報後 | coordinator | lead 與 `i<n>` tab（lead 無法關閉自己） |
+| 收到 `blocked`、`needs-decision` | 不關 | 保留 lead 與 tab，等使用者決定 |
+
+關閉後依命名（`i<n>-` 前綴、`i<n>` 標籤）檢查 `herdr agent list` 與 `tab list`，仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
+
+孤兒掃描：`coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成的 issue。
+
 ## 與自動清理的分工
 #37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後會自動觸發本機 worktree 的清理；herdr 資源與清理留言仍由本工具負責。

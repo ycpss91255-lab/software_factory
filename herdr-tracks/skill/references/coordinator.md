@@ -54,3 +54,9 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 5. 已經是「完成」「被擋」「需要決定」「疑似異常」的 issue 不刷新，不被覆蓋。
 
 `status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`。與心跳（`--stale-timeout`）可同時使用。
+
+## 完成即關閉（#188）
+- `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab，再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端。`blocked`、`needs-decision`、`needs-owner` 不關閉。
+- `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
+- `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中的 issue 不會被列入。
+- 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。
