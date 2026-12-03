@@ -301,6 +301,14 @@ def resolve_default_branch(cfg, run):
     return out if rc == 0 and out else None
 
 
+def _legacy_cache_hint(src, st):
+    """src 的未追蹤內容含舊的 .cache/agents（舊版 driver 預設暫存位置）時回傳提示，否則空字串（#211）。只唯讀。"""
+    if ".cache/agents" in st or os.path.isdir(os.path.join(src, ".cache", "agents")):
+        return ("；偵測到舊的 .cache/agents（driver 暫存）：請搬到 <ws>/.box 並改用 "
+                "herdr_drive.default_box，工具不會自動刪除舊資料夾")
+    return ""
+
+
 def check_layout(add, ws, wt_dir=".worktree", base="main"):
     """專案符合 <name>_ws/src（只放預設分支 base）與 <name>_ws/<wt_dir>/<branch>（#26、#105）；唯讀。
     base 為 None 表示查不到預設分支：不比對分支名，只檢查沒有未提交變更，並標「無法判定」（#165）。"""
@@ -316,13 +324,14 @@ def check_layout(add, ws, wt_dir=".worktree", base="main"):
     if base is None:
         add(rc == 0 and rc2 == 0 and not st, "佈局：src 在預設分支且沒有未提交變更",
             "無法判定預設分支（設定 [workspace] default_branch，或讓 admin 帳號可讀 repo）；" + (f"目前分支 {br}" if rc == 0 else "讀不到分支")
-            + ("，有未提交變更" if st else ""),
+            + ("，有未提交變更" if st else "") + (_legacy_cache_hint(src, st) if st else ""),
             f"src 只放最新預設分支，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>；"
             "並在 [workspace] 設定 default_branch 讓預檢可比對")
     else:
         add(rc == 0 and rc2 == 0 and br == base and not st, f"佈局：src 在 {base} 且沒有未提交變更",
-            "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else ""),
-            f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}")
+            "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else "") + (_legacy_cache_hint(src, st) if st else ""),
+            f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}"
+            + (_legacy_cache_hint(src, st) if st else ""))
     rc, out = _git(src, "worktree", "list", "--porcelain")
     root = os.path.join(os.path.realpath(ws), wt_dir) + os.sep
     outside, mismatch = [], []

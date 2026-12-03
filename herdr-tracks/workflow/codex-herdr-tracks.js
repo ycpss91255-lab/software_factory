@@ -20,7 +20,7 @@ args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專
   wtAdd: '<tools>/worktree-add.sh',      // 可省略；#35 的建立腳本，沒給就用等價的 git 指令
   wtPrune: '<tools>/worktree-prune.sh',  // 可省略；#36 的清理腳本，merge 後由 admin 執行
   repoDir: '<name>_ws/src',              // 可省略，預設 <ws>/src
-  box: '<工作目錄>/.cache/agents',        // 任務檔與結果檔
+  box: '<name>_ws/.box',                  // 任務檔與結果檔；預設 <ws>/.box，不得放在 src 或 worktree 內（#211）
   driver: '<herdr-tracks>/tools/herdr_drive.py',
   brief: '<規格檔路徑>',                  // 可省略
   extraRules: '專案特有的核准準則',        // 可省略
@@ -64,7 +64,7 @@ if (!/^[A-Za-z0-9._-]+$/.test(wtDir) || wtDir === '.' || wtDir === '..') {
   throw new Error(`wtDir 必須是單一目錄名（不含 / 與 ..）：${wtDir}`)
 }
 const repoDir = A.repoDir || `${ws}/src`
-const box = A.box || `${cwd}/.cache/agents`
+const box = A.box || `${ws}/.box`
 const driver = A.driver
 const toolsDir = driver ? driver.replace(/[^/]+$/, '') : ''
 if (!driver) throw new Error('缺少 driver（herdr_drive.py 的路徑）')
