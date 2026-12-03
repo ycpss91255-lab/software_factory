@@ -25,6 +25,14 @@ def decide(command):
             words = tuple(shlex.split(TOKEN_ASSIGNMENT.sub("", segment)))
         except ValueError:
             continue
+        if words[:1] == ("gh",):
+            args = words[1:]
+            while args:
+                option, separator, _ = args[0].partition("=")
+                if option not in {"-R", "--repo"}:
+                    break
+                args = args[1 if separator else 2:]
+            words = ("gh", *args)
         if words[:3] == ("gh", "pr", "merge") and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
         if words[:1] == ("git",):
