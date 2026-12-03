@@ -24,6 +24,8 @@ import sys
 import tomllib
 
 ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+# 信任記錄的寫入者（#180）：init＝owner 一次性同意；其餘角色除 lead 外不可寫（政策檔沒有該角色的項目＝拒絕）
+TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 
@@ -67,9 +69,18 @@ def load(path=None):
         v = paths.get(k, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise ValueError(f"paths.{k} 必須是字串清單")
+    trust = raw.get("trust", {})
+    if not isinstance(trust, dict):
+        raise ValueError("[trust] 必須是表")
+    for role, pats in trust.items():
+        if role not in TRUST_ROLES:
+            raise ValueError(f"[trust] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
+        if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+            raise ValueError(f"[trust].{role} 必須是字串清單")
     cmds = raw.get("commands", {})
     return {"version": 1, "source": path,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
+            "trust": {k: list(v) for k, v in trust.items()},
             "commands": {"deny": _rules(cmds, "deny"), "allow": _rules(cmds, "allow")}}
 
 
@@ -77,6 +88,40 @@ def summary(pol):
     p, c = pol["paths"], pol["commands"]
     return (f"路徑：可寫 {len(p['write'])}、可讀 {len(p['read'])}、禁止 {len(p['deny'])}；"
             f"指令：allow {len(c['allow'])} 條、deny {len(c['deny'])} 條")
+
+
+# ---- 信任記錄（#180）----
+def _tnorm(p):
+    p = p.replace("\\", "/")
+    while "//" in p:
+        p = p.replace("//", "/")
+    return p.rstrip("/") or "/"
+
+
+def decide_trust(pol, role, path, ctx):
+    """角色可否對 path 寫入或移除信任記錄 -> (allow|deny, 理由)。
+    政策檔 [trust] 每個角色一組樣式：`{ws}` 等佔位依 ctx 展開；結尾 `/*` 代表「正好一層子資料夾」。
+    沒有該角色的項目、含 `..`、ctx 缺佔位時一律 deny。"""
+    pats = pol.get("trust", {}).get(role)
+    if not pats:
+        return "deny", f"角色 {role} 不可寫入信任記錄（只有 init 與 lead 可以，範圍見政策檔 [trust]）"
+    if ".." in path.replace("\\", "/").split("/"):
+        return "deny", f"{path} 含 ..，拒絕"
+    target = _tnorm(path)
+    ctx = {"worktree_dir": ".worktree", **ctx}
+    for pat in pats:
+        try:
+            exp = _tnorm(pat.format(**ctx))
+        except KeyError:
+            continue
+        if exp.endswith("/*"):
+            parent = exp[:-2]
+            head, _, tail = target.rpartition("/")
+            if head == parent and tail not in ("", ".", "*"):
+                return "allow", ""
+        elif target == exp:
+            return "allow", ""
+    return "deny", f"角色 {role} 不可信任 {path}（範圍見政策檔 [trust]；lead 只管自己的 worktree，init 只信任工作區根與 src）"
 
 
 # ---- 路徑 ----

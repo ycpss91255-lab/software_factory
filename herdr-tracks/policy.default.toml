@@ -12,6 +12,14 @@ deny_write = ["{ws}/src"]
 # 讀寫都禁止：金鑰、各 CLI 的登入與設定檔
 deny = ["~/.ssh", "~/.gnupg", "~/.claude", "~/.codex", "~/.config/gh", "~/.config/agy", "~/.aws"]
 
+# ---- 信任記錄（#180）：誰可以對哪些路徑寫入或移除 claude／codex／agy 的資料夾信任記錄 ----
+# init＝owner 在 init 一次性同意（信任工作區根與 src）；lead 只能管自己建立的 worktree（正好一層，`/*`）。
+# 沒列出的角色（coordinator、builder、tester、reviewer、researcher、supervisor、admin）一律不可寫。
+# {worktree_dir} 預設 .worktree。
+[trust]
+init = ["{ws}", "{ws}/src"]
+lead = ["{ws}/{worktree_dir}/*"]
+
 # ---- 指令：deny（先判定）----
 [[commands.deny]]
 pattern = '\bgit\s+push\b.*(?:^|[\s:/])(?:agent|main)(?:\s|$)'
