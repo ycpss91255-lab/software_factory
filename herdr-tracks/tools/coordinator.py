@@ -174,12 +174,30 @@ def final_report(n, run, machine=None, lines=80):
     return None
 
 
-def refresh(n, run, machine, table, now):
-    """依 herdr 的 lead 狀態更新狀態表（#187），只用 agent list／agent read，不讀 issue 內文與 PR diff。
+def read_report_file(path, n):
+    """讀 lead_run.py 寫的最終回報狀態檔（#206）：回傳屬於 issue n 的合法回報行，檔案不存在、損毀或不是本 issue 的回傳 None。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in reversed(f.read().splitlines()):
+                r = report.parse_report(raw)
+                if r and r["issue"] == n:
+                    return raw.strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def refresh(n, run, machine, table, now, report_file=None):
+    """依 lead 的最終回報與 herdr 的 lead 狀態更新狀態表（#187、#206），不讀 issue 內文與 PR diff。
+    順序：回報狀態檔（agent 關閉後仍在，以回報為準）→ herdr 的 lead 狀態；agent 已閒置或已不在時再讀 pane 最後的回報行。
     回傳 skipped（已有明確回報，不動）、unknown（herdr 讀不到，不動）、alive、reported、abnormal。"""
     row = table.rows.get(n)
     if row and row["state"] not in LIVE_STATES:
         return "skipped"
+    line = read_report_file(report_file, n) if report_file else None
+    if line:
+        table.on_report(line, now)
+        return "reported"
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
         agents = json.loads(out)["result"]["agents"] if rc == 0 else None
@@ -188,19 +206,22 @@ def refresh(n, run, machine, table, now):
     if agents is None:
         return "unknown"
     mine = next((a for a in agents if a.get("name") == lead_name(n)), None)
-    if mine:
-        table.on_agent_status(n, mine.get("agent_status"), now)
+    if mine and mine.get("agent_status") == "working":
+        table.on_agent_status(n, "working", now)
         return "alive"
-    line = final_report(n, run, machine)
+    line = final_report(n, run, machine)   # 閒置、done 或已不在：以 lead 最後印出的回報行為準
     if line:
         table.on_report(line, now)
         return "reported"
+    if mine:
+        table.on_agent_status(n, mine.get("agent_status"), now)
+        return "alive"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
     return "abnormal"
 
 
-def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False):
+def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
@@ -215,6 +236,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
         parts += ["--branch-type", q(branch_type)]
     if no_behavior:
         parts.append("--no-behavior")
+    if report_file:
+        parts += ["--report-file", q(report_file)]   # 最終回報行寫在這裡，coordinator 讀它（#206）
     return " ".join(parts)
 
 
@@ -387,6 +410,11 @@ def _flush_notifications(t):
         out.append(m)
 
 
+def report_file_for(state, n):
+    """coordinator 與 lead 約定的回報狀態檔：狀態表存檔旁的 reports/lead-<n>.report（#206）。"""
+    return os.path.join(os.path.dirname(os.path.abspath(state)), "reports", f"lead-{n}.report")
+
+
 def main(argv=None, run=None, launcher=None, now=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -441,7 +469,7 @@ def main(argv=None, run=None, launcher=None, now=None):
             import lead
             launcher = lead.launch
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator,
-                               a.branch_type, a.no_behavior)
+                               a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue))
         try:
             name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
@@ -516,10 +544,13 @@ def main(argv=None, run=None, launcher=None, now=None):
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
             status = None
-        if status:
+        final = read_report_file(report_file_for(a.state, a.issue), a.issue)
+        if final:   # lead 已寫下最終回報：以回報為準，不論 herdr 的 agent 狀態（#206）
+            t.on_report(final, ts)
+        elif status:
             t.on_agent_status(a.issue, status, ts)
         else:   # wait 失敗（agent 已結束或不存在）：改讀 lead 的實際狀態與最終回報（#187）
-            refresh(a.issue, run, a.machine, t, ts)
+            refresh(a.issue, run, a.machine, t, ts, report_file=report_file_for(a.state, a.issue))
         notes = _flush_notifications(t)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
@@ -531,7 +562,7 @@ def main(argv=None, run=None, launcher=None, now=None):
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
-            refresh(n, run, a.machine, t, ts)
+            refresh(n, run, a.machine, t, ts, report_file=report_file_for(a.state, n))
         for n in sorted(t.rows):   # 已完成卻還沒關閉的 issue：補關（#188）
             res = close_and_record(n, run, a.machine, t, ts)
             if res is not None:

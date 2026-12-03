@@ -98,6 +98,32 @@ def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3}[status]
 
 
+def report_path(box, issue):
+    """lead 最終回報行的狀態檔路徑（#206）：coordinator 讀它，不依賴 herdr 畫面（agent 關閉後畫面就讀不到）。"""
+    return os.path.join(box, f"lead-{issue}.report")
+
+
+def write_report(path, line):
+    """原子寫入一行回報（先寫暫存檔再 replace）；檔案只含回報行（狀態、issue、連結），不含 token 或內文。"""
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f".{os.path.basename(path)}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(line.strip() + "\n")
+    os.replace(tmp, path)
+
+
+def emit_result(res, report_file=None):
+    """輸出結果 JSON（stdout 仍只有這一行 JSON，回報行在其 report 欄位）；有最終回報行（done／blocked／needs-decision）就另寫入狀態檔，等待中（waiting）不寫。"""
+    print(json.dumps(res, ensure_ascii=False))
+    line = res.get("report") if res.get("status") in ("done", "blocked", "needs-decision") else None
+    if line and report_file:
+        try:
+            write_report(report_file, line)
+        except OSError as e:   # 寫不出狀態檔不能讓 lead 的結果遺失：只提示，結果仍照常輸出
+            print(f"警告：無法寫入回報狀態檔：{e}", file=sys.stderr)
+
+
 def evidence_gaps(ev):
     """builder 的本機測試與紅綠證據缺口（#118）；沒有缺口回傳空清單。"""
     if not ev:
@@ -451,6 +477,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--wt-dir", default=".worktree")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", help="完成或上報時通知的 coordinator agent 名稱；沒給就只印出")
+    ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
@@ -504,7 +531,7 @@ def main(argv=None, run=None, home=None):
     except Waiting as w:
         print(json.dumps({"status": "waiting", "reason": w.reason, "detail": w.detail}, ensure_ascii=False))
         return 4
-    print(json.dumps(res, ensure_ascii=False))
+    emit_result(res, a.report_file or report_path(box, a.issue))
     return exit_code(res["status"])
 
 

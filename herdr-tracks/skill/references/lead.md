@@ -75,6 +75,9 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - `[trust] auto_worktrees` 未開啟時，`trust.py --auto-config` 不寫任何信任記錄，只提示「此路徑尚未信任」。
 - 信任分權（#180）：lead 只能對自己建立的 worktree 寫入與移除信任記錄（`worktree-add.sh`、`cleanup.py` 以 `--role lead` 呼叫）；`src` 與工作區根由 owner 的 init 信任。`lead_run.py` 啟動前檢查 `src` 已信任，沒信任就回報 `blocked`（`reason=trust_folder`，結束碼 2）並指向補法，lead 不得自行寫入、也不代按信任提示。
 
+## 最終回報狀態檔（#206）
+`lead_run.py` 結束（done、blocked、needs-decision）時，把 `report` 欄位的那一行回報原子寫入狀態檔：`--report-file` 指定的路徑，沒給就是 `<box>/lead-<issue>.report`。stdout 仍只有一行結果 JSON。coordinator 讀這個檔更新狀態表，不依賴 herdr 畫面（agent 被關閉後讀不到）。等待中（exit 4）不寫檔；寫檔失敗只在標準錯誤提示，結果照常輸出。
+
 ## 完成即關閉（#188）
 - 每個階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後，`lead_run.py` 立即關閉該 agent 的 pane（`herdr agent list` 找名稱完全相符者再 `pane close`）；關閉失敗只記在 `ctx.close_failed`，不影響階段結果。
 - 清理（`cleanup.py`）結束後會列出殘留的本 issue agent；lead 自己與 `i<n>` tab 由 coordinator 在收到 `done` 後關閉，清理留言有說明。
