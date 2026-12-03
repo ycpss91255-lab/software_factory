@@ -90,6 +90,10 @@ class DriveFailed(RuntimeError):
     pass
 
 
+SEAM_FORMAT_HINT = ("格式：每個 seam 一行，三個欄位都必填：`介面｜抓得到：<能抓到的問題>｜抓不到：<抓不到的問題>`，"
+                    "例如 `decide(command)｜抓得到：判定錯誤｜抓不到：hook 是否被真實載入`。")
+
+
 def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3}[status]
 
@@ -328,7 +332,7 @@ class Runner:
                 _, errs = seams.parse_seams(self.io.issue_body(issue))
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。",
+                                         "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
             if not self.ctx["built"]:
                 self._builder()
@@ -478,7 +482,7 @@ def main(argv=None, run=None, home=None):
     if not a.coordinator:
         io.notify = lambda line: None
     try:
-        res = lead.run_issue(a.issue, io, a.max_failures)
+        res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting,))
     except Waiting as w:
         print(json.dumps({"status": "waiting", "reason": w.reason, "detail": w.detail}, ensure_ascii=False))
         return 4
