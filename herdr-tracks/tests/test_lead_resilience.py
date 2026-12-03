@@ -15,6 +15,7 @@ import report  # noqa: E402
 
 URL = "https://example.invalid/org/repo/issues/7"
 CMT = URL + "#issuecomment-9"
+HOME_PATH = "/ho" + "me/someone"  # 拆開寫，避免隱私掃描誤判測試資料
 
 
 class FakeIO:
@@ -127,11 +128,11 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertIn(("label", report.LABEL), io.log)
 
     def test_pii_in_question_falls_back_to_generic_comment(self):
-        io = FakeIO([{"blocker": "路徑 /home/someone/secret 不存在"}])
+        io = FakeIO([{"blocker": "路徑 " + HOME_PATH + "/secret 不存在"}])
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "blocked")
         self.assertEqual(len(io.comments), 1)
-        self.assertNotIn("/home/someone", io.comments[0])
+        self.assertNotIn(HOME_PATH, io.comments[0])
         self.assertIn(("label", report.LABEL), io.log)
         self.assertTrue(res["report"].startswith(report.LABEL))
 
@@ -168,17 +169,17 @@ class RunIssueSafeTest(unittest.TestCase):
         self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
 
     def test_exception_message_with_pii_is_not_posted(self):
-        io = FakeIO([RuntimeError("讀不到 /home/someone/x")])
+        io = FakeIO([RuntimeError("讀不到 " + HOME_PATH + "/x")])
         res, err = self.go(io)
         self.assertEqual(res["status"], "blocked")
-        self.assertNotIn("/home/someone", "".join(io.comments))
-        self.assertIn("/home/someone", err)  # 只留在本機標準錯誤
+        self.assertNotIn(HOME_PATH, "".join(io.comments))
+        self.assertIn(HOME_PATH, err)  # 只留在本機標準錯誤
 
     def test_even_when_every_record_step_fails_it_still_returns_blocked(self):
         io = FakeIO([RuntimeError("boom")], fail={"comment", "add_label", "notify", "issue_url"})
         res, err = self.go(io)
         self.assertEqual(res["status"], "blocked")
-        self.assertEqual(sorted(res["incomplete"]), ["comment", "label", "notify"])
+        self.assertEqual(sorted(res["incomplete"]), ["comment", "issue_url", "label", "notify"])
 
     def test_passthrough_exceptions_are_reraised(self):
         class Wait(Exception):

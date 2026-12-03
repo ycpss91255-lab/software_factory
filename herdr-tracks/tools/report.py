@@ -103,6 +103,46 @@ def validate_escalation(e):
     return errs + _scan(e)
 
 
+DEFAULT_QUESTION = "lead 需要 owner 處理，但上報內容沒有寫出問題；請檢視此 issue 的最新狀態與 lead 的回報。"
+DEFAULT_IMPACT = "由 owner 決定後續流程"
+_DEFAULT_OPTIONS = [
+    {"name": "同意 lead 的建議", "impact": "lead 依建議繼續流程"},
+    {"name": "不同意，由 owner 另行指示", "impact": "流程維持暫停，等 owner 指示後再繼續"},
+]
+_SEAM_OPTIONS = [
+    {"name": "補齊 Test seams 後重跑", "impact": "owner 在 issue 補上「## Test seams」，lead 重跑同一指令即可接續"},
+    {"name": "同意本 issue 不設 Test seams", "impact": "owner 說明理由並記錄決策，lead 以略過 seams 檢查（--no-behavior）的方式繼續"},
+]
+
+
+def _norm_option(o):
+    """選項正規化：字串視為只有名稱；缺 impact 補預設；無法辨識回 None。"""
+    if isinstance(o, str) and o.strip():
+        return {"name": o.strip(), "impact": DEFAULT_IMPACT}
+    if isinstance(o, dict) and str(o.get("name") or "").strip():
+        return {"name": str(o["name"]).strip(), "impact": str(o.get("impact") or "").strip() or DEFAULT_IMPACT}
+    return None
+
+
+def fill_escalation_defaults(e):
+    """補齊上報缺漏的欄位（#186）：缺問題、選項、建議時用預設內容，讓 lead 的上報不因缺欄位而例外。
+
+    只補不改：已完整的欄位原樣保留；回傳新物件，不修改輸入。
+    """
+    e = dict(e)
+    if not str(e.get("question") or "").strip():
+        e["question"] = DEFAULT_QUESTION
+    if e.get("kind") == "needs_decision":
+        raw = e.get("options")
+        opts = [x for x in (_norm_option(o) for o in (raw if isinstance(raw, list) else [])) if x]
+        if not opts:
+            opts = [dict(o) for o in (_SEAM_OPTIONS if e.get("decision_kind") == "seam_change" else _DEFAULT_OPTIONS)]
+        e["options"] = opts
+        if not str(e.get("recommendation") or "").strip():
+            e["recommendation"] = f"建議採用「{opts[0]['name']}」"
+    return e
+
+
 def format_decision_request(e, date):
     """決策請求留言（格式依 #16 的「owner 決定」標題慣例；結尾 JSON 區塊由 handoff.render 另加）。"""
     errs = validate_escalation(e)
