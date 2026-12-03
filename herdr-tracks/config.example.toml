@@ -52,9 +52,11 @@ builder    = "ycpss91256-agent"
 # 可省略；worktree 資料夾信任（#168）。實測 claude 的信任不涵蓋子資料夾，每個 issue 的新 worktree 都要各自信任。
 # [trust]
 # auto_worktrees = false           # true = 同意工具在建立 worktree 時，對該路徑自動寫入信任記錄（寫前備份，清理時移除）；預設 false
-# roots = ["<name>_ws/.worktree"]  # 只允許在這些根目錄之下自動信任；沒填就用 [workspace] ws_dir 的 .worktree
+# roots = ["<name>_ws"]            # 只允許在這些根目錄之下自動信任；沒填就用 [workspace] ws_dir（整個工作區，#180）。能寫哪些路徑由角色決定（見政策檔 [trust]）
 # kinds = ["claude", "codex", "agy"]  # 要處理的 agent CLI
-# 使用：建立 worktree 前設定環境變數 HERDR_TRACKS_CONFIG=<此設定檔路徑>，worktree-add.sh 建好後會呼叫 trust.py
+# 使用：建立 worktree 前設定環境變數 HERDR_TRACKS_CONFIG=<此設定檔路徑>，worktree-add.sh 建好後會以 lead 角色呼叫 trust.py
+# 角色分權（#180）：owner 在 init 一次性信任 <name>_ws 與 <name>_ws/src（trust.py --role init --ws …）；
+# lead 只能管自己建立的 .worktree/<名稱>；其他角色不可寫入任何信任記錄。
 
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]

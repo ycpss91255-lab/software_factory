@@ -47,7 +47,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 
 ## 資料夾信任（#160）
 
-有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：**只認路徑本身**有記錄才算 ✓（上層有記錄不算，#168）；`.worktree` 根目錄另看 `[trust] auto_worktrees`：開啟 ✓（建立 worktree 時自動信任），未開啟 ✗ 並提示補法。沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
+有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：**只認路徑本身**有記錄才算 ✓（上層有記錄不算，#168）；工作區根與 `src`（lead 的工作目錄，#180）各一列，補法是 owner 的 init 步驟（`trust.py --role init --ws <ws> --path …`）；`.worktree` 根目錄另看 `[trust] auto_worktrees`：開啟 ✓（建立 worktree 時自動信任），未開啟 ✗ 並提示補法。沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
 
 ## 行為保證
 

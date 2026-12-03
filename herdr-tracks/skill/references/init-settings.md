@@ -40,12 +40,22 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 流程：
 
-1. 列出要信任的路徑：`<name>_ws/src` 與每個 `.worktree/<branch>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
-2. 先 dry-run：`python3 herdr-tracks/tools/trust.py --path <ws 絕對路徑> --kinds claude,codex,agy`，列出將修改的檔案與內容，**不寫入**。
+1. 列出要信任的路徑：`<name>_ws`、`<name>_ws/src`（lead 的工作目錄）與每個 `.worktree/<branch>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
+2. 先 dry-run：`python3 herdr-tracks/tools/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
 3. 問使用者是否同意；同意才加 `--apply`。寫入前備份為 `<檔>.bak-<時間>`、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
 4. 不寫任何 token，工具只動信任相關的鍵。
 
-**每個 worktree 各自信任（#168）：** 在設定檔 `[trust]` 設 `auto_worktrees = true`，代表你同意工具在 `roots`（預設 `<name>_ws/.worktree`）之下建立 worktree 時，對該路徑自動寫入信任記錄。做法：
+**角色分權（#180）：** 信任記錄的寫入權限依角色分開，與你同意的範圍一一對應（範圍定義在政策檔 `[trust]`，`policy.decide_trust` 判定）：
+
+| 角色 | 可信任的路徑 | 方式 |
+|---|---|---|
+| owner（init，一次性同意） | `<name>_ws` 與 `<name>_ws/src` | `trust.py --role init --ws <ws> --path …`，預設 dry-run，`--apply` 才寫入 |
+| issue lead | 自己建立的 `<name>_ws/.worktree/<名稱>`（正好一層） | `worktree-add.sh` 與 `cleanup.py` 以 `--role lead` 呼叫；不可動 `src` 與工作區根 |
+| coordinator、builder、tester、reviewer、researcher | 無 | 一律拒絕（結束碼 2） |
+
+沒給 `--role` 且沒給 `--auto-config` 時視為 owner 手動執行（舊行為，不限路徑）；`--auto-config` 一律以 lead 執行；`--role init`、`--role lead` 需要 `--ws`（或 `--auto-config` 設定檔的 `[workspace] ws_dir`）。lead 啟動前 `lead_run.py` 會確認 `src` 已信任，沒信任就回報 blocked（`reason=trust_folder`）並指向 init 補法，不自己寫。這是政策層的輔助防線，真正的隔離由 docker 沙箱（#154）提供。
+
+**每個 worktree 各自信任（#168）：** 在設定檔 `[trust]` 設 `auto_worktrees = true`，代表你同意工具在 `roots`（預設整個 `<name>_ws`，#180）之下建立 worktree 時，對該 worktree 路徑自動寫入信任記錄。做法：
 - 建立 worktree 前設定 `HERDR_TRACKS_CONFIG=<設定檔路徑>`，`worktree-add.sh` 建好後呼叫 `trust.py --auto-config`；`auto_worktrees` 預設 false，沒開就不寫，只提示「此路徑尚未信任」。
 - 路徑不在 `roots` 之下（含 `..` 逃逸）一律拒絕；寫前備份、冪等；失敗只警告，不影響 worktree 建立。
 - 清理時（`cleanup.py --trust-script`）移除該 worktree 的信任記錄（精確比對，不動上層與其他路徑）。
