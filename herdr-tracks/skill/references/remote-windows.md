@@ -60,9 +60,16 @@ python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --sc
 
 - 遠端 `~/.claude.json` 含非 cp950 字元，用 Python 讀寫時要明確指定 UTF-8（`python -X utf8`、`encoding="utf-8"`），否則 `UnicodeDecodeError`
 - 路徑是 `C:\...` 形式；信任工具把反斜線視同 `/` 比對並不分大小寫，寫入 TOML 時會跳脫反斜線
+- `trust.py` 的輸出在 Windows 預設 cp950 的 stdout 會因 `✓`／`✗` 而 `UnicodeEncodeError`：工具啟動時已把 stdout 與 stderr 設成 UTF-8（容錯），不需要另外設定 `PYTHONIOENCODING`（#198）
+- claude 的專案 key：真實 `.claude.json` 的 key 絕大多數是斜線形式（`C:/…`），工具寫入 Windows 路徑時統一用斜線形式；比對時斜線、反斜線、大小寫視為同一路徑，既有的反斜線 key 也算已信任（冪等）。codex 的 TOML 與 agy 的 JSON 維持原有跳脫。
+- **待真實環境驗證：** claude 是否把斜線 key 視為已信任（不再詢問），需在 Windows 以真實 claude 實測；步驟：以 `--role init --apply` 寫入某資料夾後，在該資料夾啟動 claude，確認不出現信任提示。實測前不要假設。
 - 目前預檢只檢查本機；遠端請在遠端的 herdr pane 內執行 `python herdr-tracks\tools\trust.py --path <遠端 ws>`（先 dry-run，再 `--apply`）
 - 實測：遠端 claude 已有信任記錄的格式；codex 的設定檔存在但沒有任何 `trust_level` 項目，需要寫入
 
 ## 金鑰設定可省略（#199）
 
 設定檔 `[machine] ssh_key` 可省略。省略時預檢與 driver 的 ssh／scp 都不帶 `-i`，由 `~/.ssh/config` 的 IdentityFile 決定使用哪把金鑰。設了 `ssh_key` 但檔案不存在時，預檢改為不帶 `-i` 測試登入：登入成功只警告、登入失敗才判 ✗；但 driver 仍會依設定帶 `-i`，所以請更新或移除該設定（driver 對不存在金鑰的處理不在本次範圍）。輸出中的家目錄一律顯示為 `<home>`。
+
+## 遠端刪除被占用時結束碼仍為 0（#197）
+
+實測：資料夾是某個 pane 的工作目錄時，`rmdir /s /q` 內容刪光、資料夾刪不掉，結束碼為 0。`cleanup.py` 刪除後會用 `if exist` 驗證並重試一次；仍存在就記為失敗並說明原因。補法：先關閉占用的 pane 再刪（關閉後即可成功）。

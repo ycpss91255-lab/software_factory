@@ -49,10 +49,21 @@ def agent_status(name):
     return json.loads(p.stdout)["result"]["agent"]["agent_status"]
 
 
+def _blank(text):
+    return not (text or "").strip()
+
+
 def screen(name, lines=80):
-    p = subprocess.run([*hbase(), "agent", "read", name, "--source", "recent-unwrapped", "--lines", str(lines)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return p.stdout
+    """讀取被擋 agent 的畫面。優先 visible（Windows 的 recent-unwrapped 幾乎全空白，#196），
+    visible 為空才退回 recent-unwrapped。只讀不按鍵。"""
+    def read(*args):
+        p = subprocess.run([*hbase(), "agent", "read", name, *args],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return p.stdout
+    text = read("--source", "visible")
+    if _blank(text):
+        text = read("--source", "recent-unwrapped", "--lines", str(lines))
+    return text
 
 
 # agent 啟動或執行中被擋時的原因歸類：(reason, 比對規則, 補法)。由上而下第一個符合者為準；可擴充。
@@ -249,8 +260,13 @@ def ensure_agent(a):
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
-        r = herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "80", check=False)
-        text = redact(r.get("raw") or r.get("result", {}).get("text", "") if isinstance(r, dict) else "")
+        def _pane_text(*args):
+            r = herdr("pane", "read", pane, *args, check=False)
+            return (r.get("raw") or r.get("result", {}).get("text", "")) if isinstance(r, dict) else ""
+        text = _pane_text("--source", "visible")  # #196：visible 優先，空白才退回 recent-unwrapped
+        if _blank(text):
+            text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
+        text = redact(text)
         c = classify_block(text)
         raise StartBlocked(c["reason"], c["hint"], text)  # 只讀不按鍵：不代使用者確認任何提示
 

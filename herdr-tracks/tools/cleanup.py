@@ -84,7 +84,9 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         rw = remote_worktree.replace("/", "\\")
         if "\\.worktree\\" in rw:   # 只允許刪 .worktree 底下的資料夾，絕不動 src
             items.append({"kind": "remote_worktree", "id": remote_worktree, "name": rw,
-                          "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}"']})
+                          "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}"'],
+                          # rmdir 在資料夾被 pane 或程序占用時會回 0 卻沒刪掉（#197），刪後以 if exist 驗證
+                          "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
         else:
             skipped.append({"what": f"遠端 worktree {rw}", "reason": "不在 .worktree 底下，不刪除"})
     if box and box_files:
@@ -98,7 +100,29 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     return {"allowed": True, "reason": "", "items": items, "skipped": skipped}
 
 
-def execute(p, run, dry_run=True, remove=os.remove):
+STILL_EXISTS = "仍存在（可能被 pane 或程序占用；請先關閉占用的 pane 或程序再重試）"
+
+
+def _delete_verified(it, run):
+    """執行刪除並驗證路徑已消失；仍存在就重試一次。回傳 (rc, 輸出)。"""
+    rc, out = run(it["command"])
+    for attempt in range(2):
+        vrc, _ = run(it["verify"])
+        if vrc == 0:
+            return rc, out
+        if attempt == 0:
+            rc, out = run(it["command"])
+    return 1, f"{it['name']} {STILL_EXISTS}；刪除指令輸出：{out.strip()[:120]}"
+
+
+def _worktree_gone(out, exists):
+    """worktree-prune.sh 宣稱「已刪除：<路徑>」的路徑必須真的不存在；保留的項目（警告）不算失敗。"""
+    left = [ln[len("已刪除："):].strip() for ln in out.splitlines() if ln.startswith("已刪除：")]
+    still = [x for x in left if x and exists(x)]
+    return still
+
+
+def execute(p, run, dry_run=True, remove=os.remove, exists=os.path.exists):
     """執行計畫。dry-run 只對 worktree 跑預覽（--dry-run，唯讀）；其餘項目一律不動。單項失敗繼續。
     run(cmd) -> (returncode, 輸出)。"""
     results = []
@@ -123,7 +147,14 @@ def execute(p, run, dry_run=True, remove=os.remove):
                 results.append({**base, "status": "dry-run"})
             continue
         try:
-            rc, out = run(it["command"])
+            if it.get("verify"):
+                rc, out = _delete_verified(it, run)
+            else:
+                rc, out = run(it["command"])
+                if rc == 0 and it["kind"] == "worktree":
+                    still = _worktree_gone(out, exists)
+                    if still:
+                        rc, out = 1, "；".join(f"{x} {STILL_EXISTS}" for x in still)
         except Exception as e:   # 單項例外也不中止其餘清理，記錄成失敗
             rc, out = 1, f"{type(e).__name__}：{e}"
         results.append({**base, "status": "done" if rc == 0 else "failed", "output": out})

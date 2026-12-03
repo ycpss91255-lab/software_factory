@@ -10,6 +10,7 @@
 - agent 啟動被擋（herdr 回 `agent_not_ready`／`blocked during startup`）或執行中 blocked 時，driver 會讀 pane 最後 80 行、遮蔽 token，歸類後以 exit 3 回報 `{"status":"blocked","reason":…,"hint":…,"screen":…}`；driver 只讀不按鍵，不代使用者確認任何提示。
   - `reason`：`trust_folder`（資料夾未信任，補法見 init 的信任步驟）、`outside_cwd`（讀取工作目錄外）、`login_required`（CLI 未登入）、`unknown`（讀 `screen` 判斷）。
   - 歸類規則集中在 `herdr_drive.BLOCK_RULES`，新增提示樣式只需加一列；處理完後以相同參數重跑即可接續。
+- 讀取被擋畫面的來源（#196）：Windows 上 `agent read --source recent-unwrapped` 常只回空白，同一個 pane 用 `--source visible`（或 `pane read`）才讀得到完整對話框。driver 與 coordinator 都先讀 `visible`，空白才退回 `recent-unwrapped`；兩者都只讀不按鍵，讀到的內容一律先經 `redact`。注意已結束的 agent 另當別論：讀最後回報仍用 `recent-unwrapped`（需要完整對話，`--lines` 要夠大）。
 - `herdr machine reconnect` 與 `herdr machine add` 需使用者互動輸入密碼，agent 不代跑。
 - 遠端 gh 帳號需在遠端自己登入。
 - herdr 轉發連線失敗不代表遠端沒套用變更；重試前先檢查遠端狀態。
