@@ -26,3 +26,14 @@ class ProtectHookTests(unittest.TestCase):
             self.assertEqual(verdict, "deny", command)
             self.assertIn('主線', reason)
             self.assertNotIn("<workdir>", reason)
+
+    def test_force(self):
+        from protect import decide
+
+        for command in ('git push origin feature/topic',):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in ('git push --force origin feature/topic', 'git push -f origin feature/topic', 'git push --force-with-lease=feature/topic origin feature/topic', 'git push origin +HEAD:feature/topic'):
+            verdict, reason = decide(command)
+            self.assertEqual(verdict, "deny", command)
+            self.assertIn('force', reason)
+            self.assertNotIn("<workdir>", reason)
