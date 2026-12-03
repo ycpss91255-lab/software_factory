@@ -42,6 +42,7 @@ class WsCase(unittest.TestCase):
         git(self.src, "checkout", "-q", "-b", "main")
         self.commit(self.src, "README", "init")
         git(self.src, "push", "-q", "-u", "origin", "main")
+        git(self.src, "remote", "set-head", "origin", "main")   # 預設分支由 origin/HEAD 決定（#185）
         os.makedirs(os.path.join(self.ws, ".worktree"))
 
     def commit(self, repo, name, content):

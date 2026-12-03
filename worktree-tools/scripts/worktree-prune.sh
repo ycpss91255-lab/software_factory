@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# 清理已併入 main 的 worktree 與本機分支（#36，佈局見 #26）
+# 清理已併入預設分支的 worktree 與本機分支（#36，佈局見 #26）
 # 用法：worktree-prune.sh <name_ws> [--dry-run]
 #       worktree-prune.sh <name_ws> --branch <分支> [--closed-unmerged] [--dry-run]
-# 判斷依據：git branch --merged main（只用 merge commit 合併，見 #8）
+# 判斷依據：git branch --merged <預設分支>（只用 merge commit 合併，見 #8）；預設分支由 WT_BASE 或 origin/HEAD 決定，不寫死 main（#185）
 # 安全條件：有未提交變更或未推送提交的 worktree 不刪，輸出警告。
 # --closed-unmerged：PR 關閉但未合併時的手動清理（唯一會用 branch -D 的情形，仍遵守上面的安全條件）。
-# 只處理 <name_ws>/<WT_DIR_NAME>（預設 .worktree）底下的 worktree，從不動 src 與 main。
+# 只處理 <name_ws>/<WT_DIR_NAME>（預設 .worktree）底下的 worktree，從不動 src 與預設分支。
 # 穩健化（#161）：不用 rm、不問互動式提示；每個 git 刪除動作都有逾時（WT_TIMEOUT 秒，預設 60），逾時就保留並回報，
 #   絕不無限等待；被鎖定的 worktree 不動；目錄已消失的登記直接清掉；移除前先補寫入權限（唯讀檔案不會讓刪除卡一半）。
 #   順序：移除 worktree → 刪本機分支 → 最後 prune；單一 worktree 失敗不中止其餘。
 set -u
 export GIT_TERMINAL_PROMPT=0
 
-BASE="${WT_BASE:-main}"
 WT_DIR="${WT_DIR_NAME:-.worktree}"
 TMO="${WT_TIMEOUT:-60}"
 # 以逾時執行；沒有 timeout 指令時直接執行。逾時的結束碼為 124。
@@ -34,6 +33,16 @@ done
 
 SRC="$WS/src"
 [ -e "$SRC/.git" ] || die 1 "找不到 $SRC（需要 <name>_ws/src 的 git 工作樹）"
+# 預設分支（#185）：WT_BASE 優先；否則取 src 的 origin/HEAD；取不到就報錯，不猜 main。
+resolve_base() {
+  if [ -n "${WT_BASE:-}" ]; then printf '%s\n' "$WT_BASE"; return 0; fi
+  local ref
+  ref=$(git -C "$SRC" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || return 1
+  [ -n "$ref" ] || return 1
+  printf '%s\n' "${ref#origin/}"
+}
+BASE_HINT="無法判定預設分支：請設定環境變數 WT_BASE=<分支>，或在 src 執行 git remote set-head origin -a"
+BASE=$(resolve_base) || die 1 "$BASE_HINT"
 ROOT="$(cd "$WS" && pwd -P)/$WT_DIR/"
 [ "$CLOSED" = 0 ] || [ -n "$ONLY" ] || die 1 "--closed-unmerged 必須搭配 --branch"
 

@@ -293,6 +293,8 @@ class Runner:
             raise DriveFailed("沒有 worktree-add 腳本可用（--add）")
         argv = [self.add, self.ws, self.branch]
         envs = []
+        if self.base:
+            envs.append(f"WT_BASE={self.base}")   # 解析後的預設分支（#185）
         if self.wt_dir != ".worktree":
             envs.append(f"WT_DIR_NAME={self.wt_dir}")
         if self.config:
