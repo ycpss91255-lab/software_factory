@@ -149,12 +149,15 @@ class StatusTable:
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def lead_run_command(config, issue, slug, ws, cwd, base="main", coordinator=None, branch_type=None, no_behavior=False):
+def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
-             "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd), "--base", q(base)]
+             "--slug", q(slug), "--ws", q(ws), "--cwd", q(cwd)]
+    if base:
+        # 只在明確指定時傳遞；沒給就讓 lead_run.py 解析 repo 預設分支（#176、#183）
+        parts += ["--base", q(base)]
     if coordinator:
         parts += ["--coordinator", q(coordinator)]
     if branch_type:
@@ -269,7 +272,7 @@ def main(argv=None, run=None, launcher=None, now=None):
     d.add_argument("--slug", required=True)
     d.add_argument("--ws", required=True)
     d.add_argument("--cwd", required=True)
-    d.add_argument("--base", default="main")
+    d.add_argument("--base", default=None, help="明確指定 base 分支；沒給就由 lead_run.py 解析 repo 預設分支")
     d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),
                    help="分支類型，轉給 lead_run.py；沒給就用它的預設")
     d.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：轉給 lead_run.py 略過 Test seams 檢查")
