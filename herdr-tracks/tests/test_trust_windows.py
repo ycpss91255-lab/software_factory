@@ -36,7 +36,7 @@ class StdoutEncodingTest(unittest.TestCase):
 
     def run_cli(self, args, enc="cp950"):
         env = dict(os.environ, PYTHONIOENCODING=enc)
-        return subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "trust.py")] + args,
+        return subprocess.run([sys.executable, os.path.join(TOOLS, "trust.py")] + args,
                               capture_output=True, env=env)
 
     def test_all_trusted_success_path_does_not_crash_under_cp950(self):
