@@ -34,6 +34,9 @@ reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--reba
 pattern = '\bgh\s+pr\s+merge\b(?!.*--merge\b)'
 reason = "合併必須明確帶 --merge"
 [[commands.deny]]
+pattern = '\bherdr\b.*\bsend-keys\b'
+reason = "不得手動對 pane 送按鍵（含核准提示）；核准一律經 approvals.py，它依政策判定並留稽核紀錄（#205）"
+[[commands.deny]]
 pattern = '\bgh\s+auth\s+(?:switch|token|login|logout|refresh)\b'
 reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh auth token --user 帳號) gh …"
 [[commands.deny]]

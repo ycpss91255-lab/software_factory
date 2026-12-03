@@ -122,3 +122,18 @@ lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked
 | Windows 長路徑、檔案被占用 | 遠端用 `rmdir /s /q`，同樣先關 pane 與 agent，且只允許 `.worktree` 底下；指令有逾時 |
 
 每一步的結果都記錄；單步失敗不中止其餘，最後清理留言的「未清理的項目與原因」列出保留者與原因（鎖定、逾時、未提交、未推送…）。
+
+## 核准提示與按鍵（#205）
+
+builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按鍵**（政策 deny：`herdr … send-keys`），一律經 `tools/approvals.py handle`：
+
+| 提示 | 判定依據 | 結果 |
+|---|---|---|
+| 指令核准（codex 的 `Would you like to run the following command?`） | `policy.decide_command`，角色是發出提示的 agent 的角色 | allow → 送 `y`（單次）；deny → 送 `esc` 並記錄；未涵蓋或解析不出指令 → 不按鍵、上報 |
+| 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny → `esc`；未涵蓋或解析不出路徑 → 不按鍵、上報 |
+| 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 `init-settings.md`、#180） |
+
+- 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
+- 每次判定寫一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`：時間、角色、類型、動作、判定、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落（只寫角色，不寫 agent 名稱）。
+- **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（codex、claude 都支援），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
+- 這是以指令文字判斷的輔助防線（見上），不能取代伺服器端保護與沙箱（#154）。

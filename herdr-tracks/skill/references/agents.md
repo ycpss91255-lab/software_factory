@@ -27,6 +27,8 @@
 
 ## 注意事項
 
+- **按鍵一律經 `approvals.py`（#205）**：上表的按鍵是實測紀錄；lead 不得手動送，由 `approvals.py` 依政策判定後只送 `y`、`4`、`esc`，見 `boundaries.md`。
+
 - **按鍵後不要立刻信任 `agent wait`**：送出 `y` 或 `4` 之後第一次 `wait` 仍可能回 `blocked`（狀態更新有延遲），要輪詢 `agent get` 直到不是 `blocked`。
 - `agent prompt --wait --until blocked --until done` 可同時等待兩種結果。
 - claude 的信任資料夾提示是持久的信任決定，driver 遇到只回報 `blocked`（結束碼 3），由使用者處理。
@@ -43,3 +45,16 @@
 
 - `herdr_drive.py` 的 `--model`、`--effort` 依 `--kind` 轉成上表的旗標，接在 `herdr agent start … --` 之後；**沒指定就不傳**。
 - codex 的 effort 之後若查到可靠的設定方式，補進 `tools/herdr_drive.py` 的 `EFFORT_FLAG` 與此表即可，不需改其他地方。
+
+## 核准與沙箱旗標（以各 CLI 的 `--help` 實查，2026-12-04，#205）
+
+| 項目 | claude | codex | agy |
+|---|---|---|---|
+| 核准模式 | `--permission-mode <acceptEdits｜auto｜bypassPermissions｜manual｜dontAsk｜plan>` | `-a, --ask-for-approval <on-request｜never>`；`--approve-for-me`（自動審核核准請求） | `--mode <accept-edits｜auto｜plan>` |
+| 沙箱 | 未見獨立沙箱旗標 | `-s, --sandbox <read-only｜workspace-write｜danger-full-access>` | `--sandbox`（終端機限制） |
+| 略過所有核准（**本工具一律不用**） | `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` |
+| 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | 未知（沒有查到對應旗標） |
+| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request`（+ `--add-dir`） | 無 |
+
+- codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
+- agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。

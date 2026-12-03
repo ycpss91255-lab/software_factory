@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
+import approvals  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -81,9 +83,9 @@ REQUIRED_CHECKS = {
 class Waiting(Exception):
     """驅動中的 agent 需要處理（blocked）或還在工作（running）；lead 處理後重跑同一個指令即可接續。"""
 
-    def __init__(self, reason, detail=""):
+    def __init__(self, reason, detail="", approve_cmd=None):
         super().__init__(f"{reason}: {detail}")
-        self.reason, self.detail = reason, detail
+        self.reason, self.detail, self.approve_cmd = reason, detail, approve_cmd
 
 
 class DriveFailed(RuntimeError):
@@ -212,6 +214,7 @@ class Runner:
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
         self.settings = resolved.get("agent_settings") or {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None}
+        self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")   # 核准稽核紀錄（#205）
 
     # ---- 名稱 ----
     def builder_name(self):
@@ -242,6 +245,9 @@ class Runner:
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
                 "--cwd", cwd, "--box", self.box, "--poll-s", "480"]
+        if role == "coding":
+            # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
+            argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]
@@ -256,10 +262,18 @@ class Runner:
             self._close_agent(name)   # 階段結果已收齊：立即關閉這個 agent，不保留（#188）
             return data["result"]
         if rc == 3:
-            raise Waiting("blocked", data.get("screen", ""))
+            raise Waiting("blocked", data.get("screen", ""), self.approve_cmd(name, kind, role))
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def approve_cmd(self, name, kind, role):
+        """給 lead 處理核准提示的指令（#205）：依政策判定後才回應，並留稽核紀錄；不含 token。"""
+        argrole = "builder" if role == "coding" else ("tester" if role == "tester" else "reviewer")
+        parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
+                 "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
+                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--audit-file", self.audit_file]
+        return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
     def _close_agent(self, name):
         """關閉剛完成階段的 agent pane（只關名稱完全相符者）；任何失敗只記錄，不影響階段結果。
@@ -430,6 +444,7 @@ class Runner:
 
     def bind(self, io):
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
+        io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
         return io
 
 
@@ -529,7 +544,10 @@ def main(argv=None, run=None, home=None):
     try:
         res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting,))
     except Waiting as w:
-        print(json.dumps({"status": "waiting", "reason": w.reason, "detail": w.detail}, ensure_ascii=False))
+        out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
+        if w.approve_cmd:
+            out["approve_cmd"] = w.approve_cmd
+        print(json.dumps(out, ensure_ascii=False))
         return 4
     emit_result(res, a.report_file or report_path(box, a.issue))
     return exit_code(res["status"])

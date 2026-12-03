@@ -38,8 +38,10 @@ def prompt(issue, config_path, cmd=None):
     有 cmd（lead_run.py 的完整指令，#164）時，改為要求執行該指令並依結束碼處理。"""
     if cmd:
         return (f"你是 issue #{issue} 的 lead。在這個 pane 執行下列指令，並依結束碼處理：\n{cmd}\n"
-                f"結束碼 0 = 完成，4 = 驅動中的 agent 需要處理或仍在工作（讀 stdout 的 reason 與 detail：blocked 就依 references/agents.md 的"
-                f"單次批准準則處理畫面，信任資料夾的提示回報給使用者；running 就直接重跑），處理後以相同指令重跑即可接續，不會重複交派；"
+                f"結束碼 0 = 完成，4 = 驅動中的 agent 需要處理或仍在工作（讀 stdout 的 reason 與 detail：blocked 且有 approve_cmd 就執行那個"
+                f"指令（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
+                f"不要自己手動送按鍵；結束碼 3 或信任資料夾的提示就依 references/lead.md 上報給使用者；running 就直接重跑），"
+                f"處理後以相同指令重跑即可接續，不會重複交派；"
                 f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。"
@@ -100,6 +102,18 @@ def _block(issue, status, pr, sha, decisions, blockers, nxt):
             "status": status, "decisions": decisions, "blockers": blockers, "next": nxt, "task_hash": ""}
 
 
+def _audit_text(io, issue):
+    """核准紀錄段落（#205）：io 提供 audit_section 才附上；讀取失敗或沒有紀錄一律當作沒有，不影響流程。"""
+    fn = getattr(io, "audit_section", None)
+    if not fn:
+        return ""
+    try:
+        sec = fn(issue)
+    except Exception:  # noqa: BLE001 — 稽核段落是附加資訊
+        return ""
+    return ("\n\n" + sec.strip()) if sec and sec.strip() else ""
+
+
 def run_issue(issue, io, max_failures=MAX_FAILURES):
     """一個 issue 的完整流程；回傳 {"status": done|blocked|needs-decision, "report": 一行回報}。"""
     failures = 0
@@ -121,6 +135,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併或清理失敗：{e}"}}
         else:
             prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{m['pr']}），清理完成。"
+            prose += _audit_text(io, issue)   # 核准紀錄（#205）：有紀錄才附上，失敗不影響完成
             url = io.comment(issue, handoff.render(prose, _block(
                 issue, "ok", m["pr"], m.get("head_sha"), [d.get("summary", "") for d in act["decisions"]], [], "無")))
             line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
