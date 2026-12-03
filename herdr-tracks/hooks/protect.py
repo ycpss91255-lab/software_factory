@@ -39,6 +39,20 @@ def decide(command):
                     destination = ref.lstrip("+").rsplit(":", 1)[-1]
                     if destination.removeprefix("refs/heads/") in {"agent", "main"}:
                         return "deny", "禁止直接 push 到主線"
+        if words[:2] == ["gh", "api"]:
+            args = words[2:]
+            for index, arg in enumerate(args):
+                option, _, value = arg.partition("=")
+                if option in {"-f", "-F", "--field", "--raw-field", "--input"}:
+                    return "deny", "gh api 只允許唯讀查詢"
+                if option in {"-X", "--method"} and not value:
+                    value = args[index + 1] if index + 1 < len(args) else ""
+                elif option.startswith("-X"):
+                    value = arg[2:]
+                if value.upper() in {"PATCH", "PUT", "DELETE", "POST"} and (
+                    option.startswith("-X") or option == "--method"
+                ):
+                    return "deny", "gh api 只允許唯讀查詢"
     return "allow", ""
 
 
