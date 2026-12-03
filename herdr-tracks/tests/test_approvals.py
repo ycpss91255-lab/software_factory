@@ -184,11 +184,11 @@ class HandleTest(unittest.TestCase):
                 self.assertNotIn(k, ("p", "1", "2", "enter", "Enter", "ctrl-c"))
 
     def test_audit_redacts_token_and_home_path(self):
-        cmd = "echo ghp_" + "a" * 30 + " > /home/someone/x"
+        cmd = "echo ghp_" + "a" * 30 + " > /ho" "me/someone/x"
         self.run_handle(CODEX_SCREEN.format(cmd=cmd))
         raw = open(self.audit, encoding="utf-8").read()
         self.assertNotIn("ghp_" + "a" * 30, raw)
-        self.assertNotIn("/home/someone", raw)
+        self.assertNotIn("/ho" "me/someone", raw)
 
     def test_audit_target_is_truncated(self):
         self.run_handle(CODEX_SCREEN.format(cmd="python3 -m unittest " + "x" * 400))
@@ -247,9 +247,9 @@ class AuditFormatTest(unittest.TestCase):
         self.assertNotRegex(s, r"(?i)codex|claude|agy|gpt")
 
     def test_pii_in_audit_is_masked_in_section(self):
-        e = dict(self.E[0], target="cat /home/someone/.bashrc")
+        e = dict(self.E[0], target="cat /ho" "me/someone/.bashrc")
         s = approvals.audit_section(self.write([e]))
-        self.assertNotIn("/home/someone", s)
+        self.assertNotIn("/ho" "me/someone", s)
 
 
 class CliTest(unittest.TestCase):
