@@ -429,6 +429,26 @@ def check_policy(add, cfg, settings_files=None):
             f"自行把 herdr-tracks/hooks/{hook} 加進 Claude 設定的 PreToolUse（步驟見 references/hooks.md；預檢不會替你安裝）")
 
 
+def _home_masked(path):
+    """顯示用：家目錄換成 <home>，避免印出使用者名稱。"""
+    home = os.path.expanduser("~")
+    return path.replace(home, "<home>", 1) if home and path.startswith(home) else path
+
+
+def check_ssh_key(add, key_cfg, key_exists, login_ok):
+    """SSH 私鑰檢查（#199）。ssh_key 可省略；設了但檔案不存在時，免密碼登入成功只是警告，登入失敗才是 ✗。"""
+    if not key_cfg:
+        return
+    shown = _home_masked(os.path.expanduser(key_cfg))
+    if key_exists:
+        add(True, "SSH 私鑰存在", shown)
+    elif login_ok:
+        add(True, "SSH 私鑰檔不存在（警告）", f"{shown}；免密碼登入仍成功，走的是 ssh config 的其他金鑰",
+            "更新設定檔的 ssh_key，或移除該設定")
+    else:
+        add(False, "SSH 私鑰存在", shown, f"ssh-keygen -t ed25519 -f {shown}")
+
+
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, settings_files=None):
     """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
@@ -525,16 +545,18 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         rc, out, _ = run(["herdr", "machine", "list", "--json"])
         got = [x for x in (json.loads(out) if rc == 0 and out else []) if x.get("label") == m["label"]]
         add(bool(got and got[0].get("enabled")), f"herdr machine：{m['label']}", "", f"herdr machine add {m['ssh_target']} --label {m['label']}")
-        key = os.path.expanduser(m.get("ssh_key", ""))
-        add(os.path.exists(key), "SSH 私鑰存在", key, f"ssh-keygen -t ed25519 -f {key}")
-        rc, out, err = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], "echo ok"])
+        key_cfg = m.get("ssh_key", "")
+        key = os.path.expanduser(key_cfg) if key_cfg else ""
+        sshi = ["-i", key] if key and os.path.exists(key) else []   # 金鑰沒設或不存在就不帶 -i，交給 ssh config（#199）
+        rc, out, err = run(["ssh", *sshi, *SSHQ, m["ssh_target"], "echo ok"])
+        check_ssh_key(add, key_cfg, bool(sshi), rc == 0)
         add(rc == 0, "SSH 免密碼登入", "" if rc == 0 else "被拒絕", "把公鑰加進遠端（管理員帳號寫 C:\\ProgramData\\ssh\\administrators_authorized_keys）")
         rc, out, _ = run(["herdr", "--machine", m["label"], "agent", "list"])
         fwd_ok = rc == 0
         add(rc == 0, "遠端 herdr 轉發", "", "遠端需先啟動 herdr；必要時 herdr machine reconnect")
         # 遠端 CLI 檢查走 ssh（遠端預設 shell 為 cmd）
         for k in sorted(need | {"git", "gh"}):
-            rc, out, _ = run(["ssh", "-i", key, *SSHQ, m["ssh_target"], f"where {k}"])
+            rc, out, _ = run(["ssh", *sshi, *SSHQ, m["ssh_target"], f"where {k}"])
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
         # 遠端 forge 帳號：在 herdr 遠端 pane（互動 session）內檢查；只看登入狀態、權限、scope，不讀取、不輸出 token。
         # 不能走 SSH：Windows 的 gh token 在 keyring，非互動 session 讀不到，會誤判（#103）

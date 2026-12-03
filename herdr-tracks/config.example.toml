@@ -66,5 +66,5 @@ builder    = "ycpss91256-agent"
 [machine]
 label       = "Windows"                # herdr machine add 時的 label
 ssh_target  = "<user>@<host>"
-ssh_key     = "~/.ssh/id_ed25519_herdr"
+ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略；省略時不帶 -i，由 ssh config 決定金鑰（#199）
 remote_home = "C:/Users/<user>"

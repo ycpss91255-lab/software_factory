@@ -49,7 +49,7 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 [machine]               # 可省略；要在遠端跑才填
 label       = "Windows"                 # herdr machine add 時的 --label
 ssh_target  = "user@host"
-ssh_key     = "~/.ssh/id_ed25519_herdr"
+ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略（#199）：省略時預檢不檢查私鑰檔，登入與遠端指令不帶 -i，交給 ssh config
 remote_home = "C:/Users/<user>"
 ```
 
