@@ -62,3 +62,7 @@ python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --sc
 - 路徑是 `C:\...` 形式；信任工具把反斜線視同 `/` 比對並不分大小寫，寫入 TOML 時會跳脫反斜線
 - 目前預檢只檢查本機；遠端請在遠端的 herdr pane 內執行 `python herdr-tracks\tools\trust.py --path <遠端 ws>`（先 dry-run，再 `--apply`）
 - 實測：遠端 claude 已有信任記錄的格式；codex 的設定檔存在但沒有任何 `trust_level` 項目，需要寫入
+
+## 金鑰設定可省略（#199）
+
+設定檔 `[machine] ssh_key` 可省略。省略時預檢與 driver 的 ssh／scp 都不帶 `-i`，由 `~/.ssh/config` 的 IdentityFile 決定使用哪把金鑰。設了 `ssh_key` 但檔案不存在時，預檢改為不帶 `-i` 測試登入：登入成功只警告、登入失敗才判 ✗；但 driver 仍會依設定帶 `-i`，所以請更新或移除該設定（driver 對不存在金鑰的處理不在本次範圍）。輸出中的家目錄一律顯示為 `<home>`。

@@ -34,7 +34,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | 佈局：worktree 目錄名與分支名一致 | 目錄名必須是分支名且 `/` 轉 `-`：用 `worktree-add.sh` 重建 |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
-| SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md） |
+| SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md）。`ssh_key` 可省略；設了但檔案不存在時，若免密碼登入成功只顯示警告「SSH 私鑰檔不存在（警告）」（走的是 ssh config 的其他金鑰），請更新或移除設定；登入也失敗才是 ✗（#199） |
 | SSH 免密碼登入 | 把公鑰加進遠端的 authorized_keys；管理員群組帳號要寫 `administrators_authorized_keys`（見 remote-windows.md） |
 | 遠端 herdr 轉發 | 遠端要先啟動 herdr；斷線時由使用者執行 `herdr machine reconnect <label>`（互動式，agent 不代跑） |
 | 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
