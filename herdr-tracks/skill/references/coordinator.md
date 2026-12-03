@@ -9,7 +9,7 @@
 ## 狀態表
 | issue | 狀態 | 最後交接留言 | 更新 |
 |---|---|---|---|
-狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時，見下）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
+狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時，見下）、疑似異常（lead 已結束卻沒有最終回報，見「狀態隨 lead 更新」）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
 
 ## 通知規則
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
@@ -29,7 +29,7 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 
 ```
 python3 -I tools/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
-python3 -I tools/coordinator.py status   --state <檔> [--stale-timeout <秒>]
+python3 -I tools/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>]
 python3 -I tools/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
 python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
 ```
@@ -37,10 +37,20 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。
-- `watch`：`herdr agent wait` 後把 agent 狀態更新進表（herdr 的 `working` 才算心跳）；逾時不改變狀態。
+- `watch`：`herdr agent wait` 後把 agent 狀態更新進表（herdr 的 `working` 才算心跳）；逾時不改變狀態；wait 失敗（agent 已結束或不存在）時改走「狀態隨 lead 更新」的刷新（#187）。
 - `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`、`needs-owner #<n> <連結>`）記入表；`needs-owner` 會轉成給使用者的一句請求（只含編號與連結）。
-- `status`：印出狀態表；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
+- `status`：印出狀態表；加 `--refresh` 時先對每個「進行中」「疑似卡住」的 issue 刷新（見下）；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
 - 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
 
 ## 啟動 lead 的環境（#174）
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。
+
+## 狀態隨 lead 更新（#187）
+狀態表不能在 lead 結束後永遠停在「進行中」。`refresh`（`status --refresh` 與 `watch` 的 wait 失敗時）只用 `herdr agent list` 與 `herdr agent read`，不讀 issue 內文與 PR diff：
+1. lead 的 agent 還在：依 herdr 狀態更新（規則同 `watch`）。
+2. lead 的 agent 已不在：唯讀讀它最後 80 行，取**最後一行**屬於本 issue 的回報（`done`／`blocked`／`needs-decision`，格式同 `report.py`），更新為對應狀態與交接留言連結。
+3. 讀不到任何回報：標成「疑似異常」並通知一次（再刷新不重複通知），請人確認 lead 是否異常結束。
+4. herdr 讀不到（連線失敗等）：不更新，狀態維持原樣。
+5. 已經是「完成」「被擋」「需要決定」「疑似異常」的 issue 不刷新，不被覆蓋。
+
+`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`。與心跳（`--stale-timeout`）可同時使用。
