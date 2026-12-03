@@ -93,6 +93,11 @@ class StatusTable:
             return  # idle／unknown 不算心跳，避免閒置的 lead 永遠不被判定為卡住
         self._set(n, state, now)
 
+    def on_closed(self, n, now, items, residual):
+        """記錄完成後的關閉結果（#188）：關閉時間、已關閉項目、殘留；不產生通知。"""
+        row = self.rows.setdefault(n, {"state": None, "handoff_url": None, "updated": None})
+        row["closed"] = {"at": now, "items": list(items), "residual": list(residual)}
+
     def lead_gone(self, n, now):
         """lead 已結束（agent 與 tab 都不在）卻沒有任何最終回報：標成「疑似異常」並通知一次。"""
         self._set(n, "疑似異常", now)
@@ -261,6 +266,74 @@ def close_issue_resources(n, run, machine=None):
     return closed
 
 
+def residual_resources(n, run, machine=None):
+    """關閉後仍存在的資源描述（唯讀）：`i<n>-` 開頭的 agent，與沒有外人 agent 在內的 `i<n>` tab。
+    herdr 讀不到時回傳一筆「無法確認」，不當成已清乾淨。"""
+    try:
+        out = []
+        rc, txt = run(_h(machine, ["agent", "list"]))
+        if rc != 0:
+            return ["無法確認：herdr agent list 失敗"]
+        agents = json.loads(txt)["result"]["agents"]
+        rc, txt = run(_h(machine, ["tab", "list"]))
+        if rc != 0:
+            return ["無法確認：herdr tab list 失敗"]
+        tabs = json.loads(txt)["result"]["tabs"]
+    except Exception:  # noqa: BLE001
+        return ["無法確認：herdr 輸出無法解析"]
+    mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
+    out += [f"agent {a['name']}" for a in mine]
+    for t in tabs:
+        if _owned_label(n, t.get("label")) and all(a in mine for a in agents if a.get("tab_id") == t["tab_id"]):
+            out.append(f"tab {t['tab_id']}")
+    return out
+
+
+def close_verified(n, run, machine=None):
+    """關閉 `i<n>` 的 agent 與 tab，再驗證無殘留；仍有殘留就重試一次（#188）。
+    回傳 {"closed": [...], "residual": [...]}；殘留要記錄在狀態表與清理留言，不重試第二次。"""
+    closed = []
+    try:
+        closed += close_issue_resources(n, run, machine)
+    except Exception:  # noqa: BLE001
+        pass
+    residual = residual_resources(n, run, machine)
+    if residual:
+        try:
+            closed += close_issue_resources(n, run, machine)
+        except Exception:  # noqa: BLE001
+            pass
+        residual = residual_resources(n, run, machine)
+    return {"closed": closed, "residual": residual}
+
+
+def close_and_record(n, run, machine, table, now):
+    """issue 完成後關閉相關資源並記錄到狀態表；已記錄過的不重複關閉。回傳結果或 None。"""
+    row = table.rows.get(n)
+    if not row or row["state"] != "完成" or row.get("closed"):
+        return None
+    res = close_verified(n, run, machine)
+    table.on_closed(n, now, res["closed"], res["residual"])
+    return res
+
+
+def close_summary(n, res):
+    left = "；".join(res["residual"]) if res["residual"] else "無"
+    done = "、".join(res["closed"]) if res["closed"] else "無"
+    return f"關閉 #{n}：已關閉 {done}；殘留：{left}"
+
+
+def sweep(table, run, machine=None, extra=()):
+    """孤兒掃描（唯讀）：狀態為完成、或呼叫端指定已完成的 issue，列出仍存在的 `i<n>-*` agent 與 tab。"""
+    cands = sorted({n for n, r in table.rows.items() if r["state"] == "完成"} | set(extra))
+    out = []
+    for n in cands:
+        left = residual_resources(n, run, machine)
+        if left:
+            out.append({"issue": n, "items": left})
+    return out
+
+
 def read_issue_screens(n, run, machine=None, lines=80):
     """唯讀：讀取 `i<n>-` 開頭 agent 的 pane 畫面（只讀不按鍵），經 redact 遮蔽後串接。
     任何一步失敗都忽略（回傳已取得的部分），不影響後續清理。"""
@@ -332,7 +405,13 @@ def main(argv=None, run=None, launcher=None, now=None):
     w.add_argument("--machine")
     r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-owner）")
     r.add_argument("--line", required=True)
-    for p in (d, st, w, r):
+    r.add_argument("--machine", help="lead 所在的機器（完成後關閉 lead 與 tab 用）")
+    r.add_argument("--no-close", action="store_true", help="done 後不關閉 lead 與 tab（預設會關閉，#188）")
+    sw = sub.add_parser("sweep", help="孤兒掃描：已完成的 issue 仍存在的 agent 與 tab（預設只列出）")
+    sw.add_argument("--done", default="", help="額外指定已完成的 issue（逗號分隔）；呼叫端自行確認")
+    sw.add_argument("--close", action="store_true", help="關閉並記錄（預設只列出）")
+    sw.add_argument("--machine")
+    for p in (d, st, w, r, sw):
         p.add_argument("--state", required=True, help="狀態表存檔路徑")
     st.add_argument("--refresh", action="store_true", help="讀 herdr 的 lead 狀態與最終回報更新狀態表（#187）；沒給就只讀存檔")
     st.add_argument("--machine", help="與 --refresh 搭配：lead 所在的機器")
@@ -399,9 +478,30 @@ def main(argv=None, run=None, launcher=None, now=None):
             _emit({"error": str(e)})
             return 1
         notes = _flush_notifications(t)
+        closing = None
+        if not a.no_close and parts and parts[0] == "done":   # done：關閉 lead 與 tab（lead 無法關閉自己，#188）
+            n = int(parts[1].lstrip("#"))
+            closing = (n, close_and_record(n, run or _herdr_run, a.machine, t, ts))
         t.save(a.state)
         for m in notes:
             print(m)
+        if closing and closing[1] is not None:
+            print(close_summary(*closing))
+        return 0
+
+    if a.cmd == "sweep":
+        run = run or _herdr_run
+        extra = [int(x) for x in a.done.split(",") if x.strip().isdigit()]
+        found = sweep(t, run, a.machine, extra)
+        _emit({"orphans": found})
+        if a.close:
+            for o in found:
+                n = o["issue"]
+                res = close_verified(n, run, a.machine)
+                if n in t.rows:
+                    t.on_closed(n, ts, res["closed"], res["residual"])
+                print(close_summary(n, res))
+            t.save(a.state)
         return 0
 
     if a.cmd == "watch":
@@ -427,6 +527,10 @@ def main(argv=None, run=None, launcher=None, now=None):
         run = run or _herdr_run
         for n in sorted(t.rows):
             refresh(n, run, a.machine, t, ts)
+        for n in sorted(t.rows):   # 已完成卻還沒關閉的 issue：補關（#188）
+            res = close_and_record(n, run, a.machine, t, ts)
+            if res is not None:
+                print(close_summary(n, res))
     if a.stale_timeout:
         t.check_stale(ts, a.stale_timeout)
     notes = _flush_notifications(t)

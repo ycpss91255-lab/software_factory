@@ -73,7 +73,7 @@ class ReportTest(Env):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(self.state)
-        rc, out = cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], now=50)
+        rc, out = cli(["report", "--state", self.state, "--line", f"done #7 {URL}", "--no-close"], now=50)
         self.assertEqual(rc, 0)
         self.assertIn("#7 完成", out)
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "完成")
@@ -89,7 +89,7 @@ class ReportTest(Env):
         self.assertEqual(rc, 1)
 
     def test_notification_only_once(self):
-        cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], now=50)
+        cli(["report", "--state", self.state, "--line", f"done #7 {URL}", "--no-close"], now=50)
         rc, out = cli(["status", "--state", self.state], now=60)
         self.assertNotIn("通知", out)
 

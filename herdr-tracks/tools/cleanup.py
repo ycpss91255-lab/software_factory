@@ -33,6 +33,11 @@ def owned_tab(issue, label):
     return bool(parts) and parts[-1] == f"i{issue}"
 
 
+def residual_agents(issue, agents):
+    """關閉後仍存在的本 issue agent 名稱；lead 不算（lead 與 `i<issue>` tab 由 coordinator 在 done 後關閉，#188）。"""
+    return [a["name"] for a in agents if owned_agent(issue, a.get("name")) and not a["name"].endswith("-lead")]
+
+
 def _herdr(machine):
     return ["herdr", "--machine", machine] if machine else ["herdr"]
 
@@ -156,6 +161,13 @@ def render_comment(issue, pr, head_sha, result, ws):
     left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
     lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
     lines += left
+    residual = result.get("residual")
+    if residual:
+        lines.append("\n關閉後仍存在的 agent（需人工處理或由 coordinator 重試）：")
+        lines += [f"- {x}" for x in residual]
+    elif residual is not None:
+        lines.append("\n驗證：本 issue 的 agent 無殘留。")
+    lines.append(f"\nlead 與 `i{issue}` tab 由 coordinator 在收到 done 回報後關閉（lead 無法關閉自己）。")
     block = {"phase": "cleanup", "role": "admin", "issue": issue, "pr": pr, "head_sha": head_sha,
              "status": "failed" if failed else "ok", "decisions": [],
              "blockers": [f"{r['kind']} {_rel(str(r['name']), ws)} 清理失敗" for r in failed],
@@ -228,6 +240,11 @@ def main(argv=None):
         print(json.dumps(p, ensure_ascii=False))
         return 1
     result = execute(p, _step_run, dry_run=not a.execute)
+    if a.execute:   # 關閉後再讀一次 agent 清單，列出殘留（#188）
+        try:
+            result["residual"] = residual_agents(a.issue, collect(_run, a.machine)[0])
+        except Exception:  # noqa: BLE001
+            result["residual"] = None
     print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))
     if a.execute:
         comment = render_comment(a.issue, a.pr, (pr.get("headRefOid") or "")[:12], result, a.ws)
