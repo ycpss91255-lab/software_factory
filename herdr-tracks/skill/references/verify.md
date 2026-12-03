@@ -10,6 +10,17 @@ python3 -I -m unittest discover -s tests -v
 
 預期：`Ran 19 tests ... OK`（`test_drive.py` 10 個、`test_preflight.py` 9 個）。只需 Python 3.11 以上（用到 `tomllib`），不需額外套件。
 
+## 一鍵驗收
+
+在乾淨的工作樹執行以下其中一個指令。分支模式接受本機分支，預設以 `origin/agent` 為提交檢查基底。PR 模式從 `origin` 取得 PR 的 HEAD，並使用該 PR 的本機遠端追蹤基底。請先更新基底的遠端追蹤分支，也可用 `--base` 指定已存在的 ref。
+
+```bash
+python3 -I herdr-tracks/tools/accept.py --branch <branch>
+GH_TOKEN=$(gh auth token --user <account>) python3 -I herdr-tracks/tools/accept.py --pr <number>
+```
+
+腳本會停在目標提交的 detached HEAD，並執行該提交的測試，因此請選擇信任的分支或 PR。檢出失敗或 HEAD 不符會立即中止。完成檢查後逐項列出摘要，全部通過時結束碼為 0，其餘為 1。驗收後可用 `git switch -` 回到原分支。
+
 ## 預檢
 
 ```

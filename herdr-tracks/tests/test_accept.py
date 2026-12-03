@@ -42,6 +42,7 @@ class ResultTests(unittest.TestCase):
     def test_summary_requires_every_check_to_pass(self):
         checks = {
             (sys.executable, "-I", "-m", "unittest", "discover", "-s", "herdr-tracks/tests"): (0, ""),
+            (sys.executable, "-I", "-m", "unittest", "discover", "-s", "worktree-tools/tests"): (0, ""),
             (sys.executable, "-I", "-m", "unittest", "discover", "-s", "herdr-tracks/tests",
              "-p", "test_privacy.py"): (0, ""),
             (sys.executable, "-I", "herdr-tracks/tools/ghscan.py"): (0, ""),
