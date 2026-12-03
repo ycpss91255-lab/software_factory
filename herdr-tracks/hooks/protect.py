@@ -48,14 +48,25 @@ def decide(command):
             if args[:1] == ("push",):
                 if any(arg in {"--all", "--branches", "--mirror"} for arg in args[1:]):
                     return "deny", "禁止可能包含主線的批次 push"
-                positional = [arg for arg in args[1:] if not arg.startswith("-")]
+                positional = []
+                explicit_remote = False
+                push_args = iter(args[1:])
+                for arg in push_args:
+                    option, separator, _ = arg.partition("=")
+                    if option == "--repo":
+                        explicit_remote = True
+                        if not separator:
+                            next(push_args, None)
+                    elif not arg.startswith("-"):
+                        positional.append(arg)
+                refspecs = positional if explicit_remote else positional[1:]
                 if any(
                     arg.split("=", 1)[0] in {"--force", "--force-with-lease"}
                     or (arg.startswith("-") and not arg.startswith("--") and "f" in arg[1:])
                     for arg in args[1:]
-                ) or any(ref.startswith("+") for ref in positional[1:]):
+                ) or any(ref.startswith("+") for ref in refspecs):
                     return "deny", "禁止 force push"
-                for ref in positional[1:]:
+                for ref in refspecs:
                     destination = ref.lstrip("+").rsplit(":", 1)[-1]
                     if destination.removeprefix("refs/heads/") in {"agent", "main"}:
                         return "deny", "禁止直接 push 到主線"
