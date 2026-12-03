@@ -14,11 +14,11 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 | driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的檔案；未關閉就保留並記為未清理 | `herdr_drive.py` |
 
 ## 安全
-1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕。
+1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕；唯一例外見下方「PR 已關閉未合併（`--closed-unmerged`，#217）」。
 2. 只動屬於該 issue 的資源，不動其他 issue 或使用者自己開的 tab 與 agent。
 3. 預設只 dry-run（唯讀預覽，worktree 只跑 `--dry-run`）；加 `--execute` 才動手。
 4. 單項失敗不中止其餘項目；失敗項會列在留言的「未清理」並使結束碼為 1。
-5. 不使用 `rm`；沒有 `branch -D`（`--closed-unmerged` 的手動情形除外）；`git worktree remove --force` 只在一般移除失敗、且已確認無未提交與未推送內容時才重試。
+5. 不使用 `rm`；沒有 `branch -D`（`--closed-unmerged` 的情形除外）；`git worktree remove --force` 只在一般移除失敗、且已確認無未提交與未推送內容時才重試。
 6. 每個外部指令都有逾時（`worktree-prune.sh` 的每個 git 步驟預設 60 秒，由 `WT_TIMEOUT` 調整；外層另有總時限），不讀 stdin、git 不跳互動提示；逾時結束碼 124，記為失敗並繼續。順序固定：關 pane 與 agent → 刪 worktree → 刪本機分支 → prune。卡點與處理見 `boundaries.md`。
 
 ## 用法
@@ -30,6 +30,21 @@ python3 -I tools/cleanup.py --issue 7 --pr 12 --repo <org>/<repo> --gh-user <adm
 python3 -I tools/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
 ```
 遠端另加 `--machine <標籤> --ssh-target <user@host> --ssh-key <私鑰> --remote-box <遠端家目錄下的相對目錄>`。`--gh-user` 的 token 只在行程內取得，不出現在參數列與輸出。
+
+## PR 已關閉未合併（`--closed-unmerged`，#217）
+
+PR 關閉但未合併（例如決定改用乾淨分支重做）時，worktree 與信任記錄仍要清。預設仍拒絕（狀態為 `CLOSED` 時拒絕訊息會提示此旗標）；明確加 `--closed-unmerged` 才放行，且同時要符合：
+
+- 該 PR 的狀態是 `CLOSED`（開著的 PR 即使加旗標也拒絕；已合併的照一般流程，不需要旗標）
+- 本機分支 tip 已在遠端：`git ls-remote --heads origin <分支>` 的 tip 等於本機 tip（查不到遠端、遠端沒有同名分支或 tip 不同，都視為不符，不猜）
+- worktree 沒有未提交內容（`git status --porcelain` 為空）
+
+任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（唯一用 `branch -D` 的情形，prune 自己仍檢查未提交與未推送），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
+
+```bash
+python3 -I tools/cleanup.py --issue 7 --pr 12 ... --closed-unmerged            # 先 dry-run
+python3 -I tools/cleanup.py --issue 7 --pr 12 ... --closed-unmerged --execute
+```
 
 ## 清理留言
 `--comment-out` 產生的留言同時是一則 `phase=cleanup` 的交接留言（格式見 `handoff.md`）：
