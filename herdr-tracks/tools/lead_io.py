@@ -18,6 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 import decisions  # noqa: E402
+import handoff  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")   # 與 lead.LEAD_DECIDES 相同（#124）
 LABEL_COLOR = "d93f0b"
@@ -131,6 +132,21 @@ class LeadIO:
         if rc != 0 and "already exists" not in out.lower():
             raise GhError(f"gh label create 失敗：{self._scrub(out)[:300]}")
         self._gh(*args)
+
+    def has_label(self, issue, label):
+        """issue 目前是否已有該標籤（#218，上報去重用）；只讀。"""
+        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
+                       "--jq", "[.labels[].name]")[1]
+        data = _parse_json(out or "[]", "gh issue view")
+        return label in data if isinstance(data, list) else False
+
+    def has_comment(self, issue, task_hash):
+        """issue 是否已有同一個 task_hash 的上報交接留言（status=blocked，#218）；只讀。"""
+        for c in self.issue_comments(issue):
+            b = handoff.parse(c)
+            if b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash:
+                return True
+        return False
 
     def remove_label(self, issue, label):
         self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)

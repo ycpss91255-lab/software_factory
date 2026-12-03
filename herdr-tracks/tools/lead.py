@@ -7,6 +7,7 @@
 只在三種情況上報（report.KINDS）：需要使用者決定、無法恢復的阻礙（含閘門連續失敗超過上限）、跨 issue 衝突。
 其餘由 lead 自己處理。完成時一定留最終交接留言（#122）並以 report.py 的一行格式回報。
 """
+import hashlib
 import os
 import sys
 import time
@@ -97,9 +98,22 @@ def judge(result, failures, max_failures=MAX_FAILURES):
     return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
 
 
-def _block(issue, status, pr, sha, decisions, blockers, nxt):
+def _block(issue, status, pr, sha, decisions, blockers, nxt, task_hash=""):
     return {"phase": "report", "role": ROLE, "issue": issue, "pr": pr, "head_sha": sha or "",
-            "status": status, "decisions": decisions, "blockers": blockers, "next": nxt, "task_hash": ""}
+            "status": status, "decisions": decisions, "blockers": blockers, "next": nxt, "task_hash": task_hash}
+
+
+def escalation_hash(kind, question):
+    """上報內容的去重標記（#218）：同一種阻礙（類別與問題相同）得到同一個值。"""
+    return "esc-" + hashlib.sha256(f"{kind}|{question}".encode("utf-8")).hexdigest()[:12]
+
+
+def _already(io, name, default, *args):
+    """去重用的查詢（#218）：io 沒提供、或查詢失敗都回 default（保守：照舊上報），不中斷上報。"""
+    try:
+        return bool(_hook(io, name, default, *args))
+    except Exception:  # noqa: BLE001
+        return default
 
 
 def _audit_text(io, issue):
@@ -201,10 +215,14 @@ def _escalate(issue, io, escalation):
     except ValueError as ve:
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
+    thash = escalation_hash(e["kind"], question)
     block = _block(issue, "blocked", None, "", [], [question],
-                   "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙")
-    _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
-    _step("label", lambda: io.add_label(issue, report.LABEL), incomplete)
+                   "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙", thash)
+    # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）；通知 coordinator 照舊
+    if not _already(io, "has_comment", False, issue, thash):
+        _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+    if not _already(io, "has_label", False, issue, report.LABEL):
+        _step("label", lambda: io.add_label(issue, report.LABEL), incomplete)
     try:
         line = report.format_notify(e)
     except ValueError:
