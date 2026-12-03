@@ -202,7 +202,7 @@ class RunnerResumeTest(unittest.TestCase):
         merged = dict(OPEN, state="MERGED")
         r, *_ = self.mk(merged, [_comment(_block("builder", "build"))])
         st = r.resume_state(7)
-        self.assertEqual(st, {"stage": "wrapup", "pr": 12, "head_sha": "abc1234def5", "reported": False})
+        self.assertEqual(st, {"stage": "wrapup", "pr": 12, "head_sha": "abc1234def56", "reported": False})
         self.assertEqual(r.ctx["pr"], 12)
 
     def test_final_report_handoff_marks_already_reported(self):

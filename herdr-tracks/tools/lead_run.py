@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -327,7 +328,9 @@ class Runner:
         head = (f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
-        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}"
+        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
+                "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
+                "新的行為仍各自先紅後綠。"
                 if feedback else "")
         return "\n\n".join(x for x in (self._rules(), head + body, self._seam_text(), self._evidence()) if x)
 
@@ -416,7 +419,48 @@ class Runner:
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
 
+    # ---- 續跑（#210）：從 GitHub 的既有狀態判定階段，不依賴本機記憶 ----
+    def _state_path(self):
+        return os.path.join(self.box, f"lead-{self.n}.state.json")
+
+    def fix_rounds(self, issue=None):
+        """先前已啟動過的退回修正輪數（存在 <box>/lead-<n>.state.json）；讀不到或壞掉視為 0。"""
+        try:
+            with open(self._state_path(), encoding="utf-8") as f:
+                return max(0, int(json.load(f).get("fix_rounds", 0)))
+        except (OSError, ValueError, AttributeError, TypeError):
+            return 0
+
+    def _save_rounds(self, n):
+        os.makedirs(self.box, exist_ok=True)
+        tmp = self._state_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"fix_rounds": n}, f)
+        os.replace(tmp, self._state_path())
+
+    def resume_state(self, issue):
+        """依 PR 與交接留言判定從哪裡接：start／verify／wrapup／blocked。
+        builder 已完成 = 有 builder 角色、狀態 ok 的 build 或 fix 交接，且對應 PR 仍開著；此時不得再啟動 builder。
+        PR 已合併 = 只補收尾；PR 已關閉但未合併 = 無法續跑，上報。"""
+        pr = self.io.pr_state(issue)
+        if not pr:
+            return {"stage": "start"}
+        blocks = [b for b in (handoff.parse(c) for c in self.io.issue_comments(issue)) if b and not handoff.validate(b)]
+        n = pr["number"]
+        if pr.get("state") == "CLOSED":
+            return {"stage": "blocked", "reason": f"PR #{n} 已關閉但未合併，無法續跑；需要決定重開或另開 PR"}
+        built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
+        if pr.get("state") == "MERGED":
+            self.ctx.update(pr=n, built=True)
+            reported = any(b["phase"] == "report" and b["status"] == "ok" for b in blocks)
+            return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
+        if not built:
+            return {"stage": "start"}
+        self.ctx.update(pr=n, built=True, round=self.fix_rounds())
+        return {"stage": "verify"}
+
     def fix(self, issue, feedback):
+        self._save_rounds(self.fix_rounds() + 1)
         try:
             self._builder(feedback)
         except DriveFailed as e:
@@ -444,6 +488,7 @@ class Runner:
 
     def bind(self, io):
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
+        io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds   # 續跑掛鉤（#210）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
         return io
 

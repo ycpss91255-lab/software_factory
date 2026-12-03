@@ -114,9 +114,24 @@ def _audit_text(io, issue):
     return ("\n\n" + sec.strip()) if sec and sec.strip() else ""
 
 
+def _hook(io, name, default, *args):
+    """io 可選的續跑掛鉤（#210）：沒有就回預設值。掛鉤本身的例外不吞掉，交給 run_issue_safe 記為 blocked。"""
+    fn = getattr(io, name, None)
+    return fn(*args) if fn else default
+
+
 def run_issue(issue, io, max_failures=MAX_FAILURES):
-    """一個 issue 的完整流程；回傳 {"status": done|blocked|needs-decision, "report": 一行回報}。"""
-    failures = 0
+    """一個 issue 的完整流程；回傳 {"status": done|blocked|needs-decision, "report": 一行回報}。
+
+    續跑（#210）：io.resume_state 回報目前階段——start／verify 從頭或從驗收接；wrapup（PR 已合併）只補收尾，
+    不再驗收、不再合併；blocked（PR 已關閉未合併）上報。io.fix_rounds 是先前已用掉的退回輪數，計入上限。
+    """
+    rs = _hook(io, "resume_state", {"stage": "start"}, issue) or {"stage": "start"}
+    if rs["stage"] == "blocked":
+        return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
+    if rs["stage"] == "wrapup":
+        return _wrapup(issue, io, {"pr": rs.get("pr"), "head_sha": rs.get("head_sha")}, [], bool(rs.get("reported")))
+    failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
     while True:
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
@@ -130,18 +145,37 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             for d in act["decisions"]:
                 io.record_decision(issue, d)
             m = io.merge(issue)
-            io.cleanup(issue)
         except lead_io.GhError as e:   # 合併被拒、逾時、被移出 queue：無法恢復的阻礙，上報而不是中斷（#164）
-            act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併或清理失敗：{e}"}}
+            act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
         else:
-            prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{m['pr']}），清理完成。"
-            prose += _audit_text(io, issue)   # 核准紀錄（#205）：有紀錄才附上，失敗不影響完成
-            url = io.comment(issue, handoff.render(prose, _block(
-                issue, "ok", m["pr"], m.get("head_sha"), [d.get("summary", "") for d in act["decisions"]], [], "無")))
-            line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
-            io.notify(line)
-            return {"status": "done", "report": line}
+            return _wrapup(issue, io, m, [d.get("summary", "") for d in act["decisions"]], False)
     return _escalate(issue, io, act["escalation"])
+
+
+def _wrapup(issue, io, merged, decisions, reported):
+    """合併之後的收尾（#210）：清理、最終交接留言、回報。每一步失敗只記錄並繼續，最後在留言列出未完成項；
+    合併已經成功，所以一律回報 done，不因收尾失敗而上報或重新合併。reported 為真表示最終交接留言已存在，不重貼。"""
+    incomplete = []
+    _step("cleanup", lambda: io.cleanup(issue), incomplete)
+    url = None
+    if not reported:
+        prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{merged.get('pr')}）。"
+        prose += "清理完成。" if "cleanup" not in incomplete else "清理未完成。"
+        prose += _audit_text(io, issue)   # 核准紀錄（#205）：有紀錄才附上，失敗不影響完成
+        if incomplete:
+            prose += ("\n\n未完成項：" + "、".join(incomplete) +
+                      "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
+        nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
+        block = _block(issue, "ok", merged.get("pr"), merged.get("head_sha"), decisions, [], nxt)
+        url = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+    if not url:
+        url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+    line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
+    _step("notify", lambda: io.notify(line), incomplete)
+    res = {"status": "done", "report": line}
+    if incomplete:
+        res["incomplete"] = incomplete
+    return res
 
 
 def _step(name, fn, incomplete):
