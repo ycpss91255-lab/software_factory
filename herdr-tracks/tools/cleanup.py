@@ -68,7 +68,7 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     if trust_script:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
         wt_path = f"{ws}/.worktree/{branch.replace('/', '-')}"
         items.append({"kind": "trust", "id": wt_path, "name": f".worktree/{branch.replace('/', '-')}",
-                      "command": ["python3", trust_script, "--path", wt_path, "--remove", "--apply"]})
+                      "command": ["python3", trust_script, "--path", wt_path, "--role", "lead", "--ws", ws, "--remove", "--apply"]})
     if machine and ssh_target and remote_box:
         opts = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + (["-i", ssh_key] if ssh_key else [])
         rb = remote_box.replace("/", "\\")
