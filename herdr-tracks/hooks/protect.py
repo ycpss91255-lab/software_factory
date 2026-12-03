@@ -53,6 +53,9 @@ def decide(command):
                     option.startswith("-X") or option == "--method"
                 ):
                     return "deny", "gh api 只允許唯讀查詢"
+            protected = r"(?:^|/)(?:repos/[^/]+/[^/]+|orgs/[^/]+)/(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
+            if any(re.search(protected, arg.split("?", 1)[0]) for arg in args):
+                return "deny", "禁止存取 ruleset 與分支保護等設定"
     return "allow", ""
 
 
