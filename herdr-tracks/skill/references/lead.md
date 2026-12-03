@@ -58,6 +58,14 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、加 `needs-owner` label、向 coordinator 發 `needs-owner #<n> <連結>`。使用者決定後由 lead 記錄決策並移除 label。
 
+**重複上報去重（#218）：** 同一個 issue 重跑 lead 又遇到同一個阻礙時，不重複洗版。上報前先查 issue：
+
+- 交接區塊的 `task_hash` 為 `esc-<上報類別與問題的 hash>`；issue 已有 `status=blocked` 且 `task_hash` 相同的上報留言，就不再貼留言
+- issue 已有 `needs-owner` 標籤就不再呼叫加標籤
+- 向 coordinator 的通知照常發送（coordinator 要知道這次仍是 blocked）
+- 阻礙內容不同（類別或問題不同）仍貼新留言；查詢失敗時退回保守行為（照舊貼留言與加標籤），不中斷上報
+- 去重由 `LeadIO.has_comment`、`LeadIO.has_label` 提供；io 沒有這兩個查詢時維持舊行為
+
 ## io 介面
 `verify、fix、record_decision、merge、cleanup、comment、add_label、notify、issue_url`。io 的真實實作是 `tools/lead_io.py` 的 `LeadIO`（#151）：
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
