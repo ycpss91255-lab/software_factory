@@ -415,6 +415,14 @@ def report_file_for(state, n):
     return os.path.join(os.path.dirname(os.path.abspath(state)), "reports", f"lead-{n}.report")
 
 
+def _warn_state_in_worktree(state):
+    """狀態表與回報檔（reports/）若放在 git 工作樹內（src 或 worktree）會弄髒它們：只警告，不阻擋（#214）。"""
+    import herdr_drive
+    if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
+        print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
+              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
+
+
 def main(argv=None, run=None, launcher=None, now=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -468,6 +476,7 @@ def main(argv=None, run=None, launcher=None, now=None):
         if launcher is None:
             import lead
             launcher = lead.launch
+        _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator,
                                a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue))
         try:
