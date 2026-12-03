@@ -206,10 +206,27 @@ def settings_args(kind, model=None, effort=None):
     return args
 
 
-def start_args(kind, name, model=None, effort=None):
+# 可額外授權的目錄旗標（#205）：codex 與 claude 都支援 --add-dir；agy 沒有查到對應旗標（未知），不產生參數
+ADD_DIR_FLAG = {"claude": "--add-dir", "codex": "--add-dir"}
+
+
+def approval_args(kind, add_dirs=None):
+    """預先授權的額外可寫目錄（例如 worktree 的共用 .git 目錄，讓 builder 的 commit 不必逐次核准）。
+    只加 --add-dir，不加任何略過核准或沙箱的旗標；沒有對應旗標的 agent 不產生參數。"""
+    flag = ADD_DIR_FLAG.get(kind)
+    args = []
+    if not isinstance(add_dirs, (list, tuple)):
+        return args
+    for d in add_dirs:
+        if flag and d:
+            args += [flag, d]
+    return args
+
+
+def start_args(kind, name, model=None, effort=None, add_dirs=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
-    model／effort 未指定時與原行為完全相同。"""
+    model／effort／add_dirs 未指定時與原行為完全相同。"""
     if kind == "claude":
         base = ["--permission-mode", "auto", "-n", name]
     elif kind == "codex":
@@ -218,7 +235,7 @@ def start_args(kind, name, model=None, effort=None):
         base = []
     else:
         raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
-    return base + settings_args(kind, model, effort)
+    return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
 def pane_init_cmd(gh_user, cwd, remote=False):
@@ -256,7 +273,7 @@ def ensure_agent(a):
     time.sleep(3)
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort")))
+              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None)))
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
@@ -284,6 +301,8 @@ def main():
                     help="要啟動的 agent 種類（預設 claude，行為不變）")
     ap.add_argument("--model", help="agent 使用的 model；未指定就用該 agent 的預設值（不傳參數）")
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
+    ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
+                    help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
     ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")
