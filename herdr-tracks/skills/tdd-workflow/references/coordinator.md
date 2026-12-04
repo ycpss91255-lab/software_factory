@@ -37,6 +37,7 @@ python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 6
 python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
+  - **先命名自己的 pane（#301）：** lead 完成或上報時以 `herdr agent prompt <--coordinator 名稱>` 通知 coordinator，所以 coordinator 必須先在自己的 pane 執行 `herdr agent rename <pane> <名稱>`，再以同一名稱 `dispatch --coordinator <名稱>`。`dispatch` 在 use 預檢之後、建立任何 tab 或 pane 之前以 `herdr agent list`（遠端加 `--machine`）確認有完全同名的 agent；名稱不存在、空字串、只有空白、大小寫或前後空白不同都不派工，結束碼 1、不動狀態表，stdout 的 JSON 含 `error` 與 `hint`（`herdr agent rename <pane> <名稱>`）；`agent list` 失敗或輸出無法解析時同樣拒絕。沒給 `--coordinator` 時照常派工（lead 不通知），但在標準錯誤警告一次。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
   - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。

@@ -434,6 +434,24 @@ def _herdr_run(argv):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def check_coordinator_name(name, run, machine=None):
+    """--coordinator 名稱檢查（#301）：以 `herdr agent list` 確認有完全同名的 agent；回傳 None（通過）或錯誤 dict。
+    空字串、只有空白、大小寫或前後空白不同都不算；agent list 失敗或輸出無法解析時拒絕（不放行）。"""
+    hint = f"先在 coordinator 自己的 pane 執行 `herdr agent rename <pane> {name.strip() or '<名稱>'}`，再以同一名稱重新 dispatch"
+    if not name or not name.strip():
+        return {"error": "--coordinator 名稱是空的；lead 將無法通知 coordinator", "hint": hint}
+    try:
+        rc, out = run(_h(machine, ["agent", "list"]))
+        names = [a.get("name") for a in json.loads(out)["result"]["agents"]] if rc == 0 else None
+    except Exception:  # noqa: BLE001  輸出壞掉一律視為讀不到
+        names = None
+    if names is None:
+        return {"error": "無法以 herdr agent list 確認 --coordinator 名稱，不派工", "hint": "確認 herdr 可用後重新 dispatch"}
+    if name not in names:
+        return {"error": f"找不到名為 {name!r} 的 herdr agent，lead 將無法通知 coordinator，不派工", "hint": hint}
+    return None
+
+
 def _emit(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
@@ -487,7 +505,8 @@ def main(argv=None, run=None, launcher=None, now=None):
                    help="轉給 lead_run.py：明確略過 issue 格式檢查，原因會由 lead 留言記錄在 issue")
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
-    d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它")
+    d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它；"
+                                         "須先以 herdr agent rename 命名自己的 pane，名稱不存在就不派工（#301）")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
     w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
     w.add_argument("--issue", type=int, required=True)
@@ -536,6 +555,13 @@ def main(argv=None, run=None, launcher=None, now=None):
         if rc:
             _emit(use_check.blocked_payload(pre))
             return rc
+        if a.coordinator is None:   # 沿用現行行為，但提醒 lead 不會通知（#301）
+            print("警告：沒有給 --coordinator，lead 完成或上報時不會通知任何 agent", file=sys.stderr)
+        else:   # 名稱檢查（#301）：在建立任何 tab 或 pane 之前；不存在就不派工、不動狀態表
+            bad = check_coordinator_name(a.coordinator, run or _herdr_run, a.machine)
+            if bad:
+                _emit(bad)
+                return 1
         rc, sbx = sandbox.gate(cfg, a.ws)     # 沙箱預檢（#280）：失敗一律停止，記為被擋並通知，不降級為無沙箱、不啟動 lead
         if rc:
             t.blocked(a.issue, ts)
