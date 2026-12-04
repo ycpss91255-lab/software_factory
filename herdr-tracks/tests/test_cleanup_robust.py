@@ -43,7 +43,8 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(kinds, ["worktree", "remote_box", "remote_worktree"])   # lead 與 tab 留給 coordinator（#233）
 
     def test_exception_in_a_step_is_recorded_and_next_steps_run(self):
-        p = mkplan(**self.PLAN)
+        # 用非 lead 的 agent 讓計畫含 tab 關閉（lead 所在的 tab 留給 coordinator，#233）
+        p = mkplan(**dict(self.PLAN, agents=[agent("i7-claude-sup", "w1:p2", "w1:t7")]))
         calls = []
 
         def run(cmd):
