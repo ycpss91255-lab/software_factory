@@ -242,6 +242,29 @@ def _rm_paths(body, cwd):
     return [a if os.path.isabs(os.path.expanduser(a)) else os.path.join(cwd or "", a) for a in args]
 
 
+_WALK_CAP = 5000   # 檢查含 .git 的巢狀目錄時最多看幾個目錄；超過就拒絕（無法確認）
+
+
+def _rm_protected(path, ctx):
+    """rm 的目標若是 worktree 根、.git 本身，或含 .git（檔案或目錄）的目錄，回傳拒絕理由；否則 None（#254）。
+    移除 worktree 要用 git worktree remove，否則 git 的登記殘留、worktree 內的 .git 檔被刪會讓它損壞。"""
+    real = _real(path)
+    hint = "；移除 worktree 請用 git worktree remove"
+    if ctx.get("worktree") and real == _real(ctx["worktree"]):
+        return f"rm 不得指向 worktree 根{hint}"
+    if os.path.basename(real) == ".git":
+        return f"rm 不得刪除 .git{hint}"
+    if os.path.isdir(real):
+        seen = 0
+        for _, dirs, files in os.walk(real):
+            if ".git" in dirs or ".git" in files:
+                return f"rm 不得刪除含 .git 檔的目錄（那是另一個 checkout 或 worktree）{hint}"
+            seen += 1
+            if seen > _WALK_CAP:
+                return "目錄太大，無法確認其中沒有 .git，視為禁止；請縮小範圍"
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -280,6 +303,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             v, why = decide_path(pol, p, "write", ctx)
             if v != "allow":
                 return "deny", f"rm 只能刪除可寫範圍內的路徑：{why}"
+            why = _rm_protected(p, ctx)
+            if why:
+                return "deny", why
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
