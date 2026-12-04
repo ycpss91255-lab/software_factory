@@ -211,5 +211,5 @@ roles = ["coordinator", "admin"]
 [[commands.allow]]
 pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'
 [[commands.allow]]
-pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir)\b'
+pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir|tee)\b'
 roles = ["lead", "builder", "tester", "supervisor", "admin"]
