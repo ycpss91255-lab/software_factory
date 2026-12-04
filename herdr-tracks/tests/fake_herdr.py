@@ -146,6 +146,9 @@ class FakeHerdr:
         if key == "tab create":
             tid, pid = self.add_tab(o("--label"))
             return ok({"tab": {"tab_id": tid}, "root_pane": {"pane_id": pid}})
+        if key == "tab close":
+            self.tabs.pop(argv[2], None)
+            return ok({"type": "ok"})
         if key == "pane list":
             return ok({"panes": [{"pane_id": p, "tab_id": t} for t in self.tabs for p in self._leaves(self.tabs[t]["root"])]})
         if key == "agent list":
