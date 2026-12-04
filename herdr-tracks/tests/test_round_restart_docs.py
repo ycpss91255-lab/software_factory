@@ -19,6 +19,13 @@ class RoundRestartDocsTest(unittest.TestCase):
                        "review-round", "輪次與 agent 識別不得與上一輪相同", "不重置", "連續失敗超過上限"):
             self.assertIn(needle, doc, needle)
 
+    def test_lead_doc_matches_what_the_code_does_and_when(self):
+        doc = read("references", "lead.md")
+        for needle in ("不判斷它新舊", "confirm_fresh", "派工後", "不採用這一輪的結果", "pr=<PR>", "狀態檔遺失", "舊 PR 的標記不算",
+                       "不含 CLI 名稱", "herdr 呼叫失敗"):
+            self.assertIn(needle, doc, needle)
+        self.assertNotIn("一律不派工、先重啟", doc)
+
     def test_lead_doc_no_longer_says_reviewers_return_to_the_same_agent(self):
         doc = read("references", "lead.md")
         self.assertNotIn("reviewer、tester 的後續輪次同樣回到原本的 agent", doc)
