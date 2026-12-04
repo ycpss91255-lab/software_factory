@@ -59,6 +59,7 @@ class Item:
     question: str
     apply: Callable
     writes_repo: bool = False
+    questions: tuple = ()      # 引導式題目（guided.Question；#252）：非空代表答案只能由使用者在 TTY 回答，init 不代答
 
 
 REGISTRY = []
@@ -129,6 +130,9 @@ def register(item, registry=None):
         raise InitError(f"項目 {item.name} 需要引導問題（question）")
     if any(i.name == item.name for i in reg):
         raise InitError(f"項目 {item.name} 已註冊，不重複掛入")
+    if item.questions:
+        import guided
+        guided.validate_questions(item.questions, [q for i in reg for q in i.questions])
     reg.append(item)
     return item
 
@@ -327,9 +331,14 @@ def evaluate(item, ctx):
 ACTION = {"done": "skip", "missing": "write", "conflict": "manual"}
 
 
+def _action(item, st):
+    """有引導式題目的項目缺少時不由 init 寫入（init 沒有使用者的答案），改由 guided.py 逐題詢問。"""
+    return "ask" if st.state == "missing" and item.questions else ACTION[st.state]
+
+
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
-            "question": item.question, "action": ACTION[st.state]}
+            "question": item.question, "action": _action(item, st)}
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None):
@@ -358,7 +367,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
     for item, row in zip(chosen, rows):
-        if row["state"] != "missing":
+        if row["state"] != "missing" or item.questions:
             continue
         try:
             apply_item(item, ctx)
@@ -382,6 +391,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
 ICON = {"done": "✓", "missing": "+", "conflict": "!"}
 LABEL = {"done": "已完成", "missing": "缺少", "conflict": "衝突（不覆蓋，需自行處理）"}
 ACTION_LABEL = {"skip": "略過", "write": "會寫入（--apply --yes 才執行）", "manual": "不寫入，需手動處理",
+                "ask": "不由 init 寫入；需使用者引導式回答（python3 herdr-tracks/tools/guided.py --ws <ws>）",
                 "applied": "已寫入", "failed": "寫入失敗"}
 
 

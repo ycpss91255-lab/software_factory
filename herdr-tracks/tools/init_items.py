@@ -2,7 +2,9 @@
 其他項目（記憶、標籤、hook、政策檔…）由後續 issue 掛入：在自己的模組寫一個回傳 init.Item 清單的函式，
 把它加進本檔的 PROVIDERS（本檔是唯一的載入點）；框架與命令列不用改。"""
 import os
+import re
 
+import guided
 import init
 import init_templates
 import policy
@@ -101,7 +103,23 @@ def core_items():
     ]
 
 
-PROVIDERS = [core_items]     # 每個元素是「無參數、回傳 init.Item 清單」的函式；後續 issue 在此追加
+def _demo_label(v):
+    v = v.strip()
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", v):
+        raise ValueError("只能是小寫英數與 -，以字母開頭，最長 32 字")
+    return v
+
+
+def guided_items():
+    """引導式設定的示範項目（#252）：展示題目註冊介面。後續項目（成本上限、git 身分、ruleset…）比照 question_item 掛入。"""
+    return [guided.question_item(
+        "guided-demo", 1,
+        [guided.Question("demo-label", "demo_label", "替這個工作區取一個短標籤",
+                         "示範題：標籤只用小寫英數與 -，之後的設定可引用它；不需要時可跳過", _demo_label, default="demo")],
+        "要回答示範題嗎？（引導式設定示範；答案只能由使用者在 TTY 輸入）")]
+
+
+PROVIDERS = [core_items, guided_items]     # 每個元素是「無參數、回傳 init.Item 清單」的函式；後續 issue 在此追加
 
 
 def builtin_items():
