@@ -157,6 +157,12 @@ pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
 reason = "commit_tdd.py 只給會修改 worktree 的角色（builder 等）提交；coordinator、reviewer、researcher 不 commit。規則見政策檔 herdr-tracks/policy.default.toml（#303）"
 roles = ["coordinator", "reviewer", "researcher"]
 
+# ---- 改檔（#303）：worktree 的變更一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit／Write），diff 完整可審；
+# sed -i、perl -i 原地改檔（含 -i.bak、-Ei、--in-place、env／xargs 前綴、find -exec）一律拒絕，唯讀的 sed -n、perl -ne 不在此限 ----
+[[commands.deny]]
+pattern = '^(?:(?:env|nohup|time|nice|command|xargs|stdbuf|timeout|sudo)\s+(?:\S+\s+)*?)?(?:\S*/)?(?:g?sed\s(?:.*\s)?(?:-[A-Za-z]*i|--in-place\b)|perl\s(?:.*\s)?-[A-Za-z0-9]*i)|\s-exec(?:dir)?\s+(?:\S*/)?(?:g?sed\s(?:.*\s)?(?:-[A-Za-z]*i|--in-place\b)|perl\s(?:.*\s)?-[A-Za-z0-9]*i)'
+reason = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）（政策檔 herdr-tracks/policy.default.toml，#303）：不得以 sed -i、perl -i 原地改檔，改動要以完整 diff 呈現；唯讀的 sed -n、perl -ne 不在此限"
+
 # ---- 指令：allow（需 deny 與內建檢查都通過）----
 # roles 省略＝所有角色；可寫的角色：lead、builder、tester、reviewer、researcher、supervisor、admin、coordinator
 [[commands.allow]]
