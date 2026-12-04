@@ -280,10 +280,12 @@ class CliTest(unittest.TestCase):
         self.assertFalse([c for c in h.calls if c[:2] == ["pane", "send-keys"] or "send-keys" in c])
 
     def test_bad_stuck_after_is_rejected(self):
-        for bad in ("builder", "builder=x", "builder=-1", "=5"):
-            rc, out = self.cli(["status", "--state", self.state, "--stuck", "--stuck-after", bad], run=FakeHerdr({}), now=0)
+        for bad in ("builder", "builder=x", "builder=-1", "=5", "builder=0", "buildr=60"):
+            h = FakeHerdr({})
+            rc, out = self.cli(["status", "--state", self.state, "--stuck", "--refresh", "--stuck-after", bad], run=h, now=0)
             self.assertEqual(rc, 1, bad)
             self.assertIn("error", json.loads(out))
+            self.assertEqual(h.calls, [])   # 格式錯誤時不呼叫 herdr
 
     def test_without_stuck_flag_no_screen_reads(self):
         h = FakeHerdr({"i7-codex-builder": APPROVAL})
