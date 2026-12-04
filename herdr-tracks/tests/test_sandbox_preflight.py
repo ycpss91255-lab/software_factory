@@ -141,7 +141,7 @@ class RootlessConsentTest(SandboxCase):
         bad = [c for c in res["checks"] if not c["ok"]][0]
         self.assertEqual(bad["name"], "rootless")
         self.assertIn("init.py", bad["fix"])
-        self.assertIn("互動", bad["fix"])
+        self.assertIn("interactive", bad["fix"])
         self.assertEqual(fake.runs(), [])        # 沒同意的 root daemon 上不跑任何容器
 
     def test_non_rootless_with_matching_consent_passes_but_still_warns(self):
@@ -154,7 +154,7 @@ class RootlessConsentTest(SandboxCase):
         write_consent(self.ws, valid_value(ident="OTHER:DAEMON"))
         res = self.pf(FakeDocker(rootless=False))
         self.assertFalse(res["ok"])
-        self.assertTrue(any("不符" in p for p in res["problems"]))
+        self.assertTrue(any("does not match" in p for p in res["problems"]))
 
     def test_consent_is_bound_to_docker_host_endpoint(self):
         write_consent(self.ws, valid_value())
@@ -188,7 +188,7 @@ class RootlessConsentTest(SandboxCase):
                 write_consent(self.ws, value, raw=raw, **kw)
                 res = self.pf(FakeDocker(rootless=False))
                 self.assertFalse(res["ok"], label)
-                self.assertTrue(any("同意記錄" in p for p in res["problems"]), res["problems"])
+                self.assertTrue(any("consent record" in p for p in res["problems"]), res["problems"])
 
     def test_symlinked_or_non_regular_records_are_refused(self):
         path = write_consent(self.ws, valid_value())
@@ -233,7 +233,7 @@ class ImageLibcTest(SandboxCase):
         self.assertFalse(res["ok"])
         bad = [c for c in res["checks"] if not c["ok"]][0]
         self.assertEqual(bad["name"], "image-libc")
-        self.assertIn("本機", bad["detail"])
+        self.assertIn("locally", bad["detail"])
         self.assertTrue(all("--pull=never" in r for r in fake.runs()))
         self.assertFalse([c for c in fake.calls if c[0] == "pull"])
 
@@ -249,7 +249,7 @@ class PathConsistencyTest(SandboxCase):
         self.assertFalse(res["ok"])
         bad = [c for c in res["checks"] if not c["ok"]][0]
         self.assertEqual(bad["name"], "path-consistency")
-        self.assertIn("空目錄", bad["detail"])
+        self.assertIn("empty directory", bad["detail"])
         self.assertTrue(bad["fix"])
 
     def test_wrong_content_is_detected(self):

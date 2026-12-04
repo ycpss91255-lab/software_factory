@@ -25,7 +25,7 @@ class ConsentBypassTest(WsCase):
             with self.assertRaises(init.ConsentRequired, msg=repr(c)) as cm:
                 init.run(self.ws, dry_run=False, consent=c, registry=self.reg, home=self.home)
             self.assertNothingWritten()
-            self.assertIn("同意", str(cm.exception))
+            self.assertIn("consent", str(cm.exception))
             self.assertIn("--apply --yes", str(cm.exception))   # 修正範例
 
     def test_dispatch_refuses_without_consent(self):

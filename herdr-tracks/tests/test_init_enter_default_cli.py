@@ -69,7 +69,7 @@ class PtyTest(Base):
             self.assertFalse(self.has("enter_plain.txt"))
         rc, out = run_pty(self.args(), "maybe\n\n\n")
         self.assertEqual(rc, 0, out)
-        self.assertIn("請輸入 y、n 或 s", out)
+        self.assertIn("Please enter y, n or s", out)
         self.assertTrue(self.has("enter_plain.txt"))
 
     def test_garbage_or_n_at_the_final_confirmation_writes_nothing(self):
@@ -83,7 +83,7 @@ class PtyTest(Base):
         before = snapshot(self.tmp)
         rc, out = run_pty(self.args("enter-risky"), "\n\ny\n\n/skip\n")
         self.assertEqual(rc, 3, out)
-        self.assertNotIn("按 Enter 採用", out)
+        self.assertNotIn("press Enter to use it", out)
         self.assertEqual(snapshot(self.tmp), before)
         rc, out = run_pty(self.args("enter-hard"), "\n\ns\n")           # Enter 被拒重問，最後跳過；不寫入
         self.assertEqual(rc, 3, out)

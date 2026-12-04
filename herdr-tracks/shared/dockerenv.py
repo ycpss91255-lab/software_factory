@@ -1,9 +1,9 @@
-"""docker 環境共用（#280）：rootless 判定、daemon 指紋、唯讀 `docker info`、所有 docker 呼叫的唯一入口。
+"""Shared docker environment (#280): rootless detection, daemon fingerprint, read-only `docker info`, and the single entry for every docker call.
 
-#248（docker 清理與 rootless 檢查）重用這裡的 is_rootless／info，不另寫一份；沙箱預檢（sandbox.py）也只經 call() 呼叫 docker。
-硬規則「agent 容器永遠不取得 docker socket」的強制點在 guard_args：call() 與 default_run() 都先檢查每個 run／create 的參數，
-掛 socket（含符號連結、上層目錄）、DOCKER_HOST、--privileged、--device、--volumes-from、換掉 daemon（-H／--context）一律丟 DockerError，
-任何 runner（包含測試的假 docker）都繞不過。runner 介面：run(argv) -> (結束碼, stdout, stderr)；argv 不含開頭的 docker。
+#248 (docker cleanup and rootless check) reuses is_rootless/info from here instead of writing its own; the sandbox preflight (sandbox.py) also calls docker only through call().
+The enforcement point of the hard rule "the agent container never gets the docker socket" is guard_args: call() and default_run() both check the arguments of every run/create first,
+mounting a socket (including via symlinks or a parent directory), DOCKER_HOST, --privileged, --device, --volumes-from, or switching the daemon (-H/--context) always raises DockerError,
+and no runner (including a fake docker in tests) can get around it. Runner interface: run(argv) -> (exit code, stdout, stderr); argv does not include the leading docker.
 """
 import csv
 import hashlib
@@ -31,44 +31,44 @@ def _short(text, n=200):
 
 
 def default_run(argv):
-    """真正執行 docker（唯一啟動 docker 行程的地方）：參數是清單、不經 shell；先 guard_args。回傳 (結束碼, stdout, stderr)。"""
+    """Actually run docker (the only place that starts a docker process): arguments are a list, no shell; guard_args first. Returns (exit code, stdout, stderr)."""
     guard_args(argv)
     try:
         p = subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=TIMEOUT)
     except FileNotFoundError as e:
-        raise DockerError("找不到 docker 指令（尚未安裝或不在 PATH）") from e
+        raise DockerError("docker command not found (not installed or not in PATH)") from e
     except (OSError, subprocess.SubprocessError) as e:
-        raise DockerError(f"執行 docker 失敗：{type(e).__name__}") from e
+        raise DockerError(f"Running docker failed: {type(e).__name__}") from e
     return p.returncode, p.stdout, p.stderr
 
 
 def call(run, argv, env=None):
-    """所有 docker 呼叫的唯一入口：先 guard_args，再交給 runner（預設 default_run）。runner 丟 OSError 視為 docker 無法使用。"""
+    """The single entry for every docker call: guard_args first, then hand over to the runner (default default_run). A runner that raises OSError means docker is unusable."""
     guard_args(argv, env)
     try:
         return (run or default_run)(list(argv))
     except DockerError:
         raise
     except OSError as e:
-        raise DockerError(f"無法執行 docker：{type(e).__name__}") from e
+        raise DockerError(f"Cannot run docker: {type(e).__name__}") from e
 
 
 def info(run=None, env=None):
-    """唯讀 `docker info`，回傳解析後的 dict；連不上、輸出不是 JSON 物件一律丟 DockerError。"""
+    """Read-only `docker info`, returns the parsed dict; if it cannot connect or the output is not a JSON object, always raises DockerError."""
     rc, out, err = call(run, ["info", "--format", "{{json .}}"], env)
     if rc != 0:
-        raise DockerError(f"docker 無法連線（結束碼 {rc}）：{_short(err or out)}")
+        raise DockerError(f"docker cannot connect (exit code {rc}): {_short(err or out)}")
     try:
         d = json.loads(out)
     except ValueError as e:
-        raise DockerError("docker info 的輸出無法解析") from e
+        raise DockerError("Cannot parse the output of docker info") from e
     if not isinstance(d, dict):
-        raise DockerError("docker info 的輸出不是物件")
+        raise DockerError("The output of docker info is not an object")
     return d
 
 
 def is_rootless(info_dict):
-    """daemon 是否為 rootless：docker info 的 SecurityOptions 有 name=rootless。欄位缺少或型別不對一律視為「不是」（寧可要求同意）。"""
+    """Whether the daemon is rootless: SecurityOptions in docker info has name=rootless. A missing field or wrong type is always treated as "not rootless" (better to require consent)."""
     opts = info_dict.get("SecurityOptions") if isinstance(info_dict, dict) else None
     if not isinstance(opts, list):
         return False
@@ -76,23 +76,23 @@ def is_rootless(info_dict):
 
 
 def fingerprint(info_dict, env=None):
-    """daemon 指紋（同意記錄綁定用）：ID、名稱、資料目錄加上 DOCKER_HOST；daemon 換了或重建、指到別的端點，指紋就不同。"""
+    """Daemon fingerprint (for binding the consent record): ID, name, data directory plus DOCKER_HOST; if the daemon is replaced or rebuilt, or points to another endpoint, the fingerprint differs."""
     environ = os.environ if env is None else env
     parts = [str(info_dict.get(k) or "") for k in ("ID", "Name", "DockerRootDir")] if isinstance(info_dict, dict) else []
     if not any(parts):
-        raise DockerError("docker info 沒有 ID、Name、DockerRootDir，無法辨識是哪個 daemon")
+        raise DockerError("docker info has no ID, Name or DockerRootDir, so the daemon cannot be identified")
     parts.append(environ.get("DOCKER_HOST", ""))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-# ---- docker socket 守門 ----
+# ---- docker socket guard ----
 
 def _real(path):
     return os.path.realpath(path)
 
 
 def known_sockets(env=None):
-    """已知的 docker／容器 daemon socket（字面路徑與解析後路徑都算）。"""
+    """Known docker/container daemon sockets (both the literal path and the resolved path count)."""
     environ = os.environ if env is None else env
     found = list(SOCKET_PATHS)
     xdg = environ.get("XDG_RUNTIME_DIR")
@@ -119,37 +119,37 @@ def _is_ancestor(parent, child):
 
 
 def _bind_problem(src, socks):
-    """掛載來源是否碰到 socket：是 socket、檔名像 socket、是已知 socket 的本身或上層目錄、目錄第一層直接含 socket。回傳原因或 None。"""
+    """Whether a mount source touches a socket: it is a socket, its name looks like a socket, it is a known socket itself or a parent directory of one, or its first level directly contains a socket. Returns the reason or None."""
     if not src.startswith("/"):
         return None
     real = _real(src)
     if _is_socket(real) or real.endswith((".sock", ".socket")) or src.endswith((".sock", ".socket")):
-        return f"{src} 是 socket"
+        return f"{src} is a socket"
     for s in socks:
         for cand in (s, _real(s)):
             if _is_ancestor(real, cand) or _is_ancestor(src.rstrip("/") or "/", cand):
-                return f"{src} 是 docker socket（{s}）本身或它的上層目錄"
+                return f"{src} is the docker socket ({s}) itself or a parent directory of it"
     if os.path.isdir(real):
         try:
             with os.scandir(real) as it:
                 for e in it:
                     if _is_socket(e.path):
-                        return f"{src} 的第一層含有 socket（{e.name}）"
+                        return f"The first level of {src} contains a socket ({e.name})"
         except OSError:
-            return f"{src} 無法檢查是否含有 socket"
+            return f"Cannot check whether {src} contains a socket"
     return None
 
 
 VALUE_FLAGS = ("--volume", "--mount", "--env", "--env-file", "--volumes-from", "--device", "--pid", "--host", "--context",
                "--volume-driver")
-BOOL_SHORT = "dituPq"            # docker run 的布林短旗標；其他短旗標只認下面會帶值的
+BOOL_SHORT = "dituPq"            # boolean short flags of docker run; other short flags are recognized only if they take a value, listed below
 VALUE_SHORT = "acehlmpuvwH"
 VOLUME_NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def _split_flag(argv):
-    """依 docker（pflag）的規則把參數展開成 (旗標, 值)：--flag value、--flag=value、-fvalue、-f=value、串在一起的短旗標（-itv x、-itvx）；
-    只有已知會帶值的長旗標才吃下一個參數；看不懂的短旗標一律拒絕（fail-closed）；`--` 之後都是位置參數（映像與容器指令）。非旗標的旗標為 None。"""
+    """Expand arguments into (flag, value) following docker's (pflag) rules: --flag value, --flag=value, -fvalue, -f=value, chained short flags (-itv x, -itvx);
+    only known long flags that take a value consume the next argument; an unrecognized short flag is always refused (fail-closed); everything after `--` is positional (image and container command). The flag of a non-flag is None."""
     i, out = 0, []
     while i < len(argv):
         a = argv[i]
@@ -174,7 +174,7 @@ def _split_flag(argv):
                     j += 1
                     continue
                 if c not in VALUE_SHORT:
-                    raise DockerError(f"拒絕不認得的短旗標 -{c}（{a}）：守門無法確認它不會取得 docker socket")
+                    raise DockerError(f"Refusing unrecognized short flag -{c} ({a}): the guard cannot confirm it will not get the docker socket")
                 rest = a[j + 1:]
                 if rest.startswith("="):
                     rest = rest[1:]
@@ -191,7 +191,7 @@ def _split_flag(argv):
 
 def _env_problem(value):
     name = (value or "").split("=", 1)[0].strip().upper()
-    return f"不得傳入 {name}" if name in FORBIDDEN_ENV else None
+    return f"{name} must not be passed" if name in FORBIDDEN_ENV else None
 
 
 def _envfile_problem(path):
@@ -200,28 +200,28 @@ def _envfile_problem(path):
             for line in f:
                 p = _env_problem(line.lstrip()) if not line.lstrip().startswith("#") else None
                 if p:
-                    return f"--env-file {path}：{p}"
+                    return f"--env-file {path}: {p}"
     except (OSError, ValueError):
-        return f"--env-file {path} 無法讀取，不能確認沒有 DOCKER_HOST"
+        return f"--env-file {path} cannot be read, so it cannot be confirmed to contain no DOCKER_HOST"
     return None
 
 
 def _csv_fields(value):
-    """--mount 的值依 docker 的規則解析：CSV（可用引號）、鍵不分大小寫；回傳 [(鍵, 值)]，無法解析就拒絕。"""
+    """Parse the value of --mount by docker's rules: CSV (quotes allowed), keys case-insensitive; returns [(key, value)], and refuses if it cannot be parsed."""
     try:
         row = next(csv.reader([value or ""], strict=True), [])
     except csv.Error as e:
-        raise DockerError(f"拒絕 --mount：無法解析（{e}）") from e
+        raise DockerError(f"Refusing --mount: cannot parse ({e})") from e
     return [(k.strip().lower(), v.strip()) for k, _, v in (part.partition("=") for part in row)]
 
 
 def _source_problem(src, socks):
-    """一個掛載來源的檢查：絕對路徑走 _bind_problem；volume 名稱（不含 / 且不以 . ~ 開頭）放行；其他（相對路徑、怪名稱）一律拒絕。"""
+    """Check of one mount source: an absolute path goes through _bind_problem; a volume name (no / and not starting with . or ~) is allowed; anything else (relative path, odd name) is always refused."""
     if src.startswith("/"):
         return _bind_problem(src, socks)
     if VOLUME_NAME_RX.fullmatch(src):
         return None
-    return f"掛載來源 {src!r} 不是絕對路徑也不是 volume 名稱（相對路徑無法確認不是 docker socket）"
+    return f"Mount source {src!r} is neither an absolute path nor a volume name (a relative path cannot be confirmed not to be the docker socket)"
 
 
 def _check_mount(flag, value, socks):
@@ -229,32 +229,32 @@ def _check_mount(flag, value, socks):
         src = (value or "").split(":", 1)[0]
         why = _source_problem(src, socks)
         if why:
-            raise DockerError(f"拒絕掛載：{why}。agent 容器永遠不得取得 docker socket")
+            raise DockerError(f"Refusing mount: {why}. The agent container must never get the docker socket")
         return
     fields = _csv_fields(value)
     keys = [k for k, _ in fields]
     if any(k in ("volume-opt", "volume-driver") for k in keys):
-        raise DockerError("拒絕 --mount：不得用 volume-opt／volume-driver 把 host 目錄掛成 volume（docker socket 防線）")
+        raise DockerError("Refusing --mount: volume-opt/volume-driver must not be used to mount a host directory as a volume (docker socket defense)")
     types = [v for k, v in fields if k == "type"]
     sources = [v for k, v in fields if k in ("source", "src")]
     if "bind" in types and not sources:
-        raise DockerError("拒絕 --mount：bind 沒有來源，無法確認它不是 docker socket")
+        raise DockerError("Refusing --mount: a bind has no source, so it cannot be confirmed not to be the docker socket")
     for src in sources:
         why = _source_problem(src, socks)
         if why is None and "bind" in types and not src.startswith("/"):
-            why = f"bind 的來源必須是絕對路徑（{src}）"
+            why = f"the source of a bind must be an absolute path ({src})"
         if why:
-            raise DockerError(f"拒絕掛載：{why}。agent 容器永遠不得取得 docker socket")
+            raise DockerError(f"Refusing mount: {why}. The agent container must never get the docker socket")
 
 
 def guard_args(argv, env=None):
-    """檢查一次 docker 呼叫的參數；違反「agent 容器不取得 docker socket」的任何跡象就丟 DockerError。
-    第一個參數必須是子指令（任何全域旗標，例如 -H、--context、-c，一律拒絕）；只檢查會建立容器的 run／create。"""
+    """Check the arguments of one docker call; any sign of violating "the agent container does not get the docker socket" raises DockerError.
+    The first argument must be the subcommand (any global flag, for example -H, --context, -c, is always refused); only run/create, which create containers, are checked."""
     argv = list(argv)
     if any(not isinstance(a, str) for a in argv):
-        raise DockerError("docker 參數必須都是字串")
+        raise DockerError("docker arguments must all be strings")
     if argv and argv[0].startswith("-"):
-        raise DockerError(f"拒絕全域旗標 {argv[0]}：不得改用其他 daemon 或 context；docker 一律用目前環境的設定，子指令必須放在最前面")
+        raise DockerError(f"Refusing global flag {argv[0]}: must not switch to another daemon or context; docker always uses the current environment's settings, and the subcommand must come first")
     cmd = argv[0] if argv else ""
     if cmd == "container":
         cmd = argv[1] if len(argv) > 1 else ""
@@ -263,18 +263,18 @@ def guard_args(argv, env=None):
     socks = known_sockets(env)
     for flag, value in _split_flag(argv[1:]):
         if flag in GLOBAL_HOST_FLAGS:
-            raise DockerError(f"拒絕 {flag}：不得改用其他 daemon 或 context")
+            raise DockerError(f"Refusing {flag}: must not switch to another daemon or context")
         if flag in ("--privileged", "--device", "--volumes-from", "--volume-driver"):
-            raise DockerError(f"拒絕 {flag}：agent 容器不得特權、不得掛裝置、不得繼承其他容器的掛載（docker socket 防線）")
+            raise DockerError(f"Refusing {flag}: the agent container must not be privileged, must not mount devices, and must not inherit mounts from other containers (docker socket defense)")
         if flag == "--pid" and (value or "").startswith("host"):
-            raise DockerError("拒絕 --pid host：agent 容器不得看到 host 行程")
+            raise DockerError("Refusing --pid host: the agent container must not see host processes")
         if flag in ("-e", "--env"):
             p = _env_problem(value)
             if p:
-                raise DockerError(f"拒絕 -e：{p}；agent 容器不得知道也不得連 docker daemon")
+                raise DockerError(f"Refusing -e: {p}; the agent container must not know about or connect to the docker daemon")
         if flag == "--env-file":
             p = _envfile_problem(value or "")
             if p:
-                raise DockerError(f"拒絕 {p}")
+                raise DockerError(f"Refusing {p}")
         if flag in ("-v", "--volume", "--mount"):
             _check_mount(flag, value, socks)

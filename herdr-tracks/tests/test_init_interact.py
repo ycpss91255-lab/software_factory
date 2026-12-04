@@ -69,10 +69,10 @@ class FlowTest(Base):
 
     def test_preview_of_location_and_content_comes_before_the_consent_and_nothing_is_written_before_it(self):
         _, out = self.go("y\ny\ny\n")
-        preview = out.index("將寫入：")
+        preview = out.index("Will write:")
         self.assertIn("[alpha] alpha.txt", out[preview:])          # 項目的 check 說明（位置與內容）
         self.assertIn(init.marker_path(self.ws), out[preview:])
-        self.assertLess(preview, out.rindex("同意寫入"))
+        self.assertLess(preview, out.rindex("Write these changes?"))
 
     def test_yes_to_everything_writes_the_items_and_the_marker(self):
         res, _ = self.go("y\ny\ny\n")
@@ -101,7 +101,7 @@ class FlowTest(Base):
     def test_skipping_everything_writes_nothing_and_asks_no_consent(self):
         before = snapshot(self.tmp)
         res, out = self.go("s\ns\n")
-        self.assertNotIn("同意寫入", out)
+        self.assertNotIn("Write these changes?", out)
         self.assertEqual(snapshot(self.tmp), before)
         self.assertEqual(res["code"], 3)
 
@@ -109,7 +109,7 @@ class FlowTest(Base):
         res, out = self.go("maybe\ny\ns\ny\n")        # 亂打不算同意，重問；alpha 才回答 y（Enter 等同 y 見 #290）
         self.assertTrue(self.exists(self.a))
         self.assertFalse(self.exists(self.b))
-        self.assertIn("請輸入", out)
+        self.assertIn("Please enter", out)
 
     def test_eof_skips_the_rest_and_writes_nothing(self):
         before = snapshot(self.tmp)
@@ -123,7 +123,7 @@ class FlowTest(Base):
         FakeTTY.reads = 0
         res, out = self.go("")
         self.assertEqual(FakeTTY.reads, 0)
-        self.assertNotIn("同意寫入", out)
+        self.assertNotIn("Write these changes?", out)
         self.assertEqual(snapshot(self.tmp), before)
         self.assertEqual(res["code"], 0)
 
@@ -157,7 +157,7 @@ class GuidedQuestionsTest(Base):
         self.assertIn("只能是小寫英數", out)               # 驗證失敗只提示並重問
         self.assertEqual(out.count("問題甲"), 1)
         self.assertEqual(self.value("key_a"), "dflt")       # Enter 採用預設（只在 TTY）
-        self.assertEqual(out.count("同意寫入"), 1)
+        self.assertEqual(out.count("Write these changes?"), 1)
         self.assertEqual(self.marker()["pair"]["state"], "done")
 
     def test_skipped_guided_question_stays_missing_and_default_is_not_written(self):
@@ -191,7 +191,7 @@ class RefusalTest(Base):
             FakeTTY.reads = 0
             with self.assertRaises(guided.AgentRefused) as cm:
                 self.go("y\ny\ny\n", env={"HERDR_TRACKS_AGENT": val})
-            for needle in ("HERDR_TRACKS_AGENT", "使用者", "init.py --ws"):
+            for needle in ("HERDR_TRACKS_AGENT", "user", "init.py --ws"):
                 self.assertIn(needle, str(cm.exception))
             self.assertEqual(FakeTTY.reads, 0)
         self.assertEqual(snapshot(self.tmp), before)

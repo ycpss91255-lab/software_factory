@@ -20,10 +20,10 @@ class ReadConsentTest(SandboxCase):
 
     def test_absent_ok_and_problem_reasons(self):
         why = sandbox.consent_problem(self.ws, info(), {})
-        self.assertIn("沒有同意記錄", why)
+        self.assertIn("No consent record", why)
         write_consent(self.ws, valid_value())
         self.assertIsNone(sandbox.consent_problem(self.ws, info(), {}))
-        self.assertIn("不符", sandbox.consent_problem(self.ws, info(ident="OTHER"), {}))
+        self.assertIn("does not match", sandbox.consent_problem(self.ws, info(ident="OTHER"), {}))
 
     def test_state_names(self):
         self.assertEqual(sandbox.read_consent(self.ws)[0], "absent")

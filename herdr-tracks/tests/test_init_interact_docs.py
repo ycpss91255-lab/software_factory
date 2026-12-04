@@ -45,8 +45,8 @@ class HintTest(unittest.TestCase):
     def test_use_check_hint_tells_the_user_to_run_the_interactive_mode_and_never_suggests_flags_to_the_agent(self):
         r = use_check._result("/w/demo_ws", True, ["x"], [], ["trust"])
         hint = r["hint"]
-        self.assertIn("互動模式", hint)
-        self.assertIn("終端機", hint)
+        self.assertIn("interactive mode", hint)
+        self.assertIn("terminal", hint)
         self.assertIn("init.py --ws /w/demo_ws", hint)
         self.assertNotIn("--apply", hint)
         self.assertNotIn("--yes", hint)

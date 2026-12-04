@@ -1,10 +1,10 @@
-"""init 項目 sandbox-consent（#280）：docker 沙箱在非 rootless docker 上的使用者同意。
+"""init item sandbox-consent (#280): the user's consent to the docker sandbox on a non-rootless docker.
 
-只有「設定檔啟用 [sandbox]」且「docker 不是 rootless」時才需要；其他情況（沒指定設定檔、沒啟用、rootless）直接算完成，不呼叫 docker。
-同意是引導式題目：答案只能由使用者在 init 互動模式（TTY）親手輸入同意詞（sandbox.PHRASE），沒有預設值，Enter、y 都不算；
-init.run 與 --apply --yes 不會代寫（引導式項目的 apply 永遠拒絕）；agent 環境與非 TTY 輸入先於任何讀寫就被拒絕。
-記錄是 <ws>/.herdr-tracks/settings/sandbox_rootless_consent.json，內容綁定當時的 docker daemon；沙箱預檢（use 啟動前）自己讀它驗證，
-不信任 init.json 的 done。設定檔取自環境變數 HERDR_TRACKS_CONFIG（init.py --config 會設定它），與其他唯讀查詢一致。
+Needed only when "the config file enables [sandbox]" and "docker is not rootless"; in other cases (no config file given, not enabled, rootless) it counts as done without calling docker.
+Consent is a guided question: the answer can only be typed by the user, by hand, as the consent phrase (sandbox.PHRASE) in init interactive mode (TTY); there is no default and neither Enter nor y counts;
+init.run and --apply --yes never write it (a guided item's apply always refuses); agent environments and non-TTY input are refused before any read or write.
+The record is <ws>/.herdr-tracks/settings/sandbox_rootless_consent.json, whose content is bound to the docker daemon at that time; the sandbox preflight (before use starts) reads and verifies it itself,
+and does not trust init.json's done. The config file comes from the environment variable HERDR_TRACKS_CONFIG (init.py --config sets it), consistent with the other read-only queries.
 """
 import os
 import sys
@@ -14,20 +14,20 @@ import guided
 import init
 import init_contract
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
 import dockerenv  # noqa: E402
 import sandbox  # noqa: E402
 
 NAME = "sandbox-consent"
 
-PROMPT = (f"目前的 docker 不是 rootless：agent 容器背後是 root daemon，容器逃逸一次就等於整台機器。要繼續使用沙箱，請輸入 {sandbox.PHRASE} 表示同意"
-          "（輸入其他任何內容都不算同意）")
-HELP = (f"同意詞必須是 {sandbox.PHRASE}，只能由你本人在終端機輸入；記錄會綁定目前的 docker daemon（ID、名稱、資料目錄、DOCKER_HOST），"
-        "換了 daemon 就要重新同意；預檢每次都會重新驗證。建議改用 rootless docker（不需要同意）。agent 不得代為輸入")
+PROMPT = (f"The current docker is not rootless: the agent container runs behind a root daemon, so one container escape equals the whole machine. To keep using the sandbox, type {sandbox.PHRASE} to agree "
+          "(anything else does not count as consent)")
+HELP = (f"The consent phrase must be {sandbox.PHRASE} and can only be typed by you in a terminal; the record is bound to the current docker daemon (ID, name, data directory, DOCKER_HOST), "
+        "so a different daemon needs fresh consent; the preflight re-verifies it every time. Switching to rootless docker (no consent needed) is recommended. The agent must not type it")
 
 
 def _config():
-    """環境變數 HERDR_TRACKS_CONFIG 指定的設定檔的 [sandbox]；沒指定回 None；讀不到或有誤丟 OSError／ValueError。"""
+    """[sandbox] of the config file named by the environment variable HERDR_TRACKS_CONFIG; None if not set; raises OSError/ValueError if it cannot be read or is invalid."""
     path = os.environ.get("HERDR_TRACKS_CONFIG")
     if not path:
         return None
@@ -39,32 +39,32 @@ def check(ctx):
     try:
         conf = _config()
     except (OSError, ValueError) as e:
-        return init.Status("conflict", f"無法讀取沙箱設定（設定檔或 [sandbox] 有誤）：{e}")
+        return init.Status("conflict", f"Cannot read the sandbox settings (the config file or [sandbox] is invalid): {e}")
     if conf is None:
-        return init.Status("done", "沒有指定設定檔（--config），不檢查沙箱；要啟用沙箱請以 --config 指定設定檔後重跑 init")
+        return init.Status("done", "No config file given (--config), so the sandbox is not checked; to enable the sandbox, rerun init with --config pointing at the config file")
     if not conf["enabled"]:
-        return init.Status("done", "沙箱未啟用（[sandbox] enabled 不是 true），不需要同意記錄")
+        return init.Status("done", "The sandbox is not enabled ([sandbox] enabled is not true), so no consent record is needed")
     try:
         info = dockerenv.info()
     except dockerenv.DockerError as e:
-        return init.Status("conflict", f"無法判定 docker 是否為 rootless：{e}")
+        return init.Status("conflict", f"Cannot determine whether docker is rootless: {e}")
     if dockerenv.is_rootless(info):
-        return init.Status("done", "docker 是 rootless，不需要同意記錄")
+        return init.Status("done", "docker is rootless, so no consent record is needed")
     state = sandbox.read_consent(ctx.ws)[0]
     why = sandbox.consent_problem(ctx.ws, info)
     if why is None:
-        return init.Status("done", "docker 不是 rootless，使用者已同意（記錄與目前的 daemon 相符）")
+        return init.Status("done", "docker is not rootless and the user has consented (the record matches the current daemon)")
     if state == "absent":
-        return init.Status("missing", "docker 不是 rootless，需要使用者同意才能使用沙箱：" + why)
-    return init.Status("conflict", why + "。init 不覆蓋既有記錄；請使用者確認後自行刪除該檔，再重新執行互動模式")
+        return init.Status("missing", "docker is not rootless; the user's consent is required to use the sandbox: " + why)
+    return init.Status("conflict", why + ". init does not overwrite an existing record; the user should confirm, delete that file themselves, then rerun interactive mode")
 
 
 def _no_apply(ctx):
-    raise init.InitError("同意只能由使用者在 TTY 輸入，init 不代寫")
+    raise init.InitError("Consent can only be typed by the user in a TTY; init does not write it")
 
 
 def sandbox_items():
     q = guided.Question("sandbox-rootless-consent", sandbox.CONSENT_KEY, PROMPT, HELP, lambda raw: sandbox.validate_consent_answer(raw),
                        explicit_consent=True)
     return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check,
-                      "要同意在非 rootless 的 docker 上使用沙箱嗎？（需要親手輸入同意詞；rootless 或未啟用沙箱時不需要）", _no_apply, questions=(q,), explicit_consent=True)]
+                      "Agree to use the sandbox on a non-rootless docker? (the consent phrase must be typed by hand; not needed when docker is rootless or the sandbox is not enabled)", _no_apply, questions=(q,), explicit_consent=True)]

@@ -41,7 +41,7 @@ class LagTest(WsCase):
         self.assertTrue(r["outdated"])
         self.assertIn("0.0.1", r["warnings"][0])
         self.assertIn(init.skill_version(), r["warnings"][0])
-        self.assertIn("互動模式", r["hint"])
+        self.assertIn("interactive mode", r["hint"])
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_older_marker_blocks_when_configured(self):
@@ -84,7 +84,7 @@ class GateTest(WsCase):
         rc, res = use_check.gate(self.ws, {}, err=err)
         self.assertIsNone(rc)
         self.assertTrue(res["ok"])
-        self.assertIn("重跑 init", err.getvalue())
+        self.assertIn("rerun init", err.getvalue())
 
     def test_block_returns_fixed_exit_code(self):
         self.assertEqual(use_check.USE_BLOCKED_EXIT, 6)
@@ -92,7 +92,7 @@ class GateTest(WsCase):
         self.assertEqual(rc, 6)
         payload = use_check.blocked_payload(res)
         self.assertEqual(payload["status"], "init-incomplete")
-        self.assertIn("互動模式", payload["hint"])
+        self.assertIn("interactive mode", payload["hint"])
         json.dumps(payload, ensure_ascii=False)
 
     def test_configured_block_on_lag(self):
