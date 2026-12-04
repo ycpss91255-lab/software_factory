@@ -26,7 +26,8 @@ PASS_CHECKS = {
 GOOD_EVIDENCE = {"local_tests": True, "behavior_change": True, "red": True, "green": True, "red_reason": "預期原因", "pairs": 1}
 GOOD_BUILD = {"status": "done", "summary": "做完", "pr": "https://github.com/o/r/pull/12", "blockers": [],
               "approvals": [], "evidence": GOOD_EVIDENCE}
-GOOD_BODY = ("## Red evidence\n測試失敗，因為預期原因 " + "x" * 30 + "\n\n## Green evidence\n通過 " + "y" * 30 + "\n\nCloses #7\n")
+GOOD_BODY = ("Closes #7\n\n## 事件\n只處理一件事\n\n## Commit 對照表\n無行為變更\n\n## Test seams\n- x｜抓得到：a｜抓不到：b\n\n"
+             "## 未涵蓋\n無\n\n## 檢查結果\n隱私掃描與全部測試通過\n")
 SNAP = {"title": "t", "body": GOOD_BODY, "commits": [], "files": [], "comments": []}
 
 

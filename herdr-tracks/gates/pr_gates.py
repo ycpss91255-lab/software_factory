@@ -6,14 +6,17 @@
 
 快照格式（由使用者以 GET 類指令取得後整理成檔案，詳見 skill/references/gates.md）：
 {"title": str, "body": str,
- "commits": [{"sha": str, "subject": str, "files": [{"path": str, "additions": int, "deletions": int}]}],
+ "commits": [{"sha": str, "subject": str, "body": str, "files": [{"path": str, "additions": int, "deletions": int}]}],
  "files": [{"path": str, "additions": int, "deletions": int}],
  "comments": [{"body": str}]}
 """
 import json
+import os
 import re
 import sys
 import tomllib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
@@ -28,8 +31,6 @@ DEFAULTS = {
 }
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
-RED_RX = re.compile(r"(?:test\([^)]*\):\s*red\b|（RED）|\(RED\))", re.I)
-GREEN_RX = re.compile(r"^(?:feat|fix|perf)\b", re.I)
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:\.md$|^docs?/|/docs?/|\.txt$|^LICENSE|\.gitignore$)")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
@@ -72,24 +73,110 @@ def gate_closes(pr):
                 f"關閉 {len(ids)} 個 issue：{', '.join('#' + i for i in ids) or '無'}")
 
 
-def gate_evidence(pr):
-    if not is_behavior_change(pr):
-        return _res("red_green_evidence", "gate", "skip", "只改文件，不需要紅綠證據")
-    red = _section(pr.get("body", ""), "Red evidence")
-    green = _section(pr.get("body", ""), "Green evidence")
-    missing = [n for n, v in (("Red evidence", red), ("Green evidence", green)) if not v]
-    return _res("red_green_evidence", "gate", "fail" if missing else "pass",
-                ("缺少或為空：" + "、".join(missing)) if missing else "兩段證據齊全")
+SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+DESC_SECTIONS = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
+EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
 
-def gate_pair(pr):
+def _commit_lint():
+    import commit_lint   # 延後匯入：commit_lint 也匯入本檔的 PRIVACY
+    return commit_lint
+
+
+def _full(c):
+    return (c.get("subject", "") + "\n\n" + c.get("body", "")).strip()
+
+
+def _kinds(pr):
+    cl = _commit_lint()
+    return [cl.kind(_full(c)) for c in pr.get("commits", [])]
+
+
+def _find(ref, commits):
+    return [i for i, c in enumerate(commits) if c.get("sha", "").lower().startswith(ref.lower())]
+
+
+def gate_chain(pr):
+    """紅綠整理的 SHA 鏈（#226）：證據在 commit 訊息，由綠引用紅、整理引用綠。"""
     if not is_behavior_change(pr):
-        return _res("red_green_commit_pair", "gate", "skip", "只改文件")
-    subjects = [c["subject"] for c in pr.get("commits", [])]
-    for i, s in enumerate(subjects):
-        if RED_RX.search(s) and any(GREEN_RX.search(t) and not RED_RX.search(t) for t in subjects[i + 1:]):
-            return _res("red_green_commit_pair", "gate", "pass", "有先紅後綠的 commit 對")
-    return _res("red_green_commit_pair", "gate", "fail", "找不到「紅 commit 之後接綠 commit」的組合")
+        return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
+    cl = _commit_lint()
+    commits, kinds = pr.get("commits", []), _kinds(pr)
+    errs, referenced = [], set()
+    if "red" not in kinds:
+        errs.append("找不到紅 commit")
+    for i, (c, k) in enumerate(zip(commits, kinds)):
+        sha7 = c.get("sha", "")[:7]
+        text = _full(c)
+        if k == "green":
+            m = cl.RED_REF.search(text)
+            if not m:
+                errs.append(f"綠 commit {sha7} 缺 Red: SHA")
+                continue
+            hit = _find(m.group(1), commits)
+            if not hit:
+                errs.append(f"綠 commit {sha7} 引用的紅 SHA {m.group(1)} 不存在於此 PR 歷史")
+            elif kinds[hit[0]] != "red":
+                errs.append(f"綠 commit {sha7} 引用的 {m.group(1)} 不是紅 commit")
+            elif hit[0] > i:
+                errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit 之前")
+            else:
+                referenced.add(hit[0])
+        elif k == "refactor":
+            m = cl.GREEN_REF.search(text)
+            hit = _find(m.group(1), commits) if m else []
+            if not m:
+                errs.append(f"REFACTOR commit {sha7} 缺 Green: SHA")
+            elif not hit or kinds[hit[0]] != "green" or hit[0] > i:
+                errs.append(f"REFACTOR commit {sha7} 引用的 Green SHA {m.group(1)} 不存在、不是綠 commit 或順序不對")
+    for i, k in enumerate(kinds):
+        if k == "red" and i not in referenced:
+            errs.append(f"紅 commit {commits[i].get('sha', '')[:7]} 沒有對應的綠 commit")
+    return _res("commit_chain", "gate", "fail" if errs else "pass", "；".join(errs) or "每個行為都有先紅後綠的 SHA 鏈")
+
+
+def gate_description_shas(pr):
+    shas = [c.get("sha", "") for c in pr.get("commits", [])]
+    bad = []
+    for t in SHA_TOKEN.findall(pr.get("body", "")):
+        if (any(ch.isdigit() for ch in t) and any(ch in "abcdef" for ch in t)) or len(t) == 40:
+            if not any(s.lower().startswith(t) for s in shas):
+                bad.append(t)
+    return _res("description_shas", "gate", "fail" if bad else "pass",
+                ("描述中的 SHA 不存在於此 PR 歷史：" + "、".join(sorted(set(bad)))) if bad else "描述中的 SHA 都存在")
+
+
+def gate_table(pr):
+    kinds = _kinds(pr)
+    listed = set(SHA_TOKEN.findall(pr.get("body", "")))
+    need = [c["sha"] for c, k in zip(pr.get("commits", []), kinds) if k in ("red", "green", "refactor")]
+    if not need:
+        return _res("commit_table", "gate", "skip", "沒有紅綠整理 commit")
+    miss = [s[:7] for s in need if not any(s.lower().startswith(t) for t in listed)]
+    return _res("commit_table", "gate", "fail" if miss else "pass",
+                ("對照表沒有列出這些 commit：" + "、".join(miss)) if miss else "對照表涵蓋所有紅綠整理 commit")
+
+
+def gate_messages(pr):
+    cl = _commit_lint()
+    errs = []
+    for c in pr.get("commits", []):
+        for e in cl.check(_full(c)):
+            errs.append(f"{c.get('sha', '')[:7]} {e}")
+    return _res("commit_messages", "gate", "fail" if errs else "pass", "；".join(errs) or "commit 訊息格式正確")
+
+
+def gate_description_format(pr):
+    body = pr.get("body", "")
+    bad = [t for t in DESC_SECTIONS if not (_section(body, t) or "").strip()]
+    return _res("pr_description_format", "gate", "fail" if bad else "pass",
+                ("描述缺少或為空的段落：" + "、".join("## " + t for t in bad)) if bad else "描述五個段落齊全")
+
+
+def warn_evidence_in_description(pr):
+    hit = bool(EVIDENCE_HEAD_RX.search(pr.get("body", "")))
+    return _res("evidence_not_in_description", "warn", "warn" if hit else "pass",
+                "描述不重貼測試證據；證據在 commit 訊息，補充驗證用留言" if hit else "描述沒有重貼證據")
 
 
 def gate_refactor(pr):
@@ -158,9 +245,9 @@ def warnings(pr, cfg):
 def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
-    gates = [gate_closes(pr), gate_evidence(pr), gate_pair(pr), gate_refactor(pr),
-             gate_privacy(pr), gate_handoff(pr, cfg)]
-    return gates + warnings(pr, cfg)
+    gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
+             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg)]
+    return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
 
 
 def exit_code(results):
