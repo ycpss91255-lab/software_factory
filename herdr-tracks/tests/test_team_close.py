@@ -180,7 +180,7 @@ class KeptTeamsTest(HookCase):
         self.check_kept(TeamIO([{"decision": d}]), "needs-decision", "needs-info")
 
     def test_cross_issue_conflict_keeps_the_team(self):
-        self.check_kept(TeamIO([{"conflict": 9}]), "blocked", "ready-for-human")
+        self.check_kept(TeamIO([{"conflict": 9}]), "blocked", "needs-decision")
 
     def test_generic_blocked_stage_still_escalates_and_keeps_the_team(self):
         io = TeamIO(resume={"stage": "blocked", "reason": "同時有兩個未關閉的 PR"})

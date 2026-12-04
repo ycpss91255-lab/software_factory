@@ -39,6 +39,14 @@ class MergeError(GhError):
     pass
 
 
+class ClosedUnmergedError(MergeError):
+    """合併時發現 PR 已關閉未合併（例如被移出 merge queue，#243）：不是無法恢復的阻礙，lead 改走整組關閉。"""
+
+    def __init__(self, pr, message):
+        super().__init__(message)
+        self.pr = pr
+
+
 def _default_run(cmd, env=None):
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env={**os.environ, **(env or {})})
@@ -52,6 +60,11 @@ def _default_run(cmd, env=None):
 def skip_lint_marker(reason):
     """--skip-issue-lint 留言的機器標記；以原因的雜湊去重（同一原因不重複留言）。"""
     return f"<!-- herdr-tracks:skip-issue-lint:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:10]} -->"
+
+
+def abandon_marker(reason):
+    """--abandon 記錄留言的機器標記（#243）；以原因的雜湊去重（同一原因不重複留言）。"""
+    return f"<!-- herdr-tracks:abandon:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:12]} -->"
 
 
 def ignored_prs(comments):
@@ -267,6 +280,17 @@ class LeadIO:
                 + IGNORE_MARKER.format(n=n) + "\n")
         self.comment(issue, body)
 
+    def record_abandon(self, issue, reason, pr):
+        """放棄 issue（#243，lead_run.py --abandon）：在 issue 留一則記錄（含機器標記）；同一原因已記錄過不重複貼。回傳是否新貼了留言。"""
+        marker = abandon_marker(reason)
+        if any(marker in c for c in self.issue_comments(issue)):
+            return False
+        what = f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR"
+        self.comment(issue, f"lead 放棄 issue #{issue}（{what}）\n\n原因：{reason}\n\n"
+                            "接著整組關閉 issue team：關閉非 lead 的 agent 與 pane、清理 worktree、信任記錄與位置表；遠端分支與舊 PR 不動。\n\n"
+                            + marker + "\n")
+        return True
+
     def record_skip_issue_lint(self, issue, reason):
         """--skip-issue-lint：在 issue 留言記錄略過格式檢查的原因；同一原因已記錄過就不重複貼。回傳是否新貼了留言。"""
         marker = skip_lint_marker(reason)
@@ -297,7 +321,7 @@ class LeadIO:
             if state == "MERGED":
                 return {"pr": n, "head_sha": (info.get("headRefOid") or pr.get("headRefOid") or "")[:12]}
             if state == "CLOSED":
-                raise MergeError(f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
+                raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
@@ -330,11 +354,16 @@ class LeadIO:
 
 
 def cleanup_argv(issue, pr, repo, admin_user, ws, branch, prune, tools_dir, machine=None, ssh_target=None,
-                 ssh_key=None, remote_box=None, remote_worktree=None, box=None, comment_out=None):
-    """組出 cleanup.py --execute 的指令（不含 token；cleanup.py 自己以 --gh-user 取 token）。"""
-    argv = ["python3", "-I", os.path.join(tools_dir, "cleanup.py"), "--issue", str(issue), "--pr", str(pr),
+                 ssh_key=None, remote_box=None, remote_worktree=None, box=None, comment_out=None,
+                 closed_unmerged=False, phase=None, agents_result=None):
+    """組出 cleanup.py --execute 的指令（不含 token；cleanup.py 自己以 --gh-user 取 token）。
+    整組關閉（#243）：closed_unmerged 帶 --closed-unmerged（PR 已關閉未合併或放棄尚無 PR 的 issue，此時 pr 為 0）；
+    phase 為 agents／rest 時分兩階段執行，agents_result 是兩階段共用的結果檔。"""
+    argv = ["python3", "-I", os.path.join(tools_dir, "cleanup.py"), "--issue", str(issue), "--pr", str(pr or 0),
             "--repo", repo, "--gh-user", admin_user, "--ws", ws, "--branch", branch, "--prune", prune, "--execute"]
-    for flag, val in (("--machine", machine), ("--ssh-target", ssh_target), ("--ssh-key", ssh_key),
+    if closed_unmerged:
+        argv.append("--closed-unmerged")
+    for flag, val in (("--phase", phase), ("--agents-result", agents_result), ("--machine", machine), ("--ssh-target", ssh_target), ("--ssh-key", ssh_key),
                       ("--remote-box", remote_box), ("--remote-worktree", remote_worktree),
                       ("--box", box), ("--comment-out", comment_out)):
         if val:

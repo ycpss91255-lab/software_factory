@@ -240,8 +240,9 @@ def refresh(n, run, machine, table, now, report_file=None):
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None,
-                     skip_issue_lint=None):
-    """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
+                     skip_issue_lint=None, abandon=None):
+    """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。
+    abandon（#243）：放棄這個 issue 的原因；有值就加 --abandon（只允許 PR 已關閉未合併或尚無 PR）。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
@@ -257,6 +258,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
         parts.append("--no-behavior")
     if skip_issue_lint is not None:   # "" = 旗標不帶原因（lead_run 用預設原因）
         parts += ["--skip-issue-lint"] + ([q(skip_issue_lint)] if skip_issue_lint else [])
+    if abandon is not None:
+        parts += ["--abandon", q(abandon)]
     if report_file:
         parts += ["--report-file", q(report_file)]   # 最終回報行寫在這裡，coordinator 讀它（#206）
     return " ".join(parts)

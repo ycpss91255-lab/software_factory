@@ -231,6 +231,7 @@ class Runner:
         self.settings = resolved.get("agent_settings") or {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None}
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")   # 核准稽核紀錄（#205）
+        self.closed_unmerged, self.agents_closed = False, False   # 整組關閉的模式（#243）：PR 已關閉未合併或放棄 issue
 
     # ---- 名稱 ----
     def builder_name(self):
@@ -477,25 +478,55 @@ class Runner:
             json.dump({"fix_rounds": n}, f)
         os.replace(tmp, self._state_path())
 
+    def _load_ignores(self):
+        """讀 issue 留言；先前以 --ignore-pr 放棄的舊 PR 記錄在留言，重跑不必再帶參數（#216）。回傳留言內文清單。"""
+        comments = self.io.issue_comments(self.n)
+        self.io.ignore_prs = set(getattr(self.io, "ignore_prs", ())) | self.ignore_prs | lead_io.ignored_prs(comments)
+        return comments
+
+    @staticmethod
+    def _blocks(comments):
+        return [b for b in (handoff.parse(c) for c in comments) if b and not handoff.validate(b)]
+
+    def already_reported(self, issue):
+        """最終交接留言（phase=report、status=ok）是否已存在；存在就不重貼（#210、#243）。"""
+        return any(b["phase"] == "report" and b["status"] == "ok" for b in self._blocks(self.io.issue_comments(issue)))
+
+    def abandon_state(self, issue):
+        """放棄 issue（--abandon，#243）前的判定：只允許「PR 已關閉未合併」或「尚無 PR」，回傳 (PR 編號或 None, head sha)；
+        PR 開著或已合併、或無法判定（同時有多個未關閉的 PR）就丟 GhError 說明原因，什麼都不動。"""
+        self._load_ignores()
+        try:
+            pr = self.io.pr_state(issue)
+        except lead_io.MergeError as e:
+            raise lead_io.GhError(f"無法判定要放棄的對象：{e}")
+        if not pr:
+            return None, ""
+        n, state = pr["number"], pr.get("state")
+        if state == "CLOSED":
+            return n, (pr.get("headRefOid") or "")[:12]
+        if state == "MERGED":
+            raise lead_io.GhError(f"PR #{n} 已合併，不能放棄；已合併的 issue 走一般收尾（重跑 lead_run 不帶 --abandon）")
+        raise lead_io.GhError(f"PR #{n} 還開著（{state}），不能放棄；請先由 admin 關閉該 PR，或讓它走合併")
+
     def resume_state(self, issue):
         """依 PR 與交接留言判定從哪裡接：start／verify／wrapup／blocked。
         builder 已完成 = 有 builder 角色、狀態 ok 的 build 或 fix 交接，且對應 PR 仍開著；此時不得再啟動 builder。
         PR 已合併 = 只補收尾；PR 已關閉但未合併 = 無法續跑，上報。"""
-        comments = self.io.issue_comments(issue)
-        # 先前以 --ignore-pr 放棄的舊 PR 記錄在 issue 留言，重跑不必再帶參數（#216）
-        self.io.ignore_prs = set(getattr(self.io, "ignore_prs", ())) | self.ignore_prs | lead_io.ignored_prs(comments)
+        comments = self._load_ignores()
         pr = self.io.pr_state(issue)
         if not pr:
             return {"stage": "start"}
-        blocks = [b for b in (handoff.parse(c) for c in comments) if b and not handoff.validate(b)]
+        blocks = self._blocks(comments)
         n = pr["number"]
-        if pr.get("state") == "CLOSED":
-            return {"stage": "blocked", "reason": f"PR #{n} 已關閉但未合併，無法續跑；要放棄它改以目前分支重做，"
-                                                  f"請加 --ignore-pr {n} 重跑（會在 issue 記錄），或決定重開 PR"}
+        reported = any(b["phase"] == "report" and b["status"] == "ok" for b in blocks)
+        if pr.get("state") == "CLOSED":   # PR 已關閉未合併（#243）：不再 blocked，由 lead 整組關閉；要重做需先 --ignore-pr
+            self.ctx.update(pr=n)
+            self.closed_unmerged = True
+            return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
-            reported = any(b["phase"] == "report" and b["status"] == "ok" for b in blocks)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         if not built:
             return {"stage": "start"}
@@ -509,22 +540,59 @@ class Runner:
         except DriveFailed as e:
             self.ctx["blocker"] = f"驅動 builder 失敗：{e}"
 
-    def cleanup(self, issue):
-        if not self.ctx["pr"]:
+    def begin_close(self, outcome, pr):
+        """整組關閉開始（#243）：outcome 為 closed／abandoned 時之後的清理都帶 --closed-unmerged（PR 可能是 0＝尚無 PR）。"""
+        self.closed_unmerged = outcome in ("closed", "abandoned")
+        if pr:
+            self.ctx["pr"] = pr
+
+    def _agents_result(self):
+        return os.path.join(self.box, f"cleanup-{self.n}.agents.json")
+
+    def _run_cleanup(self, phase, comment_out=None):
+        if not self.ctx["pr"] and not self.closed_unmerged:
             raise lead_io.GhError("沒有 PR 編號，無法清理")
+        os.makedirs(self.box, exist_ok=True)
+        argv = lead_io.cleanup_argv(self.n, self.ctx["pr"] or 0, self.repo, self.acct["lead"], self.ws, self.branch,
+                                    self.prune, HERE, box=self.box, comment_out=comment_out,
+                                    closed_unmerged=self.closed_unmerged, phase=phase,
+                                    agents_result=self._agents_result() if phase != "all" else None)
+        if self.config:   # 清理時一併移除該 worktree 的信任記錄（#168、#174）
+            argv += ["--trust-script", os.path.join(HERE, "trust.py")]
+        return self.sh(argv, timeout=600)
+
+    def close_agents(self, issue):
+        """整組關閉的第一步（#233、#243）：關閉本 issue 非 lead 的 agent 與 pane，並驗證 agent list 無殘留。
+        有殘留或失敗重試一次；安全條件拒絕（例如有未提交內容）不重試。仍失敗就丟 GhError（含殘留名稱），由 lead 記錄並上報。"""
+        detail = ""
+        for _ in range(2):
+            rc, msg = self._run_cleanup("agents")
+            if rc == 0:
+                self.agents_closed = True
+                return
+            try:
+                info = json.loads(msg)
+            except ValueError:
+                info = {}
+            if info.get("allowed") is False:
+                raise lead_io.GhError(f"整組關閉被安全條件拒絕，沒有關閉任何 agent：{info.get('reason', '')}"[:300])
+            residual = info.get("residual")
+            detail = "、".join(residual) if residual else msg[:200]
+        raise lead_io.GhError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
+
+    def cleanup(self, issue):
         fd, out = tempfile.mkstemp(prefix="cleanup-", suffix=".md")
         os.close(fd)
         try:
-            argv = lead_io.cleanup_argv(issue, self.ctx["pr"], self.repo, self.acct["lead"], self.ws, self.branch,
-                                        self.prune, HERE, box=self.box, comment_out=out)
-            if self.config:   # 清理時一併移除該 worktree 的信任記錄（#168、#174）
-                argv += ["--trust-script", os.path.join(HERE, "trust.py")]
-            rc, msg = self.sh(argv, timeout=600)
+            # 已先關閉 agent（close_agents）就只做其餘項目，並把先前關閉的結果併入同一則清理留言；否則維持一次做完
+            rc, msg = self._run_cleanup("rest" if self.agents_closed else "all", comment_out=out)
             text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
             if text:
                 self.io.comment(issue, text)
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+            if os.path.exists(self._agents_result()):
+                os.remove(self._agents_result())
         finally:
             if os.path.exists(out):
                 os.remove(out)
@@ -533,6 +601,7 @@ class Runner:
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)   # 只認同分支名的 PR（#216）
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds   # 續跑掛鉤（#210）
+        io.begin_close, io.close_agents = self.begin_close, self.close_agents   # 整組關閉掛鉤（#243）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
         return io
 
@@ -562,6 +631,24 @@ def apply_ignores(io, issue, prs):
         except lead_io.GhError as e:
             return str(e)
     return None
+
+
+def run_abandon(runner, io, a, box):
+    """--abandon（#243）：先確認只放棄「PR 已關閉未合併」或「尚無 PR」，再在 issue 記錄，最後與自動路徑共用 lead.close_team。"""
+    reason = (a.abandon or "").strip()
+    if not reason:
+        print(json.dumps({"error": "--abandon 需要原因（會記錄在 issue）"}, ensure_ascii=False))
+        return 1
+    try:
+        pr, sha = runner.abandon_state(a.issue)
+        reported = runner.already_reported(a.issue)
+        io.record_abandon(a.issue, reason, pr)
+    except lead_io.GhError as e:
+        print(json.dumps({"error": f"--abandon 被拒絕：{e}"}, ensure_ascii=False))
+        return 1
+    res = lead.abandon_issue(a.issue, io, reason, pr, sha, reported)
+    emit_result(res, a.report_file or report_path(box, a.issue))
+    return exit_code(res["status"])
 
 
 def resolve_base(explicit, cfg, run=None):
@@ -605,6 +692,9 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
+    ap.add_argument("--abandon", metavar="REASON", default=None,
+                    help="放棄這個 issue（#243）：只允許 PR 已關閉未合併或尚無 PR；在 issue 記錄原因（同一原因不重複），"
+                         "再走與「PR 關閉後」相同的整組關閉（agent 與 pane、worktree、信任記錄、位置表），完成回報 done；PR 開著或已合併時拒絕")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
                     help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響")
@@ -648,7 +738,7 @@ def main(argv=None, run=None, home=None):
         print(json.dumps(use_check.blocked_payload(pre), ensure_ascii=False))
         return rc
 
-    if not a.dry_run:
+    if not a.dry_run and a.abandon is None:   # 放棄不啟動任何 agent，不需要 src 的信任檢查
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))
         if blocked:
             print(json.dumps(blocked, ensure_ascii=False))
@@ -668,6 +758,8 @@ def main(argv=None, run=None, home=None):
     if a.dry_run:
         out = plan(runner, acct["lead"])
         out["issue_lint"] = {"since": lint_since, "applies": a.issue >= lint_since, "skipped": skip_reason is not None}
+        if a.abandon is not None:
+            out["abandon"] = a.abandon
         print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
@@ -682,6 +774,8 @@ def main(argv=None, run=None, home=None):
             return 1
     if not a.coordinator:
         io.notify = lambda line: None
+    if a.abandon is not None:
+        return run_abandon(runner, io, a, box)
     try:
         res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting,))
     except Waiting as w:
