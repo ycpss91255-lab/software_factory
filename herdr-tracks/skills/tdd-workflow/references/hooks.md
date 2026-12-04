@@ -42,9 +42,34 @@
 ## 與操作邊界政策的關係（#161）
 這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已安裝（唯讀）。
 
+# hook 範本：保護主線與 GitHub 設定（#157）
+
+`hooks/protect.py` 在 `HERDR_TRACKS_AGENT=1` 的 Claude Code pane 檢查 Bash 指令，可與帳號檢查並用。
+
+| 指令 | 結果 |
+|---|---|
+| 一般 feature 分支推送、`gh pr create`、`gh pr merge --merge` | 此 hook 放行，其他政策仍可擋下 |
+| `gh pr merge --admin` | 擋下 |
+| 目標為 `agent` 或 `main` 的推送、可能包含主線的批次推送、強制推送 | 擋下 |
+| `gh api` 寫入，或存取 ruleset、分支保護、設定端點 | 擋下 |
+
+擋下時以結束碼 2 回報，stderr 只寫固定理由。請保留 repo 中的 `hooks/` 與 `shared/` 相對位置。
+
+## 安裝
+
+在 Claude 的使用者或專案 `settings.json` 中，為 `hooks.PreToolUse` 的 `Bash` matcher 新增下列 command。把 `<repo>` 換成 repo 的絕對路徑，並保留既有的 hook。
+
+```json
+{ "type": "command", "command": "python3 -I \"<repo>/herdr-tracks/hooks/protect.py\"" }
+```
+
+## 限制
+
+此範本是本機輔助檢查。它只讀取 Bash 工具交給 hook 的指令文字，無法解析 Git 設定推導出的預設推送目標、shell 別名或腳本內的呼叫。請以伺服器端 ruleset、合併佇列及帳號權限保護主線與設定。
+
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 
-`hooks/no_edit_guard.py` 是另一個 PreToolUse hook（#157 的 policy_guard 尚未合併，先提供最小版；風格沿用 `gh_explicit_account.py`）。
+`hooks/no_edit_guard.py` 是檢查內容編輯與刪除的 PreToolUse hook。
 
 | 指令 | 結果 |
 |---|---|
