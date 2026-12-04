@@ -25,7 +25,7 @@ class CliTest(WsCase):
         for name in ("trust", "issue-pr-templates"):
             self.assertIn(name, out)
         self.assertIn("dry-run", out)
-        self.assertIn("--apply --yes", out)
+        self.assertIn("互動模式", out)
 
     def test_apply_without_yes_is_refused_with_reason_and_example_and_writes_nothing(self):
         before = snapshot(self.tmp)

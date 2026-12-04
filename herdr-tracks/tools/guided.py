@@ -204,10 +204,15 @@ def _ask_one(q, inp, out, default=None):
             out.write(f"  格式不符：{e}。請重新輸入，或輸入 {SKIP} 跳過\n")
 
 
+def is_agent(env=None):
+    """HERDR_TRACKS_AGENT 設為非空且不是 0／false 就是 agent 環境（#252；init 互動模式與旗標拒絕共用）。"""
+    environ = os.environ if env is None else env
+    return environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false")
+
+
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
     """TTY 引導式問答：逐題詢問、預覽寫入內容與位置、經同意才寫入。回傳 {answered, skipped, written}。"""
-    environ = os.environ if env is None else env
-    if environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false"):
+    if is_agent(env):
         raise AgentRefused(f"拒絕互動答題：偵測到 {AGENT_ENV}（agent 環境）。原因：設定值只能由使用者本人輸入，agent 不得代答、不得套預設。"
                            "修正範例：把待回答的問題轉述給使用者（不帶 TTY 執行會列出清單），請使用者自己在終端機執行 " + answer_command(ws))
     if not (hasattr(inp, "isatty") and inp.isatty()):

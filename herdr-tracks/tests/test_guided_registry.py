@@ -85,7 +85,7 @@ class DemoItemTest(WsCase):
         plan = json.loads(self.go("--json", "--only", "guided-demo"))
         row = plan["items"][0]
         self.assertEqual((row["name"], row["state"], row["action"]), ("guided-demo", "missing", "ask"))
-        self.assertIn("guided.py", self.go("--only", "guided-demo"))
+        self.assertIn("init.py --ws", self.go("--only", "guided-demo"))     # 引導式項目改由互動模式回答（#275）
         self.go("--apply", "--yes", "--only", "guided-demo")
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings")))
         row = json.loads(self.go("--json", "--only", "guided-demo"))["items"][0]

@@ -341,7 +341,7 @@ def _row(item, st):
             "question": item.question, "action": _action(item, st)}
 
 
-def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None):
+def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
     ws = os.path.abspath(ws)
     if not os.path.isdir(ws):
         raise InitError(f"ws 不存在：{ws}（init 不建立 ws 本身）")
@@ -369,6 +369,9 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     for item, row in zip(chosen, rows):
         if row["state"] != "missing" or item.questions:
             continue
+        if apply_only is not None and item.name not in apply_only:    # 互動模式：使用者跳過或拒絕的項目維持缺少
+            row["action"] = "declined"
+            continue
         try:
             apply_item(item, ctx)
             row["action"] = "applied"
@@ -390,12 +393,12 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
 
 ICON = {"done": "✓", "missing": "+", "conflict": "!"}
 LABEL = {"done": "已完成", "missing": "缺少", "conflict": "衝突（不覆蓋，需自行處理）"}
-ACTION_LABEL = {"skip": "略過", "write": "會寫入（--apply --yes 才執行）", "manual": "不寫入，需手動處理",
-                "ask": "不由 init 寫入；需使用者引導式回答（python3 herdr-tracks/tools/guided.py --ws <ws>）",
-                "applied": "已寫入", "failed": "寫入失敗"}
+ACTION_LABEL = {"skip": "略過", "write": "會寫入（使用者在互動模式確認後才執行）", "manual": "不寫入，需手動處理",
+                "ask": "不由 init 代寫；需使用者在終端機互動回答（python3 herdr-tracks/tools/init.py --ws <ws>）",
+                "applied": "已寫入", "failed": "寫入失敗", "declined": "未寫入（使用者跳過）"}
 
 
-def render(plan):
+def render(plan, footer=True):
     lines = [f"工作區：{plan['ws']}（skill 版本 {plan['skill_version']}）"]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {LABEL[r['state']]}  → {ACTION_LABEL[r['action']]}")
@@ -417,10 +420,109 @@ def render(plan):
             lines.append("標記無需更新")
         else:
             lines.append("沒有變更：所有項目已完成，標記無需更新")
-    else:
+    elif footer:
         lines.append(f"這是 dry-run，沒有寫入任何東西。{'標記會更新。' if m['changed'] else ''}"
-                     "確認後執行：python3 herdr-tracks/tools/init.py --ws <ws> --apply --yes")
+                     "請使用者在終端機執行 python3 herdr-tracks/tools/init.py --ws <ws> 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）")
     return "\n".join(lines)
+
+
+CHOICES = {"y": "y", "yes": "y", "n": "n", "no": "n", "s": "s", "skip": "s", "/skip": "s"}
+
+
+def _choose(item, inp, out):
+    """問一個項目 y／n／跳過；回傳 y、n、s。亂打與 Enter 都不算同意，重問；EOF 視為跳過。"""
+    out.write(f"\n[{item.name}] {item.question}\n  y 同意 / n 不要 / s 跳過（該項維持缺少）\n")
+    while True:
+        out.write("  > ")
+        out.flush()
+        line = inp.readline()
+        if line == "":
+            return "s"
+        c = CHOICES.get(line.strip().lower())
+        if c:
+            return c
+        out.write("  請輸入 y、n 或 s（Enter 不算同意）\n")
+
+
+def _preview(out, plan, items, answers, ws):
+    import guided
+    out.write("\n將寫入：\n")
+    by = {r["name"]: r for r in plan["items"]}
+    for it in items:
+        r = by[it.name]
+        out.write(f"  [{it.name}] {r['detail']}\n")
+        for ln in r["diff"].splitlines():
+            out.write(f"      {ln}\n")
+    for q, v in answers:
+        out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
+    out.write(f"  {marker_path(ws)}  ←  更新各項目狀態（跳過的項目記為 missing）\n")
+
+
+def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
+    """互動模式（#275）：同意只能來自 TTY 輸入。agent 環境與非 TTY 輸入一律拒絕（先於任何讀取與寫入）。
+    流程：顯示整份計畫 → 逐項問 y／n／跳過（引導式題目逐題問，沿用 guided 的驗證與重問）→ 預覽寫入位置與內容 → 輸入 y 才寫入。
+    回傳 {plan, approved, answered, skipped, written, code}；code：0 全部完成、1 有項目寫入失敗、3 仍有缺少的項目。"""
+    import guided
+    if guided.is_agent(env):
+        raise guided.AgentRefused(
+            f"拒絕互動：偵測到 {guided.AGENT_ENV}（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，agent 不得代答、不得套預設。"
+            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}（agent 只可用不帶 --apply 的 dry-run 查看計畫）")
+    if not (hasattr(inp, "isatty") and inp.isatty()):
+        raise guided.NotInteractive(
+            "拒絕互動：輸入不是 TTY。原因：同意只能由使用者在終端機輸入，管線、檔案與 agent 無法代答。"
+            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}")
+    ws = os.path.abspath(ws)
+    home = home or os.path.expanduser("~")
+    plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
+    out.write(render(plan, footer=False) + "\n")
+    by_name = {i.name: i for i in items(registry)}
+    approved, answers, skipped = [], [], []
+    for row in plan["items"]:
+        if row["state"] != "missing":
+            continue
+        item = by_name[row["name"]]
+        if item.questions:
+            out.write(f"\n[{item.name}] {item.question}\n")
+            for q in item.questions:
+                if guided._load(ws, q)[0] != "absent":
+                    continue
+                v = guided._ask_one(q, inp, out, guided.default_for(q, ws))
+                if v is guided.SKIPPED:
+                    skipped.append(item.name)
+                else:
+                    answers.append((q, v))
+        elif _choose(item, inp, out) == "y":
+            approved.append(item)
+        else:
+            skipped.append(item.name)
+    pending = bool(skipped)
+    marker_only = not approved and not answers and not pending and plan["marker"]["changed"]
+    res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
+           "skipped": sorted(set(skipped)), "written": False}
+    if approved or answers or marker_only:
+        _preview(out, plan, approved, answers, ws)
+        out.write("同意寫入嗎？[y/N] ")
+        out.flush()
+        answer = inp.readline().strip().lower()
+        out.write("\n")
+        if answer in ("y", "yes"):
+            ctx = Context(ws, home, True, dict(options or {}))
+            if answers:
+                guided.write_answers(ctx, answers)
+            res["plan"] = run(ws, dry_run=False, consent=True, registry=registry, home=home, options=options, only=only,
+                              now=now, apply_only={i.name for i in approved})
+            res["written"] = True
+            out.write(render(res["plan"]) + "\n")
+    final = res["plan"]
+    if final.get("failed"):
+        res["code"] = 1
+    else:
+        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    return res
+
+
+def interactive_command(ws):
+    return f"python3 -I herdr-tracks/tools/init.py --ws {ws}"
 
 
 def main(argv=None):

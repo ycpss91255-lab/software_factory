@@ -62,16 +62,17 @@ class FlowTest(Base):
     def test_whole_plan_is_shown_before_the_first_question_and_each_item_question_is_asked(self):
         _, out = self.go("y\ny\ny\n")
         self.assertIn("alpha", out)
-        self.assertLess(out.index("alpha"), out.index("要建立 alpha.txt 嗎？"))
-        self.assertLess(out.index("beta"), out.index("要建立 alpha.txt 嗎？"))     # 整份計畫先於第一題
-        self.assertIn("要建立 beta.txt 嗎？", out)
+        first = out.index("[alpha]")                  # 逐項詢問的標頭；整份計畫（列出每個項目）要先於它
+        self.assertLess(out.index("alpha v1"), first)
+        self.assertLess(out.index("beta v1"), first)
+        self.assertIn("[beta] 要建立 beta.txt 嗎？", out)
 
     def test_preview_of_location_and_content_comes_before_the_consent_and_nothing_is_written_before_it(self):
         _, out = self.go("y\ny\ny\n")
-        path = os.path.join(self.ws, ".herdr-tracks", "alpha.txt")
-        self.assertIn(path, out)
-        self.assertIn(init.marker_path(self.ws), out)
-        self.assertLess(out.index(path), out.rindex("同意寫入"))
+        preview = out.index("將寫入：")
+        self.assertIn("[alpha] alpha.txt", out[preview:])          # 項目的 check 說明（位置與內容）
+        self.assertIn(init.marker_path(self.ws), out[preview:])
+        self.assertLess(preview, out.rindex("同意寫入"))
 
     def test_yes_to_everything_writes_the_items_and_the_marker(self):
         res, _ = self.go("y\ny\ny\n")
