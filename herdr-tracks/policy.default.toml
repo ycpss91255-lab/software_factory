@@ -12,6 +12,14 @@ deny_write = ["{ws}/src"]
 # 讀寫都禁止：金鑰、各 CLI 的登入與設定檔
 deny = ["~/.ssh", "~/.gnupg", "~/.claude", "~/.codex", "~/.config/gh", "~/.config/agy", "~/.aws"]
 
+# ---- herdr 指令範圍（#254）----
+# unrestricted：不受自己 issue 限制的角色；其餘角色只能對自己 issue 的 tab／pane／agent 操作（以 HERDR_TRACKS_ISSUE 判定）。
+# scoped：非 unrestricted 角色可用的子命令；untargeted：不需指定目標也可執行的唯讀動詞（list、current）。
+[herdr]
+unrestricted = ["coordinator", "admin"]
+scoped = ["tab", "pane", "agent"]
+untargeted = ["list", "current"]
+
 # ---- 信任記錄（#180、#238）：誰可以對哪些路徑寫入或移除 claude／codex／agy 的資料夾信任記錄 ----
 # init＝owner 在 init 一次性同意（信任工作區根與 src）；lead 只能管自己建立的 worktree：
 # <ws>/worktree/<issue>/<slug> 恰好兩層（每個 `*` ＝ 正好一層）。
@@ -45,10 +53,27 @@ reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
 pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
 [[commands.deny]]
-pattern = '\bgh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
+pattern = '^gh\s+issue\s+create\b'
+reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^gh\s+(?:issue|pr)\s+close\b'
+reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
+reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+# 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
+[[commands.deny]]
+pattern = '^gh\s+pr\s+merge\b|^gh\s+api\s+graphql\b.*\b(?:merge|enable)PullRequest(?:AutoMerge)?\b'
+reason = "合併只允許 lead_run 內部呼叫與 admin；agent 不自己下 gh pr merge，達成閘門後由 lead_run 合併，或上報由 admin 合併（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^gh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
 reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
 [[commands.deny]]
-pattern = '\bgh\s+pr\s+merge\b(?!.*--merge\b)'
+pattern = '^gh\s+pr\s+merge\b(?!.*--merge\b)'
 reason = "合併必須明確帶 --merge"
 [[commands.deny]]
 pattern = '\bherdr\b.*\bsend-keys\b'
@@ -92,8 +117,13 @@ roles = ["lead", "builder", "tester", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]
-pattern = '^gh\s+(?:pr|issue)\s+(?:create|comment|review)\b'
+pattern = '^gh\s+(?:pr|issue)\s+(?:comment|review)\b|^gh\s+pr\s+create\b'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+# 開 issue 只有 admin；builder 等其他角色不開 issue（#254）。triage 角色在政策角色裡沒有對應
+# （supervisor 是 lead 的舊別名），對應確認前不放行；確認後在這裡與下面的 deny 各加一個角色即可
+[[commands.allow]]
+pattern = '^gh\s+issue\s+create\b'
+roles = ["admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:issue|pr)\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
@@ -102,8 +132,11 @@ roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "a
 pattern = '^gh\s+pr\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|(?:--base[ =]|-B\s+)(?:"[^"]*"|[^\s"]+)|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
 [[commands.allow]]
+pattern = '^gh\s+(?:issue|pr)\s+close\b'
+roles = ["admin"]
+[[commands.allow]]
 pattern = '^gh\s+pr\s+merge\b.*--merge\b'
-roles = ["lead", "supervisor", "admin"]
+roles = ["admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
 [[commands.allow]]
@@ -112,8 +145,13 @@ pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*te
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/\S+\.py\b'
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint)\.py\b'
+# herdr 只限自己 issue 的 tab、pane、agent（#254）：範圍由 policy.py 依 HERDR_TRACKS_ISSUE 判定（見 [herdr]），
+# coordinator 與 admin 管理所有 issue；其餘角色只能用 tab／pane／agent 子命令
+[[commands.allow]]
+pattern = '^herdr\s+(?:tab|pane|agent)\b'
 [[commands.allow]]
 pattern = '^herdr\b'
+roles = ["coordinator", "admin"]
 [[commands.allow]]
 pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'
 [[commands.allow]]

@@ -259,10 +259,18 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None):
+def issue_from_tab(label):
+    """tab 標籤 i<n> -> n；不是這個格式回傳 None。"""
+    m = re.fullmatch(r"i(\d+)", label) if isinstance(label, str) else None
+    return int(m.group(1)) if m else None
+
+
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
     git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分，builder 只需單純 git commit（#222）。
     遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
+    if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
+        raise ValueError(f"issue 必須是數字：{issue!r}")
     ident = ""
     if git_identity:
         n, e = git_identity
@@ -272,10 +280,12 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None):
             ident = "".join(f'$env:{k}="{v}"; ' for k, v in zip(keys, vals))
         else:
             ident = " " + " ".join(f"{k}={shlex.quote(v)}" for k, v in zip(keys, vals))
-    if remote:
+    if remote:   # HERDR_TRACKS_ISSUE：policy 判定 herdr 指令範圍用的自己的 issue（#254）
+        iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
-                f"$env:HERDR_TRACKS_AGENT=1; {ident}cd {cwd}")
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1{ident}; cd {cwd}"
+                f"$env:HERDR_TRACKS_AGENT=1; {iss}{ident}cd {cwd}")
+    iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1{iss}{ident}; cd {cwd}"
 
 
 def _opt(a, key):
@@ -307,7 +317,8 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a)))
+    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
+                                         issue=issue_from_tab(getattr(a, "tab", None))))
     time.sleep(3)
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",

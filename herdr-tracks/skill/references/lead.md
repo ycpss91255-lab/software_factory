@@ -9,7 +9,7 @@ lead agent 不自己摸索流程，而是在自己的 pane 執行 `tools/lead_ru
 python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
 ```
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
-- 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh 與合併。
+- 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh；合併由 `lead_run` 內部呼叫（`lead_io`），lead 的 Bash 不自己下 `gh pr merge`（政策只對 admin 放行，#254）。
 - 重跑安全：driver 以任務內容 hash 記錄，同一任務不會重複交派；每輪審查的任務帶輪次，退回修正後會重新審。
 - **續跑偵測（#210）：** 重跑時先從 GitHub 的既有狀態判定階段，不依賴本機記憶。
   - 沒有對應 PR，或有 PR 但沒有 builder 的成功交接（`role=builder`、`phase=build|fix`、`status=ok`）→ 從頭開始。
@@ -45,7 +45,7 @@ coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd,
 
 `launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
-> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；完成時留最終交接留言並回報一行狀態。
+> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；完成時留最終交接留言並回報一行狀態。
 
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
