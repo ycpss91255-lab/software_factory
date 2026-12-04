@@ -166,9 +166,11 @@ def decide_path(pol, path, mode, ctx):
 # ---- 指令 ----
 def _scan(cmd):
     """依 ; && || | 與換行切段（不切引號內，支援反斜線跳脫）；回傳 (段落清單, 引號是否平衡)。"""
-    segs, buf, q, i = [], [], None, 0
+    segs, buf, q, i, subst = [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
+        if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
+            subst = True   # 指令展開（含雙引號內）無法逐段判斷，視為未涵蓋（#222）
         if ch == "\\" and q != "'" and i + 1 < len(cmd):
             buf.append(ch + cmd[i + 1])
             i += 2
@@ -190,11 +192,23 @@ def _scan(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return [s.strip() for s in segs if s.strip()], q is None
+    return [s.strip() for s in segs if s.strip()], q is None and not subst
+
+
+# 引號包住分隔字的 heredoc 本文是純資料（不展開）：判斷前先收成一個記號，本文不會被當成指令（#222）
+_HEREDOC = re.compile(r"<<-?\s*'(\w+)'[^\n]*\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
+# Claude 的標準寫法 "$(cat <<'EOF' … EOF\n)"：只接受 cat 加引號分隔字的 heredoc
+_CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s*\)", re.S)
+
+
+def _mask_data(cmd):
+    cmd = _TOKEN_SUBST.sub("<tok>", cmd)
+    cmd = _CAT_HEREDOC.sub("<msg>", cmd)
+    return _HEREDOC.sub("<<heredoc", cmd)
 
 
 def _split(cmd):
-    return _scan(cmd)[0]
+    return _scan(_mask_data(cmd))[0]
 
 
 def _rm_paths(body, cwd):
@@ -216,6 +230,22 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             return "deny", r["reason"]
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
+    cd = re.match(r"^cd\s+(\S+)$", body)
+    if cd:   # 只允許切到可寫範圍內（自己的 worktree 或暫存目錄）；其他位置未涵蓋（#222）
+        tgt = os.path.expanduser(cd.group(1).strip("'\""))
+        tgt = tgt if os.path.isabs(tgt) else os.path.join(cwd or "", tgt)
+        if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
+            return "allow", ""
+        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
+    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body)
+    if wrapped:   # shell -c '<script>'：解包後逐段判斷（外層字串已先受 deny 檢查）
+        try:
+            toks = shlex.split(wrapped.group(1))
+        except ValueError:
+            return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
+        if len(toks) != 1:
+            return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
+        return decide_command(pol, role, toks[0], ctx, cwd, has_token)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
     if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
         return "deny", "git reset --hard 與 git clean 只允許在該 issue 的 worktree 內執行（不得動 src 或其他位置）"
@@ -238,9 +268,9 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    segs, balanced = _scan(cmd)
+    segs, balanced = _scan(_mask_data(cmd))
     if not balanced:
-        worst = ("uncovered", "指令的引號不平衡，無法逐段判斷；視為禁止，請上報")
+        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
     for seg in segs:
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
         if rank[v] > rank[worst[0]]:
