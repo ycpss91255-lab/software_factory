@@ -210,6 +210,10 @@ class NotInteractive(init.InitError):
     pass
 
 
+class AgentRefused(init.InitError):
+    pass
+
+
 def pending_list(ws, home=None, items=None):
     """待回答的題目清單（給無 TTY 時輸出）：預設值只是提示，不會被當成答案。"""
     ws = os.path.abspath(ws)
