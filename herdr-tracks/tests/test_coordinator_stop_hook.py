@@ -1,0 +1,79 @@
+"""coordinator session 的 Stop hook 範本（#317）：仍有可展開的 issue 且資源足夠時不允許停下，訊息指向 expand。
+
+以注入的 plan 函式測試判斷；另以子行程跑一次真實腳本（沒有佇列檔時放行）。
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+
+HOOK_DIR = os.path.join(os.path.dirname(__file__), "..", "hooks")
+sys.path.insert(0, os.path.abspath(HOOK_DIR))
+import coordinator_stop  # noqa: E402
+
+HOOK = os.path.abspath(os.path.join(HOOK_DIR, "coordinator_stop.py"))
+DOC = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow", "references", "hooks.md")
+
+
+def plan_with(ready, deferred=()):
+    return lambda state: {"ready": list(ready), "deferred": list(deferred), "capacity": {"recommended_parallel": 4}}
+
+
+class StopHookTest(unittest.TestCase):
+    def decide(self, ready, stdin='{"hook_event_name":"Stop"}', state="/s/state.json"):
+        return coordinator_stop.decide(stdin, ["--state", state], plan=plan_with(ready))
+
+    def test_blocks_while_expand_would_dispatch(self):
+        code, out, _ = self.decide([3, 5])
+        self.assertEqual(code, 0)
+        d = json.loads(out)
+        self.assertEqual(d["decision"], "block")
+        self.assertIn("expand", d["reason"])
+        self.assertIn("#3", d["reason"])
+        self.assertIn("/s/state.json", d["reason"])
+
+    def test_allows_when_nothing_ready(self):
+        code, out, _ = self.decide([])
+        self.assertEqual((code, out), (0, ""))
+
+    def test_bypass_stop_hook_active_still_blocks(self):
+        """stop_hook_active 不是逃生門：只要 expand 還會派工就繼續擋（expand 派出後自然放行）。"""
+        code, out, _ = self.decide([3], stdin='{"hook_event_name":"Stop","stop_hook_active":true}')
+        self.assertEqual(json.loads(out)["decision"], "block")
+
+    def test_bypass_malformed_stdin_still_evaluated(self):
+        code, out, _ = self.decide([3], stdin="不是 JSON")
+        self.assertEqual(json.loads(out)["decision"], "block")
+
+    def test_plan_error_allows_with_warning(self):
+        def boom(state):
+            raise RuntimeError("gh 失敗")
+        code, out, err = coordinator_stop.decide("{}", ["--state", "/s/x.json"], plan=boom)
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("expand", err)
+
+    def test_missing_state_argument_allows(self):
+        code, out, err = coordinator_stop.decide("{}", [], plan=plan_with([1]))
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("--state", err)
+
+    def test_real_script_without_queue_allows(self):
+        tmp = tempfile.mkdtemp()
+        p = subprocess.run([sys.executable, "-I", HOOK, "--state", os.path.join(tmp, "s.json")], input="{}",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+
+    def test_doc_describes_install_and_rule(self):
+        with open(DOC, encoding="utf-8") as f:
+            text = f.read()
+        for needle in ("coordinator_stop.py", '"Stop"', "expand", "--state"):
+            self.assertIn(needle, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,317 @@
+"""以 token 換時間（#317）：coordinator 一次展開所有可以開工的 issue。
+
+假 herdr、假 launcher、假 gh（GraphQL 關係）與假資源：
+- `dispatch --issues` 與 `expand`：無相依的全部啟動；有未完成的 Blocked by、sub-issue 前序未完成、子 issue 未完成的延後；
+  循環相依都不派並說明；讀不到相依的延後（不猜）；單一啟動失敗不影響其他。
+- 相依只看 GitHub 的結構化關係（寫在內文以外也抓得到）；內文的「Blocked by #n」字樣不算。
+- 預估改動檔案與進行中的 issue 重疊就延後；無法預估視為不衝突。
+- 資源：#80 腳本的 recommended_parallel，沒有腳本時以本機核心與可用記憶體估算；名額用完的延後。
+"""
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(__file__))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import coordinator  # noqa: E402
+import expand  # noqa: E402
+from init_helpers import complete_marker  # noqa: E402
+
+CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
+       '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+
+
+def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
+    """GraphQL 回應：blocked_by 是 [(編號, 狀態)]；parent 是 (編號, [(編號, 狀態), ...]) 依 sub-issue 順序。"""
+    nodes = lambda xs: {"nodes": [{"number": a, "state": b} for a, b in xs]}  # noqa: E731
+    return {"number": n, "state": state, "title": f"t{n}", "body": body, "blockedBy": nodes(blocked_by),
+            "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
+
+
+class FakeGh:
+    def __init__(self, issues, fail=()):
+        self.issues, self.fail, self.calls = issues, set(fail), []
+
+    def __call__(self, *args):
+        self.calls.append(list(args))
+        n = int(next(a for a in args if a.startswith("number=")).split("=", 1)[1])
+        if n in self.fail or n not in self.issues:
+            raise RuntimeError("gh 失敗")
+        return json.dumps({"data": {"repository": {"issue": self.issues[n]}}})
+
+
+class Env(unittest.TestCase):
+    CAP = 8
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        self.ws = os.path.join(self.tmp, "p_ws")
+        os.makedirs(self.ws)
+        complete_marker(self.ws)
+        self.cfg = os.path.join(self.tmp, "c.toml")
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write(CFG)
+        self.state = os.path.join(self.tmp, "s.json")
+        self.launched = []
+        self.fail_launch = set()
+        self.gh = FakeGh({})
+
+    def launcher(self, n, *a, **kw):
+        if n in self.fail_launch:
+            raise RuntimeError("launch_failed")
+        self.launched.append(n)
+        return f"i{n}-claude-lead"
+
+    def herdr(self, argv):
+        return 0, json.dumps({"result": {"agents": [], "tabs": [], "panes": []}})
+
+    def resources(self, cfg=None):
+        return {"recommended_parallel": self.CAP, "source": "test"}
+
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = coordinator.main(list(argv), run=self.herdr, launcher=self.launcher, now=100, gh=self.gh,
+                                  resources=self.resources)
+        return rc, out.getvalue(), err.getvalue()
+
+    def batch(self, spec, *extra):
+        return self.call("dispatch", "--config", self.cfg, "--issues", spec, "--ws", self.ws, "--cwd", self.tmp,
+                         "--state", self.state, *extra)
+
+    @staticmethod
+    def summary(out):
+        lines = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+        return next(x["expand"] for x in lines if "expand" in x)
+
+    def states(self):
+        return {n: r["state"] for n, r in coordinator.StatusTable.load(self.state).rows.items()}
+
+
+class BatchDispatchTest(Env):
+    def test_independent_issues_all_start_at_once(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
+        rc, out, err = self.batch("1:a,2:b,3:c")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(sorted(self.launched), [1, 2, 3])
+        self.assertEqual(self.states(), {1: "進行中", 2: "進行中", 3: "進行中"})
+        self.assertEqual(sorted(self.summary(out)["dispatched"]), [1, 2, 3])
+
+    def test_bare_numbers_are_accepted(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2)})
+        rc, out, err = self.batch("1,2")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(sorted(self.launched), [1, 2])
+
+    def test_open_blocked_by_is_deferred_with_blockers(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(1, "OPEN")]), 3: issue(3)})
+        rc, out, _ = self.batch("1:a,2:b,3:c")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(self.launched), [1, 3])
+        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
+        self.assertEqual(d[2]["reason"], "blocked_by")
+        self.assertEqual(d[2]["blockers"], [1])
+        self.assertNotIn(2, self.states())
+
+    def test_closed_blocker_does_not_defer(self):
+        self.gh = FakeGh({2: issue(2, blocked_by=[(1, "CLOSED")])})
+        self.batch("2:b")
+        self.assertEqual(self.launched, [2])
+
+    def test_one_launch_failure_does_not_stop_the_others(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2), 3: issue(3)})
+        self.fail_launch = {2}
+        rc, out, _ = self.batch("1:a,2:b,3:c")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(sorted(self.launched), [1, 3])
+        self.assertEqual(self.states(), {1: "進行中", 2: "被擋", 3: "進行中"})
+        self.assertEqual(self.summary(out)["failed"], [2])
+
+    def test_relations_unreadable_defers_that_issue_only(self):
+        self.gh = FakeGh({1: issue(1), 3: issue(3)}, fail={2})
+        rc, out, _ = self.batch("1:a,2:b,3:c")
+        self.assertEqual(sorted(self.launched), [1, 3])
+        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
+        self.assertEqual(d[2]["reason"], "relations_unavailable")
+
+    def test_single_issue_dispatch_unchanged(self):
+        rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.ws,
+                                 "--cwd", self.tmp, "--state", self.state)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7])
+        self.assertEqual(self.gh.calls, [], "單一 issue 的 dispatch 不查相依（沿用現行行為）")
+
+    def test_issue_and_issues_are_exclusive_and_slug_required_for_single(self):
+        with self.assertRaises(SystemExit):
+            self.call("dispatch", "--config", self.cfg, "--issue", "7", "--issues", "1", "--ws", self.ws,
+                      "--cwd", self.tmp, "--state", self.state)
+        with self.assertRaises(SystemExit):
+            self.call("dispatch", "--config", self.cfg, "--issue", "7", "--ws", self.ws, "--cwd", self.tmp,
+                      "--state", self.state)
+
+
+class BypassTest(Env):
+    def test_dependency_set_outside_body_is_detected(self):
+        """關係設在 GitHub（內文完全沒寫）仍然延後。"""
+        self.gh = FakeGh({2: issue(2, body="沒有任何相依字樣", blocked_by=[(9, "OPEN")])})
+        _, out, _ = self.batch("2:b")
+        self.assertEqual(self.launched, [])
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [9])
+
+    def test_body_text_blocked_by_is_not_a_dependency(self):
+        """coordinator 不以內文判斷相依：只寫在內文的「Blocked by #9」不延後（規則：相依必須設成 GitHub 關係）。"""
+        self.gh = FakeGh({2: issue(2, body="Blocked by #9")})
+        self.batch("2:b")
+        self.assertEqual(self.launched, [2])
+
+    def test_cycle_is_never_dispatched_and_explained(self):
+        self.gh = FakeGh({1: issue(1, blocked_by=[(2, "OPEN")]), 2: issue(2, blocked_by=[(1, "OPEN")]), 3: issue(3)})
+        rc, out, _ = self.batch("1:a,2:b,3:c")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.launched, [3])
+        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
+        self.assertEqual((d[1]["reason"], d[2]["reason"]), ("cycle", "cycle"))
+        self.assertIn("循環", d[1]["hint"])
+
+    def test_sub_issue_predecessor_unfinished_defers_later_sibling(self):
+        order = [(5, "OPEN"), (6, "OPEN")]
+        self.gh = FakeGh({5: issue(5, parent=(4, order)), 6: issue(6, parent=(4, order))})
+        _, out, _ = self.batch("5:a,6:b")
+        self.assertEqual(self.launched, [5])
+        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
+        self.assertEqual((d[6]["reason"], d[6]["blockers"]), ("sub_issue_order", [5]))
+
+    def test_finished_predecessor_lets_sibling_start(self):
+        order = [(5, "CLOSED"), (6, "OPEN")]
+        self.gh = FakeGh({6: issue(6, parent=(4, order))})
+        self.batch("6:b")
+        self.assertEqual(self.launched, [6])
+
+    def test_parent_waits_for_open_sub_issues(self):
+        self.gh = FakeGh({4: issue(4, subs=[(5, "OPEN"), (6, "CLOSED")])})
+        _, out, _ = self.batch("4:p")
+        self.assertEqual(self.launched, [])
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [5])
+
+
+class OverlapAndCapacityTest(Env):
+    def test_predicted_files_overlapping_in_progress_issue_defer(self):
+        self.gh = FakeGh({1: issue(1, body="改 `use/coordinator.py`"), 2: issue(2, body="也改 herdr-tracks/use/coordinator.py"),
+                          3: issue(3, body="改 use/lead.py")})
+        self.batch("1:a")
+        self.assertEqual(self.launched, [1])
+        _, out, _ = self.batch("2:b,3:c")
+        self.assertEqual(self.launched, [1, 3])
+        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
+        self.assertEqual(d[2]["reason"], "file_overlap")
+        self.assertEqual(d[2]["blockers"], [1])
+
+    def test_overlap_within_the_same_batch_starts_only_the_first(self):
+        self.gh = FakeGh({1: issue(1, body="use/a.py"), 2: issue(2, body="use/a.py")})
+        self.batch("1:a,2:b")
+        self.assertEqual(self.launched, [1])
+
+    def test_unpredictable_files_are_not_conflicting(self):
+        self.gh = FakeGh({1: issue(1, body="use/a.py"), 2: issue(2, body="沒有路徑")})
+        self.batch("1:a,2:b")
+        self.assertEqual(sorted(self.launched), [1, 2])
+
+    def test_capacity_limits_and_counts_running_issues(self):
+        self.CAP = 2
+        self.gh = FakeGh({n: issue(n) for n in (1, 2, 3, 4)})
+        self.batch("1:a")
+        _, out, _ = self.batch("2:b,3:c,4:d")
+        self.assertEqual(self.launched, [1, 2])
+        d = {x["issue"]: x["reason"] for x in self.summary(out)["deferred"]}
+        self.assertEqual(d, {3: "capacity", 4: "capacity"})
+
+    def test_expand_later_picks_up_deferred_issue(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(1, "OPEN")])})
+        self.batch("1:a,2:b")
+        self.gh.issues[2] = issue(2, blocked_by=[(1, "CLOSED")])
+        rc, out, err = self.call("expand", "--state", self.state)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [1, 2])
+
+    def test_expand_dry_run_reports_without_launching(self):
+        self.CAP = 0
+        self.gh = FakeGh({1: issue(1)})
+        self.batch("1:a")
+        self.CAP = 3
+        rc, out, _ = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.launched, [])
+        self.assertEqual(self.summary(out)["ready"], [1])
+
+    def test_failed_launch_is_not_retried_by_expand(self):
+        self.gh = FakeGh({1: issue(1)})
+        self.fail_launch = {1}
+        self.batch("1:a")
+        self.fail_launch = set()
+        _, out, _ = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(self.summary(out)["ready"], [])
+
+
+class CapacityAdapterTest(unittest.TestCase):
+    def test_resources_script_top_level(self):
+        run = mock.Mock(return_value=(0, json.dumps({"recommended_parallel": 6})))
+        r = expand.capacity(script="/x/resources.py", run=run, exists=lambda p: True)
+        self.assertEqual((r["recommended_parallel"], r["source"]), (6, "resources_script"))
+
+    def test_resources_script_machines_sum_reachable_only(self):
+        out = json.dumps({"machines": [{"name": "a", "reachable": True, "recommended_parallel": 3},
+                                       {"name": "b", "reachable": False, "recommended_parallel": 9},
+                                       {"name": "c", "reachable": True, "recommended_parallel": 2}]})
+        r = expand.capacity(script="/x/r.py", run=lambda argv: (0, out), exists=lambda p: True)
+        self.assertEqual(r["recommended_parallel"], 5)
+
+    def test_estimate_formula_two_inputs(self):
+        gib = 1024 ** 3
+        r = expand.capacity(script=None, cores=8, mem_available=16 * gib)
+        self.assertEqual((r["recommended_parallel"], r["source"]), (4, "estimate"))
+        self.assertEqual(expand.capacity(script=None, cores=16, mem_available=6 * gib)["recommended_parallel"], 1)
+        self.assertEqual(expand.capacity(script=None, cores=1, mem_available=1 * gib)["recommended_parallel"], 1)
+
+    def test_broken_script_falls_back_to_estimate(self):
+        gib = 1024 ** 3
+        for res in ((1, "boom"), (0, "不是 JSON"), (0, json.dumps({"x": 1}))):
+            r = expand.capacity(script="/x/r.py", run=lambda argv, res=res: res, exists=lambda p: True,
+                                cores=4, mem_available=8 * gib)
+            self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"), res)
+
+    def test_missing_script_falls_back(self):
+        r = expand.capacity(script="/nope/r.py", exists=lambda p: False, cores=4, mem_available=None)
+        self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"))
+
+
+class DocsTest(unittest.TestCase):
+    REF = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow")
+
+    def read(self, *p):
+        with open(os.path.join(self.REF, *p), encoding="utf-8") as f:
+            return f.read()
+
+    def test_principle_and_commands_documented(self):
+        skill, coord, lead = self.read("SKILL.md"), self.read("references", "coordinator.md"), self.read("references", "lead.md")
+        for text in (skill, coord):
+            self.assertIn("以 token 換時間", text)
+        for needle in ("--issues", "expand", "Blocked by", "recommended_parallel", "coordinator_stop.py", "--warn-panes"):
+            self.assertIn(needle, coord)
+        self.assertIn("同時派出", lead)
+
+    def test_no_wait_to_save_usage_instruction(self):
+        for p in (("SKILL.md",), ("references", "coordinator.md"), ("references", "lead.md")):
+            text = self.read(*p)
+            for bad in ("為省用量", "節省 token", "一次一個 issue"):
+                self.assertNotIn(bad, text, p)
+
+
+if __name__ == "__main__":
+    unittest.main()
