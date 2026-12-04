@@ -29,7 +29,7 @@ DENIED = [
 ]
 ALLOWED = [
     "gh issue edit 5 -R o/r --add-label bug",
-    "gh issue edit 5 --remove-label needs-owner",
+    "gh issue edit 5 --remove-label needs-decision",
     "gh issue edit 5 --add-assignee someone",
     "gh pr edit 3 --add-reviewer someone",
     "gh issue edit 5 --milestone m1",

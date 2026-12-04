@@ -182,9 +182,12 @@ def fetch_snapshot(io, repo, pr):
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
-        # gh pr view 的 messageHeadline 在 72 字元截斷（加省略號），改用 REST 的完整訊息切主旨與本文（#226）
+        # gh pr view 的 messageHeadline／messageBody 會在 72 字元截斷（加省略號），一律不用；
+        # 只認 REST 的完整 commit.message 切主旨與本文，取不到就報錯，不退回截斷值（#226、#235）
         msg = ((detail.get("commit") or {}).get("message") or "")
-        subject, _, body = msg.partition("\n") if msg else (c.get("messageHeadline", ""), "", c.get("messageBody", ""))
+        if not msg.strip():
+            raise RuntimeError(f"取不到 commit {c['oid']} 的完整訊息（repos/{repo}/commits 回應沒有 commit.message），不使用被截斷的 messageHeadline")
+        subject, _, body = msg.partition("\n")
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                                   for f in detail.get("files", [])]})

@@ -13,9 +13,30 @@ from pr_gates import PRIVACY  # noqa: E402
 
 STATUSES = ("done", "blocked", "needs-decision")
 KINDS = ("needs_decision", "unrecoverable", "cross_issue_conflict")
-LABEL = "needs-owner"
+# label 詞彙（#237）。上報原因 → 標籤的唯一對應表；escalation.md 的表須與此一致（測試強制）。
+REASON_LABELS = {
+    "needs_decision": "needs-decision",        # 需要決定（選項、取捨）
+    "cross_issue_conflict": "needs-decision",  # 跨 issue 衝突：需要排定順序或調整範圍
+    "seam_change": "needs-info",               # 規格或資訊不足，例如 Test seams 缺漏
+    "unrecoverable": "ready-for-human",        # 需要人處理：登入、外部權限、人工測試、閘門連續失敗
+}
+ESCALATION_LABELS = ("needs-decision", "needs-info", "ready-for-human")
+TRIAGE_LABEL = "needs-triage"
+LEGACY_LABELS = ("needs-owner",)  # 已移除的舊標籤；舊 issue 上殘留時讀取視為 needs-decision（唯一允許出現處）
+STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)  # 同一 issue 只留其中一個
 _URL = re.compile(r"^https?://\S+$")
 _LINE = re.compile(r"^(\S+) #(\d+) (\S+)$")
+
+
+def canonical_label(name):
+    """舊標籤讀取時視為 needs-decision；其餘原樣。"""
+    return "needs-decision" if name in LEGACY_LABELS else name
+
+
+def label_for(e):
+    """上報原因 → 標籤：Test seams 缺漏（decision_kind=seam_change）為 needs-info，其餘依 kind。"""
+    reason = "seam_change" if e.get("kind") == "needs_decision" and e.get("decision_kind") == "seam_change" else e.get("kind")
+    return REASON_LABELS[reason]
 
 
 def _is_int(v):
@@ -164,14 +185,14 @@ def format_notify(e):
     errs = validate_escalation(e)
     if errs:
         raise ValueError("；".join(errs))
-    return f"{LABEL} #{e['issue']} {e['url']}"
+    return f"{label_for(e)} #{e['issue']} {e['url']}"
 
 
 def escalation_plan(e):
     errs = validate_escalation(e)
     if errs:
         raise ValueError("；".join(errs))
-    return {"issue": e["issue"], "add_label": LABEL, "notify": format_notify(e)}
+    return {"issue": e["issue"], "add_label": label_for(e), "notify": format_notify(e)}
 
 
 def validate_reply(r):
@@ -181,7 +202,9 @@ def validate_reply(r):
     if errs:
         return errs
     if r["decided_by"] != "owner":
-        errs.append("只有 owner 的決定能解除 needs-owner（#124）")
+        errs.append("只有 owner 的決定能解除上報標籤（#124）")
+    if "label" in r and canonical_label(r["label"]) not in ESCALATION_LABELS:
+        errs.append(f"label 不是上報標籤：{r['label']!r}（可用：{', '.join(ESCALATION_LABELS)}）")
     return errs + _scan(r)
 
 
@@ -190,4 +213,4 @@ def reply_plan(r):
     errs = validate_reply(r)
     if errs:
         raise ValueError("；".join(errs))
-    return {"issue": r["issue"], "remove_label": LABEL, "comment_marker": f"[decision:{r['decision_id']}]"}
+    return {"issue": r["issue"], "remove_label": canonical_label(r.get("label") or "needs-decision"), "comment_marker": f"[decision:{r['decision_id']}]"}
