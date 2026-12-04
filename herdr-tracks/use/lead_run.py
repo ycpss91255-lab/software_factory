@@ -50,7 +50,7 @@ import trust  # noqa: E402
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
-# 與 workflow/codex-herdr-tracks.js 的 SUP／FIND 相同的結構（#118、#119）
+# builder 與 reviewer／tester 結構化結果的唯一定義（#118、#119；舊 JS 流程腳本已移除，#316）
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {

@@ -21,7 +21,7 @@ issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr 
 
 缺必填段落就結束碼 1，並印出缺漏與範例。
 
-- **research 類免填 Test seams：** 研究不改行為。`--kind research`，或 `--labels research,…`（issue 掛了 `research` 標籤，標籤優先於 `--kind`）時，Test seams 缺段落、`_No response_`、任意內容都通過、有填也不檢查格式；其餘四段仍必填。feature、bug 維持必填。lead 啟動前的檢查對有 `research` 標籤的 issue 同樣略過 Test seams（含 `seams.parse_seams` 那一關），與表單、body_lint 一致；JS workflow 的 dry-run 本來就豁免 `kind: research`。
+- **research 類免填 Test seams：** 研究不改行為。`--kind research`，或 `--labels research,…`（issue 掛了 `research` 標籤，標籤優先於 `--kind`）時，Test seams 缺段落、`_No response_`、任意內容都通過、有填也不檢查格式；其餘四段仍必填。feature、bug 維持必填。lead 啟動前的檢查對有 `research` 標籤的 issue 同樣略過 Test seams（含 `seams.parse_seams` 那一關），與表單、body_lint 一致。
 - **既有 issue 豁免：** 閘門只套用新 issue。門檻 `issue_lint_since` 由 init 的引導式設定寫入 `<ws>/.herdr-tracks/settings/issue_lint_since.json`（建議值＝repo 目前最大的 issue／PR 編號加一，使用者確認，#242）；編號小於它的 issue 不套用，等於或大於照常檢查。`body_lint.py issue <檔> --issue <編號> --ws <工作區>` 編號小於門檻就結束碼 0 並註明豁免；建立前還沒有編號，不給 `--issue` 就一律檢查。**缺設定＝不豁免**（stderr 警告並指向 init）。lead 啟動前的 Test seams 檢查與格式檢查一併依編號豁免，與 `body_lint` 共用同一個判斷函式 `body_lint.is_exempt`；`--skip-issue-lint` 只略過格式檢查，不略過 Test seams。
 - **明確略過：** `lead_run.py --skip-issue-lint [原因]`（`coordinator.py dispatch` 也接受並原樣轉給 lead）略過 lead 的格式檢查，並在 issue 留一則留言記錄原因（機器標記是原因的雜湊，同一原因不重複留言）；沒給原因用預設原因。接受 `##` 與網頁 forms 渲染的 `###` 標題；`seams.py` 同樣接受。接進流程的位置：lead 啟動前檢查 issue 內文（不合格回報 `scope_change` 決策）、builder 開 PR 前檢查描述、`pr_gates` 的 `pr_description_format` 在 PR 上再檢查一次。**admin 手動 `gh issue create` 前也要先跑**；coordinator 本身不開 issue 或 PR，所以沒有接線，這一步要靠流程紀律（或另外的 hook）。
 
