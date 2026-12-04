@@ -99,12 +99,12 @@ class EscalationTest(unittest.TestCase):
 
     def test_notify_message_only_issue_and_link(self):
         msg = report.format_notify(esc())
-        self.assertEqual(msg, f"needs-owner #7 {URL}")
+        self.assertEqual(msg, f"needs-decision #7 {URL}")
         self.assertNotIn("是否放寬", msg)
 
     def test_gh_plan_labels(self):
         p = report.escalation_plan(esc())
-        self.assertEqual(p["add_label"], "needs-owner")
+        self.assertEqual(p["add_label"], "needs-decision")
         self.assertEqual(p["issue"], 7)
 
 
@@ -113,7 +113,7 @@ class ReplyTest(unittest.TestCase):
         reply = {"issue": 7, "decision_id": "d1", "chosen": "B", "decided_by": "owner", "url": URL}
         self.assertEqual(report.validate_reply(reply), [])
         p = report.reply_plan(reply)
-        self.assertEqual(p["remove_label"], "needs-owner")
+        self.assertEqual(p["remove_label"], "needs-decision")
         self.assertIn("decision:d1", p["comment_marker"])
 
     def test_reply_missing(self):

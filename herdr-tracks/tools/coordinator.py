@@ -16,6 +16,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
 
+RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
 NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", "疑似卡住", "疑似異常")   # 整組保留（含 tab），不關閉（#233）
@@ -51,11 +52,12 @@ def forward_reply(n, text, run, machine=None):
 
 
 def relay_to_user(line):
-    """lead 上報訊息（`needs-owner #<n> <url>`）轉成一句給使用者的請求，只含編號與連結。"""
+    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。"""
     parts = (line or "").split()
-    if len(parts) != 3 or parts[0] != report.LABEL or not parts[1].startswith("#") or not parts[1][1:].isdigit():
+    label = report.canonical_label(parts[0]) if parts else ""
+    if len(parts) != 3 or label not in report.ESCALATION_LABELS or not parts[1].startswith("#") or not parts[1][1:].isdigit():
         raise ValueError(f"不是合法的上報訊息：{line!r}")
-    return f"issue {parts[1]} 需要你決定，請見 {parts[2]}"
+    return f"issue {parts[1]} 需要你{RELAY_ASK[label]}，請見 {parts[2]}"
 
 
 class StatusTable:
@@ -463,7 +465,7 @@ def main(argv=None, run=None, launcher=None, now=None):
     w.add_argument("--issue", type=int, required=True)
     w.add_argument("--timeout-ms", type=int, default=600000)
     w.add_argument("--machine")
-    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-owner）")
+    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human）")
     r.add_argument("--line", required=True)
     r.add_argument("--machine", help="lead 所在的機器（完成後關閉 lead 與 tab 用）")
     r.add_argument("--no-close", action="store_true", help="done 後不關閉 lead 與 tab（預設會關閉，#188）")
@@ -528,7 +530,7 @@ def main(argv=None, run=None, launcher=None, now=None):
     if a.cmd == "report":
         parts = a.line.split()
         try:
-            if parts and parts[0] == report.LABEL:
+            if parts and report.canonical_label(parts[0]) in report.ESCALATION_LABELS:
                 text = relay_to_user(a.line)
                 t.on_report(f"needs-decision {parts[1]} {parts[2]}", ts)
                 t.pop_notification()
