@@ -36,6 +36,7 @@ import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import seams  # noqa: E402
+import wtlayout  # noqa: E402
 import trust  # noqa: E402
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
@@ -209,17 +210,17 @@ def _default_sh(argv, timeout=300):
 
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
-                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None,
+                 base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
                  ignore_prs=(), issue_lint_since=0, skip_issue_lint=False):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
-        self.base, self.prune, self.add, self.no_behavior, self.wt_dir = base, prune, add, no_behavior, wt_dir
+        self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config   # 設定檔路徑（#174）：只傳路徑給 worktree-add.sh 與 cleanup.py，不傳 token
         self.branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint   # 既有 issue 豁免與明確略過
         self.ignore_prs = {int(x) for x in ignore_prs}   # --ignore-pr：明確放棄的舊 PR（#216）
-        self.wt_path = f"{ws}/{wt_dir}/{self.branch.replace('/', '-')}"
+        self.wt_path = wtlayout.locate(ws, self.branch, issue)   # <ws>/worktree/<issue>/<slug>；過渡期舊位置已存在就沿用（#238）
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
         self.settings = resolved.get("agent_settings") or {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None}
@@ -372,8 +373,6 @@ class Runner:
         envs = []
         if self.base:
             envs.append(f"WT_BASE={self.base}")   # 解析後的預設分支（#185）
-        if self.wt_dir != ".worktree":
-            envs.append(f"WT_DIR_NAME={self.wt_dir}")
         if self.config:
             envs.append(f"HERDR_TRACKS_CONFIG={self.config}")
         if envs:
@@ -592,7 +591,6 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--driver", default=os.path.join(HERE, "herdr_drive.py"))
     ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
     ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
-    ap.add_argument("--wt-dir", default=".worktree")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", help="完成或上報時通知的 coordinator agent 名稱；沒給就只印出")
     ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
@@ -647,7 +645,7 @@ def main(argv=None, run=None, home=None):
     io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
-                    no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config,
+                    no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None)
     if a.dry_run:
         out = plan(runner, acct["lead"])
