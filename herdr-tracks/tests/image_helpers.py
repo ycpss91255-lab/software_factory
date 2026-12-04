@@ -1,5 +1,6 @@
 """Shared fixtures for the sandbox image tests (#281): fake CLI archives, fake versions, fake fetcher."""
 import _paths  # noqa: F401
+import gzip
 import hashlib
 import io
 import os
@@ -11,8 +12,9 @@ MEMBERS = {"claude": "package/claude", "codex": "package/vendor/bin/codex", "agy
 
 
 def archive_bytes(name):
+    """Same bytes on every call: the gzip header carries mtime=0, not the clock (#329: pinned sha512 vs. a later download)."""
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tf:
         data = (name + "-binary").encode()
         info = tarfile.TarInfo(MEMBERS[name])
         info.size, info.mode = len(data), 0o644
