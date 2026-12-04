@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import re
 import subprocess
 import sys
@@ -268,19 +269,34 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
-def pane_init_cmd(gh_user, cwd, remote=False):
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None):
     """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
+    git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分，builder 只需單純 git commit（#222）。
     遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
+    ident = ""
+    if git_identity:
+        n, e = git_identity
+        keys = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+        vals = (n, e, n, e)
+        if remote:
+            ident = "".join(f'$env:{k}="{v}"; ' for k, v in zip(keys, vals))
+        else:
+            ident = " " + " ".join(f"{k}={shlex.quote(v)}" for k, v in zip(keys, vals))
     if remote:
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
-                f"$env:HERDR_TRACKS_AGENT=1; cd {cwd}")
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1; cd {cwd}"
+                f"$env:HERDR_TRACKS_AGENT=1; {ident}cd {cwd}")
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1{ident}; cd {cwd}"
 
 
 def _opt(a, key):
     """命令列選項的值；沒有這個屬性或不是字串（例如測試用的假物件）就視為未指定。"""
     v = getattr(a, key, None)
     return v if isinstance(v, str) else None
+
+
+def _identity(a):
+    n, e = _opt(a, "git_name"), _opt(a, "git_email")
+    return (n, e) if n and e else None
 
 
 def ensure_agent(a):
@@ -299,7 +315,7 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE)))
+    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a)))
     time.sleep(3)
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
@@ -333,6 +349,8 @@ def main():
     ap.add_argument("--effort", help="agent 的 effort；未指定就用預設值（codex 的 effort 旗標未確認，不支援）")
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
+    ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
+    ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
     ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")
