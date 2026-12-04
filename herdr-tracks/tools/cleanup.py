@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 import handoff  # noqa: E402
+import team_layout  # noqa: E402
 import wtlayout  # noqa: E402
 
 
@@ -52,20 +53,26 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir):
+         isdir=os.path.isdir, phase="all"):
     """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。
-    closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。"""
+    closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。
+    放棄 issue（#243）：尚無 PR（pr_state 為 NONE）同樣要明確加旗標並符合相同條件。
+    phase（#243）：agents 只含 tab／pane 的關閉，rest 只含其餘項目（worktree、信任、位置表…），all 為全部；
+    lead 在兩階段之間插入掛鉤（例如 docker 資源清理），所以順序是 agents → 掛鉤 → rest。"""
     closing = False
-    if pr_state == "CLOSED" and closed_unmerged:
+    if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
             return {"allowed": False, "reason": "PR 已關閉未合併，但不符合清理條件：" + "；".join(tip_problems),
                     "items": [], "skipped": []}
         closing = True
+    elif pr_state == "NONE":
+        return {"allowed": False, "reason": "issue 尚無 PR，沒有可確認的合併狀態，不清理；放棄 issue 要清理請加 --closed-unmerged（lead_run.py --abandon 會帶）",
+                "items": [], "skipped": []}
     elif pr_state != "MERGED":
         hint = "；PR 已關閉未合併要清理請加 --closed-unmerged" if pr_state == "CLOSED" else ""
         return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理{hint}", "items": [], "skipped": []}
     h = _herdr(machine)
-    items, skipped = [], []
+    items, skipped, tab_skipped = [], [], []
     # 整組關閉（#233）：本 issue 所有 builder、tester、reviewer、researcher 的 agent 與 pane，先於刪 worktree；
     # lead 不關（lead 無法關閉自己，它正在執行本工具），lead 與 i<n> tab 由 coordinator 在收到 done 回報後關閉
     mine = [a for a in agents if owned_agent(issue, a.get("name")) and not is_lead(a["name"])]
@@ -76,12 +83,12 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
         foreign = [a for a in inside if not owned_agent(issue, a.get("name"))]
         if foreign:
-            skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）",
-                            "reason": "內有非本 issue 的 agent，tab 保留，只關閉屬於本 issue 的 pane"})
+            tab_skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）",
+                                "reason": "內有非本 issue 的 agent，tab 保留，只關閉屬於本 issue 的 pane"})
             continue
         if any(is_lead(a.get("name")) and owned_agent(issue, a.get("name")) for a in inside):
-            skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）與 lead",
-                            "reason": "lead 無法關閉自己；lead 與 tab 由 coordinator 在收到 done 回報後關閉，這裡只關閉其餘 agent 的 pane"})
+            tab_skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）與 lead",
+                                "reason": "lead 無法關閉自己；lead 與 tab 由 coordinator 在收到 done 回報後關閉，這裡只關閉其餘 agent 的 pane"})
             continue
         items.append({"kind": "tab", "id": t["tab_id"], "name": t["label"].split()[-1],
                       "command": h + ["tab", "close", t["tab_id"]]})
@@ -133,6 +140,8 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
                           "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
         else:
             skipped.append({"what": f"遠端 worktree {rw}", "reason": "不在 worktree\\<issue>\\<slug>（或過渡期的 .worktree）底下，不刪除"})
+    if box and any(f in (os.path.basename(team_layout.table_path(box, issue)), os.path.basename(team_layout.log_path(box, issue))) for f in box_files):
+        items.append({"kind": "layout", "id": box, "issue": issue, "name": os.path.basename(team_layout.table_path(box, issue)), "command": None})
     if box and box_files:
         mine_files = sorted(f for f in box_files if f.startswith(f"i{issue}-"))
         if issue_closed:
@@ -141,18 +150,27 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
                               "paths": [f"{box}/{f}" for f in mine_files], "command": None})
         elif mine_files:
             skipped.append({"what": f"driver 檔案 i{issue}-*（{len(mine_files)} 個）", "reason": "issue 尚未關閉，保留 state 與 result 檔"})
+    if phase == "agents":
+        items = [i for i in items if i["kind"] in ("tab", "pane")]
+        skipped = tab_skipped + skipped
+    elif phase == "rest":
+        items = [i for i in items if i["kind"] not in ("tab", "pane")]
+    else:
+        skipped = tab_skipped + skipped
     return {"allowed": True, "reason": "", "items": items, "skipped": skipped}
 
 
-def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir):
+def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False):
     """PR 已關閉未合併時的放行條件（#217）：本機分支 tip 必須等於遠端同名分支的 tip，且 worktree 沒有未提交內容。
-    回傳不符合的原因清單（空 = 放行）。查不到就視為不符合，不猜。run(cmd) -> (rc, 輸出)。"""
+    回傳不符合的原因清單（空 = 放行）。查不到就視為不符合，不猜。run(cmd) -> (rc, 輸出)。
+    no_pr（#243，放棄尚無 PR 的 issue）：本機沒有這個分支就沒有可能遺失的提交，不算問題；有分支則條件相同。"""
     src = f"{ws}/src"
     problems = []
     rc, local = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
     local = local.strip() if rc == 0 else ""
     if not local:
-        problems.append(f"找不到本機分支 {branch}")
+        if not no_pr:
+            problems.append(f"找不到本機分支 {branch}")
     else:
         rc, out = run(["git", "-C", src, "ls-remote", "--heads", "origin", branch])
         remote = next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [f"refs/heads/{branch}"]), "") if rc == 0 else ""
@@ -198,6 +216,16 @@ def execute(p, run, dry_run=True, remove=os.remove, exists=os.path.exists):
     results = []
     for it in p["items"]:
         base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
+        if it["kind"] == "layout":   # issue team 的位置表（#271）隨整組關閉刪除
+            if dry_run:
+                results.append({**base, "status": "dry-run"})
+                continue
+            try:
+                team_layout.forget(it["id"], it["issue"])
+                results.append({**base, "status": "done"})
+            except OSError as e:
+                results.append({**base, "status": "failed", "output": str(e)})
+            continue
         if it["kind"] == "local_files":
             if dry_run:
                 results.append({**base, "status": "dry-run", "output": "、".join(os.path.basename(x) for x in it["paths"])})
@@ -240,9 +268,9 @@ def _rel(text, ws):
 
 def render_comment(issue, pr, head_sha, result, ws):
     """清理留言：人看的清單 + 機器可讀區塊（phase=cleanup）。"""
-    lines = [f"workflow 完成後的清理結果（issue #{issue}，PR #{pr}）。"]
+    lines = [f"workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
-             "trust": "資料夾信任記錄", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔"}
+             "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔"}
     failed = [r for r in result["results"] if r["status"] == "failed"]
     for kind, title in names.items():
         rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]
@@ -269,11 +297,11 @@ def render_comment(issue, pr, head_sha, result, ws):
     elif residual is not None:
         lines.append("\n驗證：本 issue 的 agent 無殘留。")
     lines.append(f"\nlead 與 `i{issue}` tab 由 coordinator 在收到 done 回報後關閉（lead 無法關閉自己）。")
-    block = {"phase": "cleanup", "role": "admin", "issue": issue, "pr": pr, "head_sha": head_sha,
+    block = {"phase": "cleanup", "role": "admin", "issue": issue, "pr": pr or None, "head_sha": head_sha,
              "status": "failed" if failed else "ok", "decisions": [],
              "blockers": [f"{r['kind']} {_rel(str(r['name']), ws)} 清理失敗" for r in failed],
              "next": "人工處理未清理項目後關閉 issue" if (failed or result["skipped"]) else "關閉 issue",
-             "task_hash": f"cleanup-i{issue}-pr{pr}"}
+             "task_hash": f"cleanup-i{issue}-pr{pr}" if pr else f"cleanup-i{issue}-nopr"}
     return handoff.render("\n".join(lines), block)
 
 
@@ -322,14 +350,17 @@ def _step_run(cmd):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for a in ("issue", "pr"):
-        ap.add_argument(f"--{a}", type=int, required=True)
+    ap.add_argument("--issue", type=int, required=True)
+    ap.add_argument("--pr", type=int, default=0, help="PR 編號；0＝尚無 PR（放棄 issue，需搭配 --closed-unmerged；#243）")
     for a in ("repo", "gh-user", "ws", "branch", "prune"):
         ap.add_argument(f"--{a}", required=True)
     for a in ("machine", "ssh-target", "ssh-key", "remote-box", "remote-worktree", "box", "comment-out", "trust-script"):
         ap.add_argument(f"--{a}")
     ap.add_argument("--closed-unmerged", action="store_true",
                     help="PR 已關閉未合併時也清理（本機 tip 須已在遠端、worktree 無未提交內容，否則拒絕；#217）")
+    ap.add_argument("--phase", choices=("all", "agents", "rest"), default="all",
+                    help="agents＝只關 tab／pane（驗證無殘留，有殘留結束碼 1）；rest＝其餘項目與清理留言；all＝全部（#243）")
+    ap.add_argument("--agents-result", help="agents 階段把結果寫到這個檔，rest 階段讀入，合併進同一則清理留言（#243）")
     ap.add_argument("--execute", action="store_true", help="真的清理；預設只 dry-run")
     a = ap.parse_args(argv)
 
@@ -338,19 +369,33 @@ def main(argv=None):
         print(json.dumps({"error": f"取不到帳號 {a.gh_user} 的 token"}, ensure_ascii=False))
         return 2
     env = {"GH_TOKEN": tok}
-    rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env, stdout_only=True)
-    pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
+    if a.pr:
+        rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env, stdout_only=True)
+        pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
+    else:
+        pr = {"state": "NONE", "headRefOid": ""}
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
-    problems = check_closed_unmerged(a.ws, a.branch, _step_run) if a.closed_unmerged and pr["state"] == "CLOSED" else ()
+    problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE")
+                if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
     agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
-             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems)
+             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
     result = execute(p, _step_run, dry_run=not a.execute)
+    if a.execute and a.phase == "agents" and a.agents_result:   # 交給 rest 階段併入清理留言（#243）
+        with open(a.agents_result, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False)
+    if a.execute and a.phase == "rest" and a.agents_result and os.path.exists(a.agents_result):
+        try:
+            with open(a.agents_result, encoding="utf-8") as f:
+                prior = json.load(f)
+            result = {"results": prior["results"] + result["results"], "skipped": prior["skipped"] + result["skipped"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     if a.execute:   # 關閉後再讀一次 agent 清單，列出殘留（#188）
         try:
             result["residual"] = residual_agents(a.issue, collect(_json_run, a.machine)[0])
@@ -358,9 +403,12 @@ def main(argv=None):
             result["residual"] = None
     print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))
     if a.execute:
-        comment = render_comment(a.issue, a.pr, (pr.get("headRefOid") or "")[:12], result, a.ws)
-        if a.comment_out:
-            open(a.comment_out, "w", encoding="utf-8").write(comment)
+        if a.phase != "agents":
+            comment = render_comment(a.issue, a.pr, (pr.get("headRefOid") or "")[:12], result, a.ws)
+            if a.comment_out:
+                open(a.comment_out, "w", encoding="utf-8").write(comment)
+        if a.phase == "agents" and result["residual"] != []:   # 殘留（或無法確認）要讓 lead 重試並記錄
+            return 1
         return 1 if any(r["status"] == "failed" for r in result["results"]) else 0
     return 0
 
