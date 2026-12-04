@@ -15,16 +15,15 @@ OWN = [
     "herdr tab get w4:tH", "herdr pane read w4:pA", "herdr pane read w4:pA --lines 40",
     "herdr agent read i254-claude-builder", "herdr agent wait i254-codex-builder --state idle",
     "herdr agent prompt i254-claude-lead 'next step'", "herdr tab close i254", "herdr tab rename w4:tH i254",
-    "herdr tab create --workspace w4 --cwd /w/demo_ws/.worktree/feat-254-x --label i254 --no-focus",
-    "herdr pane run w4:pA 'echo hi'", "herdr pane split --pane w4:pA --direction right --no-focus",
+    "herdr pane run w4:pA 'echo hi'",   # tab create、pane split 一律由 #271 擋下，見 test_team_layout_policy
 ]
 FOREIGN = [
     "herdr tab close i31", "herdr tab close w4:t8", "herdr tab get w4:t3", "herdr pane read w4:t8", "herdr pane close w4:pZ",
     "herdr agent prompt i31-claude-lead hello", "herdr agent read i2540-claude-builder", "herdr agent read i25-x",
     "herdr agent wait i11-codex-builder", "herdr pane run w4:pZ 'rm -x'", "herdr pane list --tab w4:t8",
-    "herdr pane read w4:pA w4:t8", "herdr tab create --label i31 --no-focus", "herdr tab rename w4:tH i31",
+    "herdr pane read w4:pA w4:t8", "herdr tab rename w4:tH i31",
 ]
-NO_TARGET = ["herdr tab close", "herdr pane close", "herdr pane run 'echo hi'", "herdr agent prompt", "herdr tab create"]
+NO_TARGET = ["herdr tab close", "herdr pane close", "herdr pane run 'echo hi'", "herdr agent prompt"]
 SERVER_LEVEL = ["herdr", "herdr server stop", "herdr workspace close w4", "herdr workspace list", "herdr session attach x",
                 "herdr update", "herdr config reset-keys", "herdr machine list", "herdr api tab.list", "herdr channel set stable",
                 "herdr worktree list", "herdr notification list", "herdr integration list", "herdr completion zsh"]

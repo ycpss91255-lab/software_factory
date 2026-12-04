@@ -78,6 +78,10 @@ reason = "合併必須明確帶 --merge"
 [[commands.deny]]
 pattern = '\bherdr\b.*\bsend-keys\b'
 reason = "不得手動對 pane 送按鍵（含核准提示）；核准一律經 approvals.py，它依政策判定並留稽核紀錄（#205）"
+# ---- issue team 版面（#271）：版面只能經 team_layout.py 建立 ----
+[[commands.deny]]
+pattern = '''\bherdr\b[^|;&]*?\b(?:pane["']?\s+["']?split|tab["']?\s+["']?create)\b'''
+reason = "不得直接 herdr pane split／tab create；issue team 的版面固定，只能經 team_layout.py（python3 -I herdr-tracks/tools/team_layout.py ensure --tab i<n> --role <角色> --box <box>）建立（#271）"
 [[commands.deny]]
 pattern = '\bgh\s+auth\s+(?:switch|token|login|logout|refresh)\b'
 reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh auth token --user 帳號) gh …"

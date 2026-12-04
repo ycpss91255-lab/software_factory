@@ -43,6 +43,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/preflight.md` 的「use 預檢」：issue team 啟動前由 `tools/use_check.py` 唯讀讀 `init.json`，缺項、損毀、版本落後都擋或警告（lead_run 與 coordinator dispatch 共用，結束碼 6，沒有略過旗標）
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（不自動安裝，由使用者決定）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
+- `references/team-layout.md`：issue team 版面（#271）——一個 issue 的所有 agent 在同一個 `i<n>` tab，左 lead 佔滿高度、右側由上到下 researcher／builder／tester／reviewer-spec／reviewer-standards，由 `tools/team_layout.py` 建立、重啟補回原位，agent 不得自己 split；含 herdr 實測與限制
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
 - 完成即關閉、整組一次關閉（#188、#233）：階段結束不關 agent，PR 合併或關閉後整組關閉 builder、tester、reviewer、researcher 的 agent 與 pane，再清 worktree，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；blocked、needs-decision 整組保留；見 `references/cleanup.md`、`references/coordinator.md`
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）

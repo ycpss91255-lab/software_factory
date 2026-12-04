@@ -1,6 +1,7 @@
 """coordinator（#144）：狀態表、派工、轉述；全用假 herdr 與假 gh 層。"""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
@@ -20,6 +21,11 @@ class FakeHerdr:
         self.calls.append(list(argv))
         if argv[:2] == ["agent", "get"]:
             return 0, '{"result":{"agent":{"agent_status":"%s"}}}' % self.status
+        joined = " ".join(argv)
+        if "tab list" in joined:
+            return 0, '{"result":{"tabs":[]}}'
+        if "tab create" in joined:
+            return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
         return 0, "{}"
 
 
@@ -38,14 +44,16 @@ def esc():
 class Dispatch(unittest.TestCase):
     def test_dispatch_opens_tab_and_lead(self):
         h = FakeHerdr()
-        coordinator.dispatch(7, h, cwd="<workdir>")
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, h, cwd="<workdir>", box=box)
         flat = [" ".join(c) for c in h.calls]
         self.assertTrue(any("tab create" in c and "i7" in c for c in flat))
         self.assertTrue(any("agent start i7-claude-lead" in c for c in flat))
 
     def test_dispatch_with_machine(self):
         h = FakeHerdr()
-        coordinator.dispatch(7, h, cwd="<workdir>", machine="win")
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, h, cwd="<workdir>", machine="win", box=box)
         self.assertTrue(all(c[:2] == ["--machine", "win"] for c in h.calls))
 
     def test_watch_uses_agent_wait(self):
@@ -131,7 +139,8 @@ class NoRead(unittest.TestCase):
         gh = ForbiddenGh()  # 沒有任何函式接受它；若實作 import 並呼叫 gh 會在此失敗
         h = FakeHerdr()
         t = coordinator.StatusTable()
-        coordinator.dispatch(7, h, cwd="<workdir>")
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, h, cwd="<workdir>", box=box)
         coordinator.watch(7, h)
         t.dispatched(7, NOW)
         t.on_report("needs-decision #7 " + URL, NOW)

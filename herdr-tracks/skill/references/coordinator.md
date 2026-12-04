@@ -3,7 +3,7 @@
 與使用者互動的 main session。只做派工、維護狀態表、轉述；**不審核 issue 內容、不跑閘門、不合併**。
 
 ## 派工與監控
-- `coordinator.dispatch(n, run, cwd)`：開 `i<n>` tab，啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。
+- `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`report`、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
 - `coordinator.watch(n, run)`：以 `herdr agent wait` 監控 lead。
 
 ## 狀態表

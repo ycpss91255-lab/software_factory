@@ -8,6 +8,7 @@
 其餘由 lead 自己處理。完成時一定留最終交接留言（#122）並以 report.py 的一行格式回報。
 """
 import hashlib
+import json
 import os
 import sys
 import time
@@ -18,6 +19,7 @@ import herdr_drive  # noqa: E402
 import lead_io  # noqa: E402
 import report  # noqa: E402
 import seams  # noqa: E402
+import team_layout  # noqa: E402
 
 ESCALATION_KINDS = report.KINDS
 # lead 能自己決定並記錄的類別（#124）；範圍、seam、跳過、不可逆操作一律上報。
@@ -50,13 +52,19 @@ def prompt(issue, config_path, cmd=None):
             f"完成時留最終交接留言並回報一行狀態。")
 
 
-def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None):
+def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None):
     """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。"""
     herdr = herdr or herdr_drive.herdr
     sleep = sleep or time.sleep
     name = lead_name(issue)
-    r = herdr("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", tab_label(issue), "--no-focus")
-    pane = r["result"]["root_pane"]["pane_id"]
+    def run(argv):   # 把注入的 herdr(*args)->dict 轉成 team_layout 的 run(argv)->(rc, out)
+        try:
+            return 0, json.dumps(herdr(*argv))
+        except RuntimeError as e:
+            return 1, str(e)
+    # issue team 版面（#271）：lead 是 `i<n>` tab 的根 pane，由 team_layout 建立
+    pane = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                   cwd=cwd, run=run)["pane_id"]
     herdr("pane", "run", pane, herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue))
     sleep(3)
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
