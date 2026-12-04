@@ -426,11 +426,13 @@ class Runner:
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。改用政策允許的寫法；確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
-- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
+- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
-- 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""
+- 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
+- 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
+- 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
 
     def _evidence(self):
         return """【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
@@ -542,7 +544,9 @@ class Runner:
         if axis == "standards":
             return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                              "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
-                             "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。若含（REFACTOR）commit，驗證它沒有修改測試檔。axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+                             "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
+                             f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
+                             "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
         return common + (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
                          "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
 
