@@ -29,7 +29,7 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
 SANDBOX = '[sandbox]\nenabled = true\nbase_image = "proj:devel"\n'
 FAILURES = {"docker 連不上": dict(reachable=False), "沒有 docker": dict(missing_binary=True),
             "非 rootless 無同意": dict(rootless=False), "musl 基底": dict(libc="musl"), "映像不在本機": dict(image_local=False),
-            "路徑探測失敗": dict(path_mode="empty")}
+            "路徑探測失敗": dict(path_mode="empty"), "沒有 devel stage": dict(no_dockerfile=True)}
 
 
 class Exploding:
@@ -65,6 +65,9 @@ class Env(NoRealProcess, unittest.TestCase):
             f.write(CFG + extra)
 
     def use(self, fake):
+        dockerfile = os.path.join(self.ws, "src", "Dockerfile")
+        if getattr(fake, "no_dockerfile", False) and os.path.exists(dockerfile):   # 假 docker 一切正常，但 src 沒有 devel stage 的 Dockerfile
+            os.remove(dockerfile)
         p = mock.patch.object(dockerenv, "default_run", fake)
         p.start()
         self.addCleanup(p.stop)
@@ -106,8 +109,12 @@ class LeadRunTest(Env):
                     line = res["report"]
                     self.assertEqual(report.parse_report(line)["status"], "blocked")
                     self.assertEqual(report.parse_report(line)["issue"], 7)
-                    with open(os.path.join(self.ws, ".box", "lead-7.report"), encoding="utf-8") as f:
-                        self.assertEqual(f.read().strip(), line)
+                    report_file = os.path.join(self.ws, ".box", "lead-7.report")
+                    if "--dry-run" in extra:                   # dry-run 與其他預檢一樣不寫任何檔案（回報行仍在 stdout 的 report 欄位）
+                        self.assertFalse(os.path.exists(report_file))
+                    else:
+                        with open(report_file, encoding="utf-8") as f:
+                            self.assertEqual(f.read().strip(), line)
                     self.started.assert_not_called()
                     self.io.assert_not_called()
                     self.trust.assert_not_called()

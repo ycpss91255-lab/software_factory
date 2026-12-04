@@ -20,9 +20,10 @@ class FakeDocker:
     reachable 為 False 模擬 daemon 連不上；missing_binary 模擬沒有安裝 docker。"""
 
     def __init__(self, rootless=True, ident="AAAA:BBBB:CCCC", libc="glibc", image_local=True, path_mode="ok",
-                 reachable=True, missing_binary=False, boom=None, info_text=None):
+                 reachable=True, missing_binary=False, boom=None, info_text=None, no_dockerfile=False):
         self.rootless, self.ident, self.libc, self.image_local = rootless, ident, libc, image_local
         self.path_mode, self.reachable, self.missing_binary, self.boom, self.info_text = path_mode, reachable, missing_binary, boom, info_text
+        self.no_dockerfile = no_dockerfile      # 給閘門測試：repo 的 src 缺 devel stage 的 Dockerfile
         self.calls = []
 
     def runs(self):

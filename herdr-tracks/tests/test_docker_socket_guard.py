@@ -154,6 +154,62 @@ class EnvAndPrivilegeBypassTest(GuardBase):
                 self.blocked(argv)
 
 
+class PflagBypassTest(GuardBase):
+    """docker CLI 用 pflag 解析旗標：-f=value、短旗標串在一起（-itv…）、--mount 的 CSV 引號與大小寫、相對的 -v 來源都是合法寫法；
+    守門採 fail-closed，看不懂或可疑的寫法一律拒絕。"""
+
+    def test_short_flag_spellings_pflag_accepts_are_all_refused(self):
+        s = "/var/run/docker.sock"
+        cases = [["run", f"-v={s}:/x", "img"], ["run", "-v", f"={s}:/x", "img"], ["run", "-e=DOCKER_HOST=x", "img"],
+                 ["run", "-tv", f"{s}:/x", "img"], ["run", f"-itv{s}:/x", "img"], ["run", "-itv", f"={s}:/x", "img"],
+                 ["run", "-ite", "DOCKER_HOST=x", "img"], ["run", "-ite=DOCKER_HOST=x", "img"], ["run", "-dtvX", "img"],
+                 ["run", "-it", "-v", f"{s}:/x", "img"], ["run", "--rm", "-it", f"-v{s}:/x", "img"],
+                 ["run", "--network", "none", "-v", f"{s}:/x", "img"],           # 不認得的長旗標的值不能讓守門提早收工
+                 ["run", "--user", "0:0", "--label", "a=b", f"--volume={s}:/x", "img"]]
+        for argv in cases:
+            with self.subTest(argv):
+                self.blocked(argv)
+
+    def test_unknown_short_flags_are_refused_fail_closed(self):
+        for argv in (["run", "-Z", "img"], ["run", "-itZ", "img"], ["run", "-1", "img"]):
+            with self.subTest(argv):
+                self.blocked(argv)
+
+    def test_mount_csv_quoting_case_and_duplicate_keys(self):
+        s = "/var/run/docker.sock"
+        cases = [["run", "--mount", f"type=bind,SOURCE={s},target=/x", "img"], ["run", "--mount", f"Type=Bind,Src={s},DST=/x", "img"],
+                 ["run", "--mount", f'"src={s}",dst=/x', "img"], ["run", "--mount", f'type=bind,"source={s}",target=/x', "img"],
+                 ["run", "--mount", f"type=bind,source=/ok,source={s},target=/x", "img"],
+                 ["run", "--mount", "type=bind,target=/x", "img"],                      # bind 沒有來源
+                 ["run", "--mount", 'type=bind,"source=/unterminated', "img"],           # CSV 無法解析
+                 ["run", "--mount", "type=volume,source=v,volume-opt=device=/var/run,volume-opt=o=bind,target=/x", "img"],
+                 ["run", "--mount", "type=volume,source=v,volume-driver=local,target=/x", "img"],
+                 ["run", "--volume-driver", "local", "img"], ["run", "--volume-driver=local", "img"]]
+        for argv in cases:
+            with self.subTest(argv):
+                self.blocked(argv)
+
+    def test_relative_or_odd_volume_sources_are_refused(self):
+        for src in ("./x.sock", "../../var/run/docker.sock", "./run", "~/.docker/run", "~", ".", "..", "a/b", "-x", "", "=/x"):
+            with self.subTest(src):
+                self.blocked(["run", "-v", f"{src}:/y", "img"])
+                self.blocked(["run", "--mount", f"type=bind,source={src},target=/y", "img"])
+
+    def test_global_flags_before_the_subcommand_are_refused(self):
+        for argv in (["-c", "remote", "run", "img"], ["--context=remote", "run", "img"], ["-D", "run", "img"], ["--tlsverify", "run", "img"],
+                     ["-Htcp://h:2375", "run", "img"], ["--", "run", "img"]):
+            with self.subTest(argv):
+                self.blocked(argv)
+
+    def test_legitimate_spellings_still_pass(self):
+        self.allowed(["run", "--rm", "-it", "-v", f"{self.wt}:/ws", "-e", "GH_TOKEN", "-w", "/ws", "-u", "0:0", "img", "sh", "-c", "echo hi"])
+        self.allowed(["run", "-itv", f"{self.wt}:/ws", "img"])
+        self.allowed(["run", "--mount", f'"type=bind","source={self.wt}",target=/ws,readonly', "img"])
+        self.allowed(["run", "-v", "my_vol-1.x:/data", "img"])
+        self.allowed(["run", "--pull=never", "--entrypoint", "cat", "img", "/probe/probe"])
+        self.allowed(["run", "--", "img", "cmd"])
+
+
 class EnforcementPointTest(GuardBase):
     """guard 是所有 docker 呼叫的必經之路：換成假 runner 也繞不過。"""
 
