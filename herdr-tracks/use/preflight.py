@@ -209,6 +209,7 @@ def check_merge_policy(add, f, gh):
     rc, out, _ = gh(["api", f"repos/{repo}/rules/branches/{base}"])
     rules = _json(out) if rc == 0 else None
     types = {r.get("type") for r in rules if isinstance(r, dict)} if isinstance(rules, list) else set()
+    check_merge_queue(add, repo, base, rules if isinstance(rules, list) else [])
     if {"pull_request", "non_fast_forward"} <= types:
         add(True, pname, "ruleset：" + ", ".join(sorted(types)))
         return
@@ -221,6 +222,26 @@ def check_merge_policy(add, f, gh):
     missing = sorted({"pull_request", "non_fast_forward"} - types)
     add(False, pname, "缺少規則：" + ", ".join(missing) if types else "沒有 ruleset 或分支保護（缺 " + ", ".join(missing) + "）",
         f"請 owner 在 {repo} 的 Settings → Rules 建立 ruleset，target 為 {base}：Require a pull request、Block force pushes（預檢不會修改設定）")
+
+
+def check_merge_queue(add, repo, base, rules):
+    """唯讀（#313）：目標分支的 ruleset 須要求 merge queue 且以 merge commit 合併；
+    pull_request 規則若限定合併方式，只能是 merge。rules 是 GET rules/branches/<base> 的結果。"""
+    name = f"{base} 走 merge queue（merge commit）"
+    rules = [r for r in rules if isinstance(r, dict)]
+    params = lambda t: [r.get("parameters") or {} for r in rules if r.get("type") == t]   # noqa: E731
+    bad = []
+    mq = params("merge_queue")
+    if not mq:
+        bad.append("缺少 merge_queue 規則")
+    elif any(str(p.get("merge_method", "")).upper() != "MERGE" for p in mq):
+        bad.append("merge_queue 的合併方式不是 MERGE：" + ", ".join(sorted({str(p.get("merge_method")) for p in mq})))
+    methods = {m for p in params("pull_request") for m in (p.get("allowed_merge_methods") or [])}
+    if methods - {"merge"}:
+        bad.append("pull_request 規則仍允許 " + ", ".join(sorted(methods - {"merge"})))
+    add(not bad, name, "；".join(bad) if bad else "merge_queue 以 MERGE 合併" + ("，pull_request 只允許 merge" if methods else ""),
+        f"請 owner 在 {repo} 的 Settings → Rules，target 為 {base} 的 ruleset：Require merge queue（Merge method 選 Merge commit），"
+        "Require a pull request 的 Allowed merge methods 只留 Merge（預檢不會修改設定）")
 
 
 def check_delete_branch(add, f, gh):
@@ -566,8 +587,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測
     try:
         accts = roles.resolve_accounts(cfg)
-        pairs = f.get("separation")
-        pairs = [tuple(p) for p in pairs] if pairs is not None else list(roles.DEFAULT_SEPARATION)
+        pairs = roles.separation_pairs(cfg)    # 預設配對加自訂配對，只能加嚴（#314）
         bad = {(a, b): acct for a, b, acct in roles.check_separation(cfg)}
         for a, b in pairs:
             if a in accts and b in accts:
@@ -578,7 +598,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                 else:
                     add(True, name, f"{accts[a]} ≠ {accts[b]}")
     except ValueError as e:
-        add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱")
+        add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱或 [forge] separation")
     if f.get("type", "github") == "github":
         if which("gh"):
             roles_of = {}

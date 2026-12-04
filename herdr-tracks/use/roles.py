@@ -153,7 +153,9 @@ ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer",
 # lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
 # 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
 FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
-# 立場相對的角色組：兩邊必須是不同帳號（可用 [forge.separation] 整組覆寫）
+# 立場相對的角色組：兩邊必須是不同帳號。builder 對檢查它的 tester／reviewer、批准者（lead，舊別名 supervisor）
+# 對被批准者（builder、reviewer）；tester 與 reviewer 都檢查 builder、彼此不批准，不是相對角色（#314）。
+# [forge.separation] 只能加嚴：自訂配對與預設合併，不能移除預設配對
 DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
                       ("builder", "lead"), ("lead", "reviewer"))
 
@@ -173,20 +175,41 @@ def resolve_accounts(cfg):
     return out
 
 
+def separation_pairs(cfg):
+    """實際要比對的相對角色組：預設配對加上 [forge] separation 的自訂配對（只能加嚴，不能移除預設）。
+    角色名稱去空白、轉小寫；未知角色、自我配對、不是兩個角色名稱的項目丟 ValueError。順序固定、無重複（不分前後）。"""
+    given = ((cfg or {}).get("forge") or {}).get("separation")
+    pairs = list(DEFAULT_SEPARATION)
+    if given is not None:
+        if not isinstance(given, list):
+            raise ValueError("[forge] separation 必須是 [[角色A, 角色B], …] 的清單")
+        for p in given:
+            if not (isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p)):
+                raise ValueError(f"[forge] separation 的每一項必須是兩個角色名稱：{p!r}")
+            a, b = (x.strip().lower() for x in p)
+            for r in (a, b):
+                if r not in ACCOUNT_ROLES:
+                    raise ValueError(f"[forge] separation 有未知的角色 {r!r}；可用角色：{', '.join(ACCOUNT_ROLES)}")
+            if a == b:
+                raise ValueError(f"[forge] separation 不能把角色 {a!r} 和自己配對")
+            pairs.append((a, b))
+    out, seen = [], set()
+    for a, b in pairs:
+        if frozenset((a, b)) not in seen:
+            seen.add(frozenset((a, b)))
+            out.append((a, b))
+    return out
+
+
 def check_separation(cfg):
-    """回傳違規清單 [(角色A, 角色B, 共用帳號)]；沒解析到帳號的角色（如未設定的 tester）不比對。"""
-    pairs = ((cfg or {}).get("forge") or {}).get("separation")
-    pairs = [tuple(p) for p in pairs] if pairs is not None else list(DEFAULT_SEPARATION)
+    """回傳違規清單 [(角色A, 角色B, 共用帳號)]；帳號比對不分大小寫（GitHub 帳號不分大小寫）。
+    沒解析到帳號的角色（如未設定的 tester）不比對；回退與舊別名造成的相同照樣算違規。"""
+    pairs = separation_pairs(cfg)
     accts = resolve_accounts(cfg)
-    given = ((cfg or {}).get("forge") or {}).get("accounts", {})
     out = []
     for a, b in pairs:
-        if a not in accts or b not in accts or accts[a] != accts[b]:
-            continue
-        # 舊設定只有 supervisor：lead 是別名，reviewer 是回退，兩者相同不算違規（舊行為）
-        if {a, b} == {"lead", "reviewer"} and "lead" not in given and "reviewer" not in given:
-            continue
-        out.append((a, b, accts[a]))
+        if a in accts and b in accts and str(accts[a]).casefold() == str(accts[b]).casefold():
+            out.append((a, b, accts[a]))
     return out
 
 
