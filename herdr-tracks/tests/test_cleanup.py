@@ -57,7 +57,7 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(p["allowed"])
         self.assertIn(["herdr", "tab", "close", "w1:t7"], cmds(p))
         self.assertNotIn(["herdr", "tab", "close", "w1:t1"], cmds(p))
-        self.assertIn(["bash", PRUNE, "<ws>", "--branch", "feat/7-demo"], cmds(p))
+        self.assertIn(["bash", PRUNE, "<ws>", "--issue", "7"], cmds(p))   # 同 issue 整個資料夾一次清理（#238）
 
     def test_other_issues_and_user_agents_untouched(self):
         p = mkplan(agents=[agent("i70-claude-sup", "w1:p5", "w1:t70"), agent("my-claude", "w1:p6", "w1:t1")],
@@ -97,11 +97,50 @@ class PlanTest(unittest.TestCase):
         self.assertIn("rmdir /s /q", item[0]["command"][-1])
         self.assertIn("feat-7-demo", item[0]["command"][-1])
 
+    def test_non_standard_branch_falls_back_to_branch_option(self):
+        p = mkplan(branch="chore/herdr-templates")
+        self.assertIn(["bash", PRUNE, "<ws>", "--branch", "chore/herdr-templates"], cmds(p))
+
+    def test_remote_worktree_new_layout_removed_then_empty_issue_dir_dropped_best_effort(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\worktree\\7\\demo")
+        kinds = [i["kind"] for i in p["items"]]
+        item = p["items"][kinds.index("remote_worktree")]
+        self.assertEqual(item["command"][-1], 'rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"')   # 主指令只管 slug，成敗由驗證決定
+        self.assertIn('work\\proj_ws\\worktree\\7\\demo', item["verify"][-1])
+        issue_dir = p["items"][kinds.index("remote_issue_dir")]
+        self.assertEqual(kinds.index("remote_issue_dir"), kinds.index("remote_worktree") + 1)
+        self.assertEqual(issue_dir["command"][-1], 'rmdir "work\\proj_ws\\worktree\\7" 2>nul')       # 非遞迴：非空會失敗而保留
+        self.assertTrue(issue_dir.get("best_effort"))
+
+    def test_remote_issue_dir_still_holding_other_trees_is_not_a_failure(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\worktree\\7\\demo")
+
+        def run(cmd):
+            if cmd[0] == "ssh" and "2>nul" in cmd[-1]:
+                return 1, "目錄不是空的"       # 同 issue 還有別的 worktree
+            return 0, ""
+        res = cleanup.execute(p, run, dry_run=False)
+        by = {r["kind"]: r["status"] for r in res["results"] if r["kind"].startswith("remote_")}
+        self.assertEqual(by["remote_worktree"], "done")
+        self.assertEqual(by["remote_issue_dir"], "done")
+
+    def test_legacy_remote_worktree_has_no_issue_dir_item(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_issue_dir"])
+
+    def test_remote_worktree_one_level_under_worktree_is_refused(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box", remote_worktree="work\\proj_ws\\worktree\\7")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
+        self.assertTrue(any("worktree" in s["reason"] and "<issue>" in s["reason"] for s in p["skipped"]))
+
     def test_remote_worktree_must_be_under_worktree_dir(self):
         p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
                    remote_worktree="work\\proj_ws\\src")
         self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
-        self.assertTrue(any("不在 .worktree" in s["reason"] for s in p["skipped"]))
+        self.assertTrue(any("不在 worktree\\<issue>\\<slug>" in s["reason"] for s in p["skipped"]))
 
     def test_no_remote_worktree_without_machine(self):
         p = mkplan(remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
@@ -132,7 +171,7 @@ class ExecuteTest(unittest.TestCase):
     def test_dry_run_runs_nothing_but_worktree_preview(self):
         p = mkplan(agents=[agent("i7-claude-sup", "w1:p2", "w1:t7")], tabs=[tab("w1:t7", "i7")])
         r = cleanup.execute(p, self.run_ok, dry_run=True)
-        self.assertEqual(self.calls, [["bash", PRUNE, "<ws>", "--branch", "feat/7-demo", "--dry-run"]])
+        self.assertEqual(self.calls, [["bash", PRUNE, "<ws>", "--issue", "7", "--dry-run"]])
         self.assertTrue(all(x["status"] in ("dry-run", "preview") for x in r["results"]))
 
     def test_execute_continues_after_failure(self):

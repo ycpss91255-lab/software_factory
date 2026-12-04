@@ -6,11 +6,11 @@ config.yml、pull_request_template.md），目標是 <ws>/src 這個 repo 的 .g
   - 預設唯讀（dry-run）：只列出每個檔的狀態，不寫任何東西。--apply 才寫入（等於使用者同意）。
   - 只寫缺少的檔；已存在的檔絕不覆蓋，內容不同就列出差異（diff），由使用者決定要不要合併。
   - 不改預設分支：目標目前在預設分支時，另建一個 worktree 與分支（預設 chore/herdr-tracks-templates，
-    位於 <ws>/.worktree/）再寫入；目前已在工作分支時就地寫入。--branch 指到預設分支一律拒絕。
+    位於 <ws>/worktree/init/<slug>/；沒有 issue，第一層用用途名 init，#238）再寫入；目前已在工作分支時就地寫入。--branch 指到預設分支一律拒絕。
   - 不 commit、不 push、不開 PR：寫完只印出下一步，由使用者（或 builder）以 PR 提交。
   - 不碰 org 或 software_factory 的設定；這份模板只是 skill 的交付物。
 
-用法：init_templates.py --target <repo 目錄（通常是 <ws>/src）> [--apply] [--branch 名稱] [--worktree-dir 目錄]
+用法：init_templates.py --target <repo 目錄（通常是 <ws>/src）> [--apply] [--branch 名稱]
                         [--templates 來源目錄] [--base 預設分支] [--json]
 結束碼：0 成功（含 dry-run）；2 錯誤（不是 git repo、拒絕寫入預設分支、分支已存在…），錯誤寫 stderr。
 """
@@ -20,6 +20,9 @@ import json
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+import wtlayout  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TEMPLATES = os.path.join(HERE, "..", "skill", "templates", "github")
@@ -92,7 +95,7 @@ def next_steps(wt, branch):
             "不要直接改預設分支。")
 
 
-def run(target, apply=False, branch=None, worktree_dir=None, templates=None, base=None):
+def run(target, apply=False, branch=None, templates=None, base=None):
     target = os.path.abspath(target)
     rc, _ = _git(target, "rev-parse", "--git-dir", check=False)
     if rc != 0:
@@ -114,11 +117,13 @@ def run(target, apply=False, branch=None, worktree_dir=None, templates=None, bas
     else:
         if _git(target, "show-ref", "--verify", "--quiet", f"refs/heads/{name}", check=False)[0] == 0:
             raise InitError(f"分支 {name} 已存在，不重用；請換一個 --branch 或先處理舊分支")
-        wd = os.path.abspath(worktree_dir or os.path.join(os.path.dirname(target), ".worktree"))
-        wt = os.path.join(wd, name.replace("/", "-"))
+        try:
+            wt = wtlayout.new_path(os.path.abspath(os.path.dirname(target)), name, issue="init")
+        except ValueError as e:
+            raise InitError(str(e))
         if os.path.exists(wt):
             raise InitError(f"{wt} 已存在，不覆蓋")
-        os.makedirs(wd, exist_ok=True)
+        os.makedirs(os.path.dirname(wt), exist_ok=True)
         _git(target, "worktree", "add", "-q", "-b", name, wt, default)
         plan["branch"], plan["worktree"] = name, wt
         plan["files"] = classify(src, wt)
@@ -152,13 +157,12 @@ def main(argv=None):
     ap.add_argument("--target", required=True, help="目標 repo 目錄（通常是 <ws>/src）")
     ap.add_argument("--apply", action="store_true", help="同意寫入（預設只 dry-run）")
     ap.add_argument("--branch", help=f"工作分支名稱（預設 {DEFAULT_BRANCH_NAME}）")
-    ap.add_argument("--worktree-dir", help="worktree 的父目錄（預設 <target 的上層>/.worktree）")
     ap.add_argument("--templates", help="範本來源目錄（預設 skill/templates/github）")
     ap.add_argument("--base", help="預設分支（預設取 origin/HEAD）")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
-        plan = run(a.target, a.apply, a.branch, a.worktree_dir, a.templates, a.base)
+        plan = run(a.target, a.apply, a.branch, a.templates, a.base)
     except InitError as e:
         print(f"init_templates：{e}", file=sys.stderr)
         return 2

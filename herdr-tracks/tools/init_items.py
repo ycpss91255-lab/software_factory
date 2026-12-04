@@ -7,6 +7,7 @@ import init
 import init_templates
 import policy
 import trust
+import wtlayout
 
 
 def _targets(ws):
@@ -15,7 +16,7 @@ def _targets(ws):
 
 def _authorized(ws, path):
     """init 角色的範圍檢查（政策檔 [trust] init）：只可信任 ws 與 ws/src。"""
-    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws, "worktree_dir": ".worktree"})
+    verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws})
     if verdict != "allow":
         raise init.InitError(why)
 
@@ -54,7 +55,7 @@ def _is_repo(path):
 
 
 def _template_wt(ws):
-    return os.path.join(ws, ".worktree", TEMPLATE_BRANCH.replace("/", "-"))
+    return wtlayout.new_path(ws, TEMPLATE_BRANCH, issue="init")   # 沒有 issue：第一層用途名 init（#238）
 
 
 def _diffs(files):
@@ -87,7 +88,7 @@ def templates_check(ctx):
 
 
 def templates_apply(ctx):
-    init_templates.run(os.path.join(ctx.ws, "src"), apply=True, worktree_dir=os.path.join(ctx.ws, ".worktree"),
+    init_templates.run(os.path.join(ctx.ws, "src"), apply=True,
                        templates=TEMPLATES, base=ctx.options.get("base"))
 
 

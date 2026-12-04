@@ -191,7 +191,7 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(val(by["i7-claude-review-spec"], "--effort"), "high")
         self.assertEqual(val(by["i7-claude-tester"], "--gh-user"), "tst")
         self.assertEqual(val(by["i7-codex-builder"], "--tab"), "i7")
-        self.assertTrue(val(by["i7-codex-builder"], "--cwd").endswith("feat-7-demo"))
+        self.assertTrue(val(by["i7-codex-builder"], "--cwd").endswith("worktree/7/demo"))
 
     def test_worktree_created_before_builder(self):
         r, d, cmds = make(self.tmp, drive=self.happy_drive())

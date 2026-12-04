@@ -43,7 +43,7 @@ class BoxInWorktreeTest(unittest.TestCase):
     def test_box_inside_linked_worktree_detected(self):
         with tempfile.TemporaryDirectory() as t:
             ws, src = make_ws(t)
-            wt = os.path.join(ws, ".worktree", "feat-x")
+            wt = os.path.join(ws, "worktree", "1", "x")
             git(src, "worktree", "add", "-q", "-b", "feat/x", wt)
             self.assertTrue(herdr_drive.box_in_worktree(os.path.join(wt, ".box")))
 
@@ -75,7 +75,7 @@ class LegacyBoxTest(unittest.TestCase):
 class PreflightSrcCleanTest(unittest.TestCase):
     def rows(self, ws):
         rows = []
-        preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), ws, ".worktree", "main")
+        preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), ws, "main")
         return rows
 
     def test_clean_src_passes(self):

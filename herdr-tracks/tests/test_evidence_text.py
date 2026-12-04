@@ -39,6 +39,11 @@ class PythonRunnerTextTest(unittest.TestCase):
         for needle in ("拋棄式 worktree", "紅 commit 的 SHA", "綠 commit 的 SHA", "留言"):
             self.assertIn(needle, t, needle)
 
+    def test_tester_prompt_says_where_the_disposable_worktree_goes(self):
+        t = self.r.review_task("tester", 12)
+        self.assertIn(f"{self.r.ws}/worktree/7/", t)     # 與 issue 同一個資料夾，整組清理才清得到（#238）
+        self.assertIn("verify", t)
+
     def test_reviewers_verify_chain_and_report_by_comment(self):
         for axis in ("spec", "standards"):
             t = self.r.review_task(axis, 12)
@@ -58,6 +63,8 @@ class WorkflowTextTest(unittest.TestCase):
         t = steps(out)["i7-claude-tester"]["task"]
         for needle in ("拋棄式 worktree", "紅 commit 的 SHA", "綠 commit 的 SHA"):
             self.assertIn(needle, t, needle)
+        self.assertIn("worktree/7/", t)
+        self.assertIn("verify", t)
 
 
 class TableInCommentsTest(unittest.TestCase):
