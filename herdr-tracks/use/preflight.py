@@ -481,7 +481,7 @@ def check_policy(add, cfg, settings_files=None):
     唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（安裝由使用者自己決定，見 references/hooks.md）。"""
     pf = (cfg.get("policy") or {}).get("file")
     try:
-        pol = policy.load(os.path.expanduser(pf) if pf else None)
+        pol = policy.load(policy.config_file(cfg))
         add(True, "操作邊界政策", f"{'自訂' if pf else '預設'}政策；{policy.summary(pol)}")
     except (ValueError, OSError) as e:
         add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
