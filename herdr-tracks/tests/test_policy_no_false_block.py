@@ -48,6 +48,8 @@ class NoFalseBlockTest(unittest.TestCase):
     def test_mentions_in_messages_and_searches_not_denied(self):
         for role in ("builder", "lead", "tester", "reviewer"):
             for cmd in MENTIONS:
+                if role == "builder" and cmd.startswith("git commit"):
+                    continue   # builder 的 commit 改經 commit_tdd.py（#303）；同一訊息由 lead、tester 確認不被誤擋
                 with self.subTest(role=role, cmd=cmd):
                     self.assertNotEqual(self.d(cmd, role)[0], "deny")
 

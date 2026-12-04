@@ -32,7 +32,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 類別 | 指令 | 角色 |
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
-| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
+| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303） | lead、builder、tester、supervisor、admin |
 | 推送 feature branch | `python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
@@ -68,14 +68,23 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
 | builder 直接 `git push`（含 `:ref`、`+ref`、`--delete`、`--mirror`、`--all`、`--tags`、推到 URL）；`push_branch.py` 帶 `--config`、`--worktree` 以外的參數，或由 builder 以外的角色執行（#295） | 推送只經固定參數的 `push_branch.py` |
+| builder 直接 `git commit`（`-m`、`-F`、`--amend`、`-a`、`-C <dir>`、`env` 前綴、串接、包在 `bash -lc` 裡）；`commit_tdd.py` 帶 `--worktree`、`--message-file` 以外的參數或以環境變數前綴執行，或由 coordinator、reviewer、researcher 執行（#303） | commit 只經固定參數的 `commit_tdd.py`；多行 `-m` 在核准畫面會被截斷成「[… N lines]」，看不到完整指令 |
+| `sed -i`、`perl -i` 原地改檔（含 `-i.bak`、`-Ei`、`--in-place`、`env`／`xargs` 前綴、`find -exec`，所有角色，#303） | 改檔用 CLI 內建的編輯功能（codex 為 `apply_patch`，claude 為 Edit），diff 完整可審；唯讀的 `sed -n`、`perl -ne` 不在此限 |
+| 以 `>`、`>>`、`>\|`、`&>`、`tee` 寫進 worktree 內的檔案（#303） | 等於改原始碼，改用 `apply_patch`／Edit |
+| 以 `>`、`>>`、`&>`、`tee` 寫到 `<ws>/.box` 以外的位置（`/tmp`、家目錄、目標含變數或萬用字元，#303） | 輸出只寫到 `<ws>/.box`；只看結果就接 `2>&1 \| tail -n <行數>`；`/dev/null` 不受限 |
 | 引號、多餘空白、`-R`／`--repo`、`env` 前綴、絕對路徑 `gh` 等換寫法 | deny 規則同時比對原文與收斂後的寫法，換寫法不能繞過（#254） |
 
-## commit 的方式（#222）
+## commit 的方式（#222、#303）
 
-- builder 的 pane 已預設該帳號的 noreply 身分（`GIT_AUTHOR_*`／`GIT_COMMITTER_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`），所以**只用單純的 `git add <paths>` 與 `git commit`**。
+- builder 不直接 `git commit`（政策 deny）：多行 `-m` 在核准畫面會被截斷，approvals 看不到完整指令。一律：
+  1. `git add <paths>` 暫存要提交的內容；
+  2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
+  3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
+- `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分固定為 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
+- builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
-- **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本）。一個 commit 一次 `git add` 加 `git commit`。
-- 複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：任一段未涵蓋就整體上報，deny 先於其他。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者一律上報。
+- **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本；`.box` 只放訊息檔與記錄）。一個 commit 一次 `git add` 加一次 `commit_tdd.py`。
+- lead、tester 等其他可寫角色仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：任一段未涵蓋就整體上報，deny 先於其他。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者一律上報。
 - 限制：環境變數是否被 codex／claude 傳進其沙箱的子行程，沒有實測確認；若 `git commit` 回報缺少身分，請上報而不是自行改設定。
 
 ## 介面（#157 的 hook 與預檢使用）

@@ -98,8 +98,8 @@ class FullSuiteTest(unittest.TestCase):
 
     def test_mentions_are_not_denied(self):
         for cmd in MENTIONS:
-            with self.subTest(cmd=cmd):
-                self.assertNotEqual(self.d(cmd, "builder")[0], "deny")
+            with self.subTest(cmd=cmd):   # builder 的 commit 改經 commit_tdd.py（#303）：訊息內文以 lead 確認
+                self.assertNotEqual(self.d(cmd, "lead" if cmd.startswith("git commit") else "builder")[0], "deny")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,9 @@ DEFAULTS = {
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
-DOC_RX = re.compile(r"(?:\.md$|^docs?/|/docs?/|\.txt$|^LICENSE|\.gitignore$)")
+# 文件白名單（#315）：只有這些路徑算純文件，commit_chain 才略過；其餘（含 docs/ 下的檔案、.txt、模板、i18n、政策檔）
+# 都可能在執行期被讀取，一律要紅綠鏈。新增文件位置時擴充此清單，不要退回以副檔名判定。
+DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
 JSON_BLOCK_RX = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 

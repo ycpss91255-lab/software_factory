@@ -1,5 +1,6 @@
 """複合指令與多段落指令的核准判定（#222）：逐段判斷，任一段未涵蓋就整體上報；不得只檢查截斷後的前綴。
-全部以假畫面與政策判定測試，不連真實 herdr。"""
+全部以假畫面與政策判定測試，不連真實 herdr。builder 的 commit 自 #303 起改經 commit_tdd.py，
+這裡以仍可直接 git commit 的 lead 驗證逐段判斷（builder 的拒絕見 test_policy_commit_script.py）。"""
 import os
 import sys
 import unittest
@@ -12,6 +13,7 @@ import policy  # noqa: E402
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
        "skill": "/s/skill", "config_dir": "/c"}
 CWD = CTX["worktree"]
+ROLE = "lead"
 
 CODEX_SCREEN = """Would you like to run the following command?
 
@@ -40,20 +42,20 @@ class PromptReadsWholeCommandTest(unittest.TestCase):
     def test_hidden_push_after_blank_line_is_rejected(self):
         pol = policy.load()
         p = approvals.parse_prompt(self.screen(MULTI))
-        v, why = approvals.decide(pol, "builder", p, CTX, CWD)
+        v, why = approvals.decide(pol, ROLE, p, CTX, CWD)
         self.assertEqual(v, "reject")
         self.assertIn("push", why)
 
     def test_unbalanced_quote_escalates(self):
         pol = policy.load()
-        v, _ = approvals.decide(pol, "builder", {"type": "command", "command": 'git commit -m "abc'}, CTX, CWD)
+        v, _ = approvals.decide(pol, ROLE, {"type": "command", "command": 'git commit -m "abc'}, CTX, CWD)
         self.assertEqual(v, "escalate")
 
     def test_plain_multi_paragraph_message_is_approved(self):
         pol = policy.load()
         cmd = 'git add a.py && git commit -m "subject line\n\nRed: abc1234"'
         p = approvals.parse_prompt(self.screen(cmd))
-        self.assertEqual(approvals.decide(pol, "builder", p, CTX, CWD)[0], "approve")
+        self.assertEqual(approvals.decide(pol, ROLE, p, CTX, CWD)[0], "approve")
 
 
 class CompoundCommandTest(unittest.TestCase):
@@ -62,7 +64,8 @@ class CompoundCommandTest(unittest.TestCase):
     def setUp(self):
         self.pol = policy.load()
 
-    def d(self, cmd, role="builder"):
+    def d(self, cmd, role=None):
+        role = role or ROLE
         return policy.decide_command(self.pol, role, cmd, CTX, CWD)
 
     def test_add_then_commit_allowed(self):
