@@ -103,6 +103,7 @@ def core_items():
 
 
 PROVIDERS = [core_items]     # 每個元素是「無參數、回傳 init.Item 清單」的函式；後續 issue 在此追加
+# 引導式題目用 guided.question_item 掛入真實項目；示範或空項目不得進這裡（use 預檢要求所有已註冊項目 done，示範項目只存在於測試與文件）
 
 
 def builtin_items():
