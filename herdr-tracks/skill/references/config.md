@@ -83,6 +83,11 @@ remote_home = "C:/Users/<user>"
 - **機器可讀區塊的鍵名與列舉值固定英文**，是協定的一部分，不受語言設定影響。
 - 預檢顯示目前生效的語言；設定不合法為 ✗。`resolve_all` 的輸出有 `language`（這次實際使用的語言代碼），workflow 的共同規則依它產出。
 
+## init 標記落後（#251）
+
+- `[init] outdated` 決定「標記的 `skill_version` 低於目前 `herdr-tracks/VERSION`」時 use 預檢怎麼處理：`"warn"`（**預設**，沒寫就是它）只在標準錯誤警告並放行，`"block"` 擋下並回結束碼 6。其他值是設定錯誤（結束碼 1），不會默默當成 warn。
+- lead_run 與 coordinator dispatch 讀同一份 `--config`；範例見 `config.example.toml`。
+
 ## workspace 佈局與 worktree
 
 一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtDir`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入。
