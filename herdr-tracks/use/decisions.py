@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
@@ -46,6 +47,37 @@ def check_decision(d):
 
 def marker(decision_id):
     return f"[decision:{decision_id}]"
+
+
+_MARKER_RE = re.compile(r"\[decision:([A-Za-z0-9_.-]+)\]")
+
+
+def trusted_decisions(records, trusted):
+    """上報後接續用（#296）：信任作者（lead、admin 帳號）留下、含 [decision:<id>] 標記的決策留言，依時間由舊到新。
+    records 是 [{"author", "body"}]；其他作者（含 builder、reviewer）的標記一律不算。回傳 [(位置, id, 內文)]。"""
+    out = []
+    for i, r in enumerate(records or ()):
+        if not isinstance(r, dict) or r.get("author") not in trusted:
+            continue
+        m = _MARKER_RE.search(str(r.get("body") or ""))
+        if m:
+            out.append((i, m.group(1), str(r["body"]).strip()))
+    return out
+
+
+def resume_due(records, trusted):
+    """是否該接續（#296）：最新的信任決策留言比最新的上報（信任作者的 blocked 交接區塊）還新。
+    依決定重新派工後若仍受阻，新的上報留言會排在決定之後，因此不會在每次重跑反覆移除標籤。"""
+    found = trusted_decisions(records, trusted)
+    if not found:
+        return False
+    last_esc = -1
+    for i, r in enumerate(records or ()):
+        if isinstance(r, dict) and r.get("author") in trusted:
+            b = handoff.parse(str(r.get("body") or ""))
+            if b is not None and not handoff.validate(b) and b["status"] == "blocked":
+                last_esc = i
+    return found[-1][0] > last_esc
 
 
 def format_comment(d, date, basis="", reason=""):

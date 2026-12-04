@@ -29,12 +29,14 @@ sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
+import report  # noqa: E402
 import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
@@ -358,15 +360,60 @@ class Runner:
         return (f"Test seams（issue 約定的 seam，測試只能經由這些介面）：\n{lines}\n"
                 "只測約定的 seam；認為 seam 不合適時不自行更改，在 issue 留言請 owner 同意後再改。")
 
+    # ---- 上報後的決定（#296）----
+    def trusted_authors(self):
+        """能記錄決定的帳號：只有 lead 與 admin；builder、reviewer、tester 的留言不算（不能自己解除上報）。"""
+        return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
+
+    def _comment_records(self):
+        fn = getattr(self.io, "issue_comment_records", None)
+        try:
+            return list(fn(self.n)) if fn else []
+        except Exception:  # noqa: BLE001 - 讀不到作者就當作沒有決定（維持上報，不放寬）
+            return []
+
+    def owner_decisions(self):
+        return decisions.trusted_decisions(self._comment_records(), self.trusted_authors())
+
+    def resume_decision(self):
+        """重跑時有比最新上報更新的信任決定：由程式移除 issue 上的上報標籤（含舊標籤），之後照常派工；
+        決定已在 build_task 納入任務，herdr_drive 會因 task hash 改變而重新交派。沒有新決定就什麼都不動。
+        標籤讀取或移除失敗只警告，不擋重新派工。回傳移除的標籤。"""
+        if not decisions.resume_due(self._comment_records(), self.trusted_authors()):
+            return []
+        removed = []
+        try:
+            held = list(self.io.labels(self.n))
+        except Exception as e:  # noqa: BLE001
+            print(f"警告：讀不到 #{self.n} 的標籤，未移除上報標籤：{type(e).__name__}", file=sys.stderr)
+            return removed
+        for name in held:
+            if name in report.ESCALATION_LABELS or name in report.LEGACY_LABELS:
+                try:
+                    self.io.remove_label(self.n, name)
+                    removed.append(name)
+                except Exception as e:  # noqa: BLE001
+                    print(f"警告：移除 #{self.n} 的標籤 {name} 失敗：{type(e).__name__}", file=sys.stderr)
+        return removed
+
+    def _decision_text(self, found):
+        if not found:
+            return ""
+        items = "\n".join("- " + body.replace("\n", "\n  ") for _, _, body in found)
+        return ("【已記錄的決定（lead 依使用者決定記錄於 issue，依時間由舊到新）】\n"
+                "先前的上報已由使用者決定；依下列決定繼續，不再就同一件事回報 blocked_real：\n" + items)
+
     def build_task(self, feedback=None):
-        head = (f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
+        found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
+        self.ctx["decision_ids"] = [d for _, d, _ in found]
+        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
         body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        return "\n\n".join(x for x in (self._rules(), head + body, self._seam_text(), self._evidence()) if x)
+        return "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
 
     def review_task(self, axis, pr):
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
@@ -410,7 +457,10 @@ class Runner:
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
         if r["status"] != "done":
-            self.ctx["blocker"] = "builder 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+            ids = self.ctx.get("decision_ids") or []
+            # 依決定重新派工後仍受阻：問題文字帶決定 id，上報去重（#218）才會留新的上報留言，而不是沿用決定之前的那則
+            pre = f"builder 依決定 {'、'.join(ids)} 重新派工後仍無法完成：" if ids else "builder 無法完成："
+            self.ctx["blocker"] = pre + ("；".join(r["blockers"]) or r["summary"] or r["status"])
             return
         self.ctx["built"] = True
         pr = pr_number(r["pr"])
@@ -566,6 +616,7 @@ class Runner:
         """依 PR 與交接留言判定從哪裡接：start／verify／wrapup／blocked。
         builder 已完成 = 有 builder 角色、狀態 ok 的 build 或 fix 交接，且對應 PR 仍開著；此時不得再啟動 builder。
         PR 已合併 = 只補收尾；PR 已關閉但未合併 = 無法續跑，上報。"""
+        self.resume_decision()   # 上報後使用者已決定（#296）：先移除上報標籤，再依決定接續
         comments = self._load_ignores()
         pr = self.io.pr_state(issue)
         if not pr:
@@ -656,6 +707,7 @@ class Runner:
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds   # 續跑掛鉤（#210）
         io.begin_close, io.close_agents = self.begin_close, self.close_agents   # 整組關閉掛鉤（#243）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
+        io.decision_authors = sorted(self.trusted_authors())   # 上報去重只算最新決定之後的上報（#296）
         return io
 
 
@@ -683,6 +735,15 @@ def apply_lint_exempt(io, issue, since):
     try:
         io.record_lint_exempt(issue, since)
     except lead_io.GhError as e:
+        return str(e)
+    return None
+
+
+def apply_decision(io, issue, text):
+    """--decision（#296）：記錄使用者的決定（同一決定不重複）；失敗或內容被拒回傳錯誤訊息，成功回 None。"""
+    try:
+        io.record_owner_decision(issue, text)
+    except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None
 
@@ -773,6 +834,9 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--abandon", metavar="REASON", default=None,
                     help="放棄這個 issue（#243）：只允許 PR 已關閉未合併或尚無 PR；在 issue 記錄原因（同一原因不重複），"
                          "再走與「PR 關閉後」相同的整組關閉（agent 與 pane、worktree、信任記錄、位置表），完成回報 done；PR 開著或已合併時拒絕")
+    ap.add_argument("--decision", metavar="TEXT", default=None,
+                    help="上報後使用者的決定（由 coordinator 轉述，#296）：記錄成 issue 決策留言（同一決定不重複），"
+                         "重跑時由程式移除上報標籤，並把決定納入 builder 任務而重新派工；沒有新決定的重跑維持上報")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
                     help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響（既有 issue 的豁免才同時免 Test seams，由 init 設定的 issue_lint_since 決定）")
@@ -850,6 +914,8 @@ def main(argv=None, run=None, home=None):
                              "warning": lint_warning}
         if a.abandon is not None:
             out["abandon"] = a.abandon
+        if a.decision is not None:
+            out["decision"] = a.decision
         print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
@@ -867,6 +933,11 @@ def main(argv=None, run=None, home=None):
         err = apply_skip_issue_lint(io, a.issue, skip_reason)
         if err:
             print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
+            return 1
+    if a.decision is not None:
+        err = apply_decision(io, a.issue, a.decision)
+        if err:
+            print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
             return 1
     if not a.coordinator:
         io.notify = lambda line: None

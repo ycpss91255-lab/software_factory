@@ -16,7 +16,7 @@
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
 
 ## 上報轉述
-lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。使用者回覆後以 `forward_reply` 原文轉給 lead；決策留言與移除 label 由 lead 執行（#124、#145）。
+lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## 禁止
 coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。
