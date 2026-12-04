@@ -36,8 +36,9 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
 ## 啟動（全部用 herdr）
+一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。
 coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
-1. `herdr tab create --label i<n>`，取得根 pane
+1. 以 `tools/team_layout.py`（`ensure_slot(tab, "lead")`）建立 `i<n>` tab，取得 lead 的根 pane；整個 issue team 的版面由它決定，見 `references/team-layout.md`，agent 不得自己 `herdr pane split`／`tab create`（政策擋下）
 2. `herdr pane run` 以 lead 專屬帳號設定 `GH_TOKEN`（`gh auth token --user <lead>`；不用 `gh auth switch`，token 不落地）
 3. `herdr agent start i<n>-claude-lead --kind claude`（可帶 model／effort）
 4. `herdr agent prompt` 送出 prompt 範本
