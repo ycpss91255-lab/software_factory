@@ -16,12 +16,14 @@ class Split:
 
 
 class FakeHerdr:
-    def __init__(self, width=200, height=60, tabs=None, fail=()):
+    def __init__(self, width=200, height=60, tabs=None, fail=(), flaky=None):
         self.w, self.h = width, height
         self.tabs = {}          # tab_id -> {"label","root"}
         self.agents = []        # {"name","pane_id","tab_id"}
         self.calls, self.n_pane, self.n_tab = [], 0, 0
         self.fail = set(fail)
+        self.flaky = dict(flaky or {})   # "pane close" -> 還會失敗幾次（之後恢復正常）；#247 重啟失敗重試用
+        self.n_session = 0
         self.machines = {}
 
     # ---- 建構輔助 ----
@@ -35,8 +37,13 @@ class FakeHerdr:
         self.n_pane += 1
         return f"p{self.n_pane}"
 
-    def add_agent(self, name, pane_id):
-        self.agents.append({"name": name, "pane_id": pane_id, "tab_id": self._tab_of(pane_id)})
+    def add_agent(self, name, pane_id, started_at=None):
+        """模擬 agent start：每個新 agent 有自己的 agent_session（真實 herdr 的欄位；沒有啟動時間欄位，started_at 只在測試要求時才帶）。"""
+        self.n_session += 1
+        a = {"name": name, "pane_id": pane_id, "tab_id": self._tab_of(pane_id), "agent_session": {"id": f"sess-{self.n_session}"}}
+        if started_at is not None:
+            a["started_at"] = started_at
+        self.agents.append(a)
 
     def kill_pane(self, pane_id):   # 模擬 pane 自己消失
         self._close(pane_id)
@@ -128,6 +135,9 @@ class FakeHerdr:
         self.calls.append(list(argv))
         key = " ".join(argv[:2])
         if key in self.fail:
+            return 1, "boom"
+        if self.flaky.get(key, 0) > 0:
+            self.flaky[key] -= 1
             return 1, "boom"
         opt = {}
         i = 2

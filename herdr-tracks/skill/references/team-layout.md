@@ -28,14 +28,14 @@ i<n> tab
 | 數量 | 右側不限；單一 pane 高度不做下限檢查；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
 | 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；之後每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高 |
 | 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 lead 回報被擋或需要決定時才提示該 tab |
-| 命名 | tab 標籤 `i<n>`（herdr 可能在前面加圖示，比對取最後一個字）；agent 命名維持 `i<n>-<cli>-<role>`，清理與 sweep 依賴它；lead_run 的 `review-<axis>` 對到 `reviewer-<axis>` |
+| 命名 | tab 標籤 `i<n>`（herdr 可能在前面加圖示，比對取最後一個字）；agent 命名維持 `i<n>-<cli>-<role>`，清理與 sweep 依賴它；lead_run 的 `review-<axis>` 對到 `reviewer-<axis>`；每輪重啟的 reviewer、tester 第 2 輪起加 `-r<輪次>`（`role_of_agent` 與位置表重建都會剝掉這個後綴） |
 | 範圍 | 只處理 `i<n>` 命名的 tab；其他 tab（例如 worktool、seggpt、使用者自己的 tab）不動 |
 
 ## 位置表
 `<box>/team-<n>.layout.json`（`<box>` 預設 `<ws>/.box`）記錄 `slots`（角色 key 對 pane id）、`column`（右側由上到下的順序）、`tab_id`、`machine`、`ratio`、`research`。
 
 - `ensure_slot(tab, role)`：該位置的 pane 還在就直接回傳（冪等，不重複切）；沒有就依 `column` 順序補在原位。
-- 重啟（reviewer、tester 每輪重啟，#247）：先 `team_layout.py retire` 關掉舊的 pane，再 `ensure` 補回同一個位置；也可以直接在同一個 pane 重新 start。排法不變。
+- 每輪重啟（#247）：reviewer-spec、reviewer-standards、tester 每輪都是全新 agent，builder 沿用。`round_restart.start_round` 先 `retire_slot` 關掉舊 pane（並依 pane id 關掉殘留的 agent、驗證無殘留；關不掉重試一次，仍失敗不派工並上報 `ready-for-human`），再由 `herdr_drive` 的 `ensure_slot` 依 `column` 順序補回同一個位置，位置表順序不變（builder、tester、reviewer-spec、reviewer-standards）。不重用舊 pane、不在舊 pane 重新 start（舊 pane 的 agent 帶著上一輪對話）。
 - pane 自己消失：下次 `ensure` 依表補回原順序。補在最上方時，herdr 只能向右、向下切，所以先切在最上方 pane 之下再 `pane swap`。
 - 位置表損毀、結構不合或不存在：不信任它，從 herdr 現況重建（agent 名稱 `i<n>-<cli>-<role>` 對到角色；沒有 agent 時 lead 取最左上的 pane），並把原因寫入 `<box>/team-<n>.layout.log`，回傳的 `warnings` 也會帶出。
 - tab 已不存在：舊表作廢，重建 tab。lead 位消失（但 tab 還在）不自動重建，回報錯誤給人處理。

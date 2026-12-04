@@ -261,11 +261,9 @@ def _rebuild(h, n, box, tab_id, research, ratio, reason):
     live = set(h.tab_panes(tab_id))
     found = {}
     for a in h.agents(tab_id):
-        m = re.fullmatch(rf"i{n}-[a-z0-9]+-(.+)", a.get("name") or "")
-        if m and a.get("pane_id") in live:
-            role = m.group(1).replace("review-", "reviewer-")
-            if role in ROLES:
-                found.setdefault(role, a["pane_id"])
+        role = role_of_agent(a.get("name"))
+        if role and a.get("pane_id") in live and re.match(rf"i{n}-", a.get("name") or ""):
+            found.setdefault(role, a["pane_id"])
     if LEAD not in found and live:
         lay = h.layout(sorted(live)[0])
         rects = {p["pane_id"]: p["rect"] for p in lay["panes"]}
@@ -370,8 +368,8 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
 
 
 def role_of_agent(name):
-    """`i<n>-<cli>-<role>` → 版面角色（lead_run 的 review-<axis> 對到 reviewer-<axis>）；對不到回傳 None。"""
-    m = re.fullmatch(r"i\d+-[a-z0-9]+-(.+)", name or "")
+    """`i<n>-<cli>-<role>[-r<輪次>]` → 版面角色（lead_run 的 review-<axis> 對到 reviewer-<axis>；每輪重啟的名稱帶 -r<輪次>，#247）；對不到回傳 None。"""
+    m = re.fullmatch(r"i\d+-[a-z0-9]+-(.+?)(?:-r\d+)?", name or "")
     if not m:
         return None
     role = m.group(1).replace("review-", "reviewer-")
