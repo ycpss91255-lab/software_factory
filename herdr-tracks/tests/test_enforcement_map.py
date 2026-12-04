@@ -330,6 +330,9 @@ class CheckerBypassTest(unittest.TestCase):
     def test_section_under_an_enforcement_heading_is_marked(self):
         self.assertEqual(marked_lines("## 強制方式\n說明一\n\n## 其他\n說明二\n"), [(2, "說明一")])
 
+    def test_policy_deny_line_is_marked(self):
+        self.assertEqual(marked_lines("一般說明\n不得開 issue（政策 deny）\n"), [(2, "不得開 issue（政策 deny）")])
+
     def test_unenforced_rule_needs_a_follow_up_issue(self):
         self.edit(MAP_REL, "| 硬性 | `policy.toml` | `tests/test_guard.py::GuardTest::test_force_push_denied` | — |",
                   "| 未強制 | — | — | — |")
