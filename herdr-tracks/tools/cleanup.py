@@ -2,6 +2,9 @@
 """workflow 完成後的清理（#114）：本機 worktree 與分支、herdr tab／pane／agent、遠端暫存、driver 檔案，
 並產出「明確記錄」用的清理留言（也是一則 phase=cleanup 的交接留言，格式見 #122）。
 
+整組關閉（#233）：agent 不在階段結束時關閉，而是 PR 合併（或關閉）後由本工具一次關閉該 issue 所有 i<issue>-* 的 agent 與 pane（先於刪 worktree，避免 pane 的工作目錄占用）；
+lead 與 i<issue> tab 不關，由 coordinator 在收到 done 回報後關閉。
+
 安全：PR 必須已合併才清（--closed-unmerged 例外：PR 已關閉未合併且本機 tip 已在遠端、無未提交內容，#217）；只動屬於該 issue 的資源（agent 名稱 i<issue>-<agent>-<任務>、tab 標籤 i<issue>）；
 預設只 dry-run，加 --execute 才動手；單項失敗不中止其餘項目；未提交變更的 worktree 由 worktree-prune.sh 保留。
 
@@ -33,9 +36,13 @@ def owned_tab(issue, label):
     return bool(parts) and parts[-1] == f"i{issue}"
 
 
+def is_lead(name):
+    return bool(name) and name.endswith("-lead")
+
+
 def residual_agents(issue, agents):
-    """關閉後仍存在的本 issue agent 名稱；lead 不算（lead 與 `i<issue>` tab 由 coordinator 在 done 後關閉，#188）。"""
-    return [a["name"] for a in agents if owned_agent(issue, a.get("name")) and not a["name"].endswith("-lead")]
+    """關閉後仍存在的本 issue agent 名稱；lead 不算（lead 與 `i<issue>` tab 由 coordinator 在 done 後關閉，#188、#233）。"""
+    return [a["name"] for a in agents if owned_agent(issue, a.get("name")) and not is_lead(a["name"])]
 
 
 def _herdr(machine):
@@ -57,7 +64,9 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         return {"allowed": False, "reason": f"PR 狀態為 {pr_state}，尚未合併，不清理{hint}", "items": [], "skipped": []}
     h = _herdr(machine)
     items, skipped = [], []
-    mine = [a for a in agents if owned_agent(issue, a.get("name"))]
+    # 整組關閉（#233）：本 issue 所有 builder、tester、reviewer、researcher 的 agent 與 pane，先於刪 worktree；
+    # lead 不關（lead 無法關閉自己，它正在執行本工具），lead 與 i<n> tab 由 coordinator 在收到 done 回報後關閉
+    mine = [a for a in agents if owned_agent(issue, a.get("name")) and not is_lead(a["name"])]
     closed_panes = set()
     for t in tabs:
         if not owned_tab(issue, t.get("label")):
@@ -67,6 +76,10 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         if foreign:
             skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）",
                             "reason": "內有非本 issue 的 agent，tab 保留，只關閉屬於本 issue 的 pane"})
+            continue
+        if any(is_lead(a.get("name")) and owned_agent(issue, a.get("name")) for a in inside):
+            skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）與 lead",
+                            "reason": "lead 無法關閉自己；lead 與 tab 由 coordinator 在收到 done 回報後關閉，這裡只關閉其餘 agent 的 pane"})
             continue
         items.append({"kind": "tab", "id": t["tab_id"], "name": t["label"].split()[-1],
                       "command": h + ["tab", "close", t["tab_id"]]})

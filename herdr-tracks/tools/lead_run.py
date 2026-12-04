@@ -268,8 +268,7 @@ class Runner:
         except ValueError:
             raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）")
         if rc == 0:
-            self._close_agent(name)   # 階段結果已收齊：立即關閉這個 agent，不保留（#188）
-            return data["result"]
+            return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）
         if rc == 3:
             raise Waiting("blocked", data.get("screen", ""), self.approve_cmd(name, kind, role))
         if rc == 5:
@@ -296,23 +295,6 @@ class Runner:
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
                  "--cwd", self.wt_path if role == "coding" else self.cwd, "--audit-file", self.audit_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
-
-    def _close_agent(self, name):
-        """關閉剛完成階段的 agent pane（只關名稱完全相符者）；任何失敗只記錄，不影響階段結果。
-        退回修正需要時由 herdr_drive 重新啟動，狀態檔與結果檔沿用（#122）。"""
-        try:
-            rc, out = self.sh(["herdr", "agent", "list"], timeout=60)
-            agents = lead_io._parse_json(out, "herdr agent list")["result"]["agents"] if rc == 0 else []
-            pane = next((a.get("pane_id") for a in agents if a.get("name") == name), None)
-            if not pane:
-                return
-            rc, _ = self.sh(["herdr", "pane", "close", pane], timeout=60)
-            if rc == 0:
-                self.ctx.setdefault("closed_agents", []).append(name)
-            else:
-                self.ctx.setdefault("close_failed", []).append(name)
-        except Exception:  # noqa: BLE001
-            self.ctx.setdefault("close_failed", []).append(name)
 
     # ---- 任務文字 ----
     def _rules(self):
