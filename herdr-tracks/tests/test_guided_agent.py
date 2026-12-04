@@ -14,7 +14,7 @@ from init_helpers import WsCase, init, snapshot
 
 import guided
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "guided.py")
+TOOL = os.path.join(os.path.dirname(__file__), "run_with_demo.py")
 
 
 class FakeTTY(io.StringIO):
@@ -71,7 +71,7 @@ def run_pty(args, text, env=None, timeout=30):
     e = {k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"}
     e.update(env or {})
     master, slave = pty.openpty()
-    p = subprocess.Popen([sys.executable, "-I", TOOL, *args], stdin=slave, stdout=slave, stderr=slave, env=e, close_fds=True)
+    p = subprocess.Popen([sys.executable, "-I", TOOL, "guided", *args], stdin=slave, stdout=slave, stderr=slave, env=e, close_fds=True)
     os.close(slave)
     os.write(master, text.encode())
     out, end = b"", time.time() + timeout
@@ -136,7 +136,7 @@ class BypassTest(WsCase):
     def go(self, *args, env=None, stdin=""):
         e = {k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"}
         e.update(env or {})
-        return subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home, *args],
+        return subprocess.run([sys.executable, "-I", TOOL, "guided", "--ws", self.ws, "--home", self.home, *args],
                               input=stdin, capture_output=True, text=True, env=e)
 
     def test_no_flag_can_carry_an_answer_a_default_or_consent(self):

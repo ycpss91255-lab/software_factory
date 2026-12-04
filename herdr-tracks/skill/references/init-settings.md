@@ -143,7 +143,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 限制：TTY 檢查擋得住管線、重導與一般 agent 工具呼叫，擋不住「刻意配置一個偽 TTY 的人」；它是防誤用而不是防惡意，真正的隔離由 docker 沙箱提供。上面「model 與 effort」流程在非互動時用預設值，是另一個項目的規則；引導式項目一律不套預設。
 
-**題目註冊介面（後續 issue 掛入題目的方式）：** 在自己的模組寫一個回傳項目清單的函式，用 `guided.question_item(name, version, [guided.Question(...)], 問題文字)` 建立項目，加進 `init_items.PROVIDERS`（見 `init_items.guided_items` 的 `guided-demo` 示範）。
+**題目註冊介面（後續 issue 掛入題目的方式）：** 在自己的模組寫一個回傳項目清單的函式，用 `guided.question_item(name, version, [guided.Question(...)], 問題文字)` 建立項目，加進 `init_items.PROVIDERS`。示範項目 `guided-demo` **只存在於測試與本文件範例**（`tests/guided_demo.py`，以 `tests/run_with_demo.py` 注入），不在內建註冊表：#251 的 use 預檢要求標記內所有已註冊項目都是 done，內建若有示範或空的引導式項目，標記就永遠無法完成。只有真實、需要使用者提供值的項目才掛進 PROVIDERS，使用者回答完才會 done。
 
 | `guided.Question` 欄位 | 內容 |
 |---|---|

@@ -11,7 +11,7 @@ from init_helpers import WsCase, init, snapshot
 
 import guided
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "guided.py")
+TOOL = os.path.join(os.path.dirname(__file__), "run_with_demo.py")
 
 
 def nonempty(v):
@@ -59,7 +59,7 @@ class CliNoTtyTest(WsCase):
     def go(self, *args, expect=3, stdin="", env=None):
         e = {k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"}
         e.update(env or {})
-        p = subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home, *args],
+        p = subprocess.run([sys.executable, "-I", TOOL, "guided", "--ws", self.ws, "--home", self.home, *args],
                            input=stdin, capture_output=True, text=True, env=e)
         self.assertEqual(p.returncode, expect, p.stdout + p.stderr)
         return p.stdout, p.stderr
@@ -86,15 +86,14 @@ class CliNoTtyTest(WsCase):
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks")))
 
     def test_nothing_pending_exits_0(self):
-        init.reset_registry()
-        self.addCleanup(init.reset_registry)
-        item = [i for i in init.items() if i.name == "guided-demo"][0]
+        import guided_demo
+        item = guided_demo.demo_item()
         guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo")])
         out, _ = self.go(expect=0)
         self.assertIn("沒有待回答", out)
 
     def test_ws_must_exist_and_be_outside_git(self):
-        p = subprocess.run([sys.executable, "-I", TOOL, "--ws", os.path.join(self.tmp, "nope")],
+        p = subprocess.run([sys.executable, "-I", TOOL, "guided", "--ws", os.path.join(self.tmp, "nope")],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
 

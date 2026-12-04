@@ -1,5 +1,5 @@
 """引導式設定的題目註冊介面（#252）：項目以 Item(questions=…) 宣告題目（id、說明、驗證函式、預設、目的設定鍵）；
-註冊時驗證宣告，壞宣告一律拒絕；示範項目 guided-demo 掛在 init_items.PROVIDERS，init 只列出、不代答、不寫入。"""
+註冊時驗證宣告，壞宣告一律拒絕；示範項目 guided-demo 只在測試（run_with_demo.py 注入），init 只列出、不代答、不寫入。"""
 import json
 import os
 import subprocess
@@ -10,7 +10,7 @@ from init_helpers import WsCase, init, snapshot
 
 import guided
 
-INIT_TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "init.py")
+WRAP = os.path.join(os.path.dirname(__file__), "run_with_demo.py")
 
 
 def nonempty(v):
@@ -76,7 +76,7 @@ class ItemRegistrationTest(unittest.TestCase):
 
 class DemoItemTest(WsCase):
     def go(self, *args, expect=0):
-        p = subprocess.run([sys.executable, "-I", INIT_TOOL, "--ws", self.ws, "--home", self.home, *args],
+        p = subprocess.run([sys.executable, "-I", WRAP, "init", "--ws", self.ws, "--home", self.home, *args],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, expect, p.stdout + p.stderr)
         return p.stdout + p.stderr

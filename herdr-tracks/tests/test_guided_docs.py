@@ -18,7 +18,7 @@ class GuidedDocsTest(unittest.TestCase):
         self.assertIn("## 引導式設定（#252）", doc)
         for needle in ("tools/guided.py", "guided.question_item", "guided.Question", "validate", "default", "<ws>/.herdr-tracks/settings/",
                        "HERDR_TRACKS_AGENT", "/skip", "結束碼 3", "不套用預設", "待回答的問題", "TTY", "--json",
-                       "guided-demo", "init_items.PROVIDERS", "action", "ask", "不覆蓋"):
+                       "guided-demo", "只存在於測試", "init_items.PROVIDERS", "action", "ask", "不覆蓋"):
             self.assertIn(needle, doc, needle)
 
     def test_stale_not_implemented_wording_is_gone(self):

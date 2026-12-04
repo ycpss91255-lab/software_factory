@@ -92,9 +92,8 @@ class SettingsTest(WsCase):
         self.assertFalse(os.path.exists(os.path.join(ws, ".herdr-tracks")))
 
     def test_demo_item_check_reads_the_settings_files(self):
-        init.reset_registry()
-        self.addCleanup(init.reset_registry)
-        demo = [i for i in init.items() if i.name == "guided-demo"][0]
+        import guided_demo
+        demo = guided_demo.demo_item()
         self.assertEqual(init.evaluate(demo, self.ctx(None)).state, "missing")
         guided.write_answers(self.ctx(), [(demo.questions[0], "demo")])
         self.assertEqual(init.evaluate(demo, self.ctx(None)).state, "done")
