@@ -183,12 +183,18 @@ def _git_dir_of(path):
         if parent == probe:
             break
         probe = parent
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_CONFIG_NOSYSTEM",)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["LC_ALL"] = "C"                      # 錯誤訊息不受語系影響，才能可靠判定「不是 git repo」
     try:
-        p = subprocess.run(["git", "-C", probe, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, env=env)
+        p = subprocess.run(["git", "-c", "safe.directory=*", "-C", probe, "rev-parse", "--absolute-git-dir"],
+                           capture_output=True, text=True, env=env)
     except OSError as e:
         raise UnsafeLocation(f"無法確認 {path} 不在 git 工作樹內（git 無法執行：{e}），為安全起見拒絕寫入") from e
-    return p.stdout.strip() or "(git)" if p.returncode == 0 else None
+    if p.returncode == 0:
+        return p.stdout.strip() or "(git)"
+    if "not a git repository" in p.stderr:
+        return None
+    raise UnsafeLocation(f"無法確認 {path} 不在 git 工作樹內（git 回報：{p.stderr.strip()[:120]}），為安全起見拒絕寫入")
 
 
 def ensure_outside_git(path):
