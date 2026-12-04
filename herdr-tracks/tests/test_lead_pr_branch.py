@@ -67,10 +67,12 @@ class PrStateByBranchTest(unittest.TestCase):
         run = FakeRun()
         run.on("gh", "pr", "list", out=json.dumps([pr(194, "CLOSED", "feat/7-old"), pr(200, "OPEN", BRANCH)]))
         run.on("gh", "pr", "merge", out="")
-        run.on("gh", "pr", "view", out=json.dumps({"state": "MERGED", "headRefOid": "abc1234def5678"}))
+        sha = "abc1234def5678" + "0" * 26   # 合併綁定完整 head SHA（#313）
+        run.on("gh", "pr", "view", seq=[(0, json.dumps({"state": "OPEN", "baseRefName": "agent", "headRefOid": sha})),
+                                        (0, json.dumps({"state": "MERGED", "headRefOid": sha}))])
         io, _ = mk(run)
         io.branch, io.ignore_prs = BRANCH, set()
-        self.assertEqual(io.merge(7)["pr"], 200)
+        self.assertEqual(io.merge(7, {"repo": io.repo, "pr": 200, "base": "agent", "head_sha": sha})["pr"], 200)
         merged = [c for c in run.cmds() if c[:3] == ["gh", "pr", "merge"]][0]
         self.assertEqual(merged[3], "200")
 
