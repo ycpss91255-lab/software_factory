@@ -44,7 +44,7 @@ herdr 的全域參數 `herdr --machine <label> <子命令>` 會把指令轉發�
 ## driver 參數
 
 ```
-python3 -I tools/herdr_drive.py --name <agent> --task-file <本機 task.md> --schema-file <本機 schema.json> \
+python3 -I use/herdr_drive.py --name <agent> --task-file <本機 task.md> --schema-file <本機 schema.json> \
   --use-pane <遠端 pane id> --machine <label> --ssh-target <user@host> --ssh-key ~/.ssh/id_ed25519_herdr \
   --remote-home C:/Users/<user> --remote-box <遠端 cwd 底下的相對路徑> --cwd 'C:\Users\<user>\<工作資料夾>'
 ```

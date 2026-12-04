@@ -21,6 +21,7 @@ from typing import Callable, Optional, Union
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # 共用程式（#287）
 if __name__ == "__main__":             # 當腳本執行時，讓 init 與 init_items 的 `import guided` 拿到同一份模組
     sys.modules.setdefault("guided", sys.modules[__name__])
 import init  # noqa: E402
@@ -251,7 +252,7 @@ def pending_list(ws, home=None, items=None):
 
 
 def answer_command(ws):
-    return f"python3 -I herdr-tracks/tools/guided.py --ws {ws}"
+    return f"python3 -I herdr-tracks/init/guided.py --ws {ws}"
 
 
 def render_pending(ws, rows, command=None):

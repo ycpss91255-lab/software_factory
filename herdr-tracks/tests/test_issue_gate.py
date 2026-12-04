@@ -7,7 +7,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 from test_workflow import ACCTS, HARNESS, SCRIPT, base_args, steps  # noqa: E402

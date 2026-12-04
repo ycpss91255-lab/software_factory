@@ -40,7 +40,7 @@
 - 只在本機 Claude session 生效；遠端電腦要在遠端自己安裝
 
 ## 與操作邊界政策的關係（#161）
-這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I tools/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已安裝（唯讀）。
+這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已安裝（唯讀）。
 
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 

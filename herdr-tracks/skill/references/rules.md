@@ -46,7 +46,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 
 - 不設獨立 refactor 角色：refactor 由 builder 做成可選的 REFACTOR commit；是否需要整理，由 reviewer 的 Standards 面向（code smell 當判斷題）提出，reviewer 不自己改，需要時回給 builder 或另開 issue。
 - 大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。
-- 驗證：`python3 tools/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
+- 驗證：`python3 use/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
 - 為何不另設角色：agent 傾向不自己做 refactor、也容易把 refactor 與行為變更混在一起；多一個角色會增加帳號、issue 與協調成本，而「測試仍綠」的安全網已可由 CI 與 reviewer 驗證。之後若有大型架構整理的需求，再評估獨立角色（輸入為綠色分支、smell 清單與明確範圍，輸出為只含 REFACTOR commit 的 PR，帳號與 builder 不同）。
 
 ### Test seams：先約定要測的介面（#121）
@@ -58,7 +58,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 - 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
 - builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
 - Standards reviewer 檢查「測試只用了約定的 seam」。
-- 解析工具：`python3 tools/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
+- 解析工具：`python3 shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
@@ -125,7 +125,7 @@ git -c credential.helper= -c credential.helper='!f() { echo username=x-access-to
 
 ## 合併規則（#96）
 
-- 只允許 merge commit；不 squash、不 rebase。合併只有兩個入口：**admin** 以 `gh pr merge --merge`，與 **`lead_run`**（`tools/lead_io.py` 在閘門與審查通過後由程式呼叫 `gh pr merge --merge`，不經 agent 的 Bash）。
+- 只允許 merge commit；不 squash、不 rebase。合併只有兩個入口：**admin** 以 `gh pr merge --merge`，與 **`lead_run`**（`use/lead_io.py` 在閘門與審查通過後由程式呼叫 `gh pr merge --merge`，不經 agent 的 Bash）。
 - agent 不自己下 gh pr merge：政策 `policy.default.toml` 只對 `admin` 放行該指令，lead、supervisor 等所有 agent 角色一律 deny（含 `gh api` 的 `/merge`、graphql `mergePullRequest`、`--auto`），理由訊息指向 lead_run。這消除了「agent 不合併」的文字與舊政策放行 lead、supervisor 之間的矛盾；lead 的合併動作由它執行的 `lead_run.py` 完成。
 - 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`），描述放 commit 對照表，紅綠證據在 commit 訊息。
 - 預檢會唯讀檢查 repo 的合併方式設定與 base 分支保護，不符就列出補法，由 owner 決定是否調整；工具本身不修改 repo 設定。

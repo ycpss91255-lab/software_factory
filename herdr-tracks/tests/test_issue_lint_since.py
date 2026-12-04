@@ -14,7 +14,7 @@ HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, HERE)
 sys.path.insert(0, GATES)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 from init_helpers import complete_marker  # noqa: E402
 import body_lint  # noqa: E402
 import lead_io  # noqa: E402

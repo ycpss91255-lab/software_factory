@@ -5,8 +5,9 @@ import sys
 import tempfile
 import unittest
 
-TOOLS = os.path.join(os.path.dirname(__file__), "..", "tools")
+TOOLS = os.path.join(os.path.dirname(__file__), "..", "use")
 sys.path.insert(0, TOOLS)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
 import roles  # noqa: E402
 
 CFG = {"forge": {"accounts": {"admin": "a", "supervisor": "s", "builder": "b"}}}

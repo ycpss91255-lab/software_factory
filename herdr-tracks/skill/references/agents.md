@@ -44,7 +44,7 @@
 | agy | `--model`（`agy models` 可列出可用 model） | `--effort`：`low`、`medium`、`high`、`xhigh`、`max` |
 
 - `herdr_drive.py` 的 `--model`、`--effort` 依 `--kind` 轉成上表的旗標，接在 `herdr agent start … --` 之後；**沒指定就不傳**。
-- codex 的 effort 之後若查到可靠的設定方式，補進 `tools/herdr_drive.py` 的 `EFFORT_FLAG` 與此表即可，不需改其他地方。
+- codex 的 effort 之後若查到可靠的設定方式，補進 `use/herdr_drive.py` 的 `EFFORT_FLAG` 與此表即可，不需改其他地方。
 
 ## 核准與沙箱旗標（以各 CLI 的 `--help` 實查，2026-12-04，#205）
 

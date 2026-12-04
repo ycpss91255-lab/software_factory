@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "use_check.py")
+TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):

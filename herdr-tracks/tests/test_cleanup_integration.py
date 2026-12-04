@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import cleanup  # noqa: E402
 
 PRUNE = os.path.abspath(os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))

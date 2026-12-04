@@ -41,7 +41,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 流程：
 
 1. 列出要信任的路徑：`<name>_ws`、`<name>_ws/src`（lead 的工作目錄）與每個 `worktree/<issue>/<slug>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
-2. 先 dry-run：`python3 herdr-tracks/tools/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
+2. 先 dry-run：`python3 herdr-tracks/shared/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
 3. 問使用者是否同意；同意才加 `--apply`。寫入前備份為 `<檔>.bak-<時間>`、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
 4. 不寫任何 token，工具只動信任相關的鍵。
 
@@ -69,14 +69,14 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 模板是 skill 的交付物（來源 `skill/templates/github/`，說明與 gh 實測見 `templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/tools/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 `templates.md`）。
 
 ## init 框架與標記（#250）
 
-init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`tools/guided.py`）；use 預檢標記不在這一版（#251）。
+init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`init/guided.py`）；use 預檢標記不在這一版（#251）。
 
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
@@ -104,7 +104,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 | `questions` | 預設空。非空代表這個項目的值只能由使用者在 TTY 回答：`init.py` 把缺少的列為 `action: ask`、**不呼叫 apply、不代寫**，改由 `guided.py` 詢問（見下一節） |
 | `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
 
-內建項目放在 `tools/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
+內建項目放在 `init/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
 
 **標記檔 `<ws>/.herdr-tracks/init.json`：**
 
@@ -119,7 +119,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 ## init 互動模式（#275）
 
-使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I herdr-tracks/tools/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
+使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I herdr-tracks/init/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
 
 **流程：**
 
@@ -154,7 +154,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 ## 引導式設定（#252）
 
-固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/tools/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們；使用者直接在終端機執行 `init.py --ws <ws>`（互動模式）時，這些題目會接在逐項詢問之後提問。
+固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/init/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們；使用者直接在終端機執行 `init.py --ws <ws>`（互動模式）時，這些題目會接在逐項詢問之後提問。
 
 **流程：**
 
@@ -202,4 +202,4 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 ## use 預檢（#251）
 
-init 完成後，issue team 啟動前由 `tools/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 `preflight.md`「use 預檢」。
+init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 `preflight.md`「use 預檢」。

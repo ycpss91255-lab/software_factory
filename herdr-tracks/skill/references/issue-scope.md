@@ -42,7 +42,7 @@
 
 ## Test seams 欄位格式（#121、#186）
 
-implement 類 issue（有行為變更）開立時必須有「## Test seams」，lead 才會啟動 builder。**格式固定**，工具以 `tools/seams.py` 解析：
+implement 類 issue（有行為變更）開立時必須有「## Test seams」，lead 才會啟動 builder。**格式固定**，工具以 `shared/seams.py` 解析：
 
 ```
 ## Test seams

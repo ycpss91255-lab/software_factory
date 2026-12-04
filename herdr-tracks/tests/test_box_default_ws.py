@@ -9,7 +9,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -108,7 +108,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
 class NoLegacyDefaultTest(unittest.TestCase):
     def test_source_has_no_cache_agents_default(self):
         for name in ("lead_run.py", "coordinator.py"):
-            with open(os.path.join(HERE, "..", "tools", name), encoding="utf-8") as f:
+            with open(os.path.join(HERE, "..", "use", name), encoding="utf-8") as f:
                 self.assertNotIn('".cache", "agents"', f.read(), name)
                 f.seek(0)
                 self.assertNotIn("<cwd>/.cache/agents", f.read(), name)

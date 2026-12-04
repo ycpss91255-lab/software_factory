@@ -4,7 +4,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
 BASE = {"worktree": "/w/demo_ws/.worktree/feat-254-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -99,7 +99,7 @@ class HerdrScopeTest(unittest.TestCase):
             self.assertEqual(self.d("herdr agent send-keys i254-claude-lead y", role)[0], "deny")
 
     def test_approvals_tool_unaffected(self):
-        cmd = "python3 -I herdr-tracks/tools/approvals.py handle --issue 254"
+        cmd = "python3 -I herdr-tracks/use/approvals.py handle --issue 254"
         self.assertEqual(self.d(cmd, "lead")[0], "allow")
 
 

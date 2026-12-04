@@ -7,12 +7,12 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPO = os.path.join(ROOT, "..")
-sys.path.insert(0, os.path.join(ROOT, "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import report  # noqa: E402
 
 OLD = "needs-" + "owner"
 # 唯一允許提到舊標籤的檔案：程式的相容常數、文件的相容說明
-ALLOWED = {os.path.join("herdr-tracks", "tools", "report.py"),
+ALLOWED = {os.path.join("herdr-tracks", "use", "report.py"),
            os.path.join("herdr-tracks", "skill", "references", "escalation.md")}
 SKIP_DIRS = {".git", "__pycache__", "node_modules"}
 

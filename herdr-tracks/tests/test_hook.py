@@ -5,7 +5,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import herdr_drive as hd  # noqa: E402
 
 HOOK = os.path.join(HERE, "..", "hooks", "gh_explicit_account.py")

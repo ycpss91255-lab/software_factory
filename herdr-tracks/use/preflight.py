@@ -4,6 +4,7 @@
 import glob, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import roles  # noqa: E402
@@ -408,9 +409,9 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=N
             continue
         role_args = f"--role init --ws {init_ws} " if init_ws else ""
         add(st == "trusted", f"{label}：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
-            f"python3 herdr-tracks/tools/trust.py {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
+            f"python3 herdr-tracks/shared/trust.py {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
             if init_ws else
-            f"python3 herdr-tracks/tools/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
+            f"python3 herdr-tracks/shared/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
 
 
 def check_language(add, cfg):
@@ -450,7 +451,7 @@ def check_templates(add, src):
     except OSError:
         pass
     if missing:
-        detail = ("缺少：" + "、".join(missing) + "（提示，不阻擋）；可執行 python3 -I herdr-tracks/tools/init_templates.py "
+        detail = ("缺少：" + "、".join(missing) + "（提示，不阻擋）；可執行 python3 -I herdr-tracks/init/init_templates.py "
                   "--target <ws>/src 預覽，同意後加 --apply，會在另一個 worktree 與分支寫入，不動預設分支")
     else:
         detail = f"齊全（issue forms {len(forms)} 個、config.yml、pull_request_template.md）"

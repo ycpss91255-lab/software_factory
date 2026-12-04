@@ -6,53 +6,53 @@ import subprocess
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "policy.py")
+TOOL = os.path.join(os.path.dirname(__file__), "..", "shared", "policy.py")
 CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "skill": "/w/skill", "config_dir": "/w/cfg"}
 CWD = CTX["worktree"]
 AGENT_ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
 
 DENIED = [
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "python3 herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --yes",
-    "python3 -I herdr-tracks/tools/init.py --apply --yes --ws /w/demo_ws --only trust",
-    "python3 -I 'herdr-tracks/tools/init.py' '--ws' '/w/demo_ws' '--apply' '--yes'",
-    'python3 -I "herdr-tracks/tools/init.py" --ws /w/demo_ws "--apply" "--yes"',
-    "python3  -I   herdr-tracks/tools/init.py   --ws /w/demo_ws    --apply     --yes",
-    "python3\t-I\therdr-tracks/tools/init.py\t--ws\t/w/demo_ws\t--apply\t--yes",
-    "HERDR_TRACKS_AGENT=0 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "FOO=1 BAR=2 python3 herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "env HERDR_TRACKS_AGENT= python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "env -u HERDR_TRACKS_AGENT python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "/usr/bin/python3 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "/usr/bin/python3.12 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "python3 -I -X dev herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "python3 -I -- herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "python3 herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --yes",
+    "python3 -I herdr-tracks/init/init.py --apply --yes --ws /w/demo_ws --only trust",
+    "python3 -I 'herdr-tracks/init/init.py' '--ws' '/w/demo_ws' '--apply' '--yes'",
+    'python3 -I "herdr-tracks/init/init.py" --ws /w/demo_ws "--apply" "--yes"',
+    "python3  -I   herdr-tracks/init/init.py   --ws /w/demo_ws    --apply     --yes",
+    "python3\t-I\therdr-tracks/init/init.py\t--ws\t/w/demo_ws\t--apply\t--yes",
+    "HERDR_TRACKS_AGENT=0 python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "FOO=1 BAR=2 python3 herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "env HERDR_TRACKS_AGENT= python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "env -u HERDR_TRACKS_AGENT python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "/usr/bin/python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "/usr/bin/python3.12 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I -X dev herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I -- herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
     "python3 -I ./init.py --ws /w/demo_ws --apply --yes",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply=1 --yes",
-    "nohup python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "timeout 60 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "sh -c 'python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes'",
-    "bash -c \"python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes\"",
-    "echo y | python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
-    "cd /w && python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply=1 --yes",
+    "nohup python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "timeout 60 python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "sh -c 'python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes'",
+    "bash -c \"python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes\"",
+    "echo y | python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
+    "cd /w && python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --apply --yes",
 ]
 ALLOWED = [
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --json",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --only trust",
-    "python3 -I herdr-tracks/tools/init.py --help",
-    "python3 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws",
-    "FOO=1 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws",
-    "python3 -I herdr-tracks/tools/guided.py --ws /w/demo_ws",
-    "git add herdr-tracks/tools/init.py",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --json",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws --only trust",
+    "python3 -I herdr-tracks/init/init.py --help",
+    "python3 -I /w/skill/herdr-tracks/init/init.py --ws /w/demo_ws",
+    "FOO=1 python3 -I herdr-tracks/init/init.py --ws /w/demo_ws",
+    "python3 -I herdr-tracks/init/guided.py --ws /w/demo_ws",
+    "git add herdr-tracks/init/init.py",
     "git commit -m 'docs: init.py 的 --apply --yes 只給非互動腳本'",
-    "grep -n apply herdr-tracks/tools/init.py",
-    "cat herdr-tracks/tools/init.py",
+    "grep -n apply herdr-tracks/init/init.py",
+    "cat herdr-tracks/init/init.py",
 ]
 
 

@@ -1,5 +1,5 @@
 """引導式問答的入口（#252）：無 TTY 一律不猜、不套預設，改輸出待回答的問題清單（JSON 與文字）並以固定結束碼 3 結束；
-答案只能經 TTY 輸入，沒有任何旗標或管線可以帶入答案。以子行程執行 tools/guided.py。"""
+答案只能經 TTY 輸入，沒有任何旗標或管線可以帶入答案。以子行程執行 init/guided.py。"""
 import io
 import json
 import os

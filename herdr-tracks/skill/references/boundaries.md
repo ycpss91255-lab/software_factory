@@ -84,7 +84,7 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 
 - `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`，未知角色丟 `ValueError`。
-- 命令列：`python3 -I tools/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
+- 命令列：`python3 -I shared/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
 ## 政策檔格式
 
@@ -151,7 +151,7 @@ lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked
 
 ## 核准提示與按鍵（#205）
 
-builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按鍵**（政策 deny：`herdr … send-keys`），一律經 `tools/approvals.py handle`：
+builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按鍵**（政策 deny：`herdr … send-keys`），一律經 `use/approvals.py handle`：
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|

@@ -3,7 +3,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -61,7 +61,7 @@ class MergeTest(unittest.TestCase):
                 self.assertEqual(self.d(cmd, "admin")[0], "deny")
 
     def test_lead_run_tool_still_allowed_for_lead(self):
-        cmd = "python3 -I herdr-tracks/tools/lead_run.py --issue 5 --config c.toml"
+        cmd = "python3 -I herdr-tracks/use/lead_run.py --issue 5 --config c.toml"
         self.assertEqual(self.d(cmd, "lead")[0], "allow")
 
     def test_pr_view_and_checks_not_blocked(self):

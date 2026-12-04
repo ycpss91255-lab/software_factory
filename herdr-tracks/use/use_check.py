@@ -25,6 +25,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:               # python3 -I 不含腳本目錄
     sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # 共用程式（#287）
 
 USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
@@ -43,13 +44,13 @@ def outdated_mode(cfg):
 
 
 def _init_cmd(ws):
-    return f"python3 herdr-tracks/tools/init.py --ws {ws}"
+    return f"python3 herdr-tracks/init/init.py --ws {ws}"
 
 
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False):
     return {"ok": not blocked, "ws": ws, "blocked": blocked, "problems": list(problems), "missing": list(missing),
             "warnings": list(warnings), "outdated": outdated,
-            "hint": (f"先看計畫（唯讀 dry-run）：{_init_cmd(ws)}；請使用者在終端機自行執行 {_init_cmd(ws)} 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）；"
+            "hint": (f"請到 tdd-workflow-init skill 完成設定，不要在 tdd-workflow 內自行修正。先看計畫（唯讀 dry-run）：{_init_cmd(ws)}；請使用者在終端機自行執行 {_init_cmd(ws)} 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）；"
                      "agent 不得代為同意或帶寫入旗標，缺項由使用者逐項回答（#252、#275），不由 agent 代填") if blocked or outdated else ""}
 
 
@@ -62,18 +63,18 @@ def check(ws, outdated="warn"):
 
 
 def _check(ws, outdated):
-    import init
+    import init_contract as contract
     if outdated not in OUTDATED_MODES:
         raise ValueError(f"outdated 只能是 {' 或 '.join(OUTDATED_MODES)}")
     if not isinstance(ws, str) or not os.path.isdir(ws):
         return _result(ws, True, [f"ws 不存在：{ws}"], [])
-    m = init.load_marker(ws)
+    m = contract.load_marker(ws)
     if m["status"] == "absent":
         return _result(ws, True, [f"init 標記不存在：{m['path']}。請先執行 init"], [])
     if m["status"] != "ok":
         return _result(ws, True, [f"init 標記損毀（{m['reason']}），視為未完成：{m['path']}"], [])
     problems, missing = [f"標記內項目記錄無效：{p}" for p in m["problems"]], []
-    for it in init.items():
+    for it in contract.items():
         e = m["items"].get(it.name)
         if e is None:
             missing.append(it.name)
@@ -84,8 +85,8 @@ def _check(ws, outdated):
         elif e["version"] < it.version:
             missing.append(it.name)
             problems.append(f"項目 {it.name}：標記版本 v{e['version']} 低於目前 v{it.version}，需重跑 init")
-    cur = init.skill_version()
-    cmp = init.compare_versions(m["skill_version"], cur)
+    cur = contract.skill_version()
+    cmp = contract.compare_versions(m["skill_version"], cur)
     if cmp is None:
         problems.append(f"無法比較版本（標記 {m['skill_version']!r}、目前 {cur!r}），視為未完成")
         return _result(ws, True, problems, [], missing)

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-sys.path.insert(0, os.path.join(ROOT, "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import use_check  # noqa: E402
 
 

@@ -21,12 +21,12 @@ args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專
   wtPrune: '<tools>/worktree-prune.sh',  // 可省略；#36 的清理腳本，merge 後由 admin 執行
   repoDir: '<name>_ws/src',              // 可省略，預設 <ws>/src
   box: '<name>_ws/.box',                  // 任務檔與結果檔；預設 <ws>/.box，不得放在 src 或 worktree 內（#211）
-  driver: '<herdr-tracks>/tools/herdr_drive.py',
+  driver: '<herdr-tracks>/use/herdr_drive.py',
   brief: '<規格檔路徑>',                  // 可省略
   extraRules: '專案特有的核准準則',        // 可省略
   dryRun: true,                          // 只組出計畫，不啟動任何 agent、不碰 GitHub
   machine: { label, sshTarget, sshKey, remoteHome, remoteBox },   // 可省略；有值就在遠端電腦執行
-  resolved: <python3 tools/roles.py <設定檔> 的輸出 JSON>,         // 必填：角色→agent、角色→帳號、啟動參數
+  resolved: <python3 use/roles.py <設定檔> 的輸出 JSON>,         // 必填：角色→agent、角色→帳號、啟動參數
   issue: {
     number: 35, slug: 'example', kind: 'implement' | 'research',
     branchType: 'feat',   // 可省略；feat|fix|docs|chore|test|refactor，分支名為 <type>/<number>-<slug>
@@ -40,7 +40,7 @@ agent 命名：i<issue>-<agent>-<任務>（例 i35-codex-builder）；每個 iss
 
 const A = args
 if (!A || !A.issue) throw new Error('缺少 issue：一個 workflow 只負責一個 issue（args.issue）')
-if (!A.resolved) throw new Error('缺少 resolved：請先執行 python3 tools/roles.py <設定檔> 取得角色、帳號與啟動參數，放進 args.resolved')
+if (!A.resolved) throw new Error('缺少 resolved：請先執行 python3 use/roles.py <設定檔> 取得角色、帳號與啟動參數，放進 args.resolved')
 const R = A.resolved
 if ((R.separation_violations || []).length) {
   const v = R.separation_violations.map(x => `${x[0]}≠${x[1]}（共用 ${x[2]}）`).join('、')

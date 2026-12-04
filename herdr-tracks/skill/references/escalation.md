@@ -1,6 +1,6 @@
 # lead 與 coordinator 的回報與上報（#145）
 
-兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。兩層之間只傳**連結與摘要**，內容全在 issue／PR 留言，不重貼（#123）。實作在 `tools/report.py`。
+兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。兩層之間只傳**連結與摘要**，內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
 
 ## 完成回報
 lead 完成、受阻或需要決定時，向 coordinator 發一行：
@@ -40,11 +40,11 @@ lead 完成、受阻或需要決定時，向 coordinator 發一行：
 3. 向 coordinator 發訊息，只含 issue 編號與連結：`<標籤> #7 <留言連結>`（例如 `needs-info #7 <留言連結>`）。
 
 ## 補建標籤
-software_factory 缺少的 `needs-decision`、`needs-info`、`ready-for-human`、`needs-triage`、`wontfix`，用 `tools/label_sync.py` 補建，描述與顏色取自 base，不自行改寫：
+software_factory 缺少的 `needs-decision`、`needs-info`、`ready-for-human`、`needs-triage`、`wontfix`，用 `use/label_sync.py` 補建，描述與顏色取自 base，不自行改寫：
 
 ```
-python3 tools/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號>            # dry-run，只列出
-python3 tools/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號> --apply    # 真的建立
+python3 use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號>            # dry-run，只列出
+python3 use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號> --apply    # 真的建立
 ```
 
 只新增：只執行 `gh label list` 與 `gh label create`，永不使用 `--force`，目標已有的同名標籤一律不碰。

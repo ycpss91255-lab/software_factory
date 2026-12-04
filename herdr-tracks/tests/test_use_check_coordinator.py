@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import coordinator  # noqa: E402
 import init  # noqa: E402
 from init_helpers import complete_marker, snapshot  # noqa: E402
@@ -151,7 +151,7 @@ class BadConfigTest(Env):
 class SameGateTest(unittest.TestCase):
     def test_both_entries_use_the_same_gate_function(self):
         """兩個啟動入口只能呼叫 use_check.gate，不各寫一份判定。"""
-        here = os.path.join(os.path.dirname(__file__), "..", "tools")
+        here = os.path.join(os.path.dirname(__file__), "..", "use")
         for name in ("lead_run.py", "coordinator.py"):
             with open(os.path.join(here, name), encoding="utf-8") as f:
                 src = f.read()

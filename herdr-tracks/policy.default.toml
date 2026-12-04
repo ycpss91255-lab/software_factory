@@ -59,11 +59,11 @@ reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對�
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+(?:issue|pr)\s+close\b'
-reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I herdr-tracks/tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
+reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
-reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I herdr-tracks/tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
+reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
@@ -82,7 +82,7 @@ reason = "不得手動對 pane 送按鍵（含核准提示）；核准一律經 
 # ---- issue team 版面（#271）：版面只能經 team_layout.py 建立 ----
 [[commands.deny]]
 pattern = '''\bherdr\b[^|;&]*?\b(?:pane["']?\s+["']?split|tab["']?\s+["']?create)\b'''
-reason = "不得直接 herdr pane split／tab create；issue team 的版面固定，只能經 team_layout.py（python3 -I herdr-tracks/tools/team_layout.py ensure --tab i<n> --role <角色> --box <box>）建立（#271）"
+reason = "不得直接 herdr pane split／tab create；issue team 的版面固定，只能經 team_layout.py（python3 -I herdr-tracks/use/team_layout.py ensure --tab i<n> --role <角色> --box <box>）建立（#271）"
 [[commands.deny]]
 pattern = '\bgh\s+auth\s+(?:switch|token|login|logout|refresh)\b'
 reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh auth token --user 帳號) gh …"
@@ -106,13 +106,13 @@ pattern = '\bgit\s+(?:-C\s+\S+\s+)*-c\s*user\.'
 reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，直接 git commit 即可（#222）"
 [[commands.deny]]
 pattern = '(?:^|\s)(?:tee|cp|mv|touch|ln|install|truncate|dd|sed|perl|rm|rmdir|mkdir|chmod|chown)\b.*\.herdr-tracks|>\s*\S*\.herdr-tracks'
-reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
+reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/init/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
 # init 的同意只能來自使用者在終端機的互動輸入（#275）：--apply／--yes 只保留給非互動腳本（CI、自動化），所有 agent 角色一律不可用；
 # 唯讀 dry-run（不帶 --apply）與 --help 放行。程式端另有第二道（HERDR_TRACKS_AGENT 下拒絕旗標，init.py 關閉旗標縮寫）。
 # 限制：包成其他腳本再呼叫、刻意配置偽 TTY 擋不住，真正隔離靠 docker 沙箱（#154）。_canon 已去掉引號、多餘空白與環境變數前綴
 [[commands.deny]]
 pattern = '^(?:(?:env|nohup|time|nice|sudo|exec|command|setsid|timeout|xargs|stdbuf)\s+(?:\S+\s+)*?)?(?:\S*python[\d.]*\s+(?:\S+\s+)*?)?\S*init\.py\b.*--(?:apply|yes)\b'
-reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/tools/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
+reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/init/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
 [[commands.deny]]
 pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)\S*\.box/\S+'
 reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；commit 只用單純的 git add <paths> 與 git commit（#222）"
@@ -152,7 +152,7 @@ pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
 [[commands.allow]]
 pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
 [[commands.allow]]
-pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/\S+\.py\b'
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/(?:init|use|shared)/\S+\.py\b'
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint)\.py\b'
 # herdr 只限自己 issue 的 tab、pane、agent（#254）：範圍由 policy.py 依 HERDR_TRACKS_ISSUE 判定（見 [herdr]），

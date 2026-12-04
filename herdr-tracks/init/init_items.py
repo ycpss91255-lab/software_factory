@@ -9,12 +9,14 @@ import tomllib
 
 import guided
 import init
+import init_contract
 import init_templates
 import policy
 import trust
 import wtlayout
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 import body_lint  # noqa: E402
 
 
@@ -103,9 +105,9 @@ def templates_apply(ctx):
 
 def core_items():
     return [
-        init.Item("trust", 1, trust_check,
+        init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
                   "要預先信任工作區根與 src 嗎？（claude、codex、agy 第一次在資料夾啟動就不會卡在信任提示）", trust_apply),
-        init.Item("issue-pr-templates", 1, templates_check,
+        init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
                   "要在 src 的工作分支建立 issue 表單與 PR 模板嗎？（不 commit、不 push，之後以 PR 提交）", templates_apply,
                   writes_repo=True),
     ]
@@ -173,7 +175,7 @@ def lint_since_items():
         "填 >= 1 的整數。建議值是這個 repo 目前最大的 issue／PR 編號加一（編號小於它的都是既有 issue，編號大於或等於它的新 issue 照常檢查）；"
         "寫入後只有重新執行 init 的引導式設定才能改，agent 不得修改",
         body_lint.validate_since, default=next_number_default)
-    return [guided.question_item("issue-lint-since", 1, [q], "要設定既有 issue 豁免門檻嗎？（Test seams 與格式檢查只對編號大於或等於它的 issue 生效；答案只能由使用者在 TTY 輸入）")]
+    return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], "要設定既有 issue 豁免門檻嗎？（Test seams 與格式檢查只對編號大於或等於它的 issue 生效；答案只能由使用者在 TTY 輸入）")]
 
 
 PROVIDERS = [core_items, lint_since_items]     # 每個元素是「無參數、回傳 init.Item 清單」的函式；後續 issue 在此追加

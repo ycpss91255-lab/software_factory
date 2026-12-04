@@ -21,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 import team_layout  # noqa: E402
 
 BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")

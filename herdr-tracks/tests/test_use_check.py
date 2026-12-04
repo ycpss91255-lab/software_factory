@@ -6,8 +6,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import init  # noqa: E402
+import init_contract  # noqa: E402
 import use_check  # noqa: E402
 from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
 
@@ -86,14 +87,14 @@ class CheckTest(WsCase):
 
     def test_fail_closed_when_registry_cannot_load(self):
         complete_marker(self.ws)
-        with mock.patch.object(init, "items", side_effect=RuntimeError("壞了")):
+        with mock.patch.object(init_contract, "items", side_effect=RuntimeError("壞了")):
             r = self.check()
         self.assertTrue(r["blocked"])
         self.assertIn("壞了", "".join(r["problems"]))
 
     def test_fail_closed_when_marker_loader_raises(self):
         complete_marker(self.ws)
-        with mock.patch.object(init, "load_marker", side_effect=PermissionError("讀不到")):
+        with mock.patch.object(init_contract, "load_marker", side_effect=PermissionError("讀不到")):
             r = self.check()
         self.assertTrue(r["blocked"])
 

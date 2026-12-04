@@ -314,7 +314,7 @@ def _herdr(pol, role, toks, ctx):
         return "deny", f"{scope}；伺服器、workspace 與其他子命令只有 {'、'.join(cfg['unrestricted']) or '無'} 可用"
     if toks[1] in ("tab", "pane") and len(toks) > 2 and toks[2] == "close":   # 關閉由 lead 的狀態機決定（#243），agent 不自行關閉
         return "deny", (f"{scope}；{toks[1]} close 只由 lead 在 PR 關閉後自動整組關閉（lead_run.py）與 coordinator 執行，agent 不自行關閉 tab 或 pane；"
-                        "要放棄 issue 請用 python3 -I herdr-tracks/tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
+                        "要放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
                         "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
     own_ids = set(ctx.get("herdr_ids") or ())
     own = foreign = 0

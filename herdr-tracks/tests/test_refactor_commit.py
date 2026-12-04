@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 sys.path.insert(0, HERE)
 try:
     import refactor_check as rc  # noqa: E402
@@ -84,7 +84,7 @@ class CheckRangeTest(unittest.TestCase):
         self.assertEqual(rc.check_range(self.repo, f"{self.base}..HEAD"), [])
 
     def test_cli_exit_codes(self):
-        tool = os.path.join(HERE, "..", "tools", "refactor_check.py")
+        tool = os.path.join(HERE, "..", "use", "refactor_check.py")
         commit(self.repo, "refactor(x): （REFACTOR）改名（#1）", {"src/a.py": "y = 1\n"})
         ok = subprocess.run([sys.executable, "-I", tool, "--repo", self.repo, f"{self.base}..HEAD"], capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stdout)

@@ -3,7 +3,7 @@
 
 項目以註冊表掛入：init.register(init.Item(name, version, check, question, apply))。
   check(ctx) -> init.Status(state, detail, diff)    state 為 done／missing／conflict；只讀，不得寫入
-  question                                         引導問題文字（dry-run 顯示）；有 questions（guided.Question）的項目由 tools/guided.py 在 TTY 逐題詢問，init 不代寫
+  question                                         引導問題文字（dry-run 顯示）；有 questions（guided.Question）的項目由 init/guided.py 在 TTY 逐題詢問，init 不代寫
   apply(ctx)                                       只在 state 為 missing 且使用者同意後呼叫；寫 ws 下的檔案一律用 ctx.write_text
 硬規則的強制點：
   - 同意：只有 consent is True 才寫；run、apply_item、Context.write_text、write_marker 都各自檢查
@@ -30,9 +30,13 @@ from typing import Callable, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:               # python3 -I 不含腳本目錄
     sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # 共用程式（#287）
 if __name__ == "__main__":             # 當腳本執行時，讓 init_items 的 `import init` 拿到同一份模組與註冊表
     sys.modules.setdefault("init", sys.modules[__name__])
-STATES = ("done", "missing", "conflict")
+
+
+from init_contract import (SCHEMA, STATES, compare_versions, load_marker, marker_path, skill_version,  # noqa: E402,F401
+                           _entry_problem, _vkey)
 
 
 class InitError(Exception):
@@ -80,10 +84,10 @@ class Context:
 
 EXIT_PENDING = 3       # 無 TTY 的 dry-run 或互動後仍有缺少的項目（需使用者回答）
 CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。原因：寫入必須由使用者明確同意。"
-                "修正範例：使用者在終端機執行 python3 herdr-tracks/tools/init.py --ws <ws> 進入互動模式；非互動腳本（CI、自動化）才用 --apply --yes")
+                "修正範例：使用者在終端機執行 python3 herdr-tracks/init/init.py --ws <ws> 進入互動模式；非互動腳本（CI、自動化）才用 --apply --yes")
 AGENT_FLAG_HELP = ("init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，"
                    "旗標是任何程序都能傳的，不算同意；--apply --yes 只保留給非互動腳本（CI、自動化）。"
-                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/init.py --ws <ws>（互動模式）；agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫")
+                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/init/init.py --ws <ws>（互動模式）；agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫")
 
 
 def require_consent(consent):
@@ -174,29 +178,6 @@ def items(registry=None):
     return list(REGISTRY if registry is None else registry)
 
 
-VERSION_FILE = os.path.join(HERE, "..", "VERSION")
-SCHEMA = 1
-
-
-def skill_version():
-    """skill 版本，取自 herdr-tracks/VERSION。"""
-    with open(VERSION_FILE, encoding="utf-8") as f:
-        return f.read().strip()
-
-
-def _vkey(v):
-    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v.strip()) if isinstance(v, str) else None
-    return tuple(int(x) for x in m.groups()) if m else None
-
-
-def compare_versions(a, b):
-    """-1、0、1；任一邊不是 X.Y.Z 就回傳 None（呼叫端自行決定怎麼處理）。"""
-    ka, kb = _vkey(a), _vkey(b)
-    if ka is None or kb is None:
-        return None
-    return (ka > kb) - (ka < kb)
-
-
 def _git_dir_of(path):
     """path 最近的既有祖先若在 git repo（工作樹或 .git 內）就回傳 repo 的 git 目錄，否則 None；無法判定時丟 UnsafeLocation。"""
     probe = os.path.realpath(path)
@@ -225,61 +206,7 @@ def ensure_outside_git(path):
     if gd is not None:
         raise UnsafeLocation(
             f"拒絕寫入 {path}：它位於 git 工作樹內（{gd}）。原因：skill 的設定、政策檔、hook 腳本與狀態一律放 <ws> 下，不進 repo 歷史。"
-            "修正範例：把 --ws 指到不在任何 git repo 內的資料夾，例如 python3 herdr-tracks/tools/init.py --ws ~/work/demo_ws")
-
-
-def marker_path(ws):
-    return os.path.join(ws, ".herdr-tracks", "init.json")
-
-
-def _entry_problem(e):
-    if not isinstance(e, dict):
-        return "不是物件"
-    v = e.get("version")
-    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
-        return "version 缺少或不是 >= 1 的整數"
-    if e.get("state") not in STATES:
-        return f"state 不是 {'、'.join(STATES)} 之一"
-    c = e.get("completed_at")
-    if e["state"] == "done" and not (isinstance(c, str) and c):
-        return "done 的項目缺 completed_at"
-    if e["state"] != "done" and c is not None:
-        return "未完成的項目不該有 completed_at"
-    return None
-
-
-def load_marker(ws):
-    """讀 init.json；回傳 {path, status: absent|ok|corrupt, reason, skill_version, items, problems}。
-    損毀（無法解析、頂層缺欄位或型別錯）時 items 為空，絕不當作已完成；個別壞掉的項目記錄丟棄並列在 problems。"""
-    path = marker_path(ws)
-    out = {"path": path, "status": "absent", "reason": "", "skill_version": None, "items": {}, "problems": []}
-    if not os.path.exists(path):
-        return out
-
-    def corrupt(why):
-        out.update(status="corrupt", reason=why, skill_version=None, items={}, problems=[])
-        return out
-    try:
-        with open(path, encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError) as e:       # UnicodeDecodeError 與 JSONDecodeError 都是 ValueError
-        return corrupt(f"無法讀取或解析：{e}")
-    if not isinstance(d, dict):
-        return corrupt("頂層不是物件")
-    if d.get("schema") != SCHEMA:
-        return corrupt(f"schema 不是 {SCHEMA}")
-    if not isinstance(d.get("skill_version"), str) or not d["skill_version"]:
-        return corrupt("缺少 skill_version")
-    if not isinstance(d.get("items"), dict):
-        return corrupt("缺少 items 或不是物件")
-    out.update(status="ok", skill_version=d["skill_version"])
-    for name, e in d["items"].items():
-        why = _entry_problem(e)
-        if why:
-            out["problems"].append(f"{name}: {why}")
-        else:
-            out["items"][name] = {"version": e["version"], "state": e["state"], "completed_at": e["completed_at"]}
-    return out
+            "修正範例：把 --ws 指到不在任何 git repo 內的資料夾，例如 python3 herdr-tracks/init/init.py --ws ~/work/demo_ws")
 
 
 def _now():
@@ -401,7 +328,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
 ICON = {"done": "✓", "missing": "+", "conflict": "!"}
 LABEL = {"done": "已完成", "missing": "缺少", "conflict": "衝突（不覆蓋，需自行處理）"}
 ACTION_LABEL = {"skip": "略過", "write": "會寫入（使用者在互動模式確認後才執行）", "manual": "不寫入，需手動處理",
-                "ask": "不由 init 代寫；需使用者在終端機互動回答（python3 herdr-tracks/tools/init.py --ws <ws>）",
+                "ask": "不由 init 代寫；需使用者在終端機互動回答（python3 herdr-tracks/init/init.py --ws <ws>）",
                 "applied": "已寫入", "failed": "寫入失敗", "declined": "未寫入（使用者跳過）"}
 
 
@@ -429,7 +356,7 @@ def render(plan, footer=True):
             lines.append("沒有變更：所有項目已完成，標記無需更新")
     elif footer:
         lines.append(f"這是 dry-run，沒有寫入任何東西。{'標記會更新。' if m['changed'] else ''}"
-                     "請使用者在終端機執行 python3 herdr-tracks/tools/init.py --ws <ws> 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）")
+                     "請使用者在終端機執行 python3 herdr-tracks/init/init.py --ws <ws> 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）")
     return "\n".join(lines)
 
 
@@ -529,7 +456,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
 
 
 def interactive_command(ws):
-    return f"python3 -I herdr-tracks/tools/init.py --ws {ws}"
+    return f"python3 -I herdr-tracks/init/init.py --ws {ws}"
 
 
 def _pending_rows(ws, home, only):

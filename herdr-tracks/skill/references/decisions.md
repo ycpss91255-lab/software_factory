@@ -1,6 +1,6 @@
 # 決策記錄與權限（#124）
 
-任何影響結果的決定都要記錄到 issue 或 PR；**只在 pane 或對話裡做的決定視為沒發生**，要補記錄，或重做一次再記錄。實作在 `tools/decisions.py`。
+任何影響結果的決定都要記錄到 issue 或 PR；**只在 pane 或對話裡做的決定視為沒發生**，要補記錄，或重做一次再記錄。實作在 `use/decisions.py`。
 
 ## 與既有決議的關係
 - 決策留言的格式沿用 #16：標題「owner 決定（日期）」或「<角色> 決定（日期）」，內容寫決定、依據、範圍；不改 issue 本文、不新增 ADR。
@@ -47,7 +47,7 @@ supervisor 決定（2026-12-03）
 
 ```bash
 GH_TOKEN=$(gh auth token --user <admin帳號>) gh api repos/<org>/<repo>/issues/<n>/comments --paginate --jq '[.[].body]' > <box>/i<n>.comments.json
-python3 -I tools/decisions.py audit --comments-file <box>/i<n>.comments.json
+python3 -I use/decisions.py audit --comments-file <box>/i<n>.comments.json
 ```
 
 輸出 JSON：`missing`（區塊有決定、卻沒有決策留言）、`unauthorized`（無權決定）、`invalid`（結構不合格，或 `blocked` 卻沒列 blockers 與 decisions）、`complete`。有任何一項就標未完成，結束碼為 1。

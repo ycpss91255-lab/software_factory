@@ -4,7 +4,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import lead_io  # noqa: E402
 import report  # noqa: E402
 
@@ -205,11 +205,11 @@ class SingleEntryPointTest(unittest.TestCase):
     """狀態標籤只能經 LeadIO.add_label 套用：tools 內其他檔案不得自行呼叫 gh 加標籤。"""
 
     def test_only_lead_io_adds_labels(self):
-        tools = os.path.join(os.path.dirname(__file__), "..", "tools")
+        import _paths
         offenders = []
-        for name in sorted(os.listdir(tools)):
-            if name.endswith(".py") and name != "lead_io.py":
-                with open(os.path.join(tools, name), encoding="utf-8") as fh:
+        for name, path in _paths.code_files():
+            if name != "lead_io.py":
+                with open(path, encoding="utf-8") as fh:
                     if "--add-label" in fh.read():
                         offenders.append(name)
         self.assertEqual(offenders, [])

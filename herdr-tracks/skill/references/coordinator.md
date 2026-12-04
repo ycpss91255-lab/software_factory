@@ -31,10 +31,10 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 `--state` 與旁邊的 `reports/` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
 
 ```
-python3 -I tools/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
-python3 -I tools/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>]
-python3 -I tools/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
-python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
+python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
+python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>]
+python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
+python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。

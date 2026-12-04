@@ -62,7 +62,7 @@ remote_home = "C:/Users/<user>"
 
 - 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
 - 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR；沒寫的角色用預設值。
-- 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `tools/roles.py` 的 `load_roles` 丟出清楚的錯誤。
+- 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `use/roles.py` 的 `load_roles` 丟出清楚的錯誤。
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - 流程腳本（Workflow）把角色接到 `--kind` 的部分屬於 #89，尚未完成。
@@ -72,7 +72,7 @@ remote_home = "C:/Users/<user>"
 - 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）與 `driver`（workflow 的薄驅動）。
 - **沒指定（沒寫或空字串）就用該 agent 的預設值，不傳任何參數**；薄驅動的預設是 sonnet／low，由 workflow 的 `agent()` 呼叫帶入。
 - 旗標以各 CLI 的 `--help` 實查（對照見 `agents.md`）：claude、agy 支援 model 與 effort；codex 只支援 model，**effort 旗標未確認，指定會被預檢擋下**，不靜默忽略。
-- `tools/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，workflow 依角色接到 driver 指令（`--model`、`--effort`）、builder 的啟動參數與薄驅動。
+- `use/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，workflow 依角色接到 driver 指令（`--model`、`--effort`）、builder 的啟動參數與薄驅動。
 - 預檢逐角色檢查設定是否被該 agent 支援；全部未指定時只顯示一列資訊「全部使用各 agent 的預設值」。
 - 使用者什麼都沒輸入時的詢問流程與建議值見 `init-settings.md`。
 
@@ -98,16 +98,16 @@ remote_home = "C:/Users/<user>"
 - 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
 - **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，可用 `[forge] separation = [[角色A, 角色B], …]` 整組覆寫。回退造成的相同（例如 supervisor 與 builder 同帳號，reviewer 回退過去）也會被偵測。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
-- **可 import 的介面**（供 workflow 使用）：`tools/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
+- **可 import 的介面**（供 workflow 使用）：`use/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
 - agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。
 
 ## 給 workflow 的解析結果
 
-workflow 不自己實作角色與帳號規則，只讀 `tools/roles.py` 的輸出：
+workflow 不自己實作角色與帳號規則，只讀 `use/roles.py` 的輸出：
 
 ```
-python3 -I tools/roles.py <設定檔>      # 輸出 JSON：roles、accounts、separation_violations、start_args
+python3 -I use/roles.py <設定檔>      # 輸出 JSON：roles、accounts、separation_violations、start_args
 ```
 
 - 結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤（stdout 為 `{"error": ...}`）。

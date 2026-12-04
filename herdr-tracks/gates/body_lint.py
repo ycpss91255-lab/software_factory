@@ -24,7 +24,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
 
@@ -52,7 +52,7 @@ def _privacy(text):
 # 程式內沒有預設門檻：缺設定＝不豁免（lead 與 body_lint 都會警告）。agent 不得改該檔（政策 deny_write 擋 <ws>/.herdr-tracks）。
 SETTING_KEY = "issue_lint_since"
 MISSING_WARNING = ("未設定 issue_lint_since：沒有任何既有 issue 被豁免，所有 issue 都套用 Test seams 與格式檢查。"
-                   "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/tools/guided.py --ws <ws> 回答")
+                   "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
 
 
 def validate_since(raw):
@@ -95,7 +95,7 @@ def legacy_config_problem(cfg):
     """舊版把門檻放在設定檔 [gates] issue_lint_since；現在只認 init 寫入的設定，舊鍵一律拒絕（回傳說明，沒有舊鍵回 None）。"""
     if isinstance(cfg, dict) and isinstance(cfg.get("gates"), dict) and "issue_lint_since" in cfg["gates"]:
         return ("設定檔的 [gates] issue_lint_since 已不再使用：門檻改由 init 寫入 <ws>/.herdr-tracks/settings/，agent 不得自行修改。"
-                "請移除該設定，並請使用者執行 python3 -I herdr-tracks/tools/guided.py --ws <ws> 回答")
+                "請移除該設定，並請使用者執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
     return None
 
 

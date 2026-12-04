@@ -5,10 +5,10 @@ import subprocess
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "policy.py")
+TOOL = os.path.join(os.path.dirname(__file__), "..", "shared", "policy.py")
 CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "skill": "/w/skill", "config_dir": "/w/cfg"}
 CWD = CTX["worktree"]
 SETTING = "/w/demo_ws/.herdr-tracks/settings/issue_lint_since.json"
@@ -32,9 +32,9 @@ WRITES = [
 ALLOWED = [
     "cat /w/demo_ws/.herdr-tracks/init.json",
     "ls /w/demo_ws/.herdr-tracks",
-    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws",
+    "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws",
     "python3 -I herdr-tracks/gates/body_lint.py issue body.md --issue 7 --ws /w/demo_ws",
-    "git add herdr-tracks/tools/init_items.py",
+    "git add herdr-tracks/init/init_items.py",
     "echo hello > notes.txt",
 ]
 

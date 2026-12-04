@@ -182,7 +182,7 @@ def resolve_all(cfg):
 
 
 def main(argv=None):
-    """python3 tools/roles.py <config.toml> → 印出 resolve_all 的 JSON。
+    """python3 use/roles.py <config.toml> → 印出 resolve_all 的 JSON。
     結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤。"""
     import json
     import sys

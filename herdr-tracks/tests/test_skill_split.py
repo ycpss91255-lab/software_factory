@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SKILLS = {"repo-workflow-init": os.path.join(ROOT, "skills", "repo-workflow-init"),
+SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "skills", "tdd-workflow-init"),
           "tdd-workflow": os.path.join(ROOT, "skills", "tdd-workflow")}
 CODE_DIRS = {n: os.path.join(ROOT, n) for n in ("init", "use", "shared")}
 INIT_SIDE = ("init", "init_items", "init_templates", "guided")
@@ -51,10 +51,10 @@ class SkillDirsTest(unittest.TestCase):
             self.assertTrue(0 < len(fm.get("description", "")) <= 1024, name)
             self.assertEqual(fm.get("version"), version, f"{name} 的 version 必須等於 herdr-tracks/VERSION")
             descs[name] = fm["description"]
-        self.assertIn("第一次設定", descs["repo-workflow-init"])
-        self.assertIn("設定缺項", descs["repo-workflow-init"])
+        self.assertIn("第一次設定", descs["tdd-workflow-init"])
+        self.assertIn("設定缺項", descs["tdd-workflow-init"])
         self.assertIn("平行跑 issue", descs["tdd-workflow"])
-        self.assertNotIn("平行跑 issue", descs["repo-workflow-init"])
+        self.assertNotIn("平行跑 issue", descs["tdd-workflow-init"])
         self.assertNotIn("第一次設定", descs["tdd-workflow"])
 
     def test_references_named_in_skill_md_exist(self):
@@ -128,7 +128,7 @@ class UseHasNoWriteSettingsTest(unittest.TestCase):
     def test_use_skill_md_has_no_init_instructions(self):
         text = read(os.path.join(SKILLS["tdd-workflow"], "SKILL.md"))
         self.assertNotIn("--apply", text)
-        self.assertIn("repo-workflow-init", text)
+        self.assertIn("tdd-workflow-init", text)
 
 
 class VersionMismatchBlocksTest(unittest.TestCase):
@@ -155,13 +155,13 @@ class VersionMismatchBlocksTest(unittest.TestCase):
         r = self.run_gate("0.0.1", "block")
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         out = json.loads(r.stdout)
-        self.assertIn("repo-workflow-init", out["hint"])
+        self.assertIn("tdd-workflow-init", out["hint"])
         self.assertIn("互動模式", out["hint"])
 
     def test_older_marker_only_warns_by_default(self):
         r = self.run_gate("0.0.1", "warn")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("repo-workflow-init", r.stderr)
+        self.assertIn("tdd-workflow-init", r.stderr)
 
     def test_current_marker_passes(self):
         r = self.run_gate(read(os.path.join(ROOT, "VERSION")).strip(), "block")

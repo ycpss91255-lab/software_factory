@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import preflight  # noqa: E402
 
 TPL = os.path.join(HERE, "..", "skill", "templates", "github")
