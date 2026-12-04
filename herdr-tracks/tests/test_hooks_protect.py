@@ -62,3 +62,19 @@ class ProtectHookTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(decide(command), ("deny", "gh api 只允許唯讀查詢"))
+
+    def test_protected_api_endpoints(self):
+        for command in (
+            "gh api repos/org/rulesets",
+            "gh api -H 'Example: repos/org/repo/rulesets' repos/org/repo",
+        ):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in (
+            "gh api repos/org/repo/rulesets",
+            "gh api --method GET '/repos/org/repo/rulesets/9?includes_parents=true'",
+            "gh api orgs/org/rulesets",
+            "gh api repos/org/repo/branches/main/protection",
+            "gh api repos/org/repo/settings",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(decide(command), ("deny", "禁止存取 ruleset 與分支保護等設定"))
