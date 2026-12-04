@@ -527,14 +527,17 @@ def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
     if not any(e.get("status") == "queued" for e in q["issues"].values()):
-        return {"ready": [], "deferred": [], "capacity": None}, q
+        return {"ready": [], "deferred": [], "skipped": [], "capacity": None}, q
     import tomllib
     with open(q["options"]["config"], "rb") as f:
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     cap = (resources or expand.capacity)(cfg)
-    live = {n for n, r in StatusTable.load(state).rows.items() if r.get("state") in LIVE_STATES}
-    return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap), q
+    rows = StatusTable.load(state).rows
+    live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
+            for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
+    return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
 
 
 def run_expand(a, run, launcher, ts, gh, resources):
@@ -556,8 +559,12 @@ def run_expand(a, run, launcher, ts, gh, resources):
         _emit({"error": f"無法計算可展開的 issue：{str(e)[:200]}"})
         return 1
     summary = {"ready": [n for n, _, _ in p["ready"]], "dispatched": [], "failed": [], "deferred": p["deferred"],
-               "capacity": p["capacity"]}
+               "skipped": p["skipped"], "capacity": p["capacity"]}
     if not getattr(a, "dry_run", False):
+        for x in p["skipped"]:   # 不再排隊：已關閉的標 closed，其餘（進行中、保留、完成）回到 dispatched，保留預估檔案
+            q["issues"][x["issue"]]["status"] = "closed" if x["reason"] == "closed" else "dispatched"
+        if p["skipped"]:
+            expand.save_queue(a.state, q)
         o = q["options"]
         for n, slug, files in p["ready"]:
             argv = ["dispatch", "--config", o["config"], "--issue", str(n), "--slug", slug, "--ws", o["ws"], "--cwd", o["cwd"],
@@ -570,7 +577,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
             except Exception as e:  # noqa: BLE001  單一 issue 的意外不影響其他
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
-            q["issues"][n].update(status="dispatched" if rc == 0 else "failed", files=files)
+            q["issues"][n].update(status="dispatched" if rc == 0 else "failed", files=files, retry=False)
             expand.save_queue(a.state, q)
             summary["dispatched" if rc == 0 else "failed"].append(n)
     _emit({"expand": summary})
@@ -628,6 +635,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     a = ap.parse_args(argv)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
+    if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
+        ap.error("--no-behavior、--skip-issue-lint 只適用單一 --issue（各 issue 不同，批次不轉傳）")
     ts = now if now is not None else time.time()
     if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):   # 以 token 換時間（#317）：批次與 expand
         return run_expand(a, run, launcher, ts, gh, resources)

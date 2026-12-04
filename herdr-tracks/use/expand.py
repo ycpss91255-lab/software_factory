@@ -34,6 +34,12 @@ HINTS = {
     "file_overlap": "預估改動檔案與進行中的 issue 重疊；那個 issue 完成後再執行 expand",
     "capacity": "資源名額已滿（建議平行數）；有 issue 完成後再執行 expand",
 }
+SKIP_HINTS = {
+    "closed": "issue 已關閉，不派工",
+    "in_progress": "已在進行中，不重複啟動 lead",
+    "kept": "issue team 整組保留中（被擋、需要決定、疑似卡住或異常）；處理後再重新排入",
+    "done": "狀態表已記為完成，不再派工",
+}
 
 PATH_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w-][\w.-]*\.(?:py|md|toml|sh|json|txt|ya?ml|cfg|ini))(?![\w/-])", re.A)
 
@@ -84,10 +90,12 @@ def save_queue(state, q):
 
 
 def enqueue(q, specs, options):
-    """加入（或重新排入）issue；重新排入會清掉先前的 failed 狀態。共用選項以最新一次為準。"""
+    """加入（或重新排入）issue；共用選項以最新一次為準。先前啟動失敗（failed）的記下 retry：
+    狀態表雖是「被擋」（整組保留），重新排入時仍可重試。"""
     q["options"] = dict(options)
     for n, slug in specs:
-        q["issues"][n] = {"slug": slug, "status": "queued", "files": (q["issues"].get(n) or {}).get("files")}
+        prev = q["issues"].get(n) or {}
+        q["issues"][n] = {"slug": slug, "status": "queued", "files": prev.get("files"), "retry": prev.get("status") == "failed"}
     return q
 
 
@@ -176,11 +184,11 @@ def resolve_script(cfg=None):
     return os.path.expanduser(s) if s else DEFAULT_SCRIPT
 
 
-def _mem_available():
+def _mem_total():
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
             for line in f:
-                if line.startswith("MemAvailable:"):
+                if line.startswith("MemTotal:"):
                     return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         pass
@@ -203,10 +211,11 @@ def _run(argv):
     return p.returncode, p.stdout
 
 
-def capacity(cfg=None, script=_AUTO, run=None, exists=os.path.exists, cores=_AUTO, mem_available=_AUTO):
-    """建議同時進行的 issue 數。#80 的收集腳本存在就用它 JSON 的 recommended_parallel（頂層整數，或 machines／hosts
-    清單中可連線者的加總）；腳本不存在或輸出不合格時以本機估算：min(核心數 // 2, 可用記憶體 // 4 GiB)，至少 1；
-    讀不到可用記憶體時只看核心數。"""
+def capacity(cfg=None, script=_AUTO, run=None, exists=os.path.exists, cores=_AUTO, mem_total=_AUTO):
+    """建議同時進行的 issue 總數（含已在進行中的；plan 再減去進行中數）。#80 的收集腳本存在就用它 JSON 的
+    recommended_parallel（頂層整數，或 machines／hosts 清單中可連線者的加總）；腳本不存在或輸出不合格時以本機總量估算：
+    min(總核心數 // 2, 總記憶體 // 4 GiB)，至少 1；讀不到總記憶體時只看核心數。用總量而非目前可用量，
+    才不會把進行中團隊已用掉的資源扣兩次。"""
     script = resolve_script(cfg) if script is _AUTO else script
     if script and exists(script):
         try:
@@ -217,26 +226,38 @@ def capacity(cfg=None, script=_AUTO, run=None, exists=os.path.exists, cores=_AUT
         if isinstance(val, int) and val >= 0:
             return {"recommended_parallel": val, "source": "resources_script"}
     cores = (os.cpu_count() or 1) if cores is _AUTO else cores
-    mem = _mem_available() if mem_available is _AUTO else mem_available
+    mem = _mem_total() if mem_total is _AUTO else mem_total
     by_cores = max(1, cores // CORES_PER_ISSUE)
     rec = by_cores if mem is None else min(by_cores, mem // MEM_PER_ISSUE)
     return {"recommended_parallel": max(1, rec), "source": "estimate"}
 
 
 # ---- 計畫 ----
-def plan(q, live, fetch, cap):
-    """q：佇列；live：進行中的 issue 編號集合；fetch(n)→issue 關係（失敗丟例外）；cap：capacity() 的結果。
-    回傳 {"ready": [(n, slug, files)], "deferred": [{"issue","reason","blockers","hint"}], "capacity": cap}。"""
+def plan(q, live, fetch, cap, held=None):
+    """q：佇列；live：進行中的 issue 編號集合；fetch(n)→issue 關係（失敗丟例外）；cap：capacity() 的結果；
+    held：狀態表中不得再啟動的 issue {n: "in_progress"|"kept"|"done"}（kept 在 retry 時放行）。
+    回傳 {"ready": [(n, slug, files)], "deferred": [...], "skipped": [{"issue","reason","hint"}], "capacity": cap}。"""
     queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued")
-    deferred, info, edges = [], {}, {}
+    deferred, skipped, info, edges = [], [], {}, {}
+    held = held or {}
 
     def defer(n, reason, blk=()):
         deferred.append({"issue": n, "reason": reason, "blockers": list(blk), "hint": HINTS[reason]})
+
+    def skip(n, reason):
+        skipped.append({"issue": n, "reason": reason, "hint": SKIP_HINTS[reason]})
     for n in queued:
+        h = held.get(n)
+        if h and not (h == "kept" and q["issues"][n].get("retry")):
+            skip(n, h)
+            continue
         try:
             info[n] = fetch(n)
         except Exception:  # noqa: BLE001  讀不到就延後，不猜
             defer(n, "relations_unavailable")
+            continue
+        if str(info[n].get("state", "")).upper() == "CLOSED":
+            skip(n, "closed")
             continue
         edges[n] = blockers(info[n])
     cyc = find_cycles({n: b for n, (_, b) in edges.items()})
@@ -262,4 +283,4 @@ def plan(q, live, fetch, cap):
         ready.append((n, q["issues"][n]["slug"], files))
         busy.append((n, files))
     deferred.sort(key=lambda d: d["issue"])
-    return {"ready": ready, "deferred": deferred, "capacity": cap}
+    return {"ready": ready, "deferred": deferred, "skipped": skipped, "capacity": cap}
