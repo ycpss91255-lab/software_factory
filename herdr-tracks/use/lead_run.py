@@ -515,6 +515,12 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return {"blocker": "builder 沒有回報可辨識的 PR"}
+            try:
+                binding, bad = self._binding()   # 先記下驗收對象再跑閘門與審查（#313）：合併時逐項比對
+            except lead_io.GhError as e:
+                return {"blocker": f"讀取驗收對象失敗：{e}"}
+            if bad:
+                return {"gates_ok": False, "review": "return", "feedback": bad}
             gates = pr_gates.evaluate(self.snapshot(self.ctx["pr"]))
             if pr_gates.exit_code(gates) != 0:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
@@ -528,11 +534,28 @@ class Runner:
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
             ok, fb = review_result(results)
-            return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
+            res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
+            if binding:
+                res["binding"] = binding
+            return res
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
             return {"blocker": f"每輪重啟失敗：{e}"}
+
+    def _binding(self):
+        """驗收對象（#313）：回傳 (repo、PR 編號、base、完整 head SHA, 退回理由)。base 須為本次設定的 base、
+        head 分支須為本 issue 的分支，否則退回 builder。io 沒有 pr_binding 時回 (None, "")，真實 io 合併時會因缺綁定而拒絕。"""
+        fn = getattr(self.io, "pr_binding", None)
+        if not fn:
+            return None, ""
+        b, pr = fn(self.ctx["pr"]), self.ctx["pr"]
+        bad = []
+        if b.get("base") != self.base:
+            bad.append(f"PR #{pr} 的 base 是 {b.get('base') or '未知'}，應為 {self.base}")
+        if b.get("head_ref") != self.branch:
+            bad.append(f"PR #{pr} 的 head 分支是 {b.get('head_ref') or '未知'}，應為 {self.branch}")
+        return {k: b[k] for k in lead_io.BINDING_KEYS}, "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))
 
     # ---- 每輪重啟（#247）----
     def _issue_comments(self):

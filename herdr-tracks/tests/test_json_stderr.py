@@ -86,14 +86,15 @@ class ParseTolerantTest(unittest.TestCase):
         return lead_io.LeadIO("org/repo", "lead-acct", run=run, sleep=lambda s: None, poll_s=0)
 
     def test_find_pr_and_merge_with_hint_mixed_in(self):
-        lst = '[{"number":5,"body":"Closes #9","headRefOid":"abcdef1234567890"}]\n' + HINT
-        view = '{"state":"MERGED","headRefOid":"abcdef1234567890"}\n' + HINT
-        r = self._io(lst, view).merge(9)
+        sha = "abcdef1234567890" + "0" * 24   # 合併綁定完整 head SHA（#313）
+        lst = '[{"number":5,"body":"Closes #9","headRefOid":"%s"}]\n' % sha + HINT
+        view = '{"state":"MERGED","baseRefName":"agent","headRefOid":"%s"}\n' % sha + HINT
+        r = self._io(lst, view).merge(9, {"repo": "org/repo", "pr": 5, "base": "agent", "head_sha": sha})
         self.assertEqual(r["pr"], 5)
 
     def test_unparsable_output_raises_clear_error(self):
         with self.assertRaises(lead_io.GhError) as cm:
-            self._io("not json at all", "{}").merge(9)
+            self._io("not json at all", "{}").merge(9, {"repo": "org/repo", "pr": 5, "base": "agent", "head_sha": "a" * 40})
         self.assertIn("JSON", str(cm.exception))
 
 
