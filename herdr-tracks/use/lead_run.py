@@ -38,6 +38,7 @@ import lead_io  # noqa: E402
 import preflight  # noqa: E402
 import report  # noqa: E402
 import body_lint  # noqa: E402
+import policy  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
@@ -225,7 +226,8 @@ def _default_sh(argv, timeout=300):
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
-                 ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, patch_id_fn=None):
+                 ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, policy_file=None,
+                 patch_id_fn=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run   # 每輪重啟（#247）呼叫 herdr 用；測試注入假的
         self.clock = clock or time.time
@@ -234,6 +236,7 @@ class Runner:
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config   # 設定檔路徑（#174）：只傳路徑給 worktree-add.sh 與 cleanup.py，不傳 token
+        self.policy_file = policy_file   # 設定檔 [policy] file 的絕對路徑（#311）；None＝預設政策
         self.branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint   # 既有 issue 豁免與明確略過
         self.ignore_prs = {int(x) for x in ignore_prs}   # --ignore-pr：明確放棄的舊 PR（#216）
@@ -322,6 +325,8 @@ class Runner:
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
                  "--cwd", self.wt_path if role == "coding" else self.cwd, "--audit-file", self.audit_file]
+        if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
+            parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
     # ---- 任務文字 ----
@@ -946,7 +951,8 @@ def main(argv=None, run=None, home=None):
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
-                    ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None)
+                    ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
+                    policy_file=policy.config_file(cfg))
     if a.dry_run:
         out = plan(runner, acct["lead"])
         exempt = body_lint.is_exempt(a.issue, lint_since)
