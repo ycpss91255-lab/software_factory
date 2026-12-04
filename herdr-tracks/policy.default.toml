@@ -54,6 +54,12 @@ reason = "不得讀取或印出 token"
 [[commands.deny]]
 pattern = '\bgit\s+(?:config\b.*user\.email\s+(?!\S*users\.noreply\.github\.com)|remote\s+(?:set-url|add)\b)'
 reason = "不得改寫 commit 身分為非 noreply 信箱，或改 remote"
+[[commands.deny]]
+pattern = '\bgit\s+(?:-C\s+\S+\s+)*-c\s*user\.'
+reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，直接 git commit 即可（#222）"
+[[commands.deny]]
+pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)\S*\.box/\S+'
+reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；commit 只用單純的 git add <paths> 與 git commit（#222）"
 
 # ---- 指令：allow（需 deny 與內建檢查都通過）----
 # roles 省略＝所有角色；可寫的角色：lead、builder、tester、reviewer、researcher、supervisor、admin、coordinator

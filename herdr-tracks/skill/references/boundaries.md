@@ -52,6 +52,14 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 把 `git config user.email` 改成非 noreply 信箱、`git remote set-url／add` | 不洩露身分、不改 remote |
 | `git reset --hard`、`git clean -fd…`，且目前目錄不在可寫範圍 | 只允許在該 issue 的 worktree 內，不得動 `src` |
 
+## commit 的方式（#222）
+
+- builder 的 pane 已預設該帳號的 noreply 身分（`GIT_AUTHOR_*`／`GIT_COMMITTER_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`），所以**只用單純的 `git add <paths>` 與 `git commit`**。
+- **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
+- **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本）。一個 commit 一次 `git add` 加 `git commit`。
+- 複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：任一段未涵蓋就整體上報，deny 先於其他。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者一律上報。
+- 限制：環境變數是否被 codex／claude 傳進其沙箱的子行程，沒有實測確認；若 `git commit` 回報缺少身分，請上報而不是自行改設定。
+
 ## 介面（#157 的 hook 與預檢使用）
 
 ```python

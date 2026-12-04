@@ -252,6 +252,9 @@ class Runner:
         if role == "coding":
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
+            # builder 預設 noreply commit 身分（pane 環境變數），只需單純 git commit（#222）
+            gname, gemail = self.builder_identity()
+            argv += ["--git-name", gname, "--git-email", gemail]
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]
@@ -270,6 +273,19 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def builder_identity(self):
+        """builder 帳號的 (名稱, noreply 信箱)；io 查得到帳號 id 就用 <id>+<login>@…，查不到退回 <login>@…（不含任何真實個資）。"""
+        login = self.acct.get("builder")
+        look = getattr(self.io, "git_identity", None)
+        if look:
+            try:
+                got = look(login)
+                if isinstance(got, tuple) and len(got) == 2 and all(isinstance(x, str) and x for x in got):
+                    return got
+            except Exception:  # noqa: BLE001
+                pass
+        return login, f"{login}@users.noreply.github.com"
 
     def approve_cmd(self, name, kind, role):
         """給 lead 處理核准提示的指令（#205）：依政策判定後才回應，並留稽核紀錄；不含 token。"""
@@ -306,7 +322,7 @@ class Runner:
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - git push 一律用：git -c credential.helper= -c credential.helper='!f() {{ echo username=x-access-token; echo "password=$(gh auth token --user {user})"; }}; f' push origin <branch>
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit。PR 描述列出 red→green 的 commit 對。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
-- commit 單一職責、訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
+- commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""

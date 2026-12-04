@@ -104,6 +104,13 @@ class LeadIO:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
         return rc, out
 
+    def git_identity(self, login):
+        """帳號的 (名稱, noreply 信箱)：<id>+<login>@users.noreply.github.com（#222）；查詢以該 io 的帳號執行。"""
+        uid = self._gh("api", f"users/{login}", "--jq", ".id")[1].strip()
+        if not uid.isdigit():
+            raise GhError("取不到帳號 id")
+        return login, f"{uid}+{login}@users.noreply.github.com"
+
     def gh(self, *args):
         """唯讀查詢用的公開入口：以指定角色帳號執行 gh，回傳輸出文字；失敗丟 GhError（#164）。"""
         return self._gh(*args)[1]
