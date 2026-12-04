@@ -132,6 +132,65 @@ class PruneLayoutTest(PruneCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree", "238")))
 
+    def test_issue_option_removes_detached_verification_tree_and_folder(self):
+        """tester 的拋棄式驗證 worktree（detached）也在 issue 資料夾裡，整組清理要一起處理。"""
+        a = self.new_wt("feat/238-a", issue="238")
+        self.merge_into_main("feat/238-a")
+        verify = os.path.join(self.ws, "worktree", "238", "verify")
+        git(self.src, "worktree", "add", "-q", "--detach", verify, "main")
+        p = self.prune("--issue", "238")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(os.path.exists(verify))
+        self.assertFalse(self.listed(verify))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree", "238")))
+        self.assertIn("刪除 2 個", p.stdout)
+
+    def test_detached_tree_with_changes_or_unpushed_commits_is_kept(self):
+        a = self.new_wt("feat/238-a", issue="238")
+        self.merge_into_main("feat/238-a")
+        dirty = os.path.join(self.ws, "worktree", "238", "dirty")
+        git(self.src, "worktree", "add", "-q", "--detach", dirty, "main")
+        with open(os.path.join(dirty, "x.txt"), "w", encoding="utf-8") as f:
+            f.write("wip\n")
+        ahead = os.path.join(self.ws, "worktree", "238", "ahead")
+        git(self.src, "worktree", "add", "-q", "--detach", ahead, "main")
+        self.commit(ahead, "y", "unpushed")
+        p = self.prune("--issue", "238")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(os.path.isdir(dirty))
+        self.assertTrue(os.path.isdir(ahead))
+        self.assertIn("未提交", p.stderr)
+        self.assertIn("未推送", p.stderr)
+        self.assertTrue(os.path.isdir(os.path.join(self.ws, "worktree", "238")))
+
+    def test_detached_tree_is_ignored_without_issue_option(self):
+        verify = os.path.join(self.ws, "worktree", "238", "verify")
+        os.makedirs(os.path.dirname(verify))
+        git(self.src, "worktree", "add", "-q", "--detach", verify, "main")
+        self.assertEqual(self.prune().returncode, 0)
+        self.assertTrue(os.path.isdir(verify))
+
+    def test_legacy_trees_are_marked_in_output(self):
+        old = self.new_wt("feat/238-old", legacy=True)
+        new = self.new_wt("feat/238-new", issue="238")
+        self.merge_into_main("feat/238-old")
+        self.merge_into_main("feat/238-new")
+        dry = self.prune("--dry-run")
+        legacy_lines = [l for l in dry.stdout.splitlines() if old in l]
+        new_lines = [l for l in dry.stdout.splitlines() if new in l]
+        self.assertTrue(legacy_lines and all("舊結構" in l for l in legacy_lines), dry.stdout)
+        self.assertTrue(new_lines and not any("舊結構" in l for l in new_lines), dry.stdout)
+        done = self.prune()
+        self.assertTrue([l for l in done.stdout.splitlines() if l.startswith("已刪除：") and old in l and "舊結構" in l], done.stdout)
+
+    def test_legacy_kept_warning_is_marked_too(self):
+        old = self.new_wt("feat/238-old", legacy=True)
+        self.merge_into_main("feat/238-old")
+        with open(os.path.join(old, "dirty.txt"), "w", encoding="utf-8") as f:
+            f.write("wip\n")
+        p = self.prune()
+        self.assertIn("舊結構", p.stderr)
+
     def test_script_has_no_recursive_rm(self):
         with open(os.path.join(SCRIPTS, "worktree-prune.sh"), encoding="utf-8") as f:
             code = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
