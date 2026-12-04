@@ -98,7 +98,8 @@ class CommandTest(unittest.TestCase):
         return policy.decide_command(P(), role, cmd, CTX, **kw)[0]
 
     def test_allowed_everyday_commands(self):
-        for c in ("git status", "git add herdr-tracks/tools/x.py", "git commit -m 'x (#1)'",
+        self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")   # builder 的 commit 改經 commit_tdd.py（#303）
+        for c in ("git status", "git add herdr-tracks/tools/x.py",
                   "python3 -I herdr-tracks/use/push_branch.py --config /c/config.toml --worktree /w/demo_ws/.worktree/feat-1-x",
                   "python3 -I -m unittest discover -s herdr-tracks/tests",
                   "git merge origin/agent",

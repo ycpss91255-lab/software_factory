@@ -110,6 +110,13 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 - 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
 - token 不寫進任何檔案、不傳到遠端機器。
 - git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
+- builder 的 commit 只用固定參數的腳本（#303）：先 `git add <paths>`，用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box` 的檔案，再執行
+
+```
+python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>
+```
+
+  訊息先過 `commit_lint`，身分固定為 pane 預設的 noreply 信箱，不帶 `--amend`、`--no-verify`、`-a`；builder 直接 `git commit` 一律被政策拒絕。改檔不用 `sed -i`、`perl -i` 或 `>`、`tee` 改寫，測試記錄只寫到 `<ws>/.box`（不寫 `/tmp`）。
 - builder 推送自己的 feature 分支只用固定參數的腳本（#295）：
 
 ```

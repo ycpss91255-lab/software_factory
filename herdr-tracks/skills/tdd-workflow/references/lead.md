@@ -44,6 +44,13 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`，閘門或審查連續失敗超過上限仍照上方「上報」以 `unrecoverable`（`ready-for-human`）上報。
 - **整組關閉的關係：** 每輪取代關閉是 `cleanup.md`「完成即關閉、整組一次關閉」（#233）唯一的例外；PR 關閉後的整組關閉仍關閉最後一輪的 agent 與 builder，並一起刪位置表。
 
+## 審查結果綁定 patch-id（#307）
+審查結果綁定 PR diff 的 patch-id：只是 merge 進基底分支、diff 內容沒變時沿用原審查結果，不重開 reviewer 與 tester；內容一變就照「每輪重啟（#247）」重審。由 lead 程式判定（`Runner.reuse_round`、`round_restart.patch_id`／`reusable_verdict`），不靠文字約定。
+- **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
+- **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
+- **比對：** 閘門通過、重啟檢查之前先比對：rnd 之前最近一輪有結果的記錄，同一個 PR 且 patch-id 相同就沿用該輪結果（含退回的回饋），本輪記錄 `reused_from`，不關閉、不啟動任何 reviewer 或 tester，並在 issue 留沿用的交接留言（`phase=review`、`role=supervisor`，說明沿用哪一輪與 patch-id，機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`；不是 `review-round` 標記，這一輪沒有啟動 agent）。只看最近一輪：內容改過又改回原樣仍要重審。
+- **不沿用：** patch-id 不同、PR 不同、算不出來（worktree 不在、不是 git repo、找不到基底、diff 為空）一律走每輪重啟；狀態檔遺失時沒有可比對的記錄，也走重啟。重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。沿用之後的下一輪重啟，被取代的 agent 記為實際執行的那一輪。沿用的退回仍計入 `fix_rounds` 上限。
+
 ## 啟動（全部用 herdr）
 一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
@@ -138,6 +145,6 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。結束碼 3（政策未涵蓋、信任資料夾、解析不出指令）依「上報」處理，需要使用者決定。
-- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`（任務文字已帶入實際路徑），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體與 builder 的 `accept.py --pr` 是明確拒絕（送 `esc`），不會上報。
+- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - 每次判定都寫入 `<box>/approvals-<issue>.jsonl`，完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要）。讀取紀錄失敗不影響完成。
-- 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git`，commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
+- 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
