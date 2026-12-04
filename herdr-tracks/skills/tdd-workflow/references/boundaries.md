@@ -6,7 +6,7 @@
 |---|---|---|
 | allow | 明確允許 | 批准 |
 | deny | 明確禁止，附理由 | 拒絕（送 `esc`），agent 改用允許的寫法 |
-| uncovered | 政策沒涵蓋 | **不再一律上報**：只影響本 issue worktree 或 `<box>`、可還原、無對外寫入 → 自動放行並記錄；違反 contract → 拒絕附原因；固定的重大清單 → 才上報 |
+| uncovered | 政策沒涵蓋 | **不再一律上報**：只影響本 issue worktree 或 `<box>`、可還原、無對外寫入 → 自動放行並記錄；違反 contract 或非重大 → 拒絕（送 `esc`），理由指向允許的做法；只有固定的重大清單才上報 |
 
 被拒絕或未涵蓋時（#295）：**不要請人手動核准單一指令**。改用政策允許的寫法（例如推送用 `push_branch.py`、測試照原樣跑全套）；確實需要新規則時，在 blocked 回報引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補哪一條。未涵蓋的理由訊息本身也會帶這段指引。
 
@@ -171,8 +171,8 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|
-| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny 或違反 contract → 送 `esc` 並記錄；重大清單（含解析不出、無法判定）→ 不按鍵、上報 |
-| 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny → `esc`；未涵蓋或解析不出路徑 → 不按鍵、上報 |
+| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報 |
+| 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny、可讀範圍外（`outside_read`）或解析不出路徑 → `esc`（#305） |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
 - 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
@@ -182,7 +182,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 ## 未涵蓋指令的程式分類（#305）
 
-原則：非重大的事由 agent 依 contract（目標 repo 的 `AGENTS.md` 與本政策檔）自行處理，不問使用者；只有固定、由程式判定的重大事項才上報。實作在 `shared/uncovered.py`（`classify`），由 `approvals.py` 在核准提示時呼叫；清單寫在程式內，不放政策檔，複製出去的政策檔不能放寬。複合指令逐段判定、取最嚴格（allow < 自動放行 < 上報 < 拒絕）；串接中的 `cd` 會更新後續各段的目前目錄。
+原則：**非重大的事不得交給人**（owner 原則）。agent 依 contract（目標 repo 的 `AGENTS.md` 與本政策檔）自行處理；只有固定、由程式判定的重大事項才上報。實作在 `shared/uncovered.py`（`classify`），由 `approvals.py` 在核准提示時呼叫；清單寫在程式內，不放政策檔，複製出去的政策檔不能放寬。複合指令逐段判定、取最嚴格（allow < 自動放行 < 上報 < 拒絕）；串接中的 `cd` 會更新後續各段的目前目錄。
 
 **自動放行（`auto`／`local`）**——全部成立才放行，並追加到 `<box>/approvals-<issue>.jsonl`：
 - 程式在已知效果的白名單：唯讀工具（`find`（不帶 `-exec`／`-delete`／`-fprint`）、`jq`、`cut`、`tr`、`realpath`…）與本機檔案工具（`mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir`、`ln`（不含 `-s`）、`chmod`、`tee`），或 `git -C <本 issue 的 worktree> …` 去掉 `-C` 後政策允許。
@@ -200,21 +200,27 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣 |
 | `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
 
+**未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 與 `git commit`、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。
+
+| 規則 | 條件 |
+|---|---|
+| `unverifiable` | 程式無法判定效果：變數或指令展開（`$`、反引號）、`~user`、大括號展開、子 shell 與行程替換 `<( )`、指令前的環境變數設定、行內程式碼（`python3 -c`）、直譯器與包裝程式（`python`、`node`、`bash`、`sed`、`awk`、`make`、`env`、`xargs`…）、未知程式、政策沒放行的 git 子命令（git 的設定與 ref 在 `<ws>/src/.git`）、建立符號連結（`ln -s`、`cp -s`）、`find -exec／-delete`、引號不平衡、解析不出的提示 |
+| `network` | 對外連線：`curl`、`wget`、`ssh`、`scp`、`rsync`、套件管理器（`pip`、`npm`…）、`docker`、`git clone` |
+| `github_write` | 本 repo 內政策沒放行的 `gh` 指令；自己 issue／PR 的留言等仍照政策檔判定 |
+| `outside_read` | 讀取可讀範圍以外的位置，或 `cd` 到範圍外 |
+| `push_branch` | 推送 feature 分支的其他寫法（只經 `push_branch.py`） |
+
 **重大清單 → 上報（固定，`uncovered.MAJOR`；測試強制本表與程式一致）：**
 
 | 規則 | 條件 |
 |---|---|
-| `push` | `git push`（含預設分支、刪除遠端分支；政策沒放行的推送寫法） |
-| `remote_delete` | 刪除遠端資源：`gh … delete／remove`、`DELETE` 方法 |
+| `push` | 推送到預設分支或 `main`（`agent`、`main`、`master` 或 ctx 的 base） |
+| `remote_delete` | 刪除遠端資源：`gh … delete／remove`、`DELETE` 方法、`git push --delete`／`:ref`／`--mirror`／`--prune` |
 | `repo_settings` | 改 repo 設定：`gh repo／ruleset／secret／variable／label／release／workflow／run／cache／project／gist…`、`git remote` |
 | `external_repo` | 對其他 repo 留言或寫入：`gh` 的 `-R`／`--repo`／網址指向本 issue 以外的 repo（**政策允許的 `gh pr／issue comment` 也檢查**；`approvals.py --repo` 由 `lead_run` 帶入） |
-| `github_write` | 其他政策沒放行的 `gh` 指令（GitHub 都是對外寫入） |
 | `spend_credentials` | 花費或憑證：發佈套件（`npm publish`、`twine`…）、雲端 CLI（`aws`、`gcloud`、`az`、`terraform`、`kubectl`…）、`gh codespace`、`gh auth`、`ssh-keygen`、`gpg` |
 | `system` | 系統權限與其他行程：`sudo`、`kill`、`systemctl`、`crontab`、`chown`… |
-| `network` | 對外連線：`curl`、`wget`、`ssh`、`scp`、`rsync`、套件管理器（`pip`、`npm`…）、`docker`、`git clone` |
-| `outside_workspace` | 工作區外的路徑：寫入目標不在本 issue worktree 或 `<box>`、讀取目標不在可讀範圍、`cd` 到範圍外（含 `..`、符號連結、絕對路徑解析後在外面） |
-| `unverifiable` | 程式無法判定效果：變數或指令展開（`$`、反引號）、`~user`、大括號展開、子 shell 與行程替換 `<( )`、指令前的環境變數設定、行內程式碼（`python3 -c`）、直譯器與包裝程式（`python`、`node`、`bash`、`sed`、`awk`、`make`、`env`、`xargs`…）、未知程式、政策沒放行的 git 子命令（git 的設定與 ref 在 `<ws>/src/.git`，不只影響本 worktree）、建立符號連結（`ln -s`、`cp -s`）、`find -exec／-delete`、引號不平衡 |
+| `outside_workspace` | 寫入本 issue worktree 與 `<box>` 以外的位置（不可還原；含 `..`、符號連結、絕對路徑解析後在外面） |
 
-- `unverifiable` 讓「效果看不出來」的指令也上報，超出「只有重大才上報」的字面：自動放行是白名單，不是「不在重大清單就放行」。要讓某個常用指令不再上報，就在政策檔補一條 allow（改政策屬於決策，#124）。
-- 上報與拒絕的理由都帶規則 id；上報理由開頭指向政策檔（#295：不要請人手動核准單一指令）。
-- 限制：同上「以指令文字判斷的輔助防線」；行內程式碼、腳本內部的呼叫看不到，所以一律 `unverifiable`。
+- 自動放行是白名單，不是「不在重大清單就放行」；但白名單以外的非重大指令也不交給人，而是拒絕並指向替代做法。要讓某個常用指令直接放行，就在政策檔補一條 allow（改政策屬於決策，#124）。
+- 限制：同上「以指令文字判斷的輔助防線」；行內程式碼、腳本內部的呼叫看不到，所以一律 `unverifiable` 拒絕。
