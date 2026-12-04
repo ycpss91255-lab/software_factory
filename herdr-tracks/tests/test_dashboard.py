@@ -390,6 +390,17 @@ class BoardTest(Base):
         self._mod("ht_exp_bad_324", plan=lambda *a, **k: None, load_queue=boom)
         self.assertEqual(d.expand_summary(self.state, sample, 1, module="ht_exp_bad_324"), "n/a")
 
+    def test_expand_uses_real_module_queue_and_capacity(self):
+        import expand
+        d = D()
+        q = expand.load_queue(self.state)
+        expand.enqueue(q, [(8, "a"), (9, "b")], {})
+        expand.save_queue(self.state, q)
+        sample = {"hosts": [{"name": "local", "local": True, "reachable": True, "reason": None, "recommended_parallel": 1}]}
+        # expand.capacity：名額 = 派工主機的 recommended_parallel（已反映執行中團隊，不再減進行中數）
+        self.assertEqual(d.expand_summary(self.state, sample, 1), "排隊 2、名額 1、可展開 1")
+        self.assertEqual(d.expand_summary(self.state, None, 1), "排隊 2、名額 n/a")
+
     def test_resource_transitions_are_notified_once(self):
         h = FakeHerdr()
         down = {"hosts": [{"name": "gpu1", "reachable": False, "reason": "timeout"}]}
