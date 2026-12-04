@@ -383,6 +383,24 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
+def check_roles(add, cfg):
+    """角色分配（#88、#308）：[roles] 設定有誤為 ✗；review 與 coding 同廠牌為 ✗（reviewer 與 builder 的盲點會重疊）。"""
+    try:
+        kinds = roles.load_roles(cfg)
+        bad = roles.check_vendor(cfg)
+    except ValueError as e:
+        add(False, "角色分配", str(e), "修正 [roles] 的角色名稱與 agent（claude、codex、agy；見 references/config.md）")
+        return
+    for a, b in roles.VENDOR_SEPARATION:
+        name = f"廠牌分離：{a}≠{b}"
+        hit = [v for v in bad if v[:2] == (a, b)]
+        if hit:
+            add(False, name, f"{a} 與 {b} 都是 {kinds[a]}（{hit[0][2]}），reviewer 與 builder 的盲點會重疊",
+                f"在 [roles] 把 {b} 改成與 {a} 不同廠牌的 agent（例：{a} = \"codex\" 時 {b} = \"claude\" 或 \"agy\"）")
+        else:
+            add(True, name, f"{kinds[a]} ≠ {kinds[b]}")
+
+
 def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=None):
     """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
     上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
@@ -526,11 +544,15 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         add(rc == 0, "herdr server 可連線", "" if rc == 0 else err[:80], "啟動 herdr 並確認在 herdr pane 內（HERDR_ENV=1）")
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
+    check_roles(add, cfg)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
     check_policy(add, cfg, settings_files)
     # agent CLIs
-    need = set(cfg.get("roles", {"x": "claude"}).values()) | {"claude"}
+    try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
+        need = {roles.canonical_agent(r, a) for r, a in (cfg.get("roles") or {}).items()} | {"claude"}
+    except ValueError:   # 已由 check_roles 列為 ✗；這裡只檢查一定會用到的 claude
+        need = {"claude"}
     for k in sorted(need):
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
     if wsc.get("ws_dir"):
