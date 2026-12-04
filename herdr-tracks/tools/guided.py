@@ -77,3 +77,15 @@ def question_item(name, version, questions, question):
     """建立帶題目的 init 項目；check 看 <ws>/.herdr-tracks/settings/ 是否已有答案，apply 永遠拒絕（答案只來自使用者）。"""
     qs = tuple(questions)
     return init.Item(name, version, _check(qs), question, _no_apply, questions=qs)
+
+
+def settings_path(ws, key):
+    raise NotImplementedError
+
+
+def status(ctx, questions):
+    raise NotImplementedError
+
+
+def write_answers(ctx, pairs):
+    raise NotImplementedError
