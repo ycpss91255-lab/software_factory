@@ -57,7 +57,7 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(p["allowed"])
         self.assertIn(["herdr", "tab", "close", "w1:t7"], cmds(p))
         self.assertNotIn(["herdr", "tab", "close", "w1:t1"], cmds(p))
-        self.assertIn(["bash", PRUNE, "<ws>", "--branch", "feat/7-demo"], cmds(p))
+        self.assertIn(["bash", PRUNE, "<ws>", "--issue", "7"], cmds(p))   # 同 issue 整個資料夾一次清理（#238）
 
     def test_other_issues_and_user_agents_untouched(self):
         p = mkplan(agents=[agent("i70-claude-sup", "w1:p5", "w1:t70"), agent("my-claude", "w1:p6", "w1:t1")],
@@ -97,11 +97,30 @@ class PlanTest(unittest.TestCase):
         self.assertIn("rmdir /s /q", item[0]["command"][-1])
         self.assertIn("feat-7-demo", item[0]["command"][-1])
 
+    def test_non_standard_branch_falls_back_to_branch_option(self):
+        p = mkplan(branch="chore/herdr-templates")
+        self.assertIn(["bash", PRUNE, "<ws>", "--branch", "chore/herdr-templates"], cmds(p))
+
+    def test_remote_worktree_new_layout_removed_and_empty_issue_dir_dropped(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\worktree\\7\\demo")
+        item = [i for i in p["items"] if i["kind"] == "remote_worktree"]
+        self.assertEqual(len(item), 1)
+        cmd = item[0]["command"][-1]
+        self.assertIn('rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"', cmd)
+        self.assertIn('rmdir "work\\proj_ws\\worktree\\7"', cmd)          # 空的 issue 資料夾（非遞迴，非空就留下）
+        self.assertIn('work\\proj_ws\\worktree\\7\\demo', item[0]["verify"][-1])
+
+    def test_remote_worktree_one_level_under_worktree_is_refused(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box", remote_worktree="work\\proj_ws\\worktree\\7")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
+        self.assertTrue(any("worktree" in s["reason"] and "<issue>" in s["reason"] for s in p["skipped"]))
+
     def test_remote_worktree_must_be_under_worktree_dir(self):
         p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
                    remote_worktree="work\\proj_ws\\src")
         self.assertFalse([i for i in p["items"] if i["kind"] == "remote_worktree"])
-        self.assertTrue(any("不在 .worktree" in s["reason"] for s in p["skipped"]))
+        self.assertTrue(any("不在 worktree\\<issue>\\<slug>" in s["reason"] for s in p["skipped"]))
 
     def test_no_remote_worktree_without_machine(self):
         p = mkplan(remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
