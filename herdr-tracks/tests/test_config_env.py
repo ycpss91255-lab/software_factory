@@ -39,12 +39,16 @@ class RunnerConfigEnvTest(unittest.TestCase):
         add = [c for c in cmds if any("worktree-add.sh" in x for x in c)][0]
         self.assertNotIn("HERDR_TRACKS_CONFIG", " ".join(add))
 
-    def test_worktree_add_keeps_wt_dir_env_too(self):
-        r, d, cmds = make(self.tmp, config="/c/c.toml", wt_dir=".wt")
+    def test_worktree_add_never_sets_dir_name_env(self):
+        r, d, cmds = make(self.tmp, config="/c/c.toml")
         r.ensure_worktree()
         add = [c for c in cmds if any("worktree-add.sh" in x for x in c)][0]
-        self.assertIn("WT_DIR_NAME=.wt", add)
+        self.assertNotIn("WT_DIR_NAME", " ".join(add))   # 目錄固定為 worktree/<issue>/<slug>（#238）
         self.assertIn("HERDR_TRACKS_CONFIG=/c/c.toml", add)
+
+    def test_runner_no_longer_accepts_wt_dir(self):
+        with self.assertRaises(TypeError):
+            make(self.tmp, wt_dir=".wt")
 
     def _cleanup_cmd(self, **kw):
         r, d, cmds = make(self.tmp, io=FakeIO(), **kw)
@@ -93,6 +97,6 @@ class RunnerWtBaseEnvTest(unittest.TestCase):
         self.assertIn("WT_BASE=agent", add)
 
     def test_wt_base_coexists_with_other_env(self):
-        add = self._add(base="agent", config="/c/c.toml", wt_dir=".wt")
-        for e in ("WT_BASE=agent", "HERDR_TRACKS_CONFIG=/c/c.toml", "WT_DIR_NAME=.wt"):
+        add = self._add(base="agent", config="/c/c.toml")
+        for e in ("WT_BASE=agent", "HERDR_TRACKS_CONFIG=/c/c.toml"):
             self.assertIn(e, add)

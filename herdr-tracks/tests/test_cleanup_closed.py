@@ -111,7 +111,8 @@ class RealGitTest(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", remote, src], check=True, capture_output=True)
         git(src, "commit", "-q", "--allow-empty", "-m", "init")
         git(src, "push", "-q", "origin", "HEAD:main")
-        self.wt = os.path.join(self.ws, ".worktree", "feat-7-demo")
+        self.wt = os.path.join(self.ws, "worktree", "7", "demo")
+        os.makedirs(os.path.dirname(self.wt))
         git(src, "worktree", "add", "-q", "-b", "feat/7-demo", self.wt)
         git(self.wt, "commit", "-q", "--allow-empty", "-m", "work")
 
@@ -126,6 +127,25 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_dirty_worktree_is_refused_even_when_pushed(self):
+        git(self.wt, "push", "-q", "origin", "feat/7-demo")
+        open(os.path.join(self.wt, "new.txt"), "w").write("x")
+        self.assertTrue([x for x in self.check() if "未提交" in x])
+
+
+class LegacyLocationTest(RealGitTest):
+    """過渡期：worktree 還在舊位置 .worktree/<分支> 時，未提交內容檢查照樣有效。"""
+
+    def setUp(self):
+        super().setUp()
+        src = os.path.join(self.ws, "src")
+        git(src, "worktree", "remove", "--force", self.wt)
+        self.wt = os.path.join(self.ws, ".worktree", "feat-7-demo")
+        os.makedirs(os.path.dirname(self.wt))
+        git(src, "branch", "-D", "feat/7-demo")
+        git(src, "worktree", "add", "-q", "-b", "feat/7-demo", self.wt)
+        git(self.wt, "commit", "-q", "--allow-empty", "-m", "work")
+
+    def test_dirty_legacy_worktree_is_refused(self):
         git(self.wt, "push", "-q", "origin", "feat/7-demo")
         open(os.path.join(self.wt, "new.txt"), "w").write("x")
         self.assertTrue([x for x in self.check() if "未提交" in x])

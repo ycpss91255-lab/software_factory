@@ -77,10 +77,19 @@ def load(path=None):
             raise ValueError(f"[trust] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
         if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
             raise ValueError(f"[trust].{role} 必須是字串清單")
+    trust_rm = raw.get("trust_remove", {})
+    if not isinstance(trust_rm, dict):
+        raise ValueError("[trust_remove] 必須是表")
+    for role, pats in trust_rm.items():
+        if role not in TRUST_ROLES:
+            raise ValueError(f"[trust_remove] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
+        if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+            raise ValueError(f"[trust_remove].{role} 必須是字串清單")
     cmds = raw.get("commands", {})
     return {"version": 1, "source": path,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
+            "trust_remove": {k: list(v) for k, v in trust_rm.items()},
             "commands": {"deny": _rules(cmds, "deny"), "allow": _rules(cmds, "allow")}}
 
 
@@ -98,30 +107,43 @@ def _tnorm(p):
     return p.rstrip("/") or "/"
 
 
-def decide_trust(pol, role, path, ctx):
+def _seg_match(exp, target):
+    """逐段比對：樣式中的 `*` 代表「正好一層」子資料夾（不可為空、`.`、`*`）；其餘段必須完全相同。"""
+    es, ts = exp.split("/"), target.split("/")
+    if len(es) != len(ts):
+        return False
+    for e, t in zip(es, ts):
+        if e == "*":
+            if t in ("", ".", "*"):
+                return False
+        elif e != t:
+            return False
+    return True
+
+
+def decide_trust(pol, role, path, ctx, remove=False):
     """角色可否對 path 寫入或移除信任記錄 -> (allow|deny, 理由)。
-    政策檔 [trust] 每個角色一組樣式：`{ws}` 等佔位依 ctx 展開；結尾 `/*` 代表「正好一層子資料夾」。
+    政策檔 [trust] 每個角色一組樣式：`{ws}` 等佔位依 ctx 展開；每個 `*` 代表「正好一層」子資料夾
+    （lead 的 `{ws}/worktree/*/*` ＝ <issue>/<slug> 兩層，#238）。remove=True 時另外適用 [trust_remove]
+    （過渡期：只准移除舊結構 `.worktree/<分支>` 的信任記錄，不准寫入）。
     沒有該角色的項目、含 `..`、ctx 缺佔位時一律 deny。"""
-    pats = pol.get("trust", {}).get(role)
+    pats = list(pol.get("trust", {}).get(role) or [])
+    if remove:
+        pats += list(pol.get("trust_remove", {}).get(role) or [])
     if not pats:
         return "deny", f"角色 {role} 不可寫入信任記錄（只有 init 與 lead 可以，範圍見政策檔 [trust]）"
     if ".." in path.replace("\\", "/").split("/"):
         return "deny", f"{path} 含 ..，拒絕"
     target = _tnorm(path)
-    ctx = {"worktree_dir": ".worktree", **ctx}
     for pat in pats:
         try:
             exp = _tnorm(pat.format(**ctx))
         except KeyError:
             continue
-        if exp.endswith("/*"):
-            parent = exp[:-2]
-            head, _, tail = target.rpartition("/")
-            if head == parent and tail not in ("", ".", "*"):
-                return "allow", ""
-        elif target == exp:
+        if _seg_match(exp, target):
             return "allow", ""
-    return "deny", f"角色 {role} 不可信任 {path}（範圍見政策檔 [trust]；lead 只管自己的 worktree，init 只信任工作區根與 src）"
+    return "deny", (f"角色 {role} 不可信任 {path}（範圍見政策檔 [trust]；lead 只管自己的 worktree，"
+                    "路徑必須是 <ws>/worktree/<issue>/<slug> 恰好兩層；init 只信任工作區根與 src）")
 
 
 # ---- 路徑 ----

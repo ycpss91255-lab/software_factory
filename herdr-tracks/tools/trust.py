@@ -5,7 +5,7 @@
 寫前備份（<檔>.bak-<戳>）、冪等（已信任就不動）、保留其他設定、不寫任何 token。
 
 角色分權（#180）：--role init（owner 一次性同意，只可信任 --ws 的工作區根與 src）、--role lead（只可管自己建立的
-`<ws>/.worktree/<名稱>`）；其他角色一律拒絕（結束碼 2）。範圍由政策檔 [trust] 定義（policy.decide_trust）。
+`<ws>/worktree/<issue>/<slug>`；舊結構 `.worktree/<名稱>` 只能移除）；其他角色一律拒絕（結束碼 2）。範圍由政策檔 [trust] 定義（policy.decide_trust）。
 沒給 --role 且沒給 --auto-config 時視為 owner 手動執行（舊行為，不限路徑）；--auto-config 一律以 lead 執行。
 """
 import argparse
@@ -230,21 +230,21 @@ def _auto_settings(cfg_path):
 
 
 def _cfg_workspace(cfg_path):
-    """設定檔的 [workspace]：回傳 (ws_dir 或 None, worktree_dir)。"""
+    """設定檔的 [workspace]：回傳 ws_dir 或 None（worktree 目錄固定為 <ws>/worktree，#238；舊的 worktree_dir 設定不再生效）。"""
     with open(cfg_path, "rb") as f:
         w = tomllib.load(f).get("workspace") or {}
     ws = w.get("ws_dir")
-    return (os.path.expanduser(ws) if ws else None), w.get("worktree_dir", ".worktree")
+    return os.path.expanduser(ws) if ws else None
 
 
-def _authorize(role, path, ws, wt_dir, explicit):
+def _authorize(role, path, ws, explicit, remove=False):
     """角色可否寫入或移除 path 的信任記錄；回傳 None 表示允許，否則回傳拒絕理由。"""
     if role == "init" and not explicit and not ws:
         return None                         # 舊行為：owner 手動執行，不限路徑
     if not ws:
         return f"角色 {role} 需要 --ws（或設定檔 [workspace] ws_dir）才能判定可信任的範圍"
     try:
-        verdict, why = policy.decide_trust(policy.load(), role, path, {"ws": ws, "worktree_dir": wt_dir})
+        verdict, why = policy.decide_trust(policy.load(), role, path, {"ws": ws}, remove=remove)
     except (OSError, ValueError) as e:
         return f"讀不到政策檔：{e}"
     return None if verdict == "allow" else why
@@ -252,14 +252,13 @@ def _authorize(role, path, ws, wt_dir, explicit):
 
 def main(argv=None, out=print):
     ap = argparse.ArgumentParser(description="預先信任 workspace（預設 dry-run）")
-    ap.add_argument("--path", required=True, help="要信任的絕對路徑（<name>_ws 或其 .worktree 的上層）")
+    ap.add_argument("--path", required=True, help="要信任的絕對路徑（<name>_ws、其 src，或 <name>_ws/worktree/<issue>/<slug>）")
     ap.add_argument("--kinds", default=",".join(KINDS), help="claude,codex,agy（逗號分隔）")
     ap.add_argument("--home", default=os.path.expanduser("~"))
     ap.add_argument("--apply", action="store_true", help="明確同意：實際寫入（寫前備份）")
     ap.add_argument("--remove", action="store_true", help="移除該路徑本身的信任記錄（預設 dry-run，加 --apply 才寫）")
     ap.add_argument("--role", help="寫入者角色：init（owner，信任工作區根與 src）、lead（只管自己的 worktree）；其他角色拒絕")
     ap.add_argument("--ws", help="<name>_ws 工作區根（角色範圍的基準；沒給時用 --auto-config 設定檔的 [workspace] ws_dir）")
-    ap.add_argument("--wt-dir", default=".worktree", help="worktree 資料夾名稱（預設 .worktree）")
     ap.add_argument("--auto-config", help="設定檔；其 [trust] auto_worktrees=true 且路徑在 roots 之下才寫入（建立 worktree 時用，#168）")
     a = ap.parse_args(argv)
     if not (a.path.startswith("/") or (len(a.path) > 2 and a.path[1] == ":")):
@@ -268,18 +267,18 @@ def main(argv=None, out=print):
     kinds = [k for k in a.kinds.split(",") if k]
     explicit = a.role is not None
     role = a.role or ("lead" if a.auto_config else "init")
-    ws, wt_dir = (os.path.expanduser(a.ws) if a.ws else None), a.wt_dir
+    ws = os.path.expanduser(a.ws) if a.ws else None
     if a.auto_config:
         if role != "lead":
             out("✗ --auto-config 只能以 lead 角色執行（建立 worktree 時自動信任）")
             return 2
         try:
             auto, roots, kinds = _auto_settings(a.auto_config)
-            cws, cwt = _cfg_workspace(a.auto_config)
+            cws = _cfg_workspace(a.auto_config)
         except (OSError, ValueError) as e:
             out(f"✗ 讀不到設定檔 [trust]：{e}")
             return 2
-        ws, wt_dir = ws or cws, cwt
+        ws = ws or cws
         if not auto:
             out(f"此路徑尚未信任：{a.path}（[trust] auto_worktrees 未開啟；agent 第一次啟動會卡在信任提示。"
                 "要自動信任請在 init 時把 auto_worktrees 設為 true，或手動執行 trust.py --apply）")
@@ -288,7 +287,7 @@ def main(argv=None, out=print):
             out(f"✗ {a.path} 不在 [trust] roots 之下，拒絕寫入")
             return 2
         a.apply = True                      # 設定檔的 auto_worktrees = true 即為使用者的明確同意
-    denied = _authorize(role, a.path, ws, wt_dir, explicit or bool(a.auto_config))
+    denied = _authorize(role, a.path, ws, explicit or bool(a.auto_config), remove=a.remove)
     if denied:
         out(f"✗ {denied}")
         return 2

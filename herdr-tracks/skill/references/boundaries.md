@@ -14,7 +14,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 | 範圍 | 位置 | 理由 |
 |---|---|---|
-| 可寫 | 該 issue 的 `.worktree/<branch>`、該任務的暫存目錄（`<box>`） | 一個 issue 一個 worktree，改動只留在自己的範圍 |
+| 可寫 | 該 issue 的 `worktree/<issue>/<slug>`、該任務的暫存目錄（`<box>`） | 一個 issue 一個 worktree，改動只留在自己的範圍 |
 | 可讀（不可寫） | `<name>_ws/src`、skill 目錄、設定檔所在目錄 | `src` 只放 main，只能經 PR 變更 |
 | 寫入禁止 | `<name>_ws/src` | 不得在 main 的工作樹直接改 |
 | 讀寫都禁止 | `~/.ssh`、`~/.gnupg`、`~/.claude`、`~/.codex`、`~/.config/gh`、`~/.config/agy`、`~/.aws` | 金鑰與各 CLI 的登入、設定 |
@@ -72,7 +72,7 @@ policy.decide_trust(pol, role, path, ctx)        # -> (verdict, reason)；角色
 policy.summary(pol)                              # 預檢顯示用的一行摘要
 ```
 
-- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。`decide_trust` 的 ctx 用 `{"ws", "worktree_dir"}`（`worktree_dir` 預設 `.worktree`）。
+- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`，未知角色丟 `ValueError`。
 - 命令列：`python3 -I tools/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -87,7 +87,9 @@ deny_write = ["{ws}/src"]
 deny = ["~/.ssh", "~/.claude"]
 [trust]                           # 信任記錄的寫入者（#180）：init、lead；沒列的角色一律拒絕
 init = ["{ws}", "{ws}/src"]       # owner 在 init 一次性同意
-lead = ["{ws}/{worktree_dir}/*"]  # `/*` ＝正好一層子資料夾（自己建立的 worktree），不含 src 與工作區根
+lead = ["{ws}/worktree/*/*"]      # 每個 `*` ＝正好一層：<issue>/<slug> 兩層（自己建立的 worktree），不含 src 與工作區根
+[trust_remove]                    # 過渡期：只准移除、不准寫入
+lead = ["{ws}/.worktree/*"]       # 舊結構 .worktree/<分支>
 [[commands.deny]]                 # 必須有 reason；pattern 為 Python 正規表示式
 pattern = '\bgit\s+push\b.*--force'
 reason = "禁止 force push"
@@ -105,7 +107,7 @@ claude、codex、agy 的資料夾信任記錄在使用者的設定檔裡（本�
 | 角色 | 可信任的路徑 |
 |---|---|
 | `init`（owner 一次性同意） | `<ws>`、`<ws>/src` |
-| `lead` | `<ws>/.worktree/<名稱>`（正好一層；`..` 逃逸與 `src`、工作區根一律拒絕） |
+| `lead` | `<ws>/worktree/<issue>/<slug>`（恰好兩層；`..` 逃逸、一層或三層、`src`、工作區根一律拒絕；舊結構 `.worktree/<名稱>` 只能移除記錄） |
 | 其他（coordinator、builder、tester、reviewer、researcher、supervisor、admin、未知） | 無，結束碼 2 |
 
 lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked（`trust_folder`）並指向 owner 的 init 補法。限制同下：這是政策層輔助防線，隔離靠 docker 沙箱（#154）。
@@ -124,11 +126,11 @@ lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked
 |---|---|
 | 不是用 `git worktree remove`，而是 `rm`，登記殘留 | 一律先 `git worktree remove`，最後才 `prune` |
 | `rm -i` 的 alias 或 git 要密碼而等待輸入 | 不使用 `rm`；`GIT_TERMINAL_PROMPT=0`；外層指令關閉 stdin |
-| 唯讀檔案或目錄讓刪除做到一半失敗，留下半個 worktree | 移除前先對該 worktree 補寫入權限（只限已確認無未提交、無未推送內容的 `.worktree` 底下） |
+| 唯讀檔案或目錄讓刪除做到一半失敗，留下半個 worktree | 移除前先對該 worktree 補寫入權限（只限已確認無未提交、無未推送內容的 `worktree/`，以及過渡期舊的 `.worktree` 底下） |
 | 有程序占用目錄（agent 的 pane 還在） | 順序固定：先關 herdr pane 與 agent，再刪 worktree；指令有逾時（`WT_TIMEOUT`，預設 60 秒；cleanup 外層另有總時限），逾時就保留並回報「可能有程序占用」，不無限等待；逾時時整個行程群組一起結束 |
 | 目錄已被手動刪掉，登記還在 | 偵測到目錄不存在就只清登記；仍先檢查有沒有未推送的提交 |
 | worktree 被 `git worktree lock` 鎖定 | 不動，列出鎖定原因 |
-| Windows 長路徑、檔案被占用 | 遠端用 `rmdir /s /q`，同樣先關 pane 與 agent，且只允許 `.worktree` 底下；指令有逾時 |
+| Windows 長路徑、檔案被占用 | 遠端用 `rmdir /s /q`，同樣先關 pane 與 agent，且只允許 `worktree\<issue>\<slug>`（過渡期也接受舊的 `.worktree`）底下；指令有逾時 |
 
 每一步的結果都記錄；單步失敗不中止其餘，最後清理留言的「未清理的項目與原因」列出保留者與原因（鎖定、逾時、未提交、未推送…）。
 
