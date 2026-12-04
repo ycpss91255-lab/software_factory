@@ -15,7 +15,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 
 ## 建立後不編輯（#224）
 
-issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用留言；標籤、狀態、指派不在此限。政策檔與 `hooks/no_edit_guard.py` 強制（見 `references/hooks.md`）。
+issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用留言；標籤、狀態、指派不在此限；`gh pr edit --base`／`-B` 只改目標分支，基底不算內容，允許（不得與內容旗標混用）。政策檔與 `hooks/no_edit_guard.py` 強制（見 `references/hooks.md`）。
 
 ## 步驟
 

@@ -89,6 +89,10 @@ roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "a
 [[commands.allow]]
 pattern = '^gh\s+(?:issue|pr)\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+# 基底不算內容（#231）：gh pr edit 可改目標分支（--base、-B）；與 --title、--body 等混用由上面的 deny 擋下，其他旗標不在此規則內
+[[commands.allow]]
+pattern = '^gh\s+pr\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|(?:--base[ =]|-B\s+)(?:"[^"]*"|[^\s"]+)|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
+roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+pr\s+merge\b.*--merge\b'
 roles = ["lead", "supervisor", "admin"]
