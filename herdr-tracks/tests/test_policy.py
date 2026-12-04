@@ -99,7 +99,8 @@ class CommandTest(unittest.TestCase):
 
     def test_allowed_everyday_commands(self):
         for c in ("git status", "git add herdr-tracks/tools/x.py", "git commit -m 'x (#1)'",
-                  "git push origin feat/1-x", "python3 -I -m unittest discover -s herdr-tracks/tests",
+                  "python3 -I herdr-tracks/use/push_branch.py --config /c/config.toml --worktree /w/demo_ws/.worktree/feat-1-x",
+                  "python3 -I -m unittest discover -s herdr-tracks/tests",
                   "git merge origin/agent",
                   "GH_TOKEN=$(gh auth token --user a1) gh pr create --title t --body-file /x/b.md"):
             self.assertEqual(self.d(c), "allow", c)
