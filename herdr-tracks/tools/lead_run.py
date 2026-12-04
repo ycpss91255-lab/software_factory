@@ -216,7 +216,7 @@ def _default_sh(argv, timeout=300):
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
-                 ignore_prs=(), issue_lint_since=0, skip_issue_lint=False):
+                 ignore_prs=(), issue_lint_since=None, skip_issue_lint=False):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -402,8 +402,12 @@ class Runner:
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
 
     def lint_applies(self):
-        """issue 格式閘門是否套用：編號小於 issue_lint_since 的既有 issue、或 --skip-issue-lint 都不套用。"""
-        return self.n >= self.issue_lint_since and not self.skip_issue_lint
+        """issue 格式閘門是否套用：既有 issue 豁免（body_lint.is_exempt）或 --skip-issue-lint 都不套用。"""
+        return not self.exempt() and not self.skip_issue_lint
+
+    def exempt(self):
+        """既有 issue 豁免 Test seams 與格式檢查；與 body_lint 共用同一個判斷函式（#242），缺設定（None）不豁免。"""
+        return body_lint.is_exempt(self.n, self.issue_lint_since)
 
     def _is_research(self, issue):
         """issue 是否掛了 research 標籤；查不到標籤時視為否（維持閘門，不放寬）。"""
@@ -417,7 +421,7 @@ class Runner:
         try:
             if self.ctx["blocker"]:
                 return {"blocker": self.ctx["blocker"]}
-            if not self.no_behavior:
+            if not self.no_behavior and not self.exempt():
                 research = self._is_research(issue)   # research 類不改行為：Test seams 免填（#228 追加）
                 _, errs = ([], []) if research else seams.parse_seams(self.io.issue_body(issue))
                 if errs:
@@ -550,6 +554,17 @@ def apply_skip_issue_lint(io, issue, reason):
     return None
 
 
+def apply_lint_exempt(io, issue, since):
+    """既有 issue 豁免（#242）：只在編號小於門檻時於 issue 留言記錄（同一門檻不重複）；gh 失敗回傳錯誤訊息，成功或不需記錄回 None。"""
+    if not body_lint.is_exempt(issue, since):
+        return None
+    try:
+        io.record_lint_exempt(issue, since)
+    except lead_io.GhError as e:
+        return str(e)
+    return None
+
+
 def apply_ignores(io, issue, prs):
     """--ignore-pr：逐一記錄放棄的舊 PR；被拒絕（不是已關閉未合併）回傳錯誤訊息，成功回 None（#216）。"""
     for n in prs:
@@ -603,7 +618,7 @@ def main(argv=None, run=None, home=None):
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
-                    help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響")
+                    help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響（既有 issue 的豁免才同時免 Test seams，由 init 設定的 issue_lint_since 決定）")
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)
@@ -623,10 +638,14 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
     try:
-        lint_since = body_lint.issue_lint_since(cfg)
+        legacy = body_lint.legacy_config_problem(cfg)
+        if legacy:
+            raise ValueError(legacy)
+        lint_since = body_lint.issue_lint_since(a.ws)
     except ValueError as e:
-        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+        print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
+    lint_warning = body_lint.MISSING_WARNING if lint_since is None else None
     skip_reason = None if a.skip_issue_lint is None else (a.skip_issue_lint or DEFAULT_SKIP_REASON)
     acct = resolved["accounts"]
     missing = [r for r in ("lead", "builder", "reviewer") if not acct.get(r)]
@@ -663,13 +682,21 @@ def main(argv=None, run=None, home=None):
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None)
     if a.dry_run:
         out = plan(runner, acct["lead"])
-        out["issue_lint"] = {"since": lint_since, "applies": a.issue >= lint_since, "skipped": skip_reason is not None}
+        exempt = body_lint.is_exempt(a.issue, lint_since)
+        out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
+                             "warning": lint_warning}
         print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:
         print(json.dumps({"error": f"--ignore-pr 被拒絕：{err}"}, ensure_ascii=False))
+        return 1
+    if lint_warning:
+        print("警告：" + lint_warning, file=sys.stderr)
+    err = apply_lint_exempt(io, a.issue, lint_since)
+    if err:
+        print(json.dumps({"error": f"既有 issue 豁免記錄留言失敗：{err}"}, ensure_ascii=False))
         return 1
     if skip_reason is not None:
         err = apply_skip_issue_lint(io, a.issue, skip_reason)

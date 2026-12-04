@@ -54,6 +54,11 @@ def skip_lint_marker(reason):
     return f"<!-- herdr-tracks:skip-issue-lint:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:10]} -->"
 
 
+def lint_exempt_marker(since):
+    """既有 issue 豁免留言的機器標記；以門檻去重（同一門檻不重複留言，#242）。"""
+    return f"<!-- herdr-tracks:lint-exempt:{int(since)} -->"
+
+
 def ignored_prs(comments):
     """issue 留言中記錄過的「已放棄的舊 PR」編號集合（#216）。"""
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
@@ -274,6 +279,15 @@ class LeadIO:
             return False
         self.comment(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
                             "只略過 body_lint 的 issue 格式檢查；Test seams 檢查（research 類除外）仍適用。\n\n" + marker + "\n")
+        return True
+
+    def record_lint_exempt(self, issue, since):
+        """既有 issue（編號小於 issue_lint_since）豁免 Test seams 與格式檢查：在 issue 留言記錄；同一門檻已記錄過就不重複貼。回傳是否新貼了留言。"""
+        marker = lint_exempt_marker(since)
+        if any(marker in c for c in self.issue_comments(issue)):
+            return False
+        self.comment(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
+                            "新 issue（編號大於或等於門檻）照常檢查；門檻只能由 init 寫入，agent 不得修改。\n\n" + marker + "\n")
         return True
 
     # ---- 合併 ----
