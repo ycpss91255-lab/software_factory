@@ -9,6 +9,7 @@
   Question.default   預設值（可選；必須通過 validate）。只在 TTY 逐題詢問、使用者按 Enter 接受時才採用；無 TTY 與 agent 路徑一律不套用
 """
 import dataclasses
+import json
 import os
 import re
 import sys
@@ -63,29 +64,69 @@ def validate_questions(questions, existing=()):
                 raise init.InitError(f"題目 {q.id} 的預設值不可為空")
 
 
-def _check(questions):
-    def check(ctx):
-        return init.Status("missing", "；".join(q.key for q in questions))
-    return check
+SETTINGS_DIR = "settings"
 
 
-def _no_apply(ctx):
-    raise init.InitError("引導式項目只能由使用者在 TTY 回答，init 不代寫")
+def settings_path(ws, key):
+    """答案的唯一位置：<ws>/.herdr-tracks/settings/<key>.json（不進 repo 歷史）。"""
+    if not isinstance(key, str) or not KEY_RX.match(key):
+        raise init.InitError(f"設定鍵不合格：{key!r}")
+    return os.path.join(ws, ".herdr-tracks", SETTINGS_DIR, key + ".json")
+
+
+def _load(ws, q):
+    """回傳 (狀態, 值或原因)：absent／ok／bad。"""
+    path = settings_path(ws, q.key)
+    if not os.path.exists(path):
+        return "absent", None
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict) or d.get("key") != q.key or not isinstance(d.get("value"), str):
+            raise ValueError("內容不是 {key, value} 物件")
+        return "ok", q.validate(d["value"])
+    except (OSError, ValueError) as e:
+        return "bad", f"{path} 無法使用：{e}"
+
+
+def status(ctx, questions):
+    """固定腳本的設定檢查：每題對應的答案檔都存在且通過驗證才算 done；壞檔判 conflict（不覆蓋，由使用者處理）。"""
+    missing, bad = [], []
+    for q in questions:
+        st, info = _load(ctx.ws, q)
+        if st == "absent":
+            missing.append(q.key)
+        elif st == "bad":
+            bad.append(info)
+    if bad:
+        return init.Status("conflict", "；".join(bad))
+    if missing:
+        return init.Status("missing", "缺少設定：" + "、".join(missing))
+    return init.Status("done", "設定已齊全：" + "、".join(q.key for q in questions))
+
+
+def write_answers(ctx, pairs):
+    """寫入使用者的答案（唯一入口）：先驗同意，全部答案先驗證且確認目標不存在，才逐一以 ctx.write_text 寫入（不覆蓋）。"""
+    init.require_consent(ctx.consent)
+    todo = []
+    for q, raw in pairs:
+        value = q.validate(raw)
+        path = settings_path(ctx.ws, q.key)
+        if os.path.exists(path):
+            raise init.InitError(f"{path} 已存在，不覆蓋（冪等：只補缺少的）")
+        todo.append((q, path, value))
+    for q, path, value in todo:
+        init.ensure_outside_git(path)
+    for q, path, value in todo:
+        ctx.write_text(path, json.dumps({"key": q.key, "value": value}, ensure_ascii=False, indent=2) + "\n")
+    return [p for _, p, _ in todo]
 
 
 def question_item(name, version, questions, question):
     """建立帶題目的 init 項目；check 看 <ws>/.herdr-tracks/settings/ 是否已有答案，apply 永遠拒絕（答案只來自使用者）。"""
     qs = tuple(questions)
-    return init.Item(name, version, _check(qs), question, _no_apply, questions=qs)
+    return init.Item(name, version, lambda ctx: status(ctx, qs), question, _no_apply, questions=qs)
 
 
-def settings_path(ws, key):
-    raise NotImplementedError
-
-
-def status(ctx, questions):
-    raise NotImplementedError
-
-
-def write_answers(ctx, pairs):
-    raise NotImplementedError
+def _no_apply(ctx):
+    raise init.InitError("引導式項目只能由使用者在 TTY 回答，init 不代寫")
