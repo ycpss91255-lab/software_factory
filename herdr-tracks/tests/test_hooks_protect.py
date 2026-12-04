@@ -51,6 +51,9 @@ class ProtectHookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(decide(command), ("deny", "禁止 force push"))
 
+    def test_matching_branches(self):
+        self.assertEqual(decide("git push origin :"), ("deny", "禁止可能包含主線的批次 push"))
+
     def test_api_write(self):
         self.assertEqual(decide("gh api -X GET repos/org/repo"), ("allow", ""))
         for command in (
