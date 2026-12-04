@@ -149,12 +149,14 @@ def gate_description_shas(pr):
 def gate_table(pr):
     kinds = _kinds(pr)
     listed = set(SHA_TOKEN.findall(pr.get("body", "")))
+    for c in pr.get("comments", []):   # 描述建立後不再編輯，退回修正新增的對照放在留言（#226）
+        listed |= set(SHA_TOKEN.findall(c.get("body", "")))
     need = [c["sha"] for c, k in zip(pr.get("commits", []), kinds) if k in ("red", "green", "refactor")]
     if not need:
         return _res("commit_table", "gate", "skip", "沒有紅綠整理 commit")
     miss = [s[:7] for s in need if not any(s.lower().startswith(t) for t in listed)]
     return _res("commit_table", "gate", "fail" if miss else "pass",
-                ("對照表沒有列出這些 commit：" + "、".join(miss)) if miss else "對照表涵蓋所有紅綠整理 commit")
+                ("描述或留言的對照表沒有列出這些 commit：" + "、".join(miss)) if miss else "對照表涵蓋所有紅綠整理 commit")
 
 
 def gate_messages(pr):

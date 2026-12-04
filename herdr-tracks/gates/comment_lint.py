@@ -6,7 +6,7 @@
 
 閘門：個資（沿用 #95 的規則）、AI 工具署名（#24）。
 警示：行數、客套用語、過長的程式碼區塊（完整 log 應放證據檔）、與 issue 本文／PR 描述／前則留言重複、
-      證據段落放錯地方（紅綠證據屬於 PR 描述）。
+      （紅綠證據在 commit 訊息，留言放補充驗證，不再檢查證據標題。）
 """
 import re
 import sys
@@ -30,7 +30,6 @@ AI_SIG = [
     re.compile(r"\bGenerated (?:with|by)\b", re.I),
     re.compile(r"🤖"),
 ]
-EVIDENCE_HEADING = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 
 
@@ -90,9 +89,6 @@ def lint(text, refs=None, cfg=None):
     res.append(_res("duplicate", "warn", "warn" if worst > c["max_duplicate_ratio"] else "pass",
                     f"與{where or '參照內容'}重複 {worst:.0%}（門檻 {c['max_duplicate_ratio']:.0%}）；改貼連結"))
 
-    ev = bool(EVIDENCE_HEADING.search(text))
-    res.append(_res("storage", "warn", "warn" if ev else "pass",
-                    "紅綠證據屬於 PR 描述，不要放在留言（#9、#118）" if ev else "存放處正確"))
     return res
 
 
