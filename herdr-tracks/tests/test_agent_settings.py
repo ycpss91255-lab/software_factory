@@ -161,7 +161,7 @@ class PreflightAgentSettingsTest(unittest.TestCase):
         self.assertTrue(bad[0][3])
 
     def test_invalid_config_fails(self):
-        rows = self._rows({"agents": {"cooking": {"model": "m"}}})
+        rows = self._rows({"agents": {"coding": {"model": 5}}})   # 未知角色已改為警告（#316），以型別錯誤代表無效設定
         self.assertFalse(rows[0][0])
 
 

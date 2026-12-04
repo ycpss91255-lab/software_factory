@@ -71,7 +71,7 @@ remote_home = "C:/Users/<user>"
 
 ## model 與 effort（#117）
 
-- 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）與 `driver`（原 JS 流程腳本的薄驅動；腳本已移除，#316，目前沒有程式使用此設定，保留鍵名以免既有設定檔變成錯誤）。
+- 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）。`driver`（原 JS 流程腳本的薄驅動）已移除（#316）；`[agents]` 底下沒有程式使用的鍵（含舊的 `driver`）不是設定錯誤，只在標準錯誤警告一行並忽略。
 - **沒指定（沒寫或空字串）就用該 agent 的預設值，不傳任何參數**。
 - 旗標以各 CLI 的 `--help` 實查（對照見 `agents.md`）：claude、agy 支援 model 與 effort；codex 只支援 model，**effort 旗標未確認，指定會被預檢擋下**，不靜默忽略。
 - `use/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，`lead_run.py` 依角色接到 `herdr_drive.py` 指令（`--model`、`--effort`）與 builder 的啟動參數。
