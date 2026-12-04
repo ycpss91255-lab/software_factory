@@ -5,7 +5,8 @@
 - workflow 的輸入是一個 issue 編號，只負責這個 issue。
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
 - 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
-- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理；agent 帳號不開 issue、不能連結 sub-issue、不合併 PR。
+- 用詞：一個 issue 開啟的所有 herdr agent（lead、builder、tester、reviewer、researcher，在同一個 `i<n>` tab）合稱「issue team」；herdr 指令只限自己的 issue team（見 `boundaries.md`）。
+- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理，triage 角色（supervise／triage，政策角色 `supervisor`）可以開 issue；builder、lead、tester、reviewer、researcher、coordinator 不開 issue（政策 deny `gh issue create`），發現問題在自己的 issue 留言並上報。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
 
 連結 sub-issue（owner 帳號，REST）：
 
@@ -24,7 +25,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
 4. **語言**：commit、PR、issue、留言以中文（zh-TW）為主；只有寫到 org 以外的 repo 才用英文。
 5. **issue 建立**：必須帶 `--label` 與 `--body-file`（org #70）。
-6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
+6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
 ## TDD：先紅後綠（與 #82 規則 4 的例外）
 
@@ -123,7 +124,8 @@ git -c credential.helper= -c credential.helper='!f() { echo username=x-access-to
 
 ## 合併規則（#96）
 
-- 只允許 merge commit：由 admin 以 `gh pr merge --merge` 合併；不 squash、不 rebase；agent 帳號不合併。
+- 只允許 merge commit；不 squash、不 rebase。合併只有兩個入口：**admin** 以 `gh pr merge --merge`，與 **`lead_run`**（`tools/lead_io.py` 在閘門與審查通過後由程式呼叫 `gh pr merge --merge`，不經 agent 的 Bash）。
+- agent 不自己下 gh pr merge：政策 `policy.default.toml` 只對 `admin` 放行該指令，lead、supervisor 等所有 agent 角色一律 deny（含 `gh api` 的 `/merge`、graphql `mergePullRequest`、`--auto`），理由訊息指向 lead_run。這消除了「agent 不合併」的文字與舊政策放行 lead、supervisor 之間的矛盾；lead 的合併動作由它執行的 `lead_run.py` 完成。
 - 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`），描述放 commit 對照表，紅綠證據在 commit 訊息。
 - 預檢會唯讀檢查 repo 的合併方式設定與 base 分支保護，不符就列出補法，由 owner 決定是否調整；工具本身不修改 repo 設定。
 - 空 repo 的起步：`main` 無法經 PR 建立，由 owner 放一個空的初始 commit 作為唯一一次例外，之後一律走 PR。
