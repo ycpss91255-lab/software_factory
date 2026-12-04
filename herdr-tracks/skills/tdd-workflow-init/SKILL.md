@@ -20,7 +20,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 
 1. **安裝**：兩個 skill 都要安裝，做法與舊版 `herdr-tracks` 的汰換見 `references/install.md`。
 2. **看計畫（唯讀）**：`python3 -I herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）。
-3. **請使用者互動執行**：使用者在終端機執行同一個指令進入互動模式，逐項回答（y／n／跳過），預覽寫入的位置與內容後輸入 y 才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
+3. **請使用者互動執行**：使用者在終端機執行同一個指令進入互動模式，逐項回答（`[Y/n/s]`，只按 Enter 等同 y；高風險同意須親手輸入），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
 4. **確認**：重跑 dry-run 全部 ✓，再回到 `tdd-workflow`。
 
 ## 參考文件（需要時再讀）

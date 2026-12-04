@@ -124,11 +124,17 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 **流程：**
 
 1. 先顯示整份計畫（每個項目是已完成、缺少或衝突）。
-2. 逐項詢問缺少的項目：顯示該項目的 `Item.question`，選項 y／n／跳過（y 同意、n 不要、s 跳過）；亂打與只按 Enter 都不算同意，會重問；輸入結束（EOF）視為跳過。引導式題目（`guided.Question`，含 #242 的 issue-lint-since 預設值函式）接著提問，沿用 guided 的說明、預設（Enter 採用）、驗證與重問、`/skip`。
-3. 最後預覽「將寫入的位置與內容」（各項目的寫入說明、`<ws>/.herdr-tracks/settings/<鍵>.json` ← 值、`init.json` 標記），使用者輸入 y 才寫入並更新 `init.json`；其他任何輸入都不寫。
+2. 逐項詢問缺少的項目（#290）：顯示該項目的 `Item.question`，選項 y／n／跳過，提示為 `[Y/n/s]`（y 同意、n 不要、s 跳過），**只按 Enter 等同 y**；亂打（不是 y、n、s、空白）不算同意，會重問；輸入結束（EOF）視為跳過。引導式題目（`guided.Question`，含 #242 的 issue-lint-since 預設值函式）接著提問，沿用 guided 的說明、預設（Enter 採用建議值）、驗證與重問、`/skip`。
+3. 最後預覽「將寫入的位置與內容」（各項目的寫入說明、`<ws>/.herdr-tracks/settings/<鍵>.json` ← 值、`init.json` 標記），使用者確認才寫入（提示 `[Y/n]`，只按 Enter 或輸入 y 才寫入，其他任何輸入都不寫；EOF 不算）並更新 `init.json`。
 4. 跳過或不要的項目在標記記為 missing，不阻擋其他項目；全程冪等、不覆蓋既有檔案、遵守 outside-git（沿用 `Context.write_text`、`ensure_outside_git`）。重跑時已完成的項目不再詢問。
 
 結束碼：0 沒有缺少的項目；1 有項目寫入失敗；2 拒絕或錯誤；3 仍有缺少的項目（互動後有跳過或沒同意，或無 TTY 列出待回答清單）。
+
+**Enter 預設與高風險例外（#290）：**
+
+- Enter 預設只在 TTY 生效（互動模式本來就只接受 TTY 輸入）：非 TTY、`HERDR_TRACKS_AGENT`、管線輸入維持拒絕；無 TTY 仍只 dry-run 並結束碼 3，不因 Enter 預設而代為同意；`--apply --yes` 規則不變。
+- 例外：`Item` 與 `guided.Question` 的欄位 `explicit_consent`（預設 false）為 true 者是「高風險同意」，由程式強制：互動模式不接受 Enter、不套任何預設值（註冊時帶預設值即拒絕），提示為 `[y/n/s]`，必須親手輸入。`sandbox-consent` 的同意詞 `agree-non-rootless` 即是（Enter、y 都不算）。
+- 新增同意詞型題目或項目必須設 `explicit_consent=True`；`tests/test_init_explicit_consent_scan.py` 以原始碼與註冊表掃描，忘了設就失敗。
 
 **互動模式與非互動旗標的差異：**
 
@@ -187,6 +193,7 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 | `prompt`、`help` | 問題文字與說明；都必填，詢問與待回答清單都會顯示 |
 | `validate(原始字串)` | 驗證函式，回傳正規化後的值；格式錯誤丟 `ValueError`（訊息會顯示給使用者）。寫入前一定再驗證一次 |
 | `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
+| `explicit_consent` | 預設 false；true 為高風險同意，不接受 Enter、不套預設值（帶 `default` 註冊即拒絕），必須親手輸入（#290） |
 
 註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後使用者重跑 `init.py --ws <ws>`（互動模式）會把該項目記為 done 並更新標記。
 
