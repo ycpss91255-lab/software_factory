@@ -72,8 +72,9 @@ class Env(unittest.TestCase):
     def herdr(self, argv):
         return 0, json.dumps({"result": {"agents": [], "tabs": [], "panes": []}})
 
-    def resources(self, cfg=None):
-        return {"recommended_parallel": self.CAP, "source": "test"}
+    def resources(self, cfg=None, running=None, machine=None):
+        self.cap_calls = getattr(self, "cap_calls", []) + [running]
+        return {"slots": max(0, self.CAP - running), "source": "test"}
 
     def call(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -258,6 +259,12 @@ class OverlapAndCapacityTest(Env):
         d = {x["issue"]: x["reason"] for x in self.summary(out)["deferred"]}
         self.assertEqual(d, {3: "capacity", 4: "capacity"})
 
+    def test_capacity_gets_running_issue_count(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2)})
+        self.batch("1:a")
+        self.batch("2:b")
+        self.assertEqual(self.cap_calls, [0, 1])
+
     def test_expand_later_picks_up_deferred_issue(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(1, "OPEN")])})
         self.batch("1:a,2:b")
@@ -285,36 +292,68 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(self.summary(out)["ready"], [])
 
 
+def host(name, rp, local=False, reachable=True, **kw):
+    return {"name": name, "local": local, "reachable": reachable, "reason": None if reachable else "timeout",
+            "recommended_parallel": rp, **kw}
+
+
 class CapacityAdapterTest(unittest.TestCase):
-    def test_resources_script_top_level(self):
-        run = mock.Mock(return_value=(0, json.dumps({"recommended_parallel": 6})))
-        r = expand.capacity(script="/x/resources.py", run=run, exists=lambda p: True)
-        self.assertEqual((r["recommended_parallel"], r["source"]), (6, "resources_script"))
+    """#80 已合併：直接呼叫 resources.collect 與 resources.can_admit（running = 進行中的 issue 數），加總各台可准入的名額；
+    只有 resources 匯入失敗或 collect 失敗才退回本機估算。"""
 
-    def test_resources_script_machines_sum_reachable_only(self):
-        out = json.dumps({"machines": [{"name": "a", "reachable": True, "recommended_parallel": 3},
-                                       {"name": "b", "reachable": False, "recommended_parallel": 9},
-                                       {"name": "c", "reachable": True, "recommended_parallel": 2}]})
-        r = expand.capacity(script="/x/r.py", run=lambda argv: (0, out), exists=lambda p: True)
-        self.assertEqual(r["recommended_parallel"], 5)
+    def collect(self, *hosts):
+        return lambda cfg: {"per_job": {"cores": 2, "mem_mb": 4096}, "hosts": list(hosts)}
 
-    def test_estimate_formula_two_inputs(self):
+    def test_sums_admissible_hosts_with_running_on_dispatch_host(self):
+        calls = []
+
+        def admit(h, cfg, running=None):
+            calls.append((h["name"], running))
+            return (h["reachable"], "ok" if h["reachable"] else "unreachable:timeout")
+        r = expand.capacity({}, running=1, collect=self.collect(host("local", 4, local=True), host("b", 3),
+                                                                host("c", 9, reachable=False)), admit=admit)
+        self.assertEqual((r["slots"], r["source"]), (6, "resources"))
+        self.assertEqual(calls, [("local", 1), ("b", 0), ("c", 0)])
+        self.assertEqual({h["name"]: h["slots"] for h in r["hosts"]}, {"local": 3, "b": 3, "c": 0})
+
+    def test_refused_host_contributes_nothing(self):
+        r = expand.capacity({}, running=0, collect=self.collect(host("local", 4, local=True)),
+                            admit=lambda h, cfg, running=None: (False, "overloaded:cpu_busy"))
+        self.assertEqual(r["slots"], 0)
+        self.assertEqual(r["hosts"][0]["reason"], "overloaded:cpu_busy")
+
+    def test_running_counts_on_configured_machine_when_dispatching_remotely(self):
+        calls = []
+
+        def admit(h, cfg, running=None):
+            calls.append((h["name"], running))
+            return True, "ok"
+        expand.capacity({}, running=2, machine="m1", collect=self.collect(host("local", 4, local=True), host("m1", 5)),
+                        admit=admit)
+        self.assertEqual(calls, [("local", 0), ("m1", 2)])
+
+    def test_real_can_admit_is_used_by_default(self):
+        """預設用真正的 resources.can_admit：過載取樣不准入、未過載准入，running 不會漏傳（否則一律 running_unknown）。"""
+        ok = host("local", 4, local=True, cpu_busy_pct=10, mem_available_pct=60)
+        hot = host("b", 4, cpu_busy_pct=99, mem_available_pct=60)
+        r = expand.capacity({}, running=1, collect=self.collect(ok, hot))
+        self.assertEqual({h["name"]: (h["slots"], h["reason"]) for h in r["hosts"]},
+                         {"local": (3, "ok"), "b": (0, "overloaded:cpu_busy")})
+
+    def test_collect_failure_falls_back_to_estimate(self):
+        def boom(cfg):
+            raise RuntimeError("設定錯誤")
         gib = 1024 ** 3
-        r = expand.capacity(script=None, cores=8, mem_total=16 * gib)
-        self.assertEqual((r["recommended_parallel"], r["source"]), (4, "estimate"))
-        self.assertEqual(expand.capacity(script=None, cores=16, mem_total=6 * gib)["recommended_parallel"], 1)
-        self.assertEqual(expand.capacity(script=None, cores=1, mem_total=1 * gib)["recommended_parallel"], 1)
+        r = expand.capacity({}, running=1, collect=boom, cores=8, mem_total=16 * gib)
+        self.assertEqual((r["slots"], r["source"]), (3, "estimate"))
 
-    def test_broken_script_falls_back_to_estimate(self):
+    def test_import_failure_falls_back_to_estimate(self):
         gib = 1024 ** 3
-        for res in ((1, "boom"), (0, "不是 JSON"), (0, json.dumps({"x": 1}))):
-            r = expand.capacity(script="/x/r.py", run=lambda argv, res=res: res, exists=lambda p: True,
-                                cores=4, mem_total=8 * gib)
-            self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"), res)
-
-    def test_missing_script_falls_back(self):
-        r = expand.capacity(script="/nope/r.py", exists=lambda p: False, cores=4, mem_total=None)
-        self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"))
+        r = expand.capacity({}, running=0, mod=None, cores=8, mem_total=16 * gib)
+        self.assertEqual((r["slots"], r["source"]), (4, "estimate"))
+        self.assertEqual(expand.capacity({}, mod=None, cores=16, mem_total=6 * gib)["slots"], 1)
+        self.assertEqual(expand.capacity({}, mod=None, cores=1, mem_total=1 * gib)["slots"], 1)
+        self.assertEqual(expand.capacity({}, mod=None, cores=4, mem_total=None)["slots"], 2)
 
 
 class NoDuplicateLaunchTest(Env):
@@ -357,7 +396,7 @@ class NoDuplicateLaunchTest(Env):
     def test_capacity_counts_totals_minus_running(self):
         """估算用總核心與總記憶體，再減去進行中的 issue；不會把執行中團隊用掉的記憶體扣兩次。"""
         gib = 1024 ** 3
-        self.assertEqual(expand.capacity(script=None, cores=8, mem_total=16 * gib)["recommended_parallel"], 4)
+        self.assertEqual(expand.capacity({}, running=2, mod=None, cores=8, mem_total=16 * gib)["slots"], 2)
 
 
 class DocsTest(unittest.TestCase):
