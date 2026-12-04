@@ -6,7 +6,9 @@
   Question.key       目的設定鍵（答案存成 <ws>/.herdr-tracks/settings/<key>.json；全註冊表唯一）
   Question.prompt    問題文字；Question.help 說明（每題都會顯示）
   Question.validate  驗證函式：validate(原始字串) -> 正規化後的值；格式錯誤丟 ValueError（訊息會顯示並重問）
-  Question.default   預設值（可選；必須通過 validate）。只在 TTY 逐題詢問、使用者按 Enter 接受時才採用；無 TTY 與 agent 路徑一律不套用
+  Question.default   預設值（可選；必須通過 validate）。只在 TTY 逐題詢問、使用者按 Enter 接受時才採用；無 TTY 與 agent 路徑一律不套用。
+                     可以是字串，或「default(ws) -> 字串或 None」的函式（#242：預設值由唯讀查詢計算）；函式只在詢問與列出待回答清單時才呼叫，
+                     註冊與 import 時不呼叫；丟例外、回 None 或沒通過 validate 都視為沒有預設值
 """
 import argparse
 import dataclasses
@@ -14,7 +16,7 @@ import json
 import os
 import re
 import sys
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -46,7 +48,7 @@ class Question:
     prompt: str
     help: str
     validate: Callable
-    default: Optional[str] = None
+    default: Optional[Union[str, Callable]] = None
 
 
 def _text(v):
@@ -70,7 +72,7 @@ def validate_questions(questions, existing=()):
             raise init.InitError(f"題目 {q.id}（鍵 {q.key}）與已註冊的題目 id 或設定鍵重複")
         seen_id.add(q.id)
         seen_key.add(q.key)
-        if q.default is not None:
+        if q.default is not None and not callable(q.default):
             try:
                 q.validate(q.default)
             except ValueError as e:
@@ -80,6 +82,23 @@ def validate_questions(questions, existing=()):
 
 
 SETTINGS_DIR = "settings"
+
+
+def default_for(q, ws):
+    """題目此刻的預設值（字串或 None）：函式型預設在這裡才呼叫；丟例外、非字串、沒通過 validate 一律當作沒有預設，不猜。"""
+    d = q.default
+    if callable(d):
+        try:
+            d = d(ws)
+        except Exception:  # noqa: BLE001  預設值只是提示，查詢失敗不能擋住問答
+            return None
+    if not isinstance(d, str) or not _text(d):
+        return None
+    try:
+        q.validate(d)
+    except ValueError:
+        return None
+    return d
 
 
 def settings_path(ws, key):
@@ -162,11 +181,11 @@ SKIP = "/skip"
 SKIPPED = object()     # _ask_one 的回傳：使用者跳過或輸入結束（EOF）
 
 
-def _ask_one(q, inp, out):
+def _ask_one(q, inp, out, default=None):
     """問一題直到拿到通過驗證的答案；驗證失敗只顯示原因並重問（不寫入）。回傳值，或 SKIPPED。"""
     out.write(f"\n{q.prompt}\n  說明：{q.help}\n")
-    if q.default is not None:
-        out.write(f"  預設：{q.default}（按 Enter 採用）\n")
+    if default is not None:
+        out.write(f"  預設：{default}（按 Enter 採用）\n")
     out.write(f"  輸入 {SKIP} 跳過（該項維持缺少）\n")
     while True:
         out.write("  > ")
@@ -177,8 +196,8 @@ def _ask_one(q, inp, out):
         line = line.strip()
         if line == SKIP:
             return SKIPPED
-        if line == "" and q.default is not None:
-            line = q.default
+        if line == "" and default is not None:
+            line = default
         try:
             return q.validate(line)
         except ValueError as e:
@@ -198,7 +217,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None):
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
     for it, q in _pending(ws, home, init.items() if items is None else items):
-        value = _ask_one(q, inp, out)
+        value = _ask_one(q, inp, out, default_for(q, ws))
         if value is SKIPPED:
             skipped.append(q.id)
         else:
@@ -222,7 +241,7 @@ def pending_list(ws, home=None, items=None):
     """待回答的題目清單（給無 TTY 時輸出）：預設值只是提示，不會被當成答案。"""
     ws = os.path.abspath(ws)
     its = init.items() if items is None else items
-    return [{"item": it.name, "id": q.id, "key": q.key, "prompt": q.prompt, "help": q.help, "default": q.default,
+    return [{"item": it.name, "id": q.id, "key": q.key, "prompt": q.prompt, "help": q.help, "default": default_for(q, ws),
              "path": settings_path(ws, q.key)} for it, q in _pending(ws, home, its)]
 
 
@@ -250,8 +269,11 @@ def main(argv=None):
     ap.add_argument("--ws", required=True, help="<name>_ws 工作區根")
     ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 設定所在的家目錄（檢查項目用）")
     ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
+    ap.add_argument("--config", help="herdr-tracks 設定檔；有些題目的建議預設值要唯讀查詢 repo，帳號取自 [forge.accounts]（沒給就不查、不給預設）")
     ap.add_argument("--json", action="store_true", help="無 TTY 時以 JSON 輸出待回答清單")
     a = ap.parse_args(argv)
+    if a.config:
+        os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     try:
         ws = os.path.abspath(a.ws)
         if not os.path.isdir(ws):

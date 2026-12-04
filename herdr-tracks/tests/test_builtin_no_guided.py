@@ -28,12 +28,14 @@ class BuiltinRegistryTest(WsCase):
         plan = init.run(self.ws, home=self.home)
         self.assertEqual([r["name"] for r in plan["items"] if r["action"] == "ask"], self.REAL_GUIDED)
 
-    def test_use_check_passes_when_init_completed_everything_it_can_write(self):
-        # init 能完成的 = 沒有引導式題目的項目；有題目的項目 init 寫不了，只能維持 missing
+    def test_use_check_is_blocked_while_a_guided_item_is_unanswered_and_passes_once_it_is_done(self):
+        # init 寫不了引導式項目：使用者還沒回答時標記裡它是 missing，use 預檢擋下（#236 use 缺項不啟動）；答完並重跑 init 後放行
         states = {i.name: "missing" for i in init.items() if i.questions}
         complete_marker(self.ws, states=states)
         res = use_check.check(self.ws)
-        self.assertTrue(res["ok"], res)
+        self.assertFalse(res["ok"], res)
+        complete_marker(self.ws)
+        self.assertTrue(use_check.check(self.ws)["ok"])
 
 
 if __name__ == "__main__":
