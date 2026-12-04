@@ -37,8 +37,8 @@ research  = "agy"      # 研究查詢
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
-# 可省略；立場相對的角色組，兩邊必須是不同帳號（寫了就整組取代預設，須放在 [forge.accounts] 之前）
-# separation = [["builder", "tester"], ["builder", "reviewer"], ["builder", "supervisor"], ["builder", "lead"], ["lead", "reviewer"]]
+# 可省略；額外的相對角色組，兩邊必須是不同帳號（只能加嚴：與預設合併，不能移除預設配對；須放在 [forge.accounts] 之前）
+# separation = [["admin", "builder"]]
 
 [forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）
 admin      = "ycpss91255"

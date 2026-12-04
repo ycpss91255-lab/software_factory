@@ -415,8 +415,21 @@ class Runner:
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
+    def issue_text(self, issue):
+        """issue 內文加上 lead、admin 追加留言補充的段落（#312）；內文建立後不編輯，閘門與 builder 任務都讀這份。
+        讀不到留言就只用內文（維持閘門，不放寬）。"""
+        body = self.io.issue_body(issue)
+        fn = getattr(self.io, "issue_comment_records", None)
+        try:
+            records = list(fn(issue)) if fn else []
+        except Exception:  # noqa: BLE001
+            records = []
+        trusted = self.trusted_authors()
+        extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
+        return body_lint.with_supplements(body, extra) if extra else body
+
     def _seam_text(self):
-        sm, errs = seams.parse_seams(self.io.issue_body(self.n))
+        sm, errs = seams.parse_seams(self.issue_text(self.n))
         if errs:
             return ""
         lines = "\n".join(f"- {s['interface']}｜抓得到：{s['catches']}｜抓不到：{s['misses']}" for s in sm)
@@ -469,10 +482,10 @@ class Runner:
     def build_task(self, feedback=None):
         found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
         self.ctx["decision_ids"] = [d for _, d, _ in found]
-        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
+        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
-        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
+        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -558,16 +571,19 @@ class Runner:
                 return {"blocker": self.ctx["blocker"]}
             if not self.no_behavior and not self.exempt():
                 research = self._is_research(issue)   # research 類不改行為：Test seams 免填（#228 追加）
-                _, errs = ([], []) if research else seams.parse_seams(self.io.issue_body(issue))
+                text = self.issue_text(issue)
+                _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
+                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
+                                         "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = [] if not self.lint_applies() else body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
+                errs = [] if not self.lint_applies() else body_lint.check_issue(text, "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 對照 skills/tdd-workflow/templates/issue.md 補齊，"
-                                         "並用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查。",
+                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
+                                         "以範本 skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
+                                         "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
             if not self.ctx["built"]:
                 self._builder()

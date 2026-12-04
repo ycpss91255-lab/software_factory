@@ -10,13 +10,14 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
 import roles  # noqa: E402
 
-CFG = {"forge": {"accounts": {"admin": "a", "supervisor": "s", "builder": "b"}}}
+CFG = {"forge": {"accounts": {"admin": "a", "supervisor": "s", "lead": "l", "builder": "b"}}}
 TOML = """
 [roles]
 coding = "codex"
 [forge.accounts]
 admin = "a"
 supervisor = "s"
+lead = "l"
 builder = "b"
 """
 

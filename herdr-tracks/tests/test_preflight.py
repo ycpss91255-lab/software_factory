@@ -204,7 +204,7 @@ class PermissionTest(unittest.TestCase):
         self.assertIn("權限 admin=a1", names(self._local(cfg, perms={"a1": "MAINTAIN"}), False))
 
     def test_supervisor_default_triage_and_override(self):
-        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3"})
+        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3", "reviewer": "a2"})
         self.assertEqual(names(self._local({"forge": f}), False), [])
         self.assertIn("權限 supervisor=a3", names(self._local({"forge": f}, perms={"a3": "READ"}), False))
         f2 = dict(f, min_permission={"supervisor": "READ"})
@@ -430,7 +430,7 @@ class SeparationPreflightTest(unittest.TestCase):
         self.assertTrue(any("reviewer" in n for n in bad))
 
     def test_no_new_failure_without_tester(self):
-        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1"})
+        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1", "reviewer": "r1"})
         self.assertEqual([n for n in names(rows, False) if n.startswith("帳號分離")], [])
 
 

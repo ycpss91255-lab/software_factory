@@ -13,7 +13,8 @@ def cfg(accounts, separation=None):
     return {"forge": f}
 
 
-BASE = {"admin": "a", "supervisor": "s", "builder": "b"}
+BASE = {"admin": "a", "supervisor": "s", "lead": "l", "builder": "b"}
+LEGACY = {"admin": "a", "supervisor": "s", "builder": "b"}   # 只有舊別名 supervisor（#314）
 
 
 class ResolveAccountsTest(unittest.TestCase):
@@ -24,7 +25,7 @@ class ResolveAccountsTest(unittest.TestCase):
         self.assertEqual(r["researcher"], "x")
 
     def test_unset_roles_fall_back_to_supervisor(self):
-        r = roles.resolve_accounts(cfg(BASE))
+        r = roles.resolve_accounts(cfg(LEGACY))
         self.assertEqual(r["reviewer"], "s")
         self.assertEqual(r["researcher"], "s")
 
@@ -69,9 +70,9 @@ class SeparationTest(unittest.TestCase):
     def test_unset_tester_adds_no_violation(self):
         self.assertEqual(roles.check_separation(cfg(BASE)), [])
 
-    def test_separation_override_replaces_defaults(self):
+    def test_separation_override_cannot_drop_defaults(self):
         c = cfg(dict(BASE, reviewer="b"), separation=[["builder", "tester"]])
-        self.assertEqual(roles.check_separation(c), [])
+        self.assertEqual(roles.check_separation(c), [("builder", "reviewer", "b")])
 
     def test_separation_override_adds_pair(self):
         c = cfg(dict(BASE, reviewer="r"), separation=[["admin", "builder"], ["reviewer", "admin"]])
@@ -93,7 +94,7 @@ class LeadRoleTest(unittest.TestCase):
         self.assertNotIn("lead", r)
 
     def test_supervisor_is_alias_of_lead(self):
-        r = roles.resolve_accounts(cfg(BASE))
+        r = roles.resolve_accounts(cfg(LEGACY))
         self.assertEqual(r["lead"], "s")
 
     def test_explicit_lead_wins_over_supervisor(self):
@@ -115,8 +116,9 @@ class LeadRoleTest(unittest.TestCase):
     def test_distinct_lead_passes(self):
         self.assertEqual(roles.check_separation(cfg(dict(LEAD, reviewer="r", tester="t"))), [])
 
-    def test_legacy_supervisor_reviewer_fallback_not_flagged_as_lead_reviewer(self):
-        self.assertNotIn(("lead", "reviewer", "s"), roles.check_separation(cfg(BASE)))
+    def test_legacy_supervisor_reviewer_fallback_is_flagged_as_lead_reviewer(self):
+        # 只有 supervisor：lead 沿用、reviewer 回退，兩者同帳號就是 lead≠reviewer 違規（#314 不再放行）
+        self.assertIn(("lead", "reviewer", "s"), roles.check_separation(cfg(LEGACY)))
 
 
 if __name__ == "__main__":

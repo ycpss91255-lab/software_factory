@@ -55,7 +55,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 - 格式：每個 seam 一行，`介面｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
 - 填寫者：admin 或 triage 角色，於開 issue 時填寫。
-- 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
+- 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法（#312：issue 內文不編輯，由 lead 或 admin 追加留言提供同名段落，lead 重跑時併入判定；或關閉後另開）；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
 - builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
 - Standards reviewer 檢查「測試只用了約定的 seam」。
 - 解析工具：`python3 shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
