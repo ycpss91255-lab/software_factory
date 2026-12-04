@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import report  # noqa: E402
@@ -206,6 +207,7 @@ class MainGuardTest(unittest.TestCase):
                 mock.patch.object(lead_run.lead_io, "LeadIO", return_value=fake), \
                 mock.patch.object(lead_run.Runner, "bind", lambda self, io: None), \
                 redirect_stdout(out), redirect_stderr(err):
+            complete_marker(tmp + "/p_ws")
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
         self.assertEqual(rc, lead_run.exit_code("blocked"))

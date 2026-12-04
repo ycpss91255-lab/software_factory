@@ -14,6 +14,7 @@ GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, HERE)
 sys.path.insert(0, GATES)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import body_lint  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
@@ -136,6 +137,7 @@ class MainWiringTest(unittest.TestCase):
             f.write(CFG_HEAD + cfg_extra + CFG_TAIL)
         buf = _io.StringIO()
         with redirect_stdout(buf):
+            complete_marker(tmp + "/p_ws")
             rc = lead_run.main(["--config", p, "--issue", issue, "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp, "--dry-run", *args])
         return rc, json.loads(buf.getvalue())
 
@@ -205,6 +207,7 @@ class CoordinatorPassThroughTest(Env):
         def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
             seen["cmd"] = kw.get("cmd")
             return f"i{issue}-claude-lead"
+        complete_marker(self.tmp + "/p_ws")
         rc, _ = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.tmp + "/p_ws",
                      "--cwd", self.tmp, "--state", self.state, *extra], launcher=launcher, now=1)
         self.assertEqual(rc, 0)

@@ -10,6 +10,7 @@ from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_run  # noqa: E402
@@ -45,6 +46,7 @@ class LeadRunBoxTest(unittest.TestCase):
         lead_run.Runner = Spy
         try:
             with redirect_stdout(io.StringIO()):
+                complete_marker(self.ws)
                 rc = lead_run.main(["--config", self.cfg, "--issue", "7", "--slug", "demo", "--ws", self.ws,
                                     "--cwd", self.src, "--dry-run", *extra])
         finally:
@@ -83,6 +85,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         git("init", "-q", cwd=src)
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            complete_marker(os.path.join(tmp, "p_ws"))
             coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", src, "--state", os.path.join(src, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)
@@ -95,6 +98,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
             f.write(CFG)
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            complete_marker(os.path.join(tmp, "p_ws"))
             coordinator.main(["dispatch", "--config", cfg, "--issue", "7", "--slug", "demo", "--ws", os.path.join(tmp, "p_ws"),
                               "--cwd", tmp, "--state", os.path.join(tmp, "s.json")],
                              launcher=lambda *a, **k: "i7-claude-lead", now=1)

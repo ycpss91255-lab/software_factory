@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from test_lead_io import FakeRun, mk  # noqa: E402
@@ -165,6 +166,7 @@ class CliTest(unittest.TestCase):
             open(p, "w", encoding="utf-8").write(self.CFG)
             buf = _io.StringIO()
             with redirect_stdout(buf):
+                complete_marker(tmp)
                 rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp,
                                     "--ignore-pr", "194", "--ignore-pr", "195", "--dry-run"])
             self.assertEqual(rc, 0)

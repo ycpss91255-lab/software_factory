@@ -10,7 +10,8 @@
 
 結束碼：0 done；2 blocked（已上報）；3 needs-decision（已上報）；
         4 waiting（驅動中的 agent 需要處理或仍在工作，stdout 的 reason／detail 說明；處理後以相同參數重跑即可接續，不會重複交派）；
-        1 設定或參數錯誤。
+        1 設定或參數錯誤；
+        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
 """
 import argparse
 import json
@@ -36,6 +37,7 @@ import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import seams  # noqa: E402
+import use_check  # noqa: E402
 import wtlayout  # noqa: E402
 import trust  # noqa: E402
 
@@ -632,6 +634,15 @@ def main(argv=None, run=None, home=None):
     if missing or not repo:
         print(json.dumps({"error": f"設定缺少：{', '.join(missing + ([] if repo else ['forge.repo']))}"}, ensure_ascii=False))
         return 1
+
+    try:    # use 預檢（#251）：與 coordinator dispatch 共用同一個 gate；--dry-run 也不例外，沒有略過旗標
+        rc, pre = use_check.gate(a.ws, cfg)
+    except ValueError as e:
+        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+        return 1
+    if rc:
+        print(json.dumps(use_check.blocked_payload(pre), ensure_ascii=False))
+        return rc
 
     if not a.dry_run:
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))

@@ -20,6 +20,10 @@ research  = "agy"      # 研究查詢
 # external        = "en"                 # 寫到組織外 repo 時使用；空字串 = 同 default
 # internal_owners = ["<org>", "<user>"]  # 屬於自己的 repo owner；清單為空就一律用 default
 
+# 可省略；use 預檢（#251）：init 標記的 skill 版本低於目前 herdr-tracks/VERSION 時，warn（預設，只警告）或 block（擋下，結束碼 6）
+# [init]
+# outdated = "warn"
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
