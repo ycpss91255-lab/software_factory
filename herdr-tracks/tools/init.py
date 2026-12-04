@@ -6,6 +6,7 @@
 import dataclasses
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from typing import Callable, Optional
@@ -78,6 +79,11 @@ def _atomic_write(path, text):
 def _write_text(self, path, text, overwrite=False):
     """項目寫入 ws 下的檔案的唯一入口：先驗同意；預設不覆蓋已存在的檔。"""
     require_consent(self.consent)
+    root = os.path.realpath(self.ws)
+    real = os.path.realpath(path)
+    if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
+        raise InitError(f"拒絕寫入 {path}：不在 ws（{self.ws}）之下。skill 的設定與狀態只放 <ws>")
+    ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
         raise InitError(f"{path} 已存在，不覆蓋（冪等：只補缺少的）")
     _atomic_write(path, text)
@@ -122,8 +128,29 @@ def compare_versions(a, b):
     raise NotImplementedError
 
 
+def _git_dir_of(path):
+    """path 最近的既有祖先若在 git repo（工作樹或 .git 內）就回傳 repo 的 git 目錄，否則 None；無法判定時丟 UnsafeLocation。"""
+    probe = os.path.realpath(path)
+    while not os.path.isdir(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_CONFIG_NOSYSTEM",)}
+    try:
+        p = subprocess.run(["git", "-C", probe, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, env=env)
+    except OSError as e:
+        raise UnsafeLocation(f"無法確認 {path} 不在 git 工作樹內（git 無法執行：{e}），為安全起見拒絕寫入") from e
+    return p.stdout.strip() or "(git)" if p.returncode == 0 else None
+
+
 def ensure_outside_git(path):
-    raise NotImplementedError
+    """硬規則的強制點：skill 的設定、政策檔、hook 腳本與狀態不得進 repo 歷史，目標在任何 git 工作樹內就拒絕。"""
+    gd = _git_dir_of(path)
+    if gd is not None:
+        raise UnsafeLocation(
+            f"拒絕寫入 {path}：它位於 git 工作樹內（{gd}）。原因：skill 的設定、政策檔、hook 腳本與狀態一律放 <ws> 下，不進 repo 歷史。"
+            "修正範例：把 --ws 指到不在任何 git repo 內的資料夾，例如 python3 herdr-tracks/tools/init.py --ws ~/work/demo_ws")
 
 
 def marker_path(ws):
@@ -159,6 +186,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         raise InitError(f"ws 不存在：{ws}（init 不建立 ws 本身）")
     if not dry_run:
         require_consent(consent)   # 沒同意就在做任何事之前拒絕
+    ensure_outside_git(ws)
     chosen = items(registry)
     if only is not None:
         unknown = [n for n in only if n not in {i.name for i in chosen}]
