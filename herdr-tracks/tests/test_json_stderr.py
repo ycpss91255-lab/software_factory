@@ -1,4 +1,5 @@
 """#204：JSON 解析不得混入 stderr（gh 會在 stderr 印 hint，混進去 json.loads 失敗）。"""
+import json
 import os
 import subprocess
 import sys
@@ -96,22 +97,12 @@ class ParseTolerantTest(unittest.TestCase):
         self.assertIn("JSON", str(cm.exception))
 
 
-class CloseAgentTolerantTest(unittest.TestCase):
-    def test_close_agent_parses_list_with_warning_mixed_in(self):
-        import lead_run
-        calls = []
-
-        def sh(argv, timeout=300):
-            calls.append(argv)
-            if argv[:3] == ["herdr", "agent", "list"]:
-                return 0, '{"result":{"agents":[{"name":"i9-codex-build","pane_id":"w1:p2"}]}}\nwarn: x'
-            return 0, ""
-
-        r = lead_run.Runner.__new__(lead_run.Runner)
-        r.sh, r.ctx = sh, {}
-        r._close_agent("i9-codex-build")
-        self.assertIn(["herdr", "pane", "close", "w1:p2"], calls)
-        self.assertEqual(r.ctx.get("closed_agents"), ["i9-codex-build"])
+class JsonRunTolerantTest(unittest.TestCase):
+    def test_json_run_returns_only_stdout_when_the_command_warns_on_stderr(self):
+        import cleanup
+        rc, out = cleanup._json_run(["sh", "-c", "echo '{\"result\": {\"agents\": []}}'; echo warn >&2"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {"result": {"agents": []}})
 
 
 class SourceScanTest(unittest.TestCase):

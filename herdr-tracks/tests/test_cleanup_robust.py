@@ -37,10 +37,10 @@ class OrderTest(unittest.TestCase):
     PLAN = dict(agents=[agent("i7-claude-lead", "w1:p2", "w1:t7")], tabs=[tab("w1:t7", "i7")],
                 machine="win", ssh_target="u@h", remote_box="box", remote_worktree="ws/.worktree/feat-7")
 
-    def test_close_panes_then_worktree_then_remote(self):
+    def test_worktree_then_remote_and_lead_tab_left_to_coordinator(self):
         p = mkplan(**self.PLAN)
         kinds = [i["kind"] for i in p["items"]]
-        self.assertEqual(kinds, ["tab", "worktree", "remote_box", "remote_worktree"])
+        self.assertEqual(kinds, ["worktree", "remote_box", "remote_worktree"])   # lead 與 tab 留給 coordinator（#233）
 
     def test_exception_in_a_step_is_recorded_and_next_steps_run(self):
         p = mkplan(**self.PLAN)
