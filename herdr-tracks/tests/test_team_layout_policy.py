@@ -6,7 +6,8 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import policy  # noqa: E402
 
-CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
+CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "issue": "7",
+       "herdr_ids": ["w4:tH", "w4:pA"]}
 CWD = CTX["worktree"]
 ROLES = ("lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin", "coordinator")
 
@@ -51,8 +52,8 @@ class TeamLayoutPolicyTest(unittest.TestCase):
                 self.assertEqual(self.d(cmd, role)[0], "allow", (role, cmd))
 
     def test_read_only_herdr_commands_not_newly_denied(self):
-        for cmd in ("herdr pane list", "herdr tab list", "herdr agent list", "herdr pane layout --pane p1",
-                    "herdr pane read p1 --source visible"):
+        for cmd in ("herdr pane list", "herdr tab list", "herdr agent list", "herdr pane layout --pane w4:pA",
+                    "herdr pane read w4:pA --source visible"):
             self.assertNotEqual(self.d(cmd, "lead")[0], "deny", cmd)
 
 
