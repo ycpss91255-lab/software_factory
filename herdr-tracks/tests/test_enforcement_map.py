@@ -15,8 +15,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAP_REL = "skills/tdd-workflow/references/enforcement-map.md"
 LEVELS = ("硬性", "未強制", "非規則")
 HEADER = ("ID", "規則", "錨點", "等級", "強制機制", "繞過測試", "後續")
-# 標為硬性規則的寫法：含這個字的行；表頭或表前一行含 TABLE_MARKERS 的表格的每一列；標題含 MARKER 的段落的每一行
+# 標為硬性規則的寫法：含 LINE_MARKERS 的行；表頭或表前一行含 TABLE_MARKERS 的表格的每一列；標題含 MARKER 的段落的每一行
 MARKER = "強制"
+LINE_MARKERS = ("強制", "政策 deny")
 TABLE_MARKERS = ("強制", "禁止")
 NONE = ("", "—", "-")
 
@@ -183,10 +184,10 @@ def marked_lines(text):
             while k > 0 and _cells(lines[k - 1]) is not None:
                 k -= 1
             before = next((lines[p] for p in range(k - 1, -1, -1) if lines[p].strip()), "")
-            if any(t in lines[k] or t in before for t in TABLE_MARKERS) or MARKER in ln or heading_marked:
+            if any(t in lines[k] or t in before for t in TABLE_MARKERS) or any(t in ln for t in LINE_MARKERS) or heading_marked:
                 out.append((i + 1, ln))
             continue
-        if MARKER in ln or heading_marked:
+        if any(t in ln for t in LINE_MARKERS) or heading_marked:
             out.append((i + 1, ln))
     return out
 
