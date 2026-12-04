@@ -35,3 +35,50 @@ class CheckoutTests(unittest.TestCase):
         status, output = accept(["--branch", "topic"], run_command)
         self.assertEqual(status, 1)
         self.assertIn("HEAD", output)
+
+
+class ResultTests(unittest.TestCase):
+    def test_summary_requires_every_check_to_pass(self):
+        checks = {
+            (sys.executable, "-I", "-m", "unittest", "discover", "-s", "herdr-tracks/tests"): (0, ""),
+            (sys.executable, "-I", "-m", "unittest", "discover", "-s", "worktree-tools/tests"): (0, ""),
+            (sys.executable, "-I", "herdr-tracks/tests/test_privacy.py"): (0, ""),
+            (sys.executable, "-I", "herdr-tracks/use/ghscan.py"): (0, ""),
+            ("git", "log", "--format=%ae", "origin/agent..HEAD", "--"): (
+                0, "123+example@users.noreply.github.com\n",
+            ),
+            ("git", "ls-files", "--", ":(glob)**/*.pyc"): (0, ""),
+            ("git", "log", "--format=%B", "origin/agent..HEAD", "--"): (0, "驗收測試\n"),
+        }
+        checkout = {
+            ("git", "status", "--porcelain"): (0, ""),
+            ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): (0, "a" * 40),
+            ("git", "switch", "--detach", "a" * 40): (0, ""),
+            ("git", "rev-parse", "--verify", "HEAD"): (0, "a" * 40),
+        }
+        bad_outputs = {
+            ("git", "log", "--format=%ae", "origin/agent..HEAD", "--"): (
+                0, "example@" + "example.com\n",
+            ),
+            ("git", "ls-files", "--", ":(glob)**/*.pyc"): (0, "cache.pyc\n"),
+            ("git", "log", "--format=%B", "origin/agent..HEAD", "--"): (
+                0, "/ho" + "me/example/project\n",
+            ),
+        }
+        for failing in (None, *checks):
+            with self.subTest(failing=failing):
+                outcomes = {**checkout, **checks}
+                if failing is not None:
+                    outcomes[failing] = bad_outputs.get(failing, (1, ""))
+                calls = set()
+
+                def run_command(cmd):
+                    command = tuple(cmd)
+                    calls.add(command)
+                    code, output = outcomes[command]
+                    return subprocess.CompletedProcess(cmd, code, output)
+
+                status, output = accept(["--branch", "topic"], run_command)
+                self.assertEqual(status, int(failing is not None))
+                self.assertEqual(output.splitlines()[-1], "驗收通過" if failing is None else "驗收不通過")
+                self.assertTrue(checks.keys() <= calls)
