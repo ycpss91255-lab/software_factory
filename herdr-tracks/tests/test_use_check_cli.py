@@ -1,0 +1,65 @@
+"""use_check.py 命令列（#251）：單獨執行預檢，結束碼 0 放行、6 擋下、1 設定錯誤；唯讀；沒有略過旗標。"""
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
+
+TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "use_check.py")
+
+
+class CliTest(WsCase):
+    def run_cli(self, *args):
+        p = subprocess.run([sys.executable, "-I", TOOL, *args], capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_complete_marker_exits_0(self):
+        complete_marker(self.ws)
+        before = snapshot(self.tmp)
+        rc, out, _ = self.run_cli("--ws", self.ws)
+        self.assertEqual(rc, 0)
+        self.assertTrue(json.loads(out)["ok"])
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_absent_marker_exits_6_with_example(self):
+        before = snapshot(self.tmp)
+        rc, out, _ = self.run_cli("--ws", self.ws)
+        self.assertEqual(rc, 6)
+        res = json.loads(out)
+        self.assertEqual(res["status"], "init-incomplete")
+        self.assertIn("--apply --yes", res["hint"])
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_outdated_warns_on_stderr_and_config_can_block(self):
+        complete_marker(self.ws, skill_version="0.0.1")
+        rc, out, err = self.run_cli("--ws", self.ws)
+        self.assertEqual(rc, 0)
+        self.assertIn("重跑 init", err)
+        json.loads(out)
+        cfg = os.path.join(self.tmp, "c.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write('[init]\noutdated = "block"\n')
+        rc, _, _ = self.run_cli("--ws", self.ws, "--config", cfg)
+        self.assertEqual(rc, 6)
+
+    def test_bad_config_exits_1(self):
+        cfg = os.path.join(self.tmp, "bad.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write('[init]\noutdated = "maybe"\n')
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg)
+        self.assertEqual(rc, 1)
+        self.assertIn("error", json.loads(out))
+        rc, _, _ = self.run_cli("--ws", self.ws, "--config", os.path.join(self.tmp, "none.toml"))
+        self.assertEqual(rc, 1)
+
+    def test_no_skip_flags(self):
+        for flag in ("--skip-init-check", "--force", "--no-check"):
+            rc, _, _ = self.run_cli("--ws", self.ws, flag)
+            self.assertEqual(rc, 2, flag)
+
+
+if __name__ == "__main__":
+    unittest.main()
