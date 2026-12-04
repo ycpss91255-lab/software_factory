@@ -20,10 +20,9 @@ import init_sandbox
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
 import dockerenv  # noqa: E402
 import sandbox_image  # noqa: E402
+from init_i18n import tr  # noqa: E402
 
 NAME = "sandbox-image"
-QUESTION = ("Build the shared sandbox agent image now? (one layer on top of your [sandbox] base_image with the pinned claude, codex and agy CLIs; "
-            "it downloads about 1 GB, is built locally with no network inside the build, is labeled herdr-tracks.shared=1 and is never removed by any issue cleanup)")
 STATE = {"ok": "done", "not-applicable": "done", "missing": "missing", "outdated": "missing", "bad-labels": "conflict"}
 
 
@@ -31,32 +30,32 @@ def check(ctx):
     try:
         conf = init_sandbox._config()
     except (OSError, ValueError) as e:
-        return init.Status("conflict", f"Cannot read the sandbox settings (the config file or [sandbox] is invalid): {e}")
+        return init.Status("conflict", tr("sbx_item.bad_config", error=e))
     if conf is None:
-        return init.Status("done", "No config file given (--config), so the sandbox image is not checked")
+        return init.Status("done", tr("img_item.no_config"))
     if not conf["enabled"]:
-        return init.Status("done", "The sandbox is not enabled ([sandbox] enabled is not true), so no image is needed (not applicable)")
+        return init.Status("done", tr("img_item.disabled"))
     try:
         st = sandbox_image.status(ctx.ws, conf)
     except (dockerenv.DockerError, sandbox_image.ImageError, ValueError, OSError) as e:
-        return init.Status("conflict", f"Cannot determine the state of the sandbox image: {e}")
+        return init.Status("conflict", tr("img_item.unknown", error=e))
     detail = st.detail
     if st.state == "bad-labels":
-        detail += ". init does not overwrite or delete it (images are removed only by an explicit user command)"
+        detail += tr("img_item.bad_labels_tail")
     elif st.state in ("missing", "outdated"):
-        detail += "; build it in init interactive mode (the user types y; nothing rebuilds automatically)"
+        detail += tr("img_item.rebuild_tail")
     return init.Status(STATE[st.state], detail)
 
 
 def apply(ctx):
     """Build the image. Refuses unless init.interact called it (consent True plus the interactive marker) and this is not an agent environment."""
     if ctx.consent is not True or ctx.options.get("interactive") is not True:
-        raise init.InitError("Refusing to build the sandbox image: it is built only when the user consents in init interactive mode (a terminal); flags and non-interactive runs do not count")
+        raise init.InitError(tr("img_item.not_interactive"))
     if guided.is_agent():
-        raise init.InitError(f"Refusing to build the sandbox image: {guided.AGENT_ENV} detected (agent environment); only the user may consent, in a terminal")
+        raise init.InitError(tr("img_item.agent", env=guided.AGENT_ENV))
     conf = init_sandbox._config()
     if conf is None:
-        raise init.InitError("Refusing to build the sandbox image: no config file given (--config)")
+        raise init.InitError(tr("img_item.no_config_build"))
     try:
         sandbox_image.build(ctx.ws, conf, interactive=True, consent=True)
     except (sandbox_image.ImageError, dockerenv.DockerError, ValueError, OSError) as e:
@@ -64,4 +63,4 @@ def apply(ctx):
 
 
 def sandbox_image_items():
-    return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check, QUESTION, apply, explicit_consent=True, interactive_only=True)]
+    return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check, tr("img_item.question"), apply, explicit_consent=True, interactive_only=True)]

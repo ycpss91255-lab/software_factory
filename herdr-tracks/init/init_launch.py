@@ -28,6 +28,16 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
+from init_i18n import current_lang, tr as _tr  # noqa: E402
+
+_LANG = [None]          # set by main from --config, so messages follow [init] lang even though this script does not export HERDR_TRACKS_CONFIG
+
+
+def tr(msg_key, /, **kw):
+    return _tr(msg_key, _lang=_LANG[0], **kw)
+
+
 TAB_LABEL = "init"
 CLONE = os.path.abspath(os.path.join(HERE, "..", ".."))        # <clone>/herdr-tracks/init/init_launch.py
 CONSENT_FLAGS = ("--apply", "--yes")
@@ -44,13 +54,13 @@ class HerdrUnavailable(Exception):
 
 def _path(value, what):
     if not isinstance(value, str) or not value.strip():
-        raise LaunchError(f"{what} must be a non-empty path")
+        raise LaunchError(tr("launch.empty_path", what=what))
     if CONTROL.search(value):
-        raise LaunchError(f"{what} must not contain line breaks, tabs or other control characters")
+        raise LaunchError(tr("launch.control_path", what=what))
     p = os.path.abspath(value)
     for flag in CONSENT_FLAGS:
         if flag in p:
-            raise LaunchError(f"{what} must not contain {flag}: the launcher never prepares a consent flag")
+            raise LaunchError(tr("launch.flag_path", what=what, flag=flag))
     return p
 
 
@@ -62,7 +72,7 @@ def build_command(ws, config=None, clone=None):
         parts += ["--config", _path(config, "--config")]
     cmd = " ".join(shlex.quote(p) for p in parts)
     if CONTROL.search(cmd) or any(f in cmd for f in CONSENT_FLAGS):      # defense in depth: never hand out an unsafe line
-        raise LaunchError("refusing to build a command that contains a control character or a consent flag")
+        raise LaunchError(tr("launch.unsafe_command"))
     return cmd
 
 
@@ -70,7 +80,7 @@ def subprocess_run(argv):
     try:
         p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
-        raise HerdrUnavailable(f"cannot run herdr ({type(e).__name__})") from e
+        raise HerdrUnavailable(tr("launch.cannot_run", error=type(e).__name__)) from e
     return p.returncode, (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
 
 
@@ -81,17 +91,17 @@ class Herdr:
     def call(self, *args):
         for a in args:
             if CONTROL.search(str(a)):
-                raise HerdrUnavailable("refusing to send a control character to herdr")
+                raise HerdrUnavailable(tr("launch.control_arg"))
         try:
             rc, out = self.run([str(a) for a in args])
         except (OSError, HerdrUnavailable) as e:
-            raise HerdrUnavailable(f"cannot run herdr ({type(e).__name__})") from e
+            raise HerdrUnavailable(tr("launch.cannot_run", error=type(e).__name__)) from e
         if rc != 0:
-            raise HerdrUnavailable(f"herdr {' '.join(map(str, args[:2]))} failed: {(out or '').strip()[:120]}")
+            raise HerdrUnavailable(tr("launch.call_failed", cmd=' '.join(map(str, args[:2])), error=(out or '').strip()[:120]))
         try:
             return json.loads(out)["result"] if (out or "").strip() else {}
         except (ValueError, KeyError, TypeError) as e:
-            raise HerdrUnavailable(f"herdr {' '.join(map(str, args[:2]))} returned output that cannot be parsed") from e
+            raise HerdrUnavailable(tr("launch.unparsable", cmd=' '.join(map(str, args[:2])))) from e
 
 
 def _is_init_tab(label):
@@ -107,25 +117,25 @@ def _prepare_pane(h):
     if found:
         panes = [p["pane_id"] for p in h.call("pane", "list", *ws).get("panes", []) if p.get("tab_id") == found["tab_id"]]
         if not panes:
-            raise HerdrUnavailable("the existing init tab has no pane to split")
+            raise HerdrUnavailable(tr("launch.no_pane"))
         r = h.call("pane", "split", "--pane", panes[0], "--direction", "down", "--no-focus")
         pane = (r.get("pane") or {}).get("pane_id")
         if not pane:
-            raise HerdrUnavailable("herdr pane split did not return a pane")
+            raise HerdrUnavailable(tr("launch.split_no_pane"))
         return found["tab_id"], pane, True
     r = h.call("tab", "create", *ws, "--label", TAB_LABEL, "--no-focus")
     pane = (r.get("root_pane") or {}).get("pane_id")
     if not pane:
-        raise HerdrUnavailable("herdr tab create did not return a root pane")
+        raise HerdrUnavailable(tr("launch.create_no_pane"))
     return (r.get("tab") or {}).get("tab_id"), pane, False
 
 
 def place(cmd, run, workspace):
     """Put cmd on the input line of a plain pane in the init tab (no Enter). Returns {"tab", "pane", "reused"}; raises HerdrUnavailable."""
     if not workspace:
-        raise HerdrUnavailable("no herdr workspace known (not inside herdr; pass --workspace or set HERDR_WORKSPACE_ID)")
+        raise HerdrUnavailable(tr("launch.no_workspace"))
     if CONTROL.search(cmd):
-        raise HerdrUnavailable("refusing to send a command containing a control character")
+        raise HerdrUnavailable(tr("launch.control_command"))
     h = Herdr(run, workspace)
     tab, pane, reused = _prepare_pane(h)
     h.call("pane", "send-text", pane, cmd)         # literal text only: no newline, so it is never executed
@@ -135,17 +145,24 @@ def place(cmd, run, workspace):
 def main(argv=None, run=None, env=None, out=None, err=None):
     out, err = out or sys.stdout, err or sys.stderr
     env = os.environ if env is None else env
-    ap = argparse.ArgumentParser(
-        description="Prepare the full init command. By default print it as a single line; with --herdr place it on the input line "
-                    "of a plain pane in the `init` tab of the current herdr workspace (without pressing Enter, without taking focus). "
-                    "Consent still comes only from the user pressing Enter in the terminal; this script writes nothing and passes no --apply or --yes.",
-        allow_abbrev=False)
-    ap.add_argument("--ws", required=True, help="<name>_ws workspace root")
-    ap.add_argument("--config", help="herdr-tracks config file to pass to init.py")
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    pre.add_argument("--config")
+    config = pre.parse_known_args(sys.argv[1:] if argv is None else argv)[0].config
+    _LANG[0] = current_lang(config, env)     # the language comes from [init] lang of --config (or HERDR_TRACKS_CONFIG), #298
+    try:
+        return _main(argv, run, env, out, err)
+    finally:
+        _LANG[0] = None
+
+
+def _main(argv, run, env, out, err):
+    ap = argparse.ArgumentParser(description=tr("launch.description"), allow_abbrev=False)
+    ap.add_argument("--ws", required=True, help=tr("guided.help_ws"))
+    ap.add_argument("--config", help=tr("launch.help_config"))
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--print", dest="print_", action="store_true", help="print the single-line command (default)")
-    mode.add_argument("--herdr", action="store_true", help="place the command on the input line of a new pane in the `init` tab (no Enter)")
-    ap.add_argument("--workspace", help="herdr workspace id (default: HERDR_WORKSPACE_ID)")
+    mode.add_argument("--print", dest="print_", action="store_true", help=tr("launch.help_print"))
+    mode.add_argument("--herdr", action="store_true", help=tr("launch.help_herdr"))
+    ap.add_argument("--workspace", help=tr("launch.help_workspace"))
     a = ap.parse_args(argv)
     try:
         cmd = build_command(a.ws, a.config)
@@ -158,13 +175,11 @@ def main(argv=None, run=None, env=None, out=None, err=None):
     try:
         r = place(cmd, run or subprocess_run, a.workspace or env.get("HERDR_WORKSPACE_ID"))
     except HerdrUnavailable as e:
-        print(f"init_launch: herdr is not usable ({e}); printing the command instead", file=err)
+        print("init_launch: " + tr("launch.fallback", error=e), file=err)
         print(cmd, file=out)
         return 0
-    print(f"Command placed on the input line of pane {r['pane']} in the `{TAB_LABEL}` tab "
-          f"({'reused the existing tab' if r['reused'] else 'created a new tab'}; focus unchanged, Enter not pressed). "
-          "Switch to that tab and press Enter to start init.", file=out)
-    print(f"Command: {cmd}", file=out)
+    print(tr("launch.placed", pane=r['pane'], tab=TAB_LABEL, how=tr("launch.reused") if r['reused'] else tr("launch.created")), file=out)
+    print(tr("launch.command", cmd=cmd), file=out)
     return 0
 
 

@@ -46,7 +46,7 @@ class Base(NoRealProcess, WsCase):
 
     def config(self, text):
         with open(self.cfg_path, "w", encoding="utf-8") as f:
-            f.write(text)
+            f.write('[init]\nlang = "en"\n' + text)       # 斷言是英文訊息：測試自己的設定檔也指定 lang = "en"（#298）
         p = mock.patch.dict(os.environ, {"HERDR_TRACKS_CONFIG": self.cfg_path})
         p.start()
         self.addCleanup(p.stop)

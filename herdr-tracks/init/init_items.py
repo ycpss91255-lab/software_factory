@@ -20,6 +20,7 @@ import wtlayout
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
 import body_lint  # noqa: E402
+from init_i18n import tr  # noqa: E402
 
 
 def _targets(ws):
@@ -39,7 +40,7 @@ def _changes(ctx):
         _authorized(ctx.ws, path)
         for k in trust.KINDS:
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
-                raise ValueError(f"The {k} settings file cannot be parsed; not modifying it (fix it yourself first)")
+                raise ValueError(tr("items.trust_unparsable", kind=k))
         out += trust.plan(ctx.home, path, list(trust.KINDS))
     return out
 
@@ -48,9 +49,9 @@ def trust_check(ctx):
     try:
         ch = _changes(ctx)
     except (ValueError, init.InitError) as e:      # a settings file cannot be parsed or is outside the init role's scope: leave it to the user, do not write
-        return init.Status("conflict", f"Cannot determine, or must not be trusted: {e}")
+        return init.Status("conflict", tr("items.trust_conflict", error=e))
     if not ch:
-        return init.Status("done", "ws and src are both trusted (claude, codex, agy)")
+        return init.Status("done", tr("items.trust_done"))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)    # the preview must show the settings file and content that will actually be written
     return init.Status("missing", "; ".join(f"{c['kind']}: {c['path']}" for c in ch), diff)
 
@@ -79,25 +80,25 @@ def templates_check(ctx):
     """Template file state. If the default branch of src lacks files but the work-branch worktree already has all of them, it counts as done (waiting to be submitted by PR), so a rerun is idempotent."""
     src = os.path.join(ctx.ws, "src")
     if not _is_repo(src):
-        return init.Status("conflict", f"{src} does not exist or is not a git repo, so there is nowhere to put the templates (finish the workspace layout first)")
+        return init.Status("conflict", tr("items.tpl_no_src", src=src))
     try:
         files = init_templates.classify(TEMPLATES, src)
         if all(f["status"] == "identical" for f in files):
-            return init.Status("done", "src already has all the template files")
+            return init.Status("done", tr("items.tpl_done"))
         wt = _template_wt(ctx.ws)
         if _is_repo(wt):
             wfiles = init_templates.classify(TEMPLATES, wt)
             if any(f["status"] == "missing" for f in wfiles):
-                return init.Status("conflict", f"{wt} exists but lacks template files; handle it yourself (init does not overwrite or rebuild)")
+                return init.Status("conflict", tr("items.tpl_wt_missing", wt=wt))
             if any(f["status"] == "differs" for f in wfiles):
-                return init.Status("conflict", f"{wt} has files that exist but differ in content; not overwriting; decide yourself whether to merge", _diffs(wfiles))
-            return init.Status("done", f"Already written to work branch {TEMPLATE_BRANCH} ({wt}), not yet submitted; submit it by PR, init does not commit or push")
+                return init.Status("conflict", tr("items.tpl_wt_differs", wt=wt), _diffs(wfiles))
+            return init.Status("done", tr("items.tpl_wt_done", branch=TEMPLATE_BRANCH, wt=wt))
     except (init_templates.InitError, OSError) as e:
-        return init.Status("conflict", f"Cannot determine the template state: {e}")
+        return init.Status("conflict", tr("items.tpl_unknown", error=e))
     if any(f["status"] == "missing" for f in files):
         n = sum(f["status"] == "missing" for f in files)
-        return init.Status("missing", f"src lacks {n} template files; they will be created in a separate worktree on branch {TEMPLATE_BRANCH}, leaving the default branch untouched", _diffs(files))
-    return init.Status("conflict", "src has template files with the same name but different content; not overwriting; decide yourself whether to merge", _diffs(files))
+        return init.Status("missing", tr("items.tpl_missing", n=n, branch=TEMPLATE_BRANCH), _diffs(files))
+    return init.Status("conflict", tr("items.tpl_differs"), _diffs(files))
 
 
 def templates_apply(ctx):
@@ -108,9 +109,9 @@ def templates_apply(ctx):
 def core_items():
     return [
         init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
-                  "Pre-trust the workspace root and src? (claude, codex and agy then will not stall on a trust prompt the first time they start in the folder)", trust_apply),
+                  tr("items.trust_question"), trust_apply),
         init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
-                  "Create the issue forms and PR template on a work branch of src? (no commit, no push; submit them later by PR)", templates_apply,
+                  tr("items.tpl_question"), templates_apply,
                   writes_repo=True),
     ]
 
@@ -137,11 +138,11 @@ def run_gh(args, cwd):
     runs as the account named in the config file (the token goes only into the child process's GH_TOKEN); without an account nothing is queried (exit code 1)."""
     user = _query_account()
     if not user:
-        return 1, "No config-file account is available for the read-only query (specify a config file with guided.py --config)"
+        return 1, tr("items.gh_no_account")
     try:
         tok = subprocess.run(["gh", "auth", "token", "--user", user], capture_output=True, text=True, timeout=30)
         if tok.returncode != 0 or not tok.stdout.strip():
-            return 1, f"Could not get a token for account {user}"
+            return 1, tr("items.gh_no_token", user=user)
         env = dict(os.environ, GH_TOKEN=tok.stdout.strip(), GH_PROMPT_DISABLED="1")
         p = subprocess.run(["gh", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
@@ -173,11 +174,10 @@ def lint_since_items():
     The threshold is written to <ws>/.herdr-tracks/settings/issue_lint_since.json only after the user confirms in a TTY; the default is the current highest number plus one, not a hard-coded number."""
     q = guided.Question(
         "issue-lint-since", body_lint.SETTING_KEY,
-        "Exemption threshold for existing issues: issues numbered below it are not subject to the Test seams and format checks. What should it be set to?",
-        "Enter an integer >= 1. The suggested value is this repo's current highest issue/PR number plus one (issues numbered below it are existing issues; new issues numbered at or above it are checked as usual); "
-        "once written, it can only be changed by rerunning init's guided setup; the agent must not change it",
+        tr("items.since_prompt"),
+        tr("items.since_help"),
         body_lint.validate_since, default=next_number_default)
-    return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], "Set the exemption threshold for existing issues? (the Test seams and format checks apply only to issues numbered at or above it; the answer can only be typed by the user in a TTY)")]
+    return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], tr("items.since_question"))]
 
 
 PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items]     # each element is a function that takes no arguments and returns a list of init.Item; later issues append here

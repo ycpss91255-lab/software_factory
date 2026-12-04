@@ -37,6 +37,7 @@ if __name__ == "__main__":             # when run as a script, make init_items' 
 
 from init_contract import (SCHEMA, STATES, compare_versions, load_marker, marker_path, skill_version,  # noqa: E402,F401
                            _entry_problem, _vkey)
+from init_i18n import tr  # noqa: E402
 
 
 class InitError(Exception):
@@ -85,17 +86,21 @@ class Context:
 
 
 EXIT_PENDING = 3       # dry-run without a TTY, or items still missing after interaction (the user needs to answer)
-CONSENT_HELP = ("init: no user consent, refusing to write anything. Reason: writing requires explicit user consent. "
-                "Example fix: the user runs python3 herdr-tracks/init/init.py --ws <ws> in a terminal to enter interactive mode; only non-interactive scripts (CI, automation) use --apply --yes")
-AGENT_FLAG_HELP = ("init: refusing --apply/--yes: HERDR_TRACKS_AGENT detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); "
-                   "a flag can be passed by any process, so it does not count as consent; --apply --yes is kept for non-interactive scripts (CI, automation) only. "
-                   "Example fix: ask the user to run python3 -I herdr-tracks/init/init.py --ws <ws> (interactive mode) in a terminal; an agent may only run a dry-run without --apply (without a TTY, or with --json) to view the plan")
+
+
+def consent_help():
+    """Message for a write without consent (user-facing text comes from the message catalog, #298)."""
+    return tr("init.consent_help")
+
+
+def agent_flag_help(ws):
+    return tr("init.agent_flag_help", ws=ws)
 
 
 def require_consent(consent):
     """The only consent check: only the boolean True counts. None, False, an empty string, "y", 1 and so on are all refused."""
     if consent is not True:
-        raise ConsentRequired(CONSENT_HELP)
+        raise ConsentRequired(consent_help())
 
 
 def _atomic_write(path, text):
@@ -113,10 +118,10 @@ def _write_text(self, path, text, overwrite=False):
     root = os.path.realpath(self.ws)
     real = os.path.realpath(path)
     if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
-        raise InitError(f"Refusing to write {path}: not under ws ({self.ws}). The skill's settings and state live only under <ws>")
+        raise InitError(tr("init.not_under_ws", path=path, ws=self.ws))
     ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
-        raise InitError(f"{path} already exists, not overwriting (idempotent: only fill in what is missing)")
+        raise InitError(tr("init.exists_no_overwrite", path=path))
     _atomic_write(path, text)
     return path
 
@@ -134,15 +139,15 @@ def register(item, registry=None):
     """Plug an item into the registry (the global REGISTRY by default; tests may pass their own list). Duplicate names or incomplete fields are always refused."""
     reg = REGISTRY if registry is None else registry
     if not isinstance(item.name, str) or not NAME_RX.match(item.name):
-        raise InitError(f"Item name must be lowercase alphanumerics, - or _ and start with a letter: {item.name!r}")
+        raise InitError(tr("init.bad_item_name", name=item.name))
     if not isinstance(item.version, int) or isinstance(item.version, bool) or item.version < 1:
-        raise InitError(f"Item {item.name} needs an integer version >= 1")
+        raise InitError(tr("init.bad_item_version", name=item.name))
     if not callable(item.check) or not callable(item.apply):
-        raise InitError(f"Item {item.name} needs callable check and apply")
+        raise InitError(tr("init.bad_item_callables", name=item.name))
     if not isinstance(item.question, str) or not item.question.strip():
-        raise InitError(f"Item {item.name} needs a guiding question (question)")
+        raise InitError(tr("init.bad_item_question", name=item.name))
     if any(i.name == item.name for i in reg):
-        raise InitError(f"Item {item.name} is already registered, not adding it twice")
+        raise InitError(tr("init.item_registered", name=item.name))
     if item.questions:
         import guided
         guided.validate_questions(item.questions, [q for i in reg for q in i.questions])
@@ -194,21 +199,19 @@ def _git_dir_of(path):
         p = subprocess.run(["git", "-c", "safe.directory=*", "-C", probe, "rev-parse", "--absolute-git-dir"],
                            capture_output=True, text=True, env=env)
     except OSError as e:
-        raise UnsafeLocation(f"Cannot confirm that {path} is outside a git work tree (git could not run: {e}); refusing to write for safety") from e
+        raise UnsafeLocation(tr("init.git_cannot_run", path=path, error=e)) from e
     if p.returncode == 0:
         return p.stdout.strip() or "(git)"
     if "not a git repository" in p.stderr:
         return None
-    raise UnsafeLocation(f"Cannot confirm that {path} is outside a git work tree (git reported: {p.stderr.strip()[:120]}); refusing to write for safety")
+    raise UnsafeLocation(tr("init.git_unclear", path=path, error=p.stderr.strip()[:120]))
 
 
 def ensure_outside_git(path):
     """Hard-rule enforcement: the skill's settings, policy files, hook scripts and state must not enter repo history; refuse when the target is in any git work tree."""
     gd = _git_dir_of(path)
     if gd is not None:
-        raise UnsafeLocation(
-            f"Refusing to write {path}: it is inside a git work tree ({gd}). Reason: the skill's settings, policy files, hook scripts and state always live under <ws>, not in repo history. "
-            "Example fix: point --ws at a folder that is not in any git repo, for example python3 herdr-tracks/init/init.py --ws ~/work/demo_ws")
+        raise UnsafeLocation(tr("init.inside_git", path=path, git_dir=gd))
 
 
 def _now():
@@ -258,9 +261,9 @@ def evaluate(item, ctx):
     try:
         st = item.check(ctx)
         if not isinstance(st, Status) or st.state not in STATES:
-            raise ValueError(f"check returned an unknown state: {getattr(st, 'state', st)!r}")
+            raise ValueError(tr("init.unknown_state", state=getattr(st, 'state', st)))
     except Exception as e:  # noqa: BLE001  checks are implemented by individual issues; any failure must be blocked as non-done
-        return Status("conflict", f"Check failed: {e}")
+        return Status("conflict", tr("init.check_failed", error=e))
     return st
 
 
@@ -280,7 +283,7 @@ def _row(item, st):
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
     ws = os.path.abspath(ws)
     if not os.path.isdir(ws):
-        raise InitError(f"ws does not exist: {ws} (init does not create ws itself)")
+        raise InitError(tr("init.ws_missing", ws=ws))
     if not dry_run:
         require_consent(consent)   # refuse before doing anything when there is no consent
     ensure_outside_git(ws)
@@ -288,7 +291,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     if only is not None:
         unknown = [n for n in only if n not in {i.name for i in chosen}]
         if unknown:
-            raise InitError("Items not found: " + ", ".join(unknown))
+            raise InitError(tr("init.items_not_found", names=", ".join(unknown)))
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
@@ -306,8 +309,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         if row["state"] != "missing" or item.questions:
             continue
         if item.interactive_only and apply_only is None:     # --apply --yes and plain run(consent=True): the flags are not consent for this item
-            row["action"], row["detail"] = "refused", ("Not applied: this item is applied only in init interactive mode (the user types the answer in a terminal); "
-                                                       "--apply --yes and non-interactive runs never apply it. " + row["detail"])
+            row["action"], row["detail"] = "refused", tr("init.interactive_only_refused", detail=row["detail"])
             continue
         if apply_only is not None and item.name not in apply_only:    # interactive mode: items the user skipped or declined stay missing
             row["action"] = "declined"
@@ -318,7 +320,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         except ConsentRequired:
             raise
         except Exception as e:  # noqa: BLE001  one failed item does not affect the others, but it must be reported
-            row["action"], row["detail"], plan["failed"] = "failed", f"Write failed: {e}", True
+            row["action"], row["detail"], plan["failed"] = "failed", tr("init.write_failed", error=e), True
         st = evaluate(item, ctx)
         row["state"], row["diff"] = st.state, st.diff
         if row["action"] == "applied":
@@ -332,38 +334,36 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
 
 
 ICON = {"done": "✓", "missing": "+", "conflict": "!"}
-LABEL = {"done": "done", "missing": "missing", "conflict": "conflict (not overwritten, handle it yourself)"}
-ACTION_LABEL = {"skip": "skip", "write": "will write (only after the user confirms in interactive mode)", "manual": "not written, handle manually",
-                "ask": "not written by init; the user must answer interactively in a terminal (python3 herdr-tracks/init/init.py --ws <ws>)",
-                "applied": "written", "failed": "write failed", "declined": "not written (skipped by the user)",
-                "refused": "not applied (interactive mode only; the user must answer in a terminal)"}
+LABEL_KEY = {"done": "init.label_done", "missing": "init.label_missing", "conflict": "init.label_conflict"}
+ACTION_KEY = {"skip": "init.action_skip", "write": "init.action_write", "manual": "init.action_manual", "ask": "init.action_ask",
+              "applied": "init.action_applied", "failed": "init.action_failed", "declined": "init.action_declined",
+              "refused": "init.action_refused"}
 
 
 def render(plan, footer=True):
-    lines = [f"Workspace: {plan['ws']} (skill version {plan['skill_version']})"]
+    lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
     for r in plan["items"]:
-        lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {LABEL[r['state']]}  → {ACTION_LABEL[r['action']]}")
+        lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
         if r["detail"]:
             lines.append(f"    {r['detail']}")
         if r["state"] == "missing" and not plan["applied"]:
-            lines.append(f"    Q: {r['question']}")
+            lines.append("    " + tr("init.question", question=r['question']))
         if r["diff"]:
             lines += ["    " + ln for ln in r["diff"].splitlines()]
     m = plan["marker"]
     if m["status"] == "corrupt":
-        lines.append(f"Marker {m['path']} is corrupt ({m['reason']}); it is not treated as done, and a write will back it up and rebuild it")
+        lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
     for pr in m["problems"]:
-        lines.append(f"The marker has an invalid item record, ignored: {pr}")
+        lines.append(tr("init.marker_bad_item", problem=pr))
     if plan["applied"]:
         if m["written"]:
-            lines.append(f"Marker {m['path']} updated")
+            lines.append(tr("init.marker_updated", path=m['path']))
         elif any(r["action"] == "applied" for r in plan["items"]):
-            lines.append("Marker needs no update")
+            lines.append(tr("init.marker_no_update"))
         else:
-            lines.append("No changes: all items are done, the marker needs no update")
+            lines.append(tr("init.no_changes"))
     elif footer:
-        lines.append(f"This is a dry-run; nothing was written. {'The marker would be updated. ' if m['changed'] else ''}"
-                     "Ask the user to run python3 herdr-tracks/init/init.py --ws <ws> in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview)")
+        lines.append(tr("init.dry_run_footer", marker=tr("init.marker_would_update") if m['changed'] else ""))
     return "\n".join(lines)
 
 
@@ -379,7 +379,8 @@ def _choose(item, inp, out):
     for explicit_consent items, or non-TTY input, Enter is not consent; any other input is not consent and is asked again; EOF counts as skip."""
     enter_ok = _is_tty(inp) and not item.explicit_consent
     hint = "[Y/n/s]" if enter_ok else "[y/n/s]"
-    out.write(f"\n[{item.name}] {item.question}\n  y = agree / n = no / s = skip (the item stays missing); {'just press Enter to mean y' if enter_ok else 'must be typed by hand, Enter is not consent'}\n")
+    enter = tr("init.enter_means_y") if enter_ok else tr("init.enter_typed")
+    out.write(f"\n[{item.name}] {item.question}\n  {tr('init.choose_help', enter=enter)}\n")
     while True:
         out.write(f"  {hint} > ")
         out.flush()
@@ -391,12 +392,12 @@ def _choose(item, inp, out):
         c = CHOICES.get(line.strip().lower())
         if c:
             return c
-        out.write(f"  Please enter y, n or s ({'Enter means y' if enter_ok else 'Enter is not consent'})\n")
+        out.write("  " + tr("init.choose_retry", enter=tr("init.retry_enter_y") if enter_ok else tr("init.retry_enter_typed")) + "\n")
 
 
 def _preview(out, plan, items, answers, ws):
     import guided
-    out.write("\nWill write:\n")
+    out.write("\n" + tr("init.will_write") + "\n")
     by = {r["name"]: r for r in plan["items"]}
     for it in items:
         r = by[it.name]
@@ -405,7 +406,7 @@ def _preview(out, plan, items, answers, ws):
             out.write(f"      {ln}\n")
     for q, v in answers:
         out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
-    out.write(f"  {marker_path(ws)}  <-  update item states (skipped items are recorded as missing)\n")
+    out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
 def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
@@ -414,13 +415,9 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     Returns {plan, approved, answered, skipped, written, code}; code: 0 all done, 1 an item failed to write, 3 items still missing."""
     import guided
     if guided.is_agent(env):
-        raise guided.AgentRefused(
-            f"Refusing interaction: {guided.AGENT_ENV} detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); the agent must not answer for the user or apply defaults. "
-            f"Example fix: ask the user to run {interactive_command(ws)} in a terminal (an agent may only run a dry-run without --apply, without a TTY or with --json, to view the plan)")
+        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws)))
     if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise guided.NotInteractive(
-            "Refusing interaction: input is not a TTY. Reason: consent can only be typed by the user in a terminal; pipes, files and agents cannot answer for the user. "
-            f"Example fix: ask the user to run {interactive_command(ws)} in a terminal")
+        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws)))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -451,7 +448,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
         _preview(out, plan, approved, answers, ws)
-        out.write("Write these changes? [Y/n] (just press Enter to mean y) ")
+        out.write(tr("init.confirm"))
         out.flush()
         raw = inp.readline()
         answer = raw.strip().lower()
@@ -483,28 +480,37 @@ def _pending_rows(ws, home, only):
     return guided.pending_list(ws, home, its)
 
 
+def preset_config(argv):
+    """Set HERDR_TRACKS_CONFIG from --config before any message is built, so --help and argparse errors already use [init] lang (#298)."""
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    pre.add_argument("--config")
+    known, _ = pre.parse_known_args(argv)
+    if known.config:
+        os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(known.config)
+
+
 def main(argv=None):
+    preset_config(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(
-        description="init: check and set up a herdr-tracks workspace item by item. The user runs it directly in a terminal (TTY) without flags to enter interactive mode: it shows the plan, asks item by item, "
-                    "and writes only after you type y at the preview. Without a TTY it only dry-runs and lists the pending answers (exit code 3).",
+        description=tr("init.description"),
         allow_abbrev=False)     # flag abbreviations (--app, --ye) are not recognized, so the policy's string match can block --apply and --yes (#275)
-    ap.add_argument("--ws", required=True, help="<name>_ws workspace root (must exist and not be inside any git work tree)")
-    ap.add_argument("--apply", action="store_true", help="for non-interactive scripts (CI, automation): write (still needs --yes); always refused in a HERDR_TRACKS_AGENT environment")
-    ap.add_argument("--yes", action="store_true", help="for non-interactive scripts (CI, automation): explicitly consent to writing; always refused in a HERDR_TRACKS_AGENT environment")
-    ap.add_argument("--only", action="append", help="process only this item (repeatable)")
-    ap.add_argument("--home", default=os.path.expanduser("~"), help="home directory that holds the agents' trust settings")
-    ap.add_argument("--base", help="default branch of src (for the template item; defaults to origin/HEAD)")
-    ap.add_argument("--config", help="herdr-tracks config file; some questions look up a suggested default by querying the repo read-only, and the account comes from [forge.accounts] (without it nothing is queried and no default is offered)")
-    ap.add_argument("--json", action="store_true", help="print JSON (does not enter interactive mode)")
+    ap.add_argument("--ws", required=True, help=tr("init.help_ws"))
+    ap.add_argument("--apply", action="store_true", help=tr("init.help_apply"))
+    ap.add_argument("--yes", action="store_true", help=tr("init.help_yes"))
+    ap.add_argument("--only", action="append", help=tr("init.help_only"))
+    ap.add_argument("--home", default=os.path.expanduser("~"), help=tr("init.help_home"))
+    ap.add_argument("--base", help=tr("init.help_base"))
+    ap.add_argument("--config", help=tr("init.help_config"))
+    ap.add_argument("--json", action="store_true", help=tr("init.help_json"))
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     import guided
     if (a.apply or a.yes) and guided.is_agent():
-        print(AGENT_FLAG_HELP.replace("<ws>", os.path.abspath(a.ws)), file=sys.stderr)
+        print(agent_flag_help(os.path.abspath(a.ws)), file=sys.stderr)
         return 2
     if a.apply and not a.yes:
-        print(CONSENT_HELP, file=sys.stderr)
+        print(consent_help(), file=sys.stderr)
         return 2
     options = {"base": a.base} if a.base else None
     try:

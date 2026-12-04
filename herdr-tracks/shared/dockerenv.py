@@ -13,6 +13,8 @@ import re
 import stat
 import subprocess
 
+from init_i18n import tr
+
 
 class DockerError(Exception):
     pass
@@ -38,9 +40,9 @@ def default_run(argv):
     try:
         p = subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=BUILD_TIMEOUT if is_build else TIMEOUT)
     except FileNotFoundError as e:
-        raise DockerError("docker command not found (not installed or not in PATH)") from e
+        raise DockerError(tr("docker.not_found")) from e
     except (OSError, subprocess.SubprocessError) as e:
-        raise DockerError(f"Running docker failed: {type(e).__name__}") from e
+        raise DockerError(tr("docker.run_failed", error=type(e).__name__)) from e
     return p.returncode, p.stdout, p.stderr
 
 
@@ -52,20 +54,20 @@ def call(run, argv, env=None):
     except DockerError:
         raise
     except OSError as e:
-        raise DockerError(f"Cannot run docker: {type(e).__name__}") from e
+        raise DockerError(tr("docker.cannot_run", error=type(e).__name__)) from e
 
 
 def info(run=None, env=None):
     """Read-only `docker info`, returns the parsed dict; if it cannot connect or the output is not a JSON object, always raises DockerError."""
     rc, out, err = call(run, ["info", "--format", "{{json .}}"], env)
     if rc != 0:
-        raise DockerError(f"docker cannot connect (exit code {rc}): {_short(err or out)}")
+        raise DockerError(tr("docker.cannot_connect", rc=rc, output=_short(err or out)))
     try:
         d = json.loads(out)
     except ValueError as e:
-        raise DockerError("Cannot parse the output of docker info") from e
+        raise DockerError(tr("docker.info_unparsable")) from e
     if not isinstance(d, dict):
-        raise DockerError("The output of docker info is not an object")
+        raise DockerError(tr("docker.info_not_object"))
     return d
 
 
@@ -82,7 +84,7 @@ def fingerprint(info_dict, env=None):
     environ = os.environ if env is None else env
     parts = [str(info_dict.get(k) or "") for k in ("ID", "Name", "DockerRootDir")] if isinstance(info_dict, dict) else []
     if not any(parts):
-        raise DockerError("docker info has no ID, Name or DockerRootDir, so the daemon cannot be identified")
+        raise DockerError(tr("docker.no_identity"))
     parts.append(environ.get("DOCKER_HOST", ""))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -126,19 +128,19 @@ def _bind_problem(src, socks):
         return None
     real = _real(src)
     if _is_socket(real) or real.endswith((".sock", ".socket")) or src.endswith((".sock", ".socket")):
-        return f"{src} is a socket"
+        return tr("docker.is_socket", src=src)
     for s in socks:
         for cand in (s, _real(s)):
             if _is_ancestor(real, cand) or _is_ancestor(src.rstrip("/") or "/", cand):
-                return f"{src} is the docker socket ({s}) itself or a parent directory of it"
+                return tr("docker.socket_parent", src=src, sock=s)
     if os.path.isdir(real):
         try:
             with os.scandir(real) as it:
                 for e in it:
                     if _is_socket(e.path):
-                        return f"The first level of {src} contains a socket ({e.name})"
+                        return tr("docker.contains_socket", src=src, name=e.name)
         except OSError:
-            return f"Cannot check whether {src} contains a socket"
+            return tr("docker.cannot_check", src=src)
     return None
 
 
@@ -176,7 +178,7 @@ def _split_flag(argv):
                     j += 1
                     continue
                 if c not in VALUE_SHORT:
-                    raise DockerError(f"Refusing unrecognized short flag -{c} ({a}): the guard cannot confirm it will not get the docker socket")
+                    raise DockerError(tr("docker.short_flag", flag=c, arg=a))
                 rest = a[j + 1:]
                 if rest.startswith("="):
                     rest = rest[1:]
@@ -193,7 +195,7 @@ def _split_flag(argv):
 
 def _env_problem(value):
     name = (value or "").split("=", 1)[0].strip().upper()
-    return f"{name} must not be passed" if name in FORBIDDEN_ENV else None
+    return tr("docker.env_forbidden", name=name) if name in FORBIDDEN_ENV else None
 
 
 def _envfile_problem(path):
@@ -202,9 +204,9 @@ def _envfile_problem(path):
             for line in f:
                 p = _env_problem(line.lstrip()) if not line.lstrip().startswith("#") else None
                 if p:
-                    return f"--env-file {path}: {p}"
+                    return tr("docker.envfile_problem", path=path, problem=p)
     except (OSError, ValueError):
-        return f"--env-file {path} cannot be read, so it cannot be confirmed to contain no DOCKER_HOST"
+        return tr("docker.envfile_unreadable", path=path)
     return None
 
 
@@ -213,7 +215,7 @@ def _csv_fields(value):
     try:
         row = next(csv.reader([value or ""], strict=True), [])
     except csv.Error as e:
-        raise DockerError(f"Refusing --mount: cannot parse ({e})") from e
+        raise DockerError(tr("docker.mount_unparsable", error=e)) from e
     return [(k.strip().lower(), v.strip()) for k, _, v in (part.partition("=") for part in row)]
 
 
@@ -223,7 +225,7 @@ def _source_problem(src, socks):
         return _bind_problem(src, socks)
     if VOLUME_NAME_RX.fullmatch(src):
         return None
-    return f"Mount source {src!r} is neither an absolute path nor a volume name (a relative path cannot be confirmed not to be the docker socket)"
+    return tr("docker.bad_source", src=src)
 
 
 def _check_mount(flag, value, socks):
@@ -231,22 +233,22 @@ def _check_mount(flag, value, socks):
         src = (value or "").split(":", 1)[0]
         why = _source_problem(src, socks)
         if why:
-            raise DockerError(f"Refusing mount: {why}. The agent container must never get the docker socket")
+            raise DockerError(tr("docker.mount_refused", reason=why))
         return
     fields = _csv_fields(value)
     keys = [k for k, _ in fields]
     if any(k in ("volume-opt", "volume-driver") for k in keys):
-        raise DockerError("Refusing --mount: volume-opt/volume-driver must not be used to mount a host directory as a volume (docker socket defense)")
+        raise DockerError(tr("docker.volume_opt"))
     types = [v for k, v in fields if k == "type"]
     sources = [v for k, v in fields if k in ("source", "src")]
     if "bind" in types and not sources:
-        raise DockerError("Refusing --mount: a bind has no source, so it cannot be confirmed not to be the docker socket")
+        raise DockerError(tr("docker.bind_no_source"))
     for src in sources:
         why = _source_problem(src, socks)
         if why is None and "bind" in types and not src.startswith("/"):
-            why = f"the source of a bind must be an absolute path ({src})"
+            why = tr("docker.bind_relative", src=src)
         if why:
-            raise DockerError(f"Refusing mount: {why}. The agent container must never get the docker socket")
+            raise DockerError(tr("docker.mount_refused", reason=why))
 
 
 BUILD_COMMANDS = ("build",)
@@ -296,18 +298,18 @@ def guard_build(args):
         if flag in ("--label", "-l"):
             labels.append((value or "").strip())
         elif flag in ("--secret", "--ssh"):
-            raise DockerError(f"Refusing {flag}: a sandbox image build must not receive secrets or ssh agents")
+            raise DockerError(tr("docker.build_secret", flag=flag))
         elif flag in ("--host", "--context"):
-            raise DockerError(f"Refusing {flag}: must not switch to another daemon or context")
+            raise DockerError(tr("docker.switch_daemon", flag=flag))
         elif flag == "--build-arg":
             name = (value or "").split("=", 1)[0]
             if SECRETISH.search(name):
-                raise DockerError(f"Refusing build argument {name}: a build argument must not carry a token or login file")
+                raise DockerError(tr("docker.build_arg", name=name))
     for lab in labels:
         if lab.split("=", 1)[0].startswith(ISSUE_LABEL_PREFIX):
-            raise DockerError("Refusing label " + lab.split("=", 1)[0] + ": the shared sandbox image is never labeled herdr-tracks.issue=<n> (it is shared by all issues and not removed with an issue)")
+            raise DockerError(tr("docker.issue_label", label=lab.split("=", 1)[0]))
     if SHARED_LABEL not in labels:
-        raise DockerError(f"Refusing docker build without the label {SHARED_LABEL}: the sandbox image is shared by all issues and must be labeled so")
+        raise DockerError(tr("docker.no_shared_label", label=SHARED_LABEL))
 
 
 def guard_args(argv, env=None):
@@ -315,9 +317,9 @@ def guard_args(argv, env=None):
     The first argument must be the subcommand (any global flag, for example -H, --context, -c, is always refused); only run/create, which create containers, are checked."""
     argv = list(argv)
     if any(not isinstance(a, str) for a in argv):
-        raise DockerError("docker arguments must all be strings")
+        raise DockerError(tr("docker.args_not_str"))
     if argv and argv[0].startswith("-"):
-        raise DockerError(f"Refusing global flag {argv[0]}: must not switch to another daemon or context; docker always uses the current environment's settings, and the subcommand must come first")
+        raise DockerError(tr("docker.global_flag", flag=argv[0]))
     cmd = argv[0] if argv else ""
     if cmd == "container":
         cmd = argv[1] if len(argv) > 1 else ""
@@ -332,18 +334,18 @@ def guard_args(argv, env=None):
     socks = known_sockets(env)
     for flag, value in _split_flag(argv[1:]):
         if flag in GLOBAL_HOST_FLAGS:
-            raise DockerError(f"Refusing {flag}: must not switch to another daemon or context")
+            raise DockerError(tr("docker.switch_daemon", flag=flag))
         if flag in ("--privileged", "--device", "--volumes-from", "--volume-driver"):
-            raise DockerError(f"Refusing {flag}: the agent container must not be privileged, must not mount devices, and must not inherit mounts from other containers (docker socket defense)")
+            raise DockerError(tr("docker.privileged", flag=flag))
         if flag == "--pid" and (value or "").startswith("host"):
-            raise DockerError("Refusing --pid host: the agent container must not see host processes")
+            raise DockerError(tr("docker.pid_host"))
         if flag in ("-e", "--env"):
             p = _env_problem(value)
             if p:
-                raise DockerError(f"Refusing -e: {p}; the agent container must not know about or connect to the docker daemon")
+                raise DockerError(tr("docker.env_refused", problem=p))
         if flag == "--env-file":
             p = _envfile_problem(value or "")
             if p:
-                raise DockerError(f"Refusing {p}")
+                raise DockerError(tr("docker.refusing", what=p))
         if flag in ("-v", "--volume", "--mount"):
             _check_mount(flag, value, socks)

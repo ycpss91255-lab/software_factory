@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
 if __name__ == "__main__":             # when run as a script, make `import guided` in init and init_items get this same module
     sys.modules.setdefault("guided", sys.modules[__name__])
 import init  # noqa: E402
+from init_i18n import tr  # noqa: E402
 
 ID_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
 KEY_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -63,26 +64,26 @@ def validate_questions(questions, existing=()):
     seen_key = {q.key for q in existing}
     for q in questions:
         if not isinstance(q.id, str) or not ID_RX.match(q.id):
-            raise init.InitError(f"Question id must be lowercase alphanumerics, - or _ and start with a letter: {q.id!r}")
+            raise init.InitError(tr("guided.bad_id", id=q.id))
         if not isinstance(q.key, str) or not KEY_RX.match(q.key):
-            raise init.InitError(f"Settings key of question {q.id} must be lowercase alphanumerics, - or _ and start with a letter (no paths): {q.key!r}")
+            raise init.InitError(tr("guided.bad_key", id=q.id, key=q.key))
         if not _text(q.prompt) or not _text(q.help):
-            raise init.InitError(f"Question {q.id} needs question text (prompt) and an explanation (help)")
+            raise init.InitError(tr("guided.bad_text", id=q.id))
         if not callable(q.validate):
-            raise init.InitError(f"Question {q.id} needs a callable validation function (validate)")
+            raise init.InitError(tr("guided.bad_validate", id=q.id))
         if q.id in seen_id or q.key in seen_key:
-            raise init.InitError(f"Question {q.id} (key {q.key}) duplicates an already registered question id or settings key")
+            raise init.InitError(tr("guided.duplicate", id=q.id, key=q.key))
         seen_id.add(q.id)
         seen_key.add(q.key)
         if q.explicit_consent and q.default is not None:
-            raise init.InitError(f"Question {q.id} is a high-risk consent (explicit_consent) and must not have a default")
+            raise init.InitError(tr("guided.consent_default", id=q.id))
         if q.default is not None and not callable(q.default):
             try:
                 q.validate(q.default)
             except ValueError as e:
-                raise init.InitError(f"Default of question {q.id} is invalid: {e}") from e
+                raise init.InitError(tr("guided.bad_default", id=q.id, error=e)) from e
             if not _text(q.default):
-                raise init.InitError(f"Default of question {q.id} must not be empty")
+                raise init.InitError(tr("guided.empty_default", id=q.id))
 
 
 SETTINGS_DIR = "settings"
@@ -110,7 +111,7 @@ def default_for(q, ws):
 def settings_path(ws, key):
     """The only location of an answer: <ws>/.herdr-tracks/settings/<key>.json (not in repo history)."""
     if not isinstance(key, str) or not KEY_RX.match(key):
-        raise init.InitError(f"Invalid settings key: {key!r}")
+        raise init.InitError(tr("guided.invalid_key", key=key))
     return os.path.join(ws, ".herdr-tracks", SETTINGS_DIR, key + ".json")
 
 
@@ -123,10 +124,10 @@ def _load(ws, q):
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         if not isinstance(d, dict) or d.get("key") != q.key or not isinstance(d.get("value"), str):
-            raise ValueError("content is not a {key, value} object")
+            raise ValueError(tr("guided.not_key_value"))
         return "ok", q.validate(d["value"])
     except (OSError, ValueError) as e:
-        return "bad", f"{path} is unusable: {e}"
+        return "bad", tr("guided.unusable", path=path, error=e)
 
 
 def status(ctx, questions):
@@ -141,8 +142,8 @@ def status(ctx, questions):
     if bad:
         return init.Status("conflict", "; ".join(bad))
     if missing:
-        return init.Status("missing", "Missing settings: " + ", ".join(missing))
-    return init.Status("done", "Settings complete: " + ", ".join(q.key for q in questions))
+        return init.Status("missing", tr("guided.missing_settings", keys=", ".join(missing)))
+    return init.Status("done", tr("guided.settings_complete", keys=", ".join(q.key for q in questions)))
 
 
 def write_answers(ctx, pairs):
@@ -153,7 +154,7 @@ def write_answers(ctx, pairs):
         value = q.validate(raw)
         path = settings_path(ctx.ws, q.key)
         if os.path.exists(path):
-            raise init.InitError(f"{path} already exists, not overwriting (idempotent: only fill in what is missing)")
+            raise init.InitError(tr("init.exists_no_overwrite", path=path))
         todo.append((q, path, value))
     for q, path, value in todo:
         init.ensure_outside_git(path)
@@ -169,7 +170,7 @@ def question_item(name, version, questions, question):
 
 
 def _no_apply(ctx):
-    raise init.InitError("A guided item can only be answered by the user in a TTY; init does not write it")
+    raise init.InitError(tr("guided.no_apply"))
 
 
 def _pending(ws, home, items):
@@ -189,13 +190,13 @@ SKIPPED = object()     # return value of _ask_one: the user skipped or input end
 
 def _ask_one(q, inp, out, default=None):
     """Ask one question until a validated answer arrives; on a validation failure only show the reason and ask again (nothing is written). Returns the value, or SKIPPED."""
-    out.write(f"\n{q.prompt}\n  Help: {q.help}\n")
+    out.write(f"\n{q.prompt}\n  {tr('guided.help', help=q.help)}\n")
     if q.explicit_consent:
         default = None
-        out.write("  Must be typed by hand, Enter is not consent\n")
+        out.write("  " + tr("guided.typed_only") + "\n")
     if default is not None:
-        out.write(f"  Default: {default} (press Enter to use it)\n")
-    out.write(f"  Enter {SKIP} to skip (the item stays missing)\n")
+        out.write("  " + tr("guided.default", default=default) + "\n")
+    out.write("  " + tr("guided.skip_hint", skip=SKIP) + "\n")
     while True:
         out.write("  > ")
         out.flush()
@@ -210,7 +211,7 @@ def _ask_one(q, inp, out, default=None):
         try:
             return q.validate(line)
         except ValueError as e:
-            out.write(f"  Invalid format: {e}. Enter it again, or enter {SKIP} to skip\n")
+            out.write("  " + tr("guided.invalid", error=e, skip=SKIP) + "\n")
 
 
 def is_agent(env=None):
@@ -222,11 +223,9 @@ def is_agent(env=None):
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
     """Guided TTY Q&A: ask question by question, preview what will be written and where, write only with consent. Returns {answered, skipped, written}."""
     if is_agent(env):
-        raise AgentRefused(f"Refusing interactive answers: {AGENT_ENV} detected (agent environment). Reason: settings can only be typed by the user, the agent must not answer for the user or apply defaults. "
-                           "Example fix: relay the pending questions to the user (running without a TTY lists them) and ask the user to run this in a terminal: " + answer_command(ws))
+        raise AgentRefused(tr("guided.agent", env=AGENT_ENV, command=answer_command(ws)))
     if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise NotInteractive("Refusing to ask: input is not a TTY. Reason: answers can only be typed by the user in a terminal (TTY); pipes, files and agents cannot answer for the user. "
-                             "Example fix: ask the user to run this in a terminal: " + answer_command(ws))
+        raise NotInteractive(tr("guided.not_tty", command=answer_command(ws)))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
@@ -239,10 +238,10 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None):
     res = {"answered": [q.id for q, _ in answers], "skipped": skipped, "written": []}
     if not answers:
         return res
-    out.write("\nWill write:\n")
+    out.write("\n" + tr("init.will_write") + "\n")
     for q, v in answers:
         out.write(f"  {settings_path(ws, q.key)}  <-  {v}\n")
-    out.write("Write these changes? [y/N] ")
+    out.write(tr("guided.confirm"))
     out.flush()
     ok = inp.readline().strip().lower() in ("y", "yes")
     if ok:
@@ -265,39 +264,39 @@ def answer_command(ws):
 
 def render_pending(ws, rows, command=None):
     if not rows:
-        return "No pending questions: all settings are complete."
-    lines = [f"Pending questions ({len(rows)}). There is no TTY here: nothing is guessed, no default is applied, and nothing was written."]
+        return tr("guided.no_pending")
+    lines = [tr("guided.pending_header", n=len(rows))]
     for r in rows:
         lines.append(f"- [{r['item']}] {r['id']}: {r['prompt']}")
-        lines.append(f"    Help: {r['help']}")
+        lines.append("    " + tr("guided.help", help=r['help']))
         if r["default"] is not None:
-            lines.append(f"    Default (reference only, never applied automatically): {r['default']}")
-        lines.append(f"    Answer will be stored at: {r['path']}")
-    lines.append(f"The user must run and answer this in a terminal (TTY): {command or answer_command(ws)}")
+            lines.append("    " + tr("guided.pending_default", default=r['default']))
+        lines.append("    " + tr("guided.pending_path", path=r['path']))
+    lines.append(tr("guided.pending_footer", command=command or answer_command(ws)))
     return "\n".join(lines)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Guided setup: a fixed script checks, and when something is missing asks the user question by question in a TTY; without a TTY it only prints the pending list. "
-                                 "No flag can supply an answer or a default.")
-    ap.add_argument("--ws", required=True, help="<name>_ws workspace root")
-    ap.add_argument("--home", default=os.path.expanduser("~"), help="home directory that holds the agent settings (used when checking items)")
-    ap.add_argument("--only", action="append", help="process only this item (repeatable)")
-    ap.add_argument("--config", help="herdr-tracks config file; some questions look up a suggested default by querying the repo read-only, and the account comes from [forge.accounts] (without it nothing is queried and no default is offered)")
-    ap.add_argument("--json", action="store_true", help="without a TTY, print the pending list as JSON")
+    init.preset_config(sys.argv[1:] if argv is None else argv)
+    ap = argparse.ArgumentParser(description=tr("guided.description"))
+    ap.add_argument("--ws", required=True, help=tr("guided.help_ws"))
+    ap.add_argument("--home", default=os.path.expanduser("~"), help=tr("guided.help_home"))
+    ap.add_argument("--only", action="append", help=tr("init.help_only"))
+    ap.add_argument("--config", help=tr("init.help_config"))
+    ap.add_argument("--json", action="store_true", help=tr("guided.help_json"))
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     try:
         ws = os.path.abspath(a.ws)
         if not os.path.isdir(ws):
-            raise init.InitError(f"ws does not exist: {ws}")
+            raise init.InitError(tr("guided.ws_missing", ws=ws))
         init.ensure_outside_git(ws)
         items = init.items()
         if a.only:
             unknown = [n for n in a.only if n not in {i.name for i in items}]
             if unknown:
-                raise init.InitError("Items not found: " + ", ".join(unknown))
+                raise init.InitError(tr("init.items_not_found", names=", ".join(unknown)))
             items = [i for i in items if i.name in a.only]
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             rows = pending_list(ws, a.home, items)
@@ -312,7 +311,7 @@ def main(argv=None):
     except init.InitError as e:
         print(f"guided: {e}", file=sys.stderr)
         return EXIT_REFUSED
-    print(f"Wrote {len(res['written'])} settings; skipped {len(res['skipped'])} questions.")
+    print(tr("guided.summary", written=len(res['written']), skipped=len(res['skipped'])))
     return EXIT_PENDING if res["skipped"] or (res["answered"] and not res["written"]) else 0
 
 
