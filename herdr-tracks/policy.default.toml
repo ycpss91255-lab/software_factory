@@ -54,8 +54,8 @@ pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
-reason = "只有 admin 與 triage 角色可以 gh issue create；builder 等其他角色發現問題請在自己的 issue 留言，由 admin 或 triage 開新 issue（#254）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher"]
+reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+(?:issue|pr)\s+close\b'
 reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）"
@@ -115,10 +115,11 @@ pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:comment|review)\b|^gh\s+pr\s+create\b'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
-# 開 issue 只有 admin 與 triage（supervisor，即 supervise／triage 角色）；builder 等其他角色不開 issue（#254）
+# 開 issue 只有 admin；builder 等其他角色不開 issue（#254）。triage 角色在政策角色裡沒有對應
+# （supervisor 是 lead 的舊別名），對應確認前不放行；確認後在這裡與下面的 deny 各加一個角色即可
 [[commands.allow]]
 pattern = '^gh\s+issue\s+create\b'
-roles = ["supervisor", "admin"]
+roles = ["admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:issue|pr)\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
