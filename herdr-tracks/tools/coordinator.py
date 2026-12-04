@@ -221,7 +221,8 @@ def refresh(n, run, machine, table, now, report_file=None):
     return "abnormal"
 
 
-def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None):
+def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None,
+                     skip_issue_lint=None):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
@@ -236,6 +237,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
         parts += ["--branch-type", q(branch_type)]
     if no_behavior:
         parts.append("--no-behavior")
+    if skip_issue_lint is not None:   # "" = 旗標不帶原因（lead_run 用預設原因）
+        parts += ["--skip-issue-lint"] + ([q(skip_issue_lint)] if skip_issue_lint else [])
     if report_file:
         parts += ["--report-file", q(report_file)]   # 最終回報行寫在這裡，coordinator 讀它（#206）
     return " ".join(parts)
@@ -436,7 +439,8 @@ def main(argv=None, run=None, launcher=None, now=None):
     d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),
                    help="分支類型，轉給 lead_run.py；沒給就用它的預設")
     d.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：轉給 lead_run.py 略過 Test seams 檢查")
-    d.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON")   # 骨架（紅 commit）
+    d.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
+                   help="轉給 lead_run.py：明確略過 issue 格式檢查，原因會由 lead 留言記錄在 issue")
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它")
@@ -479,7 +483,8 @@ def main(argv=None, run=None, launcher=None, now=None):
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator,
-                               a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue))
+                               a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue),
+                               skip_issue_lint=a.skip_issue_lint)
         try:
             name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼

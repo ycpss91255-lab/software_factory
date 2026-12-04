@@ -207,13 +207,14 @@ def _default_sh(argv, timeout=300):
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None,
-                 ignore_prs=(), issue_lint_since=0, skip_issue_lint=False):   # 骨架（紅 commit）：先接受、不使用
+                 ignore_prs=(), issue_lint_since=0, skip_issue_lint=False):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior, self.wt_dir = base, prune, add, no_behavior, wt_dir
         self.config = config   # 設定檔路徑（#174）：只傳路徑給 worktree-add.sh 與 cleanup.py，不傳 token
         self.branch = f"{branch_type}/{issue}-{slug}"
+        self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint   # 既有 issue 豁免與明確略過
         self.ignore_prs = {int(x) for x in ignore_prs}   # --ignore-pr：明確放棄的舊 PR（#216）
         self.wt_path = f"{ws}/{wt_dir}/{self.branch.replace('/', '-')}"
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
@@ -411,6 +412,10 @@ class Runner:
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
 
+    def lint_applies(self):
+        """issue 格式閘門是否套用：編號小於 issue_lint_since 的既有 issue、或 --skip-issue-lint 都不套用。"""
+        return self.n >= self.issue_lint_since and not self.skip_issue_lint
+
     def _is_research(self, issue):
         """issue 是否掛了 research 標籤；查不到標籤時視為否（維持閘門，不放寬）。"""
         has = getattr(self.io, "has_label", None)
@@ -430,7 +435,7 @@ class Runner:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
                                          "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
+                errs = [] if not self.lint_applies() else body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
                                          "不能進入 builder 階段，請 owner 對照 skill/templates/issue.md 補齊，"
@@ -544,8 +549,16 @@ def plan(runner, lead_acct):
             "lead": lead_acct, "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
-def apply_skip_issue_lint(io, issue, reason):   # 骨架（紅 commit）
-    return ""
+DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"
+
+
+def apply_skip_issue_lint(io, issue, reason):
+    """--skip-issue-lint：在 issue 留言記錄原因（同一原因不重複）；gh 失敗回傳錯誤訊息，成功回 None。"""
+    try:
+        io.record_skip_issue_lint(issue, reason)
+    except lead_io.GhError as e:
+        return str(e)
+    return None
 
 
 def apply_ignores(io, issue, prs):
@@ -601,7 +614,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
-    ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON")   # 骨架（紅 commit）
+    ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
+                    help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響")
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)
@@ -620,6 +634,12 @@ def main(argv=None, run=None, home=None):
         v = "、".join(f"{x[0]}≠{x[1]}（共用 {x[2]}）" for x in resolved["separation_violations"])
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
+    try:
+        lint_since = body_lint.issue_lint_since(cfg)
+    except ValueError as e:
+        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+        return 1
+    skip_reason = None if a.skip_issue_lint is None else (a.skip_issue_lint or DEFAULT_SKIP_REASON)
     acct = resolved["accounts"]
     missing = [r for r in ("lead", "builder", "reviewer") if not acct.get(r)]
     repo = (cfg.get("forge") or {}).get("repo")
@@ -643,15 +663,22 @@ def main(argv=None, run=None, home=None):
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, wt_dir=a.wt_dir, config=a.config,
-                    ignore_prs=a.ignore_pr)
+                    ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None)
     if a.dry_run:
-        print(json.dumps(plan(runner, acct["lead"]), ensure_ascii=False))
+        out = plan(runner, acct["lead"])
+        out["issue_lint"] = {"since": lint_since, "applies": a.issue >= lint_since, "skipped": skip_reason is not None}
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:
         print(json.dumps({"error": f"--ignore-pr 被拒絕：{err}"}, ensure_ascii=False))
         return 1
+    if skip_reason is not None:
+        err = apply_skip_issue_lint(io, a.issue, skip_reason)
+        if err:
+            print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
+            return 1
     if not a.coordinator:
         io.notify = lambda line: None
     try:

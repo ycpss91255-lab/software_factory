@@ -4,9 +4,10 @@
 issue forms 只作用於網頁介面；`gh issue create --body-file` 會繞過它，所以建立前要用這支檢查 body 檔
 （lead_run 啟動前、builder 開 PR 前呼叫）。缺必填段落就拒絕並印出範例。
 
-用法：body_lint.py issue <body 檔> [--kind feature|bug|research] [--labels <標籤,…>]
+用法：body_lint.py issue <body 檔> [--kind feature|bug|research] [--labels <標籤,…>] [--issue <編號> [--config <設定檔>]]
       body_lint.py pr <body 檔>
-結束碼：0 通過；1 格式錯誤（輸出錯誤與範例）；2 讀不到檔案。
+既有 issue 豁免：給 --issue <編號> 且編號小於設定檔 [gates] issue_lint_since（預設 231）就直接通過並註明豁免；建立前沒有編號，不給 --issue 就一律檢查。
+結束碼：0 通過（含豁免）；1 格式錯誤（輸出錯誤與範例）；2 讀不到檔案或設定檔有誤。
 
 issue 必填：任務目標、內容、Test seams（feature、bug 必填且需符合 `介面｜抓得到：…｜抓不到：…`；research 類免填、有填也不檢查，
 research 由 --kind research 或 --labels 含 research 判定）、
@@ -18,6 +19,7 @@ import argparse
 import os
 import re
 import sys
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -44,16 +46,22 @@ def _privacy(text):
     return ["含個資：" + "、".join(hits)] if hits else []
 
 
-# 骨架（紅 commit）：只回預設值，讓失敗落在斷言；實作在綠 commit
-DEFAULT_ISSUE_LINT_SINCE = 0
+# 既有 issue 豁免：編號小於 [gates] issue_lint_since 的 issue 不套用 issue 格式閘門。
+# 預設 231 = 本閘門（#228、PR #230）建立時 repo 最大的 issue／PR 編號 230 加 1；其他 repo 請在設定檔自行指定。
+DEFAULT_ISSUE_LINT_SINCE = 231
 
 
 def issue_lint_since(cfg):
-    return DEFAULT_ISSUE_LINT_SINCE
+    """設定檔（已解析的 dict）的 [gates] issue_lint_since；沒設用預設。必須是 >= 1 的整數，否則丟 ValueError。"""
+    v = (cfg.get("gates") or {}).get("issue_lint_since", DEFAULT_ISSUE_LINT_SINCE)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise ValueError(f"[gates] issue_lint_since 必須是 >= 1 的整數：{v!r}")
+    return v
 
 
 def is_exempt(number, cfg):
-    return False
+    """既有 issue（編號小於 issue_lint_since）豁免；沒有編號（建立前）一律檢查。"""
+    return number is not None and number < issue_lint_since(cfg)
 
 
 def kind_from_labels(labels, default="feature"):
@@ -116,8 +124,22 @@ def main(argv=None):
     ap.add_argument("mode", choices=("issue", "pr"))
     ap.add_argument("file")
     ap.add_argument("--kind", default="feature", choices=KINDS)
+    ap.add_argument("--issue", type=int, help="既有 issue 的編號（mode 為 issue）：小於 [gates] issue_lint_since 就豁免；建立前沒有編號就不要給")
+    ap.add_argument("--config", help="herdr-tracks 設定檔，讀 [gates] issue_lint_since；沒給用預設")
     ap.add_argument("--labels", default="", help="issue 的標籤（逗號分隔）；含 research 就視為研究類，Test seams 免填")
     a = ap.parse_args(argv)
+    if a.mode == "issue" and a.issue is not None:
+        cfg = {}
+        try:
+            if a.config:
+                with open(a.config, "rb") as f:
+                    cfg = tomllib.load(f)
+            if is_exempt(a.issue, cfg):
+                print(f"✓ 既有 issue #{a.issue}：編號小於 issue_lint_since（{issue_lint_since(cfg)}），豁免格式檢查")
+                return 0
+        except (OSError, ValueError) as e:   # tomllib.TOMLDecodeError 是 ValueError 的子類別
+            print(f"設定檔有誤（{a.config}）：{e}", file=sys.stderr)
+            return 2
     try:
         with open(a.file, encoding="utf-8") as f:
             text = f.read()
