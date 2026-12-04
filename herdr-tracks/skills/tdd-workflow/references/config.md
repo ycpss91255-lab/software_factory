@@ -23,7 +23,7 @@ research  = "agy"       # 研究查詢
 type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
-# separation = [["builder", "tester"], ["builder", "reviewer"], ["builder", "supervisor"], ["builder", "lead"], ["lead", "reviewer"]]  # 可省略；整組取代預設
+# separation = [["admin", "builder"]]  # 可省略；只能加嚴：與預設相對組合併，不能移除預設配對
 
 [forge.accounts]        # 角色 → 帳號
 admin      = "..."      # 開 issue、設 sub-issue、驗收、合併
@@ -121,7 +121,7 @@ remote_home = "C:/Users/<user>"
 
 - 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
-- **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，可用 `[forge] separation = [[角色A, 角色B], …]` 整組覆寫。回退造成的相同（例如 supervisor 與 builder 同帳號，reviewer 回退過去）也會被偵測。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
+- **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
 - **可 import 的介面**（供 workflow 使用）：`use/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
 - agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。

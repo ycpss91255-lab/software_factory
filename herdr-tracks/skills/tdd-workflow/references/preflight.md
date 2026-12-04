@@ -19,7 +19,7 @@ python3 -I use/preflight.py herdr-tracks.toml
 | 必要 hook：gh_explicit_account.py | 這個 hook 沒有出現在 `~/.claude/settings.json` 或 `settings.local.json`。預檢不會替你安裝；步驟見 `hooks.md`（唯讀檢查，只讀設定檔） |
 | 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
-| 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
+| 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；`[forge] separation` 只能加嚴（與預設合併，不能移除預設配對）；帳號比對不分大小寫。沒設定的 tester 不比對 |
 | 最小權限 `<角色>=<帳號>` | agent 帳號（admin 以外的角色）對 repo 是 ADMIN：agent 不得為 admin（admin 可繞過分支保護）。請 owner 把該帳號降到 WRITE 以下，且不要放進 ruleset 的 bypass 名單 |
 | ruleset bypass 名單 | 以 admin 帳號唯讀讀取 ruleset 的 bypass actor。**只回報、不當作失敗**：讀不到（需 admin 權限）或有 bypass actor 時顯示「無法判定」並列出類型，因為無法把 actor 對應到個別帳號；請 owner 自行確認 agent 帳號不在其中 |
 | gh 呼叫皆帶明確帳號 | `use/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I use/ghscan.py` |

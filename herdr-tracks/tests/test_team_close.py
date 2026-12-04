@@ -254,7 +254,7 @@ class LeadIOTest(unittest.TestCase):
         io = lead_io.LeadIO("org/repo", "lead-acct", run=run, sleep=lambda s: None)
         io.branch = "feat/7-demo"
         with self.assertRaises(lead_io.ClosedUnmergedError) as cm:
-            io.merge(7)
+            io.merge(7, {"repo": "org/repo", "pr": 12, "base": "agent", "head_sha": "a" * 40})   # 合併綁定（#313）
         self.assertEqual(cm.exception.pr, 12)
         self.assertIsInstance(cm.exception, lead_io.MergeError)
 

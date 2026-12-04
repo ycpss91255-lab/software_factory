@@ -235,8 +235,19 @@ class CommentTest(unittest.TestCase):
             io.comment(7, "x")
 
 
+FULL = "abc1234def" + "0" * 30   # 合併綁定完整 head SHA（#313）
+
+
+def bind(pr=12, sha=FULL):
+    return {"repo": REPO, "pr": pr, "base": "agent", "head_sha": sha}
+
+
+def open_view(sha=FULL):
+    return 0, json.dumps({"state": "OPEN", "baseRefName": "agent", "headRefOid": sha})
+
+
 class MergeTest(unittest.TestCase):
-    PRS = '[{"number": 12, "body": "Closes #7", "headRefOid": "abc1234def"}]'
+    PRS = '[{"number": 12, "body": "Closes #7", "headRefOid": "%s"}]' % FULL
 
     def base(self):
         r = FakeRun()
@@ -245,12 +256,12 @@ class MergeTest(unittest.TestCase):
 
     def test_merge_uses_merge_commit_and_waits_for_merged(self):
         r = self.base()
-        r.on("gh", "pr", "view", seq=[(0, '{"state": "OPEN"}'), (0, '{"state": "OPEN"}'),
-                                      (0, '{"state": "MERGED", "headRefOid": "abc1234def"}')])
+        r.on("gh", "pr", "view", seq=[open_view(), open_view(), open_view(),
+                                      (0, json.dumps({"state": "MERGED", "headRefOid": FULL}))])
         io, _ = mk(r)
-        res = io.merge(7)
+        res = io.merge(7, bind())
         self.assertEqual(res["pr"], 12)
-        self.assertEqual(res["head_sha"], "abc1234def"[:12])
+        self.assertEqual(res["head_sha"], FULL[:12])
         m = [c for c in r.cmds() if c[:3] == ["gh", "pr", "merge"]][0]
         self.assertIn("--merge", m)
         self.assertNotIn("--admin", m)
@@ -259,40 +270,41 @@ class MergeTest(unittest.TestCase):
 
     def test_merge_timeout_raises(self):
         r = self.base()
-        r.on("gh", "pr", "view", out='{"state": "OPEN"}')
+        r.on("gh", "pr", "view", seq=[open_view()])
         io, _ = mk(r)
         with self.assertRaises(lead_io.MergeError) as cm:
-            io.merge(7)
+            io.merge(7, bind())
         self.assertIn("逾時", str(cm.exception))
 
     def test_queue_failure_closed_pr_raises(self):
         r = self.base()
-        r.on("gh", "pr", "view", out='{"state": "CLOSED"}')
+        r.on("gh", "pr", "view", seq=[open_view(), (0, '{"state": "CLOSED"}')])
         io, _ = mk(r)
         with self.assertRaises(lead_io.MergeError) as cm:
-            io.merge(7)
+            io.merge(7, bind())
         self.assertIn("未合併", str(cm.exception))
 
     def test_merge_command_rejected_raises(self):
         r = self.base()
         r.on("gh", "pr", "merge", rc=1, out="Pull request is not mergeable")
+        r.on("gh", "pr", "view", seq=[open_view()])
         io, _ = mk(r)
         with self.assertRaises(lead_io.MergeError):
-            io.merge(7)
+            io.merge(7, bind())
 
     def test_no_matching_pr_raises(self):
         r = FakeRun()
         r.on("gh", "pr", "list", out='[{"number": 3, "body": "Closes #70", "headRefOid": "x"}]')
         io, _ = mk(r)
         with self.assertRaises(lead_io.MergeError):
-            io.merge(7)
+            io.merge(7, bind())
 
     def test_pr_found_by_refs_or_closes(self):
         r = FakeRun()
-        r.on("gh", "pr", "list", out='[{"number": 5, "body": "Refs #7", "headRefOid": "aa"}]')
-        r.on("gh", "pr", "view", out='{"state": "MERGED", "headRefOid": "aa"}')
+        r.on("gh", "pr", "list", out='[{"number": 5, "body": "Refs #7", "headRefOid": "%s"}]' % FULL)
+        r.on("gh", "pr", "view", seq=[open_view(), (0, json.dumps({"state": "MERGED", "headRefOid": FULL}))])
         io, _ = mk(r)
-        self.assertEqual(io.merge(7)["pr"], 5)
+        self.assertEqual(io.merge(7, bind(pr=5))["pr"], 5)
 
 
 class BodyAndUrlTest(unittest.TestCase):
