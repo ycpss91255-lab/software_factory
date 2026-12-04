@@ -77,7 +77,13 @@ FIND_SCHEMA = {
         "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
         "findings": {"type": "array", "items": {"type": "object", "properties": {
             "file": {"type": "string"}, "issue": {"type": "string"}, "fix": {"type": "string"},
-            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]}},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+            # 重現證據（#306）：選填，缺了由 review_outcome 降為建議，不讓 driver 因 schema 不符而失敗
+            "repro": {"type": "object", "properties": {
+                "command": {"type": "string"}, "output": {"type": "string"}, "sha": {"type": "string"}}},
+            "base": {"type": "object", "properties": {
+                "reproduces": {"type": "boolean"}, "command": {"type": "string"}, "output": {"type": "string"},
+                "sha": {"type": "string"}}}},
             "required": ["file", "issue", "fix", "severity"]}},
         "checks": {"type": "array", "items": {"type": "object", "properties": {
             "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}},
@@ -165,11 +171,44 @@ def pr_number(text):
     return int(m.group(1)) if m else None
 
 
-def review_result(results):
-    """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
-    回傳 (通過, 回饋文字)。"""
+_HEX_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
+
+
+def _proof(d):
+    """重現證據三欄（指令、輸出摘要、SHA）都有內容且 SHA 是 7 到 40 位十六進位才算；否則回 None。"""
+    if not isinstance(d, dict):
+        return None
+    cmd, out, sha = (str(d.get(k) or "").strip() for k in ("command", "output", "sha"))
+    return (cmd, out, sha.lower()) if cmd and out and _HEX_SHA.fullmatch(sha) else None
+
+
+def _in_pr(sha, pr_shas):
+    return any(str(p).lower().startswith(sha) for p in pr_shas or ())
+
+
+def classify_finding(f, pr_shas):
+    """必須修正（blocker、major）的發現分流（#306），回傳 (類別, 理由)：
+    blocking：重現證據齊全且 SHA 屬於本 PR 的 commit；pre_existing：base 上同樣重現（base 證據齊全且 SHA 不屬於本 PR）；
+    suggestion：其餘一律降為建議，不擋。minor 原樣回 ("minor", "")。程式只看欄位與 SHA 歸屬，無法驗證輸出是否真實。"""
+    if f.get("severity") == "minor":
+        return "minor", ""
+    base = f.get("base")
+    b = _proof(base)
+    if b and base.get("reproduces") is True and not _in_pr(b[2], pr_shas):
+        return "pre_existing", f"base {b[2][:7]} 重現：{b[0]}"
+    p = _proof(f.get("repro"))
+    if not p:
+        return "suggestion", "缺重現證據（指令、輸出摘要、7 位以上的 commit SHA）"
+    if not _in_pr(p[2], pr_shas):
+        return "suggestion", f"證據 SHA {p[2][:7]} 不屬於本 PR"
+    return "blocking", ""
+
+
+def review_outcome(results, pr_shas=()):
+    """review_result 加上重現證據分流（#306）：回傳 {ok, feedback, suggestions, pre_existing}。
+    降級的建議與既有問題不擋；退回時建議附在回饋後面，既有問題由 lead 列入最終交接留言。"""
     by = {r["axis"]: r for r in results if r}
-    lines = []
+    lines, sugg, pre = [], [], []
     for axis in ("spec", "standards"):
         if axis not in by:
             lines.append(f"缺少 {axis} 面向的 review 結果")
@@ -182,9 +221,25 @@ def review_result(results):
             if not c["pass"]:
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
         for f in r.get("findings", []):
-            if f["severity"] != "minor":
+            kind, why = classify_finding(f, pr_shas)
+            if kind == "blocking":
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
-    return (not lines), "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
+            elif kind == "suggestion":
+                sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
+            elif kind == "pre_existing":
+                pre.append(f"[{axis}] {f['file']}: {f['issue']}（{why}）")
+    fb = "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
+    if lines and sugg:
+        fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
+    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre}
+
+
+def review_result(results, pr_shas=()):
+    """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
+    必須修正的發現要附屬於本 PR 的重現證據才擋（#306，pr_shas 為本 PR 的 commit SHA，空的就沒有發現能擋）。
+    回傳 (通過, 回饋文字)。"""
+    o = review_outcome(results, pr_shas)
+    return o["ok"], o["feedback"]
 
 
 def fetch_snapshot(io, repo, pr):
@@ -425,7 +480,11 @@ class Runner:
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
-                  f"交接留言引用上面的識別，不要寫 agent 或模型名稱。\n")
+                  f"交接留言引用上面的識別，不要寫 agent 或模型名稱。"
+                  "findings 中 severity 為 blocker 或 major 的每一項都要附 repro：實際跑過、能重現問題的 command、output（輸出摘要，個資用佔位）、"
+                  "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
+                  f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
+                  "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
                              "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
@@ -515,7 +574,8 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return {"blocker": "builder 沒有回報可辨識的 PR"}
-            gates = pr_gates.evaluate(self.snapshot(self.ctx["pr"]))
+            snap = self.snapshot(self.ctx["pr"])
+            gates = pr_gates.evaluate(snap)
             if pr_gates.exit_code(gates) != 0:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
@@ -527,8 +587,11 @@ class Runner:
                                           self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
-            ok, fb = review_result(results)
-            return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
+            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])])
+            pre = self.ctx.setdefault("pre_existing", [])   # 既有問題跨輪累積（去重），合併後列入最終交接留言（#306）
+            pre += [x for x in o["pre_existing"] if x not in pre]
+            return {"gates_ok": True, "review": "pass" if o["ok"] else "return", "feedback": o["feedback"],
+                    "suggestions": o["suggestions"], "pre_existing": list(pre)}
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
