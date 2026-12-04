@@ -2,7 +2,7 @@
 """Claude Code PreToolUse hook：issue、PR 內文與標題及留言建立後不得編輯或刪除（#224）。
 
 寫錯就關閉另開，補充用留言。擋下：
-- gh issue／pr edit 只允許標籤、指派、審查者、專案、里程碑與 -R；其他旗標（含 --title、--body、--body-file、未知旗標）一律擋下
+- gh issue／pr edit 只允許標籤、指派、審查者、專案、里程碑與 -R，以及 gh pr edit 的 --base／-B（基底不算內容，#231）；其他旗標（含 --title、--body、--body-file、未知旗標）一律擋下
 - gh issue／pr comment 的 --edit-last、--delete-last
 - gh api 以 PATCH／PUT／DELETE 打 issues、pulls、comments、reviews，或對 issue／PR／留言本身（…/issues/N、…/comments/ID）
   帶 -f／-F／--input
@@ -21,6 +21,7 @@ import sys
 ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
                       "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project",
                       "--milestone", "--remove-milestone"}
+BASE_FLAGS = {"--base", "-B"}   # 只改 PR 的目標分支，不改內文與標題（#231）；僅 gh pr edit 有
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "`", "$(", ";;"}
 CONTENT_PATH = re.compile(r"(?:^|/)(?:issues|pulls|comments|reviews)(?:/|$)")
 TARGET_PATH = re.compile(r"(?:^|/)(?:issues|pulls)/\d+$|(?:^|/)(?:issues|pulls)/comments/\d+$|(?:^|/)pulls/\d+/reviews/\d+$")
@@ -59,6 +60,8 @@ def _check_gh(args):
         for t in rest:
             if t.startswith("-"):
                 flag = t.split("=", 1)[0]
+                if flag in BASE_FLAGS and sub == "pr":
+                    continue
                 if flag not in ALLOWED_EDIT_FLAGS:
                     return _deny(f"gh {sub} edit 只允許標籤、指派、審查者、專案、里程碑，旗標 {flag} 不在允許清單")
         return "allow", ""
