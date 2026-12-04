@@ -17,6 +17,8 @@
 | 拒絕按鍵 | `Esc`；`3` 為「No, ask again next time」 | `Esc`（會要求 codex 改做法） | — |
 | 絕對不要按 | ② 的 `1`（永遠允許）與 `2`（永遠封鎖）；Enter 預設落在 `1` | `p` | — |
 
+- 廠牌：claude 為 Anthropic、codex 為 OpenAI、agy 為 Google。**reviewer 與 builder 須使用不同廠牌**（`[roles] review` ≠ `coding` 的廠牌，#308），讓盲點不重疊；預檢與 `roles.py` 強制，規則見 `config.md`「角色分配」。
+
 ## 實測輸出摘要
 
 - claude：`agent start` 在 `/tmp` 回 `agent_not_ready … blocked during startup`，畫面是信任資料夾提示；改在已信任的目錄啟動後 `idle`。`prompt "只回覆 DONE" --wait` → `agent_prompted`，狀態 `done`。
