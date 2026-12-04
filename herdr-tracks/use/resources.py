@@ -44,7 +44,8 @@
 准入規則（#317 expand 使用）：can_admit(host_sample, cfg, running=None) -> (bool, reason)
   host_sample 是 hosts 的一筆（可帶 watch 的 state 與 running_teams）。只有可連、未過載、且
   recommended_parallel > 目前在該台執行的 issue team 數時才准入。過載 = watch 狀態為 overloaded，或這筆取樣本身達到過載條件。
-  reason：ok、unreachable:<原因>、overloaded[:<條件>]、no_capacity（running 不是非負整數也拒絕）。
+  執行中 team 數由 running= 或 host_sample["running_teams"] 提供；兩者都沒有或不是非負整數就拒絕（running_unknown）。
+  reason：ok、unreachable:<原因>、overloaded[:<條件>]、running_unknown、no_capacity。
 """
 import argparse
 import json
@@ -339,9 +340,11 @@ def can_admit(host_sample, cfg, running=None):
         return False, "overloaded:" + ",".join(reasons)
     if h.get("state") == "overloaded":
         return False, "overloaded"
-    n = h.get("running_teams", 0) if running is None else running
+    n = h.get("running_teams") if running is None else running
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        return False, "running_unknown"   # 不知道執行中 team 數就拒絕（fail closed），不當成 0
     rp = h.get("recommended_parallel")
-    if not isinstance(n, int) or isinstance(n, bool) or n < 0 or not _is_num(rp) or rp <= n:
+    if not _is_num(rp) or rp <= n:
         return False, "no_capacity"
     return True, "ok"
 
