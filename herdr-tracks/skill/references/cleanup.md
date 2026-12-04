@@ -62,24 +62,28 @@ GH_TOKEN=$(gh auth token --user <admin帳號>) gh issue comment <n> -R <org>/<re
 ## 完成即關閉、整組一次關閉（#188、#233）
 issue 完成後，與它相關的 herdr agent、pane、tab 全部關閉，不留閒置。**關閉時機是 issue 的 PR 關閉（合併或關閉）之後整組一次關閉，不做階段性關閉**：builder、tester、reviewer、researcher 在階段結束只寫交接，不關 agent（#188 原本的階段結束關閉已移除）；退回修正沿用同一個 builder（`herdr_drive` 以 `herdr agent prompt` 送回新任務，agent 已不在才重啟），reviewer 與 tester 的後續輪次同樣回到原本的 agent。
 
-### 收尾順序
-PR 合併後，lead 依序做（`lead.run_issue` 的收尾；PR 已關閉的放棄情形見下）：
+### 收尾順序（自動，#243）
+issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 lead 的狀態機（`lead.close_team`，`lead_run.py` 重跑時從 GitHub 狀態判定）自動依序做，不需要人手動下清理指令；agent 與使用者都不必、也不能自行關閉：
 
-1. 先關閉：`cleanup.py` 整組關閉該 issue 所有 `i<n>-*` 的 builder、tester、reviewer、researcher agent 與 pane（先關，避免 agent 的工作目錄在 worktree 內占用檔案）。lead 不關自己，tab 內有 lead 時 tab 也保留。
-2. 同一個 `cleanup.py`：刪 worktree 與本機分支、移除信任記錄。
-3. 留清理留言（含關閉後仍存在的 agent 的驗證結果）。
-4. lead 回報 `done`；coordinator 收到後關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
-5. 驗證：`herdr agent list`、`herdr tab list` 沒有 `i<n>-` 前綴的 agent 與 `i<n>` 標籤的 tab（遠端用 `--machine` 同樣檢查）；仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。
+1. 先關閉：`cleanup.py --phase agents` 整組關閉該 issue 所有 `i<n>-*` 的 builder、tester、reviewer、researcher agent 與 pane（先關，避免 agent 的工作目錄在 worktree 內占用檔案）。lead 不關自己，tab 內有 lead 時 tab 也保留。結束後讀 `herdr agent list` 驗證無殘留；有殘留重試一次，仍有就停在這一步（見下）。
+2. 掛鉤點：依註冊順序執行 `lead.CLEANUP_HOOKS`（以 `lead.register_cleanup_hook(<名稱>, fn)` 註冊，`fn(issue, io)` 丟例外視同該步失敗）。清理 docker 資源（#248）之後掛在這裡，本 issue 只留註冊介面、不實作；順序在關 agent 之後、刪 worktree 之前（compose 檔在 worktree 內）。
+3. 清理：`cleanup.py --phase rest` 刪 worktree 與本機分支、移除信任記錄、刪該 issue team 的位置表（`<box>/team-<n>.layout.json` 與 `.layout.log`，#271）。PR 關閉未合併時帶 `--closed-unmerged`，條件見下方 #217；沒有 PR 的放棄（`--pr 0`）條件相同。
+4. 留清理留言（兩階段的結果併成同一則，含關閉後仍存在的 agent 的驗證結果），再留最終交接留言（說明原因與結果）。
+5. lead 回報 `done`；coordinator 收到後關閉 lead 與 `i<n>` tab（lead 無法關閉自己），並刪位置表（冪等）。
+6. 驗證：`herdr agent list`、`herdr tab list` 沒有 `i<n>-` 前綴的 agent 與 `i<n>` 標籤的 tab（遠端用 `--machine` 同樣檢查）；仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。
 
 | 時機 | 誰關 | 關什麼 |
 |---|---|---|
-| PR 合併後的清理 | `cleanup.py`（lead 執行） | 本 issue 非 lead 的所有 agent 與 pane；結束後再讀一次 agent 清單，列出殘留 |
+| PR 關閉後的整組關閉（合併或關閉未合併） | `cleanup.py`（lead 執行） | 本 issue 非 lead 的所有 agent 與 pane；結束後再讀一次 agent 清單，列出殘留 |
 | 收到 `done` 回報後 | coordinator | lead 與 `i<n>` tab，並驗證無殘留 |
 | 收到 `blocked`、`needs-decision` | 不關 | 整組保留（含 tab），等使用者決定；狀態表的「資源」欄標示「保留」與原因 |
 
-### 例外：blocked、needs-decision 與放棄 issue
-- blocked、needs-decision（含疑似卡住、疑似異常）時整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent（`--ignore-pr` 見 `lead.md`）。
-- **放棄 issue：** PR 已關閉未合併且決定不做時，先在 issue 留言記錄放棄與原因，再以同一組工具整組關閉：`cleanup.py ... --closed-unmerged --execute`（關非 lead 的 agent 與 pane、刪 worktree 與信任；條件見上方 #217），再 `coordinator.py sweep --state <狀態檔> --done <n> --close` 關閉 lead 與 tab 並驗證無殘留。
+### 失敗處理與例外（#243）
+- **PR 關閉未合併不再停在 blocked：** lead 偵測到 PR 已關閉未合併（續跑偵測，或合併途中被移出 merge queue）就走上面同一條路徑整組關閉，並在 issue 留最終交接留言記錄原因與結果；不編輯既有留言。
+- **任一步失敗就停在該步：** 殘留的 agent、掛鉤失敗、清理被安全條件拒絕（未推送的提交、未提交的內容）或有失敗項目時，lead 不回報 done，記錄在上報留言（名稱與原因）並加 `ready-for-human`（標籤詞彙見 `escalation.md`），issue team 保留；排除後重跑同一個指令，從頭冪等重試（已關閉的 agent、已刪的 worktree 都是空操作，已貼的留言不重複）。PR 合併後的收尾維持 #210：每步失敗只記錄並繼續、仍回報 done，留言列出未完成項。
+- **保留（issue team 不關閉）：** blocked（無法恢復的阻礙）、needs-decision、needs-info、ready-for-human 這幾種情況整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent。
+- **放棄 issue：** `lead_run.py ... --abandon "<原因>"` 單一指令（`coordinator.lead_run_command(..., abandon=<原因>)` 可組出指令）。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併就拒絕（結束碼 1、說明原因，什麼都不動）。流程：在 issue 留一則記錄（帶 `<!-- herdr-tracks:abandon:<原因雜湊> -->`，同一原因不重複），再走與上面完全相同的 `close_team`（尚無 PR 時 `cleanup.py --pr 0 --closed-unmerged`；本機分支 tip 若不在遠端會被拒絕，先推送或確認不需要）。完成回報 `done`，由 coordinator 關閉 lead 與 tab。命名不符的 tab（例如 `i70`、使用者自己的 tab）一律不動。
+- `cleanup.py` 單獨使用時仍可手動執行（預設 `--phase all`，等同過去的一次做完），但自動收尾與放棄都經 lead；掛鉤點只在 lead 的路徑上執行。
 
 ### 孤兒掃描
 `coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成（含放棄）的 issue。進行中、被擋、需要決定的 issue 不會被列入。只依命名比對（`i<n>-` 前綴、`i<n>` 標籤；`i3` 不會誤中 `i31`），不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。

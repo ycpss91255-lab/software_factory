@@ -215,11 +215,11 @@ class RunnerResumeTest(unittest.TestCase):
         r, *_ = self.mk(merged, [_comment(_block(lead.ROLE, "report", status="blocked"))])
         self.assertFalse(r.resume_state(7)["reported"])
 
-    def test_closed_unmerged_pr_is_blocked(self):
+    def test_closed_unmerged_pr_resumes_at_team_close_not_blocked(self):   # #243：不再停在 blocked
         r, *_ = self.mk(dict(OPEN, state="CLOSED"))
         st = r.resume_state(7)
-        self.assertEqual(st["stage"], "blocked")
-        self.assertIn("#12", st["reason"])
+        self.assertEqual(st, {"stage": "closed", "pr": 12, "head_sha": "abc1234def56", "reported": False})
+        self.assertEqual(r.ctx["pr"], 12)
 
     def test_fix_rounds_persist_across_runner_instances(self):
         r, drive, cmds, io = self.mk()
