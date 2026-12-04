@@ -110,8 +110,8 @@ class GateTest(unittest.TestCase):
 
     def test_docs_only_pr_skips_chain(self):
         r = pr(body="Closes #7\n\n" + SECTIONS.replace(R, "").replace(G, ""),
-               commits=[commit("docs(x): 說明（#7）", [{"path": "docs/a.md", "additions": 3, "deletions": 0}])],
-               files=[{"path": "docs/a.md", "additions": 3, "deletions": 0}])
+               commits=[commit("docs(x): 說明（#7）", [{"path": "herdr-tracks/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])],
+               files=[{"path": "herdr-tracks/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])
         self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "skip")
 
     def test_description_shas_must_exist_in_history(self):
@@ -193,6 +193,22 @@ class GateTest(unittest.TestCase):
         missing = {k: v for k, v in good.items() if k != "head_sha"}
         r2 = pr(comments=[{"body": "```json\n" + json.dumps(missing) + "\n```"}])
         self.assertEqual(result(pr_gates.evaluate(r2, cfg), "handoff_schema")["status"], "fail")
+
+    def test_handoff_type_errors_fail_in_pr_gate(self):
+        """#316：PR gate 與 use/handoff.py 用同一套驗證；欄位齊全但型別或列舉錯誤也要擋下。"""
+        good = {"phase": "build", "role": "builder", "issue": 7, "pr": 8, "head_sha": "abc1234",
+                "status": "ok", "decisions": [], "blockers": [], "next": "review", "task_hash": "h"}
+        cfg = {"require_handoff": True}
+        for bad, needle in ((dict(good, issue="7"), "issue 必須是整數"),
+                            (dict(good, pr="8"), "pr 必須是整數或 null"),
+                            (dict(good, phase="ship"), "phase 不合法"),
+                            (dict(good, decisions="none"), "decisions 必須是陣列"),
+                            (dict(good, extra=1), "未知欄位 extra")):
+            with self.subTest(needle=needle):
+                r = pr(comments=[{"body": "說明\n```json\n" + json.dumps(bad) + "\n```\n"}])
+                res = result(pr_gates.evaluate(r, cfg), "handoff_schema")
+                self.assertEqual(res["status"], "fail")
+                self.assertIn(needle, res["detail"])
 
     def test_handoff_optional_by_default(self):
         self.assertEqual(result(pr_gates.evaluate(pr()), "handoff_schema")["status"], "skip")

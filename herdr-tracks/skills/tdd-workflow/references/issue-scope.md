@@ -33,12 +33,12 @@
 
 1. 由 admin 帳號先在 parent issue 列出子任務，為每件事開一個 sub-issue（先開 issue 再動手；開立遵守 `--label` 與 `--body-file`）。
 2. 以 API 連結 parent／sub（agent 帳號無法連結，見 `rules.md`）。
-3. 對每個 sub-issue 各啟動一個 workflow（`issue.number` 填 sub-issue 編號）。
-4. 若誤把大型 issue 丟給 workflow（`issue.subIssues` 有值），workflow 不執行，只回傳拆分提示。
+3. 對每個 sub-issue 各派工一次（`coordinator.py dispatch --issue <sub-issue 編號> …`，參數見 `coordinator.md`）。
+4. parent issue 本身不派工；要不要拆由 admin 在派工前依本頁標準判斷。
 
 ## 怎麼先看計畫
 
-用 `dryRun: true` 啟動：只組出每個 agent 的名稱、種類、帳號、tab 與驅動指令，不啟動 agent、不碰 GitHub。確認角色與帳號正確再實跑。
+用 `lead_run.py … --dry-run`：只印出分支、worktree、各 agent 與帳號，不啟動 agent、不碰 GitHub。確認角色與帳號正確再實跑。
 
 ## Test seams 欄位格式（#121、#186）
 

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""builder 的 commit（#303）：固定參數，政策只放行這支；builder 不直接 git commit，也不把多行訊息塞進指令列。
+
+用法：python3 -I herdr-tracks/use/commit_tdd.py --worktree <該 issue 的 worktree> --message-file <ws>/.box/<檔名>
+
+  - 先 git add <paths> 暫存要提交的內容；腳本只提交已暫存的內容（不帶 -a），沒有暫存內容就拒絕（不建立空 commit）
+  - 訊息檔只能放在 <ws>/.box 底下（以實際路徑判定，符號連結指到外面也拒絕）。<ws> 由 worktree 的 git 共用目錄推得：
+    worktree 必須是 <ws>/src 的 linked worktree（git 共用目錄＝<ws>/src/.git）。不接受 worktree 內或 git 目錄內的訊息檔：
+    前者會被誤加進 commit，後者在 <ws>/src 之下，政策禁止 agent 寫入
+  - 訊息先過 gates/commit_lint.py（紅、綠、整理的主旨與必填段落、issue 引用、個資）；空訊息、Merge／Revert 主旨也拒絕。
+    讀一次訊息檔，檢查與提交用同一份內容（經 stdin 交給 git commit -F -，--cleanup=strip 去掉 # 註解行）
+  - 身分固定：取 pane 預設的 GIT_AUTHOR_NAME／GIT_AUTHOR_EMAIL（lead_run 以設定檔的 builder 帳號設定），
+    信箱必須是 users.noreply.github.com；作者與提交者都用這組。子行程去掉 GIT_DIR、GIT_CONFIG_*、日期等環境變數
+  - 不帶 --amend、--no-verify、-a、--allow-empty；不在 agent、main、master 或 detached HEAD 上提交
+  - 參數只收 --worktree 與 --message-file，不接受縮寫與其他參數
+
+結束碼：0＝已提交、1＝git commit 失敗（例如 hook 拒絕）、2＝拒絕。stdout 第一行是 JSON 結果。
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "gates"))  # python -I 不含腳本目錄
+import commit_lint  # noqa: E402
+
+PROTECTED = ("agent", "main", "master")
+MAX_BYTES = 64 * 1024
+NOREPLY = re.compile(r"^(?:\d+\+)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?@users\.noreply\.github\.com$")
+# 不傳給 git 子行程：改變 repo／index 位置、以環境變數注入設定、改身分或日期、追蹤輸出
+_DROP = re.compile(r"^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|"
+                   r"CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*|TRACE\w*|AUTHOR_\w+|COMMITTER_\w+|"
+                   r"EDITOR|SEQUENCE_EDITOR|EXEC_PATH|TEMPLATE_DIR|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|GRAFT_FILE)$")
+
+
+class Refused(Exception):
+    pass
+
+
+def _subprocess_run(argv, cwd=None, env=None, input=None):
+    p = subprocess.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def _under(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def identity(environ):
+    name = (environ.get("GIT_AUTHOR_NAME") or "").strip()
+    email = (environ.get("GIT_AUTHOR_EMAIL") or "").strip()
+    if not name or "\n" in name or not NOREPLY.match(email):
+        raise Refused("commit 身分必須是 pane 預設的 noreply 信箱（GIT_AUTHOR_NAME／GIT_AUTHOR_EMAIL，"
+                      "<id>+<帳號>@users.noreply.github.com）；目前缺少或不符，請由 lead 重新啟動 builder")
+    return name, email
+
+
+def box_of(wt, run, env):
+    rc, out, _ = run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"], env=env)
+    common = os.path.realpath(out.strip()) if rc == 0 and out.strip() else ""
+    src = os.path.dirname(common)
+    if not common or os.path.basename(common) != ".git" or os.path.basename(src) != "src":
+        raise Refused("worktree 必須是 <ws>/src 的 linked worktree（git 共用目錄為 <ws>/src/.git），無法確認 <ws>，不提交")
+    ws = os.path.dirname(src)
+    if not _under(os.path.realpath(wt), os.path.join(ws, "worktree")):
+        raise Refused("worktree 必須在 <ws>/worktree/<issue>/<slug>，不提交")
+    return os.path.join(ws, ".box")
+
+
+def read_message(path, box):
+    real = os.path.realpath(path)
+    if not _under(real, os.path.realpath(box)) or real == os.path.realpath(box):
+        raise Refused("訊息檔必須放在 <ws>/.box 底下（不放 worktree 內，也不放 git 目錄），符號連結指到外面也不行")
+    if not os.path.isfile(real):
+        raise Refused("訊息檔不存在或不是一般檔案")
+    if os.path.getsize(real) > MAX_BYTES:
+        raise Refused(f"訊息檔超過 {MAX_BYTES} 位元組")
+    with open(real, encoding="utf-8") as f:
+        msg = f.read()
+    subject = commit_lint._subject(msg)
+    if not subject:
+        raise Refused("訊息是空的（# 開頭的註解行不算）")
+    if subject.startswith(("Merge ", "Revert ")):
+        raise Refused("不以這支腳本建立 Merge／Revert commit")
+    errs = commit_lint.check(msg)
+    if errs:
+        raise Refused("訊息沒有通過 commit_lint：" + "；".join(errs) + "。範本見 skills/tdd-workflow/templates/commit-*.txt")
+    return msg, subject
+
+
+def commit(wt, msg_file, run, environ):
+    name, email = identity(environ)
+    env = {k: v for k, v in environ.items() if not _DROP.match(k)}
+    env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email,
+               GIT_TERMINAL_PROMPT="0")
+    box = box_of(wt, run, env)
+    msg, subject = read_message(msg_file, box)
+    rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
+    branch = branch.strip() if rc == 0 else ""
+    if not branch:
+        raise Refused("worktree 的 HEAD 不在任何分支上（detached HEAD），不提交")
+    if branch in PROTECTED:
+        raise Refused(f"不在 {branch} 上提交；一律在 feature branch")
+    rc, _, _ = run(["git", "-C", wt, "diff", "--cached", "--quiet"], env=env)
+    if rc == 0:
+        raise Refused("沒有暫存的內容：先 git add <paths>，腳本不帶 -a、不建立空 commit")
+    if rc != 1:
+        raise Refused("無法確認暫存內容（git diff --cached 失敗）")
+    rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
+    sha = ""
+    if rc == 0:
+        rc_h, h, _ = run(["git", "-C", wt, "rev-parse", "HEAD"], env=env)
+        sha = h.strip() if rc_h == 0 else ""
+    return rc, branch, subject, sha, out or "", err or ""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(json.dumps({"status": "refused", "reason": f"參數不符：{message}；只收 --worktree 與 --message-file"},
+                         ensure_ascii=False))
+        sys.exit(2)
+
+
+def main(argv=None, run=None, environ=None):
+    ap = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    ap.add_argument("--worktree", required=True)
+    ap.add_argument("--message-file", required=True)
+    a = ap.parse_args(argv)
+    run = run or _subprocess_run
+    environ = dict(os.environ if environ is None else environ)
+    try:
+        rc, branch, subject, sha, out, err = commit(os.path.abspath(a.worktree), a.message_file, run, environ)
+    except (OSError, UnicodeDecodeError, Refused) as e:
+        print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
+        return 2
+    status = "committed" if rc == 0 else "failed"
+    print(json.dumps({"status": status, "branch": branch, "sha": sha, "subject": subject}, ensure_ascii=False))
+    if out.strip():
+        print(out.rstrip())
+    if err.strip():
+        print(err.rstrip(), file=sys.stderr)
+    return 0 if rc == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

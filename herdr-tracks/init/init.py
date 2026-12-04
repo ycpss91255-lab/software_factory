@@ -57,6 +57,7 @@ class Status:
     state: str
     detail: str = ""
     diff: str = ""
+    fingerprint: str = ""      # optional content fingerprint of a done item (#333); init records it in the marker entry, the use preflight compares it
 
 
 @dataclasses.dataclass
@@ -70,6 +71,7 @@ class Item:
     questions: tuple = ()      # guided questions (guided.Question; #252): non-empty means the answers can only come from the user in a TTY; init never answers for them
     explicit_consent: bool = False   # high-risk consent (#290): when true, interactive mode does not accept the Enter default (only typed input); default false
     interactive_only: bool = False   # applied only from interactive mode (#281): run never applies it unless interact passes it in apply_only, so --apply --yes refuses it; default false
+    manual_only: bool = False   # fixed only by the user outside init, e.g. a PR into the repo (#333): when missing, init never applies it (run and interactive mode skip it); default false
 
 
 REGISTRY = []
@@ -223,12 +225,15 @@ def _next_marker(prev, rows, now):
     items = dict(prev["items"])                  # items not checked this time keep their previous record
     for r in rows:
         old = prev["items"].get(r["name"])
+        fp = (r.get("fingerprint") or None) if r["state"] == "done" else None
         if r["state"] == "done":
-            same = old and old["state"] == "done" and old["version"] == r["version"]
+            same = old and old["state"] == "done" and old["version"] == r["version"] and old.get("fingerprint") == fp
             done_at = old["completed_at"] if same else now
         else:
             done_at = None
         items[r["name"]] = {"version": r["version"], "state": r["state"], "completed_at": done_at}
+        if fp:
+            items[r["name"]]["fingerprint"] = fp
     return {"schema": SCHEMA, "skill_version": skill_version(), "items": items}
 
 
@@ -271,13 +276,16 @@ ACTION = {"done": "skip", "missing": "write", "conflict": "manual"}
 
 
 def _action(item, st):
-    """When an item with guided questions is missing, init does not write it (init has no user answers); guided.py asks the questions instead."""
+    """When an item with guided questions is missing, init does not write it (init has no user answers); guided.py asks the questions instead.
+    A missing manual_only item is left to the user (for example a PR into the repo), so its action is manual."""
+    if st.state == "missing" and item.manual_only:
+        return "manual"
     return "ask" if st.state == "missing" and item.questions else ACTION[st.state]
 
 
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
-            "question": item.question, "action": _action(item, st)}
+            "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint}
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -306,7 +314,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
     for item, row in zip(chosen, rows):
-        if row["state"] != "missing" or item.questions:
+        if row["state"] != "missing" or item.questions or item.manual_only:
             continue
         if item.interactive_only and apply_only is None:     # --apply --yes and plain run(consent=True): the flags are not consent for this item
             row["action"], row["detail"] = "refused", tr("init.interactive_only_refused", detail=row["detail"])
@@ -322,7 +330,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         except Exception as e:  # noqa: BLE001  one failed item does not affect the others, but it must be reported
             row["action"], row["detail"], plan["failed"] = "failed", tr("init.write_failed", error=e), True
         st = evaluate(item, ctx)
-        row["state"], row["diff"] = st.state, st.diff
+        row["state"], row["diff"], row["fingerprint"] = st.state, st.diff, st.fingerprint
         if row["action"] == "applied":
             row["detail"] = st.detail
     nxt = _next_marker(prev, rows, now)
@@ -428,6 +436,8 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
         if row["state"] != "missing":
             continue
         item = by_name[row["name"]]
+        if item.manual_only:          # init never writes it; the plan above already shows the detail and how to fix it (#333)
+            continue
         if item.questions:
             out.write(f"\n[{item.name}] {item.question}\n")
             for q in item.questions:

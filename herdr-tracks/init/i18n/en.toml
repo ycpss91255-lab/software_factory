@@ -283,3 +283,18 @@ pid_host = "Refusing --pid host: the agent container must not see host processes
 env_refused = "Refusing -e: {problem}; the agent container must not know about or connect to the docker daemon"
 refusing = "Refusing {what}"
 switch_daemon = "Refusing {flag}: must not switch to another daemon or context"
+
+[agents_md]
+question = "Does the target repo have src/AGENTS.md (the repo's principles / contract that agents judge by), with CLAUDE.md as a symbolic link to it? (init never writes into the repo; add it by PR)"
+no_src = "{src} does not exist or is not a git repo, so AGENTS.md cannot be checked (finish the workspace layout first)"
+done = "src/AGENTS.md exists and CLAUDE.md links to it ({fingerprint}...); its fingerprint is recorded in init.json"
+absent = "{src}/AGENTS.md does not exist"
+outside = "{src}/AGENTS.md is a symbolic link that points outside the repo"
+not_file = "{src}/AGENTS.md is not a regular file"
+empty = "{src}/AGENTS.md is empty"
+link_absent = "{src}/CLAUDE.md does not exist (by the layout convention it is a symbolic link to AGENTS.md)"
+link_not_symlink = "{src}/CLAUDE.md is a regular file, not a symbolic link to AGENTS.md (keep a single AGENTS.md and link CLAUDE.md to it)"
+link_wrong_target = "{src}/CLAUDE.md is a symbolic link but does not point to AGENTS.md"
+unreadable = "Cannot read {src}/AGENTS.md"
+pr_hint = ". Add it to the repo by PR (a single AGENTS.md, with CLAUDE.md as a symbolic link to AGENTS.md), then rerun init; init does not write into the repo"
+no_apply = "init does not write into the repo: add AGENTS.md (and CLAUDE.md as a symbolic link to it) by PR, then rerun init"

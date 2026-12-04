@@ -8,10 +8,12 @@
 警示：行數、客套用語、過長的程式碼區塊（完整 log 應放證據檔）、與 issue 本文／PR 描述／前則留言重複、
       （紅綠證據在 commit 訊息，留言放補充驗證，不再檢查證據標題。）
 """
+import os
 import re
 import sys
 
-from pr_gates import PRIVACY, load_config
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄（#340）
+from pr_gates import PRIVACY, load_config  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "客套用語清單只是代理指標，不能取代 reviewer 判斷「是否聚焦」。")

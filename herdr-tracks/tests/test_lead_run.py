@@ -20,7 +20,10 @@ RESOLVED = {
 }
 
 PASS_CHECKS = {
-    "spec": [{"id": i, "pass": True, "reason": "ok"} for i in ("requirements_met", "evidence_verified", "single_event")],
+    "spec": [{"id": i, "pass": True, "reason": "ok"} for i in ("requirements_met", "single_event")] + [
+        {"id": "evidence_verified", "pass": True, "reason": "ok", "rerun": {   # 重跑產物（#315）
+            "red": {"command": "python3 -I -m unittest", "exit_code": 1, "output": "FAILED"},
+            "green": {"command": "python3 -I -m unittest", "exit_code": 0, "output": "OK"}}}],
     "standards": [{"id": i, "pass": True, "reason": "ok"} for i in
                   ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs")],
     "tester": [],
@@ -389,7 +392,7 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(snap["commits"][0]["subject"], "feat: x")
         self.assertEqual(snap["commits"][0]["body"], "本文")
         self.assertEqual(snap["commits"][0]["files"][0]["path"], "a.py")
-        self.assertEqual(snap["comments"], [{"body": "c"}])
+        self.assertEqual(snap["comments"], [{"body": "c", "author": None}])   # 作者欄位（#316）；此處假回應沒有 author
 
 
 class MainTest(unittest.TestCase):

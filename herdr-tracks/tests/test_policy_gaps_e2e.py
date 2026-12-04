@@ -65,11 +65,12 @@ class ApprovalsTest(unittest.TestCase):
                 self.assertEqual(res["action"], "rejected")
                 self.assertEqual(keys, [("p9", "esc")])
 
-    def test_escalation_basis_keeps_policy_file_pointer(self):
+    def test_unverifiable_basis_keeps_policy_file_pointer(self):
+        # #305：無法判定的指令不上報，送 esc；理由仍在 120 字內指向政策檔
         cmd = "frobnicate --input /w/demo_ws/worktree/1/x/data/fixtures/very-long-file-name.json --output /w/demo_ws/.box/out"
         res, keys = self.handle(cmd)
-        self.assertEqual(res["action"], "escalate")
-        self.assertEqual(keys, [])
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(keys, [("p9", "esc")])
         self.assertIn("policy.default.toml", res["basis"])
 
 

@@ -110,7 +110,10 @@ def judge(result, failures, max_failures=MAX_FAILURES):
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
-        return {"action": "merge", "decisions": decisions, "pre_existing": list(result.get("pre_existing") or [])}
+        act = {"action": "merge", "decisions": decisions, "pre_existing": list(result.get("pre_existing") or [])}
+        if result.get("binding"):   # 驗收對象（#313）：合併時逐項比對
+            act["binding"] = result["binding"]
+        return act
     if failures >= max_failures:
         return {"action": "escalate", "escalation": {
             "kind": "unrecoverable",
@@ -168,6 +171,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     if rs["stage"] == "closed":   # PR 已關閉未合併（#243）：不再 blocked，整組關閉
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
+    recorded = False
     while True:
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
@@ -175,20 +179,30 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             io.fix(issue, act["feedback"])
             failures += 1
             continue
-        break
-    if act["action"] == "merge":
+        if act["action"] != "merge":
+            break
         try:
-            for d in act["decisions"]:
-                io.record_decision(issue, d)
-            m = io.merge(issue)
+            if not recorded:
+                for d in act["decisions"]:
+                    io.record_decision(issue, d)
+                recorded = True
+            # 合併綁定驗收對象（#313）；io 若不收綁定（舊的替身）才退回只傳 issue，真實 io 缺綁定一律拒絕合併
+            m = io.merge(issue, act["binding"]) if act.get("binding") else io.merge(issue)
+        except lead_io.StaleVerificationError as e:   # 驗收後 head、base 或 PR 變動：回到驗收，計入上限（#313）
+            failures += 1
+            if failures >= max_failures:
+                act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question":
+                       f"驗收後 PR 連續 {failures} 次變動，超過上限 {max_failures}，未合併：{e}"}}
+                break
+            continue
         except lead_io.ClosedUnmergedError as e:   # 合併途中 PR 被關閉（例如移出 merge queue）：同樣整組關閉（#243）
             return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:   # 合併被拒、逾時、被移出 queue：無法恢復的阻礙，上報而不是中斷（#164）
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
-        else:
-            return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
-                              decisions=[d.get("summary", "") for d in act["decisions"]],
-                              pre_existing=act.get("pre_existing", ()))
+            break
+        return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
+                          decisions=[d.get("summary", "") for d in act["decisions"]],
+                          pre_existing=act.get("pre_existing", ()))
     return _escalate(issue, io, act["escalation"])
 
 

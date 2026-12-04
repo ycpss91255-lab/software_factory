@@ -22,6 +22,9 @@ if not os.environ.get("HERDR_TRACKS_TEST_LANG_CONFIG"):
         _f.write('[init]\nlang = "en"\n')
     os.environ["HERDR_TRACKS_TEST_LANG_CONFIG"] = _cfg
     os.environ["HERDR_TRACKS_CONFIG"] = _cfg
+    # 測試隔離檢查（#329）：每個測試前後比對環境變數與 cwd、禁止寫入共用暫存區與 HOME；只裝在最外層測試程序。
+    import isolation
+    isolation.install()
 
 
 def code_files():
