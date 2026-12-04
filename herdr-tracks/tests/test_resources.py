@@ -339,7 +339,7 @@ class AdmitTest(unittest.TestCase):
     def test_refuse_when_running_reaches_recommended(self):
         ok, why = resources.can_admit(dict(host_rec("a", rp=2), running_teams=2), {})
         self.assertEqual((ok, why), (False, "no_capacity"))
-        self.assertEqual(resources.can_admit(host_rec("a", rp=0), {}), (False, "no_capacity"))
+        self.assertEqual(resources.can_admit(dict(host_rec("a", rp=0), running_teams=0), {}), (False, "no_capacity"))
 
     def test_refuse_unreachable_and_overloaded(self):
         self.assertEqual(resources.can_admit(host_rec("a", reachable=False, reason="timeout"), {}),
@@ -351,10 +351,16 @@ class AdmitTest(unittest.TestCase):
         self.assertEqual(resources.can_admit(dict(host_rec("a", avail_pct=5, rp=8), state="ok"), {}),
                          (False, "overloaded:mem_available"))
         cfg = {"resources": {"cpu_busy_high": 99, "cpu_busy_recover": 90}}
-        self.assertEqual(resources.can_admit(host_rec("a", busy=95, rp=8), cfg), (True, "ok"))
+        self.assertEqual(resources.can_admit(dict(host_rec("a", busy=95, rp=8), running_teams=0), cfg), (True, "ok"))
         for bad in (-1, "2", None, True):
             with self.subTest(bad=bad):
                 self.assertFalse(resources.can_admit(dict(host_rec("a", rp=8), running_teams=bad), {})[0])
+
+    def test_bypass_unknown_running_count_is_refused_fail_closed(self):
+        """collect() 的原始取樣沒有 running_teams：不得當成 0 而放行。"""
+        self.assertEqual(resources.can_admit(host_rec("a", rp=8), {}), (False, "running_unknown"))
+        self.assertEqual(resources.can_admit(host_rec("a", rp=8), {}, running=1), (True, "ok"))
+        self.assertEqual(resources.can_admit(dict(host_rec("a", rp=8), running_teams=None), {}), (False, "running_unknown"))
 
 
 ONE = {"resources": {"sustain_samples": 1}}
