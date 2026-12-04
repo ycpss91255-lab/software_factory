@@ -41,10 +41,16 @@ class StopHookTest(unittest.TestCase):
         code, out, _ = self.decide([])
         self.assertEqual((code, out), (0, ""))
 
-    def test_bypass_stop_hook_active_still_blocks(self):
-        """stop_hook_active 不是逃生門：只要 expand 還會派工就繼續擋（expand 派出後自然放行）。"""
-        code, out, _ = self.decide([3], stdin='{"hook_event_name":"Stop","stop_hook_active":true}')
-        self.assertEqual(json.loads(out)["decision"], "block")
+    def test_stop_hook_active_lets_the_stop_through(self):
+        """第一次停止已擋過並提示 expand；stop_hook_active 為 true 時放行，避免把 session 困在迴圈（owner 決定）。"""
+        code, out, err = self.decide([3], stdin='{"hook_event_name":"Stop","stop_hook_active":true}')
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("stop_hook_active", err)
+
+    def test_bypass_stop_hook_active_false_or_string_still_blocks(self):
+        for stdin in ('{"stop_hook_active":false}', '{"stop_hook_active":"true"}', '{"stop_hook_active":1}'):
+            code, out, _ = self.decide([3], stdin=stdin)
+            self.assertEqual(json.loads(out)["decision"], "block", stdin)
 
     def test_bypass_malformed_stdin_still_evaluated(self):
         code, out, _ = self.decide([3], stdin="不是 JSON")
@@ -71,7 +77,7 @@ class StopHookTest(unittest.TestCase):
     def test_doc_describes_install_and_rule(self):
         with open(DOC, encoding="utf-8") as f:
             text = f.read()
-        for needle in ("coordinator_stop.py", '"Stop"', "expand", "--state"):
+        for needle in ("coordinator_stop.py", '"Stop"', "expand", "--state", "stop_hook_active"):
             self.assertIn(needle, text)
 
 

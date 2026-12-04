@@ -165,11 +165,37 @@ class BypassTest(Env):
         self.assertEqual(self.launched, [])
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [9])
 
-    def test_body_text_blocked_by_is_not_a_dependency(self):
-        """coordinator 不以內文判斷相依：只寫在內文的「Blocked by #9」不延後（規則：相依必須設成 GitHub 關係）。"""
-        self.gh = FakeGh({2: issue(2, body="Blocked by #9")})
+    def test_body_blocked_by_line_is_a_dependency(self):
+        """issue 模板在「相關」寫 Blocked by：與 GitHub 關係取聯集；內文只寫已關閉的不延後。"""
+        body = "## 相關\n- Blocked by：#280（沙箱）、#236／#250\n- 關聯：#999\n"
+        self.gh = FakeGh({2: issue(2, body=body), 280: issue(280, state="CLOSED"), 236: issue(236), 250: issue(250, state="CLOSED"),
+                          999: issue(999)})
+        _, out, _ = self.batch("2:b")
+        self.assertEqual(self.launched, [])
+        d = self.summary(out)["deferred"][0]
+        self.assertEqual((d["reason"], d["blockers"]), ("blocked_by", [236]))
+
+    def test_body_and_relation_are_unioned(self):
+        self.gh = FakeGh({2: issue(2, body="Blocked by #7", blocked_by=[(9, "OPEN")]), 7: issue(7)})
+        _, out, _ = self.batch("2:b")
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7, 9])
+
+    def test_body_blockers_all_closed_does_not_defer(self):
+        self.gh = FakeGh({2: issue(2, body="blocked by: #7, #8"), 7: issue(7, state="CLOSED"), 8: issue(8, state="CLOSED")})
         self.batch("2:b")
         self.assertEqual(self.launched, [2])
+
+    def test_body_blocker_state_unreadable_defers(self):
+        self.gh = FakeGh({2: issue(2, body="Blocked by：#77")})
+        _, out, _ = self.batch("2:b")
+        self.assertEqual(self.launched, [])
+        self.assertEqual(self.summary(out)["deferred"][0]["reason"], "relations_unavailable")
+
+    def test_body_cycle_is_detected(self):
+        self.gh = FakeGh({1: issue(1, body="Blocked by：#2"), 2: issue(2, body="Blocked by：#1")})
+        _, out, _ = self.batch("1:a,2:b")
+        self.assertEqual(self.launched, [])
+        self.assertEqual({x["reason"] for x in self.summary(out)["deferred"]}, {"cycle"})
 
     def test_cycle_is_never_dispatched_and_explained(self):
         self.gh = FakeGh({1: issue(1, blocked_by=[(2, "OPEN")]), 2: issue(2, blocked_by=[(1, "OPEN")]), 3: issue(3)})
@@ -180,13 +206,13 @@ class BypassTest(Env):
         self.assertEqual((d[1]["reason"], d[2]["reason"]), ("cycle", "cycle"))
         self.assertIn("循環", d[1]["hint"])
 
-    def test_sub_issue_predecessor_unfinished_defers_later_sibling(self):
+    def test_sibling_order_is_not_a_dependency(self):
+        """同一 parent 下的順序不算相依（owner 決定）：兩個未完成的 sibling 同時啟動。"""
         order = [(5, "OPEN"), (6, "OPEN")]
         self.gh = FakeGh({5: issue(5, parent=(4, order)), 6: issue(6, parent=(4, order))})
         _, out, _ = self.batch("5:a,6:b")
-        self.assertEqual(self.launched, [5])
-        d = {x["issue"]: x for x in self.summary(out)["deferred"]}
-        self.assertEqual((d[6]["reason"], d[6]["blockers"]), ("sub_issue_order", [5]))
+        self.assertEqual(sorted(self.launched), [5, 6])
+        self.assertEqual(self.summary(out)["deferred"], [])
 
     def test_finished_predecessor_lets_sibling_start(self):
         order = [(5, "CLOSED"), (6, "OPEN")]
@@ -354,6 +380,13 @@ class DocsTest(unittest.TestCase):
             text = self.read(*p)
             for bad in ("為省用量", "節省 token", "一次一個 issue"):
                 self.assertNotIn(bad, text, p)
+
+    def test_docs_follow_owner_dependency_rules(self):
+        coord, hooks = self.read("references", "coordinator.md"), self.read("references", "hooks.md")
+        self.assertNotIn("sub_issue_order", coord)
+        self.assertNotIn("字樣不算相依", coord)
+        self.assertIn("同一 parent 下的順序不算相依", coord)
+        self.assertIn("stop_hook_active` 為 true | 放行", hooks)
 
     def test_no_body_rule_names_the_expand_exception(self):
         coord = self.read("references", "coordinator.md")
