@@ -34,7 +34,7 @@ REWRITTEN = [
     "git status; herdr tab close i31", "bash -c 'herdr tab close i31'", "herdr --machine m tab close i254",
     "herdr --session other tab close i254", "herdr tab close i254 i31", "herdr tab close 'i31'",
 ]
-NOT_ALLOWED = ["/home/u/.local/bin/herdr tab close i31", "$HERDR_BIN_PATH tab close i31", "command herdr tab close i31",
+NOT_ALLOWED = ["/opt/bin/herdr tab close i31", "$HERDR_BIN_PATH tab close i31", "command herdr tab close i31",
                "'herdr' tab close i31", "sh -c \"$(echo herdr) tab close i31\""]
 
 

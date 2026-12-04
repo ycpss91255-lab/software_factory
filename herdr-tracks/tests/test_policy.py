@@ -100,9 +100,13 @@ class CommandTest(unittest.TestCase):
     def test_allowed_everyday_commands(self):
         for c in ("git status", "git add herdr-tracks/tools/x.py", "git commit -m 'x (#1)'",
                   "git push origin feat/1-x", "python3 -I -m unittest discover -s herdr-tracks/tests",
-                  "git merge origin/agent", "herdr agent list",
+                  "git merge origin/agent",
                   "GH_TOKEN=$(gh auth token --user a1) gh pr create --title t --body-file /x/b.md"):
             self.assertEqual(self.d(c), "allow", c)
+
+    def test_herdr_own_issue_allowed(self):
+        ctx = {**CTX, "issue": "1"}   # herdr 指令的範圍由 HERDR_TRACKS_ISSUE 約定判定（#254）
+        self.assertEqual(policy.decide_command(P(), "builder", "herdr agent list", ctx)[0], "allow")
 
     def test_denied_commands_have_reasons(self):
         bad = ("git push origin agent", "git push origin HEAD:main", "git push --force origin feat/1-x",
