@@ -114,6 +114,41 @@ class ResolveAllTest(unittest.TestCase):
             os.unlink(f.name)
 
 
+class LeadRunVendorTest(unittest.TestCase):
+    """#316：JS 流程腳本移除後，廠牌分離改由唯一入口 lead_run.py 拒絕（連 --dry-run 也一樣）。"""
+
+    def run_lead(self, review):
+        import contextlib
+        import io
+        import shutil
+        import lead_run
+        from init_helpers import complete_marker
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(f'[roles]\ncoding = "codex"\nreview = "{review}"\n'
+                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\nreviewer = "rev"\n')
+        complete_marker(tmp)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--base", "main",
+                                   "--dry-run"])
+        return rc, out.getvalue()
+
+    def test_same_vendor_refused_even_in_dry_run(self):
+        for review in ("codex", "Codex", " codex "):
+            with self.subTest(review=review):
+                rc, out = self.run_lead(review)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("廠牌", out)
+
+    def test_different_vendor_dry_run_proceeds(self):
+        rc, out = self.run_lead("claude")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("廠牌", out)
+
+
 class DocsTest(unittest.TestCase):
     def test_docs_describe_rule(self):
         base = os.path.join(HERE, "..", "skills", "tdd-workflow", "references")
