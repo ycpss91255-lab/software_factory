@@ -8,6 +8,7 @@
   Question.validate  驗證函式：validate(原始字串) -> 正規化後的值；格式錯誤丟 ValueError（訊息會顯示並重問）
   Question.default   預設值（可選；必須通過 validate）。只在 TTY 逐題詢問、使用者按 Enter 接受時才採用；無 TTY 與 agent 路徑一律不套用
 """
+import argparse
 import dataclasses
 import json
 import os
@@ -18,6 +19,8 @@ from typing import Callable, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+if __name__ == "__main__":             # 當腳本執行時，讓 init 與 init_items 的 `import guided` 拿到同一份模組
+    sys.modules.setdefault("guided", sys.modules[__name__])
 import init  # noqa: E402
 
 ID_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -172,6 +175,9 @@ def _ask_one(q, inp, out):
 
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
     """TTY 引導式問答：逐題詢問、預覽寫入內容與位置、經同意才寫入。回傳 {answered, skipped, written}。"""
+    if not (hasattr(inp, "isatty") and inp.isatty()):
+        raise NotInteractive("拒絕詢問：輸入不是 TTY。原因：答案只能由使用者在終端機（TTY）輸入，管線、檔案與 agent 無法代答。"
+                             "修正範例：請使用者在終端機自行執行 " + answer_command(ws))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
@@ -197,6 +203,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None):
 
 
 EXIT_PENDING = 3       # 還有待回答的問題（無 TTY 只列清單，或問答後仍有跳過）
+EXIT_REFUSED = 2
 
 
 class NotInteractive(init.InitError):
@@ -204,11 +211,65 @@ class NotInteractive(init.InitError):
 
 
 def pending_list(ws, home=None, items=None):
-    raise NotImplementedError
+    """待回答的題目清單（給無 TTY 時輸出）：預設值只是提示，不會被當成答案。"""
+    ws = os.path.abspath(ws)
+    its = init.items() if items is None else items
+    return [{"item": it.name, "id": q.id, "key": q.key, "prompt": q.prompt, "help": q.help, "default": q.default,
+             "path": settings_path(ws, q.key)} for it, q in _pending(ws, home, its)]
+
+
+def answer_command(ws):
+    return f"python3 -I herdr-tracks/tools/guided.py --ws {ws}"
+
+
+def render_pending(ws, rows):
+    if not rows:
+        return "沒有待回答的問題：設定都已齊全。"
+    lines = [f"待回答的問題（{len(rows)} 題）。這裡沒有 TTY，不猜值、不套預設，也沒有寫入任何東西。"]
+    for r in rows:
+        lines.append(f"- [{r['item']}] {r['id']}：{r['prompt']}")
+        lines.append(f"    說明：{r['help']}")
+        if r["default"] is not None:
+            lines.append(f"    預設（僅供參考，不會自動採用）：{r['default']}")
+        lines.append(f"    答案將存放：{r['path']}")
+    lines.append(f"請使用者自行在終端機（TTY）執行並回答：{answer_command(ws)}")
+    return "\n".join(lines)
 
 
 def main(argv=None):
-    raise NotImplementedError
+    ap = argparse.ArgumentParser(description="引導式設定：固定腳本檢查，缺少就在 TTY 逐題詢問使用者；無 TTY 只輸出待回答清單。"
+                                 "沒有任何旗標可以帶入答案或預設值。")
+    ap.add_argument("--ws", required=True, help="<name>_ws 工作區根")
+    ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 設定所在的家目錄（檢查項目用）")
+    ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
+    ap.add_argument("--json", action="store_true", help="無 TTY 時以 JSON 輸出待回答清單")
+    a = ap.parse_args(argv)
+    try:
+        ws = os.path.abspath(a.ws)
+        if not os.path.isdir(ws):
+            raise init.InitError(f"ws 不存在：{ws}")
+        init.ensure_outside_git(ws)
+        items = init.items()
+        if a.only:
+            unknown = [n for n in a.only if n not in {i.name for i in items}]
+            if unknown:
+                raise init.InitError("找不到項目：" + "、".join(unknown))
+            items = [i for i in items if i.name in a.only]
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            rows = pending_list(ws, a.home, items)
+            code = EXIT_PENDING if rows else 0
+            if a.json:
+                print(json.dumps({"ws": ws, "pending": rows, "exit_code": code, "answer_with": answer_command(ws)},
+                                 ensure_ascii=False))
+            else:
+                print(render_pending(ws, rows))
+            return code
+        res = session(ws, sys.stdin, sys.stdout, home=a.home, items=items)
+    except init.InitError as e:
+        print(f"guided：{e}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(f"已寫入 {len(res['written'])} 個設定；跳過 {len(res['skipped'])} 題。")
+    return EXIT_PENDING if res["skipped"] or (res["answered"] and not res["written"]) else 0
 
 
 if __name__ == "__main__":
