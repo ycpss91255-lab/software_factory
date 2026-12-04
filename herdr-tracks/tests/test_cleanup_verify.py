@@ -97,6 +97,29 @@ class LocalWorktreeTest(unittest.TestCase):
         res = cleanup.execute(self._plan(), run, dry_run=False, exists=lambda p: False)
         self.assertEqual([r for r in res["results"] if r["kind"] == "worktree"][0]["status"], "done")
 
+    def test_removed_empty_issue_dir_must_really_be_gone(self):
+        def run(cmd):
+            if cmd[0] == "bash":
+                return 0, "已刪除：/w/proj_ws/worktree/7/demo\n已移除空資料夾：/w/proj_ws/worktree/7\n"
+            return 0, ""
+        res = cleanup.execute(self._plan(), run, dry_run=False, exists=lambda p: p == "/w/proj_ws/worktree/7")
+        wt = [r for r in res["results"] if r["kind"] == "worktree"][0]
+        self.assertEqual(wt["status"], "failed")
+        self.assertIn("/w/proj_ws/worktree/7", wt["output"])
+        res = cleanup.execute(self._plan(), run, dry_run=False, exists=lambda p: False)
+        self.assertEqual([r for r in res["results"] if r["kind"] == "worktree"][0]["status"], "done")
+
+    def test_detached_tree_line_is_verified_by_its_path_only(self):
+        seen = []
+
+        def run(cmd):
+            if cmd[0] == "bash":
+                return 0, "已刪除：/w/proj_ws/worktree/7/verify（分離 HEAD）\n已刪除：/w/proj_ws/.worktree/feat-7-demo（分支 feat/7-demo，舊結構）\n"
+            return 0, ""
+        res = cleanup.execute(self._plan(), run, dry_run=False, exists=lambda p: seen.append(p) or False)
+        self.assertEqual([r for r in res["results"] if r["kind"] == "worktree"][0]["status"], "done")
+        self.assertEqual(seen, ["/w/proj_ws/worktree/7/verify", "/w/proj_ws/.worktree/feat-7-demo"])
+
     def test_prune_kept_dirty_worktree_not_marked_failed(self):
         def run(cmd):
             if cmd[0] == "bash":

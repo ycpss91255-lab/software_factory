@@ -33,6 +33,7 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
 | 3 | needs-decision（已上報） | 結束，等 owner 決定 |
 | 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；信任資料夾的提示不代按，回報使用者（#160）；處理後以相同指令重跑 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
+| 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
 ## 啟動（全部用 herdr）
 coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
@@ -89,7 +90,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 設定檔路徑的傳遞（#174）
 - `coordinator.py dispatch` 啟動 lead 時，指令前綴 `HERDR_TRACKS_CONFIG=<設定檔路徑>`（路徑經 shlex.quote，只傳路徑、不傳 token），lead 的 pane 內即可使用。前綴是 POSIX shell 語法；Windows 遠端的 lead 尚不支援（`lead_run.py` 本身不支援 `--machine`）。
-- `lead_run.py` 以自己的 `--config` 為準：呼叫 `worktree-add.sh` 時以 `env HERDR_TRACKS_CONFIG=<--config>` 帶入（與 `WT_DIR_NAME` 並存），不讀取環境中的其他值，也就不會被環境變數覆寫成別的檔案。
+- `lead_run.py` 以自己的 `--config` 為準：呼叫 `worktree-add.sh` 時以 `env HERDR_TRACKS_CONFIG=<--config>` 帶入（`WT_DIR_NAME` 已不再支援，目錄固定為 `worktree/<issue>/<slug>`），不讀取環境中的其他值，也就不會被環境變數覆寫成別的檔案。
 - 清理時 `cleanup.py` 帶 `--trust-script <tools>/trust.py`，移除該 worktree 的信任記錄；沒給 `--config` 就不帶。
 - `[trust] auto_worktrees` 未開啟時，`trust.py --auto-config` 不寫任何信任記錄，只提示「此路徑尚未信任」。
 - 信任分權（#180）：lead 只能對自己建立的 worktree 寫入與移除信任記錄（`worktree-add.sh`、`cleanup.py` 以 `--role lead` 呼叫）；`src` 與工作區根由 owner 的 init 信任。`lead_run.py` 啟動前檢查 `src` 已信任，沒信任就回報 `blocked`（`reason=trust_folder`，結束碼 2）並指向補法，lead 不得自行寫入、也不代按信任提示。

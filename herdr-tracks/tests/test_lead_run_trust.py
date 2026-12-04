@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import lead_run  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402
 
@@ -23,6 +24,7 @@ def go(home, extra=()):
     ws = tmp + "/p_ws"
     buf = _io.StringIO()
     with redirect_stdout(buf):
+        complete_marker(ws)
         rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", ws, "--cwd", tmp, *extra], home=home)
     return rc, json.loads(buf.getvalue()), ws
 

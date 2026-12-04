@@ -1,6 +1,6 @@
 # herdr-tracks 操作邊界政策（#161）。預設值隨 skill 提供；使用者可複製一份並在設定檔 [policy] file 指定。
 # 判定：deny 先於 allow；都沒涵蓋的視為「未涵蓋」＝禁止並上報（不猜）。改動需記錄為決策（#124）。
-# 路徑佔位：{worktree}＝該 issue 的 .worktree/<branch>，{box}＝該任務暫存目錄，{ws}＝<name>_ws，
+# 路徑佔位：{worktree}＝該 issue 的 worktree/<issue>/<slug>（#238），{box}＝該任務暫存目錄，{ws}＝<name>_ws，
 #           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
 version = 1
 
@@ -20,13 +20,17 @@ unrestricted = ["coordinator", "admin"]
 scoped = ["tab", "pane", "agent"]
 untargeted = ["list", "current"]
 
-# ---- 信任記錄（#180）：誰可以對哪些路徑寫入或移除 claude／codex／agy 的資料夾信任記錄 ----
-# init＝owner 在 init 一次性同意（信任工作區根與 src）；lead 只能管自己建立的 worktree（正好一層，`/*`）。
+# ---- 信任記錄（#180、#238）：誰可以對哪些路徑寫入或移除 claude／codex／agy 的資料夾信任記錄 ----
+# init＝owner 在 init 一次性同意（信任工作區根與 src）；lead 只能管自己建立的 worktree：
+# <ws>/worktree/<issue>/<slug> 恰好兩層（每個 `*` ＝ 正好一層）。
 # 沒列出的角色（coordinator、builder、tester、reviewer、researcher、supervisor、admin）一律不可寫。
-# {worktree_dir} 預設 .worktree。
 [trust]
 init = ["{ws}", "{ws}/src"]
-lead = ["{ws}/{worktree_dir}/*"]
+lead = ["{ws}/worktree/*/*"]
+
+# 過渡期：舊結構 <ws>/.worktree/<分支> 的信任記錄只准移除（清理舊 worktree 用），不准寫入。
+[trust_remove]
+lead = ["{ws}/.worktree/*"]   # 舊結構（過渡期）
 
 # ---- 指令：deny（先判定）----
 # ---- 不得編輯（#224）：issue、PR、留言建立後不改內文與標題，不編輯或刪除留言；寫錯就關閉另開，補充用留言 ----

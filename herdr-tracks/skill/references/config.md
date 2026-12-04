@@ -39,8 +39,8 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 # builder    = "WRITE"    # 預設；直接推 feature branch 到主 repo，不使用 fork
 
 [workspace]             # 可省略；有填 ws_dir 預檢才檢查佈局（唯讀）
-# ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
-# worktree_dir = ".worktree"  # 單一目錄名，預設隱藏目錄 .worktree（owner 於 #26 決定）
+# ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>
+# （舊的 worktree_dir 設定已不再生效：目錄固定為 <ws>/worktree，#238）
 # default_branch = "main"     # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 # 暫存（任務檔、結果檔、狀態檔、回報檔）預設放 <ws_dir>/.box（herdr_drive.default_box），不放 src 或 worktree（#211）
 
@@ -83,9 +83,14 @@ remote_home = "C:/Users/<user>"
 - **機器可讀區塊的鍵名與列舉值固定英文**，是協定的一部分，不受語言設定影響。
 - 預檢顯示目前生效的語言；設定不合法為 ✗。`resolve_all` 的輸出有 `language`（這次實際使用的語言代碼），workflow 的共同規則依它產出。
 
+## init 標記落後（#251）
+
+- `[init] outdated` 決定「標記的 `skill_version` 低於目前 `herdr-tracks/VERSION`」時 use 預檢怎麼處理：`"warn"`（**預設**，沒寫就是它）只在標準錯誤警告並放行，`"block"` 擋下並回結束碼 6。其他值是設定錯誤（結束碼 1），不會默默當成 warn。
+- lead_run 與 coordinator dispatch 讀同一份 `--config`；範例見 `config.example.toml`。
+
 ## workspace 佈局與 worktree
 
-一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtDir`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入。
+一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入（`wtDir` 固定為 `worktree`）。
 
 ## forge 帳號
 

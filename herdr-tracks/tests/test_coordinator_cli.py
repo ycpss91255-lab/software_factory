@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -30,6 +31,8 @@ class Env(unittest.TestCase):
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
         self.state = os.path.join(self.tmp, "s.json")
+        complete_marker(self.tmp)                      # 啟動前須 init 完成（#251）：預設的 ws 都有完整標記
+        complete_marker(self.tmp + "/p_ws")
 
 
 class DispatchTest(Env):

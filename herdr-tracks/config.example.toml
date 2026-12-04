@@ -20,6 +20,10 @@ research  = "agy"      # 研究查詢
 # external        = "en"                 # 寫到組織外 repo 時使用；空字串 = 同 default
 # internal_owners = ["<org>", "<user>"]  # 屬於自己的 repo owner；清單為空就一律用 default
 
+# 可省略；use 預檢（#251）：init 標記的 skill 版本低於目前 herdr-tracks/VERSION 時，warn（預設，只警告）或 block（擋下，結束碼 6）
+# [init]
+# outdated = "warn"
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
@@ -45,9 +49,9 @@ builder    = "ycpss91256-agent"
 
 # 可省略；專案的 workspace 佈局（#26、#105）。有填 ws_dir，預檢才檢查佈局（唯讀）
 # [workspace]
-# ws_dir       = "<name>_ws"     # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/.worktree/<branch>
+# ws_dir       = "<name>_ws"     # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>（#238）
 # 暫存（task、結果、狀態、回報檔）預設放 <ws_dir>/.box，不放 src 或 worktree，避免弄髒 src（#211）
-# worktree_dir = ".worktree"     # 可省略；單一目錄名，預設隱藏目錄 .worktree
+# （舊的 worktree_dir 已不再生效：目錄固定為 <ws_dir>/worktree/<issue>/<slug>）
 # default_branch = "main"        # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 
 # 可省略；worktree 資料夾信任（#168）。實測 claude 的信任不涵蓋子資料夾，每個 issue 的新 worktree 都要各自信任。
@@ -57,7 +61,7 @@ builder    = "ycpss91256-agent"
 # kinds = ["claude", "codex", "agy"]  # 要處理的 agent CLI
 # 使用：建立 worktree 前設定環境變數 HERDR_TRACKS_CONFIG=<此設定檔路徑>，worktree-add.sh 建好後會以 lead 角色呼叫 trust.py
 # 角色分權（#180）：owner 在 init 一次性信任 <name>_ws 與 <name>_ws/src（trust.py --role init --ws …）；
-# lead 只能管自己建立的 .worktree/<名稱>；其他角色不可寫入任何信任記錄。
+# lead 只能管自己建立的 worktree/<issue>/<slug>（恰好兩層；舊結構 .worktree/<名稱> 只能移除記錄）；其他角色不可寫入任何信任記錄。
 
 # 可省略；issue 格式閘門（#228）
 # [gates]

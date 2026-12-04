@@ -23,6 +23,25 @@ def snapshot(root):
     return snap
 
 
+def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None):
+    """在 ws 寫一份「所有已註冊項目都完成」的 init.json（直接寫檔，不經 init.run，不碰信任設定）。
+    由註冊表現況產生，之後新增項目不用改；drop 略過某些項目、states／versions 覆寫個別項目，用來造缺項、未完成、版本落後。"""
+    import json
+    os.makedirs(os.path.join(ws, ".herdr-tracks"), exist_ok=True)
+    rows = {}
+    for it in init.items():
+        if it.name in drop:
+            continue
+        st = (states or {}).get(it.name, "done")
+        rows[it.name] = {"version": (versions or {}).get(it.name, it.version), "state": st,
+                         "completed_at": "2026-01-01T00:00:00+00:00" if st == "done" else None}
+    body = {"schema": init.SCHEMA, "skill_version": skill_version or init.skill_version(), "items": rows,
+            "updated_at": "2026-01-01T00:00:00+00:00"}
+    with open(init.marker_path(ws), "w", encoding="utf-8") as f:
+        json.dump(body, f, ensure_ascii=False, indent=2)
+    return init.marker_path(ws)
+
+
 class FakeItem:
     """可設定狀態的假項目：done 之後 apply 會把 ws 下的檔案寫出來，check 看檔案是否存在。"""
 

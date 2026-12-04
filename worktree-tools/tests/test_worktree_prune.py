@@ -5,11 +5,11 @@ from helpers import WsCase, git
 
 
 class PruneCase(WsCase):
-    def new_wt(self, branch, push=True, change=True):
-        """用建立腳本開 worktree，在裡面提交一個檔案；push=True 時推到 origin。"""
-        p = self.script("worktree-add.sh", self.ws, branch)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        path = p.stdout.strip()
+    def new_wt(self, branch, push=True, change=True, issue=None, legacy=False):
+        """在新佈局 <ws>/worktree/<issue>/<slug> 開 worktree（legacy=True 則用舊的 .worktree/<分支>），
+        在裡面提交一個檔案；push=True 時推到 origin。"""
+        slug = branch.split("/", 1)[-1]
+        path = self.make_tree(branch, issue=issue if issue is not None else "1", slug=slug, legacy=legacy)
         if change:
             self.commit(path, f"f-{branch.replace('/', '-')}", "x")
         if push:
@@ -114,9 +114,10 @@ class PruneTest(PruneCase):
         self.assertTrue(self.branch_exists("feat/out"))
 
     def test_dir_name_overridable(self):
-        env = {"WT_DIR_NAME": "wt"}
-        p = self.script("worktree-add.sh", self.ws, "feat/o", env=env)
-        path = p.stdout.strip()
+        env = {"WT_DIR_NAME": "wt"}   # 只覆寫舊佈局的目錄名（過渡期相容）
+        path = os.path.join(self.ws, "wt", "feat-o")
+        os.makedirs(os.path.dirname(path))
+        git(self.src, "worktree", "add", "-q", "-b", "feat/o", path, "main")
         self.commit(path, "o", "x")
         git(path, "push", "-q", "origin", "feat/o")
         self.merge_into_main("feat/o")
