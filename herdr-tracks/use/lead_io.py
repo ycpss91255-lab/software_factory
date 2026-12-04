@@ -245,8 +245,22 @@ class LeadIO:
         return self.comment(issue, body)
 
     def record_owner_decision(self, issue, text):
-        """lead_run.py --decision（#296）：記錄使用者的決定（骨架，行為由綠 commit 補上）。"""
-        raise NotImplementedError
+        """lead_run.py --decision（#296）：把 coordinator 轉述的使用者決定記錄成 issue 留言（標記 [decision:owner-<hash>]）。
+        lead 帳號已留過同一個標記就不重貼（別的作者留下的同一標記不算）；空白或含個資丟 ValueError。回傳是否新貼了留言。"""
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("--decision 需要決定內容")
+        errs = report._scan(text)
+        if errs:
+            raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+        did = "owner-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+        mark = decisions.marker(did)
+        if any(r["author"] == self.gh_user and mark in r["body"] for r in self.issue_comment_records(issue)):
+            return False
+        self.comment(issue, f"owner 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{text}\n\n"
+                            "記錄：lead 依 coordinator 轉述的使用者決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
+                            f"{mark}\n")
+        return True
 
     # ---- 續跑偵測（#210）：只讀 ----
     def issue_comments(self, issue):

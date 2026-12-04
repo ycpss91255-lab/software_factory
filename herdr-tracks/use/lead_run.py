@@ -739,8 +739,12 @@ def apply_lint_exempt(io, issue, since):
 
 
 def apply_decision(io, issue, text):
-    """--decision（#296）：骨架，行為由綠 commit 補上。"""
-    raise NotImplementedError
+    """--decision（#296）：記錄使用者的決定（同一決定不重複）；失敗或內容被拒回傳錯誤訊息，成功回 None。"""
+    try:
+        io.record_owner_decision(issue, text)
+    except (lead_io.GhError, ValueError) as e:
+        return str(e)
+    return None
 
 
 def apply_ignores(io, issue, prs):
@@ -829,6 +833,9 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--abandon", metavar="REASON", default=None,
                     help="放棄這個 issue（#243）：只允許 PR 已關閉未合併或尚無 PR；在 issue 記錄原因（同一原因不重複），"
                          "再走與「PR 關閉後」相同的整組關閉（agent 與 pane、worktree、信任記錄、位置表），完成回報 done；PR 開著或已合併時拒絕")
+    ap.add_argument("--decision", metavar="TEXT", default=None,
+                    help="上報後使用者的決定（由 coordinator 轉述，#296）：記錄成 issue 決策留言（同一決定不重複），"
+                         "重跑時由程式移除上報標籤，並把決定納入 builder 任務而重新派工；沒有新決定的重跑維持上報")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
                     help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響（既有 issue 的豁免才同時免 Test seams，由 init 設定的 issue_lint_since 決定）")
@@ -906,6 +913,8 @@ def main(argv=None, run=None, home=None):
                              "warning": lint_warning}
         if a.abandon is not None:
             out["abandon"] = a.abandon
+        if a.decision is not None:
+            out["decision"] = a.decision
         print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
@@ -923,6 +932,11 @@ def main(argv=None, run=None, home=None):
         err = apply_skip_issue_lint(io, a.issue, skip_reason)
         if err:
             print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
+            return 1
+    if a.decision is not None:
+        err = apply_decision(io, a.issue, a.decision)
+        if err:
+            print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
             return 1
     if not a.coordinator:
         io.notify = lambda line: None
