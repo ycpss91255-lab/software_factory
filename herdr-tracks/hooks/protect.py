@@ -14,6 +14,8 @@ GIT_VALUE_OPTIONS = {
     "--config-env", "--super-prefix", "--attr-source",
 }
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+API_BODY_OPTIONS = {"--field", "--raw-field", "--input"}
+API_WRITE_METHODS = {"PATCH", "PUT", "DELETE", "POST"}
 
 
 def _git_args(args):
@@ -60,12 +62,31 @@ def _check_push(args):
     return "allow", ""
 
 
+def _api_writes(args):
+    options = iter(args)
+    for arg in options:
+        option, equals, value = arg.partition("=")
+        if option in API_BODY_OPTIONS or arg.startswith(("-f", "-F")):
+            return True
+        if option in {"-X", "--method"} and not equals:
+            value = next(options, "")
+        elif option.startswith("-X") and option != "-X":
+            value = arg[2:]
+        elif option != "--method":
+            continue
+        if value.upper() in API_WRITE_METHODS:
+            return True
+    return False
+
+
 def decide(command):
     """回傳判定與可顯示的理由。"""
     for segment in _split(command):
         words = _canon_tokens(segment)
         if words and words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
+        if words and words[:2] == ["gh", "api"] and _api_writes(words[2:]):
+            return "deny", "gh api 只允許唯讀查詢"
         if words and os.path.basename(words[0]) == "git":
             args = _git_args(words[1:])
             if args[:1] == ["push"]:
