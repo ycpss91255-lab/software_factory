@@ -65,3 +65,30 @@
 - 以指令文字判斷：腳本內部、別名、拼接出來的 gh 呼叫看不到；`bash -c`、`eval` 與巢狀只解包到有限層數。
 - 只攔 Bash 工具；網頁介面或其他工具的編輯不在範圍。
 - 真正的保護是規則加政策檔（`policy.default.toml` 的 deny 規則，供 approvals 與預檢使用）；hook 是輔助。
+
+# hook 範本：coordinator_stop 仍有可展開的 issue 時不允許停下（#317）
+
+`hooks/coordinator_stop.py` 是 Claude Code 的 Stop hook，只裝在 coordinator 的 session。判斷與 `coordinator.py expand --dry-run` 相同（相依、檔案重疊、資源名額，見 `coordinator.md`「以 token 換時間」）：
+
+| 情況 | 結果 |
+|---|---|
+| 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
+| 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
+| `stop_hook_active` 為 true | 照樣判斷（不是逃生門；`expand` 派出後自然放行） |
+| stdin 不是合法 JSON | 照樣判斷 |
+| 沒給 `--state`、或計算失敗（設定、gh） | 放行，原因寫到 stderr（不把 session 困住） |
+
+## 安裝（由你自己做）
+在 coordinator session 使用的 `settings.json` 加入：
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3 -I <repo>/herdr-tracks/hooks/coordinator_stop.py --state <ws>/.box/state.json" } ] }
+    ]
+  }
+}
+```
+
+`--state` 與 `dispatch`、`expand` 用同一個狀態表路徑。只是範本，不會自動安裝。
