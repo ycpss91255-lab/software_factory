@@ -85,7 +85,7 @@ class PtyTest(Base):
         self.assertEqual(rc, 3, out)
         self.assertNotIn("按 Enter 採用", out)
         self.assertEqual(snapshot(self.tmp), before)
-        rc, out = run_pty(self.args("enter-hard"), "\n\n/x\n")           # Enter 被拒重問；EOF 後不寫入
+        rc, out = run_pty(self.args("enter-hard"), "\n\ns\n")           # Enter 被拒重問，最後跳過；不寫入
         self.assertEqual(rc, 3, out)
         self.assertFalse(self.has("enter_hard.txt"))
         rc, out = run_pty(self.args("enter-risky"), "i-agree\n\n")

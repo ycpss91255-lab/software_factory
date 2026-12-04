@@ -67,6 +67,7 @@ class Item:
     apply: Callable
     writes_repo: bool = False
     questions: tuple = ()      # 引導式題目（guided.Question；#252）：非空代表答案只能由使用者在 TTY 回答，init 不代答
+    explicit_consent: bool = False   # 高風險同意（#290）：true 時互動模式不接受 Enter 預設（只接受親手輸入）；預設 false
 
 
 REGISTRY = []
@@ -363,19 +364,28 @@ def render(plan, footer=True):
 CHOICES = {"y": "y", "yes": "y", "n": "n", "no": "n", "s": "s", "skip": "s", "/skip": "s"}
 
 
+def _is_tty(inp):
+    return hasattr(inp, "isatty") and inp.isatty()
+
+
 def _choose(item, inp, out):
-    """問一個項目 y／n／跳過；回傳 y、n、s。亂打與 Enter 都不算同意，重問；EOF 視為跳過。"""
-    out.write(f"\n[{item.name}] {item.question}\n  y 同意 / n 不要 / s 跳過（該項維持缺少）\n")
+    """問一個項目 y／n／跳過；回傳 y、n、s。一般項目只按 Enter 等同 y（#290；只在 TTY 輸入才算）；
+    explicit_consent 的項目、非 TTY 輸入的 Enter 不算同意；亂打都不算同意，重問；EOF 視為跳過。"""
+    enter_ok = _is_tty(inp) and not item.explicit_consent
+    hint = "[Y/n/s]" if enter_ok else "[y/n/s]"
+    out.write(f"\n[{item.name}] {item.question}\n  y 同意 / n 不要 / s 跳過（該項維持缺少）；{'直接按 Enter 等同 y' if enter_ok else '必須親手輸入，Enter 不算同意'}\n")
     while True:
-        out.write("  > ")
+        out.write(f"  {hint} > ")
         out.flush()
         line = inp.readline()
         if line == "":
             return "s"
+        if enter_ok and line.strip() == "":
+            return "y"
         c = CHOICES.get(line.strip().lower())
         if c:
             return c
-        out.write("  請輸入 y、n 或 s（Enter 不算同意）\n")
+        out.write(f"  請輸入 y、n 或 s（{'Enter 等同 y' if enter_ok else 'Enter 不算同意'}）\n")
 
 
 def _preview(out, plan, items, answers, ws):
@@ -420,7 +430,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
             for q in item.questions:
                 if guided._load(ws, q)[0] != "absent":
                     continue
-                v = guided._ask_one(q, inp, out, guided.default_for(q, ws))
+                v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws))
                 if v is guided.SKIPPED:
                     skipped.append(item.name)
                 else:
@@ -435,11 +445,12 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
         _preview(out, plan, approved, answers, ws)
-        out.write("同意寫入嗎？[y/N] ")
+        out.write("同意寫入嗎？[Y/n]（直接按 Enter 等同 y） ")
         out.flush()
-        answer = inp.readline().strip().lower()
+        raw = inp.readline()
+        answer = raw.strip().lower()
         out.write("\n")
-        if answer in ("y", "yes"):
+        if raw != "" and answer in ("", "y", "yes"):        # EOF（raw 為空字串）不算同意；只按 Enter（"\n"）才等同 y
             ctx = Context(ws, home, True, dict(options or {}))
             if answers:
                 guided.write_answers(ctx, answers)

@@ -92,7 +92,7 @@ class FlowTest(Base):
 
     def test_declining_the_final_consent_writes_nothing(self):
         before = snapshot(self.tmp)
-        for ans in ("n\n", "\n", "yes please\n", ""):
+        for ans in ("n\n", "maybe\n", "yes please\n", ""):      # Enter 現在等同 y（#290），見 test_init_enter_default
             res, _ = self.go("y\ny\n" + ans)
             self.assertFalse(res["written"], ans)
             self.assertEqual(snapshot(self.tmp), before, ans)
@@ -105,8 +105,8 @@ class FlowTest(Base):
         self.assertEqual(snapshot(self.tmp), before)
         self.assertEqual(res["code"], 3)
 
-    def test_invalid_choice_is_asked_again_and_enter_is_not_consent(self):
-        res, out = self.go("maybe\n\ny\ns\ny\n")        # 亂打、Enter 都不算同意，重問；alpha 才回答 y
+    def test_invalid_choice_is_asked_again_and_is_not_consent(self):
+        res, out = self.go("maybe\ny\ns\ny\n")        # 亂打不算同意，重問；alpha 才回答 y（Enter 等同 y 見 #290）
         self.assertTrue(self.exists(self.a))
         self.assertFalse(self.exists(self.b))
         self.assertIn("請輸入", out)

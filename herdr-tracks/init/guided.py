@@ -50,6 +50,7 @@ class Question:
     help: str
     validate: Callable
     default: Optional[Union[str, Callable]] = None
+    explicit_consent: bool = False    # 高風險同意（#290）：true 時不接受 Enter、不套任何預設值，只接受親手輸入；註冊時不得帶預設值
 
 
 def _text(v):
@@ -73,6 +74,8 @@ def validate_questions(questions, existing=()):
             raise init.InitError(f"題目 {q.id}（鍵 {q.key}）與已註冊的題目 id 或設定鍵重複")
         seen_id.add(q.id)
         seen_key.add(q.key)
+        if q.explicit_consent and q.default is not None:
+            raise init.InitError(f"題目 {q.id} 是高風險同意（explicit_consent），不可有預設值")
         if q.default is not None and not callable(q.default):
             try:
                 q.validate(q.default)
@@ -87,6 +90,8 @@ SETTINGS_DIR = "settings"
 
 def default_for(q, ws):
     """題目此刻的預設值（字串或 None）：函式型預設在這裡才呼叫；丟例外、非字串、沒通過 validate 一律當作沒有預設，不猜。"""
+    if q.explicit_consent:      # 高風險同意不接受預設（#290），即使宣告時被塞了預設也一律忽略
+        return None
     d = q.default
     if callable(d):
         try:
@@ -185,6 +190,9 @@ SKIPPED = object()     # _ask_one 的回傳：使用者跳過或輸入結束（E
 def _ask_one(q, inp, out, default=None):
     """問一題直到拿到通過驗證的答案；驗證失敗只顯示原因並重問（不寫入）。回傳值，或 SKIPPED。"""
     out.write(f"\n{q.prompt}\n  說明：{q.help}\n")
+    if q.explicit_consent:
+        default = None
+        out.write("  必須親手輸入，Enter 不算同意\n")
     if default is not None:
         out.write(f"  預設：{default}（按 Enter 採用）\n")
     out.write(f"  輸入 {SKIP} 跳過（該項維持缺少）\n")

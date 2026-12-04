@@ -6,11 +6,13 @@ import io
 import json
 import os
 import unittest
+from unittest import mock
 
+from fake_docker import FakeDocker
 from init_helpers import FakeItem, WsCase, init, snapshot
 
+import dockerenv
 import guided
-import init_sandbox
 import sandbox
 
 
@@ -120,7 +122,7 @@ class ExplicitConsentTest(Base):
     def test_plain_item_with_explicit_consent_does_not_take_enter_but_takes_a_typed_y(self):
         f, hard = hard_item()
         res, out = self.go("\n\ny\n\n", registry=[hard])         # 兩次 Enter 被拒、重問；y 同意；最終 Enter
-        self.assertEqual(out.count("Enter 不算同意"), 2)
+        self.assertEqual(out.count("請輸入 y、n 或 s（Enter 不算同意）"), 2)
         self.assertIn("[y/n/s]", out)
         self.assertNotIn("[Y/n/s]", out)
         self.assertTrue(self.exists(f) and res["written"])
@@ -134,7 +136,7 @@ class ExplicitConsentTest(Base):
                             default="iagree", explicit_consent=True)
         self.assertIsNone(guided.default_for(q, self.ws))
         out = io.StringIO()
-        self.assertIs(guided._ask_one(q, io.StringIO("\n\niagree\n"), out, guided.default_for(q, self.ws)), "iagree")
+        self.assertEqual(guided._ask_one(q, io.StringIO("\n\niagree\n"), out, guided.default_for(q, self.ws)), "iagree")
         self.assertNotIn("按 Enter 採用", out.getvalue())
         self.assertEqual(out.getvalue().count("格式不符"), 2)
 
@@ -148,6 +150,13 @@ class ExplicitConsentTest(Base):
         self.assertTrue(getattr(it, "explicit_consent", False))
         self.assertTrue(all(getattr(q, "explicit_consent", False) for q in it.questions))
         miss = dataclasses.replace(it, check=lambda ctx: init.Status("missing", "x"))
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("DOCKER_HOST", None)
+        p = mock.patch.object(dockerenv, "default_run", FakeDocker(rootless=False))     # 假 docker：不呼叫真實 docker
+        p.start()
+        self.addCleanup(p.stop)
         before = snapshot(self.tmp)
         for typed in ("\n", "y\n", "yes\n", "AGREE-NON-ROOTLESS\n"):
             res, _ = self.go(typed + "\n", registry=[miss])

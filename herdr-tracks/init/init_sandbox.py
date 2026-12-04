@@ -64,6 +64,7 @@ def _no_apply(ctx):
 
 
 def sandbox_items():
-    q = guided.Question("sandbox-rootless-consent", sandbox.CONSENT_KEY, PROMPT, HELP, lambda raw: sandbox.validate_consent_answer(raw))
+    q = guided.Question("sandbox-rootless-consent", sandbox.CONSENT_KEY, PROMPT, HELP, lambda raw: sandbox.validate_consent_answer(raw),
+                       explicit_consent=True)
     return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check,
-                      "要同意在非 rootless 的 docker 上使用沙箱嗎？（需要親手輸入同意詞；rootless 或未啟用沙箱時不需要）", _no_apply, questions=(q,))]
+                      "要同意在非 rootless 的 docker 上使用沙箱嗎？（需要親手輸入同意詞；rootless 或未啟用沙箱時不需要）", _no_apply, questions=(q,), explicit_consent=True)]
