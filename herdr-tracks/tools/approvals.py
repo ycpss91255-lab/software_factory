@@ -49,21 +49,25 @@ def parse_prompt(screen):
         return {"type": "trust"}
     for i, ln in enumerate(lines):
         if _CODEX_Q.search(ln):
-            cmd = []
+            cmd = ""
             started = False
             for nxt in lines[i + 1:]:
                 if not started:
                     m = re.match(r"^\s*\$\s+(.*)$", nxt)
                     if m:
                         started = True
-                        cmd.append(m.group(1).strip())
+                        cmd = m.group(1).strip()
                     elif _OPTION.match(nxt):
                         break
                     continue
-                if not nxt.strip() or _OPTION.match(nxt):
+                if _OPTION.match(nxt):
                     break
-                cmd.append(nxt.strip())
-            return {"type": "command", "command": " ".join(cmd)}
+                # 空行是指令內的段落分隔（多段落 commit 訊息），不是指令結束；一律讀到選項行為止（#222）
+                if not nxt.strip():
+                    cmd += "\n"
+                else:
+                    cmd += ("" if cmd.endswith("\n") or not cmd else " ") + nxt.strip()
+            return {"type": "command", "command": cmd.strip()}
         if _CLAUDE_READ_Q.search(ln):
             window = lines[max(0, i - 6):i] + lines[i + 1:i + 4]
             for w in reversed(window):

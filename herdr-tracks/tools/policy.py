@@ -164,11 +164,15 @@ def decide_path(pol, path, mode, ctx):
 
 
 # ---- 指令 ----
-def _split(cmd):
-    """依 ; && || | 與換行切段（不切引號內）。"""
+def _scan(cmd):
+    """依 ; && || | 與換行切段（不切引號內，支援反斜線跳脫）；回傳 (段落清單, 引號是否平衡)。"""
     segs, buf, q, i = [], [], None, 0
     while i < len(cmd):
         ch = cmd[i]
+        if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            buf.append(ch + cmd[i + 1])
+            i += 2
+            continue
         if q:
             buf.append(ch)
             if ch == q:
@@ -186,7 +190,11 @@ def _split(cmd):
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return [s.strip() for s in segs if s.strip()]
+    return [s.strip() for s in segs if s.strip()], q is None
+
+
+def _split(cmd):
+    return _scan(cmd)[0]
 
 
 def _rm_paths(body, cwd):
@@ -230,7 +238,10 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    for seg in _split(cmd):
+    segs, balanced = _scan(cmd)
+    if not balanced:
+        worst = ("uncovered", "指令的引號不平衡，無法逐段判斷；視為禁止，請上報")
+    for seg in segs:
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
