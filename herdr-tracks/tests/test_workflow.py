@@ -10,7 +10,7 @@ import roles  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "..", "workflow", "codex-herdr-tracks.js")
 HARNESS = os.path.join(HERE, "workflow_harness.js")
-ACCTS = {"admin": "adm", "supervisor": "sup", "builder": "bld"}
+ACCTS = {"admin": "adm", "supervisor": "sup", "lead": "led", "builder": "bld"}
 
 
 def run(args, check=False):
