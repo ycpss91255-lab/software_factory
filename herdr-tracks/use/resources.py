@@ -13,7 +13,9 @@
 輸出（協定，鍵名固定英文；#317 coordinator expand 讀這份）：
   {"per_job": {"cores": 2, "mem_mb": 4096}, "formula": "...",
    "hosts": [{"name", "local", "reachable", "reason", "cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb",
-              "disk_free_mb", "gpu_count", "gpu_models", "docker", "recommended_parallel"}]}
+              "disk_free_mb", "gpu_count", "gpu_models", "docker", "cpu_busy_pct", "mem_available_pct",
+              "psi_cpu_some_avg10", "psi_mem_some_avg10", "recommended_parallel"}]}
+  cpu_busy_pct：/proc/stat 間隔 1 秒兩次讀取的差值；psi_*：/proc/pressure/{cpu,memory} 的 some avg10，檔案不存在時為 null。
   連不上：reachable=false、reason 為原因代碼、各項數值為 null、recommended_parallel=0。
   reason 代碼：timeout、auth_failed、refused、dns、unreachable、ssh_missing、probe_failed（遠端不是 POSIX shell，
   例如 Windows cmd，或缺 /proc），以及可連但不建議派工時的 no_docker。
@@ -27,14 +29,22 @@
 磁碟可用空間指 $HOME 所在檔案系統。只支援 Linux（讀 /proc）；其他系統標為 probe_failed。
 
 長時間監看（watch）：resources.py --config <c> --watch (--ws <ws> | --out <檔>) [--interval 30] [--count N]
-  每 interval 秒（預設 30）收集一次，整筆結果加上 ts 附加到 <ws>/.box/resources.jsonl（一行一筆 JSON）。
-  每台主機的狀態：ok、unreachable（連不上或探測失敗）、overloaded（過載）。狀態改變時才通知一次，同一狀態重複取樣不再通知：
-    unreachable／overloaded：從其他狀態進入時通知；recovered：從 unreachable 或 overloaded 回到 ok 時通知。
-    開始監看時視為 ok，所以一開始就有問題的主機會通知一次。
-  過載門檻：load_1m / cpu_cores > overload_load_ratio（預設 1.0），或 mem_available_mb / mem_total_mb < overload_mem_available_ratio
-  （預設 0.10）；[resources] 可改。no_docker 只影響建議平行數，不算過載。
+  每 interval 秒（預設 30）收集一次，整筆結果加上 ts、events、states 附加到 <ws>/.box/resources.jsonl（一行一筆 JSON）。
+  判定全由程式規則決定（owner 決定），不靠 agent 判斷。每台狀態：ok、overloaded、unreachable（連不上或探測失敗）。
+  過載條件（任一成立）：cpu_busy_pct >= cpu_busy_high(80)、mem_available_pct <= mem_available_low(15)、
+    psi_cpu_some_avg10 >= psi_cpu_high(40)、psi_mem_some_avg10 >= psi_mem_high(10)；指標為 null（例如沒有 PSI）就略過該條。
+  恢復條件（遲滯，全部成立）：cpu_busy_pct < cpu_busy_recover(65)、mem_available_pct > mem_available_recover(25)、
+    psi_cpu < psi_cpu_recover(30)、psi_mem < psi_mem_recover(5)。介於兩組門檻之間維持原狀態。
+  連續視窗：候選狀態要連續 sustain_samples(3) 次取樣都相同才真正換狀態（含 unreachable 與恢復），中途不同就重新計數，避免抖動。
+  換狀態時通知一次（unreachable、overloaded，或回到 ok 的 recovered）；開始監看時視為 ok。以上門檻都在 [resources] 可改，
+  恢復門檻必須在過載門檻的安全側、sustain_samples 為正整數，否則結束碼 2。no_docker 只影響建議平行數，不算過載。
   通知者可注入（watch(notify=…)）：預設寫到標準錯誤；#324 dashboard 可傳自己的函式並讀同一份 JSONL。
-  單一主機或單次取樣出錯不會停止迴圈（該台標為 probe_error，或該次記錄 error 後繼續）。
+  單一主機或單次取樣出錯不會停止迴圈（該台標為 probe_error，或該次記錄 error 後繼續）；通知失敗也不停。
+
+准入規則（#317 expand 使用）：can_admit(host_sample, cfg, running=None) -> (bool, reason)
+  host_sample 是 hosts 的一筆（可帶 watch 的 state 與 running_teams）。只有可連、未過載、且
+  recommended_parallel > 目前在該台執行的 issue team 數時才准入。過載 = watch 狀態為 overloaded，或這筆取樣本身達到過載條件。
+  reason：ok、unreachable:<原因>、overloaded[:<條件>]、no_capacity（running 不是非負整數也拒絕）。
 """
 import argparse
 import json
@@ -49,12 +59,20 @@ DEFAULT_PER_JOB_CORES = 2
 DEFAULT_PER_JOB_MEM_MB = 4096
 DEFAULT_SSH_TIMEOUT = 10
 DEFAULT_INTERVAL = 30
-DEFAULT_OVERLOAD_LOAD_RATIO = 1.0
-DEFAULT_OVERLOAD_MEM_AVAILABLE_RATIO = 0.10
+# 監看門檻預設（owner 決定）
+MONITOR_DEFAULTS = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 15, "mem_available_recover": 25,
+                    "psi_cpu_high": 40, "psi_cpu_recover": 30, "psi_mem_high": 10, "psi_mem_recover": 5,
+                    "sustain_samples": 3}
+# (條件名, 指標, 過載門檻鍵, 恢復門檻鍵, 方向)：high = 數值越高越糟；low = 越低越糟
+CONDITIONS = (("cpu_busy", "cpu_busy_pct", "cpu_busy_high", "cpu_busy_recover", "high"),
+              ("mem_available", "mem_available_pct", "mem_available_low", "mem_available_recover", "low"),
+              ("psi_cpu", "psi_cpu_some_avg10", "psi_cpu_high", "psi_cpu_recover", "high"),
+              ("psi_mem", "psi_mem_some_avg10", "psi_mem_high", "psi_mem_recover", "high"))
 LOCAL_NAME = "local"
 FORMULA = ("recommended_parallel = max(0, min(floor(max(0, cpu_cores - load_1m) / per_job_cores), "
            "floor(mem_available_mb / per_job_mem_mb))); remote without docker -> 0")
-METRICS = ("cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker")
+METRICS = ("cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
+           "cpu_busy_pct", "mem_available_pct", "psi_cpu_some_avg10", "psi_mem_some_avg10")
 
 # 同一支探測腳本給本機（sh -s）與遠端（ssh … sh -s）用；只讀取，不寫任何檔案
 PROBE = r"""
@@ -71,6 +89,16 @@ if command -v docker >/dev/null 2>&1; then
 else
   echo docker=0
 fi
+# CPU 統計讀不到時 T1、T2 為空，dt=0，不輸出 cpu_busy_pct
+set -- $(awk '/^cpu /{t=0; for(i=2;i<=9&&i<=NF;i++) t+=$i; print t, $5+$6}' /proc/stat 2>/dev/null); T1=$1; I1=$2
+sleep 1
+set -- $(awk '/^cpu /{t=0; for(i=2;i<=9&&i<=NF;i++) t+=$i; print t, $5+$6}' /proc/stat 2>/dev/null); T2=$1; I2=$2
+awk -v a="$T1" -v b="$I1" -v c="$T2" -v d="$I2" 'BEGIN{dt=c-a; if (dt>0) printf "cpu_busy_pct=%.1f\n", 100*(1-(d-b)/dt)}'
+for R in cpu memory; do
+  if [ -r "/proc/pressure/$R" ]; then
+    awk -v r="$R" '/^some/{for(i=2;i<=NF;i++) if ($i ~ /^avg10=/) {sub(/^avg10=/, "", $i); print "psi_" r "_some_avg10=" $i}}' "/proc/pressure/$R"
+  fi
+done
 echo probe_ok=1
 """
 
@@ -146,7 +174,10 @@ def parse_probe(text):
     disk = num("disk_free_kb", int)
     return {"cpu_cores": cores, "load_1m": num("load_1m", float), "mem_total_mb": total // 1024,
             "mem_available_mb": avail // 1024, "disk_free_mb": disk // 1024 if disk is not None else None,
-            "gpu_count": len(gpus), "gpu_models": gpus, "docker": kv.get("docker") == "1"}
+            "gpu_count": len(gpus), "gpu_models": gpus, "docker": kv.get("docker") == "1",
+            "cpu_busy_pct": num("cpu_busy_pct", float),
+            "mem_available_pct": round(avail * 100.0 / total, 1) if total else None,
+            "psi_cpu_some_avg10": num("psi_cpu_some_avg10", float), "psi_mem_some_avg10": num("psi_memory_some_avg10", float)}
 
 
 def recommend(metrics, per_job):
@@ -226,47 +257,92 @@ def _safe_probe(host, per_job, run, timeout):
         return out
 
 
-def thresholds_from_config(cfg):
-    r = cfg.get("resources") or {}
-    return {"load_ratio": r.get("overload_load_ratio", DEFAULT_OVERLOAD_LOAD_RATIO),
-            "mem_available_ratio": r.get("overload_mem_available_ratio", DEFAULT_OVERLOAD_MEM_AVAILABLE_RATIO)}
-
-
-def host_state(h, thresholds):
-    """ok、unreachable 或 overloaded。"""
-    if not h.get("reachable"):
-        return "unreachable"
-    if h.get("cpu_cores") and h.get("load_1m") is not None and h["load_1m"] / h["cpu_cores"] > thresholds["load_ratio"]:
-        return "overloaded"
-    if h.get("mem_total_mb") and h.get("mem_available_mb") is not None \
-            and h["mem_available_mb"] / h["mem_total_mb"] < thresholds["mem_available_ratio"]:
-        return "overloaded"
-    return "ok"
-
-
-def transitions(prev, result, thresholds):
-    """純函式：prev 為 {名稱: 狀態}（新主機視為 ok）；回傳 (新狀態表, 事件清單)。只有狀態改變才產生事件。"""
-    states, events = dict(prev), []
-    for h in result.get("hosts", []):
-        name, old, new = h["name"], prev.get(h["name"], "ok"), host_state(h, thresholds)
-        states[name] = new
-        if new == old:
-            continue
-        event = "recovered" if new == "ok" else new
-        events.append({"host": name, "event": event, "from": old, "to": new, "reason": h.get("reason"),
-                       "load_1m": h.get("load_1m"), "mem_available_mb": h.get("mem_available_mb")})
-    return states, events
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def monitor_thresholds(cfg):
-    return {}
+    """[resources] 的監看門檻（未寫的用 MONITOR_DEFAULTS）；恢復門檻不在安全側、型別錯誤丟 ConfigError。"""
+    r = cfg.get("resources") or {}
+    th = {k: r.get(k, v) for k, v in MONITOR_DEFAULTS.items()}
+    for k, v in th.items():
+        if not _is_num(v):
+            raise ConfigError(f"{k} 必須是數字")
+    if not isinstance(th["sustain_samples"], int) or th["sustain_samples"] < 1:
+        raise ConfigError("sustain_samples 必須是正整數")
+    for _, _, hi, rec, direction in CONDITIONS:
+        if (direction == "high" and not th[rec] < th[hi]) or (direction == "low" and not th[rec] > th[hi]):
+            raise ConfigError(f"{rec} 必須在 {hi} 的安全側（遲滯）")
+    return th
 
 
 def overload_reasons(h, th):
-    return []
+    """這筆取樣達到的過載條件名稱（依 CONDITIONS 順序）；指標為 null 就略過。"""
+    out = []
+    for name, key, hi, _, direction in CONDITIONS:
+        v = h.get(key)
+        if v is None:
+            continue
+        if (direction == "high" and v >= th[hi]) or (direction == "low" and v <= th[hi]):
+            out.append(name)
+    return out
 
 
-def can_admit(host_sample, cfg):
+def _recovered(h, th):
+    for _, key, _, rec, direction in CONDITIONS:
+        v = h.get(key)
+        if v is None:
+            continue
+        if (direction == "high" and not v < th[rec]) or (direction == "low" and not v > th[rec]):
+            return False
+    return True
+
+
+def _candidate(h, current, th):
+    if not h.get("reachable"):
+        return "unreachable"
+    if current == "overloaded":
+        return "ok" if _recovered(h, th) else "overloaded"
+    return "overloaded" if overload_reasons(h, th) else "ok"
+
+
+def transitions(prev, result, th):
+    """純函式：prev 為 {名稱: {"state", "pending", "count"}}（新主機視為 ok）；回傳 (新狀態表, 事件清單)。
+    候選狀態連續 th["sustain_samples"] 次相同才換狀態，換的那一次產生一個事件。"""
+    states, events = {k: dict(v) for k, v in prev.items()}, []
+    for h in result.get("hosts", []):
+        name = h["name"]
+        cur = states.get(name) or {"state": "ok", "pending": None, "count": 0}
+        cand = _candidate(h, cur["state"], th)
+        if cand == cur["state"]:
+            cur = {"state": cur["state"], "pending": None, "count": 0}
+        else:
+            count = cur["count"] + 1 if cur["pending"] == cand else 1
+            if count >= th["sustain_samples"]:
+                events.append({"host": name, "event": "recovered" if cand == "ok" else cand, "from": cur["state"],
+                               "to": cand, "reason": h.get("reason"), "conditions": overload_reasons(h, th),
+                               "cpu_busy_pct": h.get("cpu_busy_pct"), "mem_available_pct": h.get("mem_available_pct")})
+                cur = {"state": cand, "pending": None, "count": 0}
+            else:
+                cur = {"state": cur["state"], "pending": cand, "count": count}
+        states[name] = cur
+    return states, events
+
+
+def can_admit(host_sample, cfg, running=None):
+    """准入規則（純函式，#317 expand）：可連、未過載、recommended_parallel > 執行中的 issue team 數才准入。"""
+    h = host_sample
+    if not h.get("reachable"):
+        return False, f"unreachable:{h.get('reason') or 'unknown'}"
+    reasons = overload_reasons(h, monitor_thresholds(cfg))
+    if reasons:
+        return False, "overloaded:" + ",".join(reasons)
+    if h.get("state") == "overloaded":
+        return False, "overloaded"
+    n = h.get("running_teams", 0) if running is None else running
+    rp = h.get("recommended_parallel")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0 or not _is_num(rp) or rp <= n:
+        return False, "no_capacity"
     return True, "ok"
 
 
@@ -280,7 +356,7 @@ def watch(cfg, out_path, interval=DEFAULT_INTERVAL, notify=stderr_notify, run=_r
     """每 interval 秒取樣一次並附加到 out_path（JSONL）；狀態改變時呼叫 notify(event) 一次。count=None 表示不停。
     回傳最後的狀態表。collect_fn 預設為 collect（測試可注入）。"""
     collect_fn = collect_fn or (lambda: collect(cfg, run=run, **collect_kw))
-    thresholds = thresholds_from_config(cfg)
+    thresholds = monitor_thresholds(cfg)
     states, n = {}, 0
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     while count is None or n < count:
@@ -293,7 +369,7 @@ def watch(cfg, out_path, interval=DEFAULT_INTERVAL, notify=stderr_notify, run=_r
             res, events = {"error": type(e).__name__, "hosts": []}, []
         else:
             states, events = transitions(states, res, thresholds)
-        rec = dict(res, ts=clock(), events=events)
+        rec = dict(res, ts=clock(), events=events, states={k: v["state"] for k, v in states.items()})
         with open(out_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         for ev in events:
@@ -329,6 +405,7 @@ def main(argv=None, run=_run, stdout=None):
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
             per_job_from_config(cfg, a.per_job_cores, a.per_job_mem_mb)
+            monitor_thresholds(cfg)
             hosts_from_config(cfg)
         except (OSError, tomllib.TOMLDecodeError, ConfigError) as e:
             print(f"設定檔錯誤：{e}", file=sys.stderr)
