@@ -77,8 +77,21 @@ def load(path=None):
             raise ValueError(f"[trust] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
         if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
             raise ValueError(f"[trust].{role} 必須是字串清單")
+    herdr = raw.get("herdr", {})
+    if not isinstance(herdr, dict):
+        raise ValueError("[herdr] 必須是表")
+    hcfg = {"unrestricted": [], "scoped": ["tab", "pane", "agent"], "untargeted": ["list", "current"]}
+    for k in herdr:
+        if k not in hcfg:
+            raise ValueError(f"[herdr] 含未知的鍵：{k}（可用：{', '.join(hcfg)}）")
+        if not isinstance(herdr[k], list) or not all(isinstance(x, str) for x in herdr[k]):
+            raise ValueError(f"[herdr].{k} 必須是字串清單")
+        hcfg[k] = list(herdr[k])
+    bad = [x for x in hcfg["unrestricted"] if x not in ROLES]
+    if bad:
+        raise ValueError(f"[herdr].unrestricted 含未知角色：{bad}（可用：{', '.join(ROLES)}）")
     cmds = raw.get("commands", {})
-    return {"version": 1, "source": path,
+    return {"version": 1, "source": path, "herdr": hcfg,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
             "commands": {"deny": _rules(cmds, "deny"), "allow": _rules(cmds, "allow")}}
@@ -242,6 +255,48 @@ def _rm_paths(body, cwd):
     return [a if os.path.isabs(os.path.expanduser(a)) else os.path.join(cwd or "", a) for a in args]
 
 
+_HERDR_ID = re.compile(r"^w\d+:\w+$")                 # tab／pane id，例如 w4:t8、w4:pA
+_HERDR_NAME = re.compile(r"^i(\d+)(?:-[\w.-]+)?$")      # tab 標籤 i<n>、agent 名稱 i<n>-<kind>-<角色>
+
+
+def _herdr(pol, role, body, ctx):
+    """herdr 指令的範圍（#254）：政策檔 [herdr] unrestricted 的角色（coordinator、admin）不限；其他角色只能對
+    自己 issue 的 tab、pane、agent 操作。自己的 issue 取自 ctx["issue"]（環境變數 HERDR_TRACKS_ISSUE），
+    自己的 pane id 取自 ctx["herdr_ids"]（HERDR_TAB_ID、HERDR_PANE_ID）；沒有 issue 約定就拒絕（fail-closed）。
+    回傳 None＝通過範圍檢查（仍需 allow 規則），否則 (deny, 理由)。"""
+    cfg = pol["herdr"]
+    if role in cfg["unrestricted"]:
+        return None
+    issue = str(ctx.get("issue") or "")
+    if not issue.isdigit():
+        return "deny", "herdr 指令需要 HERDR_TRACKS_ISSUE（自己的 issue 編號）才能判定範圍，沒有設定一律拒絕；請上報"
+    try:
+        toks = shlex.split(body)
+    except ValueError:
+        return "deny", "herdr 指令無法解析，視為禁止"
+    scope = f"herdr 指令只限自己 issue（HERDR_TRACKS_ISSUE={issue}）的 tab、pane、agent"
+    if len(toks) < 2 or toks[1] not in cfg["scoped"]:
+        return "deny", f"{scope}；伺服器、workspace 與其他子命令只有 {'、'.join(cfg['unrestricted']) or '無'} 可用"
+    own_ids = set(ctx.get("herdr_ids") or ())
+    own = foreign = 0
+    for t in toks[2:]:
+        t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
+        m = _HERDR_NAME.match(t)
+        if _HERDR_ID.match(t):
+            ok = t in own_ids
+        elif m:
+            ok = int(m.group(1)) == int(issue)
+        else:
+            continue
+        own, foreign = own + ok, foreign + (not ok)
+    if foreign:
+        return "deny", f"{scope}；這個指令含他人 issue 的 tab、pane 或 agent"
+    verb = toks[2] if len(toks) > 2 else ""
+    if verb not in cfg["untargeted"] and not own:
+        return "deny", f"{scope}；{toks[1]} {verb} 需要明確指定自己的 tab／pane／agent（標籤 i{issue}、名稱 i{issue}-…，或自己的 pane id）"
+    return None
+
+
 _WALK_CAP = 5000   # 檢查含 .git 的巢狀目錄時最多看幾個目錄；超過就拒絕（無法確認）
 
 
@@ -306,6 +361,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
+    hbody = _canon(body)   # env、環境變數前綴與引號都不能讓 herdr 指令躲過範圍檢查
+    if re.match(r"^herdr\b", hbody):
+        scoped = _herdr(pol, role, hbody, ctx)
+        if scoped:
+            return scoped
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
