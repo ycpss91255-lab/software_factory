@@ -14,7 +14,7 @@ OWN = [
     "herdr tab list", "herdr pane list", "herdr agent list", "herdr pane current",
     "herdr tab get w4:tH", "herdr pane read w4:pA", "herdr pane read w4:pA --lines 40",
     "herdr agent read i254-claude-builder", "herdr agent wait i254-codex-builder --state idle",
-    "herdr agent prompt i254-claude-lead 'next step'", "herdr tab close i254", "herdr tab rename w4:tH i254",
+    "herdr agent prompt i254-claude-lead 'next step'", "herdr tab rename w4:tH i254",   # tab／pane close 只由 lead 程式與 coordinator 執行（#243）
     "herdr pane run w4:pA 'echo hi'",   # tab create、pane split 一律由 #271 擋下，見 test_team_layout_policy
 ]
 FOREIGN = [
