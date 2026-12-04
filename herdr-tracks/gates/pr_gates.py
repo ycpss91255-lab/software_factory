@@ -17,6 +17,8 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))  # 交接驗證唯一實作 use/handoff.py（#316）
+import handoff  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
@@ -34,11 +36,6 @@ CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", 
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:\.md$|^docs?/|/docs?/|\.txt$|^LICENSE|\.gitignore$)")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
-JSON_BLOCK_RX = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-
-HANDOFF_KEYS = ("phase", "role", "issue", "pr", "head_sha", "status",
-                "decisions", "blockers", "next", "task_hash")
-HANDOFF_STATUS = ("ok", "blocked", "failed")
 
 # 隱私規則（與 tests/test_privacy.py 一致）；以片段組合，避免本檔自己命中
 PRIVACY = {
@@ -201,25 +198,17 @@ def gate_privacy(pr):
 
 
 def gate_handoff(pr, cfg):
+    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。"""
     blocks = []
     for c in pr.get("comments", []):
-        blocks += JSON_BLOCK_RX.findall(c.get("body", ""))
+        blocks += handoff.blocks(c.get("body", ""))
     if not blocks:
         if cfg["require_handoff"]:
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
         return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
     errs = []
     for i, raw in enumerate(blocks):
-        try:
-            d = json.loads(raw)
-        except json.JSONDecodeError as e:
-            errs.append(f"區塊 {i}：不是合法 JSON（{e.msg}）")
-            continue
-        miss = [k for k in HANDOFF_KEYS if k not in d]
-        if miss:
-            errs.append(f"區塊 {i}：缺欄位 {', '.join(miss)}")
-        if d.get("status") not in HANDOFF_STATUS:
-            errs.append(f"區塊 {i}：status 必須是 {'／'.join(HANDOFF_STATUS)}")
+        errs += [f"區塊 {i}：{e}" for e in handoff.check_raw(raw)]
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 

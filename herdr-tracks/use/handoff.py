@@ -1,5 +1,7 @@
 """階段交接留言（#122）：固定格式、機器可讀區塊、驗證與中斷續跑。
 
+交接驗證只有這一套（#316）：lead、decisions、cleanup 與 gates/pr_gates.py 都呼叫本檔，不另行定義欄位或列舉。
+
 留言 = 人看的完整敘述 + 結尾一段 fenced JSON。鍵名與列舉值是協定的一部分，固定用英文。
 區塊只寫角色、issue、PR、SHA 與狀態；不寫 agent 名稱與版本（#24；名稱與版本只放 #74 證據檔）。
 """
@@ -33,6 +35,20 @@ def parse(body):
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def blocks(body):
+    """留言中所有 JSON 區塊的原文（由前到後）；PR gate 逐一驗證用（#316）。"""
+    return _BLOCK.findall(body or "")
+
+
+def check_raw(raw):
+    """單一區塊原文的錯誤清單：不是合法 JSON 或不合格都回報；空清單表示合格。"""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return [f"不是合法 JSON（{e.msg}）"]
+    return validate(data)
 
 
 def _strings(value):
