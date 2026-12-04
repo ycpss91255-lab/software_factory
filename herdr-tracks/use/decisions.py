@@ -65,6 +65,21 @@ def trusted_decisions(records, trusted):
     return out
 
 
+def resume_due(records, trusted):
+    """是否該接續（#296）：最新的信任決策留言比最新的上報（信任作者的 blocked 交接區塊）還新。
+    依決定重新派工後若仍受阻，新的上報留言會排在決定之後，因此不會在每次重跑反覆移除標籤。"""
+    found = trusted_decisions(records, trusted)
+    if not found:
+        return False
+    last_esc = -1
+    for i, r in enumerate(records or ()):
+        if isinstance(r, dict) and r.get("author") in trusted:
+            b = handoff.parse(str(r.get("body") or ""))
+            if b is not None and not handoff.validate(b) and b["status"] == "blocked":
+                last_esc = i
+    return found[-1][0] > last_esc
+
+
 def format_comment(d, date, basis="", reason=""):
     """決策留言：標題依 #16（「owner 決定（日期）」），內容寫決定、理由、依據，並帶可稽核的標記。"""
     errs = check_decision(d)

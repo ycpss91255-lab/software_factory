@@ -36,6 +36,7 @@ import team_layout  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
+import report  # noqa: E402
 import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
@@ -374,6 +375,27 @@ class Runner:
     def owner_decisions(self):
         return decisions.trusted_decisions(self._comment_records(), self.trusted_authors())
 
+    def resume_decision(self):
+        """重跑時有比最新上報更新的信任決定：由程式移除 issue 上的上報標籤（含舊標籤），之後照常派工；
+        決定已在 build_task 納入任務，herdr_drive 會因 task hash 改變而重新交派。沒有新決定就什麼都不動。
+        標籤讀取或移除失敗只警告，不擋重新派工。回傳移除的標籤。"""
+        if not decisions.resume_due(self._comment_records(), self.trusted_authors()):
+            return []
+        removed = []
+        try:
+            held = list(self.io.labels(self.n))
+        except Exception as e:  # noqa: BLE001
+            print(f"警告：讀不到 #{self.n} 的標籤，未移除上報標籤：{type(e).__name__}", file=sys.stderr)
+            return removed
+        for name in held:
+            if name in report.ESCALATION_LABELS or name in report.LEGACY_LABELS:
+                try:
+                    self.io.remove_label(self.n, name)
+                    removed.append(name)
+                except Exception as e:  # noqa: BLE001
+                    print(f"警告：移除 #{self.n} 的標籤 {name} 失敗：{type(e).__name__}", file=sys.stderr)
+        return removed
+
     def _decision_text(self, found):
         if not found:
             return ""
@@ -435,7 +457,10 @@ class Runner:
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
         if r["status"] != "done":
-            self.ctx["blocker"] = "builder 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+            ids = self.ctx.get("decision_ids") or []
+            # 依決定重新派工後仍受阻：問題文字帶決定 id，上報去重（#218）才會留新的上報留言，而不是沿用決定之前的那則
+            pre = f"builder 依決定 {'、'.join(ids)} 重新派工後仍無法完成：" if ids else "builder 無法完成："
+            self.ctx["blocker"] = pre + ("；".join(r["blockers"]) or r["summary"] or r["status"])
             return
         self.ctx["built"] = True
         pr = pr_number(r["pr"])
@@ -591,6 +616,7 @@ class Runner:
         """依 PR 與交接留言判定從哪裡接：start／verify／wrapup／blocked。
         builder 已完成 = 有 builder 角色、狀態 ok 的 build 或 fix 交接，且對應 PR 仍開著；此時不得再啟動 builder。
         PR 已合併 = 只補收尾；PR 已關閉但未合併 = 無法續跑，上報。"""
+        self.resume_decision()   # 上報後使用者已決定（#296）：先移除上報標籤，再依決定接續
         comments = self._load_ignores()
         pr = self.io.pr_state(issue)
         if not pr:
