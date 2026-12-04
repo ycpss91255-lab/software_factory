@@ -302,7 +302,7 @@ class FixTest(unittest.TestCase):
         r.fix(7, "1. [major] a.py: 壞了 → 修")
         t = d.tasks["i7-codex-builder"][0]
         self.assertIn("a.py: 壞了", t)
-        self.assertIn("Red evidence", t)
+        self.assertIn("Commit 對照表", t)
         self.assertIn("本機", t)
 
     def test_fix_with_gaps_is_reported_back(self):
@@ -328,7 +328,7 @@ class BuilderTaskTest(unittest.TestCase):
         r, d, _ = make(tmp, drive=d)
         r.verify(7)
         t = d.tasks["i7-codex-builder"][0]
-        for needle in ("#7", "feat/7-demo", "Red evidence", "Green evidence", "介面X", "--user bld", "agent", "Closes #7"):
+        for needle in ("#7", "feat/7-demo", "Red:", "Commit 對照表", "介面X", "--user bld", "agent", "Closes #7"):
             self.assertIn(needle, t)
 
 
@@ -370,12 +370,13 @@ class SnapshotTest(unittest.TestCase):
                 calls.append(a)
                 if a[:2] == ("pr", "view"):
                     return json.dumps({"title": "T", "body": "B", "comments": [{"body": "c"}],
-                                       "commits": [{"oid": "abc", "messageHeadline": "feat: x"}],
+                                       "commits": [{"oid": "abc", "messageHeadline": "feat: x", "messageBody": "本文"}],
                                        "files": [{"path": "a.py", "additions": 1, "deletions": 0}]})
                 return json.dumps({"files": [{"filename": "a.py", "additions": 1, "deletions": 0}]})
         snap = lead_run.fetch_snapshot(G(), "o/r", 12)
         self.assertEqual(snap["title"], "T")
         self.assertEqual(snap["commits"][0]["subject"], "feat: x")
+        self.assertEqual(snap["commits"][0]["body"], "本文")
         self.assertEqual(snap["commits"][0]["files"][0]["path"], "a.py")
         self.assertEqual(snap["comments"], [{"body": "c"}])
 

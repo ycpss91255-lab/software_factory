@@ -11,7 +11,7 @@ GOOD = """完成 #7 的實作。
 
 - 做了什麼：新增解析函式，處理空輸入
 - 決定：空輸入回傳空清單而非丟錯，理由是呼叫端已先檢查
-- 證據：見 PR 描述的 Red evidence 與 Green evidence
+- 證據：見 commit 訊息的紅綠證據與 PR 描述的對照表
 - 未涵蓋：多執行緒情境
 - 下一步：交給 reviewer
 """
@@ -67,10 +67,10 @@ class LintTest(unittest.TestCase):
         res = comment_lint.lint(prev, refs={"previous_comments": [prev]})
         self.assertEqual(find(res, "duplicate")["status"], "warn")
 
-    def test_evidence_heading_in_comment_hints_storage(self):
+    def test_evidence_in_comment_is_allowed_as_supplementary_verification(self):
         res = comment_lint.lint(GOOD + "\n## Red evidence\n輸出\n")
-        self.assertEqual(find(res, "storage")["status"], "warn")
-        self.assertIn("PR 描述", find(res, "storage")["detail"])
+        self.assertNotIn("storage", [r["name"] for r in res])
+        self.assertEqual([r for r in res if r["status"] in ("fail", "warn")], [])
 
     def test_privacy_is_a_gate(self):
         res = comment_lint.lint(GOOD + "\nssh u@" + "172." + "16.0.9\n")

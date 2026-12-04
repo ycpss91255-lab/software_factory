@@ -46,9 +46,15 @@ class BuilderEvidencePromptTest(unittest.TestCase):
         self.assertIn("本機", self.task)
         self.assertIn("沒在本機跑過", self.task)
 
-    def test_red_and_green_sections_in_pr(self):
-        self.assertIn("## Red evidence", self.task)
-        self.assertIn("## Green evidence", self.task)
+    def test_evidence_lives_in_commit_messages_not_pr_description(self):
+        for needle in ("commit 訊息", "Red: <紅 commit SHA>", "Green: <綠 commit SHA>", "## Commit 對照表", "不重貼"):
+            self.assertIn(needle, self.task)
+        self.assertNotIn("## Red evidence", self.task)
+        self.assertNotIn("## Green evidence", self.task)
+
+    def test_pr_description_not_edited_after_creation(self):
+        self.assertIn("建立後不得編輯", self.task)
+        self.assertIn("留言", self.task)
 
     def test_red_reason_required(self):
         self.assertIn("為何因預期的原因失敗", self.task)
