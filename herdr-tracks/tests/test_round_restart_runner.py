@@ -15,6 +15,7 @@ import report  # noqa: E402
 import round_restart as rr  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
+from test_lead import FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_run import FakeDrive, FakeIO, RESOLVED, GOOD_BUILD, finding, make, ok  # noqa: E402
 
 ORDER = ["builder", "tester", "reviewer-spec", "reviewer-standards"]
@@ -283,6 +284,39 @@ class RestartFailureTest(unittest.TestCase):
         self.assertIn("session", res["blocker"])
 
 
+class EscalationTest(unittest.TestCase):
+    """關不掉舊 agent 的上報要走完整的 lead.run_issue：交接區塊合格（不含 CLI 名稱）、原因沒有被換成泛用訊息、加 ready-for-human。"""
+
+    def test_restart_failure_is_escalated_with_a_valid_block_and_the_real_reason(self):
+        s = Setup()
+        spec_bad = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker"}
+        s.drive.on("review-spec", ok(finding("spec", [spec_bad])), ok(finding("spec")))
+        runner = s.r
+
+        class IO(LeadFakeIO):
+            def verify(self, issue):
+                self.log.append("verify")
+                return runner.verify(issue)
+
+            def fix(self, issue, feedback):
+                self.log.append(("fix", feedback))
+                runner.fix(issue, feedback)
+                s.fh.fail.add("pane close")   # 退回修正之後，下一輪的舊 agent 關不掉
+
+        io = IO([])
+        res = lead.run_issue(7, io, max_failures=3)
+        self.assertEqual(res["status"], "blocked")
+        self.assertIn(("label", "ready-for-human"), io.log)
+        body = io.comments[-1]
+        from handoff import check_comment, parse
+        self.assertEqual(check_comment(body), [])
+        self.assertIn("舊 agent 關不掉", body)
+        self.assertNotIn("未通過格式或隱私檢查", body)
+        self.assertNotIn("claude", body)
+        self.assertNotIn("codex", body)
+        self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 0)
+
+
 class RoundCommentTest(unittest.TestCase):
     def test_each_round_leaves_a_handoff_comment_with_the_new_identities_and_the_closed_old_ones(self):
         s = Setup()
@@ -292,15 +326,37 @@ class RoundCommentTest(unittest.TestCase):
         marks = rr.parse_markers(s.io.posted)
         self.assertEqual([m[0] for m in marks], [1, 2])
         self.assertEqual(marks[1][1], {"spec": "spec-r2", "standards": "standards-r2", "tester": "tester-r2"})
+        self.assertEqual([m[2] for m in marks], [12, 12])   # 標記綁 PR
         self.assertIn("i7-claude-review-spec", s.io.posted[1])
         self.assertIn("closed", s.io.posted[1])
         from handoff import check_comment
         for body in s.io.posted:
             self.assertEqual(check_comment(body), [])
 
-    def test_a_marker_that_goes_backwards_on_the_issue_blocks_the_round(self):
-        old = rr.round_comment(7, 3, {"spec": "i7-claude-review-spec-r3"}, [])
-        s = Setup(comments=[old])
+    def comment_of(self, rnd, pr):
+        return rr.round_comment(7, rnd, {a: rr.agent_name(7, "claude", a, rnd) for a in rr.AXES}, [], pr)
+
+    def test_markers_left_by_an_older_pr_do_not_block_the_new_pr(self):
+        s = Setup(comments=[self.comment_of(k, 5) for k in (1, 2, 3)])   # --ignore-pr 換新 PR 重做：舊 PR 的 r1 到 r3
+        self.assertEqual(s.r.verify(7)["review"], "pass")
+        self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 1)
+        self.assertEqual([m[0] for m in rr.parse_markers(s.io.posted)], [1])
+
+    def test_a_lost_state_file_resumes_from_the_issue_markers_and_never_goes_backwards(self):
+        s = Setup(comments=[self.comment_of(2, 12)])   # 狀態檔遺失，但同一個 PR 的第 2 輪標記還在 issue 上
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(s.r.ctx["round"], 2)
+        self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 1)
+        self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 0)
+        self.assertEqual(s.io.posted, [])   # 這一輪已有標記：不重貼
+        self.assertEqual(rr.read_state(s.box, 7)["rounds"]["2"]["agents"]["spec"]["id"], "spec-r2")
+        s.r.fix(7, "x")
+        s.r.verify(7)
+        self.assertEqual(s.r.ctx["round"], 3)
+
+    def test_a_marker_history_that_goes_backwards_for_the_same_pr_blocks_the_round(self):
+        s = Setup(comments=[self.comment_of(2, 12), self.comment_of(1, 12)])
         res = s.r.verify(7)
         self.assertIn("倒退", res["blocker"])
         self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 0)

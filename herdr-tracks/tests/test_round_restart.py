@@ -8,6 +8,8 @@ import unittest
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+sys.path.insert(0, os.path.join(HERE, "..", "gates"))
+import comment_lint  # noqa: E402
 import round_restart as rr  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
@@ -176,7 +178,9 @@ class StartRoundTest(unittest.TestCase):
         calls = len(t.fh.calls)
         with self.assertRaises(rr.RestartFailed) as cm:
             t.start(3, nm={**names(3), "spec": names(2)["spec"]})
-        self.assertIn("i7-claude-review-spec-r2", str(cm.exception))
+        self.assertIn("spec", str(cm.exception))
+        self.assertIn("第 2 輪", str(cm.exception))
+        self.assertNotIn("claude", str(cm.exception))
         self.assertEqual(t.fh.calls[calls:], [])
 
     def test_other_issues_and_tabs_are_not_touched(self):
@@ -224,7 +228,9 @@ class RestartFailureTest(unittest.TestCase):
         t.fh.fail.add("pane close")
         with self.assertRaises(rr.RestartFailed) as cm:
             t.start(2)
-        self.assertIn("i7-claude-review-spec", str(cm.exception))
+        self.assertIn("reviewer-spec", str(cm.exception))   # 訊息會進上報的交接區塊：只寫角色與 pane，不寫含 CLI 名稱的 agent 名稱（#24）
+        self.assertNotIn("claude", str(cm.exception))
+        self.assertNotIn("codex", str(cm.exception))
         # 位置表的 retire 試一次、之後依 pane id 直接關並重試一次：同一個 pane 至少被嘗試 3 次
         spec_pane = t.panes["reviewer-spec"]
         self.assertGreaterEqual([c[2] for c in t.closes()].count(spec_pane), 3)
@@ -258,6 +264,24 @@ class RestartFailureTest(unittest.TestCase):
         self.assertEqual(len(res["retired"]), 3)
 
 
+class HerdrErrorTest(unittest.TestCase):
+    def test_a_herdr_failure_while_checking_is_a_restart_failure_not_a_crash(self):
+        t = Team()
+        t.fh.fail.add("agent list")
+        with self.assertRaises(rr.RestartFailed) as cm:
+            t.start(2)
+        self.assertIn("herdr", str(cm.exception))
+        self.assertFalse(rr.read_state(t.box, 7).get("rounds", {}).get("2", {}).get("restarted"))
+
+    def test_a_herdr_failure_while_confirming_is_a_restart_failure(self):
+        t = Team()
+        t.start(2)
+        t.launch("reviewer-spec", "i7-claude-review-spec-r2")
+        t.fh.fail.add("agent list")
+        with self.assertRaises(rr.RestartFailed):
+            rr.confirm_fresh(7, "i7", t.box, 2, "spec", "i7-claude-review-spec-r2", t.fh)
+
+
 class ConfirmFreshTest(unittest.TestCase):
     def setUp(self):
         self.t = Team()
@@ -279,6 +303,8 @@ class ConfirmFreshTest(unittest.TestCase):
         with self.assertRaises(rr.RestartFailed) as cm:
             rr.confirm_fresh(7, "i7", self.t.box, 2, "spec", "i7-claude-review-spec-r2", self.t.fh)
         self.assertIn("session", str(cm.exception))
+        self.assertIn("spec-r2", str(cm.exception))
+        self.assertNotIn("claude", str(cm.exception))
 
     def test_agent_started_before_the_round_began_is_refused(self):
         self.t.start(2, clock=lambda: 500.0)
@@ -287,6 +313,7 @@ class ConfirmFreshTest(unittest.TestCase):
         with self.assertRaises(rr.RestartFailed) as cm:
             rr.confirm_fresh(7, "i7", self.t.box, 2, "spec", "i7-claude-review-spec-r2", self.t.fh)
         self.assertIn("早於本輪", str(cm.exception))
+        self.assertNotIn("claude", str(cm.exception))
 
     def test_agent_started_after_the_round_began_is_fine(self):
         self.t.start(2, clock=lambda: 500.0)
@@ -310,10 +337,12 @@ class SequenceTest(unittest.TestCase):
                          "2": {"agents": {"spec": {"id": "spec-r2", "name": "b", "session": "s2"}}}}}
         self.assertEqual(rr.sequence_problems(st), [])
 
-    def test_same_name_in_consecutive_rounds_is_a_problem(self):
-        st = {"rounds": {"1": {"agents": {"spec": {"id": "spec-r1", "name": "a"}}},
-                         "2": {"agents": {"spec": {"id": "spec-r2", "name": "a"}}}}}
-        self.assertTrue(any("名稱" in p and "spec" in p for p in rr.sequence_problems(st)))
+    def test_same_name_in_consecutive_rounds_is_a_problem_and_the_name_is_not_echoed(self):
+        st = {"rounds": {"1": {"agents": {"spec": {"id": "spec-r1", "name": "i7-claude-review-spec"}}},
+                         "2": {"agents": {"spec": {"id": "spec-r2", "name": "i7-claude-review-spec"}}}}}
+        probs = rr.sequence_problems(st)
+        self.assertTrue(any("名稱" in p and "spec" in p for p in probs))
+        self.assertFalse(any("claude" in p for p in probs))
 
     def test_same_session_in_consecutive_rounds_is_a_problem(self):
         st = {"rounds": {"1": {"agents": {"tester": {"id": "tester-r1", "name": "a", "session": "s"}}},
@@ -330,46 +359,60 @@ class SequenceTest(unittest.TestCase):
 
 
 class MarkerTest(unittest.TestCase):
-    def comment(self, rnd, axes=rr.AXES):
-        return rr.round_comment(7, rnd, {a: rr.agent_name(7, "claude", a, rnd) for a in axes}, [])
+    def comment(self, rnd, axes=rr.AXES, pr=12):
+        return rr.round_comment(7, rnd, {a: rr.agent_name(7, "claude", a, rnd) for a in axes}, [], pr)
 
-    def test_marker_lists_each_identity(self):
-        self.assertEqual(rr.round_marker(2, ("spec", "standards", "tester")),
-                         "<!-- herdr-tracks:review-round:2 spec=spec-r2 standards=standards-r2 tester=tester-r2 -->")
+    def ids(self, rnd):
+        return {"spec": f"spec-r{rnd}", "standards": f"standards-r{rnd}", "tester": f"tester-r{rnd}"}
 
-    def test_markers_are_read_back_from_comments_in_order(self):
-        got = rr.parse_markers([self.comment(1), "別的留言", self.comment(2)])
-        self.assertEqual(got, [(1, {"spec": "spec-r1", "standards": "standards-r1", "tester": "tester-r1"}),
-                               (2, {"spec": "spec-r2", "standards": "standards-r2", "tester": "tester-r2"})])
+    def test_marker_lists_each_identity_and_the_pr(self):
+        self.assertEqual(rr.round_marker(2, ("spec", "standards", "tester"), 12),
+                         "<!-- herdr-tracks:review-round:2 pr=12 spec=spec-r2 standards=standards-r2 tester=tester-r2 -->")
 
-    def test_comment_has_prose_names_and_a_valid_handoff_block(self):
-        from handoff import check_comment
+    def test_markers_are_read_back_from_comments_in_order_with_their_pr(self):
+        got = rr.parse_markers([self.comment(1), "別的留言", self.comment(2, pr=13)])
+        self.assertEqual(got, [(1, self.ids(1), 12), (2, self.ids(2), 13)])
+
+    def test_comment_has_prose_names_and_a_valid_handoff_block_that_passes_the_comment_lint(self):
+        from handoff import check_comment, parse
         retired = [{"round": 1, "axis": "spec", "name": "i7-claude-review-spec", "result": "closed"}]
-        body = rr.round_comment(7, 2, names(2), retired)
+        body = rr.round_comment(7, 2, names(2), retired, 12)
         self.assertEqual(check_comment(body), [])
+        self.assertEqual(parse(body)["pr"], 12)
         self.assertIn("第 2 輪", body)
         self.assertIn("i7-claude-review-spec-r2", body)
         self.assertIn("i7-claude-review-spec", body)
         self.assertIn("closed", body)
+        bad = [r for r in comment_lint.lint(body) if r["level"] == "gate" and r["status"] == "fail"]
+        self.assertEqual(bad, [])
 
     def test_increasing_rounds_are_fine(self):
-        self.assertEqual(rr.marker_problems(rr.parse_markers([self.comment(1), self.comment(2), self.comment(3)])), [])
+        self.assertEqual(rr.marker_problems(rr.parse_markers([self.comment(1), self.comment(2), self.comment(3)]), 12), [])
 
     def test_the_same_marker_posted_twice_is_not_a_problem(self):
-        self.assertEqual(rr.marker_problems(rr.parse_markers([self.comment(1), self.comment(1)])), [])
+        self.assertEqual(rr.marker_problems(rr.parse_markers([self.comment(1), self.comment(1)]), 12), [])
 
     def test_same_round_with_a_different_identity_is_a_problem(self):
         bad = self.comment(2).replace("spec=spec-r2", "spec=spec-r1")
-        probs = rr.marker_problems(rr.parse_markers([self.comment(2), bad]))
-        self.assertTrue(probs)
+        self.assertTrue(rr.marker_problems(rr.parse_markers([self.comment(2), bad]), 12))
 
     def test_round_going_backwards_is_a_problem(self):
-        probs = rr.marker_problems(rr.parse_markers([self.comment(2), self.comment(1)]))
-        self.assertTrue(any("倒退" in p or "不得" in p for p in probs))
+        probs = rr.marker_problems(rr.parse_markers([self.comment(2), self.comment(1)]), 12)
+        self.assertTrue(any("倒退" in p for p in probs))
 
     def test_identity_not_matching_its_round_is_a_problem(self):
         bad = self.comment(3).replace("tester=tester-r3", "tester=tester-r2")
-        self.assertTrue(rr.marker_problems(rr.parse_markers([self.comment(2), bad])))
+        self.assertTrue(rr.marker_problems(rr.parse_markers([self.comment(2), bad]), 12))
+
+    def test_markers_of_another_pr_are_ignored(self):
+        old = [self.comment(k, pr=5) for k in (1, 2, 3)]
+        self.assertEqual(rr.marker_problems(rr.parse_markers(old + [self.comment(1, pr=12)]), 12), [])
+
+    def test_the_latest_round_of_a_pr(self):
+        ms = rr.parse_markers([self.comment(1, pr=5), self.comment(3, pr=5), self.comment(2, pr=12)])
+        self.assertEqual(rr.latest_round(ms, 12), 2)
+        self.assertEqual(rr.latest_round(ms, 5), 3)
+        self.assertEqual(rr.latest_round(ms, 99), 0)
 
 
 if __name__ == "__main__":
