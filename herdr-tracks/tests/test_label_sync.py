@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import label_sync  # noqa: E402
@@ -108,22 +110,27 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(res["create"], [])
 
 
+def cli(argv, gh):
+    with redirect_stdout(StringIO()):
+        return label_sync.main(argv, run=gh)
+
+
 class CliTest(unittest.TestCase):
     def test_cli_defaults_to_dry_run(self):
         gh = FakeGh()
-        rc = label_sync.main(["--source", BASE, "--target", TARGET, "--user", "admin-acct"], run=gh)
+        rc = cli(["--source", BASE, "--target", TARGET, "--user", "admin-acct"], gh)
         self.assertEqual(rc, 0)
         self.assertEqual(gh.creates(), [])
 
     def test_cli_apply_creates(self):
         gh = FakeGh()
-        rc = label_sync.main(["--source", BASE, "--target", TARGET, "--user", "admin-acct", "--apply"], run=gh)
+        rc = cli(["--source", BASE, "--target", TARGET, "--user", "admin-acct", "--apply"], gh)
         self.assertEqual(rc, 0)
         self.assertEqual(len(gh.creates()), 5)
 
     def test_cli_exit_2_when_a_create_fails(self):
         gh = FakeGh(fail_create={"wontfix"})
-        rc = label_sync.main(["--source", BASE, "--target", TARGET, "--user", "admin-acct", "--apply"], run=gh)
+        rc = cli(["--source", BASE, "--target", TARGET, "--user", "admin-acct", "--apply"], gh)
         self.assertEqual(rc, 2)
 
 
