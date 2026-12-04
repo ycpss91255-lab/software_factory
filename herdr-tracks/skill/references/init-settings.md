@@ -155,6 +155,16 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後重跑 `init.py --apply --yes` 會把該項目記為 done 並更新標記。
 
+## 既有 issue 豁免門檻 issue-lint-since（#242）
+
+內建的引導式項目 `issue-lint-since`：編號小於 `issue_lint_since` 的既有 issue 一併豁免 Test seams 與格式檢查（lead 與 `body_lint` 共用 `body_lint.is_exempt`）。
+
+- **檢查：** `<ws>/.herdr-tracks/settings/issue_lint_since.json` 存在且值為 >= 1 的整數（字串存放）；壞檔判 conflict，不覆蓋。
+- **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
+- **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 `boundaries.md`）。
+- **非互動環境：** 照 #252 只輸出待回答清單（建議值僅供參考，不會自動採用），結束碼 3。
+- **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後重跑 `init.py --apply --yes` 更新標記。
+
 ## use 預檢（#251）
 
 init 完成後，issue team 啟動前由 `tools/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 `preflight.md`「use 預檢」。
