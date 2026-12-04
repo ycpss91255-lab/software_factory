@@ -56,5 +56,52 @@ class PromptReadsWholeCommandTest(unittest.TestCase):
         self.assertEqual(approvals.decide(pol, "builder", p, CTX, CWD)[0], "approve")
 
 
+class CompoundCommandTest(unittest.TestCase):
+    """git add <paths> && git commit … 這類複合指令逐段判斷（#222）。"""
+
+    def setUp(self):
+        self.pol = policy.load()
+
+    def d(self, cmd, role="builder"):
+        return policy.decide_command(self.pol, role, cmd, CTX, CWD)
+
+    def test_add_then_commit_allowed(self):
+        self.assertEqual(self.d('git add a.py b.py && git commit -m "x"')[0], "allow")
+
+    def test_any_uncovered_segment_escalates_whole(self):
+        self.assertEqual(self.d("git add a.py && curl -sI https://example.com && git commit -m x")[0], "uncovered")
+
+    def test_deny_segment_wins_over_allowed_ones(self):
+        self.assertEqual(self.d("git add a.py && git commit -m x && git push origin main")[0], "deny")
+
+    def test_cd_into_worktree_allowed(self):
+        self.assertEqual(self.d(f"cd {CWD} && git add a.py && git commit -m x")[0], "allow")
+
+    def test_cd_outside_worktree_not_allowed(self):
+        self.assertNotEqual(self.d("cd /w/demo_ws/src && git add a.py && git commit -m x")[0], "allow")
+        self.assertNotEqual(self.d("cd /etc && git status")[0], "allow")
+
+    def test_quoted_heredoc_message_allowed(self):
+        cmd = "git add a.py && git commit -F - <<'EOF'\nsubject\n\nRed: abc\nEOF"
+        self.assertEqual(self.d(cmd)[0], "allow")
+
+    def test_claude_style_heredoc_substitution_allowed(self):
+        cmd = 'git add a.py && git commit -m "$(cat <<\'EOF\'\nsubject\n\nbody\nEOF\n)"'
+        self.assertEqual(self.d(cmd)[0], "allow")
+
+    def test_heredoc_body_cannot_hide_commands_after_it(self):
+        cmd = "git commit -F - <<'EOF'\nsubject\nEOF\ngit push origin agent"
+        self.assertEqual(self.d(cmd)[0], "deny")
+
+    def test_command_substitution_in_message_not_allowed(self):
+        self.assertNotEqual(self.d('git commit -m "$(rm -rf x)"')[0], "allow")
+        self.assertNotEqual(self.d("git commit -m `rm -rf x`")[0], "allow")
+
+    def test_bash_c_wrapper_judged_per_inner_segment(self):
+        self.assertEqual(self.d("bash -lc 'git add a.py && git commit -m x'")[0], "allow")
+        self.assertEqual(self.d("bash -lc 'git add a.py && curl -sI https://example.com'")[0], "uncovered")
+        self.assertEqual(self.d("sh -c 'git add a.py && git push origin agent'")[0], "deny")
+
+
 if __name__ == "__main__":
     unittest.main()
