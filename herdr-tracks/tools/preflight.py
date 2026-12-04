@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import roles  # noqa: E402
+import wtlayout  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
 PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMIN": 5}
@@ -309,8 +310,9 @@ def _legacy_cache_hint(src, st):
     return ""
 
 
-def check_layout(add, ws, wt_dir=".worktree", base="main"):
-    """專案符合 <name>_ws/src（只放預設分支 base）與 <name>_ws/<wt_dir>/<branch>（#26、#105）；唯讀。
+def check_layout(add, ws, base="main"):
+    """專案符合 <name>_ws/src（只放預設分支 base）與 <name>_ws/worktree/<issue>/<slug>（#26、#105、#238）；唯讀。
+    過渡期仍容許舊的 <name>_ws/.worktree/<分支>（不算失敗，另以資訊列提示清理）。
     base 為 None 表示查不到預設分支：不比對分支名，只檢查沒有未提交變更，並標「無法判定」（#165）。"""
     src = os.path.join(ws, "src")
     ok_git = os.path.exists(os.path.join(src, ".git"))
@@ -325,28 +327,38 @@ def check_layout(add, ws, wt_dir=".worktree", base="main"):
         add(rc == 0 and rc2 == 0 and not st, "佈局：src 在預設分支且沒有未提交變更",
             "無法判定預設分支（設定 [workspace] default_branch，或讓 admin 帳號可讀 repo）；" + (f"目前分支 {br}" if rc == 0 else "讀不到分支")
             + ("，有未提交變更" if st else "") + (_legacy_cache_hint(src, st) if st else ""),
-            f"src 只放最新預設分支，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>；"
+            f"src 只放最新預設分支，不在 src 修改或 commit：把變更移到 worktree/<issue>/<slug>；"
             "並在 [workspace] 設定 default_branch 讓預檢可比對")
     else:
         add(rc == 0 and rc2 == 0 and br == base and not st, f"佈局：src 在 {base} 且沒有未提交變更",
             "" if br == base and not st else f"目前分支 {br}" + ("，有未提交變更" if st else "") + (_legacy_cache_hint(src, st) if st else ""),
-            f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 {wt_dir}/<branch>，src 回到 {base}"
+            f"src 只放最新 {base}，不在 src 修改或 commit：把變更移到 worktree/<issue>/<slug>，src 回到 {base}"
             + (_legacy_cache_hint(src, st) if st else ""))
     rc, out = _git(src, "worktree", "list", "--porcelain")
-    root = os.path.join(os.path.realpath(ws), wt_dir) + os.sep
-    outside, mismatch = [], []
+    real_ws = os.path.realpath(ws)
+    root = os.path.join(real_ws, wtlayout.NEW_DIR) + os.sep
+    legacy_root = os.path.join(real_ws, wtlayout.LEGACY_DIR) + os.sep
+    outside, mismatch, legacy = [], [], []
     for path, branch in _worktrees(out) if rc == 0 else []:
         rp = os.path.realpath(path)
         if rp == os.path.realpath(src):
             continue
-        if not (rp + os.sep).startswith(root):
+        if (rp + os.sep).startswith(legacy_root):
+            legacy.append(os.path.basename(rp))
+        elif not wtlayout.is_conforming(real_ws, rp):
             outside.append(path)
-        elif branch and os.path.basename(rp) != branch.replace("/", "-"):
-            mismatch.append(f"{os.path.basename(rp)}≠{branch.replace('/', '-')}")
-    add(not outside, f"佈局：worktree 都在 {wt_dir} 底下", "，".join(outside[:3]),
-        f"只在 {ws}/{wt_dir}/ 建立 worktree；用 worktree-add.sh 建立，或移除外面的 worktree（git worktree remove）")
-    add(not mismatch, "佈局：worktree 目錄名與分支名一致", "，".join(mismatch[:3]),
-        "目錄名＝分支名且 / 轉為 -；用 worktree-add.sh 重建")
+        else:
+            parsed = wtlayout.parse_branch(branch) if branch else None
+            folder = os.path.basename(os.path.dirname(rp))
+            if parsed and folder.isdigit() and folder != parsed[0]:
+                mismatch.append(f"{folder}/{os.path.basename(rp)}≠#{parsed[0]}（{branch}）")
+    add(not outside, "佈局：worktree 都在 worktree/<issue>/<slug> 底下", "，".join(outside[:3]),
+        f"只在 {ws}/worktree/<issue>/<slug>（恰好兩層）建立 worktree；用 worktree-add.sh 建立，或移除外面的 worktree（git worktree remove）")
+    add(not mismatch, "佈局：worktree 第一層與分支的 issue 編號一致", "，".join(mismatch[:3]),
+        "第一層是分支描述裡的 issue 編號（fix/1073-review → worktree/1073/review）；用 worktree-add.sh 重建")
+    if legacy:
+        add(True, "佈局：仍有舊結構 .worktree/<分支> 的 worktree（過渡期）", "，".join(legacy[:3]),
+            "合併後以 worktree-prune.sh 清理；新建一律使用 worktree/<issue>/<slug>")
 
 
 def check_agent_settings(add, cfg):
@@ -373,12 +385,12 @@ def check_agent_settings(add, cfg):
 def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=None):
     """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
     上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
-    ws 是 `.worktree` 根目錄時，每個 worktree 是建立時才存在的新路徑，改看 [trust] auto_worktrees：
+    ws 是 `worktree` 根目錄（<ws>/worktree，#238）時，每個 worktree 是建立時才存在的新路徑，改看 [trust] auto_worktrees：
     開啟 = 建立時自動寫入該 worktree 的信任記錄（OK）；未開啟 = ✗ 並提示補法。
     init_ws 有給（#180）：ws 是工作區根或其 src，補法為 owner 的 init 步驟（`trust.py --role init --ws <工作區根>`）；
     只有 init 能信任這兩個路徑，lead 只管各 worktree。"""
     import trust
-    is_wt_root = ws.replace("\\", "/").rstrip("/").endswith("/.worktree")
+    is_wt_root = ws.replace("\\", "/").rstrip("/").endswith("/" + wtlayout.NEW_DIR)
     label = label or ("資料夾信任（worktree）" if is_wt_root else "資料夾信任")
     for k in sorted(kinds):
         if k not in trust.KINDS:
@@ -503,8 +515,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     # workspace 佈局（可省略；有設定 [workspace] ws_dir 才檢查，唯讀，#105）
     wsc = cfg.get("workspace") or {}
     if wsc.get("ws_dir"):
-        check_layout(add, os.path.expanduser(wsc["ws_dir"]), wsc.get("worktree_dir", ".worktree"),
-                     resolve_default_branch(cfg, run))
+        check_layout(add, os.path.expanduser(wsc["ws_dir"]), resolve_default_branch(cfg, run))
         check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
     # herdr
     if which("herdr"):
@@ -525,7 +536,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         wsd = os.path.expanduser(wsc["ws_dir"])
         check_trust(add, wsd, need, os.path.expanduser("~"), init_ws=wsd)
         check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")
-        check_trust(add, os.path.join(wsd, ".worktree"), need, os.path.expanduser("~"),
+        check_trust(add, os.path.join(wsd, wtlayout.NEW_DIR), need, os.path.expanduser("~"),
                     auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
     # forge
     f = cfg.get("forge", {})
