@@ -544,8 +544,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測
     try:
         accts = roles.resolve_accounts(cfg)
-        pairs = f.get("separation")
-        pairs = [tuple(p) for p in pairs] if pairs is not None else list(roles.DEFAULT_SEPARATION)
+        pairs = roles.separation_pairs(cfg)    # 預設配對加自訂配對，只能加嚴（#314）
         bad = {(a, b): acct for a, b, acct in roles.check_separation(cfg)}
         for a, b in pairs:
             if a in accts and b in accts:
@@ -556,7 +555,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                 else:
                     add(True, name, f"{accts[a]} ≠ {accts[b]}")
     except ValueError as e:
-        add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱")
+        add(False, "forge 帳號角色設定", str(e), "修正 [forge.accounts] 的角色名稱或 [forge] separation")
     if f.get("type", "github") == "github":
         if which("gh"):
             roles_of = {}
