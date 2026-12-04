@@ -15,7 +15,7 @@ PR／合併（由 lead 的回報檔與 box 內的狀態檔推得，不用 gh）�
 效能指標：每個交接結果檔（`<box>/i<n>-*.result.json`，agent 階段結束時寫）追加一筆 stage，完成時追加一筆 total；
 以檔名與修改時間的雜湊去重，去重鍵也從 metrics.jsonl 本身讀回，dashboard.json 遺失也不重複追加。
 不含 token、issue 內文與 agent CLI 名稱（只記角色）。
-#80：直接呼叫 resources.collect(cfg)（最多每 5 分鐘一次，10 秒逾時）；#317：expand 有 plan 時讀它的本機佇列。
+#80：直接呼叫 resources.collect(cfg)（每 --resource-interval 秒一次，預設 60，10 秒逾時）；#317：expand 有 plan 時讀它的本機佇列。
 任何一方不存在、丟例外或逾時都顯示 n/a，不影響看板。
 """
 import glob
@@ -35,7 +35,7 @@ import coordinator  # noqa: E402
 import stuck  # noqa: E402
 
 DEFAULT_INTERVAL = 30
-RESOURCE_TTL = 300          # 資源資訊（可能要連別台電腦）最多每 5 分鐘取一次
+RESOURCE_INTERVAL = 60      # 資源取樣間隔預設 60 秒：resources.transitions 連續 3 次取樣才換狀態 → 約 3 分鐘內通知
 ADAPTER_TIMEOUT = 10
 READ_ONLY = {("agent", "list"), ("agent", "read"), ("pane", "read")}
 # 看板只通知沒有別人會回報的事件（owner 決定，PR #337）：完成、被擋、需要決定由 lead 以 agent prompt 通知 coordinator
@@ -424,7 +424,7 @@ def render(rows, now, resources, expand, herdr_ok, events, warnings=(), interval
     head = f"herdr-tracks 看板  {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))}  只讀"
     if interval is not None:
         head += f"，每 {interval} 秒刷新"
-    lines = [head, f"資源與建議平行數：{resources}　可展開數：{expand}　herdr：{'可用' if herdr_ok else '不可用'}", "",
+    lines = [head, f"資源與建議平行數：{resources}　可展開數（未含相依判斷）：{expand}　herdr：{'可用' if herdr_ok else '不可用'}", "",
              "| issue | 狀態 | 階段 | 輪次 | 卡住 | PR／合併 | agents | 已耗時 | 最後交接留言 |",
              "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
@@ -523,12 +523,14 @@ def add_args(p):
     p.add_argument("--iterations", type=int, help="刷新幾次後結束（預設不結束）")
     p.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC", help="覆寫角色的卡住時限（同 status --stuck-after）")
     p.add_argument("--no-desktop", action="store_true", help="不送桌面通知")
+    p.add_argument("--resource-interval", type=int, default=RESOURCE_INTERVAL,
+                   help="資源取樣間隔秒數（預設 60；連續 3 次取樣相同才通知資源轉換）")
     p.add_argument("--config", help="設定檔（資源主機清單與門檻，交給 resources.collect；沒給只看本機）")
 
 
 def main(a, run=None, now=None, git=None, sleep=time.sleep):
-    if a.interval < 0 or (a.iterations is not None and a.iterations < 1):
-        print(json.dumps({"error": "--interval 不得為負、--iterations 至少 1"}, ensure_ascii=False))
+    if a.interval < 0 or a.resource_interval < 0 or (a.iterations is not None and a.iterations < 1):
+        print(json.dumps({"error": "--interval、--resource-interval 不得為負，--iterations 至少 1"}, ensure_ascii=False))
         return 1
     try:
         lim = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
@@ -548,7 +550,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep):
     run = run or co._herdr_run
     clock = (lambda: now) if now is not None else time.time
     providers = default_providers(cfg, a.state)
-    providers["resources"] = cached(stamped(providers["resources"], clock), RESOURCE_TTL, clock)
+    providers["resources"] = cached(stamped(providers["resources"], clock), a.resource_interval, clock)
     total = 1 if a.once else a.iterations
     i = 0
     try:
