@@ -16,3 +16,9 @@
 
 ## 相關
 - 上層：#<parent>
+
+<!-- 來源與檢查：
+     網頁開 issue 用 .github/ISSUE_TEMPLATE/ 的 YAML forms（由 init_templates.py 建立到目標 repo），渲染成「### 標題」；
+     gh issue create --body-file 會繞過 forms，所以用本檔的「## 標題」格式寫 body 檔，
+     並先跑 python3 -I herdr-tracks/gates/body_lint.py issue <body 檔> [--kind feature|bug|research]。
+     兩種標題層級（## 與 ###）檢查都接受。 -->
