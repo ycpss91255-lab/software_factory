@@ -1,18 +1,120 @@
 #!/usr/bin/env python3
-"""issue 與 PR 描述的格式檢查（#228）：骨架，行為尚未實作。"""
+"""issue 與 PR 描述的建立前格式檢查（#228）。唯讀，不連 GitHub。
+
+issue forms 只作用於網頁介面；`gh issue create --body-file` 會繞過它，所以建立前要用這支檢查 body 檔
+（lead_run 啟動前、builder 開 PR 前呼叫）。缺必填段落就拒絕並印出範例。
+
+用法：body_lint.py issue <body 檔> [--kind feature|bug|research]
+      body_lint.py pr <body 檔>
+結束碼：0 通過；1 格式錯誤（輸出錯誤與範例）；2 讀不到檔案。
+
+issue 必填：任務目標、內容、Test seams（feature、bug 需符合 `介面｜抓得到：…｜抓不到：…`；research 可寫「無（…）」）、
+驗收標準（feature、bug 需有核取方塊）、相關（需含「上層」與 #編號）。標題接受 `##` 與網頁 forms 渲染的 `###`。
+PR 必填：恰好一個 Closes #n，加上 事件、Commit 對照表（需有 SHA）、Test seams、未涵蓋、檢查結果；不得重貼 Red／Green evidence。
+所有內文不得含個資。
+"""
+import argparse
+import os
+import re
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import pr_gates  # noqa: E402
+import seams  # noqa: E402
+
+TEMPLATES = os.path.join(HERE, "..", "skill", "templates")
+KINDS = ("feature", "bug", "research")
+ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
+EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
+
+
+def _section(text, title):
+    m = re.search(r"^#{2,3}\s*" + re.escape(title) + r"\s*$(.*?)(?=^#{2,3}\s|\Z)", text, re.S | re.M)
+    if not m:
+        return None
+    body = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S).strip()
+    return body
+
+
+def _privacy(text):
+    hits = [n for n, rx in pr_gates.PRIVACY.items() if rx.search(text)]
+    return ["含個資：" + "、".join(hits)] if hits else []
 
 
 def check_issue(text, kind="feature"):
-    return []
+    if kind not in KINDS:
+        raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
+    errs = []
+    for title in ISSUE_SECTIONS:
+        body = _section(text, title)
+        if body is None:
+            errs.append(f"缺少「## {title}」段落")
+        elif not body or re.fullmatch(r"_no response_", body, re.I):
+            errs.append(f"「{title}」段落是空的")
+    seam = _section(text, "Test seams")
+    if seam:
+        if kind == "research" and re.match(r"^無[（(]", seam):
+            pass
+        else:
+            _, serrs = seams.parse_seams(text)
+            errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
+    acc = _section(text, "驗收標準")
+    if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
+        errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
+    rel = _section(text, "相關")
+    if rel and not re.search(r"上層[：:]\s*#\d+", rel):
+        errs.append("相關需要寫上層 issue，例如「上層：#141」")
+    return errs + _privacy(text)
 
 
 def check_pr(text):
-    return []
+    errs = []
+    ids = sorted(set(pr_gates.CLOSES_RX.findall(text)))
+    if len(ids) != 1:
+        errs.append(f"需要恰好一個 Closes #n（目前 {len(ids)} 個）")
+    for title in pr_gates.DESC_SECTIONS:
+        if not (pr_gates._section(text, title) or "").strip():
+            errs.append(f"缺少或為空的段落：## {title}")
+    table = pr_gates._section(text, "Commit 對照表")
+    if table and not pr_gates.SHA_TOKEN.search(table):
+        errs.append("Commit 對照表需要列出 commit SHA（紅／綠／整理）")
+    if pr_gates.EVIDENCE_HEAD_RX.search(text):
+        errs.append("描述不重貼測試證據（## Red evidence／## Green evidence）；證據在 commit 訊息，補充用留言")
+    return errs + _privacy(text)
+
+
+def _example(mode):
+    name = "issue.md" if mode == "issue" else "pr.md"
+    try:
+        with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return "(範本不存在：skill/templates/" + name + ")"
 
 
 def main(argv=None):
-    return 0
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("mode", choices=("issue", "pr"))
+    ap.add_argument("file")
+    ap.add_argument("--kind", default="feature", choices=KINDS)
+    a = ap.parse_args(argv)
+    try:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        print(f"讀不到 {a.file}：{e}", file=sys.stderr)
+        return 2
+    errs = check_issue(text, a.kind) if a.mode == "issue" else check_pr(text)
+    if not errs:
+        return 0
+    print(f"✗ {a.mode} 描述格式不符：")
+    for e in errs:
+        print(f"    - {e}")
+    print("\n範例（skill/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
+    print(_example(a.mode))
+    return 1
 
 
 if __name__ == "__main__":

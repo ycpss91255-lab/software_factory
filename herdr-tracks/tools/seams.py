@@ -11,7 +11,7 @@ import sys
 
 def parse_seams(body):
     """回傳 (seams, errors)。"""
-    m = re.search(r"^##\s*Test seams\s*$(.*?)(?=^##\s|\Z)", body, re.S | re.M)
+    m = re.search(r"^#{2,3}\s*Test seams\s*$(.*?)(?=^#{2,3}\s|\Z)", body, re.S | re.M)   # 網頁 issue forms 渲染成 ###（#228）
     if not m:
         return [], ["缺少「## Test seams」欄位"]
     out, errs = [], []
