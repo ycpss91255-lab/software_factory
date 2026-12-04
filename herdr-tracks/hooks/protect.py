@@ -2,11 +2,52 @@
 import json
 import os
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 
 from policy import _canon_tokens, _split
+
+GIT_VALUE_OPTIONS = {
+    "-c", "-C", "--git-dir", "--work-tree", "--namespace",
+    "--config-env", "--super-prefix", "--attr-source",
+}
+PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+
+
+def _git_args(args):
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] in GIT_VALUE_OPTIONS else 1:]
+    return args
+
+
+def _refspecs(args):
+    positional = []
+    explicit_remote = False
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            positional.extend(options)
+            break
+        option, equals, _ = arg.partition("=")
+        if option in PUSH_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            explicit_remote |= option == "--repo"
+        elif not arg.startswith("-"):
+            positional.append(arg)
+    return positional if explicit_remote else positional[1:]
+
+
+def _check_push(args):
+    if {arg for arg in args if arg.startswith("--")} & {"--all", "--branches", "--mirror"}:
+        return "deny", "禁止可能包含主線的批次 push"
+    for refspec in _refspecs(args):
+        destination = refspec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/heads/")
+        if any(fnmatchcase(branch, destination) for branch in ("agent", "main")):
+            return "deny", "禁止直接 push 到主線"
+    return "allow", ""
 
 
 def decide(command):
@@ -15,6 +56,12 @@ def decide(command):
         words = _canon_tokens(segment)
         if words and words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
+        if words and os.path.basename(words[0]) == "git":
+            args = _git_args(words[1:])
+            if args[:1] == ["push"]:
+                verdict, reason = _check_push(args[1:])
+                if verdict == "deny":
+                    return verdict, reason
     return "allow", ""
 
 
