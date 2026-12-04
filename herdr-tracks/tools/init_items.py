@@ -1,5 +1,6 @@
 """init 內建項目（#250）：trust（沿用 trust.py）、issue-pr-templates（沿用 init_templates.py）。
-其他項目（記憶、標籤、hook、政策檔…）由後續 issue 各自呼叫 init.register(init.Item(...)) 掛入，不改本框架。"""
+其他項目（記憶、標籤、hook、政策檔…）由後續 issue 掛入：在自己的模組寫一個回傳 init.Item 清單的函式，
+把它加進本檔的 PROVIDERS（本檔是唯一的載入點）；框架與命令列不用改。"""
 import os
 
 import init
@@ -90,7 +91,7 @@ def templates_apply(ctx):
                        templates=TEMPLATES, base=ctx.options.get("base"))
 
 
-def builtin_items():
+def core_items():
     return [
         init.Item("trust", 1, trust_check,
                   "要預先信任工作區根與 src 嗎？（claude、codex、agy 第一次在資料夾啟動就不會卡在信任提示）", trust_apply),
@@ -98,3 +99,10 @@ def builtin_items():
                   "要在 src 的工作分支建立 issue 表單與 PR 模板嗎？（不 commit、不 push，之後以 PR 提交）", templates_apply,
                   writes_repo=True),
     ]
+
+
+PROVIDERS = [core_items]     # 每個元素是「無參數、回傳 init.Item 清單」的函式；後續 issue 在此追加
+
+
+def builtin_items():
+    return [it for provider in PROVIDERS for it in provider()]

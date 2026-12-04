@@ -92,7 +92,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 信任設定寫在家目錄的 agent 設定檔（`~/.claude.json` 等），不是 skill 的檔案，不受 git 工作樹檢查約束，仍受同意與 init 角色範圍（只信任 ws 與 ws/src）約束。
 
-**項目註冊表介面（後續 issue 掛入項目的方式）：** 每個項目是一個 `init.Item`，用 `init.register(init.Item(...))` 掛入，不需要改框架。
+**項目註冊表介面（後續 issue 掛入項目的方式）：** 每個項目是一個 `init.Item`，由 `init_items.PROVIDERS` 載入並以 `init.register` 登錄，不需要改框架。
 
 | 欄位 | 內容 |
 |---|---|
@@ -103,7 +103,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 | `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
 | `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
 
-內建項目放在 `tools/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 在自己的模組呼叫 `init.register` 掛入（測試用 `registry=` 參數傳入隔離的清單）。
+內建項目放在 `tools/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
 
 **標記檔 `<ws>/.herdr-tracks/init.json`：**
 

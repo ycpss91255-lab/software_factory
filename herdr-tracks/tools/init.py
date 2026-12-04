@@ -137,13 +137,24 @@ _builtin_loaded = []
 
 
 def _ensure_builtin():
-    """第一次用到全域註冊表時掛入內建項目（trust、模板）；測試傳自己的 registry 清單就不受影響。"""
-    if not _builtin_loaded:
-        _builtin_loaded.append(True)
-        import init_items
+    """第一次用到全域註冊表時，載入 init_items.PROVIDERS 的項目；任何項目被拒絕（例如名稱重複）就整批作廢並丟出錯誤。"""
+    if _builtin_loaded:
+        return
+    import init_items
+    before = len(REGISTRY)
+    try:
         for it in init_items.builtin_items():
-            if not any(i.name == it.name for i in REGISTRY):
-                register(it)
+            register(it)
+    except Exception:
+        del REGISTRY[before:]
+        raise
+    _builtin_loaded.append(True)
+
+
+def reset_registry():
+    """清空全域註冊表，下次 items() 重新載入內建項目（測試與重新載入 PROVIDERS 用）。"""
+    REGISTRY.clear()
+    _builtin_loaded.clear()
 
 
 def items(registry=None):
