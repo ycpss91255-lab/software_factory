@@ -45,6 +45,14 @@ pattern = '\bgh\s+issue\s+create\b'
 reason = "只有 admin 與 triage 角色可以 gh issue create；builder 等其他角色發現問題請在自己的 issue 留言，由 admin 或 triage 開新 issue（#254）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher"]
 [[commands.deny]]
+pattern = '\bgh\s+(?:issue|pr)\s+close\b'
+reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '\bgh\s+api\b.*\bstate(?:=|\s*:\s*)["\x27]?closed\b|\bgh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
+reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
 pattern = '\bgh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
 reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
 [[commands.deny]]
@@ -101,6 +109,9 @@ roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "a
 [[commands.allow]]
 pattern = '^gh\s+pr\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|(?:--base[ =]|-B\s+)(?:"[^"]*"|[^\s"]+)|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^gh\s+(?:issue|pr)\s+close\b'
+roles = ["admin"]
 [[commands.allow]]
 pattern = '^gh\s+pr\s+merge\b.*--merge\b'
 roles = ["lead", "supervisor", "admin"]
