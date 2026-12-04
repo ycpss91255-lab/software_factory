@@ -269,7 +269,11 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None):
+def issue_from_tab(label):
+    return None   # 骨架：尚未實作
+
+
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
     git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分，builder 只需單純 git commit（#222）。
     遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
