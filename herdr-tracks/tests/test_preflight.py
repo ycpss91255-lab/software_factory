@@ -48,7 +48,9 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
                 rid = int(args[1].rsplit("/", 1)[1])
                 return 0, json.dumps(next(r for r in rulesets if r["id"] == rid)), ""
             if args[1].endswith("/rules/branches/main"):
-                return 0, json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]), ""
+                return 0, json.dumps([{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}},
+                                      {"type": "non_fast_forward"},
+                                      {"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]), ""   # #313
             return 0, json.dumps({"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}), ""
         if args[0] == "api":
             head = "HTTP/2.0 200 OK\r\n" + (f"X-Oauth-Scopes: {scopes}\r\n" if scopes is not None else "")
