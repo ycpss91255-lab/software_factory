@@ -303,12 +303,13 @@ def round_record(state, rnd):
     return rec if isinstance(rec, dict) else {}
 
 
-def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None):
+def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=()):
     """把該輪的 PR、patch-id 與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。"""
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
-    rec.update(pr=pr, patch_id=pid, verdict={"review": "pass" if passed else "return", "feedback": feedback or ""})
+    rec.update(pr=pr, patch_id=pid, verdict={"review": "pass" if passed else "return", "feedback": feedback or "",
+                                             "suggestions": list(suggestions), "pre_existing": list(pre_existing)})
     if reused_from is not None:
         rec["reused_from"] = reused_from
     rounds[str(rnd)] = rec

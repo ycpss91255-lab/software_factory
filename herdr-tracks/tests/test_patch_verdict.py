@@ -11,10 +11,12 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import round_restart as rr  # noqa: E402
 from handoff import check_comment  # noqa: E402
-from test_lead_run import finding, ok  # noqa: E402
+from test_lead_run import PASS_CHECKS, finding, ok  # noqa: E402
 from test_round_restart_runner import Setup  # noqa: E402
 
 RETURN = "1. [major] x.py: 壞了 → 修"
+# 未通過的必填檢查項一律擋（#306 的重現證據分流只降級 findings，不降級檢查項），用它做出「退回」的一輪
+SPEC_FAIL = finding("spec", checks=[dict(PASS_CHECKS["spec"][0], **{"pass": False, "reason": "壞了"})] + PASS_CHECKS["spec"][1:])
 
 
 class Repo:
@@ -174,7 +176,7 @@ class ReusableVerdictTest(unittest.TestCase):
         st = rr.read_state(box, 7)
         self.assertEqual(st["fix_rounds"], 1)
         self.assertEqual(st["rounds"]["1"]["agents"]["spec"]["id"], "spec-r1")
-        self.assertEqual(st["rounds"]["1"]["verdict"], {"review": "return", "feedback": RETURN})
+        self.assertEqual(st["rounds"]["1"]["verdict"], {"review": "return", "feedback": RETURN, "suggestions": [], "pre_existing": []})
         self.assertEqual((st["rounds"]["1"]["pr"], st["rounds"]["1"]["patch_id"]), (12, "p1"))
 
 
@@ -186,7 +188,7 @@ def ids(*values):
 class RunnerReuseTest(unittest.TestCase):
     def returned_then(self, *pids, **kw):
         s = Setup(patch_id_fn=ids(*pids), **kw)
-        s.drive.on("review-spec", ok(finding("spec", [{"severity": "major", "file": "x.py", "issue": "壞了", "fix": "修"}])),
+        s.drive.on("review-spec", ok(SPEC_FAIL),
                    ok(finding("spec")))
         first = s.r.verify(7)
         self.assertEqual(first["review"], "return")
@@ -197,7 +199,7 @@ class RunnerReuseTest(unittest.TestCase):
         s, first = self.returned_then("p1")
         closes, calls = len(s.closes()), len(s.drive.calls)
         res = s.r.verify(7)
-        self.assertEqual(res, {"gates_ok": True, "review": "return", "feedback": first["feedback"]})
+        self.assertEqual(res, first)
         self.assertEqual(len(s.closes()), closes)
         self.assertEqual([c for c in s.drive.calls[calls:] if "review" in " ".join(c) or "tester" in " ".join(c)], [])
         self.assertNotIn("i7-claude-review-spec-r2", s.live())
@@ -219,8 +221,17 @@ class RunnerReuseTest(unittest.TestCase):
         rec = rr.read_state(s.box, 7)["rounds"]["2"]
         self.assertEqual(rec["reused_from"], 1)
         self.assertEqual(rec["patch_id"], "p1")
-        self.assertEqual(rec["verdict"], {"review": "return", "feedback": first["feedback"]})
+        self.assertEqual(rec["verdict"], {"review": "return", "feedback": first["feedback"],
+                                          "suggestions": first["suggestions"], "pre_existing": first["pre_existing"]})
         self.assertNotIn("agents", rec)
+
+    def test_pre_existing_issues_of_the_reused_round_still_reach_the_final_handoff(self):
+        s, _ = self.returned_then("p1")
+        st = rr.read_state(s.box, 7)
+        st["rounds"]["1"]["verdict"]["pre_existing"] = ["[spec] a.py: 舊問題（base abc1234 重現：cmd）"]
+        rr.update_state(s.box, 7, rounds=st["rounds"])
+        s.r.ctx.pop("pre_existing", None)   # 新的 lead_run 行程：記憶體裡沒有先前累積的既有問題
+        self.assertEqual(s.r.verify(7)["pre_existing"], ["[spec] a.py: 舊問題（base abc1234 重現：cmd）"])
 
     def test_a_changed_patch_restarts_as_usual(self):
         s, _ = self.returned_then("p1", "p2")
@@ -264,7 +275,7 @@ class RunnerGitTest(unittest.TestCase):
         repo = pr_repo()
         s = Setup()
         s.r.wt_path = repo.path
-        s.drive.on("review-spec", ok(finding("spec", [{"severity": "major", "file": "x.py", "issue": "壞了", "fix": "修"}])),
+        s.drive.on("review-spec", ok(SPEC_FAIL),
                    ok(finding("spec")))
         self.assertEqual(s.r.verify(7)["review"], "return")
         s.r.fix(7, RETURN)
