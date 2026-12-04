@@ -26,7 +26,7 @@ QA = guided.Question("qa", "key_a", "問題甲", "說明甲", label, default="df
 QB = guided.Question("qb", "key_b", "問題乙", "說明乙", label)
 
 
-class AskTest(WsCase):
+class AskBase(WsCase):
     def items(self):
         return [guided.question_item("pair", 1, [QA, QB], "要回答嗎？")]
 
@@ -39,6 +39,8 @@ class AskTest(WsCase):
         with open(guided.settings_path(self.ws, key)) as f:
             return json.load(f)["value"]
 
+
+class AskTest(AskBase):
     def test_answers_are_shown_with_help_then_written_after_consent(self):
         res, out = self.run_session("abc\nxyz\ny\n")
         self.assertEqual((self.value("key_a"), self.value("key_b")), ("abc", "xyz"))
@@ -79,3 +81,49 @@ class AskTest(WsCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidationAndSkipTest(AskBase):
+    def test_invalid_answer_is_reported_and_asked_again_without_writing(self):
+        res, out = self.run_session("BAD VALUE\nabc\nxyz\ny\n")
+        self.assertEqual(self.value("key_a"), "abc")
+        self.assertIn("只能是小寫英數", out)
+        self.assertEqual(out.count("問題甲"), 1)      # 題目只顯示一次，錯了只提示原因並重問
+        self.assertEqual(res["answered"], ["qa", "qb"])
+
+    def test_empty_answer_without_default_is_asked_again(self):
+        _, out = self.run_session("abc\n\nxyz\ny\n")
+        self.assertEqual(self.value("key_b"), "xyz")
+        self.assertIn("跳過", out)
+
+    def test_invalid_answers_never_reach_disk_even_if_the_user_gives_up(self):
+        before = snapshot(self.tmp)
+        res, _ = self.run_session("BAD\nBAD\n")       # EOF：放棄
+        self.assertEqual(res["written"], [])
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_skip_leaves_the_question_missing_and_is_recorded_as_skipped(self):
+        res, out = self.run_session("/skip\nxyz\ny\n")
+        self.assertEqual(res["skipped"], ["qa"])
+        self.assertEqual(res["answered"], ["qb"])
+        self.assertEqual(self.value("key_b"), "xyz")
+        self.assertFalse(os.path.exists(guided.settings_path(self.ws, "key_a")))   # 預設值不會因為跳過而被寫入
+        self.assertEqual(guided.status(init.Context(self.ws, self.home), [QA, QB]).state, "missing")
+
+    def test_skipped_question_is_asked_again_on_the_next_run(self):
+        self.run_session("/skip\n/skip\n")
+        _, out = self.run_session("abc\nxyz\ny\n")
+        self.assertIn("問題甲", out)
+        self.assertEqual(self.value("key_a"), "abc")
+
+    def test_skip_everything_writes_nothing_and_asks_no_consent(self):
+        before = snapshot(self.tmp)
+        res, out = self.run_session("/skip\n/skip\n")
+        self.assertEqual(res["skipped"], ["qa", "qb"])
+        self.assertNotIn("同意寫入", out)
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_eof_marks_the_remaining_questions_as_skipped(self):
+        res, _ = self.run_session("abc\n")
+        self.assertEqual(res["skipped"], ["qb"])
+        self.assertEqual(res["written"], [])      # 沒有同意的輸入，不寫
