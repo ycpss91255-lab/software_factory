@@ -58,3 +58,7 @@
 
 - codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
 - agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。
+
+## reviewer 與 tester 的結果格式（#306）
+
+結構化結果依 `use/lead_run.py` 的 `FIND_SCHEMA`：`axis`、`findings`、`checks`。每個 finding 有 `file`、`issue`、`fix`、`severity`（`blocker`／`major`／`minor`），`blocker` 與 `major` 另附 `repro`（`command`、`output`、`sha`，SHA 須是本 PR 的 commit），base 上也重現時填 `base`（`reproduces`、`command`、`output`、`sha`）。缺證據或 SHA 不屬本 PR 的一律降為建議、不擋；base 已重現的記為既有問題列入最終交接留言。判定規則與限制見 `gates.md`「審查發現的重現證據」。`repro`、`base` 在 schema 是選填，缺了不會讓 driver 判定結果格式錯誤，而是由閘門降級。
