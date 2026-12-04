@@ -58,11 +58,11 @@ reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對�
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+(?:issue|pr)\s+close\b'
-reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）"
+reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I herdr-tracks/tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
-reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）"
+reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I herdr-tracks/tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
