@@ -1,6 +1,7 @@
 """Claude Code agent pane 的 Git 與 GitHub 保護 hook 範本。"""
 import json
 import os
+import re
 import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -16,6 +17,14 @@ GIT_VALUE_OPTIONS = {
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
 API_BODY_OPTIONS = {"--field", "--raw-field", "--input"}
 API_WRITE_METHODS = {"PATCH", "PUT", "DELETE", "POST"}
+API_VALUE_OPTIONS = {
+    "-H", "--header", "-q", "--jq", "-t", "--template",
+    "--cache", "--hostname", "-p", "--preview",
+}
+PROTECTED_ENDPOINT = re.compile(
+    r"^/?(?:repos/[^/]+/[^/]+|orgs/[^/]+)/"
+    r"(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
+)
 
 
 def _git_args(args):
@@ -62,12 +71,18 @@ def _check_push(args):
     return "allow", ""
 
 
-def _api_writes(args):
+def _check_api(args):
     options = iter(args)
     for arg in options:
         option, equals, value = arg.partition("=")
         if option in API_BODY_OPTIONS or arg.startswith(("-f", "-F")):
-            return True
+            return "deny", "gh api 只允許唯讀查詢"
+        if option in API_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            continue
+        if PROTECTED_ENDPOINT.match(arg.split("?", 1)[0]):
+            return "deny", "禁止存取 ruleset 與分支保護等設定"
         if option in {"-X", "--method"} and not equals:
             value = next(options, "")
         elif option.startswith("-X") and option != "-X":
@@ -75,8 +90,8 @@ def _api_writes(args):
         elif option != "--method":
             continue
         if value.upper() in API_WRITE_METHODS:
-            return True
-    return False
+            return "deny", "gh api 只允許唯讀查詢"
+    return "allow", ""
 
 
 def decide(command):
@@ -85,8 +100,10 @@ def decide(command):
         words = _canon_tokens(segment)
         if words and words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
             return "deny", "禁止使用 --admin 合併"
-        if words and words[:2] == ["gh", "api"] and _api_writes(words[2:]):
-            return "deny", "gh api 只允許唯讀查詢"
+        if words and words[:2] == ["gh", "api"]:
+            verdict, reason = _check_api(words[2:])
+            if verdict == "deny":
+                return verdict, reason
         if words and os.path.basename(words[0]) == "git":
             args = _git_args(words[1:])
             if args[:1] == ["push"]:
