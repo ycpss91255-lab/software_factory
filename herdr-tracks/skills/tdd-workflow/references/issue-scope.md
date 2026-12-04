@@ -33,7 +33,7 @@
 
 1. 由 admin 帳號先在 parent issue 列出子任務，為每件事開一個 sub-issue（先開 issue 再動手；開立遵守 `--label` 與 `--body-file`）。
 2. 以 API 連結 parent／sub（agent 帳號無法連結，見 `rules.md`）。
-3. 對每個 sub-issue 各派工一次（`coordinator.py dispatch <sub-issue 編號>`）。
+3. 對每個 sub-issue 各派工一次（`coordinator.py dispatch --issue <sub-issue 編號> …`，參數見 `coordinator.md`）。
 4. parent issue 本身不派工；要不要拆由 admin 在派工前依本頁標準判斷。
 
 ## 怎麼先看計畫
