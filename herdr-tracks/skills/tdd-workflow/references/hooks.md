@@ -74,7 +74,7 @@
 |---|---|
 | 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
 | 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
-| `stop_hook_active` 為 true | 照樣判斷（不是逃生門；`expand` 派出後自然放行） |
+| `stop_hook_active` 為 true | 放行（上一次已擋下並提示 `expand`；避免把 session 困在迴圈），原因寫到 stderr |
 | stdin 不是合法 JSON | 照樣判斷 |
 | 沒給 `--state`、或計算失敗（設定、gh） | 放行，原因寫到 stderr（不把 session 困住） |
 

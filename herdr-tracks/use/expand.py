@@ -1,9 +1,9 @@
 """以 token 換時間（#317）：決定哪些排隊中的 issue 現在就能開工，由 coordinator 一次全部派出。
 
 能開工的條件全部由程式判斷，不靠 agent 記憶或提示：
-1. 相依只看 GitHub 的結構化關係（一次 GraphQL 唯讀查詢）：未關閉的 `Blocked by`、同一 parent 下排在前面且未關閉的
-   sub-issue（前序未完成）、自己底下未關閉的 sub-issue（parent 等子 issue）。內文的「Blocked by #n」字樣不算：
-   coordinator 不以內文判斷相依，相依必須設成 GitHub 關係。讀不到關係的延後，不猜成「沒有相依」。
+1. 相依（GraphQL 唯讀查詢）：未關閉的 `Blocked by`，取 GitHub 關係與內文「Blocked by」行（issue 模板的相關段落）的聯集；
+   自己底下未關閉的 sub-issue（parent 等子 issue）。同一 parent 下的順序不算相依（owner 決定，#317）。
+   讀不到關係或內文列出的 issue 查不到狀態就延後，不猜成「沒有相依」。
 2. 循環相依（排隊中的 issue 互相 Blocked by）一個都不派，原因標成 cycle，由 owner 解除其中一條。
 3. 預估改動檔案：取 issue 標題與內文中的路徑字樣（只做字面比對，不解讀內文）；與進行中或本次已選的 issue 重疊就延後；
    抓不到任何路徑視為不衝突（之後以 merge 解衝突）。
@@ -22,12 +22,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){"
-         "number state title body blockedBy(first:100){nodes{number state}} subIssues(first:100){nodes{number state}} "
-         "parent{number subIssues(first:100){nodes{number state}}}}}}")
+         "number state title body blockedBy(first:100){nodes{number state}} subIssues(first:100){nodes{number state}}}}}")
 
 HINTS = {
     "blocked_by": "等 Blocked by 的 issue 關閉後再執行 expand",
-    "sub_issue_order": "同一 parent 下排在前面的 sub-issue 還沒完成；完成後再執行 expand",
     "sub_issues_open": "這是 parent issue，底下的 sub-issue 還沒全部完成",
     "cycle": "循環相依：這幾個 issue 互相 Blocked by，程式不會猜先後；請 owner 在 GitHub 解除其中一條關係後再執行 expand",
     "relations_unavailable": "讀不到 GitHub 的相依關係，不猜成沒有相依；確認 gh 與帳號可用後再執行 expand",
@@ -114,20 +112,31 @@ def _open(nodes):
     return [x["number"] for x in ((nodes or {}).get("nodes") or []) if str(x.get("state", "")).upper() == "OPEN"]
 
 
-def blockers(issue):
-    """回傳 (原因, 未完成的阻擋 issue)；沒有相依回傳 (None, [])。"""
-    n = issue["number"]
-    b = _open(issue.get("blockedBy"))
+BLOCKED_LINE = re.compile(r"blocked\s*by\s*[:：]?(.*)", re.I)
+
+
+def body_blockers(issue):
+    """內文「Blocked by」行（issue 模板的相關段落，例如「Blocked by：#280（…）、#236／#250」）列出的 issue 編號。"""
+    out = set()
+    for line in (issue.get("body") or "").splitlines():
+        m = BLOCKED_LINE.search(line)
+        if m:
+            out.update(int(x) for x in re.findall(r"#(\d+)", m.group(1)))
+    out.discard(issue["number"])
+    return sorted(out)
+
+
+def blockers(issue, state_of=None):
+    """回傳 (原因, 未完成的阻擋 issue)；沒有相依回傳 (None, [])。Blocked by 取 GitHub 關係與內文 Blocked by 行的聯集；
+    內文列出的 issue 以 state_of(m) 查狀態（失敗丟例外，由 plan 延後）。同一 parent 下的順序不算相依。"""
+    nodes = (issue.get("blockedBy") or {}).get("nodes") or []
+    known = {x["number"] for x in nodes}
+    b = set(_open(issue.get("blockedBy")))
+    for m in body_blockers(issue):
+        if m not in known and str((state_of or (lambda _: "OPEN"))(m)).upper() == "OPEN":
+            b.add(m)
     if b:
-        return "blocked_by", sorted(set(b))
-    parent = issue.get("parent")
-    if parent:
-        order = [x for x in (parent.get("subIssues") or {}).get("nodes") or []]
-        nums = [x["number"] for x in order]
-        if n in nums:
-            prev = _open({"nodes": order[:nums.index(n)]})
-            if prev:
-                return "sub_issue_order", prev
+        return "blocked_by", sorted(b)
     subs = _open(issue.get("subIssues"))
     if subs:
         return "sub_issues_open", sorted(subs)
@@ -259,7 +268,10 @@ def plan(q, live, fetch, cap, held=None):
         if str(info[n].get("state", "")).upper() == "CLOSED":
             skip(n, "closed")
             continue
-        edges[n] = blockers(info[n])
+        try:
+            edges[n] = blockers(info[n], lambda m: (info[m] if m in info else info.setdefault(m, fetch(m)))["state"])
+        except Exception:  # noqa: BLE001  內文列出的 issue 查不到狀態：延後，不猜
+            defer(n, "relations_unavailable")
     cyc = find_cycles({n: b for n, (_, b) in edges.items()})
     busy = [(m, (q["issues"].get(m) or {}).get("files") or []) for m in sorted(live)]
     slots = max(0, int(cap.get("recommended_parallel") or 0) - len(live))
