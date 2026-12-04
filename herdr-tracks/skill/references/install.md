@@ -32,3 +32,7 @@ repo 刪除或改名的檔案不會被 `cp` 清掉；更新後 `diff -r` 若出�
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/.worktree/`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 `templates.md`）。
+
+## init 框架與標記（#250）
+
+安裝後的一次性設定用 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：預設 dry-run 只列出每個項目是已完成、缺少或衝突；確認後才加 `--apply --yes` 寫入（缺 `--yes` 會被拒絕）。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
