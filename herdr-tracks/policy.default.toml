@@ -21,6 +21,19 @@ init = ["{ws}", "{ws}/src"]
 lead = ["{ws}/{worktree_dir}/*"]
 
 # ---- 指令：deny（先判定）----
+# ---- 不得編輯（#224）：issue、PR、留言建立後不改內文與標題，不編輯或刪除留言；寫錯就關閉另開，補充用留言 ----
+[[commands.deny]]
+pattern = '\bgh\s+(?:issue|pr)\s+edit\b.*(?:--title\b|--body\b|--body-file\b|\s-[tbF])'
+reason = "不得編輯 issue／PR 的內文或標題；寫錯就關閉另開，補充用留言（標籤、指派、里程碑不在此限）"
+[[commands.deny]]
+pattern = '\bgh\s+(?:issue|pr)\s+comment\b.*--(?:edit|delete)-last\b'
+reason = "不得編輯或刪除留言；補充用新的留言"
+[[commands.deny]]
+pattern = '\bgh\s+api\b(?=.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE)\b)(?=.*(?:issues|pulls|comments|reviews))'
+reason = "不得編輯或刪除 issue、PR 內文與標題及留言（gh api 的 PATCH／PUT／DELETE）"
+[[commands.deny]]
+pattern = '\bgh\s+api\s+graphql\b.*\b(?:update|delete)(?:Issue|IssueComment|PullRequest|PullRequestReview|PullRequestReviewComment)\b'
+reason = "不得編輯或刪除 issue、PR 內文與標題及留言（graphql 的 update／delete mutation）"
 [[commands.deny]]
 pattern = '\bgit\s+push\b.*(?:^|[\s:/])(?:agent|main)(?:\s|$)'
 reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
@@ -71,7 +84,10 @@ roles = ["lead", "builder", "tester", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]
-pattern = '^gh\s+(?:pr|issue)\s+(?:create|comment|edit|review)\b'
+pattern = '^gh\s+(?:pr|issue)\s+(?:create|comment|review)\b'
+roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^gh\s+(?:issue|pr)\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+pr\s+merge\b.*--merge\b'
