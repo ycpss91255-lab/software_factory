@@ -107,6 +107,12 @@ reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設
 [[commands.deny]]
 pattern = '(?:^|\s)(?:tee|cp|mv|touch|ln|install|truncate|dd|sed|perl|rm|rmdir|mkdir|chmod|chown)\b.*\.herdr-tracks|>\s*\S*\.herdr-tracks'
 reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
+# init 的同意只能來自使用者在終端機的互動輸入（#275）：--apply／--yes 只保留給非互動腳本（CI、自動化），所有 agent 角色一律不可用；
+# 唯讀 dry-run（不帶 --apply）與 --help 放行。程式端另有第二道（HERDR_TRACKS_AGENT 下拒絕旗標，init.py 關閉旗標縮寫）。
+# 限制：包成其他腳本再呼叫、刻意配置偽 TTY 擋不住，真正隔離靠 docker 沙箱（#154）。_canon 已去掉引號、多餘空白與環境變數前綴
+[[commands.deny]]
+pattern = '^(?:(?:env|nohup|time|nice|sudo|exec|command|setsid|timeout|xargs|stdbuf)\s+(?:\S+\s+)*?)?(?:\S*python[\d.]*\s+(?:\S+\s+)*?)?\S*init\.py\b.*--(?:apply|yes)\b'
+reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/tools/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
 [[commands.deny]]
 pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)\S*\.box/\S+'
 reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；commit 只用單純的 git add <paths> 與 git commit（#222）"
