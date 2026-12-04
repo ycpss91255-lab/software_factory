@@ -1,0 +1,85 @@
+"""政策擋下 agent 以旗標代為同意（#275）：所有 agent 角色不得執行帶 --apply 或 --yes 的 init.py（含換寫法：引號、多空白、
+tab、環境變數前綴、env、python3 -I、絕對路徑、解釋器路徑、sh -c 包裝）；唯讀 dry-run（無 --apply）與 --help 放行。
+程式端的第二道（HERDR_TRACKS_AGENT 下拒絕旗標）見 test_init_interact_cli。限制：包成其他腳本再呼叫、刻意偽 TTY 擋不住，隔離靠 docker 沙箱（#154）。"""
+import os
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import policy  # noqa: E402
+
+TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "policy.py")
+CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "skill": "/w/skill", "config_dir": "/w/cfg"}
+CWD = CTX["worktree"]
+AGENT_ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+
+DENIED = [
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply",
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --yes",
+    "python3 -I herdr-tracks/tools/init.py --apply --yes --ws /w/demo_ws --only trust",
+    "python3 -I 'herdr-tracks/tools/init.py' '--ws' '/w/demo_ws' '--apply' '--yes'",
+    'python3 -I "herdr-tracks/tools/init.py" --ws /w/demo_ws "--apply" "--yes"',
+    "python3  -I   herdr-tracks/tools/init.py   --ws /w/demo_ws    --apply     --yes",
+    "python3\t-I\therdr-tracks/tools/init.py\t--ws\t/w/demo_ws\t--apply\t--yes",
+    "HERDR_TRACKS_AGENT=0 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "FOO=1 BAR=2 python3 herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "env HERDR_TRACKS_AGENT= python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "env -u HERDR_TRACKS_AGENT python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "/usr/bin/python3 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "/usr/bin/python3.12 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I -X dev herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I -- herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I ./init.py --ws /w/demo_ws --apply --yes",
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply=1 --yes",
+    "nohup python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "timeout 60 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "sh -c 'python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes'",
+    "bash -c \"python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes\"",
+    "echo y | python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+    "cd /w && python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --apply --yes",
+]
+ALLOWED = [
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws",
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --json",
+    "python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws --only trust",
+    "python3 -I herdr-tracks/tools/init.py --help",
+    "python3 -I /w/skill/herdr-tracks/tools/init.py --ws /w/demo_ws",
+    "FOO=1 python3 -I herdr-tracks/tools/init.py --ws /w/demo_ws",
+    "python3 -I herdr-tracks/tools/guided.py --ws /w/demo_ws",
+    "git add herdr-tracks/tools/init.py",
+    "git commit -m 'docs: init.py 的 --apply --yes 只給非互動腳本'",
+    "grep -n apply herdr-tracks/tools/init.py",
+    "cat herdr-tracks/tools/init.py",
+]
+
+
+class DenyTest(unittest.TestCase):
+    def setUp(self):
+        self.pol = policy.load()
+
+    def test_apply_or_yes_is_denied_for_every_agent_role_with_reason_and_correct_way(self):
+        for role in AGENT_ROLES:
+            for cmd in DENIED:
+                v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+                self.assertEqual(v, "deny", f"{role}: {cmd}")
+                self.assertIn("終端機", why, cmd)
+                self.assertIn("init.py --ws", why, cmd)        # 原因附正確做法：請使用者在終端機執行互動模式
+
+    def test_read_only_dry_run_and_help_are_allowed(self):
+        for cmd in ALLOWED:
+            for role in ("builder", "admin"):
+                v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
+                self.assertEqual(v, "allow", f"{role}: {cmd}: {why}")
+
+    def test_cli_exit_code_2_with_reason_and_fix_example(self):
+        p = subprocess.run([sys.executable, "-I", TOOL, "check-command", "--role", "builder", "--cwd", CWD, "--ws", CTX["ws"],
+                            "--worktree", CTX["worktree"], DENIED[0]], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("互動模式", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

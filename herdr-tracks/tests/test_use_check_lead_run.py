@@ -78,7 +78,7 @@ class BlockedTest(Env):
                     res = json.loads(out)
                     self.assertEqual(res["status"], "init-incomplete")
                     self.assertIn("init.py --ws " + self.ws, res["hint"])
-                    self.assertIn("--apply --yes", res["hint"])
+                    self.assertIn("互動模式", res["hint"])
                     self.assertEqual(snapshot(self.tmp), before)
                     self.started.assert_not_called()
                     self.io.assert_not_called()

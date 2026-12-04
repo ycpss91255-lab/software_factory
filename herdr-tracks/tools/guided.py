@@ -204,10 +204,15 @@ def _ask_one(q, inp, out, default=None):
             out.write(f"  格式不符：{e}。請重新輸入，或輸入 {SKIP} 跳過\n")
 
 
+def is_agent(env=None):
+    """HERDR_TRACKS_AGENT 設為非空且不是 0／false 就是 agent 環境（#252；init 互動模式與旗標拒絕共用）。"""
+    environ = os.environ if env is None else env
+    return environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false")
+
+
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
     """TTY 引導式問答：逐題詢問、預覽寫入內容與位置、經同意才寫入。回傳 {answered, skipped, written}。"""
-    environ = os.environ if env is None else env
-    if environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false"):
+    if is_agent(env):
         raise AgentRefused(f"拒絕互動答題：偵測到 {AGENT_ENV}（agent 環境）。原因：設定值只能由使用者本人輸入，agent 不得代答、不得套預設。"
                            "修正範例：把待回答的問題轉述給使用者（不帶 TTY 執行會列出清單），請使用者自己在終端機執行 " + answer_command(ws))
     if not (hasattr(inp, "isatty") and inp.isatty()):
@@ -249,7 +254,7 @@ def answer_command(ws):
     return f"python3 -I herdr-tracks/tools/guided.py --ws {ws}"
 
 
-def render_pending(ws, rows):
+def render_pending(ws, rows, command=None):
     if not rows:
         return "沒有待回答的問題：設定都已齊全。"
     lines = [f"待回答的問題（{len(rows)} 題）。這裡沒有 TTY，不猜值、不套預設，也沒有寫入任何東西。"]
@@ -259,7 +264,7 @@ def render_pending(ws, rows):
         if r["default"] is not None:
             lines.append(f"    預設（僅供參考，不會自動採用）：{r['default']}")
         lines.append(f"    答案將存放：{r['path']}")
-    lines.append(f"請使用者自行在終端機（TTY）執行並回答：{answer_command(ws)}")
+    lines.append(f"請使用者自行在終端機（TTY）執行並回答：{command or answer_command(ws)}")
     return "\n".join(lines)
 
 

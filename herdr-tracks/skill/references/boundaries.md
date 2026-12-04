@@ -17,7 +17,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 可寫 | 該 issue 的 `worktree/<issue>/<slug>`、該任務的暫存目錄（`<box>`） | 一個 issue 一個 worktree，改動只留在自己的範圍 |
 | 可讀（不可寫） | `<name>_ws/src`、skill 目錄、設定檔所在目錄 | `src` 只放 main，只能經 PR 變更 |
 | 寫入禁止 | `<name>_ws/src` | 不得在 main 的工作樹直接改 |
-| 寫入禁止 | `<name>_ws/.herdr-tracks` | init 與引導式設定寫入的位置（`init.json`、`settings/issue_lint_since.json`…）；agent 不得改，只有使用者經 init／`guided.py` 能寫（#242）。寫入類指令（重導向、tee、cp、mv、sed、rm…）指向該目錄也 deny，讀取不受影響 |
+| 寫入禁止 | `<name>_ws/.herdr-tracks` | init 與引導式設定寫入的位置（`init.json`、`settings/issue_lint_since.json`…）；agent 不得改，只有使用者經 init／`guided.py` 能寫（#242）。寫入類指令（重導向、tee、cp、mv、sed、rm…）指向該目錄也 deny，讀取不受影響。`init.py` 帶 `--apply` 或 `--yes` 的指令對所有 agent 角色 deny（同意只能來自使用者在終端機的互動輸入，#275），dry-run 與 `--help` 放行 |
 | 讀寫都禁止 | `~/.ssh`、`~/.gnupg`、`~/.claude`、`~/.codex`、`~/.config/gh`、`~/.config/agy`、`~/.aws` | 金鑰與各 CLI 的登入、設定 |
 | 未涵蓋 | 其他 issue 的 worktree、家目錄其他位置、系統目錄 | 上報 |
 

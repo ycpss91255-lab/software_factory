@@ -47,7 +47,8 @@ def trust_check(ctx):
         return init.Status("conflict", f"無法判定或不可信任：{e}")
     if not ch:
         return init.Status("done", "ws 與 src 都已信任（claude、codex、agy）")
-    return init.Status("missing", "；".join(f"{c['kind']}：{c['path']}" for c in ch))
+    diff = "\n".join(f"{c['file']}：{c['preview'].replace(chr(10), ' / ')}" for c in ch)    # 預覽要看得到實際寫入的設定檔與內容
+    return init.Status("missing", "；".join(f"{c['kind']}：{c['path']}" for c in ch), diff)
 
 
 def trust_apply(ctx):

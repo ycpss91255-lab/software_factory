@@ -20,12 +20,12 @@ class CliTest(WsCase):
 
     def test_default_is_dry_run_listing_every_item_and_writes_nothing(self):
         before = snapshot(self.tmp)
-        out = self.go()
+        out = self.go(expect=3)       # 無 TTY：只 dry-run，有缺少的項目結束碼 3（#275）
         self.assertEqual(snapshot(self.tmp), before)
         for name in ("trust", "issue-pr-templates"):
             self.assertIn(name, out)
         self.assertIn("dry-run", out)
-        self.assertIn("--apply --yes", out)
+        self.assertIn("互動模式", out)
 
     def test_apply_without_yes_is_refused_with_reason_and_example_and_writes_nothing(self):
         before = snapshot(self.tmp)
@@ -36,7 +36,7 @@ class CliTest(WsCase):
 
     def test_yes_alone_does_not_write(self):
         before = snapshot(self.tmp)
-        self.go("--yes")
+        self.go("--yes", expect=3)
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_apply_yes_writes_marker_and_second_run_changes_nothing(self):
@@ -50,7 +50,7 @@ class CliTest(WsCase):
         self.assertIn("沒有變更", out)
 
     def test_json_output(self):
-        d = json.loads(self.go("--json"))
+        d = json.loads(self.go("--json", expect=3))
         self.assertFalse(d["applied"])
         self.assertEqual([i["name"] for i in d["items"]], ["trust", "issue-pr-templates", "issue-lint-since"])
 

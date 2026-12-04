@@ -76,7 +76,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 ## init 框架與標記（#250）
 
-init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**預設 dry-run，不寫任何東西**。要寫入必須明確同意：`--apply --yes`；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 仍是 dry-run。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`tools/guided.py`）；use 預檢標記不在這一版（#251）。
+init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`tools/guided.py`）；use 預檢標記不在這一版（#251）。
 
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
@@ -87,7 +87,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 
 | 規則 | 強制點 | 繞過時 |
 |---|---|---|
-| 無同意不寫入 | `init.require_consent`：只有布林 `True` 算同意；`run`、`apply_item`、`Context.write_text`、`write_marker` 各自檢查 | 丟 `ConsentRequired`，訊息附原因與 `--apply --yes` 範例，不留任何檔案 |
+| 無同意不寫入 | `init.require_consent`：只有布林 `True` 算同意；`run`、`apply_item`、`Context.write_text`、`write_marker` 各自檢查 | 丟 `ConsentRequired`，訊息附原因與正確做法（使用者在終端機執行互動模式；非互動腳本才用 `--apply --yes`），不留任何檔案 |
 | 不寫進 git 工作樹 | `init.ensure_outside_git`：在 `run` 入口與每次 `write_text` 呼叫；以最近的既有祖先執行 `git rev-parse` 判定（含 `.git` 內、符號連結、`GIT_DIR` 環境變數） | 丟 `UnsafeLocation`，訊息附原因與改用不在 repo 內的 `--ws` 的範例；`write_text` 另拒絕 `<ws>` 以外的路徑 |
 
 信任設定寫在家目錄的 agent 設定檔（`~/.claude.json` 等），不是 skill 的檔案，不受 git 工作樹檢查約束，仍受同意與 init 角色範圍（只信任 ws 與 ws/src）約束。
@@ -117,9 +117,44 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 - 未完成（missing、conflict）的項目 `completed_at` 為 null；已完成的項目沿用原完成時間，所以第二次執行不改檔。
 - 損毀（無法解析、頂層缺欄位或型別錯、schema 不符）時：`load_marker` 回傳 `status: corrupt` 且不含任何項目，**不當作已完成**；項目仍照 `check` 的實際結果判定；同意寫入時先備份為 `init.json.corrupt-<時間>` 再重建。個別壞掉的項目記錄丟棄並列在 `problems`。
 
+## init 互動模式（#275）
+
+使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I herdr-tracks/tools/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
+
+**流程：**
+
+1. 先顯示整份計畫（每個項目是已完成、缺少或衝突）。
+2. 逐項詢問缺少的項目：顯示該項目的 `Item.question`，選項 y／n／跳過（y 同意、n 不要、s 跳過）；亂打與只按 Enter 都不算同意，會重問；輸入結束（EOF）視為跳過。引導式題目（`guided.Question`，含 #242 的 issue-lint-since 預設值函式）接著提問，沿用 guided 的說明、預設（Enter 採用）、驗證與重問、`/skip`。
+3. 最後預覽「將寫入的位置與內容」（各項目的寫入說明、`<ws>/.herdr-tracks/settings/<鍵>.json` ← 值、`init.json` 標記），使用者輸入 y 才寫入並更新 `init.json`；其他任何輸入都不寫。
+4. 跳過或不要的項目在標記記為 missing，不阻擋其他項目；全程冪等、不覆蓋既有檔案、遵守 outside-git（沿用 `Context.write_text`、`ensure_outside_git`）。重跑時已完成的項目不再詢問。
+
+結束碼：0 沒有缺少的項目；1 有項目寫入失敗；2 拒絕或錯誤；3 仍有缺少的項目（互動後有跳過或沒同意，或無 TTY 列出待回答清單）。
+
+**互動模式與非互動旗標的差異：**
+
+| | 互動模式（`init.py --ws <ws>`） | 非互動旗標（`--apply --yes`） |
+|---|---|---|
+| 誰用 | 使用者在終端機 | 非互動腳本（CI、自動化） |
+| 同意從哪來 | TTY 輸入的 y（逐項與最後預覽各一次） | 旗標本身 |
+| 引導式題目 | 逐題提問 | 不寫（`action: ask`），仍要使用者回答 |
+| agent 環境（`HERDR_TRACKS_AGENT`） | 拒絕（`guided.AgentRefused`，結束碼 2） | 一律拒絕（結束碼 2，附原因與正確做法） |
+| 無 TTY | 只 dry-run 並列待回答清單，結束碼 3；管線輸入被忽略 | 照旗標寫入（agent 以外） |
+
+**agent 不能代答的原因與強制點（程式與政策強制，不只靠文字）：** 旗標是任何程序都能傳入的，agent 帶 `--apply --yes` 等於替使用者按下同意，所以 issue team 的 agent 不得代答；同意必須是人在終端機打的字。
+
+| 規則 | 強制點 | 繞過時 |
+|---|---|---|
+| agent 環境不得帶旗標 | `init.main` 偵測 `HERDR_TRACKS_AGENT`（`guided.is_agent`；`0`、`false`、空、未設不算）：帶 `--apply` 或 `--yes` 一律拒絕 | 結束碼 2，訊息附原因與正確做法（請使用者在終端機執行互動模式），不寫任何東西 |
+| agent 環境不得互動答題 | `init.interact` 在讀任何輸入前檢查，沿用 guided 的 `AgentRefused` | 結束碼 2；無 TTY 時 agent 仍可 dry-run 取得待回答清單轉述給使用者 |
+| 同意只接受 TTY | `init.interact` 要求輸入 `isatty()`；`main` 要求 stdin 與 stdout 都是 TTY | 否則 `guided.NotInteractive` 或改走 dry-run（結束碼 3）；管線、檔案、重導的輸入被忽略 |
+| 旗標縮寫 | `init.py` 的 argparse 關閉縮寫（`allow_abbrev=False`） | `--app`、`--ye` 被拒（結束碼 2），不會躲過政策的字串比對 |
+| 政策 deny | `policy.default.toml`：所有 agent 角色 deny 執行帶 `--apply` 或 `--yes` 的 `init.py`（沿用 #272 的 `_canon`：引號、多空白、tab、環境變數前綴、`env`、`python3 -I`、絕對路徑、`nohup`／`timeout` 前綴、`sh -c` 包裝都收斂後比對）；唯讀 dry-run（無 `--apply`）與 `--help` 放行 | check-command 結束碼 2，原因附正確做法 |
+
+**限制（誠實記錄）：** 刻意配置偽 TTY（例如替 agent 開 pty 並自行送入 y）的人擋不住；政策的字串比對也擋不住把指令包成其他腳本再呼叫。這兩者屬於「有意繞過」，程式只防誤用與常見繞法，真正的隔離靠 docker 沙箱（#154）。
+
 ## 引導式設定（#252）
 
-固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/tools/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們。
+固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/tools/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們；使用者直接在終端機執行 `init.py --ws <ws>`（互動模式）時，這些題目會接在逐項詢問之後提問。
 
 **流程：**
 
@@ -153,17 +188,17 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 | `validate(原始字串)` | 驗證函式，回傳正規化後的值；格式錯誤丟 `ValueError`（訊息會顯示給使用者）。寫入前一定再驗證一次 |
 | `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
 
-註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後重跑 `init.py --apply --yes` 會把該項目記為 done 並更新標記。
+註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後使用者重跑 `init.py --ws <ws>`（互動模式）會把該項目記為 done 並更新標記。
 
 ## 既有 issue 豁免門檻 issue-lint-since（#242）
 
 內建的引導式項目 `issue-lint-since`：編號小於 `issue_lint_since` 的既有 issue 一併豁免 Test seams 與格式檢查（lead 與 `body_lint` 共用 `body_lint.is_exempt`）。
 
 - **檢查：** `<ws>/.herdr-tracks/settings/issue_lint_since.json` 存在且值為 >= 1 的整數（字串存放）；壞檔判 conflict，不覆蓋。
-- **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
-- **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 `boundaries.md`）。
+- **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`init.py --config <設定檔>`、`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
+- **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply --yes` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 `boundaries.md`）。
 - **非互動環境：** 照 #252 只輸出待回答清單（建議值僅供參考，不會自動採用），結束碼 3。
-- **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後重跑 `init.py --apply --yes` 更新標記。
+- **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後使用者重跑 `init.py --ws <ws>`（互動模式）更新標記。
 
 ## use 預檢（#251）
 

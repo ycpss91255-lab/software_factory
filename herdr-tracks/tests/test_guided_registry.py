@@ -82,18 +82,18 @@ class DemoItemTest(WsCase):
         return p.stdout + p.stderr
 
     def test_demo_item_is_listed_missing_with_ask_action_and_not_written_by_apply(self):
-        plan = json.loads(self.go("--json", "--only", "guided-demo"))
+        plan = json.loads(self.go("--json", "--only", "guided-demo", expect=3))
         row = plan["items"][0]
         self.assertEqual((row["name"], row["state"], row["action"]), ("guided-demo", "missing", "ask"))
-        self.assertIn("guided.py", self.go("--only", "guided-demo"))
+        self.assertIn("init.py --ws", self.go("--only", "guided-demo", expect=3))     # 引導式項目改由互動模式回答（#275）
         self.go("--apply", "--yes", "--only", "guided-demo")
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings")))
-        row = json.loads(self.go("--json", "--only", "guided-demo"))["items"][0]
+        row = json.loads(self.go("--json", "--only", "guided-demo", expect=3))["items"][0]
         self.assertEqual(row["state"], "missing")
 
     def test_dry_run_writes_nothing(self):
         before = snapshot(self.tmp)
-        self.go("--only", "guided-demo")
+        self.go("--only", "guided-demo", expect=3)
         self.assertEqual(snapshot(self.tmp), before)
 
 
