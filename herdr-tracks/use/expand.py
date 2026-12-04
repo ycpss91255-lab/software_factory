@@ -7,7 +7,7 @@
 2. 循環相依（排隊中的 issue 互相 Blocked by）一個都不派，原因標成 cycle，由 owner 解除其中一條。
 3. 預估改動檔案：取 issue 標題與內文中的路徑字樣（只做字面比對，不解讀內文）；與進行中或本次已選的 issue 重疊就延後；
    抓不到任何路徑視為不衝突（之後以 merge 解衝突）。
-4. 資源：見 capacity()（#80 的 resources.collect＋can_admit，running = 進行中的 issue 數）；名額用完的延後。
+4. 資源：見 capacity()（#80 的 resources.collect＋can_admit；只算派工主機，不再減進行中數）；名額用完的延後。
 
 佇列存在狀態表旁的 `<state 去副檔名>.queue.json`：派工共用選項與每個 issue 的 slug、狀態（queued／dispatched／failed）、
 預估檔案。只含編號、slug、路徑與選項，不含 token 與內文。
@@ -213,10 +213,11 @@ def _estimate(running, cores, mem_total):
 
 
 def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_AUTO, cores=_AUTO, mem_total=_AUTO):
-    """現在還能再開幾個 issue（slots）。直接呼叫 #80 的 resources.collect(cfg)（本機加設定檔中的主機）與
-    resources.can_admit(host, cfg, running=…)：running 只算在派工所在的主機（有 machine 就是該 label，否則本機），
-    其他主機為 0；每台可准入時名額 = recommended_parallel − running，不准入為 0，加總。
-    resources 匯入失敗或 collect 失敗才退回本機估算。"""
+    """現在還能再開幾個 issue（slots）。直接呼叫 #80 的 resources.collect(cfg)（本機加設定檔中的主機）：
+    - 名額只算派工所在的主機（有 machine 就是該 label，否則本機）；其他主機只列出、名額 0，直到 dispatch 能指定主機。
+    - recommended_parallel 以目前可用資源計算，已反映執行中的團隊：can_admit(host, cfg, running=0) 只當過載閘門，
+      准入時名額 = recommended_parallel，不再減去進行中數（避免扣兩次）。
+    resources 匯入失敗或 collect 失敗才退回本機總量估算（總量估算才減進行中數）。"""
     cfg = cfg or {}
     mod = _resources_module() if mod is _AUTO else mod
     collect = collect or (mod.collect if mod else None)
@@ -230,11 +231,10 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
     out, total = [], 0
     for h in hosts:
         here = (h.get("name") == machine) if machine else bool(h.get("local"))
-        r = running if here else 0
-        ok, why = admit(h, cfg, running=r)
-        n = max(0, int(h.get("recommended_parallel") or 0) - r) if ok else 0
+        ok, why = admit(h, cfg, running=0)
+        n = max(0, int(h.get("recommended_parallel") or 0)) if (ok and here) else 0
         total += n
-        out.append({"name": h.get("name"), "admit": bool(ok), "reason": why, "slots": n})
+        out.append({"name": h.get("name"), "dispatch_host": here, "admit": bool(ok), "reason": why, "slots": n})
     return {"slots": total, "source": "resources", "hosts": out}
 
 
