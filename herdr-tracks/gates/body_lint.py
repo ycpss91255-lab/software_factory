@@ -4,11 +4,12 @@
 issue forms 只作用於網頁介面；`gh issue create --body-file` 會繞過它，所以建立前要用這支檢查 body 檔
 （lead_run 啟動前、builder 開 PR 前呼叫）。缺必填段落就拒絕並印出範例。
 
-用法：body_lint.py issue <body 檔> [--kind feature|bug|research]
+用法：body_lint.py issue <body 檔> [--kind feature|bug|research] [--labels <標籤,…>]
       body_lint.py pr <body 檔>
 結束碼：0 通過；1 格式錯誤（輸出錯誤與範例）；2 讀不到檔案。
 
-issue 必填：任務目標、內容、Test seams（feature、bug 需符合 `介面｜抓得到：…｜抓不到：…`；research 可寫「無（…）」）、
+issue 必填：任務目標、內容、Test seams（feature、bug 必填且需符合 `介面｜抓得到：…｜抓不到：…`；research 類免填、有填也不檢查，
+research 由 --kind research 或 --labels 含 research 判定）、
 驗收標準（feature、bug 需有核取方塊）、相關（需含「上層」與 #編號）。標題接受 `##` 與網頁 forms 渲染的 `###`。
 PR 必填：恰好一個 Closes #n，加上 事件、Commit 對照表（需有 SHA）、Test seams、未涵蓋、檢查結果；不得重貼 Red／Green evidence。
 所有內文不得含個資。
@@ -43,23 +44,27 @@ def _privacy(text):
     return ["含個資：" + "、".join(hits)] if hits else []
 
 
+def kind_from_labels(labels, default="feature"):
+    """issue 的標籤含 research 就是研究類（Test seams 免填）；否則沿用 default（feature 或 bug）。"""
+    return "research" if "research" in (labels or ()) else default
+
+
 def check_issue(text, kind="feature"):
     if kind not in KINDS:
         raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
     errs = []
     for title in ISSUE_SECTIONS:
+        if kind == "research" and title == "Test seams":
+            continue   # research 類不改行為，Test seams 免填；有填也不檢查格式
         body = _section(text, title)
         if body is None:
             errs.append(f"缺少「## {title}」段落")
         elif not body or re.fullmatch(r"_no response_", body, re.I):
             errs.append(f"「{title}」段落是空的")
     seam = _section(text, "Test seams")
-    if seam:
-        if kind == "research" and re.match(r"^無[（(]", seam):
-            pass
-        else:
-            _, serrs = seams.parse_seams(text)
-            errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
+    if seam and kind != "research":
+        _, serrs = seams.parse_seams(text)
+        errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
@@ -99,6 +104,7 @@ def main(argv=None):
     ap.add_argument("mode", choices=("issue", "pr"))
     ap.add_argument("file")
     ap.add_argument("--kind", default="feature", choices=KINDS)
+    ap.add_argument("--labels", default="", help="issue 的標籤（逗號分隔）；含 research 就視為研究類，Test seams 免填")
     a = ap.parse_args(argv)
     try:
         with open(a.file, encoding="utf-8") as f:
@@ -106,7 +112,8 @@ def main(argv=None):
     except OSError as e:
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
-    errs = check_issue(text, a.kind) if a.mode == "issue" else check_pr(text)
+    kind = kind_from_labels([x.strip() for x in a.labels.split(",") if x.strip()], a.kind)
+    errs = check_issue(text, kind) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")

@@ -411,17 +411,26 @@ class Runner:
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
 
+    def _is_research(self, issue):
+        """issue 是否掛了 research 標籤；查不到標籤時視為否（維持閘門，不放寬）。"""
+        has = getattr(self.io, "has_label", None)
+        try:
+            return bool(has and has(issue, "research"))
+        except Exception:  # noqa: BLE001
+            return False
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
                 return {"blocker": self.ctx["blocker"]}
             if not self.no_behavior:
-                _, errs = seams.parse_seams(self.io.issue_body(issue))
+                research = self._is_research(issue)   # research 類不改行為：Test seams 免填（#228 追加）
+                _, errs = ([], []) if research else seams.parse_seams(self.io.issue_body(issue))
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
                                          "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = body_lint.check_issue(self.io.issue_body(issue), "bug" if self.branch.startswith("fix/") else "feature")
+                errs = body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
                                          "不能進入 builder 階段，請 owner 對照 skill/templates/issue.md 補齊，"

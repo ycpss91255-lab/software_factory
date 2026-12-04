@@ -21,10 +21,10 @@ body:
     id: seams
     attributes:
       label: Test seams
-      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，格式「介面｜抓得到：…｜抓不到：…」。研究類沒有行為變更時寫「無（研究類，沒有行為變更）」。
-      placeholder: "無（研究類，沒有行為變更）"
+      description: 研究類不改行為，免填。若有要約定的介面，每個 seam 一行，格式「介面｜抓得到：…｜抓不到：…」。
+      placeholder: "免填（研究類，沒有行為變更）"
     validations:
-      required: true
+      required: false
   - type: textarea
     id: acceptance
     attributes:
