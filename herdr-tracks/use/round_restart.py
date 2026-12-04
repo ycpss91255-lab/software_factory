@@ -13,6 +13,7 @@ herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），�
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
@@ -256,3 +257,24 @@ def round_comment(issue, rnd, names, retired, pr=None):
     block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": "", "status": "ok",
              "decisions": [], "blockers": [], "next": "本輪審查結果收齊後依閘門判斷", "task_hash": f"review-round-{rnd}"}
     return handoff.render("\n".join(lines), block)
+
+
+# ---- 審查結果綁定 patch-id（#307）----
+def patch_id(cwd, base_ref, head="HEAD"):
+    """PR diff（merge-base..head）的 patch-id；算不出來（不是 git repo、找不到基底、diff 為空）回傳 None。"""
+    raise NotImplementedError
+
+
+def reusable_verdict(state, rnd, pr, pid):
+    """最近一輪有結果的審查若 PR 與 patch-id 都相同，回傳 (輪次, 結果)；否則 None。"""
+    raise NotImplementedError
+
+
+def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None):
+    """把該輪的 PR、patch-id 與審查結果寫入狀態檔的輪次記錄。"""
+    raise NotImplementedError
+
+
+def reuse_comment(issue, rnd, prev, pid, verdict, pr=None):
+    """沿用上一輪結果時的交接留言。"""
+    raise NotImplementedError

@@ -225,10 +225,11 @@ def _default_sh(argv, timeout=300):
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
-                 ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None):
+                 ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, patch_id_fn=None):
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run   # 每輪重啟（#247）呼叫 herdr 用；測試注入假的
         self.clock = clock or time.time
+        self.patch_id_fn = patch_id_fn   # 審查結果綁定 patch-id（#307）：測試注入；預設在 worktree 計算
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
