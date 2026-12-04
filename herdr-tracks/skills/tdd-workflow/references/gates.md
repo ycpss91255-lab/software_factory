@@ -23,7 +23,7 @@
 | `commit_messages` | 每個 commit 訊息通過 `gates/commit_lint.py`：主旨有 issue 引用，紅、綠、整理的必填本文齊全 | 範本 `skills/tdd-workflow/templates/commit-*.txt`；可裝 `commit-msg.sh` 在本機提早擋下；builder 經 `use/commit_tdd.py` 提交，提交前就先跑同一個檢查（#303） |
 | `refactor_no_test_change` | 主旨含 `（REFACTOR）` 的 commit 沒有動到測試檔 | 檔案層級的代理判斷；斷言層級仍由 reviewer 看 diff |
 | `privacy_clean` | 標題、描述、留言、commit 主旨沒有內網 IP、家目錄路徑、非 noreply 信箱 | 規則與 `tests/test_privacy.py` 一致 |
-| `handoff_schema` | 有交接留言時，JSON 區塊的欄位齊全、`status` 為 `ok`／`blocked`／`failed` | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
+| `handoff_schema` | 有交接留言時，每個作者與角色**最新**的 JSON 區塊都通過 `use/handoff.py` 的 `validate`（與 lead 同一套，#316：欄位齊全、型別與列舉正確、沒有未知欄位與 agent 名稱）。留言不能編輯，所以較新的合格區塊取代同一作者、同一角色較舊的不合格區塊；較舊合格、較新不合格仍失敗。`trusted_authors`（lead_run 傳設定檔 `[forge.accounts]` 的帳號）以外的作者，區塊一律忽略、不算數 | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
 
 尚未實作：「每個 blocker、例外、批准都有對應留言」。它依賴 #124 定義決策記錄的格式，格式定下來才有東西可比對。
 

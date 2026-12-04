@@ -1,7 +1,5 @@
-"""證據記錄在 commit 訊息的任務文字（#226）：builder、tester、reviewer 的任務與 lead_run、JS workflow 兩條路徑一致。"""
-import json
+"""證據記錄在 commit 訊息的任務文字（#226）：builder、tester、reviewer 的任務文字（lead_run）。"""
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,7 +9,6 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import pr_gates  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
-from test_workflow import ACCTS, HARNESS, SCRIPT, base_args, steps  # noqa: E402
 from test_gates import BODY, G, GREEN_MSG, R, RED_MSG, commit, green, pr, red, result  # noqa: E402
 
 
@@ -49,22 +46,6 @@ class PythonRunnerTextTest(unittest.TestCase):
             t = self.r.review_task(axis, 12)
             self.assertIn("commit 訊息", t, axis)
             self.assertIn("留言", t, axis)
-
-
-@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
-class WorkflowTextTest(unittest.TestCase):
-    def test_workflow_builder_and_tester_text(self):
-        a = base_args(accounts=dict(ACCTS, tester="tst"))
-        out = json.loads(subprocess.run(["node", HARNESS, SCRIPT, json.dumps(a)], capture_output=True, text=True).stdout)
-        b = steps(out)["i7-claude-supervisor"]["task"]
-        for needle in ("Red: <紅 commit SHA>", "## Commit 對照表", "建立後不得編輯"):
-            self.assertIn(needle, b, needle)
-        self.assertNotIn("## Red evidence", b)
-        t = steps(out)["i7-claude-tester"]["task"]
-        for needle in ("拋棄式 worktree", "紅 commit 的 SHA", "綠 commit 的 SHA"):
-            self.assertIn(needle, t, needle)
-        self.assertIn("worktree/7/", t)
-        self.assertIn("verify", t)
 
 
 class TableInCommentsTest(unittest.TestCase):

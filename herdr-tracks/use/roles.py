@@ -64,19 +64,22 @@ def kind_for(role, roles):
 
 
 # ---- model／effort：角色 → 設定（未指定 = 該 agent 的預設值，不傳參數）----
-# 可指定設定的角色：[roles] 的角色，加上 tester（沿用 review 的 agent）與 driver（薄驅動，claude）
-AGENT_SETTING_ROLES = tuple(DEFAULT_ROLES) + ("tester", "driver")
+# 可指定設定的角色：[roles] 的角色，加上 tester（沿用 review 的 agent）。
+# driver（原 JS 流程腳本的薄驅動）已移除（#316）：舊設定檔寫了也只警告，不是錯誤
+AGENT_SETTING_ROLES = tuple(DEFAULT_ROLES) + ("tester",)
 _KIND_ROLE_FALLBACK = {"tester": "review"}   # tester 的 agent 沿用 review 角色
-DRIVER_KIND = "claude"
 
 
 def load_agent_settings(cfg):
     """設定檔 [agents.<角色>] 的 model／effort → {角色: {"model": str|None, "effort": str|None}}。
-    空字串視為未指定；未知角色或非字串丟 ValueError。"""
+    空字串視為未指定；非字串丟 ValueError。沒有程式使用的角色鍵（例如已移除的 driver）忽略，
+    並在標準錯誤警告一行（#316）。"""
+    import sys
     given = (cfg or {}).get("agents", {}) or {}
-    for role in given:
-        if role not in AGENT_SETTING_ROLES:
-            raise ValueError(f"未知的 agent 設定角色 {role!r}；可用角色：{', '.join(AGENT_SETTING_ROLES)}")
+    unused = [r for r in given if r not in AGENT_SETTING_ROLES]
+    if unused:
+        print(f"警告：設定檔 [agents] 有沒有程式使用的角色 {', '.join(map(repr, unused))}，已忽略；"
+              f"可用角色：{', '.join(AGENT_SETTING_ROLES)}", file=sys.stderr)
     out = {}
     for role in AGENT_SETTING_ROLES:
         one = given.get(role, {}) or {}
@@ -102,10 +105,7 @@ def settings_for(cfg):
     kinds = load_roles(cfg)
     out = {}
     for role, st in load_agent_settings(cfg).items():
-        if role == "driver":
-            kind = DRIVER_KIND
-        else:
-            kind = kinds[_KIND_ROLE_FALLBACK.get(role, role)]
+        kind = kinds[_KIND_ROLE_FALLBACK.get(role, role)]
         try:
             args = settings_args(kind, st["model"], st["effort"])
         except ValueError as e:

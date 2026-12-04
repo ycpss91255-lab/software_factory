@@ -30,7 +30,7 @@ issue lead（第二層，每個 issue 一位）
 | `init/` | 設定程式：`init.py`、`init_items.py`、`init_templates.py`、`guided.py` |
 | `use/` | 日常程式：`lead_run.py`、`coordinator.py`、`cleanup.py`、`preflight.py`、`use_check.py` 等 |
 | `shared/` | 兩邊共用、只有一份：`init_contract.py`（標記格式與版本契約）、`policy.py`、`trust.py`、`wtlayout.py`、`seams.py`；沒有 SKILL.md，不是 skill |
-| `gates/`、`hooks/`、`workflow/` | 檢查、hook 範本與流程腳本（不分側） |
+| `gates/`、`hooks/` | 檢查與 hook 範本（不分側）；流程只有 `use/lead_run.py` 一個入口（#316） |
 
 init 寫入 `<ws>/.herdr-tracks/init.json`，use 預檢只讀；版本不一致時預檢停下並指向 tdd-workflow-init，不自行修正。測試強制：`tests/test_skill_split.py`。
 
