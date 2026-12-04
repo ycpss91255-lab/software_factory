@@ -84,7 +84,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 | 面向 | 看什麼 | 必答檢查項（`checks`，是／否加一句理由） |
 |---|---|---|
-| Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述）、`single_event` |
+| Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述；改到行為的 PR 在此項附 `rerun`，`red`、`green` 各填 `command`、`exit_code`（紅非 0、綠為 0）、`output` 輸出摘要，缺則由 `lead_run` 轉為 major，#315）、`single_event` |
 | Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit） |
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
