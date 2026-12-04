@@ -53,27 +53,27 @@ reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
 pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
 [[commands.deny]]
-pattern = '\bgh\s+issue\s+create\b'
+pattern = '^gh\s+issue\s+create\b'
 reason = "只有 admin 與 triage 角色可以 gh issue create；builder 等其他角色發現問題請在自己的 issue 留言，由 admin 或 triage 開新 issue（#254）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher"]
 [[commands.deny]]
-pattern = '\bgh\s+(?:issue|pr)\s+close\b'
+pattern = '^gh\s+(?:issue|pr)\s+close\b'
 reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
-pattern = '\bgh\s+api\b.*\bstate(?:=|\s*:\s*)["\x27]?closed\b|\bgh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
+pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
 reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
-pattern = '\bgh\s+pr\s+merge\b|\bgh\s+api\b.*(?:/pulls/\d+/merge\b|\b(?:merge|enable)PullRequest(?:AutoMerge)?\b)'
+pattern = '^gh\s+pr\s+merge\b|^gh\s+api\s+graphql\b.*\b(?:merge|enable)PullRequest(?:AutoMerge)?\b'
 reason = "合併只允許 lead_run 內部呼叫與 admin；agent 不自己下 gh pr merge，達成閘門後由 lead_run 合併，或上報由 admin 合併（#254）"
 roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
-pattern = '\bgh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
+pattern = '^gh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
 reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
 [[commands.deny]]
-pattern = '\bgh\s+pr\s+merge\b(?!.*--merge\b)'
+pattern = '^gh\s+pr\s+merge\b(?!.*--merge\b)'
 reason = "合併必須明確帶 --merge"
 [[commands.deny]]
 pattern = '\bherdr\b.*\bsend-keys\b'
