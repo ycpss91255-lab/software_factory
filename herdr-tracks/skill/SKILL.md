@@ -22,7 +22,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `config.example.toml` 為底，與使用者確認角色分配、forge 帳號、是否用遠端機器（欄位見 `references/config.md`）。設定檔只存帳號名稱，絕不存 token。
 2. **預檢（唯讀）**：`python3 -I tools/preflight.py <config.toml>`。有 ✗ 就把「→」後的補法列給使用者，由使用者決定；不得自行改 SSH 授權、shell 設定或登入帳號。全過才往下（失敗項補法見 `references/preflight.md`）。
 3. **確認 issue**：一個 workflow 只負責一個 issue。大型 issue 先由 owner 帳號拆成 parent／sub-issue，每個 sub-issue 各啟動一個 workflow、各開一個 PR（規則見 `references/rules.md`）。
-4. **啟動**：先 `python3 -I tools/roles.py <設定檔> > resolved.json` 解析角色、帳號與啟動參數（有相對角色共用帳號會以 exit 1 提醒）；再以 Workflow 工具執行 `codex-herdr-tracks`（`herdr-tracks/workflow/`），args 帶 `issue`（只一個）、`resolved` 與 `ws`（一個 issue 一個 `.worktree`，見 `references/worktree.md`），欄位見腳本檔頭註解。**第一次一律加 `dryRun: true`** 看計畫（每個 agent 的名稱、種類、帳號、驅動指令），確認再實跑。大型 issue（`issue.subIssues` 有值）workflow 只回傳拆分提示，標準見 `references/issue-scope.md`。使用者輸入本 skill 視為同意多 agent 流程。
+4. **啟動**：先 `python3 -I tools/roles.py <設定檔> > resolved.json` 解析角色、帳號與啟動參數（有相對角色共用帳號會以 exit 1 提醒）；再以 Workflow 工具執行 `codex-herdr-tracks`（`herdr-tracks/workflow/`），args 帶 `issue`（只一個）、`resolved` 與 `ws`（一個 issue 一個 `worktree/<issue>/<slug>`，見 `references/worktree.md`），欄位見腳本檔頭註解。**第一次一律加 `dryRun: true`** 看計畫（每個 agent 的名稱、種類、帳號、驅動指令），確認再實跑。大型 issue（`issue.subIssues` 有值）workflow 只回傳拆分提示，標準見 `references/issue-scope.md`。使用者輸入本 skill 視為同意多 agent 流程。
 5. **遠端**：`herdr_drive.py` 加 `--machine <label> --ssh-target <user@host> --ssh-key <路徑> --remote-home <絕對路徑> --remote-box <遠端 cwd 底下的相對路徑>`。遠端建置見 `references/remote-windows.md`。
 6. **回報**：在 issue／PR 留言記錄結果，向使用者彙整。
 
@@ -36,7 +36,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/remote-windows.md`：遠端 Windows 電腦完整建置步驟
 - `references/pitfalls.md`：已知的坑
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
-- `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `.worktree/<branch>`）、建立、merge 後清理、遠端佈局
+- `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `worktree/<issue>/<slug>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
 - `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到目標 repo、建立前的格式檢查與 gh 實測行為
 - `references/init-settings.md`：init 設定——model 與 effort 詢問、資料夾信任、`tools/init.py` 框架（dry-run 預設、`--apply --yes` 才寫、冪等、`<ws>/.herdr-tracks/init.json` 標記、項目註冊表介面）

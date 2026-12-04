@@ -67,7 +67,7 @@ class InitTemplatesTest(unittest.TestCase):
         out = self.run_tool()
         self.assertEqual((self.tip(), self.branches(), git(self.src, "worktree", "list")), before)
         self.assertFalse(os.path.exists(os.path.join(self.src, ".github")))
-        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
         for f in tpl_files():
             self.assertIn(f, out)
         self.assertIn("--apply", out)
@@ -83,7 +83,7 @@ class InitTemplatesTest(unittest.TestCase):
         plan = json.loads(self.run_tool("--apply", "--json"))
         self.assertTrue(plan["applied"])
         wt = plan["worktree"]
-        self.assertTrue(wt.startswith(os.path.join(self.ws, ".worktree")))
+        self.assertEqual(wt, os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates"))   # 沒有 issue：第一層用途名 init（#238）
         self.assertNotEqual(plan["branch"], "main")
         for f in tpl_files():
             self.assertTrue(os.path.isfile(os.path.join(wt, ".github", f)), f)
@@ -126,7 +126,7 @@ class InitTemplatesTest(unittest.TestCase):
         self.assertEqual(plan["branch"], "chore/mine")
         self.assertTrue(os.path.isfile(os.path.join(self.src, ".github", "pull_request_template.md")))
         self.assertEqual(git(self.src, "rev-parse", "main"), self.tip("main"))
-        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
 
     def test_existing_branch_name_is_an_error_not_a_reuse(self):
         git(self.src, "branch", "chore/herdr-tracks-templates")

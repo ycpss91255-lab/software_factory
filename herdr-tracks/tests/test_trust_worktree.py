@@ -10,8 +10,8 @@ import trust  # noqa: E402
 from test_trust import AGY, CLAUDE, CODEX, mkhome, read, write  # noqa: E402
 
 WS = "/w/proj_ws"
-WT = "/w/proj_ws/.worktree/feat-1"
-WT2 = "/w/proj_ws/.worktree/feat-2"
+WT = "/w/proj_ws/worktree/1/feat"
+WT2 = "/w/proj_ws/worktree/2/feat"
 
 
 class StrictTest(unittest.TestCase):
@@ -124,15 +124,15 @@ class AutoWorktreeTest(unittest.TestCase):
     def test_dotdot_escape_rejected(self):
         h = mkhome()
         c = self.cfg(f'[workspace]\nws_dir = "{WS}"\n[trust]\nauto_worktrees = true\n')
-        rc, _ = self.run_main(["--path", WS + "/.worktree/../src", "--home", h, "--auto-config", c])
+        rc, _ = self.run_main(["--path", WS + "/worktree/../src", "--home", h, "--auto-config", c])
         self.assertEqual(rc, 2)
 
     def test_custom_roots_and_kinds(self):
         h = mkhome()
-        c = self.cfg('[workspace]\nws_dir = "/r"\nworktree_dir = "wt"\n[trust]\nauto_worktrees = true\nroots = ["/r/wt"]\nkinds = ["claude"]\n')
-        rc, _ = self.run_main(["--path", "/r/wt/a", "--home", h, "--auto-config", c])
+        c = self.cfg('[workspace]\nws_dir = "/r"\n[trust]\nauto_worktrees = true\nroots = ["/r/worktree"]\nkinds = ["claude"]\n')
+        rc, _ = self.run_main(["--path", "/r/worktree/9/a", "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
-        self.assertEqual(trust.state("claude", h, "/r/wt/a", strict=True), "trusted")
+        self.assertEqual(trust.state("claude", h, "/r/worktree/9/a", strict=True), "trusted")
         self.assertFalse(os.path.exists(os.path.join(h, ".codex")))
 
     def test_remove_flag_dry_run_then_apply(self):

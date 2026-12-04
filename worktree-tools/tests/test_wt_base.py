@@ -22,22 +22,22 @@ class AgentDefaultCase(WsCase):
 
 class AddBaseTest(AgentDefaultCase):
     def test_add_uses_origin_head_when_no_wt_base(self):
-        p = self.script("worktree-add.sh", self.ws, "feat/x")
+        p = self.script("worktree-add.sh", self.ws, "feat/1-x")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(os.path.isdir(p.stdout.strip()))
-        self.assertEqual(git(p.stdout.strip(), "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/x")
+        self.assertEqual(git(p.stdout.strip(), "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/1-x")
 
     def test_add_wt_base_overrides(self):
-        p = self.script("worktree-add.sh", self.ws, "feat/y", env={"WT_BASE": "agent"})
+        p = self.script("worktree-add.sh", self.ws, "feat/2-y", env={"WT_BASE": "agent"})
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_add_unknown_wt_base_fails(self):
-        p = self.script("worktree-add.sh", self.ws, "feat/z", env={"WT_BASE": "nope"})
+        p = self.script("worktree-add.sh", self.ws, "feat/3-z", env={"WT_BASE": "nope"})
         self.assertEqual(p.returncode, 1)
 
     def test_add_without_origin_head_reports_how_to_fix(self):
         git(self.src, "remote", "set-head", "origin", "-d")
-        p = self.script("worktree-add.sh", self.ws, "feat/w")
+        p = self.script("worktree-add.sh", self.ws, "feat/4-w")
         self.assertEqual(p.returncode, 1)
         self.assertIn("WT_BASE", p.stderr)
         self.assertNotIn("找不到本機 main", p.stderr)
@@ -45,12 +45,12 @@ class AddBaseTest(AgentDefaultCase):
 
 class PruneBaseTest(AgentDefaultCase):
     def test_prune_detects_merged_into_default_branch(self):
-        p = self.script("worktree-add.sh", self.ws, "feat/m")
+        p = self.script("worktree-add.sh", self.ws, "feat/5-m")
         self.assertEqual(p.returncode, 0, p.stderr)
         path = p.stdout.strip()
         self.commit(path, "f-m", "x")
-        git(path, "push", "-q", "origin", "feat/m")
-        git(self.src, "merge", "-q", "--no-ff", "-m", "merge feat/m", "feat/m")
+        git(path, "push", "-q", "origin", "feat/5-m")
+        git(self.src, "merge", "-q", "--no-ff", "-m", "merge feat/5-m", "feat/5-m")
         git(self.src, "push", "-q", "origin", "agent")
         q = self.script("worktree-prune.sh", self.ws)
         self.assertEqual(q.returncode, 0, q.stderr)

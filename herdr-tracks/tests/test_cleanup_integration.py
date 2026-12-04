@@ -37,7 +37,8 @@ class CleanupIntegrationTest(unittest.TestCase):
     def test_merged_worktree_removed_and_comment_is_relative(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws, src = make_ws(tmp)
-            wt = os.path.join(ws, ".worktree", "feat-7-demo")
+            wt = os.path.join(ws, "worktree", "7", "demo")
+            os.makedirs(os.path.dirname(wt))
             git(src, "worktree", "add", "-q", "-b", "feat/7-demo", wt, "main")
             git(wt, "commit", "--allow-empty", "-m", "work")
             git(wt, "push", "-q", "origin", "feat/7-demo")
@@ -49,14 +50,16 @@ class CleanupIntegrationTest(unittest.TestCase):
             self.assertIn("將刪除", dry["results"][0]["output"])
             res = cleanup.execute(p, cleanup._run, dry_run=False)
             self.assertFalse(os.path.exists(wt))
+            self.assertFalse(os.path.exists(os.path.join(ws, "worktree", "7")), "空的 issue 資料夾要一併移除")
             body = cleanup.render_comment(7, 12, "abc1234", res, ws)
             self.assertNotIn(tmp, body)                               # 沒有絕對路徑
-            self.assertIn(".worktree/feat-7-demo", body)
+            self.assertIn("worktree/7/demo", body)
 
     def test_uncommitted_worktree_is_kept_and_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws, src = make_ws(tmp)
-            wt = os.path.join(ws, ".worktree", "feat-7-demo")
+            wt = os.path.join(ws, "worktree", "7", "demo")
+            os.makedirs(os.path.dirname(wt))
             git(src, "worktree", "add", "-q", "-b", "feat/7-demo", wt, "main")
             git(src, "merge", "-q", "--no-ff", "feat/7-demo", "-m", "merge")
             git(src, "push", "-q", "origin", "main")
@@ -68,6 +71,39 @@ class CleanupIntegrationTest(unittest.TestCase):
             body = cleanup.render_comment(7, 12, "abc1234", res, ws)
             self.assertIn("未提交變更", body)
             self.assertNotIn(tmp, body)
+
+    def test_legacy_worktree_is_still_cleaned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, src = make_ws(tmp)
+            wt = os.path.join(ws, ".worktree", "feat-7-demo")
+            git(src, "worktree", "add", "-q", "-b", "feat/7-demo", wt, "main")
+            git(wt, "commit", "--allow-empty", "-m", "work")
+            git(wt, "push", "-q", "origin", "feat/7-demo")
+            git(src, "merge", "-q", "--no-ff", "feat/7-demo", "-m", "merge")
+            git(src, "push", "-q", "origin", "main")
+            p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE)
+            res = cleanup.execute(p, cleanup._run, dry_run=False)
+            self.assertFalse(os.path.exists(wt))
+            self.assertEqual([r["status"] for r in res["results"] if r["kind"] == "worktree"], ["done"])
+
+    def test_whole_issue_folder_cleaned_with_several_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, src = make_ws(tmp)
+            trees = []
+            for br, slug in (("feat/7-demo", "demo"), ("test/7-verify", "verify")):
+                wt = os.path.join(ws, "worktree", "7", slug)
+                os.makedirs(os.path.dirname(wt), exist_ok=True)
+                git(src, "worktree", "add", "-q", "-b", br, wt, "main")
+                git(wt, "commit", "--allow-empty", "-m", "work")
+                git(wt, "push", "-q", "origin", br)
+                git(src, "merge", "-q", "--no-ff", br, "-m", "merge " + br)
+                trees.append(wt)
+            git(src, "push", "-q", "origin", "main")
+            p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE)
+            res = cleanup.execute(p, cleanup._run, dry_run=False)
+            self.assertEqual([r["status"] for r in res["results"] if r["kind"] == "worktree"], ["done"])
+            for wt in trees + [os.path.join(ws, "worktree", "7")]:
+                self.assertFalse(os.path.exists(wt), wt)
 
 
 if __name__ == "__main__":

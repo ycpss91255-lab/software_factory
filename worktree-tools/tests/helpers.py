@@ -43,7 +43,18 @@ class WsCase(unittest.TestCase):
         self.commit(self.src, "README", "init")
         git(self.src, "push", "-q", "-u", "origin", "main")
         git(self.src, "remote", "set-head", "origin", "main")   # 預設分支由 origin/HEAD 決定（#185）
-        os.makedirs(os.path.join(self.ws, ".worktree"))
+        os.makedirs(os.path.join(self.ws, "worktree"))
+
+    def make_tree(self, branch, issue=None, slug=None, legacy=False):
+        """直接以 git 在指定佈局建立 worktree（不經 worktree-add.sh）。新佈局 <ws>/worktree/<issue>/<slug>，
+        舊佈局 <ws>/.worktree/<分支 / 換成 ->。回傳路徑。"""
+        if legacy:
+            path = os.path.join(self.ws, ".worktree", branch.replace("/", "-"))
+        else:
+            path = os.path.join(self.ws, "worktree", str(issue), slug)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        git(self.src, "worktree", "add", "-q", "-b", branch, path, "main")
+        return path
 
     def commit(self, repo, name, content):
         with open(os.path.join(repo, name), "a", encoding="utf-8") as f:

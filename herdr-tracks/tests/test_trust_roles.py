@@ -22,10 +22,10 @@ class TrustMainRoleTest(unittest.TestCase):
     def test_lead_writes_worktree_and_backs_up(self):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"theme": "x"}))
-        rc, _ = self.run_main(["--path", WS + "/.worktree/feat-1", "--role", "lead", "--ws", WS, "--home", h, "--apply"])
+        rc, _ = self.run_main(["--path", WS + "/worktree/1/feat", "--role", "lead", "--ws", WS, "--home", h, "--apply"])
         self.assertEqual(rc, 0)
         d = json.loads(read(h, CLAUDE))
-        self.assertTrue(d["projects"][WS + "/.worktree/feat-1"]["hasTrustDialogAccepted"])
+        self.assertTrue(d["projects"][WS + "/worktree/1/feat"]["hasTrustDialogAccepted"])
         self.assertTrue([f for f in os.listdir(h) if f.startswith(".claude.json.bak-")])
 
     def test_lead_denied_for_src_and_ws_root_and_writes_nothing(self):
@@ -38,14 +38,14 @@ class TrustMainRoleTest(unittest.TestCase):
 
     def test_lead_without_ws_is_refused(self):
         h = mkhome()
-        rc, _ = self.run_main(["--path", WS + "/.worktree/feat-1", "--role", "lead", "--home", h, "--apply"])
+        rc, _ = self.run_main(["--path", WS + "/worktree/1/feat", "--role", "lead", "--home", h, "--apply"])
         self.assertEqual(rc, 2)
         self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
 
     def test_other_roles_refused(self):
         for r in ("builder", "tester", "reviewer", "researcher", "coordinator", "bogus"):
             h = mkhome()
-            rc, _ = self.run_main(["--path", WS + "/.worktree/feat-1", "--role", r, "--ws", WS, "--home", h, "--apply"])
+            rc, _ = self.run_main(["--path", WS + "/worktree/1/feat", "--role", r, "--ws", WS, "--home", h, "--apply"])
             self.assertEqual(rc, 2, r)
             self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)), r)
 
@@ -78,16 +78,35 @@ class TrustMainRoleTest(unittest.TestCase):
 
     def test_lead_remove_allowed_on_worktree_denied_on_src(self):
         h = mkhome()
-        write(h, CLAUDE, json.dumps({"projects": {WS + "/.worktree/feat-1": {"hasTrustDialogAccepted": True},
+        write(h, CLAUDE, json.dumps({"projects": {WS + "/worktree/1/feat": {"hasTrustDialogAccepted": True},
                                                   WS + "/src": {"hasTrustDialogAccepted": True}}}))
         rc, _ = self.run_main(["--path", WS + "/src", "--role", "lead", "--ws", WS, "--home", h, "--remove", "--apply"])
         self.assertEqual(rc, 2)
         self.assertIn(WS + "/src", json.loads(read(h, CLAUDE))["projects"])
-        rc, _ = self.run_main(["--path", WS + "/.worktree/feat-1", "--role", "lead", "--ws", WS, "--home", h, "--remove", "--apply"])
+        rc, _ = self.run_main(["--path", WS + "/worktree/1/feat", "--role", "lead", "--ws", WS, "--home", h, "--remove", "--apply"])
         self.assertEqual(rc, 0)
         projs = json.loads(read(h, CLAUDE))["projects"]
-        self.assertNotIn(WS + "/.worktree/feat-1", projs)
+        self.assertNotIn(WS + "/worktree/1/feat", projs)
         self.assertIn(WS + "/src", projs)
+
+    def test_lead_refuses_to_write_legacy_worktree_but_may_remove_it(self):
+        h = mkhome()
+        legacy = WS + "/.worktree/feat-1"
+        rc, msg = self.run_main(["--path", legacy, "--role", "lead", "--ws", WS, "--home", h, "--apply"])
+        self.assertEqual(rc, 2)
+        self.assertIn("worktree/<issue>/<slug>", msg)
+        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
+        write(h, CLAUDE, json.dumps({"projects": {legacy: {"hasTrustDialogAccepted": True}}}))
+        rc, _ = self.run_main(["--path", legacy, "--role", "lead", "--ws", WS, "--home", h, "--remove", "--apply"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn(legacy, json.loads(read(h, CLAUDE))["projects"])
+
+    def test_lead_refuses_one_level_and_three_level_paths(self):
+        for p in (WS + "/worktree/1", WS + "/worktree/1/a/b"):
+            h = mkhome()
+            rc, _ = self.run_main(["--path", p, "--role", "lead", "--ws", WS, "--home", h, "--apply"])
+            self.assertEqual(rc, 2, p)
+            self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)), p)
 
     def test_auto_config_implies_lead_and_refuses_src(self):
         h = mkhome()
@@ -97,7 +116,7 @@ class TrustMainRoleTest(unittest.TestCase):
         rc, _ = self.run_main(["--path", WS + "/src", "--auto-config", c, "--home", h])
         self.assertEqual(rc, 2)
         self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
-        rc, _ = self.run_main(["--path", WS + "/.worktree/feat-1", "--auto-config", c, "--home", h])
+        rc, _ = self.run_main(["--path", WS + "/worktree/1/feat", "--auto-config", c, "--home", h])
         self.assertEqual(rc, 0)
 
     def test_default_roots_is_ws_dir(self):

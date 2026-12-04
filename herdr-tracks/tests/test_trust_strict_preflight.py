@@ -9,7 +9,7 @@ import preflight  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402
 
 WS = "/w/proj_ws"
-WT = WS + "/.worktree"
+WT = WS + "/worktree"
 
 
 def rows_for(home, ws, **kw):
@@ -21,7 +21,7 @@ def rows_for(home, ws, **kw):
 class StrictCheckTest(unittest.TestCase):
     def test_parent_record_does_not_count_for_worktree_path(self):
         h = home_with(claude=json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
-        rows = rows_for(h, WS + "/.worktree/feat-1")
+        rows = rows_for(h, WS + "/worktree/1/feat")
         self.assertFalse(rows[0][0])
 
     def test_exact_record_passes(self):

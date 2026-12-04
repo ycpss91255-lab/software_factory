@@ -43,6 +43,13 @@ class SrcTrustCheckTest(unittest.TestCase):
         rows = [r for r in trust_rows(h) if "src" in r[1]]
         self.assertTrue(rows[0][0])
 
+    def test_collect_checks_trust_of_the_new_worktree_root(self):
+        h = home_with()
+        rows = [r for r in trust_rows(h) if "worktree" in r[1]]
+        self.assertTrue(rows)
+        self.assertTrue(all(WS + "/worktree" in r[2] for r in rows), rows)
+        self.assertFalse(any(".worktree" in r[2] for r in rows), rows)
+
     def test_workspace_root_fix_uses_init_role(self):
         h = home_with()
         rows = [r for r in trust_rows(h) if "src" not in r[1] and "worktree" not in r[1]]

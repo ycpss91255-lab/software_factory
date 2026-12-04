@@ -15,8 +15,8 @@ args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專
 {
   repo: '<org>/<repo>', base: 'main', workspace: 'w1',
   cwd: '<工作目錄>',                     // agent 的工作目錄
-  ws: '<name>_ws',                       // 可省略，預設同 cwd；佈局 <ws>/src（只放 main）與 <ws>/.worktree/<branch>（#26、#105）
-  wtDir: '.worktree',                    // 可省略；worktree 目錄名（單一目錄名）
+  ws: '<name>_ws',                       // 可省略，預設同 cwd；佈局 <ws>/src（只放 main）與 <ws>/worktree/<issue>/<slug>（#26、#105、#238）
+  wtDir: 'worktree',                     // 可省略；固定為 worktree（其他值報錯，#238）
   wtAdd: '<tools>/worktree-add.sh',      // 可省略；#35 的建立腳本，沒給就用等價的 git 指令
   wtPrune: '<tools>/worktree-prune.sh',  // 可省略；#36 的清理腳本，merge 後由 admin 執行
   repoDir: '<name>_ws/src',              // 可省略，預設 <ws>/src
@@ -59,9 +59,9 @@ const workspace = A.workspace || 'w1'
 const cwd = A.cwd
 if (!cwd) throw new Error('缺少 cwd（agent 的工作目錄）')
 const ws = A.ws || cwd
-const wtDir = A.wtDir || '.worktree'
-if (!/^[A-Za-z0-9._-]+$/.test(wtDir) || wtDir === '.' || wtDir === '..') {
-  throw new Error(`wtDir 必須是單一目錄名（不含 / 與 ..）：${wtDir}`)
+const wtDir = A.wtDir || 'worktree'
+if (wtDir !== 'worktree') {
+  throw new Error(`wtDir 固定為 worktree（路徑必須是 <ws>/worktree/<issue>/<slug>，#238）：${wtDir}`)
 }
 const repoDir = A.repoDir || `${ws}/src`
 const box = A.box || `${ws}/.box`
@@ -76,14 +76,15 @@ const supAcct = ACCT.supervisor
 
 // ---- 佈局（#26、#105）：一個 issue 一條 feature branch、一個 worktree；src 只放 main ----
 const branch = `${branchType}/${n}-${I.slug}`
-const dirName = branch.replace(/\//g, '-')
-const wtPath = `${ws}/${wtDir}/${dirName}`
-const envPrefix = wtDir !== '.worktree' && !A.machine ? `WT_DIR_NAME=${wtDir} ` : ''
+// 新結構（#238）：<ws>/worktree/<issue>/<slug>/，第二層必有；slug 就是分支描述的部分（分支 fix/1073-review → worktree/1073/review）
+const issueDir = String(n)
+const slug = I.slug
+const wtPath = `${ws}/${wtDir}/${issueDir}/${slug}`
 const addCmd = A.wtAdd
-  ? `${envPrefix}${A.wtAdd} ${ws} ${branch}`
-  : `git -C ${repoDir} fetch origin ${base} && git -C ${repoDir} worktree add ${wtPath} -b ${branch} origin/${base}`
+  ? `${A.wtAdd} ${ws} ${branch}`
+  : `mkdir -p ${ws}/${wtDir}/${issueDir} && git -C ${repoDir} fetch origin ${base} && git -C ${repoDir} worktree add ${wtPath} -b ${branch} origin/${base}`
 const pruneCmd = A.wtPrune
-  ? `${envPrefix}${A.wtPrune} ${ws} --branch ${branch}`
+  ? `${A.wtPrune} ${ws} --issue ${n}`
   : `git -C ${repoDir} worktree remove ${wtPath} && git -C ${repoDir} branch -d ${branch}`
 
 // 各角色的 model／effort（#117）：未指定就不傳旗標，由各 agent 的預設值決定；薄驅動預設 sonnet／low
@@ -273,7 +274,7 @@ ${seamBlock() ? seamBlock().split('\n').slice(0, -1).join('\n') + '\n檢查測�
 function testerTask(build) {
   return `${RULES}
 你是 PR ${build.pr}（issue #${I.number}）的 tester，帳號 ${ACCT.tester}（與 builder 立場相對，不是 builder 的帳號）。獨立驗證，不信任 builder 的自述：
-1. 在拋棄式 worktree（${ws}/${wtDir}/ 底下另一個乾淨的 worktree，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。同時自己跑測試與驗收項目。
+1. 在拋棄式 worktree（在 ${ws}/${wtDir}/${issueDir}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify 之類的名稱，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。同時自己跑測試與驗收項目。
 2. 另外試至少三個 builder 沒涵蓋的邊界或反例。
 3. 只讀不改：不修改 PR 分支、不操作 builder。
 實作摘要：${build.summary}
@@ -322,7 +323,7 @@ function buildPlan() {
   return {
     kind: 'implement', steps, driver: DRIVER, ...(blocked ? { blocked } : {}),
     conditional: [{ name: supName, phase: 'Fix', when: '有 blocker/major 的 review 或 tester 意見時，由同一個 supervisor 驅動 builder 逐條修正（同樣 TDD）' }],
-    worktree: { ws, dir: wtDir, branch, dirName, path: wtPath, src: repoDir, add: addCmd },
+    worktree: { ws, dir: wtDir, branch, issueDir, slug, path: wtPath, src: repoDir, add: addCmd },
     audit: {
       fetch: `GH_TOKEN=$(gh auth token --user ${ACCT.admin || '<admin>'}) gh api repos/${A.repo}/issues/${n}/comments --paginate --jq '[.[].body]' > ${box}/i${n}.comments.json`,
       command: `python3 -I ${toolsDir}decisions.py audit --comments-file ${box}/i${n}.comments.json`,

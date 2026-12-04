@@ -20,7 +20,14 @@ class TrustCleanupTest(unittest.TestCase):
         self.assertEqual(item["command"][:2], ["python3", "<tools>/trust.py"])
         self.assertIn("--remove", item["command"])
         self.assertIn("--apply", item["command"])
-        self.assertEqual(item["command"][item["command"].index("--path") + 1], "<ws>/.worktree/feat-7-demo")
+        self.assertEqual(item["command"][item["command"].index("--path") + 1], "<ws>/worktree/7/demo")
+
+    def test_legacy_tree_trust_is_also_removed_when_it_exists(self):
+        legacy = "<ws>/.worktree/feat-7-demo"
+        p = mkplan(trust_script="<tools>/trust.py", isdir=lambda x: x == legacy)
+        paths = [i["command"][i["command"].index("--path") + 1] for i in p["items"] if i["kind"] == "trust"]
+        self.assertEqual(paths, ["<ws>/worktree/7/demo", legacy])
+        self.assertTrue(all("--role" in i["command"] and "lead" in i["command"] for i in p["items"] if i["kind"] == "trust"))
 
     def test_dry_run_does_not_run_trust_step(self):
         p = mkplan(trust_script="<tools>/trust.py")

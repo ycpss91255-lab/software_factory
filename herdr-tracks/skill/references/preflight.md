@@ -28,9 +28,11 @@ python3 -I tools/preflight.py herdr-tracks.toml
 | merge 後自動刪除分支 | repo 沒開啟 `delete_branch_on_merge`：遠端 head 分支合併後會殘留。請 owner 到 Settings → General → Pull Requests 勾選 Automatically delete head branches（預檢不修改設定）。讀不到設定或權限不足時顯示「無法判定」並視為通過。分工：**遠端分支由平台刪，本機 worktree 與分支由 `worktree-prune.sh` 刪**（#36、#114） |
 | `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
 | 佈局：src 是 git 工作樹 | 有設定 `[workspace] ws_dir` 才檢查。`<name>_ws/src` 不存在或不是 git 工作樹：把 repo clone 到 `<name>_ws/src`（只放預設分支），或修正 `ws_dir` |
-| 佈局：src 在 `<預設分支>` 且沒有未提交變更 | 預設分支以 `[workspace] default_branch` 優先，否則用 admin 帳號查 repo 的預設分支（#165；software_factory 的預設分支是 `agent`，不是 `main`）。src 只放最新預設分支，不在 src 修改或 commit：把變更移到 `.worktree/<branch>`，src 回到預設分支 |
+| 佈局：src 在 `<預設分支>` 且沒有未提交變更 | 預設分支以 `[workspace] default_branch` 優先，否則用 admin 帳號查 repo 的預設分支（#165；software_factory 的預設分支是 `agent`，不是 `main`）。src 只放最新預設分支，不在 src 修改或 commit：把變更移到 `worktree/<issue>/<slug>`，src 回到預設分支 |
 | 佈局：src 在預設分支且沒有未提交變更（無法判定） | 查不到預設分支（沒設 `default_branch`，且 admin 帳號讀不到 repo）。不比對分支名，只檢查沒有未提交變更，不算失敗；在 `[workspace]` 設定 `default_branch` 即可消除 |
-| 佈局：worktree 都在 .worktree 底下 | 有 worktree 建在 `<name>_ws/.worktree/` 以外：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的 |
+| 佈局：worktree 都在 worktree/<issue>/<slug> 底下 | 有 worktree 不在 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層）：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的（#238） |
+| 佈局：worktree 第一層與分支的 issue 編號一致 | 第一層是分支描述裡的編號；用 `worktree-add.sh` 重建 |
+| 佈局：仍有舊結構 .worktree/<分支> 的 worktree（過渡期） | 資訊列，不算失敗：舊結構的 worktree 合併後以 `worktree-prune.sh` 清理，新建一律用新位置 |
 | 佈局：worktree 目錄名與分支名一致 | 目錄名必須是分支名且 `/` 轉 `-`：用 `worktree-add.sh` 重建 |
 | forge：gitlab | 尚未實作（#91） |
 | herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
@@ -47,7 +49,7 @@ python3 -I tools/preflight.py herdr-tracks.toml
 
 ## 資料夾信任（#160）
 
-有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：**只認路徑本身**有記錄才算 ✓（上層有記錄不算，#168）；工作區根與 `src`（lead 的工作目錄，#180）各一列，補法是 owner 的 init 步驟（`trust.py --role init --ws <ws> --path …`）；`.worktree` 根目錄另看 `[trust] auto_worktrees`：開啟 ✓（建立 worktree 時自動信任），未開啟 ✗ 並提示補法。沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
+有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：**只認路徑本身**有記錄才算 ✓（上層有記錄不算，#168）；工作區根與 `src`（lead 的工作目錄，#180）各一列，補法是 owner 的 init 步驟（`trust.py --role init --ws <ws> --path …`）；`<ws>/worktree` 根目錄另看 `[trust] auto_worktrees`：開啟 ✓（建立 worktree 時自動信任），未開啟 ✗ 並提示補法。沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
 
 ## 行為保證
 
