@@ -40,6 +40,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
 - `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到目標 repo、建立前的格式檢查與 gh 實測行為
 - `references/init-settings.md`：init 設定——model 與 effort 詢問、資料夾信任、`tools/init.py` 框架（dry-run 預設、`--apply --yes` 才寫、冪等、`<ws>/.herdr-tracks/init.json` 標記、項目註冊表介面）、引導式設定（`tools/guided.py`：缺少就在 TTY 逐題詢問使用者、無 TTY 輸出待回答清單、agent 環境拒絕代答）
+- `references/preflight.md` 的「use 預檢」：issue team 啟動前由 `tools/use_check.py` 唯讀讀 `init.json`，缺項、損毀、版本落後都擋或警告（lead_run 與 coordinator dispatch 共用，結束碼 6，沒有略過旗標）
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（不自動安裝，由使用者決定）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報

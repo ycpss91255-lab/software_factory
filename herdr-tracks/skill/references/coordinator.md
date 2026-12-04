@@ -73,3 +73,4 @@ agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。
 - 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。
+- `dispatch` 啟動前先過 use 預檢（#251）：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成就回結束碼 6（有別於派工失敗的 5），不開 tab、不呼叫 herdr、不動狀態表；stdout 的 JSON（`status: init-incomplete`）列出缺項與 init 指令範例。沒有略過旗標，細節見 `preflight.md`「use 預檢」。

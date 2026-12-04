@@ -1,0 +1,109 @@
+"""use 預檢（#251）：唯讀讀 init 標記；無標記、損毀、缺項、未完成都擋下，全部完成才放行；任何失敗都 fail-closed。"""
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import init  # noqa: E402
+import use_check  # noqa: E402
+from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
+
+
+class CheckTest(WsCase):
+    def assertReadOnly(self, fn):
+        before = snapshot(self.tmp)
+        out = fn()
+        self.assertEqual(snapshot(self.tmp), before, "預檢不得寫入任何東西")
+        return out
+
+    def check(self):
+        return self.assertReadOnly(lambda: use_check.check(self.ws))
+
+    def test_all_done_passes(self):
+        complete_marker(self.ws)
+        r = self.check()
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["blocked"])
+        self.assertEqual(r["problems"], [])
+        self.assertEqual(r["missing"], [])
+
+    def test_absent_marker_blocks_and_says_run_init(self):
+        r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertFalse(r["ok"])
+        self.assertIn("不存在", "".join(r["problems"]))
+        self.assertIn(f"init.py --ws {self.ws}", r["hint"])
+        self.assertIn("--apply --yes", r["hint"])
+
+    def test_corrupt_marker_blocks_and_is_not_touched(self):
+        os.makedirs(os.path.dirname(init.marker_path(self.ws)))
+        for raw in ("{不是 json", "[]", json.dumps({"schema": 1}), json.dumps({"schema": 9, "skill_version": "0.1.0", "items": {}})):
+            with open(init.marker_path(self.ws), "w", encoding="utf-8") as f:
+                f.write(raw)
+            r = self.check()
+            self.assertTrue(r["blocked"], raw)
+            self.assertIn("損毀", "".join(r["problems"]), raw)
+        self.assertEqual(os.listdir(os.path.dirname(init.marker_path(self.ws))), ["init.json"])   # 沒有備份檔
+
+    def test_item_missing_from_marker_is_listed(self):
+        names = [i.name for i in init.items()]
+        complete_marker(self.ws, drop=[names[0]])
+        r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertEqual(r["missing"], [names[0]])
+        self.assertIn(names[0], "".join(r["problems"]))
+
+    def test_not_done_states_are_listed(self):
+        names = [i.name for i in init.items()]
+        complete_marker(self.ws, states={names[0]: "missing", names[1]: "conflict"})
+        r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertEqual(sorted(r["missing"]), sorted(names[:2]))
+
+    def test_item_version_lower_than_registry_blocks(self):
+        it = init.items()[0]
+        complete_marker(self.ws, versions={it.name: it.version - 1 or 0})
+        r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertIn(it.name, r["missing"])
+
+    def test_invalid_entry_in_marker_blocks(self):
+        complete_marker(self.ws)
+        d = json.load(open(init.marker_path(self.ws), encoding="utf-8"))
+        d["items"][init.items()[0].name] = {"version": "x", "state": "done"}
+        json.dump(d, open(init.marker_path(self.ws), "w", encoding="utf-8"))
+        r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertTrue(r["problems"])
+
+    def test_missing_ws_blocks(self):
+        r = use_check.check(os.path.join(self.tmp, "none_ws"))
+        self.assertTrue(r["blocked"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "none_ws")))
+
+    def test_fail_closed_when_registry_cannot_load(self):
+        complete_marker(self.ws)
+        with mock.patch.object(init, "items", side_effect=RuntimeError("壞了")):
+            r = self.check()
+        self.assertTrue(r["blocked"])
+        self.assertIn("壞了", "".join(r["problems"]))
+
+    def test_fail_closed_when_marker_loader_raises(self):
+        complete_marker(self.ws)
+        with mock.patch.object(init, "load_marker", side_effect=PermissionError("讀不到")):
+            r = self.check()
+        self.assertTrue(r["blocked"])
+
+    def test_never_runs_item_checks(self):
+        """與完整環境檢查分開：預檢只讀標記，不呼叫任何項目的 check。"""
+        complete_marker(self.ws)
+        with mock.patch.object(init, "evaluate", side_effect=AssertionError("不得執行項目檢查")), \
+                mock.patch.object(init, "run", side_effect=AssertionError("不得執行 init")):
+            self.assertTrue(use_check.check(self.ws)["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

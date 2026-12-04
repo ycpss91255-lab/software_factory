@@ -33,6 +33,7 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
 | 3 | needs-decision（已上報） | 結束，等 owner 決定 |
 | 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；信任資料夾的提示不代按，回報使用者（#160）；處理後以相同指令重跑 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
+| 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
 ## 啟動（全部用 herdr）
 coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：

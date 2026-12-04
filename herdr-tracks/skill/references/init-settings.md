@@ -154,3 +154,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 | `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
 
 註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後重跑 `init.py --apply --yes` 會把該項目記為 done 並更新標記。
+
+## use 預檢（#251）
+
+init 完成後，issue team 啟動前由 `tools/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 `preflight.md`「use 預檢」。

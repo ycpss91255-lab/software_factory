@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
+import use_check  # noqa: E402
 
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
@@ -487,13 +488,22 @@ def main(argv=None, run=None, launcher=None, now=None):
         try:
             import tomllib
             with open(a.config, "rb") as f:
-                resolved = roles.resolve_all(tomllib.load(f))
+                cfg = tomllib.load(f)
+            resolved = roles.resolve_all(cfg)
             gh_user = resolved["accounts"].get("lead")
             if not gh_user:
                 raise ValueError("設定缺少 lead 帳號")
         except (OSError, ValueError) as e:
             _emit({"error": f"設定檔有誤：{e}"})
             return 1
+        try:    # use 預檢（#251）：與 lead_run 共用同一個 gate，在任何 herdr 呼叫與狀態表寫入之前；沒有略過旗標
+            rc, pre = use_check.gate(a.ws, cfg)
+        except ValueError as e:
+            _emit({"error": f"設定檔有誤：{e}"})
+            return 1
+        if rc:
+            _emit(use_check.blocked_payload(pre))
+            return rc
         if launcher is None:
             import lead
             launcher = lead.launch
