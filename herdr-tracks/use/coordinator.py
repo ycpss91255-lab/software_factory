@@ -51,7 +51,8 @@ def watch(n, run, machine=None, timeout_ms=600000):
 
 
 def forward_reply(n, text, run, machine=None):
-    """使用者的決定原文轉給 lead；記錄決策留言由 lead 負責（#124）。"""
+    """使用者的決定原文轉給 lead；記錄決策留言由 lead 負責（#124）。
+    上報後的決定（#296）：text 用 lead_run_command(..., decision=<原文>) 組出的指令，lead 照原樣執行即可接續。"""
     return run(_h(machine, ["agent", "prompt", lead_name(n), text]))
 
 
@@ -242,9 +243,10 @@ def refresh(n, run, machine, table, now, report_file=None):
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None,
-                     skip_issue_lint=None, abandon=None):
+                     skip_issue_lint=None, abandon=None, decision=None):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。
-    abandon（#243）：放棄這個 issue 的原因；有值就加 --abandon（只允許 PR 已關閉未合併或尚無 PR）。"""
+    abandon（#243）：放棄這個 issue 的原因；有值就加 --abandon（只允許 PR 已關閉未合併或尚無 PR）。
+    decision（#296）：上報後使用者的決定原文；有值就加 --decision，由 lead_run 記錄、移除上報標籤並重新派工。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
@@ -262,6 +264,8 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
         parts += ["--skip-issue-lint"] + ([q(skip_issue_lint)] if skip_issue_lint else [])
     if abandon is not None:
         parts += ["--abandon", q(abandon)]
+    if decision is not None:
+        parts += ["--decision", q(decision)]
     if report_file:
         parts += ["--report-file", q(report_file)]   # 最終回報行寫在這裡，coordinator 讀它（#206）
     return " ".join(parts)
