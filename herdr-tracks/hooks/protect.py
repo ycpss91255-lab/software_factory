@@ -98,14 +98,17 @@ def decide(command):
     """回傳判定與可顯示的理由。"""
     for segment in _split(command):
         words = _canon_tokens(segment)
-        if words and words[:3] == ["gh", "pr", "merge"] and "--admin" in words[3:]:
+        if not words:
+            continue
+        executable, *args = words
+        if executable == "gh" and args[:2] == ["pr", "merge"] and "--admin" in args[2:]:
             return "deny", "禁止使用 --admin 合併"
-        if words and words[:2] == ["gh", "api"]:
-            verdict, reason = _check_api(words[2:])
+        if executable == "gh" and args[:1] == ["api"]:
+            verdict, reason = _check_api(args[1:])
             if verdict == "deny":
                 return verdict, reason
-        if words and os.path.basename(words[0]) == "git":
-            args = _git_args(words[1:])
+        if os.path.basename(executable) == "git":
+            args = _git_args(args)
             if args[:1] == ["push"]:
                 verdict, reason = _check_push(args[1:])
                 if verdict == "deny":
