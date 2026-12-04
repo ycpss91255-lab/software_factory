@@ -253,7 +253,7 @@ class PolicyTest(unittest.TestCase):
 class ContractTest(Base):
     def test_required_items_and_version_bump(self):
         self.assertEqual(init_contract.REQUIRED_ITEMS[NAME], 1)
-        self.assertEqual(init_contract.compare_versions(init_contract.skill_version(), "0.3.0"), 0)
+        self.assertGreaterEqual(init_contract.compare_versions(init_contract.skill_version(), "0.3.0"), 0)
 
     def test_use_precheck_blocks_a_marker_without_the_item_and_passes_a_complete_one(self):
         complete_marker(self.ws, drop=[NAME])

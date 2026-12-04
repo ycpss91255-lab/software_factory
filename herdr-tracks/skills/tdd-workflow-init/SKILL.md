@@ -1,6 +1,6 @@
 ---
 name: tdd-workflow-init
-version: 0.3.0
+version: 0.4.0
 description: tdd-workflow 的一次性設定：在 `<ws>` 工作區預先信任資料夾、在目標 repo 建立 issue／PR 模板、設定既有 issue 豁免門檻，結果記在 `<ws>/.herdr-tracks/init.json`；也負責安裝兩個 skill。使用者在終端機互動執行，同意只能來自終端機輸入，agent 只看 dry-run 計畫。觸發情境：第一次設定、設定缺項、tdd-workflow 預檢失敗、版本落後、換機器、換 repo、換帳號、安裝 skill。
 ---
 
@@ -8,7 +8,7 @@ description: tdd-workflow 的一次性設定：在 `<ws>` 工作區預先信任�
 
 tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第一次設定、設定缺項或預檢要求重跑時使用；日常派工與執行在 `tdd-workflow`，這個 skill 不啟動任何 issue team。
 
-程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`init_sandbox_image.py` 沙箱映像項目、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#281、#287、#292。
+程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`init_sandbox_image.py` 沙箱映像項目、`init_agents_md.py` 目標 repo 的 AGENTS.md 項目、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`agents_md.py` AGENTS.md 判定、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#281、#287、#292、#333。
 
 ## 規則
 

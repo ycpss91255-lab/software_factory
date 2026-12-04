@@ -100,6 +100,9 @@ class CheckTest(Base):
         os.makedirs(os.path.join(ws, "src"))
         self.assertEqual(init_agents_md.check(init.Context(ws, self.home)).state, "conflict")
 
+    def test_every_inspect_code_has_a_message(self):
+        self.assertEqual(set(agents_md.CODES) - {"ok"}, set(init_agents_md.MESSAGES))
+
     def test_fingerprint_follows_content(self):
         self.layout("# a\n")
         a = self.check().fingerprint

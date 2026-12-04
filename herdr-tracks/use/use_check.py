@@ -3,6 +3,8 @@
 
 Separate from preflight.py: this runs no item's check (it does not look at trust, templates, accounts or remotes) and trusts only the marker init wrote;
 whether the marker matches the real environment is the job of init.py (dry-run) and preflight.py, not repeated in the use preflight.
+The one exception (#333): it reads <ws>/src/AGENTS.md and compares its fingerprint with the one init recorded for the agents-md item;
+a change, or a file that no longer passes the layout rules, is only a warning (never blocks) asking the user to review it and rerun init.
 Read-only throughout: it writes no marker, backs up no corrupt marker, and creates no file or folder.
 
 fail-closed: unreadable, unparsable, a registry that fails to load, or a version string that cannot be compared are all treated as not finished.
@@ -103,7 +105,23 @@ def _check(ws, outdated):
             problems.append(msg + " (config [init] outdated = \"block\", blocking)")
         else:
             warnings.append(msg + " (config [init] outdated = \"warn\", warning only)")
+    warnings += _agents_md_warnings(ws, m["items"].get("agents-md"))
     return _result(ws, bool(problems), problems, warnings, missing, outdated=lag)
+
+
+def _agents_md_warnings(ws, entry):
+    """Non-blocking (#333): compare the current AGENTS.md fingerprint with the one init recorded; no recorded fingerprint means nothing to compare."""
+    import agents_md
+    if not entry or entry["state"] != "done" or not entry.get("fingerprint"):
+        return []
+    state, code, fp = agents_md.inspect(os.path.join(ws, "src"))
+    if state != "done":
+        return [f"src/AGENTS.md no longer passes the layout check ({code}) since init confirmed it; "
+                f"fix it by PR, then rerun init to reconfirm: {_init_cmd(ws)} (warning only)"]
+    if fp != entry["fingerprint"]:
+        return [f"src/AGENTS.md changed since init confirmed it (recorded {entry['fingerprint'][:19]}..., now {fp[:19]}...); "
+                f"review the new principles, then rerun init to reconfirm: {_init_cmd(ws)} (warning only)"]
+    return []
 
 
 def gate(ws, cfg, err=None):
