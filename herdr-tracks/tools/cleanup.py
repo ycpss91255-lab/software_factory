@@ -119,11 +119,13 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         rw = remote_worktree.replace("/", "\\")
         parts = rw.strip("\\").split("\\")
         if "worktree" in parts and len(parts) - parts.index("worktree") == 3:   # ...\worktree\<issue>\<slug>（#238）
-            parent = "\\".join(parts[:-1])
             items.append({"kind": "remote_worktree", "id": remote_worktree, "name": rw,
-                          # 刪完 slug 後，issue 資料夾空了就以非遞迴的 rmdir 移除（非空會失敗而保留）
-                          "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}" & rmdir "{parent}" 2>nul'],
+                          "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}"'],
                           "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
+            parent = "\\".join(parts[:-1])
+            # 空的 issue 資料夾以非遞迴 rmdir 盡力移除：同 issue 還有別的 worktree 時會失敗而保留，這不算清理失敗
+            items.append({"kind": "remote_issue_dir", "id": parent, "name": parent, "best_effort": True,
+                          "command": ["ssh", *opts, ssh_target, f'rmdir "{parent}" 2>nul']})
         elif "\\.worktree\\" in rw:   # 過渡期：舊結構 .worktree\<分支>；只允許刪 worktree 底下的資料夾，絕不動 src
             items.append({"kind": "remote_worktree", "id": remote_worktree, "name": rw,
                           "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}"'],
@@ -185,7 +187,7 @@ def _delete_verified(it, run):
 
 def _worktree_gone(out, exists):
     """worktree-prune.sh 宣稱「已刪除：<路徑>」「已移除空資料夾：<路徑>」的路徑必須真的不存在；保留的項目（警告）不算失敗。"""
-    left = [ln.split("：", 1)[1].split("（分支")[0].strip() for ln in out.splitlines() if ln.startswith(("已刪除：", "已移除空資料夾："))]
+    left = [ln.split("：", 1)[1].split("（")[0].strip() for ln in out.splitlines() if ln.startswith(("已刪除：", "已移除空資料夾："))]
     still = [x for x in left if x and exists(x)]
     return still
 
@@ -225,7 +227,7 @@ def execute(p, run, dry_run=True, remove=os.remove, exists=os.path.exists):
                         rc, out = 1, "；".join(f"{x} {STILL_EXISTS}" for x in still)
         except Exception as e:   # 單項例外也不中止其餘清理，記錄成失敗
             rc, out = 1, f"{type(e).__name__}：{e}"
-        results.append({**base, "status": "done" if rc == 0 else "failed", "output": out})
+        results.append({**base, "status": "done" if (rc == 0 or it.get("best_effort")) else "failed", "output": out})
     return {"results": results, "skipped": p["skipped"]}
 
 
@@ -240,7 +242,7 @@ def render_comment(issue, pr, head_sha, result, ws):
     """清理留言：人看的清單 + 機器可讀區塊（phase=cleanup）。"""
     lines = [f"workflow 完成後的清理結果（issue #{issue}，PR #{pr}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
-             "trust": "資料夾信任記錄", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "local_files": "driver 狀態與結果檔"}
+             "trust": "資料夾信任記錄", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔"}
     failed = [r for r in result["results"] if r["status"] == "failed"]
     for kind, title in names.items():
         rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]

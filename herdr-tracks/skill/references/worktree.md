@@ -75,6 +75,8 @@ PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`�
 ```
 
 - `--issue` 清理該 issue 整個資料夾（含過渡期舊結構中屬於該 issue 的 worktree）；每一棵仍各自檢查是否已併入、有無未提交與未推送內容，不符合的保留並警告。全部清完後，空的 `worktree/<issue>/` 以 `rmdir` 移除（只移除空資料夾，不用 `rm -rf`），並驗證路徑已不存在。
+- tester 的拋棄式驗證樹放在同一個 issue 資料夾下（第二層 slug 用 `verify`，detached）；`--issue` 會一併清理它（沒有分支可刪，仍守未提交與未推送條件），issue 資料夾才清得空。
+- 舊結構的輸出行加註「舊結構」。
 - 只想清一個分支時用 `--branch <分支>`（新舊位置都找得到）。
 
 - 只清已併入預設分支的 worktree 與本機分支；有未提交變更或未推送提交的不刪（#36）。
