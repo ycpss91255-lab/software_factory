@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
+from fake_herdr import FakeHerdr  # noqa: E402
 
 RESOLVED = {
     "roles": {"coding": "codex", "supervise": "claude", "review": "claude", "triage": "claude", "research": "agy"},
@@ -97,6 +98,7 @@ def make(tmp, **kw):
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
                prune="/t/worktree-prune.sh", add="/t/worktree-add.sh")
     cfg.update(kw)
+    cfg.setdefault("herdr_run", FakeHerdr())   # 每輪重啟（#247）要呼叫 herdr：測試一律用假的，絕不碰真實 herdr
     io = cfg.pop("io", None) or FakeIO()
     r = lead_run.Runner(io=io, drive=drive, sh=sh, snapshot=io.pr_snapshot, **cfg)
     return r, drive, cmds
