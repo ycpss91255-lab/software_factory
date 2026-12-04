@@ -48,7 +48,9 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
                 rid = int(args[1].rsplit("/", 1)[1])
                 return 0, json.dumps(next(r for r in rulesets if r["id"] == rid)), ""
             if args[1].endswith("/rules/branches/main"):
-                return 0, json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]), ""
+                return 0, json.dumps([{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}},
+                                      {"type": "non_fast_forward"},
+                                      {"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]), ""   # #313
             return 0, json.dumps({"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}), ""
         if args[0] == "api":
             head = "HTTP/2.0 200 OK\r\n" + (f"X-Oauth-Scopes: {scopes}\r\n" if scopes is not None else "")
@@ -204,7 +206,7 @@ class PermissionTest(unittest.TestCase):
         self.assertIn("權限 admin=a1", names(self._local(cfg, perms={"a1": "MAINTAIN"}), False))
 
     def test_supervisor_default_triage_and_override(self):
-        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3"})
+        f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3", "reviewer": "a2"})
         self.assertEqual(names(self._local({"forge": f}), False), [])
         self.assertIn("權限 supervisor=a3", names(self._local({"forge": f}, perms={"a3": "READ"}), False))
         f2 = dict(f, min_permission={"supervisor": "READ"})
@@ -430,7 +432,7 @@ class SeparationPreflightTest(unittest.TestCase):
         self.assertTrue(any("reviewer" in n for n in bad))
 
     def test_no_new_failure_without_tester(self):
-        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1"})
+        rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1", "reviewer": "r1"})
         self.assertEqual([n for n in names(rows, False) if n.startswith("帳號分離")], [])
 
 

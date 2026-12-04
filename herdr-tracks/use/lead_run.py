@@ -72,6 +72,9 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
+                                              "output": {"type": "string"}},
+             "required": ["command", "exit_code", "output"]}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
@@ -87,7 +90,8 @@ FIND_SCHEMA = {
                 "sha": {"type": "string"}}}},
             "required": ["file", "issue", "fix", "severity"]}},
         "checks": {"type": "array", "items": {"type": "object", "properties": {
-            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}},
+            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason"]}},
     },
     "required": ["axis", "findings", "checks"],
@@ -172,6 +176,28 @@ def pr_number(text):
     return int(m.group(1)) if m else None
 
 
+def rerun_gaps(check):
+    """Spec 的 evidence_verified 重跑產物缺口（#315）：紅、綠各一次重跑的指令、整數退出碼、輸出摘要；紅須非 0、綠須為 0。"""
+    rr = check.get("rerun")
+    if not isinstance(rr, dict):
+        return ["缺 rerun（紅、綠各一次重跑的指令、退出碼、輸出摘要）"]
+    gaps = []
+    for side, want_fail in (("red", True), ("green", False)):
+        run = rr.get(side)
+        if not isinstance(run, dict):
+            gaps.append(f"缺 {side} 重跑")
+            continue
+        for key in ("command", "output"):
+            if not (isinstance(run.get(key), str) and run[key].strip()):
+                gaps.append(f"{side} 重跑缺 {key}")
+        code = run.get("exit_code")
+        if not isinstance(code, int) or isinstance(code, bool):
+            gaps.append(f"{side} 重跑缺整數 exit_code")
+        elif (code != 0) != want_fail:
+            gaps.append(f"{side} 重跑退出碼 {code} 不符（紅須非 0、綠須為 0）")
+    return gaps
+
+
 _HEX_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
@@ -205,9 +231,10 @@ def classify_finding(f, pr_shas):
     return "blocking", ""
 
 
-def review_outcome(results, pr_shas=()):
+def review_outcome(results, pr_shas=(), need_rerun=True):
     """review_result 加上重現證據分流（#306）：回傳 {ok, feedback, suggestions, pre_existing}。
-    降級的建議與既有問題不擋；退回時建議附在回饋後面，既有問題由 lead 列入最終交接留言。"""
+    降級的建議與既有問題不擋；退回時建議附在回饋後面，既有問題由 lead 列入最終交接留言。
+    need_rerun（改到行為的 PR）時，Spec 的 evidence_verified 須附重跑產物，缺則視為未通過（#315）。"""
     by = {r["axis"]: r for r in results if r}
     lines, sugg, pre = [], [], []
     for axis in ("spec", "standards"):
@@ -221,6 +248,8 @@ def review_outcome(results, pr_shas=()):
         for c in r.get("checks", []):
             if not c["pass"]:
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+            elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
+                lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
@@ -235,11 +264,12 @@ def review_outcome(results, pr_shas=()):
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre}
 
 
-def review_result(results, pr_shas=()):
+def review_result(results, pr_shas=(), need_rerun=True):
     """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
     必須修正的發現要附屬於本 PR 的重現證據才擋（#306，pr_shas 為本 PR 的 commit SHA，空的就沒有發現能擋）。
+    need_rerun（改到行為的 PR）時，Spec 的 evidence_verified 須附重跑產物（#315）。
     回傳 (通過, 回饋文字)。"""
-    o = review_outcome(results, pr_shas)
+    o = review_outcome(results, pr_shas, need_rerun)
     return o["ok"], o["feedback"]
 
 
@@ -339,7 +369,9 @@ class Runner:
         if role == "coding":
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
-            # builder 預設 noreply commit 身分（pane 環境變數），只需單純 git commit（#222）
+            # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
+            argv += ["--add-dir", os.path.join(self.ws, ".box")]
+            # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
             gname, gemail = self.builder_identity()
             argv += ["--git-name", gname, "--git-email", gemail]
         st = self.settings.get(role) or {}
@@ -389,6 +421,10 @@ class Runner:
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
         push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
+        box = os.path.join(self.ws, ".box")
+        msg = os.path.join(box, f"i{self.n}-commit-msg.txt")
+        commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
+                          ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
@@ -398,7 +434,9 @@ class Runner:
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。改用政策允許的寫法；確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
-- commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
+- commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
+  不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
+- 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""
@@ -417,8 +455,21 @@ class Runner:
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
+    def issue_text(self, issue):
+        """issue 內文加上 lead、admin 追加留言補充的段落（#312）；內文建立後不編輯，閘門與 builder 任務都讀這份。
+        讀不到留言就只用內文（維持閘門，不放寬）。"""
+        body = self.io.issue_body(issue)
+        fn = getattr(self.io, "issue_comment_records", None)
+        try:
+            records = list(fn(issue)) if fn else []
+        except Exception:  # noqa: BLE001
+            records = []
+        trusted = self.trusted_authors()
+        extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
+        return body_lint.with_supplements(body, extra) if extra else body
+
     def _seam_text(self):
-        sm, errs = seams.parse_seams(self.io.issue_body(self.n))
+        sm, errs = seams.parse_seams(self.issue_text(self.n))
         if errs:
             return ""
         lines = "\n".join(f"- {s['interface']}｜抓得到：{s['catches']}｜抓不到：{s['misses']}" for s in sm)
@@ -471,10 +522,10 @@ class Runner:
     def build_task(self, feedback=None):
         found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
         self.ctx["decision_ids"] = [d for _, d, _ in found]
-        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
+        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
-        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
+        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -493,7 +544,9 @@ class Runner:
                   "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
+                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
+                             "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
+                             "output（輸出摘要），缺則不算通過）、"
                              "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
         if axis == "standards":
             return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
@@ -560,16 +613,19 @@ class Runner:
                 return {"blocker": self.ctx["blocker"]}
             if not self.no_behavior and not self.exempt():
                 research = self._is_research(issue)   # research 類不改行為：Test seams 免填（#228 追加）
-                _, errs = ([], []) if research else seams.parse_seams(self.io.issue_body(issue))
+                text = self.issue_text(issue)
+                _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
+                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
+                                         "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = [] if not self.lint_applies() else body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
+                errs = [] if not self.lint_applies() else body_lint.check_issue(text, "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 對照 skills/tdd-workflow/templates/issue.md 補齊，"
-                                         "並用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查。",
+                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
+                                         "以範本 skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
+                                         "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
             if not self.ctx["built"]:
                 self._builder()
@@ -580,13 +636,19 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return {"blocker": "builder 沒有回報可辨識的 PR"}
+            try:
+                binding, bad = self._binding()   # 先記下驗收對象再跑閘門與審查（#313）：合併時逐項比對
+            except lead_io.GhError as e:
+                return {"blocker": f"讀取驗收對象失敗：{e}"}
+            if bad:
+                return {"gates_ok": False, "review": "return", "feedback": bad}
             snap = self.snapshot(self.ctx["pr"])
             gates = pr_gates.evaluate(snap)
             if pr_gates.exit_code(gates) != 0:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
-            reused = self.reuse_round(self.ctx["round"])   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
+            reused = self.reuse_round(self.ctx["round"], binding)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
             if reused:
                 return reused
             rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
@@ -596,10 +658,11 @@ class Runner:
                                           self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
-            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])])
+            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
+                               need_rerun=pr_gates.is_behavior_change(snap))
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"])
-            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"])
+            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
@@ -612,14 +675,14 @@ class Runner:
             return self.patch_id_fn()
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None)
 
-    def reuse_round(self, rnd):
+    def reuse_round(self, rnd, binding=None):
         """patch-id 與最近一輪有結果的審查相同（同一個 PR）就沿用該輪結果：不關閉、不啟動任何 reviewer 或 tester，
         記入狀態檔並在 issue 留沿用的交接留言；回傳 verify 的結果。不同或算不出來回傳 None，照每輪重啟（#247）。
         重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。"""
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
-            return self._reused_result(cur["verdict"])
+            return self._reused_result(cur["verdict"], binding)
         pid = self.ctx["patch_id"] = self.patch_id()
         if cur.get("restarted"):
             return None
@@ -634,18 +697,35 @@ class Runner:
             self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"]))
         except Exception as e:  # noqa: BLE001 - 留言失敗不擋；沿用已記在狀態檔
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
-        return self._reused_result(v)
+        return self._reused_result(v, binding)
 
-    def _reused_result(self, v):
+    def _reused_result(self, v, binding=None):
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
-                                    v.get("pre_existing") or [])
+                                    v.get("pre_existing") or [], binding)
 
-    def _verdict_result(self, ok, feedback, suggestions, pre_existing):
+    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None):
         """verify 的審查結果；既有問題跨輪累積（去重），合併後列入最終交接留言（#306），沿用的結果（#307）同樣併入。"""
         pre = self.ctx.setdefault("pre_existing", [])
         pre += [x for x in pre_existing if x not in pre]
-        return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,
-                "suggestions": list(suggestions), "pre_existing": list(pre)}
+        res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,
+               "suggestions": list(suggestions), "pre_existing": list(pre)}
+        if binding:   # 驗收對象（#313）綁本輪讀到的 head：沿用結果時也一樣，合併時逐項比對
+            res["binding"] = binding
+        return res
+
+    def _binding(self):
+        """驗收對象（#313）：回傳 (repo、PR 編號、base、完整 head SHA, 退回理由)。base 須為本次設定的 base、
+        head 分支須為本 issue 的分支，否則退回 builder。io 沒有 pr_binding 時回 (None, "")，真實 io 合併時會因缺綁定而拒絕。"""
+        fn = getattr(self.io, "pr_binding", None)
+        if not fn:
+            return None, ""
+        b, pr = fn(self.ctx["pr"]), self.ctx["pr"]
+        bad = []
+        if b.get("base") != self.base:
+            bad.append(f"PR #{pr} 的 base 是 {b.get('base') or '未知'}，應為 {self.base}")
+        if b.get("head_ref") != self.branch:
+            bad.append(f"PR #{pr} 的 head 分支是 {b.get('head_ref') or '未知'}，應為 {self.branch}")
+        return {k: b[k] for k in lead_io.BINDING_KEYS}, "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))
 
     # ---- 每輪重啟（#247）----
     def _issue_comments(self):

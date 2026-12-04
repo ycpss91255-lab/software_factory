@@ -233,6 +233,14 @@ class RunnerReuseTest(unittest.TestCase):
         s.r.ctx.pop("pre_existing", None)   # 新的 lead_run 行程：記憶體裡沒有先前累積的既有問題
         self.assertEqual(s.r.verify(7)["pre_existing"], ["[spec] a.py: 舊問題（base abc1234 重現：cmd）"])
 
+    def test_a_reused_verdict_is_bound_to_the_head_read_in_this_round(self):
+        s, _ = self.returned_then("p1")
+        # 只 merge 了基底：head SHA 變了、patch-id 沒變；沿用的結果要綁本輪讀到的 head（#313 合併時逐項比對）
+        s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": "b" * 40, "head_ref": "feat/7-demo"}
+        res = s.r.verify(7)
+        self.assertEqual(rr.read_state(s.box, 7)["rounds"]["2"]["reused_from"], 1)
+        self.assertEqual(res["binding"]["head_sha"], "b" * 40)
+
     def test_a_changed_patch_restarts_as_usual(self):
         s, _ = self.returned_then("p1", "p2")
         res = s.r.verify(7)

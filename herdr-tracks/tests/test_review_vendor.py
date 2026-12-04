@@ -125,7 +125,7 @@ class ResolveAllTest(unittest.TestCase):
                           "lenses": [{"key": "logic", "prompt": "p"}],
                           "seams": [{"interface": "x", "catches": "y", "misses": "z"}]},
                 "resolved": roles.resolve_all({"roles": {"coding": "codex", "review": "codex"},
-                                               "forge": {"accounts": {"admin": "adm", "supervisor": "sup", "builder": "bld"}}})}
+                                               "forge": {"accounts": {"admin": "adm", "supervisor": "sup", "lead": "led", "builder": "bld"}}})}
         p = subprocess.run(["node", harness, script, json.dumps(args)], capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("廠牌", p.stdout + p.stderr)

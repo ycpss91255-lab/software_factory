@@ -55,7 +55,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 - 格式：每個 seam 一行，`介面｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
 - 填寫者：admin 或 triage 角色，於開 issue 時填寫。
-- 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
+- 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法（#312：issue 內文不編輯，由 lead 或 admin 追加留言提供同名段落，lead 重跑時併入判定；或關閉後另開）；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
 - builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
 - Standards reviewer 檢查「測試只用了約定的 seam」。
 - 解析工具：`python3 shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
@@ -84,7 +84,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 | 面向 | 看什麼 | 必答檢查項（`checks`，是／否加一句理由） |
 |---|---|---|
-| Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述）、`single_event` |
+| Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述；改到行為的 PR 在此項附 `rerun`，`red`、`green` 各填 `command`、`exit_code`（紅非 0、綠為 0）、`output` 輸出摘要，缺則由 `lead_run` 轉為 major，#315）、`single_event` |
 | Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit） |
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
@@ -110,6 +110,13 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 - 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
 - token 不寫進任何檔案、不傳到遠端機器。
 - git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
+- builder 的 commit 只用固定參數的腳本（#303）：先 `git add <paths>`，用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box` 的檔案，再執行
+
+```
+python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>
+```
+
+  訊息先過 `commit_lint`，身分固定為 pane 預設的 noreply 信箱，不帶 `--amend`、`--no-verify`、`-a`；builder 直接 `git commit` 一律被政策拒絕。改檔不用 `sed -i`、`perl -i` 或 `>`、`tee` 改寫，測試記錄只寫到 `<ws>/.box`（不寫 `/tmp`）。
 - builder 推送自己的 feature 分支只用固定參數的腳本（#295）：
 
 ```

@@ -23,7 +23,7 @@ DENIED = [
     "bash -c 'python3 -I herdr-tracks/use/accept.py --pr 12'",
 ]
 MENTIONS = [
-    'git commit -m "docs: builder 不得執行 accept.py --pr（#295）"',
+    'git log --oneline --grep "docs: builder 不得執行 accept.py --pr（#295）"',   # builder 的 git commit 改經 commit_tdd.py（#303）
     "grep -n 'accept.py --pr' herdr-tracks/policy.default.toml",
 ]
 
