@@ -27,6 +27,16 @@ LEAD_DECIDES = ("approve", "reject", "return", "merge")
 MAX_FAILURES = 3
 ROLE = "supervisor"  # 交接區塊的角色列舉尚未含 lead（#122）；lead 取代 supervisor 的驗收職責
 
+# 整組關閉時，在「關閉 agent 與 pane」之後、「清理 worktree」之前依序執行的掛鉤（#243）。
+# 清理 docker 資源（#248）之後以 register_cleanup_hook("docker", fn) 掛進來；fn(issue, io) 失敗（丟例外）視同該步失敗。
+CLEANUP_HOOKS = []
+
+
+def register_cleanup_hook(name, fn):
+    """註冊整組關閉的掛鉤；同名的掛鉤只留最後一個。回傳 fn，可當裝飾器用。"""
+    CLEANUP_HOOKS[:] = [h for h in CLEANUP_HOOKS if h[0] != name] + [(name, fn)]
+    return fn
+
 
 def lead_name(issue):
     return f"i{issue}-claude-lead"
@@ -152,7 +162,9 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
-        return _wrapup(issue, io, {"pr": rs.get("pr"), "head_sha": rs.get("head_sha")}, [], bool(rs.get("reported")))
+        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
+    if rs["stage"] == "closed":   # PR 已關閉未合併（#243）：不再 blocked，整組關閉
+        return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
     while True:
         res = io.verify(issue)
@@ -167,28 +179,60 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             for d in act["decisions"]:
                 io.record_decision(issue, d)
             m = io.merge(issue)
+        except lead_io.ClosedUnmergedError as e:   # 合併途中 PR 被關閉（例如移出 merge queue）：同樣整組關閉（#243）
+            return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:   # 合併被拒、逾時、被移出 queue：無法恢復的阻礙，上報而不是中斷（#164）
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
         else:
-            return _wrapup(issue, io, m, [d.get("summary", "") for d in act["decisions"]], False)
+            return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
+                              decisions=[d.get("summary", "") for d in act["decisions"]])
     return _escalate(issue, io, act["escalation"])
 
 
-def _wrapup(issue, io, merged, decisions, reported):
-    """合併之後的收尾（#210）：清理、最終交接留言、回報。每一步失敗只記錄並繼續，最後在留言列出未完成項；
-    合併已經成功，所以一律回報 done，不因收尾失敗而上報或重新合併。reported 為真表示最終交接留言已存在，不重貼。"""
+TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
+
+
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=()):
+    """PR 關閉後整組關閉 issue team 並收尾（#210、#233、#243）；自動路徑與 --abandon 共用這個函式。
+
+    outcome：merged（PR 已合併）、closed（PR 已關閉未合併）、abandoned（--abandon，PR 已關閉未合併或尚無 PR）。
+    固定順序：關閉非 lead 的 agent 與 pane → 註冊的掛鉤（CLEANUP_HOOKS，例如 docker 清理）→ 清理（worktree、信任、位置表，並留清理留言）
+    → 最終交接留言 → 通知 coordinator 回報 done；lead 與 `i<n>` tab 由 coordinator 關閉。
+    合併已成功時（merged）每步失敗只記錄並繼續，最後在留言列出未完成項（#210）；PR 關閉未合併與放棄沒有這個前提，
+    任一步失敗就停在該步、記錄並上報（ready-for-human），不回報 done；重跑同一個指令從頭冪等重試。
+    reported 為真表示最終交接留言已存在，不重貼。"""
+    _hook(io, "begin_close", None, outcome, pr)
+    stop = outcome != "merged"
     incomplete = []
-    _step("cleanup", lambda: io.cleanup(issue), incomplete)
+    steps = [("close_agents", lambda: _hook(io, "close_agents", None, issue))]
+    steps += [(f"hook:{name}", (lambda f=fn: f(issue, io))) for name, fn in CLEANUP_HOOKS]
+    steps.append(("cleanup", lambda: io.cleanup(issue)))
+    for name, fn in steps:
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            if not stop:
+                incomplete.append(name)
+                continue
+            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
+            return _escalate(issue, io, {"kind": "unrecoverable", "question":
+                f"整組關閉在「{name}」失敗，已停在該步，未回報完成：{detail}；排除後重跑同一個指令，會從頭冪等重試"})
     url = None
     if not reported:
-        prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{merged.get('pr')}）。"
+        if outcome == "merged":
+            prose = f"issue #{issue} 已通過閘門與審查並以 merge commit 合併（PR #{pr}）。"
+        elif outcome == "closed":
+            prose = f"issue #{issue} 的 PR #{pr} 已關閉未合併，lead 依規則整組關閉 {TEAM_SCOPE}，不再保留。"
+        else:
+            prose = (f"issue #{issue} 已放棄（原因：{reason}）；" + (f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR") +
+                     f"，lead 已整組關閉 {TEAM_SCOPE}。")
         prose += "清理完成。" if "cleanup" not in incomplete else "清理未完成。"
         prose += _audit_text(io, issue)   # 核准紀錄（#205）：有紀錄才附上，失敗不影響完成
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
-        block = _block(issue, "ok", merged.get("pr"), merged.get("head_sha"), decisions, [], nxt)
+        block = _block(issue, "ok", pr, head_sha, list(decisions), [], nxt)
         url = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
@@ -244,14 +288,11 @@ def _escalate(issue, io, escalation):
     return res
 
 
-def run_issue_safe(issue, io, max_failures=MAX_FAILURES, passthrough=(), err=None):
-    """run_issue 的外層保護（#186）：未預期的例外不得靜默中斷，一律記為 blocked 並盡力留下上報記錄。
-
-    passthrough：要原樣丟出的例外型別（例如「等待中」的信號，由呼叫端處理）。例外細節只寫標準錯誤，不貼到 GitHub。
-    """
+def _guarded(issue, io, fn, passthrough=(), err=None):
+    """未預期的例外不得靜默中斷（#186）：fn() 丟例外就記為 blocked 並盡力留下上報記錄。"""
     err = err or sys.stderr
     try:
-        return run_issue(issue, io, max_failures)
+        return fn()
     except passthrough:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -261,3 +302,17 @@ def run_issue_safe(issue, io, max_failures=MAX_FAILURES, passthrough=(), err=Non
             "question": f"lead 流程發生未預期的例外（{type(exc).__name__}），流程已中止並記為 blocked；詳細訊息見 lead 的終端輸出。"})
         res.update({"status": "blocked", "reason": "unexpected_exception", "error": type(exc).__name__})
         return res
+
+
+def run_issue_safe(issue, io, max_failures=MAX_FAILURES, passthrough=(), err=None):
+    """run_issue 的外層保護（#186）：未預期的例外不得靜默中斷，一律記為 blocked 並盡力留下上報記錄。
+
+    passthrough：要原樣丟出的例外型別（例如「等待中」的信號，由呼叫端處理）。例外細節只寫標準錯誤，不貼到 GitHub。
+    """
+    return _guarded(issue, io, lambda: run_issue(issue, io, max_failures), passthrough, err)
+
+
+def abandon_issue(issue, io, reason, pr, head_sha, reported, err=None):
+    """放棄 issue（#243，lead_run.py --abandon）：與 PR 關閉後的自動路徑共用 close_team。
+    呼叫端必須先確認 PR 已關閉未合併或尚無 PR，並已在 issue 記錄放棄（lead_io.record_abandon）。"""
+    return _guarded(issue, io, lambda: close_team(issue, io, "abandoned", pr, head_sha, reported, reason=reason), err=err)
