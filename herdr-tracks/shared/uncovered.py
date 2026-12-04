@@ -4,11 +4,13 @@
 判定（逐段，取最嚴格；嚴格度 allow < auto < escalate < deny）：
   - allow：政策明確允許（policy.decide_command 的 allow），另外檢查重大清單的 external_repo 與寫入目標
   - deny：政策禁止，或違反 contract（CONTRACT：角色不得做、禁止路徑、.box 的控制檔、改寫歷史）
-  - escalate：固定的重大清單（MAJOR）——推送、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、
-    系統權限、對外連線、工作區外的路徑、程式無法判定
+  - escalate：只有固定的重大清單（MAJOR）——推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、
+    花費或憑證、系統權限、寫入工作區外（不可還原）
+  - 其餘未涵蓋（NON_MAJOR：無法判定、對外連線、本 repo 未放行的 gh、工作區外讀取、推送的其他寫法）→ 拒絕，
+    理由指向允許的替代做法，agent 自行改做法（owner 原則：非重大的事不得交給人）
   - auto：只影響本 issue 的 worktree 或 <box>、可還原（已知的本機檔案工具）、沒有對外寫入 → 自動放行
 自動放行是白名單（READ_ONLY、LOCAL_WRITE 兩組已知效果的程式），不是「不在重大清單就放行」：
-效果看不出來的（直譯器、包裝程式、未知程式、變數展開、未涵蓋的 git 子命令…）一律歸 unverifiable 上報。
+效果看不出來的（直譯器、包裝程式、未知程式、變數展開、未涵蓋的 git 子命令…）一律歸 unverifiable 拒絕。
 路徑一律 realpath（`..`、符號連結、絕對路徑都不能逃出範圍）；串接時 cd 會更新後續各段的目前目錄。
 清單寫在程式內（不放政策檔），複製出去的政策檔不能放寬它。
 
@@ -24,19 +26,28 @@ import shlex
 import policy
 
 # ---- 重大清單（固定，由程式判定；文件 references/boundaries.md 逐項列出，測試強制一致）----
+# owner 原則：非重大的事不得交給人。只有這張表會上報；其餘未涵蓋者一律拒絕（送 esc）並指向允許的做法。
 MAJOR = (
-    ("push", "推送到遠端（含預設分支、刪除遠端分支）"),
-    ("remote_delete", "刪除遠端資源（gh … delete 等）"),
+    ("push", "推送到預設分支或 main"),
+    ("remote_delete", "刪除遠端資源（gh … delete、git push --delete／:ref 等）"),
     ("repo_settings", "改 repo 設定（gh repo／ruleset／secret／variable／label／release／workflow／run／cache、git remote）"),
     ("external_repo", "對其他 repo 留言或寫入（-R／--repo／網址指向本 issue 以外的 repo）"),
-    ("github_write", "其他未列入政策的 GitHub 寫入"),
-    ("spend_credentials", "花費或憑證（發佈套件、雲端 CLI、codespace、金鑰與 token）"),
+    ("spend_credentials", "花費或憑證（發佈套件、雲端 CLI、codespace、gh auth、金鑰）"),
     ("system", "系統權限與其他行程（sudo、kill、systemctl、crontab…）"),
-    ("network", "對外連線（curl、wget、ssh、scp、rsync、套件管理器、docker…）"),
-    ("outside_workspace", "工作區外的路徑（本 issue worktree 與 <box> 以外的寫入、可讀範圍以外的讀取、cd 到範圍外）"),
-    ("unverifiable", "程式無法判定效果（變數或指令展開、子 shell、行內程式碼、直譯器與包裝程式、未知程式、未涵蓋的 git 子命令、建立符號連結）"),
+    ("outside_workspace", "寫入本 issue worktree 與 <box> 以外的位置（不可還原）"),
 )
 MAJOR_IDS = tuple(m[0] for m in MAJOR)
+# 未涵蓋但非重大：拒絕並指向替代做法（agent 自行改做法，不交給人）
+NON_MAJOR = (
+    ("unverifiable", "程式無法判定效果（變數或指令展開、子 shell、行內程式碼、直譯器與包裝程式、未知程式、未涵蓋的 git 子命令、建立符號連結、解析不出的指令）"),
+    ("network", "對外連線（curl、wget、ssh、scp、rsync、套件管理器、docker…）"),
+    ("github_write", "本 repo 內政策沒放行的 gh 指令（政策照舊管：用政策允許的 gh 寫法）"),
+    ("outside_read", "讀取可讀範圍以外的位置，或 cd 到範圍外"),
+    ("push_branch", "推送 feature 分支的其他寫法（只經 push_branch.py）"),
+)
+ALTERNATIVES = ("改用允許的做法：測試照原樣跑 python3 -I -m unittest discover -s <測試目錄>；改檔用 CLI 內建編輯"
+                "（codex 的 apply_patch）；commit 用 git add <paths> 與 git commit；推送用 push_branch.py --config "
+                "<設定檔> --worktree <worktree>；暫存寫到 <ws>/.box；GitHub 用政策允許的 gh 寫法")
 CONTRACT = (
     ("policy", "政策檔的 deny 規則"),
     ("role", "角色不得做（政策只對其他角色放行，或該角色不可寫檔）"),
@@ -82,10 +93,18 @@ def _res(verdict, rule, reason=""):
 
 
 def _major(rule, detail):
+    if rule in dict(NON_MAJOR):
+        return _nonmajor(rule, detail)
     desc = dict(MAJOR)[rule]
     # 政策檔指引排在前面：approvals 的依據只留 120 字（#295）
     return _res("escalate", rule, f"重大清單 {rule}（政策檔 herdr-tracks/policy.default.toml 未涵蓋，依 #305 上報）："
                                   f"{detail}；{desc}；{policy.POLICY_HINT}")
+
+
+def _nonmajor(rule, detail):
+    """非重大的未涵蓋：拒絕（送 esc），理由開頭指向政策檔（approvals 只留 120 字，#295），並列出替代做法。"""
+    return _res("deny", rule, f"未涵蓋的非重大指令已拒絕，請自行改做法（{rule}；政策檔 herdr-tracks/policy.default.toml，#305）："
+                              f"{detail}；{dict(NON_MAJOR)[rule]}；{ALTERNATIVES}；仍需要就在回報指出政策檔要補哪一條規則")
 
 
 def _contract(rule, detail):
@@ -159,8 +178,10 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
                         p == box or any(fnmatch.fnmatch(seg, g) for seg in os.path.relpath(p, box).split(os.sep)
                                         for g in CONTROL_GLOBS)):
                     return _contract("control_file", f"{a[:80]} 是 <box> 的控制檔，只由工具寫入（核准紀錄只能追加）")
-                if not _in(p, wroots if mode == "write" else rroots):
-                    worst = worst or _major("outside_workspace", f"{a[:80]} 不在本 issue 的 worktree 或 <box>")
+                if mode == "write" and not _in(p, wroots):
+                    worst = _major("outside_workspace", f"寫入 {a[:80]}：不在本 issue 的 worktree 或 <box>")
+                elif mode == "read" and not _in(p, rroots):
+                    worst = worst or _major("outside_read", f"讀取 {a[:80]}：不在可讀範圍")
     return worst
 
 
@@ -280,7 +301,7 @@ def _program(pol, role, body, ctx):
         if sub in _GIT_REWRITE:
             return _contract("history_rewrite", f"git {sub}"), prog
         if sub == "push":
-            return _major("push", body[:80]), prog
+            return _push(ctoks, ctx), prog
         if sub == "remote":
             return _major("repo_settings", "git remote"), prog
         if sub in ("clone", "submodule", "lfs", "send-email", "request-pull", "credential"):
@@ -299,6 +320,21 @@ def _program(pol, role, body, ctx):
     if prog not in READ_ONLY | LOCAL_WRITE:
         return _major("unverifiable", f"{prog} 不在可判定的本機程式清單"), prog
     return None, prog
+
+
+def _push(toks, ctx):
+    """未涵蓋的 git push：刪除遠端 ref → remote_delete；推到預設分支或 main → push（重大）；其他寫法 → push_branch（拒絕）。"""
+    i = toks.index("push")
+    args = toks[i + 1:]
+    if any(a in ("--delete", "-d", "--prune", "--mirror") or a.startswith(":") for a in args):
+        return _major("remote_delete", "git push 刪除遠端 ref")
+    defaults = {"agent", "main", "master"} | ({ctx["base"]} if ctx.get("base") else set())
+    for a in args:
+        dst = a.lstrip("+").split(":")[-1]
+        dst = re.sub(r"^refs/heads/", "", dst)
+        if dst in defaults or a in ("--all",):
+            return _major("push", f"推送到 {dst}")
+    return _nonmajor("push_branch", "git push 的這個寫法不在政策內")
 
 
 def _git_c(pol, role, raw, ctx):
@@ -389,7 +425,7 @@ def _segment(pol, role, seg, ctx, cwd):
         if not paths or len(paths) != 1:
             return _major("unverifiable", f"cd 的目標看不出實際位置：{cd.group(1)[:80]}")
         if not _in(paths[0], _roots(pol, ctx, ("write", "read"))):
-            return {**_major("outside_workspace", f"cd 到範圍外：{cd.group(1)[:80]}"), "cwd": paths[0]}
+            return {**_major("outside_read", f"cd 到範圍外：{cd.group(1)[:80]}"), "cwd": paths[0]}
         return {**(_res("allow", "policy") if v == "allow" else _res("auto", "local", "自動放行（#305）：cd 到工作區內")),
                 "cwd": paths[0]}
     ctoks = policy._canon_tokens(body) or []

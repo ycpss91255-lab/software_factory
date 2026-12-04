@@ -4,7 +4,8 @@
 規則（沒有無條件批准的程式路徑）：
   - 指令提示：以 uncovered.classify 判定（角色＝發出提示的 agent 的角色；它先跑 policy.decide_command）：
     政策 allow 批准、deny 拒絕；政策未涵蓋的指令由程式分類（#305）——只影響本 issue worktree 或 <box>、可還原、
-    無對外寫入 → 自動放行；違反 contract → 拒絕；固定的重大清單（uncovered.MAJOR，含無法判定者）→ 不按任何鍵、上報
+    無對外寫入 → 自動放行；違反 contract 或未涵蓋的非重大（無法判定、對外讀取…）→ 送 esc 拒絕並指向替代做法；
+    只有固定的重大清單（uncovered.MAJOR）→ 不按任何鍵、上報
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
   - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
@@ -84,14 +85,14 @@ def parse_prompt(screen):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     """回傳 (approve|reject|escalate, 依據, 分類, 規則 id)。分類：policy（政策明確判定）、auto（自動放行）、
-    contract（違反 contract 拒絕）、major（重大清單或無法判定，上報）。"""
+    contract（違反 contract 或未涵蓋的非重大，拒絕）、major（固定重大清單，上報）。"""
     t = prompt.get("type")
     if t == "trust":
         return "escalate", "信任資料夾提示一律由使用者處理（#168、#180），不代按", "major", "trust"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():
-            return "escalate", "解析不出提示中的指令，視為未涵蓋並上報", "major", "unverifiable"
+            return "reject", "解析不出提示中的指令（政策檔 herdr-tracks/policy.default.toml，#305）：非重大，送 esc 讓 agent 以完整、單純的寫法重試", "contract", "unverifiable"
         r = uncovered.classify(pol, role, cmd, ctx, cwd)
         v, why, rule = r["verdict"], r["reason"], r["rule"]
         if v == "allow":
@@ -104,13 +105,13 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
     if t == "read_outside":
         path = prompt.get("path") or ""
         if not path:
-            return "escalate", "解析不出提示中的路徑，視為未涵蓋並上報", "major", "unverifiable"
+            return "reject", "解析不出提示中的路徑（#305）：非重大，送 esc 讓 agent 改讀工作區內的檔案", "contract", "unverifiable"
         v, why = policy.decide_path(pol, path, "read", ctx)
         if v == "allow":
             return "approve", why or "政策允許", "policy", "policy"
         if v == "deny":
             return "reject", why or "政策禁止", "policy", "policy"
-        return "escalate", why or "可讀範圍以外，上報", "major", "outside_workspace"
+        return "reject", f"可讀範圍以外，非重大，已拒絕（#305）：{why}", "contract", "outside_read"
     return "escalate", f"未知的提示類型：{t!r}", "major", "unverifiable"
 
 
