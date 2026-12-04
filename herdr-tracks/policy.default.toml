@@ -57,6 +57,11 @@ reason = "禁止 force push"
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*PYTHONWARNINGS=|^(?:\S*/)?python[\d.]*(?=\s.*\s-m\s*(?:unittest|pytest)\b).*?\s-[A-Za-z]*W|^(?:(?:\S*/)?python[\d.]*\s+(?:\S+\s+)*?-m\s*pytest|(?:\S*/)?pytest)\b.*(?:\s-[A-Za-z]*W|\s-p\s*no:warnings|\s--disable-warnings|filterwarnings)'
 reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings）；請照原樣跑全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+# accept.py --pr 會對真實 PR 操作（讀取並回寫驗收結果），builder 不執行；不論腳本放在哪個目錄、旗標寫成 --pr=、縮寫 --p（#295）
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b.*\s--pr?(?=[\s=]|$)'
+reason = "builder 不得執行 accept.py --pr：它會對真實 PR 操作，PR 的驗收不由 builder 執行。builder 只在本機跑測試（python3 -I -m unittest discover -s <測試目錄> [-q]）；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+roles = ["builder"]
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
 reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"
