@@ -7,7 +7,7 @@
 2. 循環相依（排隊中的 issue 互相 Blocked by）一個都不派，原因標成 cycle，由 owner 解除其中一條。
 3. 預估改動檔案：取 issue 標題與內文中的路徑字樣（只做字面比對，不解讀內文）；與進行中或本次已選的 issue 重疊就延後；
    抓不到任何路徑視為不衝突（之後以 merge 解衝突）。
-4. 資源：見 capacity()；名額 = 建議平行數 − 進行中的 issue 數，用完的延後。
+4. 資源：見 capacity()（#80 的 resources.collect＋can_admit，running = 進行中的 issue 數）；名額用完的延後。
 
 佇列存在狀態表旁的 `<state 去副檔名>.queue.json`：派工共用選項與每個 issue 的 slug、狀態（queued／dispatched／failed）、
 預估檔案。只含編號、slug、路徑與選項，不含 token 與內文。
@@ -15,8 +15,6 @@
 import json
 import os
 import re
-import subprocess
-import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +28,7 @@ HINTS = {
     "cycle": "循環相依：這幾個 issue 互相 Blocked by，程式不會猜先後；請 owner 在 GitHub 解除其中一條關係後再執行 expand",
     "relations_unavailable": "讀不到 GitHub 的相依關係，不猜成沒有相依；確認 gh 與帳號可用後再執行 expand",
     "file_overlap": "預估改動檔案與進行中的 issue 重疊；那個 issue 完成後再執行 expand",
-    "capacity": "資源名額已滿（建議平行數）；有 issue 完成後再執行 expand",
+    "capacity": "資源名額已滿（resources.can_admit 不准入或建議平行數已用完）；有 issue 完成後再執行 expand",
 }
 SKIP_HINTS = {
     "closed": "issue 已關閉，不派工",
@@ -179,18 +177,19 @@ def overlaps(a, b):
     return bool(a) and bool(b) and any(_same(x, y) for x in a for y in b)
 
 
-# ---- 資源（#80 的介面）----
+# ---- 資源（#80：use/resources.py）----
 _AUTO = object()
 GIB = 1024 ** 3
-CORES_PER_ISSUE = 2     # 一個 issue team（lead＋builder＋reviewer／tester）估算用量
+CORES_PER_ISSUE = 2     # 退回估算用：一個 issue team（lead＋builder＋reviewer／tester）的用量，與 resources 的預設 per_job 相同
 MEM_PER_ISSUE = 4 * GIB
-DEFAULT_SCRIPT = os.path.join(HERE, "resources.py")
 
 
-def resolve_script(cfg=None):
-    """#80 收集腳本的位置：設定檔 [resources] script ＞ 環境變數 HERDR_TRACKS_RESOURCES_SCRIPT ＞ use/resources.py。"""
-    s = ((cfg or {}).get("resources") or {}).get("script") or os.environ.get("HERDR_TRACKS_RESOURCES_SCRIPT")
-    return os.path.expanduser(s) if s else DEFAULT_SCRIPT
+def _resources_module():
+    try:
+        import resources
+        return resources
+    except Exception:  # noqa: BLE001  匯入失敗才退回估算
+        return None
 
 
 def _mem_total():
@@ -204,41 +203,39 @@ def _mem_total():
     return None
 
 
-def _script_value(data):
-    if isinstance(data, dict) and isinstance(data.get("recommended_parallel"), int):
-        return data["recommended_parallel"]
-    hosts = data.get("machines", data.get("hosts")) if isinstance(data, dict) else data
-    if isinstance(hosts, list) and hosts and all(isinstance(h, dict) for h in hosts):
-        vals = [h.get("recommended_parallel") for h in hosts if h.get("reachable", True) is not False]
-        if vals and all(isinstance(v, int) for v in vals):
-            return sum(vals)
-    return None
-
-
-def _run(argv):
-    p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-    return p.returncode, p.stdout
-
-
-def capacity(cfg=None, script=_AUTO, run=None, exists=os.path.exists, cores=_AUTO, mem_total=_AUTO):
-    """建議同時進行的 issue 總數（含已在進行中的；plan 再減去進行中數）。#80 的收集腳本存在就用它 JSON 的
-    recommended_parallel（頂層整數，或 machines／hosts 清單中可連線者的加總）；腳本不存在或輸出不合格時以本機總量估算：
-    min(總核心數 // 2, 總記憶體 // 4 GiB)，至少 1；讀不到總記憶體時只看核心數。用總量而非目前可用量，
-    才不會把進行中團隊已用掉的資源扣兩次。"""
-    script = resolve_script(cfg) if script is _AUTO else script
-    if script and exists(script):
-        try:
-            rc, out = (run or _run)([sys.executable, "-I", script, "--json"])
-            val = _script_value(json.loads(out)) if rc == 0 else None
-        except Exception:  # noqa: BLE001  腳本壞掉一律改用估算
-            val = None
-        if isinstance(val, int) and val >= 0:
-            return {"recommended_parallel": val, "source": "resources_script"}
+def _estimate(running, cores, mem_total):
+    """退回估算（resources 匯入或 collect 失敗時）：min(總核心數 // 2, 總記憶體 // 4 GiB)，至少 1，再減進行中數。"""
     cores = (os.cpu_count() or 1) if cores is _AUTO else cores
     mem = _mem_total() if mem_total is _AUTO else mem_total
     by_cores = max(1, cores // CORES_PER_ISSUE)
-    rec = by_cores if mem is None else min(by_cores, mem // MEM_PER_ISSUE)
-    return {"recommended_parallel": max(1, rec), "source": "estimate"}
+    total = max(1, by_cores if mem is None else min(by_cores, mem // MEM_PER_ISSUE))
+    return {"slots": max(0, total - running), "recommended_parallel": total, "source": "estimate"}
+
+
+def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_AUTO, cores=_AUTO, mem_total=_AUTO):
+    """現在還能再開幾個 issue（slots）。直接呼叫 #80 的 resources.collect(cfg)（本機加設定檔中的主機）與
+    resources.can_admit(host, cfg, running=…)：running 只算在派工所在的主機（有 machine 就是該 label，否則本機），
+    其他主機為 0；每台可准入時名額 = recommended_parallel − running，不准入為 0，加總。
+    resources 匯入失敗或 collect 失敗才退回本機估算。"""
+    cfg = cfg or {}
+    mod = _resources_module() if mod is _AUTO else mod
+    collect = collect or (mod.collect if mod else None)
+    admit = admit or (mod.can_admit if mod else None)
+    if not collect or not admit:
+        return _estimate(running, cores, mem_total)
+    try:
+        hosts = collect(cfg)["hosts"]
+    except Exception:  # noqa: BLE001  設定錯誤或收集失敗：退回估算
+        return _estimate(running, cores, mem_total)
+    out, total = [], 0
+    for h in hosts:
+        here = (h.get("name") == machine) if machine else bool(h.get("local"))
+        r = running if here else 0
+        ok, why = admit(h, cfg, running=r)
+        n = max(0, int(h.get("recommended_parallel") or 0) - r) if ok else 0
+        total += n
+        out.append({"name": h.get("name"), "admit": bool(ok), "reason": why, "slots": n})
+    return {"slots": total, "source": "resources", "hosts": out}
 
 
 # ---- 計畫 ----
@@ -274,7 +271,7 @@ def plan(q, live, fetch, cap, held=None):
             defer(n, "relations_unavailable")
     cyc = find_cycles({n: b for n, (_, b) in edges.items()})
     busy = [(m, (q["issues"].get(m) or {}).get("files") or []) for m in sorted(live)]
-    slots = max(0, int(cap.get("recommended_parallel") or 0) - len(live))
+    slots = int(cap["slots"]) if "slots" in cap else max(0, int(cap.get("recommended_parallel") or 0) - len(live))
     ready = []
     for n in sorted(edges):
         reason, blk = edges[n]

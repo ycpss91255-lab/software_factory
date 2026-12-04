@@ -532,9 +532,9 @@ def expand_plan(state, gh=None, resources=None):
     with open(q["options"]["config"], "rb") as f:
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
-    cap = (resources or expand.capacity)(cfg)
     rows = StatusTable.load(state).rows
     live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
     held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
     return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
