@@ -11,6 +11,16 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "herdr-tracks" / "gates"))
+from pr_gates import PRIVACY  # noqa: E402
+
+NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com")
+COMMIT_PRIVACY = (
+    *PRIVACY.values(),
+    re.compile(r"\bycp" r"ss(?!\d)"),
+    re.compile(r"\bCY" r"C_[A-Z]+"),
+    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
+)
 
 
 def run_command(cmd):
@@ -70,8 +80,36 @@ def checkout(args, run):
     return args.base or base
 
 
+def run_checks(run, base):
+    python = [sys.executable, "-I"]
+    discover = [*python, "-m", "unittest", "discover", "-s"]
+    commits = f"{base}..HEAD"
+    checks = (
+        ("herdr-tracks 測試", [*discover, "herdr-tracks/tests"], None),
+        ("worktree-tools 測試", [*discover, "worktree-tools/tests"], None),
+        ("隱私掃描", [*python, "herdr-tracks/tests/test_privacy.py"], None),
+        ("ghscan", [*python, "herdr-tracks/use/ghscan.py"], None),
+        ("提交作者使用 noreply", ["git", "log", "--format=%ae", commits, "--"],
+         lambda output: all(NOREPLY.fullmatch(email) for email in output.splitlines())),
+        ("無追蹤的 .pyc", ["git", "ls-files", "--", ":(glob)**/*.pyc"], lambda output: not output),
+        ("提交訊息無個資字串", ["git", "log", "--format=%B", commits, "--"],
+         lambda output: not any(pattern.search(output) for pattern in COMMIT_PRIVACY)),
+    )
+    all_passed = True
+    for label, cmd, validate in checks:
+        try:
+            result = run(cmd)
+            passed = result.returncode == 0 and (validate is None or validate(result.stdout.strip()))
+        except OSError:
+            passed = False
+        all_passed &= passed
+        print(f"{'通過' if passed else '不通過'}：{label}")
+    print("驗收通過" if all_passed else "驗收不通過")
+    return 0 if all_passed else 1
+
+
 def main(argv=None, *, run=run_command):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--pr", type=int, help="origin 的 PR 編號")
     target.add_argument("--branch", help="本機分支名稱")
@@ -79,16 +117,17 @@ def main(argv=None, *, run=run_command):
     args = parser.parse_args(argv)
     if args.pr is not None and args.pr <= 0:
         parser.error("PR 編號須為正整數")
+    if args.base and args.base.startswith("-"):
+        parser.error("基底 ref 不得以連字號開頭")
     try:
-        checkout(args, run)
+        base = checkout(args, run)
     except json.JSONDecodeError:
         print("驗收不通過：無法解析 PR 資訊")
         return 1
     except (ValueError, OSError) as exc:
         print(f"驗收不通過：{exc}" if isinstance(exc, ValueError) else "驗收不通過：無法執行檢出指令")
         return 1
-    print("已確認檢出的 HEAD 與目標一致")
-    return 0
+    return run_checks(run, base)
 
 
 if __name__ == "__main__":
