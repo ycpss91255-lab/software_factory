@@ -738,6 +738,11 @@ def apply_lint_exempt(io, issue, since):
     return None
 
 
+def apply_decision(io, issue, text):
+    """--decision（#296）：骨架，行為由綠 commit 補上。"""
+    raise NotImplementedError
+
+
 def apply_ignores(io, issue, prs):
     """--ignore-pr：逐一記錄放棄的舊 PR；被拒絕（不是已關閉未合併）回傳錯誤訊息，成功回 None（#216）。"""
     for n in prs:

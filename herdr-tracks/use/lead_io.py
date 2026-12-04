@@ -244,6 +244,10 @@ class LeadIO:
         body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
         return self.comment(issue, body)
 
+    def record_owner_decision(self, issue, text):
+        """lead_run.py --decision（#296）：記錄使用者的決定（骨架，行為由綠 commit 補上）。"""
+        raise NotImplementedError
+
     # ---- 續跑偵測（#210）：只讀 ----
     def issue_comments(self, issue):
         """issue 的留言內文，依時間由舊到新；只取 stdout 解析。"""

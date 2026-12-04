@@ -272,5 +272,80 @@ class CommentRecordsTest(unittest.TestCase):
         self.assertIsInstance(io_, lead_io.LeadIO)
 
 
+
+class RecordDecisionTest(unittest.TestCase):
+    """lead_run.py --decision "<決定>"：lead 以程式記錄使用者的決定（含 [decision:owner-<hash>] 標記），同一決定不重複貼。"""
+
+    def io_with(self, records):
+        from test_lead_io import FakeRun, mk
+        run = FakeRun()
+        run.on("gh", "issue", "view", out=json.dumps(records))
+        io_, _ = mk(run)
+        return io_, run
+
+    def posted(self, run):
+        return [c for c in run.cmds() if c[:3] == ["gh", "issue", "comment"]]
+
+    def test_records_owner_decision_with_marker(self):
+        io_, run = self.io_with([])
+        bodies = []
+        orig = io_.comment
+        io_.comment = lambda issue, body: bodies.append(body) or orig(issue, body)
+        self.assertTrue(io_.record_owner_decision(7, "允許改用 docker run"))
+        self.assertEqual(len(self.posted(run)), 1)
+        self.assertIn("owner 決定", bodies[0])
+        self.assertIn("允許改用 docker run", bodies[0])
+        self.assertRegex(bodies[0], r"\[decision:owner-[0-9a-f]{10}\]")
+
+    def test_same_decision_is_not_posted_twice(self):
+        io_, run = self.io_with([])
+        body = []
+        io_.comment = lambda issue, b: body.append(b) or "u"
+        io_.record_owner_decision(7, "允許")
+        io2, run2 = self.io_with([{"author": "lead-acct", "body": body[0]}])
+        self.assertFalse(io2.record_owner_decision(7, "允許"))
+        self.assertEqual(self.posted(run2), [])
+
+    def test_bypass_marker_from_other_author_does_not_count_as_recorded(self):
+        io_, _ = self.io_with([])
+        body = []
+        io_.comment = lambda issue, b: body.append(b) or "u"
+        io_.record_owner_decision(7, "允許")
+        io2, run2 = self.io_with([{"author": "bld", "body": body[0]}])
+        self.assertTrue(io2.record_owner_decision(7, "允許"))
+        self.assertEqual(len(self.posted(run2)), 1)
+
+    def test_rejects_empty_or_private_text(self):
+        io_, run = self.io_with([])
+        for bad in ("", "   ", "請寄到 someone" + "@" + "example.com"):
+            with self.assertRaises(ValueError):
+                io_.record_owner_decision(7, bad)
+        self.assertEqual(self.posted(run), [])
+
+    def test_apply_decision_reports_errors(self):
+        class Bad:
+            def record_owner_decision(self, issue, text):
+                raise lead_io.GhError("gh 失敗")
+
+        class Ok:
+            def record_owner_decision(self, issue, text):
+                return True
+        self.assertIn("gh 失敗", lead_run.apply_decision(Bad(), 7, "允許"))
+        self.assertIsNone(lead_run.apply_decision(Ok(), 7, "允許"))
+
+    def test_dry_run_shows_decision_without_posting(self):
+        from test_lead_run import MainTest
+        from init_helpers import complete_marker
+        tmp = tempfile.mkdtemp()
+        cfg = MainTest.write_cfg(MainTest(), tmp)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            complete_marker(tmp + "/p_ws")
+            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws",
+                                "--cwd", tmp, "--dry-run", "--decision", "允許改用 docker run"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(buf.getvalue())["decision"], "允許改用 docker run")
+
+
 if __name__ == "__main__":
     unittest.main()
