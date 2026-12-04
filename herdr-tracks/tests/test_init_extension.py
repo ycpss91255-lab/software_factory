@@ -33,7 +33,7 @@ class ExtensionPointTest(WsCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = init.main(["--ws", self.ws, "--home", self.home, "--only", "memory-setting"])
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 3)          # 無 TTY：只 dry-run 並列待回答清單（#275）
         self.assertIn("memory-setting", out.getvalue())
 
     def test_provider_with_duplicate_name_is_rejected(self):

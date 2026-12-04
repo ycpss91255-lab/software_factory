@@ -254,7 +254,7 @@ def answer_command(ws):
     return f"python3 -I herdr-tracks/tools/guided.py --ws {ws}"
 
 
-def render_pending(ws, rows):
+def render_pending(ws, rows, command=None):
     if not rows:
         return "沒有待回答的問題：設定都已齊全。"
     lines = [f"待回答的問題（{len(rows)} 題）。這裡沒有 TTY，不猜值、不套預設，也沒有寫入任何東西。"]
@@ -264,7 +264,7 @@ def render_pending(ws, rows):
         if r["default"] is not None:
             lines.append(f"    預設（僅供參考，不會自動採用）：{r['default']}")
         lines.append(f"    答案將存放：{r['path']}")
-    lines.append(f"請使用者自行在終端機（TTY）執行並回答：{answer_command(ws)}")
+    lines.append(f"請使用者自行在終端機（TTY）執行並回答：{command or answer_command(ws)}")
     return "\n".join(lines)
 
 

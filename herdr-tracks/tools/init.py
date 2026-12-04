@@ -10,8 +10,11 @@
   - 位置：ensure_outside_git 在 run 入口與每次 write_text 呼叫；目標在 git 工作樹內或 ws 以外就拒絕
     （唯一經 PR 進 repo 的是模板項目，它走 init_templates 在工作分支寫 .github，不經 write_text）
 
-用法：init.py --ws <ws> [--only 項目] [--apply --yes] [--json]    預設 dry-run；--apply 需搭配 --yes 才寫
-結束碼：0 成功（含 dry-run）；1 有項目寫入失敗；2 拒絕或錯誤（未同意、ws 在 git 內、ws 不存在、項目不存在）
+用法：init.py --ws <ws> [--only 項目] [--json]    使用者在 TTY 執行：互動模式（#275；同意只能來自終端機輸入）
+      init.py --ws <ws> --apply --yes            只保留給非互動腳本（CI、自動化）；HERDR_TRACKS_AGENT 環境一律拒絕
+無 TTY（stdin 或 stdout 任一不是 TTY）：只 dry-run 並列待回答清單。限制：刻意配置偽 TTY 的人擋不住，真正隔離靠 docker 沙箱（#154）
+結束碼：0 成功（含沒有缺少項目的 dry-run）；1 有項目寫入失敗；2 拒絕或錯誤（agent 環境帶旗標或互動、未同意、ws 在 git 內、ws 不存在、項目不存在）；
+        3 仍有缺少的項目（無 TTY 的待回答清單，或互動後有跳過或拒絕）
 """
 import argparse
 import dataclasses
@@ -75,8 +78,12 @@ class Context:
     options: dict = dataclasses.field(default_factory=dict)
 
 
-CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。原因：寫入必須由使用者明確同意（預設只 dry-run）。"
-                "修正範例：先看 dry-run 計畫，確認後執行 python3 herdr-tracks/tools/init.py --ws <ws> --apply --yes")
+EXIT_PENDING = 3       # 無 TTY 的 dry-run 或互動後仍有缺少的項目（需使用者回答）
+CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。原因：寫入必須由使用者明確同意。"
+                "修正範例：使用者在終端機執行 python3 herdr-tracks/tools/init.py --ws <ws> 進入互動模式；非互動腳本（CI、自動化）才用 --apply --yes")
+AGENT_FLAG_HELP = ("init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，"
+                   "旗標是任何程序都能傳的，不算同意；--apply --yes 只保留給非互動腳本（CI、自動化）。"
+                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/init.py --ws <ws>（互動模式）；agent 只可執行不帶 --apply 的 dry-run 查看計畫")
 
 
 def require_consent(consent):
@@ -525,27 +532,55 @@ def interactive_command(ws):
     return f"python3 -I herdr-tracks/tools/init.py --ws {ws}"
 
 
+def _pending_rows(ws, home, only):
+    import guided
+    its = [i for i in items() if only is None or i.name in only]
+    return guided.pending_list(ws, home, its)
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="init：逐項檢查並（經同意）設定 herdr-tracks 工作區；預設只 dry-run")
+    ap = argparse.ArgumentParser(
+        description="init：逐項檢查並設定 herdr-tracks 工作區。使用者在終端機（TTY）直接執行（不帶旗標）進入互動模式：先顯示計畫，逐項詢問，"
+                    "預覽後輸入 y 才寫入。無 TTY 只 dry-run 並列出待回答清單（結束碼 3）。",
+        allow_abbrev=False)     # 旗標縮寫（--app、--ye）不認得，政策的字串比對才擋得住 --apply、--yes（#275）
     ap.add_argument("--ws", required=True, help="<name>_ws 工作區根（需已存在，且不在任何 git 工作樹內）")
-    ap.add_argument("--apply", action="store_true", help="要寫入（仍需 --yes 明確同意）")
-    ap.add_argument("--yes", action="store_true", help="使用者明確同意寫入；沒有 --apply 時不產生任何寫入")
+    ap.add_argument("--apply", action="store_true", help="非互動腳本（CI、自動化）用：要寫入（仍需 --yes）；HERDR_TRACKS_AGENT 環境一律拒絕")
+    ap.add_argument("--yes", action="store_true", help="非互動腳本（CI、自動化）用：明確同意寫入；HERDR_TRACKS_AGENT 環境一律拒絕")
     ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
     ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 信任設定所在的家目錄")
     ap.add_argument("--base", help="src 的預設分支（模板項目用；預設取 origin/HEAD）")
-    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json", action="store_true", help="輸出 JSON（不進互動模式）")
     a = ap.parse_args(argv)
+    import guided
+    if (a.apply or a.yes) and guided.is_agent():
+        print(AGENT_FLAG_HELP.replace("<ws>", os.path.abspath(a.ws)), file=sys.stderr)
+        return 2
     if a.apply and not a.yes:
         print(CONSENT_HELP, file=sys.stderr)
         return 2
+    options = {"base": a.base} if a.base else None
     try:
-        plan = run(a.ws, dry_run=not a.apply, consent=True if (a.apply and a.yes) else None, home=a.home,
-                   options={"base": a.base} if a.base else None, only=a.only)
+        if a.apply and a.yes:     # 非互動腳本路徑：旗標就是同意；agent 環境已在上面拒絕
+            plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
+            print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
+            return 1 if plan.get("failed") else 0
+        if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
+            res = interact(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options)
+            return res["code"]
+        plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
+        rows = _pending_rows(plan["ws"], a.home, a.only)
+        code = EXIT_PENDING if any(r["state"] == "missing" for r in plan["items"]) else 0
     except InitError as e:
         print(f"init：{e}", file=sys.stderr)
         return 2
-    print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
-    return 1 if plan.get("failed") else 0
+    if a.json:
+        print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"])), ensure_ascii=False))
+    else:
+        text = render(plan)
+        if rows:
+            text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"]))
+        print(text)
+    return code
 
 
 if __name__ == "__main__":
