@@ -211,6 +211,28 @@ def _split(cmd):
     return _scan(_mask_data(cmd))[0]
 
 
+_GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
+
+
+def _canon(seg):
+    """把一段指令的寫法收斂成標準形（#254），讓 deny 規則不被換寫法繞過：去掉引號與多餘空白（含 tab）、
+    環境變數前綴與 env、絕對路徑的 gh 收成 gh、gh 的全域旗標 -R／--repo 拿掉。無法解析就原樣回傳。"""
+    try:
+        toks = shlex.split(seg)
+    except ValueError:
+        return seg
+    i = 0
+    while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+        i += 1
+    toks = toks[i:]
+    if toks and os.path.basename(toks[0]) == "gh":
+        out, j = ["gh"], 1
+        while j < len(toks) and _GH_GLOBAL.match(toks[j]):
+            j += 1 if "=" in toks[j] else 2
+        toks = out + toks[j:]
+    return " ".join(toks)
+
+
 def _rm_paths(body, cwd):
     try:
         toks = shlex.split(body)
@@ -225,8 +247,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     m = _ASSIGN.match(plain)
     body = plain[m.end():] if m else plain
     has_token = env_has_token or bool(m and "GH_TOKEN=" in m.group(0))
+    canon = _canon(plain)
     for r in pol["commands"]["deny"]:
-        if (r["roles"] is None or role in r["roles"]) and r["rx"].search(plain):
+        if (r["roles"] is None or role in r["roles"]) and (r["rx"].search(plain) or r["rx"].search(canon)):
             return "deny", r["reason"]
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
