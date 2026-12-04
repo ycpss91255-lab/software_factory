@@ -1,8 +1,19 @@
 #!/usr/bin/env python3
 """init 框架（#250）：項目註冊表、dry-run 預設、同意才寫、冪等、<ws>/.herdr-tracks/init.json 標記。
 
-骨架：介面已定，行為尚未實作（由後續 commit 以先紅後綠補上）。
+項目以註冊表掛入：init.register(init.Item(name, version, check, question, apply))。
+  check(ctx) -> init.Status(state, detail, diff)    state 為 done／missing／conflict；只讀，不得寫入
+  question                                         引導問題文字（本 issue 只顯示；逐項詢問由 #252 實作）
+  apply(ctx)                                       只在 state 為 missing 且使用者同意後呼叫；寫 ws 下的檔案一律用 ctx.write_text
+硬規則的強制點：
+  - 同意：只有 consent is True 才寫；run、apply_item、Context.write_text、write_marker 都各自檢查
+  - 位置：ensure_outside_git 在 run 入口與每次 write_text 呼叫；目標在 git 工作樹內或 ws 以外就拒絕
+    （唯一經 PR 進 repo 的是模板項目，它走 init_templates 在工作分支寫 .github，不經 write_text）
+
+用法：init.py --ws <ws> [--only 項目] [--apply --yes] [--json]    預設 dry-run；--apply 需搭配 --yes 才寫
+結束碼：0 成功（含 dry-run）；1 有項目寫入失敗；2 拒絕或錯誤（未同意、ws 在 git 內、ws 不存在、項目不存在）
 """
+import argparse
 import dataclasses
 import datetime
 import json
@@ -351,8 +362,61 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     return plan
 
 
+ICON = {"done": "✓", "missing": "+", "conflict": "!"}
+LABEL = {"done": "已完成", "missing": "缺少", "conflict": "衝突（不覆蓋，需自行處理）"}
+ACTION_LABEL = {"skip": "略過", "write": "會寫入（--apply --yes 才執行）", "manual": "不寫入，需手動處理",
+                "applied": "已寫入", "failed": "寫入失敗"}
+
+
+def render(plan):
+    lines = [f"工作區：{plan['ws']}（skill 版本 {plan['skill_version']}）"]
+    for r in plan["items"]:
+        lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {LABEL[r['state']]}  → {ACTION_LABEL[r['action']]}")
+        if r["detail"]:
+            lines.append(f"    {r['detail']}")
+        if r["state"] == "missing" and not plan["applied"]:
+            lines.append(f"    問：{r['question']}")
+        if r["diff"]:
+            lines += ["    " + ln for ln in r["diff"].splitlines()]
+    m = plan["marker"]
+    if m["status"] == "corrupt":
+        lines.append(f"標記 {m['path']} 損毀（{m['reason']}），不當作已完成；寫入時會先備份再重建")
+    for pr in m["problems"]:
+        lines.append(f"標記內有無效的項目記錄，已忽略：{pr}")
+    if plan["applied"]:
+        if m["written"]:
+            lines.append(f"已更新標記 {m['path']}")
+        elif any(r["action"] == "applied" for r in plan["items"]):
+            lines.append("標記無需更新")
+        else:
+            lines.append("沒有變更：所有項目已完成，標記無需更新")
+    else:
+        lines.append(f"這是 dry-run，沒有寫入任何東西。{'標記會更新。' if m['changed'] else ''}"
+                     "確認後執行：python3 herdr-tracks/tools/init.py --ws <ws> --apply --yes")
+    return "\n".join(lines)
+
+
 def main(argv=None):
-    raise NotImplementedError
+    ap = argparse.ArgumentParser(description="init：逐項檢查並（經同意）設定 herdr-tracks 工作區；預設只 dry-run")
+    ap.add_argument("--ws", required=True, help="<name>_ws 工作區根（需已存在，且不在任何 git 工作樹內）")
+    ap.add_argument("--apply", action="store_true", help="要寫入（仍需 --yes 明確同意）")
+    ap.add_argument("--yes", action="store_true", help="使用者明確同意寫入；沒有 --apply 時不產生任何寫入")
+    ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
+    ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 信任設定所在的家目錄")
+    ap.add_argument("--base", help="src 的預設分支（模板項目用；預設取 origin/HEAD）")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    if a.apply and not a.yes:
+        print(CONSENT_HELP, file=sys.stderr)
+        return 2
+    try:
+        plan = run(a.ws, dry_run=not a.apply, consent=True if (a.apply and a.yes) else None, home=a.home,
+                   options={"base": a.base} if a.base else None, only=a.only)
+    except InitError as e:
+        print(f"init：{e}", file=sys.stderr)
+        return 2
+    print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
+    return 1 if plan.get("failed") else 0
 
 
 if __name__ == "__main__":
