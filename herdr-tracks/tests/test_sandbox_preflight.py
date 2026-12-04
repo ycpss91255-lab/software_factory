@@ -84,7 +84,8 @@ class DevelStageTest(SandboxCase):
                  "名字只是前綴": "FROM ubuntu AS develop\n", "AS devel-base 不算": "FROM ubuntu AS devel-base\n"}
         for label, text in cases.items():
             with self.subTest(label):
-                os.remove(os.path.join(self.src, "Dockerfile"))
+                if os.path.exists(os.path.join(self.src, "Dockerfile")):
+                    os.remove(os.path.join(self.src, "Dockerfile"))
                 if text:
                     self.dockerfile(text)
                 fake = FakeDocker()
