@@ -261,6 +261,53 @@ class LabelOnResumeTest(unittest.TestCase):
         self.assertEqual(res["status"], "blocked")
 
 
+class NoChurnAnyEscalationTest(unittest.TestCase):
+    """不只 builder：任何上報（例如 Test seams 缺漏）在決定之後仍出現同一個問題，要留新的上報留言，
+    否則決定永遠比最新上報新，每次重跑都會移除再加回標籤（#296）。去重用真實的 LeadIO.has_comment 判定。"""
+
+    class DedupIO(CommentIO):
+        has_comment = lead_io.LeadIO.has_comment
+
+        def issue_body(self, n):
+            return "## 任務目標\n做 demo\n"   # 缺 Test seams → needs_decision（seam_change）→ needs-info
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.drive = DriveHarness()
+
+    def run_once(self, io):
+        r = lead_run.Runner(io=io, drive=self.drive, sh=lambda argv, timeout=None: (0, ""), snapshot=io.pr_snapshot,
+                            resolved=RESOLVED, issue=7, slug="demo", repo="o/r", ws=os.path.join(self.tmp, "p_ws"),
+                            cwd=self.tmp, box=os.path.join(self.tmp, "box"), driver="/t/herdr_drive.py", workspace="w1",
+                            base="agent", prune="/t/p.sh", add="/t/a.sh", branch_type="fix", herdr_run=FakeHerdr())
+        r.bind(io)
+        return lead.run_issue_safe(7, io, passthrough=(lead_run.Waiting,))
+
+    def test_same_question_after_decision_posts_new_escalation_and_label_settles(self):
+        io = self.DedupIO()
+        io.held = []
+        self.run_once(io)
+        self.assertEqual((len(io.records), io.held), (1, ["needs-info"]))
+        self.run_once(io)
+        self.assertEqual(len(io.records), 1, "沒有決定的重跑不得重貼（#218 去重）")
+        io.records.append({"author": "lead-acct", "body": decision("先照現況做", "owner-5e5e5e")})
+        self.run_once(io)
+        self.assertEqual(io.removed, ["needs-info"])
+        self.assertEqual(len(io.records), 3, "決定之後仍是同一個問題，要留新的上報留言")
+        for _ in range(2):
+            self.run_once(io)
+        self.assertEqual(io.removed, ["needs-info"], "沒有新決定的重跑不得反覆移除標籤")
+        self.assertEqual(io.held, ["needs-info"])
+
+    def test_bypass_untrusted_decision_does_not_reset_dedup(self):
+        io = self.DedupIO()
+        io.held = []
+        self.run_once(io)
+        io.records.append({"author": "bld", "body": decision("自己放行", "owner-x")})
+        self.run_once(io)
+        self.assertEqual((len(io.records), io.removed), (2, []))
+
+
 class CommentRecordsTest(unittest.TestCase):
     def test_reads_author_and_body_oldest_first(self):
         from test_lead_io import FakeRun, mk
