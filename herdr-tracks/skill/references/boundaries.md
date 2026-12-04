@@ -31,7 +31,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
-| gh 寫入 | `gh pr／issue create／comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標 | 除 coordinator 外的角色 |
+| gh 寫入 | `gh pr／issue create／comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | 除 coordinator 外的角色 |
 | 合併 | `gh pr merge <n> --merge` | **只有 lead**（supervisor、admin 沿用） |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
 | herdr | `herdr …`（只對自己的 tab） | 全部 |

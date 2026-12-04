@@ -24,7 +24,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
 4. **語言**：commit、PR、issue、留言以中文（zh-TW）為主；只有寫到 org 以外的 repo 才用英文。
 5. **issue 建立**：必須帶 `--label` 與 `--body-file`（org #70）。
-6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用新的留言。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
+6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
 ## TDD：先紅後綠（與 #82 規則 4 的例外）
 
