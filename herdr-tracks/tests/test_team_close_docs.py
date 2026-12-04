@@ -2,7 +2,7 @@
 import os
 import unittest
 
-ROOT = os.path.join(os.path.dirname(__file__), "..", "skill")
+ROOT = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow")
 
 
 def read(*parts):

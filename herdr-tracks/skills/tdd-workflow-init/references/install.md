@@ -1,0 +1,59 @@
+# 安裝到 `~/.claude/skills/`
+
+兩個 skill 的唯一來源是 software_factory 的 `agent` 分支 `herdr-tracks/skills/`：
+
+| 來源目錄 | 安裝目錄 | 指令 | 用途 |
+|---|---|---|---|
+| `herdr-tracks/skills/tdd-workflow-init/` | `~/.claude/skills/tdd-workflow-init/` | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
+| `herdr-tracks/skills/tdd-workflow/` | `~/.claude/skills/tdd-workflow/` | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
+
+`~/.claude/skills/` 下的只是安裝出來的副本，**以 repo 為準**；不要直接改安裝副本。兩個 skill 的 `version` 都等於 `herdr-tracks/VERSION`，由測試強制。
+
+## 安裝與更新（兩個都要）
+
+1. 取得最新 `agent` 分支（新 clone，或既有 clone 先 `git fetch` 再 `git checkout agent` 與 `git merge --ff-only origin/agent`）。
+2. 複製：
+   ```
+   for s in tdd-workflow-init tdd-workflow; do
+     mkdir -p ~/.claude/skills/$s && cp -r <clone>/herdr-tracks/skills/$s/. ~/.claude/skills/$s/
+   done
+   ```
+3. 驗證：對兩個 skill 各跑 `diff -r <clone>/herdr-tracks/skills/<名稱> ~/.claude/skills/<名稱>`，輸出必須為空。
+
+repo 刪除或改名的檔案不會被 `cp` 清掉；更新後 `diff -r` 若出現 `Only in ~/.claude/…`，確認是舊檔後手動刪除該檔，再重跑 `diff`。
+
+## 舊版 `herdr-tracks` 的汰換（改名為 tdd-workflow，#287）
+
+舊版把設定與日常流程放在同一個 skill：`~/.claude/skills/herdr-tracks/`（指令 `/herdr-tracks`）。新版不再使用 `herdr-tracks` 作 skill 名，改成上表兩個 skill；repo 內的目錄 `herdr-tracks/`、`<ws>/.herdr-tracks/`、設定檔 `herdr-tracks.toml` 與 `python3 -I herdr-tracks/…` 路徑不變。
+
+1. 先安裝上面兩個新 skill 並驗證。
+2. 由使用者自行移除舊副本：`rm -r ~/.claude/skills/herdr-tracks`（本流程與 agent 不動使用者家目錄；移除前確認裡面沒有自己加的檔）。舊副本若與新副本並存，`/herdr-tracks` 仍會載入舊內容，兩者描述重疊、容易誤觸發，所以不建議並存。
+3. `/herdr-tracks` 不再提供。若想保留相容入口，可自行留一個只有 frontmatter 與一行「已改名為 /tdd-workflow（日常）與 /tdd-workflow-init（設定）」的薄 SKILL.md；預設不建議，避免第三個 skill 的觸發與維護。
+4. 已經跑過舊版 init 的 `<ws>` 不用重做：`init.json` 格式沒變；若 `skill_version` 落後，tdd-workflow 的預檢會依 `[init] outdated` 警告或擋下，並指向 tdd-workflow-init。
+
+## 範圍
+
+- 只動 `~/.claude/skills/tdd-workflow-init/` 與 `~/.claude/skills/tdd-workflow/`（以及使用者自行移除的舊 `herdr-tracks/`）。不修改 `~/.claude/settings.json`、hook 或其他 skill。
+- hook 範本（`herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
+- 設定檔 `herdr-tracks.toml` 放在使用的專案內，只存帳號名稱，不存 token（見 tdd-workflow skill 的 `references/config.md`）。不放進安裝副本。
+
+## 安裝後確認
+
+在 Claude Code 輸入 `/tdd-workflow-init` 與 `/tdd-workflow`，兩個 skill 都應被載入；兩者的觸發情境不重疊（init：第一次設定、設定缺項；use：平行跑 issue）。程式（`init/`、`use/`、`shared/`、`gates/`、`workflow/`）不在安裝副本內，仍從 clone 執行，路徑由 skill 的指示給出；`shared/` 是兩個 skill 共用的程式目錄，沒有 SKILL.md，不是第三個 skill。
+
+## 遠端機器
+
+遠端不需要安裝 skill。工具由本機的 `use/herdr_drive.py` 以 `scp` 同步到遠端暫存目錄（見 tdd-workflow skill 的 `references/remote-windows.md`）。
+
+## init 建立 issue 與 PR 模板（#228）
+
+模板是 skill 的交付物（來源 `skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
+
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
+2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
+3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
+4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
+
+## init 框架與標記（#250）
+
+安裝後的一次性設定用 `python3 -I herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：先顯示計畫，逐項詢問（y／n／跳過），預覽將寫入的位置與內容，輸入 y 才寫入；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。

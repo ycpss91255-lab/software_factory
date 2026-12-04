@@ -9,7 +9,7 @@ import unittest
 HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, GATES)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import body_lint  # noqa: E402
 import seams  # noqa: E402
 

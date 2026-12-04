@@ -5,7 +5,7 @@ import sys
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-sys.path.insert(0, os.path.join(ROOT, "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import use_check  # noqa: E402
 
 
@@ -16,7 +16,7 @@ def read(*parts):
 
 class DocsTest(unittest.TestCase):
     def test_init_settings_has_the_interactive_section(self):
-        doc = read("skill", "references", "init-settings.md")
+        doc = read("skills", "tdd-workflow-init", "references", "init-settings.md")
         self.assertIn("## init 互動模式（#275）", doc)
         sec = doc.split("## init 互動模式（#275）", 1)[1]
         for needle in ("互動模式", "y／n／跳過", "預覽", "非互動腳本", "--apply --yes", "HERDR_TRACKS_AGENT", "AgentRefused",
@@ -25,19 +25,19 @@ class DocsTest(unittest.TestCase):
             self.assertIn(needle, sec, needle)
 
     def test_install_and_skill_explain_the_two_ways(self):
-        for parts in (("skill", "references", "install.md"), ("skill", "SKILL.md")):
+        for parts in (("skills", "tdd-workflow-init", "references", "install.md"), ("skills", "tdd-workflow-init", "SKILL.md")):
             doc = read(*parts)
             for needle in ("互動模式", "非互動腳本", "終端機"):
                 self.assertIn(needle, doc, f"{parts[-1]}: {needle}")
-        self.assertIn("agent", read("skill", "references", "install.md"))
+        self.assertIn("agent", read("skills", "tdd-workflow-init", "references", "install.md"))
 
     def test_boundaries_lists_the_policy_deny(self):
-        doc = read("skill", "references", "boundaries.md")
+        doc = read("skills", "tdd-workflow", "references", "boundaries.md")
         self.assertIn("init.py", doc)
         self.assertIn("--apply", doc)
 
     def test_preflight_hint_text_points_to_the_interactive_mode(self):
-        doc = read("skill", "references", "preflight.md")
+        doc = read("skills", "tdd-workflow", "references", "preflight.md")
         self.assertIn("互動模式", doc)
 
 

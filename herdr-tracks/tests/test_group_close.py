@@ -6,7 +6,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
 from test_cleanup import agent, cmds, mkplan, tab  # noqa: E402

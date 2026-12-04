@@ -1,4 +1,4 @@
-"""tools/init.py 命令列（#250）：預設 dry-run；--apply 必須搭配明確同意 --yes，缺少就拒絕並附修正範例；
+"""init/init.py 命令列（#250）：預設 dry-run；--apply 必須搭配明確同意 --yes，缺少就拒絕並附修正範例；
 重跑冪等；ws 在 git 工作樹內拒絕。以子行程執行，驗證腳本入口與結束碼。"""
 import json
 import os
@@ -8,7 +8,7 @@ import unittest
 
 from init_helpers import WsCase, snapshot
 
-TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "init.py")
+TOOL = os.path.join(os.path.dirname(__file__), "..", "init", "init.py")
 
 
 class CliTest(WsCase):

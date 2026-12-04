@@ -6,11 +6,11 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import decisions  # noqa: E402
 import handoff  # noqa: E402
 
-TOOL = os.path.join(HERE, "..", "tools", "decisions.py")
+TOOL = os.path.join(HERE, "..", "use", "decisions.py")
 
 
 def dec(**kw):

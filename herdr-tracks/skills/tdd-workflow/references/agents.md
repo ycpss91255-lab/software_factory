@@ -1,0 +1,60 @@
+# 三種 agent 在 herdr 下的行為（實測）
+
+實測日期 2026-12-03，herdr 0.9.5，本機 WSL2。方法：在臨時 tab 的三個 pane 各啟動一種 agent，只送無副作用的 prompt，用 `herdr agent start / prompt --wait / wait / read / send-keys` 觀察；測完關閉自己開的 pane。未修改任何 agent 的設定檔，批准只選「單次」。
+
+## 對照表
+
+| 項目 | claude | codex | agy |
+|---|---|---|---|
+| `--kind` | `claude` | `codex` | `agy` |
+| 啟動參數（`herdr_drive.py` 的 `start_args`） | `--permission-mode auto -n <name>` | `-s workspace-write -a on-request` | 無 |
+| 啟動後狀態 | `idle` | `idle` | `idle` |
+| `prompt --wait` 完成狀態 | `done` | `done` | `done` |
+| 完成偵測 | `agent wait` 或 `get` 回 `done`／`idle` | 同左 | 同左 |
+| 會 blocked 的情況 | ① 第一次進入未信任的資料夾（信任提示）② 讀工作目錄外的檔案 | 要在沙箱外執行指令（例如網路） | 本機實測未遇到（讀工作目錄外檔案、`uname -a` 都直接執行） |
+| blocked 畫面特徵 | ① `Quick safety check: Is this a project you created or one you trust?` ＋ `❯ No, exit / Yes, I trust this folder` ② `Allow this read outside the working directories?` ＋ 四個選項 | `Would you like to run the following command?` ＋ `$ <指令>` ＋ `1. Yes, proceed (y)` | — |
+| 單次批准按鍵 | ② 按 `4`（Yes, but ask again next time），**不需 Enter** ① 不要代按，由使用者決定 | `y`（單次）；`p` 會變成「之後都不再詢問」，不可用 | — |
+| 拒絕按鍵 | `Esc`；`3` 為「No, ask again next time」 | `Esc`（會要求 codex 改做法） | — |
+| 絕對不要按 | ② 的 `1`（永遠允許）與 `2`（永遠封鎖）；Enter 預設落在 `1` | `p` | — |
+
+## 實測輸出摘要
+
+- claude：`agent start` 在 `/tmp` 回 `agent_not_ready … blocked during startup`，畫面是信任資料夾提示；改在已信任的目錄啟動後 `idle`。`prompt "只回覆 DONE" --wait` → `agent_prompted`，狀態 `done`。
+- claude 讀 `/etc/hostname`：狀態 `blocked`（讀工作目錄外）；按 `4` 後數秒內任務完成、回報 `cycdesktop`。
+- codex（無旗標）：`curl -sI https://example.com` 直接在沙箱內執行，名稱解析失敗（結束碼 6），**沒有 blocked**。要讓每個指令都需批准必須帶 `-s workspace-write -a on-request`。
+- codex（`-a on-request`）：同一個 prompt → `blocked`，畫面為上表特徵；按 `y` 後約 5 秒回 `done`。
+- agy：`prompt "只回覆 DONE" --wait` → `done`，畫面顯示 `DONE`；讀 `/etc/hostname`、`uname -a` 皆直接執行並回報，狀態 `done`。
+
+## 注意事項
+
+- **按鍵一律經 `approvals.py`（#205）**：上表的按鍵是實測紀錄；lead 不得手動送，由 `approvals.py` 依政策判定後只送 `y`、`4`、`esc`，見 `boundaries.md`。
+
+- **按鍵後不要立刻信任 `agent wait`**：送出 `y` 或 `4` 之後第一次 `wait` 仍可能回 `blocked`（狀態更新有延遲），要輪詢 `agent get` 直到不是 `blocked`。
+- `agent prompt --wait --until blocked --until done` 可同時等待兩種結果。
+- claude 的信任資料夾提示是持久的信任決定，driver 遇到只回報 `blocked`（結束碼 3），由使用者處理。
+- 在跑其他 workflow 的 herdr 環境裡，`herdr agent list` 會列出所有 agent，操作時只針對自己建立的名稱。
+- agy 的批准機制沒有實測到，若日後遇到 blocked，請把畫面特徵補進此表。
+
+## model 與 effort 旗標（以各 CLI 的 `--help` 實查，2026-12-03）
+
+| agent | model | effort |
+|---|---|---|
+| claude | `--model <model>`（可用別名如 `fable`、`opus`、`sonnet`，或完整名稱） | `--effort <level>`：`low`、`medium`、`high`、`xhigh`、`max` |
+| codex | `-m, --model <MODEL>` | **未確認**：`--help` 沒列出專用旗標，只有通用的 `-c <key=value>`；不臆測設定鍵名，指定 effort 會被預檢擋下 |
+| agy | `--model`（`agy models` 可列出可用 model） | `--effort`：`low`、`medium`、`high`、`xhigh`、`max` |
+
+- `herdr_drive.py` 的 `--model`、`--effort` 依 `--kind` 轉成上表的旗標，接在 `herdr agent start … --` 之後；**沒指定就不傳**。
+- codex 的 effort 之後若查到可靠的設定方式，補進 `use/herdr_drive.py` 的 `EFFORT_FLAG` 與此表即可，不需改其他地方。
+
+## 核准與沙箱旗標（以各 CLI 的 `--help` 實查，2026-12-04，#205）
+
+| 項目 | claude | codex | agy |
+|---|---|---|---|
+| 核准模式 | `--permission-mode <acceptEdits｜auto｜bypassPermissions｜manual｜dontAsk｜plan>` | `-a, --ask-for-approval <on-request｜never>`；`--approve-for-me`（自動審核核准請求） | `--mode <accept-edits｜auto｜plan>` |
+| 沙箱 | 未見獨立沙箱旗標 | `-s, --sandbox <read-only｜workspace-write｜danger-full-access>` | `--sandbox`（終端機限制） |
+| 略過所有核准（**本工具一律不用**） | `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` |
+| 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | 未知（沒有查到對應旗標） |
+| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request`（+ `--add-dir`） | 無 |
+
+- codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
+- agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。

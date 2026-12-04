@@ -3,8 +3,8 @@ import os
 import unittest
 
 HERE = os.path.dirname(__file__)
-DOC = os.path.join(HERE, "..", "skill", "references", "init-settings.md")
-SKILL = os.path.join(HERE, "..", "skill", "SKILL.md")
+DOC = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "references", "init-settings.md")
+SKILL = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "SKILL.md")
 
 
 def read(p):
@@ -16,7 +16,7 @@ class GuidedDocsTest(unittest.TestCase):
     def test_section_covers_flow_interface_enforcement_and_exit_codes(self):
         doc = read(DOC)
         self.assertIn("## 引導式設定（#252）", doc)
-        for needle in ("tools/guided.py", "guided.question_item", "guided.Question", "validate", "default", "<ws>/.herdr-tracks/settings/",
+        for needle in ("init/guided.py", "guided.question_item", "guided.Question", "validate", "default", "<ws>/.herdr-tracks/settings/",
                        "HERDR_TRACKS_AGENT", "/skip", "結束碼 3", "不套用預設", "待回答的問題", "TTY", "--json",
                        "guided-demo", "只存在於測試", "init_items.PROVIDERS", "action", "ask", "不覆蓋"):
             self.assertIn(needle, doc, needle)

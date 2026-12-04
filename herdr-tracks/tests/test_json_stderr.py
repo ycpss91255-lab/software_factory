@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
 import lead_io  # noqa: E402
@@ -107,7 +107,7 @@ class JsonRunTolerantTest(unittest.TestCase):
 
 class SourceScanTest(unittest.TestCase):
     def test_json_calls_use_stdout_only_helpers(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "cleanup.py"), encoding="utf-8").read()
+        src = open(os.path.join(os.path.dirname(__file__), "..", "use", "cleanup.py"), encoding="utf-8").read()
         # gh pr view／issue view 解析 JSON 時必須用 stdout_only
         for needle in ('"pr", "view"', '"issue", "view"'):
             line = [ln for ln in src.splitlines() if needle in ln and "_run(" in ln]

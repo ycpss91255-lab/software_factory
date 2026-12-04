@@ -1,0 +1,67 @@
+# issue team 版面（#271）
+
+一個 issue 開啟的所有 herdr agent 稱為「issue team」，放在同一個 `i<n>` tab。版面固定，**只由 `use/team_layout.py` 建立**；agent 自己決定位置或自己 `herdr pane split`／`tab create` 會被政策擋下。
+
+```
+i<n> tab
++------------------+----------------------------+
+|                  | researcher   (研究類才有)    |
+|                  +----------------------------+
+|                  | builder                    |
+|                  +----------------------------+
+|      lead        | tester                     |
+|   (佔滿高度)      +----------------------------+
+|                  | reviewer-spec              |
+|                  +----------------------------+
+|                  | reviewer-standards         |
+|                  +----------------------------+
+|                  | tester#2 …（額外槽位，往下追加）|
++------------------+----------------------------+
+```
+
+## 規則
+| 項目 | 規則 |
+|---|---|
+| 左側 | lead，佔滿高度，是 tab 的根 pane（`herdr tab create` 的 root pane） |
+| 右側順序 | researcher（`--research` 才有）、builder、tester、reviewer-spec、reviewer-standards，由上到下固定 |
+| 額外槽位 | 同角色多實例（例如不同輪次或並行的 tester）以 `<角色>#<序號>` 往下追加在最底，不重排既有 pane；`--instance <序號>` 指定 |
+| 數量 | 右側不限；單一 pane 高度不做下限檢查；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
+| 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；之後每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高 |
+| 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 lead 回報被擋或需要決定時才提示該 tab |
+| 命名 | tab 標籤 `i<n>`（herdr 可能在前面加圖示，比對取最後一個字）；agent 命名維持 `i<n>-<cli>-<role>`，清理與 sweep 依賴它；lead_run 的 `review-<axis>` 對到 `reviewer-<axis>`；每輪重啟的 reviewer、tester 第 2 輪起加 `-r<輪次>`（`role_of_agent` 與位置表重建都會剝掉這個後綴） |
+| 範圍 | 只處理 `i<n>` 命名的 tab；其他 tab（例如 worktool、seggpt、使用者自己的 tab）不動 |
+
+## 位置表
+`<box>/team-<n>.layout.json`（`<box>` 預設 `<ws>/.box`）記錄 `slots`（角色 key 對 pane id）、`column`（右側由上到下的順序）、`tab_id`、`machine`、`ratio`、`research`。
+
+- `ensure_slot(tab, role)`：該位置的 pane 還在就直接回傳（冪等，不重複切）；沒有就依 `column` 順序補在原位。
+- 每輪重啟（#247）：reviewer-spec、reviewer-standards、tester 每輪都是全新 agent，builder 沿用。`round_restart.start_round` 先 `retire_slot` 關掉舊 pane（並依 pane id 關掉殘留的 agent、驗證無殘留；關不掉重試一次，仍失敗不派工並上報 `ready-for-human`），再由 `herdr_drive` 的 `ensure_slot` 依 `column` 順序補回同一個位置，位置表順序不變（builder、tester、reviewer-spec、reviewer-standards）。不重用舊 pane、不在舊 pane 重新 start（舊 pane 的 agent 帶著上一輪對話）。
+- pane 自己消失：下次 `ensure` 依表補回原順序。補在最上方時，herdr 只能向右、向下切，所以先切在最上方 pane 之下再 `pane swap`。
+- 位置表損毀、結構不合或不存在：不信任它，從 herdr 現況重建（agent 名稱 `i<n>-<cli>-<role>` 對到角色；沒有 agent 時 lead 取最左上的 pane），並把原因寫入 `<box>/team-<n>.layout.log`，回傳的 `warnings` 也會帶出。
+- tab 已不存在：舊表作廢，重建 tab。lead 位消失（但 tab 還在）不自動重建，回報錯誤給人處理。
+- 整組關閉（#233）：coordinator 的 `close_verified` 帶 `--box`（或 `--ws`）時一併刪除位置表與記錄檔；也可 `team_layout.py forget --issue <n> --box <box>`。
+
+## 命令列
+```
+python3 -I use/team_layout.py ensure --tab i7 --role builder --box <box> [--instance N] [--workspace W] [--machine M] [--cwd C] [--env K=V] [--research] [--ratio 0.5] [--warn-panes 8]
+python3 -I use/team_layout.py retire --tab i7 --role tester --box <box> [--instance N]
+python3 -I use/team_layout.py forget --issue 7 --box <box>
+python3 -I use/team_layout.py show   --tab i7 --box <box>
+```
+結束碼 0 成功（stdout 為 JSON，`ensure` 含 `pane_id`、`created`、`warnings`）；1 錯誤（非 `i<n>` tab、不合法角色、非研究類要 researcher、lead 位消失）。
+
+## 誰呼叫它
+- `herdr_drive.py --tab i<n>`（`lead_run.py` 每個階段都經它）：角色由 `--role` 或 agent 名稱推得，取代原本自己的 `pane split`；`--research` 帶研究類。
+- `lead.launch`、`coordinator.dispatch`：以 `ensure_slot(..., "lead")` 建立 tab 與 lead 根位置，再 `agent start --pane <根 pane>`。
+- `herdr_drive.py --split-in` 是非 issue team 的通用切法，不在本版面內。
+
+## 強制方式
+`policy.default.toml` 的 deny：`herdr [--machine …] pane split`、`herdr … tab create` 一律擋（各角色皆然，含引號與環境變數前綴的寫法），reason 指向 `team_layout.py`；`team_layout.py` 本身由既有的 `(init|use|shared)/*.py` allow 規則放行。政策由 #253 的 hook 在執行前判定（#254）。測試另以原始碼掃描確保 `init/`、`use/`、`shared/` 內只有 `team_layout.py`（以及預檢與 `--split-in`）會呼叫 `pane split`、只有它會 `tab create`。
+
+## herdr 實測與限制（0.9.5）
+實測（臨時 tab，用完關閉；遠端用已存 machine，同樣只開臨時 tab）：
+- `tab create --label --cwd --no-focus`、`pane split --pane --direction right|down --ratio --no-focus --cwd --env K=V` 全部可用，遠端 `--machine` 同樣可用。
+- `--ratio` 是被切的原 pane 保留的比例，新 pane 拿剩下的；右側連切兩次 `down 0.5` 得 31／15／15，不是等高，所以要事後 `pane resize`。
+- `pane resize --direction up|down --amount <正數>`：amount 是該分割比例的增量，負數被當成絕對值；移動邊界要用相鄰 pane 的對向（往下用上方 pane 的 `down`，往上用下方 pane 的 `up`）。
+- `pane rename`、`agent rename`、`tab rename` 可設標題，但 agent 命名仍以 `i<n>-<cli>-<role>` 為準。
+- 限制：沒有「一次建好整排」的指令，只能逐次切，所以靠位置表保持冪等；`pane swap` 可能影響 tab 內的焦點（只用在補回最上方位置時）；均分用整數列數，約有 1 列誤差；遠端 pane id 只在該 machine 內有效，位置表記下 `machine`；遠端 Windows 的 `--cwd` 路徑格式沿用 `herdr_drive` 既有做法，沒有逐一實測。

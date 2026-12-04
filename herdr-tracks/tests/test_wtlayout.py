@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import wtlayout  # noqa: E402
 
 ADD = os.path.abspath(os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))

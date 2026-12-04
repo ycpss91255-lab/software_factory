@@ -24,11 +24,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
 
-TEMPLATES = os.path.join(HERE, "..", "skill", "templates")
+TEMPLATES = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
 ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
@@ -52,7 +52,7 @@ def _privacy(text):
 # 程式內沒有預設門檻：缺設定＝不豁免（lead 與 body_lint 都會警告）。agent 不得改該檔（政策 deny_write 擋 <ws>/.herdr-tracks）。
 SETTING_KEY = "issue_lint_since"
 MISSING_WARNING = ("未設定 issue_lint_since：沒有任何既有 issue 被豁免，所有 issue 都套用 Test seams 與格式檢查。"
-                   "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/tools/guided.py --ws <ws> 回答")
+                   "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
 
 
 def validate_since(raw):
@@ -95,7 +95,7 @@ def legacy_config_problem(cfg):
     """舊版把門檻放在設定檔 [gates] issue_lint_since；現在只認 init 寫入的設定，舊鍵一律拒絕（回傳說明，沒有舊鍵回 None）。"""
     if isinstance(cfg, dict) and isinstance(cfg.get("gates"), dict) and "issue_lint_since" in cfg["gates"]:
         return ("設定檔的 [gates] issue_lint_since 已不再使用：門檻改由 init 寫入 <ws>/.herdr-tracks/settings/，agent 不得自行修改。"
-                "請移除該設定，並請使用者執行 python3 -I herdr-tracks/tools/guided.py --ws <ws> 回答")
+                "請移除該設定，並請使用者執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
     return None
 
 
@@ -151,7 +151,7 @@ def _example(mode):
         with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
-        return "(範本不存在：skill/templates/" + name + ")"
+        return "(範本不存在：skills/tdd-workflow/templates/" + name + ")"
 
 
 def main(argv=None):
@@ -187,7 +187,7 @@ def main(argv=None):
     print(f"✗ {a.mode} 描述格式不符：")
     for e in errs:
         print(f"    - {e}")
-    print("\n範例（skill/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
+    print("\n範例（skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
     print(_example(a.mode))
     return 1
 

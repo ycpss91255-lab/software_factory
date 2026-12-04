@@ -3,7 +3,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "issue": "7",
@@ -45,9 +45,9 @@ class TeamLayoutPolicyTest(unittest.TestCase):
                 self.assertEqual(self.d(cmd, role)[0], "deny", (role, cmd))
 
     def test_team_layout_script_allowed(self):
-        for cmd in ("python3 -I herdr-tracks/tools/team_layout.py ensure --tab i7 --role tester --box /w/demo_ws/.box",
-                    "python3 -I /x/herdr-tracks/tools/team_layout.py retire --tab i7 --role tester --box /w/demo_ws/.box",
-                    "python3 -I herdr-tracks/tools/team_layout.py ensure --tab i7 --role builder --box /b --machine Win"):
+        for cmd in ("python3 -I herdr-tracks/use/team_layout.py ensure --tab i7 --role tester --box /w/demo_ws/.box",
+                    "python3 -I /x/herdr-tracks/use/team_layout.py retire --tab i7 --role tester --box /w/demo_ws/.box",
+                    "python3 -I herdr-tracks/use/team_layout.py ensure --tab i7 --role builder --box /b --machine Win"):
             for role in ("lead", "builder"):
                 self.assertEqual(self.d(cmd, role)[0], "allow", (role, cmd))
 

@@ -1,0 +1,205 @@
+"""角色分配：設定檔 [roles] → 各角色由哪個 agent 負責。
+
+支援的 agent：claude、codex、agy。預設值與現行流程一致：
+codex 實作、claude 監督與 review／issue 審核、agy 研究。
+"""
+
+AGENTS = ("claude", "codex", "agy")
+
+DEFAULT_ROLES = {
+    "coding": "codex",      # 實作
+    "supervise": "claude",  # 監督實作中的 agent
+    "review": "claude",     # PR review
+    "triage": "claude",     # issue／PR 審核
+    "research": "agy",      # 研究查詢
+}
+
+
+def load_roles(cfg):
+    """合併設定檔的 [roles] 與預設值；不支援的角色或 agent 丟 ValueError。"""
+    given = (cfg or {}).get("roles", {})
+    roles = dict(DEFAULT_ROLES)
+    for role, agent in given.items():
+        if role not in DEFAULT_ROLES:
+            raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(DEFAULT_ROLES)}")
+        if agent not in AGENTS:
+            raise ValueError(f"角色 {role} 的 agent {agent!r} 不支援；可用：{', '.join(AGENTS)}")
+        roles[role] = agent
+    return roles
+
+
+def kind_for(role, roles):
+    """角色 → herdr agent kind。"""
+    if role not in roles:
+        raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(roles)}")
+    return roles[role]
+
+
+# ---- model／effort：角色 → 設定（未指定 = 該 agent 的預設值，不傳參數）----
+# 可指定設定的角色：[roles] 的角色，加上 tester（沿用 review 的 agent）與 driver（薄驅動，claude）
+AGENT_SETTING_ROLES = tuple(DEFAULT_ROLES) + ("tester", "driver")
+_KIND_ROLE_FALLBACK = {"tester": "review"}   # tester 的 agent 沿用 review 角色
+DRIVER_KIND = "claude"
+
+
+def load_agent_settings(cfg):
+    """設定檔 [agents.<角色>] 的 model／effort → {角色: {"model": str|None, "effort": str|None}}。
+    空字串視為未指定；未知角色或非字串丟 ValueError。"""
+    given = (cfg or {}).get("agents", {}) or {}
+    for role in given:
+        if role not in AGENT_SETTING_ROLES:
+            raise ValueError(f"未知的 agent 設定角色 {role!r}；可用角色：{', '.join(AGENT_SETTING_ROLES)}")
+    out = {}
+    for role in AGENT_SETTING_ROLES:
+        one = given.get(role, {}) or {}
+        cur = {}
+        for key in ("model", "effort"):
+            v = one.get(key)
+            if v is not None and not isinstance(v, str):
+                raise ValueError(f"[agents.{role}] {key} 必須是字串，目前是 {type(v).__name__}")
+            cur[key] = v or None
+        out[role] = cur
+    return out
+
+
+def settings_for(cfg):
+    """每個角色的 agent 種類與啟動參數：{角色: {"kind", "model", "effort", "args"}}。
+    設定不被該 agent 支援時丟 ValueError（訊息含角色）。"""
+    import os
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+        sys.path.insert(0, here)
+    from herdr_drive import settings_args
+    kinds = load_roles(cfg)
+    out = {}
+    for role, st in load_agent_settings(cfg).items():
+        if role == "driver":
+            kind = DRIVER_KIND
+        else:
+            kind = kinds[_KIND_ROLE_FALLBACK.get(role, role)]
+        try:
+            args = settings_args(kind, st["model"], st["effort"])
+        except ValueError as e:
+            raise ValueError(f"角色 {role}：{e}") from None
+        out[role] = {"kind": kind, "model": st["model"], "effort": st["effort"], "args": args}
+    return out
+
+
+# ---- 語言：由使用者在設定檔 [language] 指定（#127）----
+DEFAULT_LANGUAGE = "zh-TW"
+
+
+def _valid_tag(tag):
+    import re
+    return isinstance(tag, str) and re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]+)*", tag) is not None
+
+
+def load_language(cfg):
+    """設定檔 [language] → {"default", "external", "internal_owners"}。
+    external 空字串或沒寫 = 同 default；internal_owners 是「屬於自己組織」的 repo owner 清單；不合法的值丟 ValueError。"""
+    given = (cfg or {}).get("language", {}) or {}
+    default = given.get("default", DEFAULT_LANGUAGE)
+    if not _valid_tag(default):
+        raise ValueError(f"[language] default {default!r} 不是合法的語言代碼（例：zh-TW、en）")
+    external = given.get("external") or default
+    if not _valid_tag(external):
+        raise ValueError(f"[language] external {external!r} 不是合法的語言代碼（例：zh-TW、en）")
+    owners = given.get("internal_owners", [])
+    if not isinstance(owners, list) or not all(isinstance(o, str) for o in owners):
+        raise ValueError("[language] internal_owners 必須是字串清單")
+    return {"default": default, "external": external, "internal_owners": list(owners)}
+
+
+def effective_language(cfg, repo=None):
+    """這次執行實際使用的語言：repo 的 owner 不在 internal_owners（且清單非空）才用 external，否則用 default。"""
+    lang = load_language(cfg)
+    owner = (repo or "").split("/")[0]
+    if lang["internal_owners"] and owner and owner not in lang["internal_owners"]:
+        return lang["external"]
+    return lang["default"]
+
+
+# ---- GitHub 帳號：角色 → 帳號 ----
+ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+# lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
+# 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
+FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
+# 立場相對的角色組：兩邊必須是不同帳號（可用 [forge.separation] 整組覆寫）
+DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
+                      ("builder", "lead"), ("lead", "reviewer"))
+
+
+def resolve_accounts(cfg):
+    """設定檔 [forge.accounts] → {角色: 帳號}，含回退；未知角色丟 ValueError。"""
+    given = ((cfg or {}).get("forge") or {}).get("accounts", {})
+    for role in given:
+        if role not in ACCOUNT_ROLES:
+            raise ValueError(f"未知的帳號角色 {role!r}；可用角色：{', '.join(ACCOUNT_ROLES)}")
+    out = dict(given)
+    if "supervisor" in given and "lead" not in given:
+        out["lead"] = given["supervisor"]
+    if "supervisor" in given:
+        for role in FALLBACK_TO_SUPERVISOR:
+            out.setdefault(role, given["supervisor"])
+    return out
+
+
+def check_separation(cfg):
+    """回傳違規清單 [(角色A, 角色B, 共用帳號)]；沒解析到帳號的角色（如未設定的 tester）不比對。"""
+    pairs = ((cfg or {}).get("forge") or {}).get("separation")
+    pairs = [tuple(p) for p in pairs] if pairs is not None else list(DEFAULT_SEPARATION)
+    accts = resolve_accounts(cfg)
+    given = ((cfg or {}).get("forge") or {}).get("accounts", {})
+    out = []
+    for a, b in pairs:
+        if a not in accts or b not in accts or accts[a] != accts[b]:
+            continue
+        # 舊設定只有 supervisor：lead 是別名，reviewer 是回退，兩者相同不算違規（舊行為）
+        if {a, b} == {"lead", "reviewer"} and "lead" not in given and "reviewer" not in given:
+            continue
+        out.append((a, b, accts[a]))
+    return out
+
+
+def resolve_all(cfg):
+    """workflow 用的一次解析：角色→agent、角色→帳號（含回退）、相對角色違規、各 agent 的啟動參數。
+    {name} 為 agent 名稱的佔位，由呼叫端代入。設定有誤時丟 ValueError。"""
+    import os
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+        sys.path.insert(0, here)
+    from herdr_drive import start_args
+    return {
+        "roles": load_roles(cfg),
+        "accounts": resolve_accounts(cfg),
+        "separation_violations": [list(v) for v in check_separation(cfg)],
+        "start_args": {k: start_args(k, "{name}") for k in AGENTS},
+        "agent_settings": settings_for(cfg),
+        "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
+    }
+
+
+def main(argv=None):
+    """python3 use/roles.py <config.toml> → 印出 resolve_all 的 JSON。
+    結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤。"""
+    import json
+    import sys
+    import tomllib
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        print(json.dumps({"error": "用法：roles.py <config.toml>"}, ensure_ascii=False))
+        return 2
+    try:
+        with open(argv[0], "rb") as f:
+            out = resolve_all(tomllib.load(f))
+    except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False))
+        return 2
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if out["separation_violations"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

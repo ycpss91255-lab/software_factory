@@ -11,7 +11,7 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
@@ -19,7 +19,7 @@ import lead_run  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 
-TOOLS = os.path.join(HERE, "..", "tools")
+TOOLS = os.path.join(HERE, "..", "use")
 
 
 def drive_args(**kw):
@@ -165,10 +165,10 @@ class NoDirectSplitInToolsTest(unittest.TestCase):
     """強制方式：版面只能經 team_layout.py 建立；其他工具檔不得自行 pane split／tab create。"""
 
     def sources(self):
-        for fn in sorted(os.listdir(TOOLS)):
-            if fn.endswith(".py"):
-                with open(os.path.join(TOOLS, fn), encoding="utf-8") as f:
-                    yield fn, f.read()
+        import _paths
+        for fn, path in _paths.code_files():
+            with open(path, encoding="utf-8") as f:
+                yield fn, f.read()
 
     def test_tab_create_only_in_team_layout(self):
         for fn, src in self.sources():

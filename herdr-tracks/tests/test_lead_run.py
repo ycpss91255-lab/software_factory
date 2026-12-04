@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402

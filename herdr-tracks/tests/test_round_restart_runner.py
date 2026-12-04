@@ -8,7 +8,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import report  # noqa: E402

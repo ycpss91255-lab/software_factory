@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-TOOLS = os.path.join(os.path.dirname(__file__), "..", "tools")
+TOOLS = os.path.join(os.path.dirname(__file__), "..", "shared")
 sys.path.insert(0, TOOLS)
 import trust  # noqa: E402
 

@@ -7,8 +7,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import init  # noqa: E402
+import init_contract  # noqa: E402
 import use_check  # noqa: E402
 from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
 
@@ -62,9 +63,9 @@ class LagTest(WsCase):
         complete_marker(self.ws, skill_version="v1-beta")
         self.assertTrue(use_check.check(self.ws)["blocked"])
         complete_marker(self.ws)
-        with mock.patch.object(init, "skill_version", return_value="not-a-version"):
+        with mock.patch.object(init_contract, "skill_version", return_value="not-a-version"):
             self.assertTrue(use_check.check(self.ws)["blocked"])
-        with mock.patch.object(init, "skill_version", side_effect=OSError("VERSION 讀不到")):
+        with mock.patch.object(init_contract, "skill_version", side_effect=OSError("VERSION 讀不到")):
             self.assertTrue(use_check.check(self.ws)["blocked"])
 
     def test_invalid_mode_blocks(self):

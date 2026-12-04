@@ -21,12 +21,12 @@ args（一個 workflow 只負責 args.issue 這一個 issue；個資與專案專
   wtPrune: '<tools>/worktree-prune.sh',  // 可省略；#36 的清理腳本，merge 後由 admin 執行
   repoDir: '<name>_ws/src',              // 可省略，預設 <ws>/src
   box: '<name>_ws/.box',                  // 任務檔與結果檔；預設 <ws>/.box，不得放在 src 或 worktree 內（#211）
-  driver: '<herdr-tracks>/tools/herdr_drive.py',
+  driver: '<herdr-tracks>/use/herdr_drive.py',
   brief: '<規格檔路徑>',                  // 可省略
   extraRules: '專案特有的核准準則',        // 可省略
   dryRun: true,                          // 只組出計畫，不啟動任何 agent、不碰 GitHub
   machine: { label, sshTarget, sshKey, remoteHome, remoteBox },   // 可省略；有值就在遠端電腦執行
-  resolved: <python3 tools/roles.py <設定檔> 的輸出 JSON>,         // 必填：角色→agent、角色→帳號、啟動參數
+  resolved: <python3 use/roles.py <設定檔> 的輸出 JSON>,         // 必填：角色→agent、角色→帳號、啟動參數
   issue: {
     number: 35, slug: 'example', kind: 'implement' | 'research',
     branchType: 'feat',   // 可省略；feat|fix|docs|chore|test|refactor，分支名為 <type>/<number>-<slug>
@@ -40,7 +40,7 @@ agent 命名：i<issue>-<agent>-<任務>（例 i35-codex-builder）；每個 iss
 
 const A = args
 if (!A || !A.issue) throw new Error('缺少 issue：一個 workflow 只負責一個 issue（args.issue）')
-if (!A.resolved) throw new Error('缺少 resolved：請先執行 python3 tools/roles.py <設定檔> 取得角色、帳號與啟動參數，放進 args.resolved')
+if (!A.resolved) throw new Error('缺少 resolved：請先執行 python3 use/roles.py <設定檔> 取得角色、帳號與啟動參數，放進 args.resolved')
 const R = A.resolved
 if ((R.separation_violations || []).length) {
   const v = R.separation_violations.map(x => `${x[0]}≠${x[1]}（共用 ${x[2]}）`).join('、')
@@ -188,7 +188,7 @@ function driveCommand(name, kind, ghUser, role) {
 
 const EVIDENCE = `
 【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
-- 證據一律寫在 commit 訊息本文（範本 skill/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
+- 證據一律寫在 commit 訊息本文（範本 skills/tdd-workflow/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
 - 紅 commit：主旨 test(<範圍>): red — <行為>（#n）；本文必填：指令、失敗輸出摘要（已遮蔽）、為何因預期的原因失敗、對應 seam。
 - 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
 - 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。

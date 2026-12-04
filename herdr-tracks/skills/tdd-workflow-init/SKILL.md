@@ -1,0 +1,32 @@
+---
+name: tdd-workflow-init
+version: 0.1.0
+description: tdd-workflow 的一次性設定：在 `<ws>` 工作區預先信任資料夾、在目標 repo 建立 issue／PR 模板、設定既有 issue 豁免門檻，結果記在 `<ws>/.herdr-tracks/init.json`；也負責安裝兩個 skill。使用者在終端機互動執行，同意只能來自終端機輸入，agent 只看 dry-run 計畫。觸發情境：第一次設定、設定缺項、tdd-workflow 預檢失敗、版本落後、換機器、換 repo、換帳號、安裝 skill。
+---
+
+# tdd-workflow-init
+
+tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第一次設定、設定缺項或預檢要求重跑時使用；日常派工與執行在 `tdd-workflow`，這個 skill 不啟動任何 issue team。
+
+程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_items.py` 項目註冊表、`init_templates.py`、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#287。
+
+## 規則
+
+- 同意只能來自使用者在終端機（TTY）的輸入。agent 只能跑不帶 `--apply` 的 dry-run 看計畫，再請使用者自行執行；`--apply --yes` 只給非互動腳本，agent 一律拒絕，政策也 deny（`policy.default.toml`）。
+- 只寫已同意的項目；已存在的檔不覆蓋；`<ws>` 不可在任何 git 工作樹內；不修改 `~/.claude/settings.json`、hook 或其他 skill。
+- 版本只由 init 寫入 `init.json`（`skill_version` 取自 `herdr-tracks/VERSION`）；`tdd-workflow` 只讀並在不一致時停下，請使用者回到這裡重跑（`[init] outdated = warn|block`）。
+
+## 步驟
+
+1. **安裝**：兩個 skill 都要安裝，做法與舊版 `herdr-tracks` 的汰換見 `references/install.md`。
+2. **看計畫（唯讀）**：`python3 -I herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）。
+3. **請使用者互動執行**：使用者在終端機執行同一個指令進入互動模式，逐項回答（y／n／跳過），預覽寫入的位置與內容後輸入 y 才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
+4. **確認**：重跑 dry-run 全部 ✓，再回到 `tdd-workflow`。
+
+## 參考文件（需要時再讀）
+
+- `references/init-settings.md`：init 設定——model 與 effort 詢問、資料夾信任、`init/init.py` 框架（互動模式、同意、冪等、`<ws>/.herdr-tracks/init.json` 標記、項目註冊表介面）、引導式設定（`init/guided.py`）
+- `references/install.md`：兩個 skill 安裝到 `~/.claude/skills/`、同步與驗證、舊版 `herdr-tracks` 的汰換、init 建立 issue 與 PR 模板、init 框架與標記
+- tdd-workflow skill 的 `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）的格式與 gh 實測行為
+- tdd-workflow skill 的 `references/boundaries.md`：操作邊界
+- tdd-workflow skill 的 `references/preflight.md`：預檢與「use 預檢」（結束碼 6）

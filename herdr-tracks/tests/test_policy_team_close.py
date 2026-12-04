@@ -6,10 +6,10 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 
-POLICY_CLI = os.path.join(HERE, "..", "tools", "policy.py")
+POLICY_CLI = os.path.join(HERE, "..", "shared", "policy.py")
 CTX = {"worktree": "/w/demo_ws/worktree/243/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "issue": "243",
        "herdr_ids": ["w4:tH", "w4:pA"]}
 SCOPED = ("lead", "builder", "tester", "reviewer", "researcher", "supervisor")

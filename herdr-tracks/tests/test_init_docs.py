@@ -12,23 +12,23 @@ def read(*parts):
 
 class InitDocsTest(unittest.TestCase):
     def test_init_settings_documents_the_framework(self):
-        doc = read("skill", "references", "init-settings.md")
+        doc = read("skills", "tdd-workflow-init", "references", "init-settings.md")
         self.assertIn("## init 框架與標記（#250）", doc)
-        for needle in ("tools/init.py", "dry-run", "--apply --yes", "不覆蓋", "init.register", "init.Item", "check", "question",
+        for needle in ("init/init.py", "dry-run", "--apply --yes", "不覆蓋", "init.register", "init.Item", "check", "question",
                        "apply", "init.Status", "done", "missing", "conflict", "ctx.write_text", "ConsentRequired",
                        "UnsafeLocation", ".herdr-tracks/init.json", "herdr-tracks/VERSION", "completed_at", "損毀", "git 工作樹",
                        "writes_repo", "#251", "#252", "init_items.py"):
             self.assertIn(needle, doc, needle)
 
     def test_install_points_to_the_framework(self):
-        doc = read("skill", "references", "install.md")
+        doc = read("skills", "tdd-workflow-init", "references", "install.md")
         self.assertIn("## init 框架與標記（#250）", doc)
-        for needle in ("tools/init.py", "--apply --yes", "init-settings.md"):
+        for needle in ("init/init.py", "--apply --yes", "init-settings.md"):
             self.assertIn(needle, doc, needle)
 
     def test_skill_md_lists_it(self):
-        doc = read("skill", "SKILL.md")
-        self.assertIn("tools/init.py", doc)
+        doc = read("skills", "tdd-workflow", "SKILL.md")
+        self.assertIn("init/init.py", doc)
         self.assertIn("init.json", doc)
 
 

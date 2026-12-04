@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""操作邊界政策（#161）：agent 可以做與禁止做的路徑與指令，由一份政策檔定義，hook 與預檢都以它為準。
+
+判定結果三種：allow（明確允許）、deny（明確禁止，附理由）、uncovered（政策沒涵蓋＝視為禁止並上報，不猜）。
+deny 先於 allow；複合指令（; && || | 換行）取最嚴格的一段。
+這是「以指令文字判斷」的輔助防線：真正的保護在伺服器端（ruleset、merge queue、帳號權限），
+也無法涵蓋重新導向到路徑（例如 cat > 檔案）；沙箱見 #154。
+
+介面（#157 的 hook 與預檢使用）：
+    pol = policy.load(path=None)                       # 預設讀 herdr-tracks/policy.default.toml
+    policy.decide_path(pol, path, "read"|"write", ctx) -> (verdict, reason)
+    policy.decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False) -> (verdict, reason)
+    policy.summary(pol) -> 一行摘要（預檢顯示用）
+ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路徑根會被略過。
+
+命令列：policy.py check-command --role builder --cwd <路徑> [--policy 檔] [--worktree …] "<指令>"
+        結束碼 0＝allow、2＝deny、3＝uncovered；理由寫到 stderr。
+"""
+import argparse
+import glob
+import os
+import re
+import shlex
+import sys
+import tomllib
+
+ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+# 信任記錄的寫入者（#180）：init＝owner 一次性同意；其餘角色除 lead 外不可寫（政策檔沒有該角色的項目＝拒絕）
+TRUST_ROLES = ("init",) + ROLES
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
+
+_TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
+_ASSIGN = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)+")
+_GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|"
+                          r"secret|variable|cache|codespace|org|status)\b")
+
+
+def _rules(table, kind):
+    out = []
+    for i, r in enumerate(table.get(kind, [])):
+        if not isinstance(r, dict) or not isinstance(r.get("pattern"), str):
+            raise ValueError(f"commands.{kind}[{i}] 需要字串 pattern")
+        try:
+            rx = re.compile(r["pattern"])
+        except re.error as e:
+            raise ValueError(f"commands.{kind}[{i}] 的 pattern 不是合法正規表示式：{e}")
+        roles = r.get("roles")
+        if roles is not None:
+            bad = [x for x in roles if x not in ROLES]
+            if not isinstance(roles, list) or bad:
+                raise ValueError(f"commands.{kind}[{i}] 的 roles 含未知角色：{bad or roles}（可用：{', '.join(ROLES)}）")
+        if kind == "deny" and not (isinstance(r.get("reason"), str) and r["reason"].strip()):
+            raise ValueError(f"commands.deny[{i}] 必須有 reason（擋下時要說明原因）")
+        out.append({"rx": rx, "pattern": r["pattern"], "reason": r.get("reason", ""), "roles": roles})
+    return out
+
+
+def load(path=None):
+    path = path or DEFAULT
+    with open(path, "rb") as f:
+        try:
+            raw = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"政策檔不是合法 TOML：{e}")
+    if raw.get("version") != 1:
+        raise ValueError(f"不支援的政策版本：{raw.get('version')!r}（目前只支援 1）")
+    paths = raw.get("paths", {})
+    for k in ("write", "read", "deny", "deny_write"):
+        v = paths.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ValueError(f"paths.{k} 必須是字串清單")
+    trust = raw.get("trust", {})
+    if not isinstance(trust, dict):
+        raise ValueError("[trust] 必須是表")
+    for role, pats in trust.items():
+        if role not in TRUST_ROLES:
+            raise ValueError(f"[trust] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
+        if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+            raise ValueError(f"[trust].{role} 必須是字串清單")
+    herdr = raw.get("herdr", {})
+    if not isinstance(herdr, dict):
+        raise ValueError("[herdr] 必須是表")
+    hcfg = {"unrestricted": [], "scoped": ["tab", "pane", "agent"], "untargeted": ["list", "current"]}
+    for k in herdr:
+        if k not in hcfg:
+            raise ValueError(f"[herdr] 含未知的鍵：{k}（可用：{', '.join(hcfg)}）")
+        if not isinstance(herdr[k], list) or not all(isinstance(x, str) for x in herdr[k]):
+            raise ValueError(f"[herdr].{k} 必須是字串清單")
+        hcfg[k] = list(herdr[k])
+    bad = [x for x in hcfg["unrestricted"] if x not in ROLES]
+    if bad:
+        raise ValueError(f"[herdr].unrestricted 含未知角色：{bad}（可用：{', '.join(ROLES)}）")
+    trust_rm = raw.get("trust_remove", {})
+    if not isinstance(trust_rm, dict):
+        raise ValueError("[trust_remove] 必須是表")
+    for role, pats in trust_rm.items():
+        if role not in TRUST_ROLES:
+            raise ValueError(f"[trust_remove] 含未知角色：{role}（可用：{', '.join(TRUST_ROLES)}）")
+        if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+            raise ValueError(f"[trust_remove].{role} 必須是字串清單")
+    cmds = raw.get("commands", {})
+    return {"version": 1, "source": path, "herdr": hcfg,
+            "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
+            "trust": {k: list(v) for k, v in trust.items()},
+            "trust_remove": {k: list(v) for k, v in trust_rm.items()},
+            "commands": {"deny": _rules(cmds, "deny"), "allow": _rules(cmds, "allow")}}
+
+
+def summary(pol):
+    p, c = pol["paths"], pol["commands"]
+    return (f"路徑：可寫 {len(p['write'])}、可讀 {len(p['read'])}、禁止 {len(p['deny'])}；"
+            f"指令：allow {len(c['allow'])} 條、deny {len(c['deny'])} 條")
+
+
+# ---- 信任記錄（#180）----
+def _tnorm(p):
+    p = p.replace("\\", "/")
+    while "//" in p:
+        p = p.replace("//", "/")
+    return p.rstrip("/") or "/"
+
+
+def _seg_match(exp, target):
+    """逐段比對：樣式中的 `*` 代表「正好一層」子資料夾（不可為空、`.`、`*`）；其餘段必須完全相同。"""
+    es, ts = exp.split("/"), target.split("/")
+    if len(es) != len(ts):
+        return False
+    for e, t in zip(es, ts):
+        if e == "*":
+            if t in ("", ".", "*"):
+                return False
+        elif e != t:
+            return False
+    return True
+
+
+def decide_trust(pol, role, path, ctx, remove=False):
+    """角色可否對 path 寫入或移除信任記錄 -> (allow|deny, 理由)。
+    政策檔 [trust] 每個角色一組樣式：`{ws}` 等佔位依 ctx 展開；每個 `*` 代表「正好一層」子資料夾
+    （lead 的 `{ws}/worktree/*/*` ＝ <issue>/<slug> 兩層，#238）。remove=True 時另外適用 [trust_remove]
+    （過渡期：只准移除舊結構 `.worktree/<分支>` 的信任記錄，不准寫入）。
+    沒有該角色的項目、含 `..`、ctx 缺佔位時一律 deny。"""
+    pats = list(pol.get("trust", {}).get(role) or [])
+    if remove:
+        pats += list(pol.get("trust_remove", {}).get(role) or [])
+    if not pats:
+        return "deny", f"角色 {role} 不可寫入信任記錄（只有 init 與 lead 可以，範圍見政策檔 [trust]）"
+    if ".." in path.replace("\\", "/").split("/"):
+        return "deny", f"{path} 含 ..，拒絕"
+    target = _tnorm(path)
+    for pat in pats:
+        try:
+            exp = _tnorm(pat.format(**ctx))
+        except KeyError:
+            continue
+        if _seg_match(exp, target):
+            return "allow", ""
+    return "deny", (f"角色 {role} 不可信任 {path}（範圍見政策檔 [trust]；lead 只管自己的 worktree，"
+                    "路徑必須是 <ws>/worktree/<issue>/<slug> 恰好兩層；init 只信任工作區根與 src）")
+
+
+# ---- 路徑 ----
+def _real(p):
+    return os.path.realpath(os.path.expanduser(p))
+
+
+def _roots(patterns, ctx):
+    out = []
+    for pat in patterns:
+        try:
+            out.append(_real(pat.format(**ctx)))
+        except KeyError:
+            continue   # ctx 沒提供這個佔位，略過該根
+    return out
+
+
+def _under(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def decide_path(pol, path, mode, ctx):
+    if mode not in ("read", "write"):
+        raise ValueError(f"mode 只能是 read 或 write：{mode!r}")
+    real = _real(path)
+    pp = pol["paths"]
+    for r in _roots(pp["deny"], ctx):
+        if _under(real, r):
+            return "deny", f"{path} 屬於禁止存取的位置（金鑰、CLI 登入與設定檔）"
+    if mode == "write":
+        for r in _roots(pp["deny_write"], ctx):
+            if _under(real, r):
+                return "deny", (f"{path} 禁止直接寫入：main 的工作樹請在該 issue 的 worktree 修改並走 PR；"
+                                "<ws>/.herdr-tracks 是 init 的設定與標記，只能由使用者經 init／guided.py 寫入（#242）")
+        if any(_under(real, r) for r in _roots(pp["write"], ctx)):
+            return "allow", ""
+        return "uncovered", f"{path} 不在可寫範圍（只限該 issue 的 worktree 與任務暫存目錄）；請上報"
+    if any(_under(real, r) for r in _roots(pp["write"] + pp["read"], ctx)):
+        return "allow", ""
+    return "uncovered", f"{path} 不在可讀範圍；請上報"
+
+
+# ---- 指令 ----
+def _scan(cmd):
+    """依 ; && || | 與換行切段（不切引號內，支援反斜線跳脫）；回傳 (段落清單, 引號是否平衡)。"""
+    segs, buf, q, i, subst = [], [], None, 0, False
+    while i < len(cmd):
+        ch = cmd[i]
+        if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
+            subst = True   # 指令展開（含雙引號內）無法逐段判斷，視為未涵蓋（#222）
+        if ch == "\\" and q != "'" and i + 1 < len(cmd):
+            buf.append(ch + cmd[i + 1])
+            i += 2
+            continue
+        if q:
+            buf.append(ch)
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+            buf.append(ch)
+        elif ch == "\n" or ch == ";":
+            segs.append("".join(buf)); buf = []
+        elif ch in "&|":
+            segs.append("".join(buf)); buf = []
+            if i + 1 < len(cmd) and cmd[i + 1] == ch:
+                i += 1
+        else:
+            buf.append(ch)
+        i += 1
+    segs.append("".join(buf))
+    return [s.strip() for s in segs if s.strip()], q is None and not subst
+
+
+# 引號包住分隔字的 heredoc 本文是純資料（不展開）：判斷前先收成一個記號，本文不會被當成指令（#222）
+_HEREDOC = re.compile(r"<<-?\s*'(\w+)'[^\n]*\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
+# Claude 的標準寫法 "$(cat <<'EOF' … EOF\n)"：只接受 cat 加引號分隔字的 heredoc
+_CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s*\)", re.S)
+
+
+def _mask_data(cmd):
+    cmd = _TOKEN_SUBST.sub("<tok>", cmd)
+    cmd = _CAT_HEREDOC.sub("<msg>", cmd)
+    return _HEREDOC.sub("<<heredoc", cmd)
+
+
+def _split(cmd):
+    return _scan(_mask_data(cmd))[0]
+
+
+_GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
+
+
+def _canon_tokens(seg):
+    """_canon 的 token 版：去掉 env、環境變數前綴，gh 的路徑與全域旗標；無法解析回傳 None。"""
+    try:
+        toks = shlex.split(seg)
+    except ValueError:
+        return None
+    i = 0
+    while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+        i += 1
+    toks = toks[i:]
+    if toks and os.path.basename(toks[0]) == "gh":
+        out, j = ["gh"], 1
+        while j < len(toks) and _GH_GLOBAL.match(toks[j]):
+            j += 1 if "=" in toks[j] else 2
+        toks = out + toks[j:]
+    return toks
+
+
+def _canon(seg):
+    """把一段指令的寫法收斂成標準形（#254），讓 deny 規則不被換寫法繞過：去掉引號與多餘空白（含 tab）、
+    環境變數前綴與 env、絕對路徑的 gh 收成 gh、gh 的全域旗標 -R／--repo 拿掉。無法解析就原樣回傳。"""
+    toks = _canon_tokens(seg)
+    return seg if toks is None else " ".join(toks)
+
+
+def _rm_paths(body, cwd):
+    try:
+        toks = shlex.split(body)
+    except ValueError:
+        return None
+    args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
+    out = []
+    for a in args:
+        # 變數、~+、~user、大括號展開後的結果文字看不出來，無法判定就拒絕（#254）
+        if re.search(r"[$`{]", a) or (a.startswith("~") and a != "~" and not a.startswith("~/")):
+            return None
+        p = os.path.expanduser(a)
+        p = p if os.path.isabs(p) else os.path.join(cwd or "", p)
+        # 萬用字元（含 .* 會碰到 .git）依實際檔案展開，逐一判定；沒有符合的就保留原樣
+        out.extend(sorted(glob.glob(p)) or [p] if re.search(r"[*?\[]", p) else [p])
+    return out
+
+
+_HERDR_ID = re.compile(r"^w\d+:\w+$")                 # tab／pane id，例如 w4:t8、w4:pA
+_HERDR_NAME = re.compile(r"^i(\d+)(?:-[\w.-]+)?$")      # tab 標籤 i<n>、agent 名稱 i<n>-<kind>-<角色>
+
+
+def _herdr(pol, role, toks, ctx):
+    """herdr 指令的範圍（#254）：政策檔 [herdr] unrestricted 的角色（coordinator、admin）不限；其他角色只能對
+    自己 issue 的 tab、pane、agent 操作。自己的 issue 取自 ctx["issue"]（環境變數 HERDR_TRACKS_ISSUE），
+    自己的 pane id 取自 ctx["herdr_ids"]（HERDR_TAB_ID、HERDR_PANE_ID）；沒有 issue 約定就拒絕（fail-closed）。
+    回傳 None＝通過範圍檢查（仍需 allow 規則），否則 (deny, 理由)。"""
+    cfg = pol["herdr"]
+    if role in cfg["unrestricted"]:
+        return None
+    issue = str(ctx.get("issue") or "")
+    if not issue.isdigit():
+        return "deny", "herdr 指令需要 HERDR_TRACKS_ISSUE（自己的 issue 編號）才能判定範圍，沒有設定一律拒絕；請上報"
+    scope = f"herdr 指令只限自己 issue（HERDR_TRACKS_ISSUE={issue}）的 tab、pane、agent"
+    if len(toks) < 2 or toks[1] not in cfg["scoped"]:
+        return "deny", f"{scope}；伺服器、workspace 與其他子命令只有 {'、'.join(cfg['unrestricted']) or '無'} 可用"
+    if toks[1] in ("tab", "pane") and len(toks) > 2 and toks[2] == "close":   # 關閉由 lead 的狀態機決定（#243），agent 不自行關閉
+        return "deny", (f"{scope}；{toks[1]} close 只由 lead 在 PR 關閉後自動整組關閉（lead_run.py）與 coordinator 執行，agent 不自行關閉 tab 或 pane；"
+                        "要放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
+                        "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
+    own_ids = set(ctx.get("herdr_ids") or ())
+    own = foreign = 0
+    for t in toks[2:]:
+        if re.search(r"[$`]", t) and not re.search(r"\s", t):   # 目標來自變數展開，看不出指向誰
+            foreign += 1
+            continue
+        t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
+        m = _HERDR_NAME.match(t)
+        if _HERDR_ID.match(t):
+            ok = t in own_ids
+        elif m:
+            ok = int(m.group(1)) == int(issue)
+        else:
+            continue
+        own, foreign = own + ok, foreign + (not ok)
+    if foreign:
+        return "deny", f"{scope}；這個指令含他人 issue 的 tab、pane 或 agent"
+    verb = toks[2] if len(toks) > 2 else ""
+    if verb not in cfg["untargeted"] and not own:
+        return "deny", f"{scope}；{toks[1]} {verb} 需要明確指定自己的 tab／pane／agent（標籤 i{issue}、名稱 i{issue}-…，或自己的 pane id）"
+    return None
+
+
+_WALK_CAP = 5000   # 檢查含 .git 的巢狀目錄時最多看幾個目錄；超過就拒絕（無法確認）
+
+
+def _rm_protected(path, ctx):
+    """rm 的目標若是 worktree 根、.git 本身，或含 .git（檔案或目錄）的目錄，回傳拒絕理由；否則 None（#254）。
+    移除 worktree 要用 git worktree remove，否則 git 的登記殘留、worktree 內的 .git 檔被刪會讓它損壞。"""
+    real = _real(path)
+    hint = "；移除 worktree 請用 git worktree remove"
+    if ctx.get("worktree") and real == _real(ctx["worktree"]):
+        return f"rm 不得指向 worktree 根{hint}"
+    if os.path.basename(real) == ".git":
+        return f"rm 不得刪除 .git{hint}"
+    if os.path.isdir(real):
+        seen = 0
+        for _, dirs, files in os.walk(real):
+            if ".git" in dirs or ".git" in files:
+                return f"rm 不得刪除含 .git 檔的目錄（那是另一個 checkout 或 worktree）{hint}"
+            seen += 1
+            if seen > _WALK_CAP:
+                return "目錄太大，無法確認其中沒有 .git，視為禁止；請縮小範圍"
+    return None
+
+
+def _segment(pol, role, seg, ctx, cwd, env_has_token):
+    plain = _TOKEN_SUBST.sub("<tok>", seg)
+    m = _ASSIGN.match(plain)
+    body = plain[m.end():] if m else plain
+    has_token = env_has_token or bool(m and "GH_TOKEN=" in m.group(0))
+    canon = _canon(plain)
+    for r in pol["commands"]["deny"]:
+        if (r["roles"] is None or role in r["roles"]) and (r["rx"].search(plain) or r["rx"].search(canon)):
+            return "deny", r["reason"]
+    if _GH_RESOURCE.match(body) and not has_token:
+        return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
+    cd = re.match(r"^cd\s+(\S+)$", body)
+    if cd:   # 只允許切到可寫範圍內（自己的 worktree 或暫存目錄）；其他位置未涵蓋（#222）
+        tgt = os.path.expanduser(cd.group(1).strip("'\""))
+        tgt = tgt if os.path.isabs(tgt) else os.path.join(cwd or "", tgt)
+        if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
+            return "allow", ""
+        return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
+    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body)
+    if wrapped:   # shell -c '<script>'：解包後逐段判斷（外層字串已先受 deny 檢查）
+        try:
+            toks = shlex.split(wrapped.group(1))
+        except ValueError:
+            return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
+        if len(toks) != 1:
+            return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
+        return decide_command(pol, role, toks[0], ctx, cwd, has_token)
+    inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
+    if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
+        return "deny", "git reset --hard 與 git clean 只允許在該 issue 的 worktree 內執行（不得動 src 或其他位置）"
+    if re.match(r"^(?:rm|rmdir)\b", body):
+        paths = _rm_paths(body, cwd)
+        if not paths:
+            return "deny", "無法判定 rm 的目標路徑，視為禁止"
+        for p in paths:
+            v, why = decide_path(pol, p, "write", ctx)
+            if v != "allow":
+                return "deny", f"rm 只能刪除可寫範圍內的路徑：{why}"
+            why = _rm_protected(p, ctx)
+            if why:
+                return "deny", why
+    htoks = _canon_tokens(body)   # env、環境變數前綴與引號都不能讓 herdr 指令躲過範圍檢查
+    if htoks is None and re.match(r"^herdr\b", body):
+        return "deny", "herdr 指令無法解析，視為禁止"
+    if htoks and htoks[0] == "herdr":
+        scoped = _herdr(pol, role, htoks, ctx)
+        if scoped:
+            return scoped
+    for r in pol["commands"]["allow"]:
+        if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
+            return "allow", ""
+    return "uncovered", f"政策沒有涵蓋這個指令（角色 {role}）：{body[:80]}；視為禁止，請上報"
+
+
+def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
+    if role not in ROLES:
+        raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    worst = ("allow", "")
+    rank = {"allow": 0, "uncovered": 1, "deny": 2}
+    segs, balanced = _scan(_mask_data(cmd))
+    if not balanced:
+        worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+    for seg in segs:
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
+        if rank[v] > rank[worst[0]]:
+            worst = (v, why)
+        if v == "deny":
+            break
+    return worst
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check-command")
+    c.add_argument("command")
+    c.add_argument("--role", required=True)
+    c.add_argument("--cwd")
+    c.add_argument("--policy")
+    c.add_argument("--env-has-token", action="store_true")
+    for k in ("worktree", "box", "ws", "skill", "config-dir"):
+        c.add_argument(f"--{k}")
+    a = ap.parse_args(argv)
+    ctx = {k: v for k, v in (("worktree", a.worktree), ("box", a.box), ("ws", a.ws), ("skill", a.skill),
+                             ("config_dir", a.config_dir)) if v}
+    v, why = decide_command(load(a.policy), a.role, a.command, ctx, a.cwd, a.env_has_token)
+    print(v)
+    if why:
+        print(why, file=sys.stderr)
+    return {"allow": 0, "deny": 2, "uncovered": 3}[v]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

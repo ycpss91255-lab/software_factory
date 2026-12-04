@@ -9,8 +9,8 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-TOOL = os.path.join(HERE, "..", "tools", "init_templates.py")
-TPL = os.path.join(HERE, "..", "skill", "templates", "github")
+TOOL = os.path.join(HERE, "..", "init", "init_templates.py")
+TPL = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github")
 
 
 def sh(*cmd, cwd=None):

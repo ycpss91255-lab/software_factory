@@ -1,0 +1,92 @@
+# 預檢（preflight.py）
+
+唯讀：不修改 SSH 授權、shell 設定、登入狀態，也不啟動或移除任何 herdr machine。
+
+```
+python3 -I use/preflight.py herdr-tracks.toml
+```
+
+結束碼 0＝全部通過、1＝有失敗。每個失敗項會印「→ 補法」。補法由使用者決定、執行；skill 不代做授權類動作。
+
+| 失敗項 | 補法 |
+|---|---|
+| herdr 已安裝 | 安裝 herdr；在 herdr pane 內執行（`HERDR_ENV=1`） |
+| herdr server 可連線 | 啟動 herdr（不要在沒有 server 時直接執行裸 `herdr`，會開 TUI） |
+| agent CLI：claude／codex／agy | 安裝該 CLI 並確認在 PATH |
+| gh 帳號 `<角色>=<帳號>` | 使用者自己 `gh auth login` 登入該帳號（不用 `gh auth switch`） |
+| repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
+| 操作邊界政策 | 政策檔格式錯誤（版本、正規表示式、deny 缺 reason、未知角色）。修正 `[policy] file` 指定的檔案，或移除該設定改用預設政策；格式見 `boundaries.md` |
+| 必要 hook：gh_explicit_account.py | 這個 hook 沒有出現在 `~/.claude/settings.json` 或 `settings.local.json`。預檢不會替你安裝；步驟見 `hooks.md`（唯讀檢查，只讀設定檔） |
+| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
+| token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
+| 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；相對組可用 `[forge] separation` 覆寫。沒設定的 tester 不比對 |
+| 最小權限 `<角色>=<帳號>` | agent 帳號（admin 以外的角色）對 repo 是 ADMIN：agent 不得為 admin（admin 可繞過分支保護）。請 owner 把該帳號降到 WRITE 以下，且不要放進 ruleset 的 bypass 名單 |
+| ruleset bypass 名單 | 以 admin 帳號唯讀讀取 ruleset 的 bypass actor。**只回報、不當作失敗**：讀不到（需 admin 權限）或有 bypass actor 時顯示「無法判定」並列出類型，因為無法把 actor 對應到個別帳號；請 owner 自行確認 agent 帳號不在其中 |
+| gh 呼叫皆帶明確帳號 | `use/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I use/ghscan.py` |
+| gh active 帳號／遠端 gh active 帳號（資訊列） | 只顯示目前 gh 的 active 帳號（`gh auth status`），**永遠視為通過、不影響結束碼**。active 帳號不在設定檔任何角色中就提示「與本工具無關，可自由切換」；在其中也註明本工具不依賴它。提醒：同一台機器上 `gh auth logout` 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失（「gh 帳號」登入檢查會偵測到）。遠端與本機的 active 各自獨立 |
+| 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
+| merge 後自動刪除分支 | repo 沒開啟 `delete_branch_on_merge`：遠端 head 分支合併後會殘留。請 owner 到 Settings → General → Pull Requests 勾選 Automatically delete head branches（預檢不修改設定）。讀不到設定或權限不足時顯示「無法判定」並視為通過。分工：**遠端分支由平台刪，本機 worktree 與分支由 `worktree-prune.sh` 刪**（#36、#114） |
+| `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
+| 佈局：src 是 git 工作樹 | 有設定 `[workspace] ws_dir` 才檢查。`<name>_ws/src` 不存在或不是 git 工作樹：把 repo clone 到 `<name>_ws/src`（只放預設分支），或修正 `ws_dir` |
+| 佈局：src 在 `<預設分支>` 且沒有未提交變更 | 預設分支以 `[workspace] default_branch` 優先，否則用 admin 帳號查 repo 的預設分支（#165；software_factory 的預設分支是 `agent`，不是 `main`）。src 只放最新預設分支，不在 src 修改或 commit：把變更移到 `worktree/<issue>/<slug>`，src 回到預設分支 |
+| 佈局：src 在預設分支且沒有未提交變更（無法判定） | 查不到預設分支（沒設 `default_branch`，且 admin 帳號讀不到 repo）。不比對分支名，只檢查沒有未提交變更，不算失敗；在 `[workspace]` 設定 `default_branch` 即可消除 |
+| 佈局：worktree 都在 worktree/<issue>/<slug> 底下 | 有 worktree 不在 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層）：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的（#238） |
+| 佈局：worktree 第一層與分支的 issue 編號一致 | 第一層是分支描述裡的編號；用 `worktree-add.sh` 重建 |
+| 佈局：仍有舊結構 .worktree/<分支> 的 worktree（過渡期） | 資訊列，不算失敗：舊結構的 worktree 合併後以 `worktree-prune.sh` 清理，新建一律用新位置 |
+| 佈局：worktree 目錄名與分支名一致 | 目錄名必須是分支名且 `/` 轉 `-`：用 `worktree-add.sh` 重建 |
+| forge：gitlab | 尚未實作（#91） |
+| herdr machine：`<label>` | 使用者自己執行 `herdr machine add <user@host> --label <label>`（Windows 為密碼登入，須由使用者輸入密碼） |
+| SSH 私鑰存在 | `ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519_herdr`（見 remote-windows.md）。`ssh_key` 可省略；設了但檔案不存在時，若免密碼登入成功只顯示警告「SSH 私鑰檔不存在（警告）」（走的是 ssh config 的其他金鑰），請更新或移除設定；登入也失敗才是 ✗（#199） |
+| SSH 免密碼登入 | 把公鑰加進遠端的 authorized_keys；管理員群組帳號要寫 `administrators_authorized_keys`（見 remote-windows.md） |
+| 遠端 herdr 轉發 | 遠端要先啟動 herdr；斷線時由使用者執行 `herdr machine reconnect <label>`（互動式，agent 不代跑） |
+| 遠端 CLI：claude／codex／agy／git／gh | 在遠端安裝 |
+| 遠端 gh 帳號 <角色>=<帳號> | 在遠端的**互動終端機**自己 `gh auth login` 登入該帳號；預檢在 herdr 遠端臨時 pane 內只看 `gh auth token --user` 是否取得 token，token 不離開遠端 |
+| 遠端 gh 檢查（herdr pane） | 臨時 pane 建不起來時的唯一一列失敗，並略過其餘遠端 gh 檢查；確認遠端 herdr 在跑，必要時由使用者執行 `herdr machine reconnect <label>` |
+| 遠端 權限／token scope／最小權限 | 與本機相同的檢查，在遠端用遠端自己的 gh 執行；遠端帳號未登入時略過，只回報登入失敗；同樣在 herdr 遠端 pane 內執行 |
+
+權限檢查只在該帳號已登入時進行（未登入先補登入）。
+
+
+## 資料夾信任（#160）
+
+有設定 `[workspace] ws_dir` 時，唯讀檢查各角色用到的 agent（claude／codex／agy）是否已信任該 workspace：**只認路徑本身**有記錄才算 ✓（上層有記錄不算，#168）；工作區根與 `src`（lead 的工作目錄，#180）各一列，補法是 owner 的 init 步驟（`trust.py --role init --ws <ws> --path …`）；`<ws>/worktree` 根目錄另看 `[trust] auto_worktrees`：開啟 ✓（建立 worktree 時自動信任），未開啟 ✗ 並提示補法。沒有記錄為 ✗，補法是 `trust.py`（先 dry-run，確認後 `--apply`，寫前備份）。設定檔無法解析時標「無法判定」而不是失敗。預檢只讀、不修改任何設定；目前只檢查本機，遠端見 `remote-windows.md`。
+
+## 行為保證
+
+權限與合併規則類檢查只呼叫 GET（`gh repo view --json …`、`gh api -i repos/<repo>`、`gh api repos/<repo>`、`gh api repos/<repo>/rules/branches/<base>`），不建立 issue、留言，也不修改任何 repo 設定。token 以 `GH_TOKEN` 環境變數帶入行程，不出現在命令列、不寫檔；遠端的 token 在 herdr 遠端臨時 pane（互動 session）內以 `gh auth token --user` 取出，只存在 pane 內的環境變數，用完即 `Remove-Item Env:GH_TOKEN`；沒有 token 時直接回報未登入，**不會退回 active 帳號**。臨時 pane 用完一定關閉（含逾時與輸出無法解析的路徑）。
+
+`tests/test_preflight.py` 驗證：預檢執行的命令不含 add、remove、enable、disable、reconnect、login、switch、start、run、prompt 等會修改狀態的子命令。
+
+## 為什麼要明確帳號
+
+沒帶 `GH_TOKEN` 的 gh 使用目前 active 帳號；帶了就只用該帳號，與 active 無關。所有呼叫都明確帶帳號時，使用者手動 `gh auth switch` 不會影響工作中的 agent。
+
+## 為什麼遠端 gh 不走 SSH（#103）
+
+Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有互動式登入的 session 讀得到。經 SSH（非互動）執行 `gh auth status`，每個帳號都會顯示 `The token in default is invalid`；在 herdr 遠端 pane 內執行同一個指令則顯示 `Logged in ... (keyring)`。所以：
+
+- SSH 只用於免密碼登入、scp 傳檔、遠端 CLI 是否存在（`where <cmd>`）
+- 遠端 gh 的登入、權限、scope、active 帳號一律在 herdr 遠端臨時 pane 內檢查
+- 輸出以 `<<B:nonce>>`／`<<E:nonce:rc>>` 標記截取；回顯的指令行把標記拆開，不會被誤認為輸出
+- Linux／macOS 遠端的行為未另行驗證
+
+## use 預檢（#251）
+
+issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
+
+與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記），不跑任何項目的 check，不查信任、模板、帳號、遠端。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
+
+| 情況 | 結果 |
+|---|---|
+| 標記不存在 | 擋下：請先執行 init |
+| 標記損毀（無法解析、頂層缺欄位、schema 不符） | 擋下，說明原因；不備份、不重建 |
+| 缺項：已註冊的項目在標記裡沒有、`state` 不是 `done`（含 conflict）、項目版本低於目前註冊版本、項目記錄無效 | 擋下，逐項列出 |
+| 標記的 `skill_version` 低於目前 `herdr-tracks/VERSION` | 預設警告（標準錯誤，仍放行）；`[init] outdated = "block"` 才擋下。預設值 `warn`，寫在 `config.md` 與 `config.example.toml` |
+| 標記的 `skill_version` 與目前相同或較新 | 無提示 |
+| 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
+
+- **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。
+- 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 herdr-tracks/init/init.py --ws <ws>`（唯讀 dry-run）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
+- **全程唯讀**：不寫標記、不備份損毀標記、不建立任何檔案。測試以目錄樹快照比對。
+- **沒有略過旗標**：沒有 `--skip-init-check` 之類的旗標，也沒有環境變數；既有旗標（`--dry-run`、`--no-behavior`、`--skip-issue-lint`、`--ignore-pr` 等）都不能繞過。測試涵蓋未啟動任何 agent、未呼叫 herdr、未動狀態表。
+- 單獨執行：`python3 -I use/use_check.py --ws <ws> [--config <設定檔>]`，結束碼 0 放行、6 擋下、1 設定檔錯誤。

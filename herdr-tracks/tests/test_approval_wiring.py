@@ -7,7 +7,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import herdr_drive  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
@@ -42,7 +42,7 @@ class StartArgsTest(unittest.TestCase):
             self.assertNotIn("never", a.split())
 
     def test_cli_has_repeatable_add_dir(self):
-        src = open(os.path.join(HERE, "..", "tools", "herdr_drive.py"), encoding="utf-8").read()
+        src = open(os.path.join(HERE, "..", "use", "herdr_drive.py"), encoding="utf-8").read()
         self.assertIn('"--add-dir"', src)
 
 
@@ -58,7 +58,7 @@ class PolicyDeniesManualKeysTest(unittest.TestCase):
 
     def test_approvals_script_is_allowed(self):
         pol = policy.load()
-        v, _ = policy.decide_command(pol, "lead", "python3 /t/herdr-tracks/tools/approvals.py handle --agent a --kind codex --role builder",
+        v, _ = policy.decide_command(pol, "lead", "python3 /t/herdr-tracks/use/approvals.py handle --agent a --kind codex --role builder",
                                      self.CTX, self.CTX["worktree"])
         self.assertEqual(v, "allow")
 
@@ -147,7 +147,7 @@ class RunnerWiringTest(unittest.TestCase):
 
 class MainOutputTest(unittest.TestCase):
     def test_waiting_json_has_approve_cmd(self):
-        src = open(os.path.join(HERE, "..", "tools", "lead_run.py"), encoding="utf-8").read()
+        src = open(os.path.join(HERE, "..", "use", "lead_run.py"), encoding="utf-8").read()
         self.assertIn('"approve_cmd"', src)
 
 

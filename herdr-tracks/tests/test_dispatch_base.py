@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import coordinator  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
@@ -38,7 +38,7 @@ class DispatchBaseTest(Env):
         self.assertIn("--base agent", self._dispatch("--base", "agent"))
 
     def test_source_has_no_hardcoded_main_default(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "coordinator.py"), encoding="utf-8").read()
+        src = open(os.path.join(os.path.dirname(__file__), "..", "use", "coordinator.py"), encoding="utf-8").read()
         self.assertNotIn('base="main"', src)
         self.assertNotIn('"--base", default="main"', src)
 

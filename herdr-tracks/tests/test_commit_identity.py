@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 sys.path.insert(0, HERE)
 import herdr_drive as hd  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -74,7 +74,7 @@ class BuilderWiringTest(unittest.TestCase):
         self.assertNotIn("--git-email", drive.calls[0])
 
     def test_driver_cli_accepts_identity_flags(self):
-        src = read("tools", "herdr_drive.py")
+        src = read("use", "herdr_drive.py")
         self.assertIn('"--git-name"', src)
         self.assertIn('"--git-email"', src)
 
@@ -86,7 +86,7 @@ class BuilderWiringTest(unittest.TestCase):
         self.assertIn("git -c user", t)
 
     def test_boundaries_doc_forbids_box_scripts(self):
-        doc = read("skill", "references", "boundaries.md")
+        doc = read("skills", "tdd-workflow", "references", "boundaries.md")
         self.assertIn(".box", doc)
         self.assertIn("批次", doc)
         self.assertIn("git -c user", doc)

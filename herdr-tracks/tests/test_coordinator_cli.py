@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
@@ -162,7 +162,7 @@ class WatchTest(Env):
 
 class SourceTest(unittest.TestCase):
     def test_cli_does_not_call_gh_issue_or_pr_content(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "coordinator.py"), encoding="utf-8").read()
+        src = open(os.path.join(os.path.dirname(__file__), "..", "use", "coordinator.py"), encoding="utf-8").read()
         for bad in ("issue view", "pr view", "pr diff", "issue_body"):
             self.assertNotIn(bad, src)
 

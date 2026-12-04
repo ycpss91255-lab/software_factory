@@ -10,8 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(__file__)
-TOOLS = os.path.join(HERE, "..", "tools")
-sys.path.insert(0, TOOLS)
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import approvals  # noqa: E402
 import policy  # noqa: E402
 
@@ -206,10 +205,10 @@ class SendGuardTest(unittest.TestCase):
 
     def test_send_keys_only_in_approvals_module(self):
         """沒有無條件批准的程式路徑：其他 tools 的原始碼不得自己送 send-keys。"""
-        for fn in sorted(os.listdir(TOOLS)):
-            if not fn.endswith(".py") or fn == "approvals.py":
+        for fn, path in _paths.code_files():
+            if fn == "approvals.py":
                 continue
-            src = open(os.path.join(TOOLS, fn), encoding="utf-8").read()
+            src = open(path, encoding="utf-8").read()
             code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
             self.assertNotIn("send-keys", code, f"{fn} 不得直接送按鍵；核准一律經 approvals.py")
 

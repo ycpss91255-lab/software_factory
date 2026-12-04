@@ -6,7 +6,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 sys.path.insert(0, HERE)
 try:
     import seams  # noqa: E402
@@ -16,7 +16,7 @@ from test_workflow import HARNESS, SCRIPT, base_args  # noqa: E402
 from test_builder_evidence import EVIDENCE_OK, SPEC_OK, STD_OK, build, run_real  # noqa: E402
 
 NODE = subprocess.run(["node", "--version"], capture_output=True).returncode == 0
-TEMPLATE = os.path.join(HERE, "..", "skill", "templates", "issue.md")
+TEMPLATE = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates", "issue.md")
 
 BODY = """## 任務目標
 做 demo
@@ -57,7 +57,7 @@ class ParseSeamsTest(unittest.TestCase):
         self.assertNotIn("可以跑", json.dumps(got, ensure_ascii=False))
 
     def test_cli_prints_json_and_exit_codes(self):
-        tool = os.path.join(HERE, "..", "tools", "seams.py")
+        tool = os.path.join(HERE, "..", "shared", "seams.py")
         ok = subprocess.run([sys.executable, "-I", tool], input=BODY, capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertEqual(len(json.loads(ok.stdout)), 2)

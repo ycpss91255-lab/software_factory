@@ -1,0 +1,61 @@
+# 階段交接留言（#122）
+
+每個階段結束，由該階段的角色在 issue 或 PR 留**一則**交接留言。下一個角色只依這則留言接手；流程中斷後從最後一則合格的交接留言續跑。實作在 `use/handoff.py`。
+
+## 與既有決議的關係
+- 決策留言的標題格式沿用 #16（「owner 決定（日期）」或「Revision N」）；交接留言不取代它。
+- 紅綠證據放各 commit 的訊息本文，PR 描述只放對照表（#9、#82、#118、#226）；完整 log 放證據檔（#74）。交接留言只放連結，不重貼。
+- 清理結果留言（#114）是一種階段類型：`phase` 為 `cleanup`。
+- 隱私與佔位依 #95；留言通過隱私掃描。
+- #24：不署名 AI。各角色以各自的 GitHub 帳號發言，作者欄已標明是誰，內文不寫 agent 名稱、版本或 session 編號。
+
+## 格式
+留言 = 人看的敘述 + 結尾一段 fenced JSON。
+
+**敘述**（完整、聚焦、不寫客套與重貼）：做了什麼、決定了什麼與理由、證據在哪（連結）、未涵蓋與風險、下一步與交給誰。沒內容的項目直接省略。
+
+**機器可讀區塊**（鍵名與列舉值固定用英文，是協定的一部分，不受語言設定影響）：
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `phase` | 字串 | `research`、`build`、`test`、`review`、`fix`、`report`、`cleanup` |
+| `role` | 字串 | `admin`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher` |
+| `issue` | 整數 | issue 編號 |
+| `pr` | 整數或 null | PR 編號 |
+| `head_sha` | 字串 | 本階段結束時的 commit SHA（7 到 40 位十六進位，或空字串） |
+| `status` | 字串 | `ok`、`blocked`、`failed` |
+| `decisions` | 陣列 | 本階段的決定摘要（格式見 #124） |
+| `blockers` | 陣列 | 卡住的原因 |
+| `next` | 字串 | 下一步與交給哪個角色 |
+| `task_hash` | 字串 | 任務內容的 hash；同一階段同一 hash 已成功交接就不重貼 |
+
+不寫 agent 名稱與模型名稱（`next`、`decisions`、`blockers` 內也不寫）；驗證會擋下。
+
+範例（已遮蔽）：
+
+````text
+完成實作並通過本機測試。決定沿用既有的 `resolve_accounts` 介面，因為它已有測試涵蓋。紅綠證據見 commit 訊息與 PR 描述的對照表。未涵蓋：遠端機器的佈局檢查。下一步交給 reviewer。
+
+```json
+{
+  "phase": "build",
+  "role": "builder",
+  "issue": 7,
+  "pr": 12,
+  "head_sha": "abc1234",
+  "status": "ok",
+  "decisions": [],
+  "blockers": [],
+  "next": "reviewer 審查",
+  "task_hash": "h1"
+}
+```
+````
+
+## 續跑與去重
+workflow 啟動時讀該 issue 與 PR 的留言（由舊到新），呼叫 `handoff.resume(comments)`：
+- `start`：沒有合格的交接留言，從頭開始。
+- `continue`：最後一則 `status` 為 `ok`，從 `block["phase"]` 的下一階段接。
+- `stop`：最後一則是 `blocked` 或 `failed`，停下並回報，不自行重試。
+
+格式不合格的留言會被忽略，不影響判斷。貼留言前呼叫 `handoff.is_duplicate(comments, block)`；已經成功交接的階段不重貼。留言本身用 `handoff.check_comment(body)` 檢查（缺敘述、缺區塊、欄位不合格都會回報）。

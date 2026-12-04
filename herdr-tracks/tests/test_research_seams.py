@@ -10,7 +10,7 @@ HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, HERE)
 sys.path.insert(0, GATES)
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import body_lint  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 from test_body_lint import issue  # noqa: E402
@@ -20,7 +20,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-FORMS = os.path.join(HERE, "..", "skill", "templates", "github", "ISSUE_TEMPLATE")
+FORMS = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github", "ISSUE_TEMPLATE")
 
 
 class ResearchLintTest(unittest.TestCase):

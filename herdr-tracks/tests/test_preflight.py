@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import preflight  # noqa: E402
 
 # 不讀真實的 Claude 設定檔（#161 的 hook 檢查）：改用內含必要 hook 的臨時設定檔，讓測試不受執行環境影響
