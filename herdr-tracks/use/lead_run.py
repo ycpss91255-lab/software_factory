@@ -39,6 +39,7 @@ import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
+import sandbox  # noqa: E402
 import seams  # noqa: E402
 import use_check  # noqa: E402
 import wtlayout  # noqa: E402
@@ -737,6 +738,19 @@ def src_trust_block(resolved, ws, home):
                     "（先看 dry-run，確認後加 --apply；寫前備份）"}
 
 
+def sandbox_blocked(sbx, a, repo, cfg):
+    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（coordinator 讀回報檔；連結指向 issue 本身，這裡不碰 GitHub），
+    回傳固定結束碼 7；不啟動任何 agent，也不降級為無沙箱。"""
+    host = (cfg.get("forge") or {}).get("host") or "github.com"
+    line = f"blocked #{a.issue} https://{host}/{repo}/issues/{a.issue}"
+    print(json.dumps(dict(sandbox.blocked_payload(sbx, a.issue), report=line), ensure_ascii=False))
+    try:
+        write_report(a.report_file or report_path(a.box or herdr_drive.default_box(a.ws), a.issue), line)
+    except OSError as e:
+        print(f"警告：無法寫入回報檔：{type(e).__name__}", file=sys.stderr)
+    return sandbox.SANDBOX_BLOCKED_EXIT
+
+
 def main(argv=None, run=None, home=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
@@ -784,6 +798,7 @@ def main(argv=None, run=None, home=None):
         if legacy:
             raise ValueError(legacy)
         lint_since = body_lint.issue_lint_since(a.ws)
+        sandbox.load_config(cfg)      # [sandbox] 有誤（未知鍵、型別、enabled 缺 base_image）就是設定錯誤（#280）
     except ValueError as e:
         print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -804,6 +819,11 @@ def main(argv=None, run=None, home=None):
     if rc:
         print(json.dumps(use_check.blocked_payload(pre), ensure_ascii=False))
         return rc
+
+    if a.abandon is None:      # 沙箱預檢（#280）：失敗一律停止並回報 blocked，不降級為無沙箱；放棄不啟動任何 agent，不需要
+        rc, sbx = sandbox.gate(cfg, a.ws)
+        if rc:
+            return sandbox_blocked(sbx, a, repo, cfg)
 
     if not a.dry_run and a.abandon is None:   # 放棄不啟動任何 agent，不需要 src 的信任檢查
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))

@@ -16,6 +16,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 import report  # noqa: E402
+import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
@@ -519,6 +520,7 @@ def main(argv=None, run=None, launcher=None, now=None):
             gh_user = resolved["accounts"].get("lead")
             if not gh_user:
                 raise ValueError("設定缺少 lead 帳號")
+            sandbox.load_config(cfg)      # [sandbox] 有誤就是設定錯誤（#280）
         except (OSError, ValueError) as e:
             _emit({"error": f"設定檔有誤：{e}"})
             return 1
@@ -529,6 +531,15 @@ def main(argv=None, run=None, launcher=None, now=None):
             return 1
         if rc:
             _emit(use_check.blocked_payload(pre))
+            return rc
+        rc, sbx = sandbox.gate(cfg, a.ws)     # 沙箱預檢（#280）：失敗一律停止，記為被擋並通知，不降級為無沙箱、不啟動 lead
+        if rc:
+            t.blocked(a.issue, ts)
+            notes = _flush_notifications(t)
+            t.save(a.state)
+            _emit(sandbox.blocked_payload(sbx, a.issue))
+            for m in notes:
+                print(m)
             return rc
         if launcher is None:
             import lead
