@@ -429,5 +429,24 @@ class NotifyDiagnosticTest(unittest.TestCase):
         self.assertNotIn(tok, text)
 
 
+
+class CoordinatorDecisionCommandTest(unittest.TestCase):
+    """coordinator 轉述決定時組出完整指令（與 --abandon 相同做法）：決定內容經 shlex.quote，lead 不必自己拼引號。"""
+
+    def test_decision_is_quoted_into_the_lead_run_command(self):
+        import shlex
+        import coordinator
+        text = "允許改用 docker run；不要 'rm -rf' 也不要 $HOME"
+        cmd = coordinator.lead_run_command("/c.toml", 7, "demo", "/w/p_ws", "/w/p_ws/src", decision=text)
+        argv = shlex.split(cmd)
+        self.assertEqual(argv[argv.index("--decision") + 1], text)
+        self.assertIn("lead_run.py", cmd)
+
+    def test_without_decision_command_is_unchanged(self):
+        import coordinator
+        cmd = coordinator.lead_run_command("/c.toml", 7, "demo", "/w/p_ws", "/w/p_ws/src")
+        self.assertNotIn("--decision", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
