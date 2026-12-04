@@ -2,7 +2,8 @@
 
 掃描（強制方式）：
 - herdr-tracks/workflow/ 底下不得有 JS 流程腳本（規則文字不得再有第二份）；
-- 文件、程式、設定不得再引用 codex-herdr-tracks.js 或 workflow_harness（已不是入口）。
+- 文件、程式、設定不得再引用 codex-herdr-tracks.js 或 workflow_harness（已不是入口）；
+- 交接區塊的欄位與狀態列舉只定義在 use/handoff.py（其他檔一律呼叫 handoff.validate）。
 抓不到：repo 外仍有人手動保留或呼叫舊的 JS 副本。
 """
 import os
@@ -18,6 +19,11 @@ SKIP_DIRS = {".git", "__pycache__", "node_modules"}
 SELF = os.path.basename(__file__)
 # 以片段組合，避免本檔自己命中
 STALE_REFS = ("codex-herdr-tracks" + ".js", "workflow" + "_harness")
+HANDOFF_OWNER = os.path.join("herdr-tracks", "use", "handoff.py")
+# 交接欄位 tuple（"phase", "role", "issue", "pr", "head_sha" … 依序）或狀態列舉（"ok", "blocked", "failed"）的定義
+HANDOFF_DEF = re.compile(
+    r"""["']phase["']\s*,\s*["']role["']\s*,\s*["']issue["']\s*,\s*["']pr["']\s*,"""
+    r"""|\(\s*["']ok["']\s*,\s*["']blocked["']\s*,\s*["']failed["']\s*\)""")
 
 
 def _files(root):
@@ -47,6 +53,12 @@ def scan_js(root):
     return out
 
 
+def scan_handoff(root):
+    """交接欄位與狀態列舉只定義在 use/handoff.py：回傳違規清單 [(相對路徑, 原因)]。"""
+    return [(rel, "另行定義交接欄位或狀態（應呼叫 use/handoff.py）") for rel, text in _files(root)
+            if rel.endswith(".py") and rel != HANDOFF_OWNER and HANDOFF_DEF.search(text)]
+
+
 def _write(root, rel, text):
     p = os.path.join(root, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -57,6 +69,9 @@ def _write(root, rel, text):
 class SingleSourceTest(unittest.TestCase):
     def test_repo_has_no_js_entry(self):
         self.assertEqual(scan_js(ROOT), [])
+
+    def test_repo_defines_handoff_once(self):
+        self.assertEqual(scan_handoff(ROOT), [])
 
     def test_bypass_rule_text_added_in_js_is_caught(self):
         with tempfile.TemporaryDirectory() as d:
@@ -70,6 +85,14 @@ class SingleSourceTest(unittest.TestCase):
             got = {rel for rel, _ in scan_js(d)}
             self.assertEqual(got, {"herdr-tracks/skills/a.md", "herdr-tracks/tests/t.py"})
 
+    def test_bypass_second_handoff_validator_is_caught(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, "herdr-tracks/gates/g.py", 'KEYS = ("phase", "role", "issue", "pr", "head_sha")\n')
+            _write(d, "herdr-tracks/gates/h.py", 'STATUS = ("ok", "blocked", "failed")\n')
+            _write(d, HANDOFF_OWNER, 'KEYS = ("phase", "role", "issue", "pr", "head_sha")\n'
+                                     'STATUSES = ("ok", "blocked", "failed")\n')
+            got = {rel for rel, _ in scan_handoff(d)}
+            self.assertEqual(got, {"herdr-tracks/gates/g.py", "herdr-tracks/gates/h.py"})
 
 
 if __name__ == "__main__":
