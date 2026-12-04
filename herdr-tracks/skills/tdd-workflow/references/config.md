@@ -50,6 +50,7 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 
 [policy]                # 可省略；操作邊界政策檔（#161），沒填就用隨 skill 提供的預設政策
 # file = "<路徑>/policy.toml"  # 格式與預設值見 boundaries.md
+# 可用 ~ 與相對路徑（相對於執行時的目錄）；預檢、lead 給的核准指令（approvals.py --policy）都用同一份（#311）
 
 [machine]               # 可省略；要在遠端跑才填
 label       = "Windows"                 # herdr machine add 時的 --label
