@@ -33,7 +33,7 @@ class FormsTest(unittest.TestCase):
         files = sorted(os.listdir(os.path.join(GH, "ISSUE_TEMPLATE")))
         self.assertEqual([f for f in files if f.endswith(".yml") and f != "config.yml"], sorted(FORMS))
 
-    def test_each_form_has_the_five_issue_md_fields_as_required_textareas(self):
+    def test_each_form_has_the_five_issue_md_fields_as_textareas_required_except_research_seams(self):
         for name, (label, _) in FORMS.items():
             d = self.load(name)
             self.assertIn(label, d["labels"], name)
@@ -42,7 +42,8 @@ class FormsTest(unittest.TestCase):
             self.assertEqual(sorted(by_id), sorted(FIELDS), name)
             for fid, title in FIELDS.items():
                 self.assertEqual(by_id[fid]["attributes"]["label"], title, (name, fid))
-                self.assertIs(by_id[fid]["validations"]["required"], True, (name, fid))
+                exempt = name == "03-research.yml" and fid == "seams"   # research 類的 Test seams 免填（#228 追加）
+                self.assertIs(by_id[fid]["validations"]["required"], not exempt, (name, fid))
 
     def test_seams_field_explains_the_line_format(self):
         for name in FORMS:
