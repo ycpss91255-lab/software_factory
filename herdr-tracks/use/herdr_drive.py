@@ -268,7 +268,7 @@ def issue_from_tab(label):
 
 def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
-    git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分，builder 只需單純 git commit（#222）。
+    git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分（#222）；builder 經 commit_tdd.py 提交，腳本固定使用這組 noreply 身分（#303）。
     遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
         raise ValueError(f"issue 必須是數字：{issue!r}")

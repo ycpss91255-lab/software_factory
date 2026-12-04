@@ -35,7 +35,7 @@ ALLOWED = [
     "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws",
     "python3 -I herdr-tracks/gates/body_lint.py issue body.md --issue 7 --ws /w/demo_ws",
     "git add herdr-tracks/init/init_items.py",
-    "echo hello > notes.txt",
+    "echo hello > /w/demo_ws/.box/notes.txt",   # 重新導向只能寫到 <ws>/.box（#303）
 ]
 
 

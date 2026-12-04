@@ -17,8 +17,11 @@ class PolicyDenyTest(unittest.TestCase):
     def d(self, cmd, role="builder"):
         return policy.decide_command(self.pol, role, cmd, CTX, CWD)
 
-    def test_plain_add_and_commit_allowed(self):
-        self.assertEqual(self.d("git add a.py && git commit -m x")[0], "allow")
+    def test_plain_add_and_commit_allowed_for_lead_builder_uses_script(self):
+        self.assertEqual(self.d("git add a.py && git commit -m x", "lead")[0], "allow")
+        v, why = self.d("git add a.py && git commit -m x")   # builder 的 commit 改經 commit_tdd.py（#303）
+        self.assertEqual(v, "deny")
+        self.assertIn("commit_tdd.py", why)
 
     def test_git_dash_c_user_denied_for_every_role(self):
         for role in ("builder", "lead", "tester", "admin"):

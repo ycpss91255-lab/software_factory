@@ -31,7 +31,7 @@
 - body 檔不可和 `gh issue create`／`gh issue comment` 寫在同一個 command：先用 Write 工具寫檔，再用另一個命令呼叫 gh。
 - `--body-file` 的路徑必須是字面值，不可含 `$VAR`、`$(...)` 等 shell 展開，否則 hook 判定讀不到而擋下。
 - 標題含 shell 展開也會被擋。
-- `git commit` 必須明示作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；不使用私人 email。`<id>` 用 `gh api user --jq .id` 取得（先單獨執行取得，再把數字字面寫進 commit 命令）。
+- `git commit` 必須明示作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；不使用私人 email。`<id>` 用 `gh api user --jq .id` 取得（先單獨執行取得，再把數字字面寫進 commit 命令）。builder 例外：不直接 `git commit`，經 `commit_tdd.py` 以 pane 預設的 noreply 身分提交（見 `boundaries.md`「commit 的方式」，#303）。
 - 全域 hook 與使用者設定屬於「閘門」，agent 不自行修改。
 
 ## 已關閉未合併的舊 PR 永久擋住重做（#216）
