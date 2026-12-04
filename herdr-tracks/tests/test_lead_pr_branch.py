@@ -149,11 +149,9 @@ class RunnerWiringTest(unittest.TestCase):
         r.resume_state(7)
         self.assertIn(194, io.ignore_prs)
 
-    def test_blocked_reason_points_to_ignore_pr(self):
+    def test_same_branch_closed_pr_tears_the_team_down_unless_ignored(self):   # #243：取代原本的 blocked 與 --ignore-pr 提示
         r, io = self.mk(dict(OPEN, state="CLOSED"))
-        st = r.resume_state(7)
-        self.assertEqual(st["stage"], "blocked")
-        self.assertIn("--ignore-pr 12", st["reason"])
+        self.assertEqual(r.resume_state(7)["stage"], "closed")
 
 
 class CliTest(unittest.TestCase):
