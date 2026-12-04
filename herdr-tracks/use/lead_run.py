@@ -72,6 +72,9 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
+                                              "output": {"type": "string"}},
+             "required": ["command", "exit_code", "output"]}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
@@ -87,7 +90,8 @@ FIND_SCHEMA = {
                 "sha": {"type": "string"}}}},
             "required": ["file", "issue", "fix", "severity"]}},
         "checks": {"type": "array", "items": {"type": "object", "properties": {
-            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}},
+            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason"]}},
     },
     "required": ["axis", "findings", "checks"],
@@ -172,6 +176,28 @@ def pr_number(text):
     return int(m.group(1)) if m else None
 
 
+def rerun_gaps(check):
+    """Spec 的 evidence_verified 重跑產物缺口（#315）：紅、綠各一次重跑的指令、整數退出碼、輸出摘要；紅須非 0、綠須為 0。"""
+    rr = check.get("rerun")
+    if not isinstance(rr, dict):
+        return ["缺 rerun（紅、綠各一次重跑的指令、退出碼、輸出摘要）"]
+    gaps = []
+    for side, want_fail in (("red", True), ("green", False)):
+        run = rr.get(side)
+        if not isinstance(run, dict):
+            gaps.append(f"缺 {side} 重跑")
+            continue
+        for key in ("command", "output"):
+            if not (isinstance(run.get(key), str) and run[key].strip()):
+                gaps.append(f"{side} 重跑缺 {key}")
+        code = run.get("exit_code")
+        if not isinstance(code, int) or isinstance(code, bool):
+            gaps.append(f"{side} 重跑缺整數 exit_code")
+        elif (code != 0) != want_fail:
+            gaps.append(f"{side} 重跑退出碼 {code} 不符（紅須非 0、綠須為 0）")
+    return gaps
+
+
 _HEX_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
@@ -205,9 +231,10 @@ def classify_finding(f, pr_shas):
     return "blocking", ""
 
 
-def review_outcome(results, pr_shas=()):
+def review_outcome(results, pr_shas=(), need_rerun=True):
     """review_result 加上重現證據分流（#306）：回傳 {ok, feedback, suggestions, pre_existing}。
-    降級的建議與既有問題不擋；退回時建議附在回饋後面，既有問題由 lead 列入最終交接留言。"""
+    降級的建議與既有問題不擋；退回時建議附在回饋後面，既有問題由 lead 列入最終交接留言。
+    need_rerun（改到行為的 PR）時，Spec 的 evidence_verified 須附重跑產物，缺則視為未通過（#315）。"""
     by = {r["axis"]: r for r in results if r}
     lines, sugg, pre = [], [], []
     for axis in ("spec", "standards"):
@@ -221,6 +248,8 @@ def review_outcome(results, pr_shas=()):
         for c in r.get("checks", []):
             if not c["pass"]:
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+            elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
+                lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
@@ -235,11 +264,12 @@ def review_outcome(results, pr_shas=()):
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre}
 
 
-def review_result(results, pr_shas=()):
+def review_result(results, pr_shas=(), need_rerun=True):
     """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
     必須修正的發現要附屬於本 PR 的重現證據才擋（#306，pr_shas 為本 PR 的 commit SHA，空的就沒有發現能擋）。
+    need_rerun（改到行為的 PR）時，Spec 的 evidence_verified 須附重跑產物（#315）。
     回傳 (通過, 回饋文字)。"""
-    o = review_outcome(results, pr_shas)
+    o = review_outcome(results, pr_shas, need_rerun)
     return o["ok"], o["feedback"]
 
 
@@ -504,7 +534,9 @@ class Runner:
                   "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
+                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
+                             "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
+                             "output（輸出摘要），缺則不算通過）、"
                              "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
         if axis == "standards":
             return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
@@ -613,7 +645,8 @@ class Runner:
                                           self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
-            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])])
+            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
+                               need_rerun=pr_gates.is_behavior_change(snap))
             pre = self.ctx.setdefault("pre_existing", [])   # 既有問題跨輪累積（去重），合併後列入最終交接留言（#306）
             pre += [x for x in o["pre_existing"] if x not in pre]
             res = {"gates_ok": True, "review": "pass" if o["ok"] else "return", "feedback": o["feedback"],
