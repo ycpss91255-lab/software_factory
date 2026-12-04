@@ -258,6 +258,18 @@ def transitions(prev, result, thresholds):
     return states, events
 
 
+def monitor_thresholds(cfg):
+    return {}
+
+
+def overload_reasons(h, th):
+    return []
+
+
+def can_admit(host_sample, cfg):
+    return True, "ok"
+
+
 def stderr_notify(event):
     print(f"[resources] {event['host']}: {event['event']}（{event['from']} → {event['to']}"
           + (f"，{event['reason']}" if event.get("reason") else "") + "）", file=sys.stderr, flush=True)

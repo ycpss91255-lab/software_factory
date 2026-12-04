@@ -126,7 +126,8 @@ class CollectTest(unittest.TestCase):
         for h in out["hosts"]:
             self.assertEqual(set(h), {"name", "local", "reachable", "reason", "cpu_cores", "load_1m", "mem_total_mb",
                                       "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
-                                      "recommended_parallel"})
+                                      "recommended_parallel", "cpu_busy_pct", "mem_available_pct",
+                                      "psi_cpu_some_avg10", "psi_mem_some_avg10"})
         argv = next(c[0] for c in run.calls if TARGET in c[0])
         self.assertIn("BatchMode=yes", argv)
         self.assertEqual(argv[argv.index("-i") + 1], KEY)
@@ -221,45 +222,142 @@ class CliTest(unittest.TestCase):
             self.assertNotIn(bad, resources.PROBE)
 
 
-def host_rec(name, reachable=True, cores=8, load=1.0, total=16384, avail=12000, reason=None):
-    return {"name": name, "reachable": reachable, "reason": reason, "cpu_cores": cores if reachable else None,
-            "load_1m": load if reachable else None, "mem_total_mb": total if reachable else None,
-            "mem_available_mb": avail if reachable else None}
+def host_rec(name, reachable=True, busy=20.0, avail_pct=50.0, psi_cpu=None, psi_mem=None, reason=None, rp=4):
+    return {"name": name, "reachable": reachable, "reason": reason,
+            "cpu_busy_pct": busy if reachable else None, "mem_available_pct": avail_pct if reachable else None,
+            "psi_cpu_some_avg10": psi_cpu if reachable else None, "psi_mem_some_avg10": psi_mem if reachable else None,
+            "recommended_parallel": rp if reachable else 0}
 
 
-TH = {"load_ratio": 1.0, "mem_available_ratio": 0.10}
+DEFAULT_TH = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 15, "mem_available_recover": 25,
+              "psi_cpu_high": 40, "psi_cpu_recover": 30, "psi_mem_high": 10, "psi_mem_recover": 5, "sustain_samples": 3}
+
+
+def run_seq(hosts_seq, cfg=None):
+    """依序餵 transitions，回傳每次的事件 [(host, event)] 與最後狀態。"""
+    th = resources.monitor_thresholds(cfg or {})
+    states, out = {}, []
+    for hosts in hosts_seq:
+        states, ev = resources.transitions(states, {"hosts": hosts}, th)
+        out.append([(e["host"], e["event"]) for e in ev])
+    return out, states
+
+
+class ProbeMetricsTest(unittest.TestCase):
+    def test_parse_cpu_busy_psi_and_mem_pct(self):
+        text = probe_out(total_kb=1000 * 1024, avail_kb=200 * 1024).replace(
+            "probe_ok=1", "cpu_busy_pct=42.5\npsi_cpu_some_avg10=12.30\npsi_memory_some_avg10=0.50\nprobe_ok=1")
+        m = resources.parse_probe(text)
+        self.assertEqual((m["cpu_busy_pct"], m["psi_cpu_some_avg10"], m["psi_mem_some_avg10"]), (42.5, 12.3, 0.5))
+        self.assertEqual(m["mem_available_pct"], 20.0)
+
+    def test_psi_absent_is_none(self):
+        m = resources.parse_probe(probe_out())
+        self.assertIsNone(m["psi_cpu_some_avg10"])
+        self.assertIsNone(m["psi_mem_some_avg10"])
+
+    def test_probe_reads_proc_stat_twice_and_pressure_files(self):
+        self.assertEqual(resources.PROBE.count("/proc/stat"), 2)
+        self.assertIn("/proc/pressure/", resources.PROBE)
+        self.assertIn("avg10", resources.PROBE)
+
+
+class ThresholdTest(unittest.TestCase):
+    def test_defaults(self):
+        self.assertEqual(resources.monitor_thresholds({}), DEFAULT_TH)
+
+    def test_config_override(self):
+        th = resources.monitor_thresholds({"resources": {"cpu_busy_high": 90, "cpu_busy_recover": 70, "sustain_samples": 5}})
+        self.assertEqual((th["cpu_busy_high"], th["cpu_busy_recover"], th["sustain_samples"]), (90, 70, 5))
+
+    def test_bypass_inverted_or_invalid_thresholds_rejected(self):
+        for bad in ({"cpu_busy_recover": 85}, {"mem_available_recover": 10}, {"psi_cpu_recover": 50},
+                    {"psi_mem_recover": 10}, {"sustain_samples": 0}, {"sustain_samples": 1.5}, {"cpu_busy_high": "80"},
+                    {"cpu_busy_high": True}):
+            with self.subTest(bad=bad), self.assertRaises(resources.ConfigError):
+                resources.monitor_thresholds({"resources": bad})
+
+    def test_overload_reasons(self):
+        th = DEFAULT_TH
+        self.assertEqual(resources.overload_reasons(host_rec("a"), th), [])
+        self.assertEqual(resources.overload_reasons(host_rec("a", busy=80), th), ["cpu_busy"])
+        self.assertEqual(resources.overload_reasons(host_rec("a", avail_pct=15), th), ["mem_available"])
+        self.assertEqual(resources.overload_reasons(host_rec("a", psi_cpu=40, psi_mem=10), th), ["psi_cpu", "psi_mem"])
+        self.assertEqual(resources.overload_reasons(host_rec("a", busy=None, avail_pct=None), th), [])
 
 
 class TransitionTest(unittest.TestCase):
-    def test_states(self):
-        self.assertEqual(resources.host_state(host_rec("a"), TH), "ok")
-        self.assertEqual(resources.host_state(host_rec("a", reachable=False), TH), "unreachable")
-        self.assertEqual(resources.host_state(host_rec("a", load=8.5), TH), "overloaded")
-        self.assertEqual(resources.host_state(host_rec("a", avail=1000), TH), "overloaded")
+    def test_sustained_window_then_single_event(self):
+        ev, st = run_seq([[host_rec("a", busy=85)]] * 5)
+        self.assertEqual(ev, [[], [], [("a", "overloaded")], [], []])
+        self.assertEqual(st["a"]["state"], "overloaded")
 
-    def test_thresholds_defaults_and_config(self):
-        self.assertEqual(resources.thresholds_from_config({}), TH)
-        cfg = {"resources": {"overload_load_ratio": 2.0, "overload_mem_available_ratio": 0.2}}
-        self.assertEqual(resources.thresholds_from_config(cfg), {"load_ratio": 2.0, "mem_available_ratio": 0.2})
+    def test_bypass_flapping_cpu_never_changes_state(self):
+        ev, st = run_seq([[host_rec("a", busy=b)] for b in (85, 60, 85, 85, 60, 90, 95, 50, 85)])
+        self.assertEqual(sum(ev, []), [])
+        self.assertEqual(st["a"]["state"], "ok")
 
-    def test_bypass_repeated_samples_do_not_renotify(self):
-        states, all_events = {}, []
-        seq = [[host_rec("a"), host_rec("b", reachable=False, reason="timeout")],
-               [host_rec("a"), host_rec("b", reachable=False, reason="timeout")],
-               [host_rec("a", load=20), host_rec("b", reachable=False, reason="refused")],
-               [host_rec("a", load=20), host_rec("b")],
-               [host_rec("a", load=20), host_rec("b")],
-               [host_rec("a"), host_rec("b")]]
-        for hosts in seq:
-            states, ev = resources.transitions(states, {"hosts": hosts}, TH)
-            all_events.append([(e["host"], e["event"]) for e in ev])
-        self.assertEqual(all_events, [[("b", "unreachable")], [], [("a", "overloaded")], [("b", "recovered")], [],
-                                      [("a", "recovered")]])
-        self.assertEqual(states, {"a": "ok", "b": "ok"})
+    def test_hysteresis_recovery_uses_recover_threshold(self):
+        seq = [85, 85, 85, 70, 70, 70, 70, 60, 60, 85, 60, 60, 60]
+        ev, st = run_seq([[host_rec("a", busy=b)] for b in seq])
+        flat = [(i, e) for i, x in enumerate(ev) for e in x]
+        self.assertEqual(flat, [(2, ("a", "overloaded")), (12, ("a", "recovered"))])
+        self.assertEqual(st["a"]["state"], "ok")
 
-    def test_overloaded_to_unreachable_reports_once(self):
-        s, ev = resources.transitions({"a": "overloaded"}, {"hosts": [host_rec("a", reachable=False)]}, TH)
-        self.assertEqual([(e["event"], e["from"]) for e in ev], [("unreachable", "overloaded")])
+    def test_bypass_flapping_memory_and_psi(self):
+        ev, _ = run_seq([[host_rec("a", avail_pct=p)] for p in (10, 30, 10, 10, 30, 10)])
+        self.assertEqual(sum(ev, []), [])
+        ev, _ = run_seq([[host_rec("a", avail_pct=p)] for p in (10, 10, 10, 20, 20, 20, 30, 30, 30)])
+        self.assertEqual([e for x in ev for e in x], [("a", "overloaded"), ("a", "recovered")])
+        ev, _ = run_seq([[host_rec("a", psi_mem=12)]] * 3 + [[host_rec("a", psi_mem=7)]] * 3 + [[host_rec("a", psi_mem=1)]] * 3)
+        self.assertEqual([e for x in ev for e in x], [("a", "overloaded"), ("a", "recovered")])
+        ev, _ = run_seq([[host_rec("a", psi_cpu=45)]] * 3)
+        self.assertEqual([e for x in ev for e in x], [("a", "overloaded")])
+
+    def test_bypass_flapping_reachability_and_sustained_unreachable(self):
+        down = host_rec("a", reachable=False, reason="timeout")
+        ev, _ = run_seq([[down], [host_rec("a")], [down], [down], [host_rec("a")], [down]])
+        self.assertEqual(sum(ev, []), [])
+        ev, st = run_seq([[down]] * 4 + [[host_rec("a")]] * 3)
+        self.assertEqual([e for x in ev for e in x], [("a", "unreachable"), ("a", "recovered")])
+
+    def test_unreachable_from_overloaded_and_independent_hosts(self):
+        seq = [[host_rec("a", busy=90), host_rec("b")]] * 3 + [[host_rec("a", reachable=False), host_rec("b")]] * 3
+        ev, st = run_seq(seq)
+        self.assertEqual([e for x in ev for e in x], [("a", "overloaded"), ("a", "unreachable")])
+        self.assertEqual(st["b"]["state"], "ok")
+
+    def test_sustain_samples_one_switches_immediately(self):
+        ev, _ = run_seq([[host_rec("a", busy=90)], [host_rec("a", busy=10)]], {"resources": {"sustain_samples": 1}})
+        self.assertEqual(ev, [[("a", "overloaded")], [("a", "recovered")]])
+
+
+class AdmitTest(unittest.TestCase):
+    def test_admit_when_capacity_and_not_overloaded(self):
+        self.assertEqual(resources.can_admit(dict(host_rec("a", rp=3), running_teams=2), {}), (True, "ok"))
+
+    def test_refuse_when_running_reaches_recommended(self):
+        ok, why = resources.can_admit(dict(host_rec("a", rp=2), running_teams=2), {})
+        self.assertEqual((ok, why), (False, "no_capacity"))
+        self.assertEqual(resources.can_admit(host_rec("a", rp=0), {}), (False, "no_capacity"))
+
+    def test_refuse_unreachable_and_overloaded(self):
+        self.assertEqual(resources.can_admit(host_rec("a", reachable=False, reason="timeout"), {}),
+                         (False, "unreachable:timeout"))
+        self.assertEqual(resources.can_admit(host_rec("a", busy=95, rp=8), {}), (False, "overloaded:cpu_busy"))
+        self.assertEqual(resources.can_admit(dict(host_rec("a", rp=8), state="overloaded"), {}), (False, "overloaded"))
+
+    def test_bypass_watch_state_ok_does_not_hide_current_overload_and_cfg_thresholds_apply(self):
+        self.assertEqual(resources.can_admit(dict(host_rec("a", avail_pct=5, rp=8), state="ok"), {}),
+                         (False, "overloaded:mem_available"))
+        cfg = {"resources": {"cpu_busy_high": 99, "cpu_busy_recover": 90}}
+        self.assertEqual(resources.can_admit(host_rec("a", busy=95, rp=8), cfg), (True, "ok"))
+        for bad in (-1, "2", None, True):
+            with self.subTest(bad=bad):
+                self.assertFalse(resources.can_admit(dict(host_rec("a", rp=8), running_teams=bad), {})[0])
+
+
+ONE = {"resources": {"sustain_samples": 1}}
 
 
 class WatchTest(unittest.TestCase):
@@ -272,7 +370,7 @@ class WatchTest(unittest.TestCase):
         samples = iter([{"hosts": [host_rec("a")]}, {"hosts": [host_rec("a", reachable=False, reason="timeout")]},
                         {"hosts": [host_rec("a", reachable=False, reason="timeout")]}, {"hosts": [host_rec("a")]}])
         got, slept = [], []
-        resources.watch({}, self.out, interval=5, notify=got.append, sleep=slept.append, count=4,
+        resources.watch(ONE, self.out, interval=5, notify=got.append, sleep=slept.append, count=4,
                         collect_fn=lambda: next(samples), clock=lambda: 1.0)
         self.assertEqual([e["event"] for e in got], ["unreachable", "recovered"])
         self.assertEqual(slept, [5, 5, 5])
@@ -280,6 +378,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(lines), 4)
         self.assertEqual(lines[1]["events"][0]["event"], "unreachable")
         self.assertEqual(lines[2]["events"], [])
+        self.assertEqual(lines[1]["states"], {"a": "unreachable"})
         self.assertEqual(lines[0]["ts"], 1.0)
 
     def test_bypass_failing_host_or_sample_does_not_stop_loop(self):
@@ -287,7 +386,7 @@ class WatchTest(unittest.TestCase):
             if TARGET in argv:
                 raise RuntimeError("boom")
             return 0, probe_out(), ""
-        cfg = cfg_with_hosts({"name": "b1", "ssh_target": TARGET})
+        cfg = cfg_with_hosts({"name": "b1", "ssh_target": TARGET}, res={"sustain_samples": 1})
         got = []
         resources.watch(cfg, self.out, notify=got.append, run=run, sleep=lambda s: None, count=2)
         lines = [json.loads(x) for x in open(self.out, encoding="utf-8")]
@@ -306,7 +405,7 @@ class WatchTest(unittest.TestCase):
         def bad_notify(e):
             raise RuntimeError("notifier down")
         out2 = self.out + "2"
-        resources.watch({}, out2, notify=bad_notify, sleep=lambda s: None, count=3, collect_fn=flaky)
+        resources.watch(ONE, out2, notify=bad_notify, sleep=lambda s: None, count=3, collect_fn=flaky)
         lines = [json.loads(x) for x in open(out2, encoding="utf-8")]
         self.assertEqual(len(lines), 3)
         self.assertEqual(lines[1]["error"], "OSError")
