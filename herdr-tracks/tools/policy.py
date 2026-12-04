@@ -190,7 +190,8 @@ def decide_path(pol, path, mode, ctx):
     if mode == "write":
         for r in _roots(pp["deny_write"], ctx):
             if _under(real, r):
-                return "deny", f"{path} 是 main 的工作樹，禁止直接寫入；請在該 issue 的 worktree 修改並走 PR"
+                return "deny", (f"{path} 禁止直接寫入：main 的工作樹請在該 issue 的 worktree 修改並走 PR；"
+                                "<ws>/.herdr-tracks 是 init 的設定與標記，只能由使用者經 init／guided.py 寫入（#242）")
         if any(_under(real, r) for r in _roots(pp["write"], ctx)):
             return "allow", ""
         return "uncovered", f"{path} 不在可寫範圍（只限該 issue 的 worktree 與任務暫存目錄）；請上報"

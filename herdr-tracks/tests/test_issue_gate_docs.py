@@ -11,10 +11,29 @@ def read(*parts):
 
 
 class IssueGateDocsTest(unittest.TestCase):
-    def test_config_documents_gates_section(self):
+    def test_config_explains_the_threshold_is_written_by_init_not_the_config_file(self):    # #242：不再是設定檔的 [gates] 鍵
         for doc in (read("config.example.toml"), read("skill", "references", "config.md")):
-            for needle in ("[gates]", "issue_lint_since", "231"):
+            for needle in ("issue_lint_since", "init", ".herdr-tracks/settings"):
                 self.assertIn(needle, doc, needle)
+            self.assertNotIn("預設 231", doc)
+            self.assertNotIn("# issue_lint_since = 231", doc)
+
+    def test_exemption_docs_cover_seams_default_and_agent_boundary(self):                   # #242
+        for rel in (("skill", "references", "templates.md"), ("skill", "references", "lead.md"), ("skill", "references", "gates.md")):
+            doc = read(*rel)
+            self.assertNotIn("預設 231", doc, rel)
+            self.assertIn("issue_lint_since", doc, rel)
+        lead = read("skill", "references", "lead.md")
+        for needle in ("Test seams", "一併豁免", "缺設定", "不豁免", "留言", "lint-exempt"):
+            self.assertIn(needle, lead, needle)
+        self.assertNotIn("Test seams 檢查仍適用", lead)
+        self.assertNotIn("Test seams 檢查仍適用", read("skill", "references", "templates.md"))
+        init_doc = read("skill", "references", "init-settings.md")
+        for needle in ("issue-lint-since", "最大", "加一", "guided.py", "不寫死", "agent"):
+            self.assertIn(needle, init_doc, needle)
+        bound = read("skill", "references", "boundaries.md")
+        for needle in (".herdr-tracks", "issue_lint_since"):
+            self.assertIn(needle, bound, needle)
 
     def test_templates_reference_explains_exemption_and_research(self):
         doc = read("skill", "references", "templates.md")

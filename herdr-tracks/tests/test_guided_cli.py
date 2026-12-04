@@ -75,8 +75,9 @@ class CliNoTtyTest(WsCase):
         out, _ = self.go("--json")
         d = json.loads(out)
         self.assertEqual(d["exit_code"], 3)
-        self.assertEqual([r["id"] for r in d["pending"]], ["demo-label"])
-        self.assertEqual(d["pending"][0]["default"], "demo")
+        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "demo-label"])   # 內建（#242）加上注入的示範題
+        self.assertIsNone(d["pending"][0]["default"])               # 沒有 --config：不查 repo、不猜預設
+        self.assertEqual(d["pending"][1]["default"], "demo")
         self.assertIn("guided.py", d["answer_with"])
 
     def test_piped_answers_are_ignored_not_used(self):
@@ -88,7 +89,8 @@ class CliNoTtyTest(WsCase):
     def test_nothing_pending_exits_0(self):
         import guided_demo
         item = guided_demo.demo_item()
-        guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo")])
+        lint = [i for i in init.items() if i.name == "issue-lint-since"][0]
+        guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo"), (lint.questions[0], "242")])
         out, _ = self.go(expect=0)
         self.assertIn("沒有待回答", out)
 

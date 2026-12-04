@@ -151,7 +151,7 @@ class BypassTest(WsCase):
         before = snapshot(self.tmp)
         p = self.go("--json", env={"HERDR_TRACKS_AGENT": "1"}, stdin="demo\ny\n")
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
-        self.assertEqual([r["id"] for r in json.loads(p.stdout)["pending"]], ["demo-label"])
+        self.assertEqual([r["id"] for r in json.loads(p.stdout)["pending"]], ["issue-lint-since", "demo-label"])
         self.assertEqual(snapshot(self.tmp), before)
 
 

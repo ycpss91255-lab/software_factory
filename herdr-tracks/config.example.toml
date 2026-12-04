@@ -63,10 +63,10 @@ builder    = "ycpss91256-agent"
 # 角色分權（#180）：owner 在 init 一次性信任 <name>_ws 與 <name>_ws/src（trust.py --role init --ws …）；
 # lead 只能管自己建立的 worktree/<issue>/<slug>（恰好兩層；舊結構 .worktree/<名稱> 只能移除記錄）；其他角色不可寫入任何信任記錄。
 
-# 可省略；issue 格式閘門（#228）
-# [gates]
-# issue_lint_since = 231   # 編號小於它的既有 issue 不套用 body_lint issue 與 lead 啟動前的格式檢查（Test seams 檢查不受影響）；
-#                          # 預設 231（本閘門建立時 repo 最大的 issue／PR 編號 230 加 1）；其他 repo 請自行設定，必須是 >= 1 的整數
+# 既有 issue 豁免門檻（#228、#242）不是這份設定檔的設定：issue_lint_since 由 init 的引導式設定（項目 issue-lint-since）寫入
+# <ws>/.herdr-tracks/settings/issue_lint_since.json；建議值是 repo 目前最大的 issue／PR 編號加一，由使用者在終端機確認，agent 不得修改。
+# 編號小於它的既有 issue 一併豁免 Test seams 與格式檢查；沒設定就不豁免（程式內沒有預設門檻）。
+# 這份設定檔若還留著舊的 [gates] issue_lint_since，lead 與 coordinator 會拒絕並要求移除。
 
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]
