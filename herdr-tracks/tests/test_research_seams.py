@@ -86,7 +86,7 @@ class ResearchFormTest(unittest.TestCase):
 
 
 class ResearchLeadGateTest(unittest.TestCase):
-    """lead_run.verify 對有 research 標籤的 issue 不要求 Test seams（與 body_lint、JS workflow 的 research 豁免一致）。"""
+    """lead_run.verify 對有 research 標籤的 issue 不要求 Test seams（與 body_lint 的 research 豁免一致）。"""
     NO_SEAMS = "\n\n".join(f"## {t}\n{b}" for t, b in (("任務目標", "查資料"), ("內容", "調查"), ("驗收標準", "- [ ] 有結論"), ("相關", "- 上層：#1"))) + "\n"
 
     class LabelIO(tlr.FakeIO):

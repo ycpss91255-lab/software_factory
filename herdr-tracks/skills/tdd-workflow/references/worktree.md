@@ -38,28 +38,26 @@
 
 | 欄位 | 規則 | 例 |
 |---|---|---|
-| `type` | `feat`、`fix`、`docs`、`chore`、`test`、`refactor`（issue 的 `branchType`，預設 `feat`） | `feat` |
+| `type` | `feat`、`fix`、`docs`、`chore`、`test`、`refactor`（`lead_run.py --branch-type`，預設 `feat`） | `feat` |
 | `slug` | 小寫英數與 `-` | `onnx-export` |
 | 分支 | `<type>/<issue>-<slug>` | `feat/35-onnx-export` |
 | 目錄 | `worktree/<issue>/<slug>` | `<name>_ws/worktree/35/onnx-export` |
 
-不合規的 `slug`、`branchType` 會讓 workflow 直接報錯（dry-run 也一樣）；`wtDir` 固定為 `worktree`，給別的值也報錯。
+不合規的 `--slug`、`--branch-type` 會讓 `lead_run.py` 直接報錯（`--dry-run` 也一樣）；目錄名固定為 `worktree`，沒有參數可改。
 
-## workflow 怎麼用
+## lead_run 怎麼用
 
-啟動 args（欄位完整說明見 `workflow/codex-herdr-tracks.js` 檔頭）：
+worktree 相關參數（完整說明見 `references/lead.md` 與 `use/lead_run.py --help`）：
 
-| 欄位 | 意義 | 預設 |
+| 參數 | 意義 | 預設 |
 |---|---|---|
-| `ws` | `<name>_ws` 路徑 | `cwd` |
-| `wtDir` | 固定為 `worktree`（其他值報錯） | `worktree` |
-| `wtAdd` | `worktree-tools/scripts/worktree-add.sh`（#35） | 沒給就用等價的 `git worktree add … origin/<base>` |
-| `wtPrune` | `worktree-tools/scripts/worktree-prune.sh`（#36） | 沒給就用 `git worktree remove` 加 `git branch -d` |
-| `repoDir` | `src` 的路徑 | `<ws>/src` |
+| `--ws` | `<name>_ws` 路徑（必填） | — |
+| `--add` | `worktree-tools/scripts/worktree-add.sh`（#35） | repo 內的同名腳本 |
+| `--prune` | `worktree-tools/scripts/worktree-prune.sh`（#36） | repo 內的同名腳本 |
+| `--box` | 任務檔與結果檔目錄（不得在 `src` 或 worktree 內） | `<ws>/.box` |
 
-- supervisor 在 builder 啟動前建立 worktree，builder 的 pane `--cwd` 就是該 worktree，不碰 `src`。
-- dry-run 的計畫列出 `worktree`（`branch`、`issueDir`、`slug`、`path`、`src`、`add`）與 `cleanup`（`command`、`when`），不啟動任何 agent。
-- 大型 issue（有 `subIssues`）與研究 issue 不建立 worktree。
+- lead 在 builder 啟動前建立 worktree，builder 的 pane `--cwd` 就是該 worktree，不碰 `src`。
+- `--dry-run` 的計畫列出 `branch`、`worktree`、`base` 與各 agent，不啟動任何 agent。
 - 目錄名固定，不再傳 `WT_DIR_NAME` 給腳本；解析後的預設分支（`--base`，或設定檔 `default_branch`，或 repo 預設分支）會以 `WT_BASE=<分支>` 傳給 `worktree-add.sh`（#185）；遠端 shell 不一定是 posix（Windows 為 PowerShell／cmd），不加環境變數前綴，改在遠端用該機的設定處理。
 
 ## 預設分支（#185）
@@ -68,7 +66,7 @@
 
 ## merge 後清理
 
-PR 以 merge commit 合併後，由 admin 執行計畫裡的 `cleanup.command`：
+PR 以 merge commit 合併後，由 lead 的狀態機（`lead.close_team`，見 `cleanup.md`）自動執行，等同：
 
 ```
 <worktree-prune.sh> <name>_ws --issue <issue>

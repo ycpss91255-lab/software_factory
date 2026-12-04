@@ -1,5 +1,4 @@
 """REFACTOR commit：不新增獨立角色，改為第三種 commit；不得改變行為、不得改測試（#120）。"""
-import json
 import os
 import subprocess
 import sys
@@ -13,7 +12,6 @@ try:
     import refactor_check as rc  # noqa: E402
 except ImportError:  # 紅燈階段：模組尚未存在，個別測試會各自失敗
     rc = None
-from test_workflow import HARNESS, SCRIPT, base_args, steps  # noqa: E402
 
 AUTH = ["-c", "user.name=t", "-c", "user.email=1+t@users.noreply.github.com"]
 
@@ -92,28 +90,6 @@ class CheckRangeTest(unittest.TestCase):
         bad = subprocess.run([sys.executable, "-I", tool, "--repo", self.repo, f"{self.base}..HEAD"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("tests/test_a.py", bad.stdout)
-
-
-@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
-class RefactorPromptTest(unittest.TestCase):
-    def setUp(self):
-        out = json.loads(subprocess.run(["node", HARNESS, SCRIPT, json.dumps(base_args())], capture_output=True, text=True).stdout)
-        self.s = steps(out)
-
-    def test_builder_rules_define_refactor_commit(self):
-        task = self.s["i7-claude-supervisor"]["task"]
-        self.assertIn("（REFACTOR）", task)
-        self.assertIn("不得改變行為", task)
-        self.assertIn("不得新增或修改測試的斷言", task)
-        self.assertIn("大型整理另開 issue", task)
-
-    def test_standards_reviewer_verifies_refactor_commits_with_tool(self):
-        task = self.s["i7-claude-review-standards"]["task"]
-        self.assertIn("refactor_check.py", task)
-        self.assertIn("refactor 需求只提出", task)
-
-    def test_no_separate_refactor_role_in_plan(self):
-        self.assertFalse([n for n in self.s if "refactor" in n.lower()])
 
 
 class RulesDocTest(unittest.TestCase):

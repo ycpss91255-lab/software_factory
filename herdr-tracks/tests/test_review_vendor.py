@@ -3,9 +3,7 @@
 兩位 reviewer（spec、standards）與 tester 都沿用 [roles] review 的 agent，所以「至少一位不同」與「兩位都不同」
 在目前的設定形狀下是同一個判斷：review 的廠牌 ≠ coding 的廠牌。
 """
-import json
 import os
-import subprocess
 import tempfile
 import unittest
 
@@ -115,20 +113,40 @@ class ResolveAllTest(unittest.TestCase):
         finally:
             os.unlink(f.name)
 
-    @unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
-    def test_workflow_refuses_even_in_dry_run(self):
-        harness = os.path.join(HERE, "workflow_harness.js")
-        script = os.path.join(HERE, "..", "workflow", "codex-herdr-tracks.js")
-        args = {"dryRun": True, "repo": "<org>/<repo>", "base": "main", "workspace": "w1",
-                "cwd": "<workdir>", "box": "<workdir>/.cache/agents", "driver": "<tools>/herdr_drive.py",
-                "issue": {"number": 7, "slug": "demo", "kind": "implement", "goal": "g", "tdd": "- a",
-                          "lenses": [{"key": "logic", "prompt": "p"}],
-                          "seams": [{"interface": "x", "catches": "y", "misses": "z"}]},
-                "resolved": roles.resolve_all({"roles": {"coding": "codex", "review": "codex"},
-                                               "forge": {"accounts": {"admin": "adm", "supervisor": "sup", "lead": "led", "builder": "bld"}}})}
-        p = subprocess.run(["node", harness, script, json.dumps(args)], capture_output=True, text=True)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("廠牌", p.stdout + p.stderr)
+
+class LeadRunVendorTest(unittest.TestCase):
+    """#316：JS 流程腳本移除後，廠牌分離改由唯一入口 lead_run.py 拒絕（連 --dry-run 也一樣）。"""
+
+    def run_lead(self, review):
+        import contextlib
+        import io
+        import shutil
+        import lead_run
+        from init_helpers import complete_marker
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(f'[roles]\ncoding = "codex"\nreview = "{review}"\n'
+                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\nreviewer = "rev"\n')
+        complete_marker(tmp)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--base", "main",
+                                   "--dry-run"])
+        return rc, out.getvalue()
+
+    def test_same_vendor_refused_even_in_dry_run(self):
+        for review in ("codex", "Codex", " codex "):
+            with self.subTest(review=review):
+                rc, out = self.run_lead(review)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("廠牌", out)
+
+    def test_different_vendor_dry_run_proceeds(self):
+        rc, out = self.run_lead("claude")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("廠牌", out)
 
 
 class DocsTest(unittest.TestCase):

@@ -18,7 +18,6 @@
 | coding（builder） | 預設 model，effort 中到高 | 實作與測試品質影響最大 |
 | review／tester | 預設 model，effort 高 | 要找出錯誤，需要比 builder 更仔細 |
 | research | 預設 model，effort 低到中 | 以查詢與摘要為主 |
-| driver（薄驅動） | 最小的 model，effort 低（預設 sonnet／low） | 只跑腳本與驗證 JSON |
 
 注意：codex 目前不能指定 effort；該角色只建議 model（或用預設）。
 
