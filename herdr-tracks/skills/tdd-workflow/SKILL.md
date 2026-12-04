@@ -62,6 +62,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/escalation.md`：上報原因與標籤對照（needs-decision、needs-info、ready-for-human）
 - `references/gates.md`：PR 與 issue 的格式檢查（body_lint、commit_lint、pr_gates）
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
+- `references/enforcement-map.md`：硬性規則對照表（每條規則由哪個 hook、政策、閘門把關與繞過測試名稱，以及仍只有文字的規則清單；`tests/test_enforcement_map.py` 檢查）
 
 ## 限制
 
