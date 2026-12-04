@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
+import team_layout  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -260,6 +261,9 @@ class Runner:
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
                 "--cwd", cwd, "--box", self.box, "--poll-s", "480"]
+        role_slot = team_layout.role_of_agent(name)   # issue team 版面位置（#271）：由 team_layout 決定，不在這裡 split
+        if role_slot:
+            argv += ["--role", role_slot]
         if role == "coding":
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]

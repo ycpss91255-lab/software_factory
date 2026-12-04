@@ -64,7 +64,8 @@ class PolicyDeniesManualKeysTest(unittest.TestCase):
 
     def test_other_herdr_commands_still_allowed(self):
         pol = policy.load()
-        v, _ = policy.decide_command(pol, "lead", "herdr agent list", self.CTX, self.CTX["worktree"])
+        ctx = {**self.CTX, "issue": "1"}   # herdr 指令的範圍由 HERDR_TRACKS_ISSUE 約定判定（#254）
+        v, _ = policy.decide_command(pol, "lead", "herdr agent list", ctx, ctx["worktree"])
         self.assertEqual(v, "allow")
 
 

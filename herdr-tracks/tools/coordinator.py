@@ -33,13 +33,14 @@ def _h(machine, argv):
     return (["--machine", machine] if machine else []) + list(argv)
 
 
-def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None):
-    """開 `i<n>` tab 並啟動該 issue 的 lead；prompt 只含 issue 編號。"""
-    tab = ["tab", "create", "--cwd", cwd, "--label", f"i{n}", "--no-focus"]
-    if workspace:
-        tab += ["--workspace", workspace]
-    run(_h(machine, tab))
-    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--timeout", "120000"]))
+def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None):
+    """開 `i<n>` tab 並啟動該 issue 的 lead；prompt 只含 issue 編號。
+    lead 的根 pane 由 team_layout 建立（#271），之後 agent 一律在該 pane 內啟動。"""
+    import herdr_drive
+    import team_layout
+    pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                   machine=machine, cwd=cwd, run=run)["pane_id"]
+    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000"]))
     run(_h(machine, ["agent", "prompt", lead_name(n), f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"]))
 
 
@@ -332,7 +333,7 @@ def residual_resources(n, run, machine=None):
     return out
 
 
-def close_verified(n, run, machine=None):
+def close_verified(n, run, machine=None, box=None):
     """關閉 `i<n>` 的 agent 與 tab，再驗證無殘留；仍有殘留就重試一次（#188）。
     回傳 {"closed": [...], "residual": [...]}；殘留要記錄在狀態表與清理留言，不重試第二次。"""
     closed = []
@@ -347,15 +348,22 @@ def close_verified(n, run, machine=None):
         except Exception:  # noqa: BLE001
             pass
         residual = residual_resources(n, run, machine)
+    if box:   # 整組關閉時一併刪除 issue team 的位置表（#271）
+        import team_layout
+        try:
+            if team_layout.forget(box, n):
+                closed.append(f"位置表 team-{n}.layout.json")
+        except OSError:
+            pass
     return {"closed": closed, "residual": residual}
 
 
-def close_and_record(n, run, machine, table, now):
+def close_and_record(n, run, machine, table, now, box=None):
     """issue 完成後關閉相關資源並記錄到狀態表；已記錄過的不重複關閉。回傳結果或 None。"""
     row = table.rows.get(n)
     if not row or row["state"] != "完成" or row.get("closed"):
         return None
-    res = close_verified(n, run, machine)
+    res = close_verified(n, run, machine, box)
     table.on_closed(n, now, res["closed"], res["residual"])
     return res
 
@@ -443,6 +451,16 @@ def _warn_state_in_worktree(state):
               "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
 
 
+def _team_box(a):
+    """issue team 位置表所在的 box（#271）：--box 優先，其次 --ws 的 <ws>/.box；都沒給就是 None（不動位置表）。"""
+    import herdr_drive
+    box = getattr(a, "box", None)
+    if box:
+        return box
+    ws = getattr(a, "ws", None)
+    return herdr_drive.default_box(ws) if ws else None
+
+
 def main(argv=None, run=None, launcher=None, now=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -476,6 +494,10 @@ def main(argv=None, run=None, launcher=None, now=None):
     sw.add_argument("--machine")
     for p in (d, st, w, r, sw):
         p.add_argument("--state", required=True, help="狀態表存檔路徑")
+    for p in (d, st, r, sw):
+        p.add_argument("--box", help="issue team 位置表所在的 box（預設 <ws>/.box；整組關閉時刪除位置表，#271）")
+    for p in (st, r, sw):
+        p.add_argument("--ws", help="工作區根（用來推 box；dispatch 本來就有）")
     st.add_argument("--refresh", action="store_true", help="讀 herdr 的 lead 狀態與最終回報更新狀態表（#187）；沒給就只讀存檔")
     st.add_argument("--machine", help="與 --refresh 搭配：lead 所在的機器")
     st.add_argument("--stale-timeout", type=int, help="進行中超過這麼多秒沒更新就標成疑似卡住")
@@ -512,7 +534,7 @@ def main(argv=None, run=None, launcher=None, now=None):
                                a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue),
                                skip_issue_lint=a.skip_issue_lint)
         try:
-            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd)
+            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd, box=_team_box(a))
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
             reason, hint = classify_failure(str(e))
             try:   # 先讀 pane 再關閉（#177）；讀不到就保留通用原因
@@ -555,7 +577,7 @@ def main(argv=None, run=None, launcher=None, now=None):
         closing = None
         if not a.no_close and parts and parts[0] == "done":   # done：關閉 lead 與 tab（lead 無法關閉自己，#188）
             n = int(parts[1].lstrip("#"))
-            closing = (n, close_and_record(n, run or _herdr_run, a.machine, t, ts))
+            closing = (n, close_and_record(n, run or _herdr_run, a.machine, t, ts, _team_box(a)))
         t.save(a.state)
         for m in notes:
             print(m)
@@ -571,7 +593,7 @@ def main(argv=None, run=None, launcher=None, now=None):
         if a.close:
             for o in found:
                 n = o["issue"]
-                res = close_verified(n, run, a.machine)
+                res = close_verified(n, run, a.machine, _team_box(a))
                 if n in t.rows:
                     t.on_closed(n, ts, res["closed"], res["residual"])
                 print(close_summary(n, res))
@@ -605,7 +627,7 @@ def main(argv=None, run=None, launcher=None, now=None):
         for n in sorted(t.rows):
             refresh(n, run, a.machine, t, ts, report_file=report_file_for(a.state, n))
         for n in sorted(t.rows):   # 已完成卻還沒關閉的 issue：補關（#188）
-            res = close_and_record(n, run, a.machine, t, ts)
+            res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
             if res is not None:
                 print(close_summary(n, res))
     if a.stale_timeout:

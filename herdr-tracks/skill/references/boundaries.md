@@ -32,12 +32,14 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
-| gh 寫入 | `gh pr／issue create／comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | 除 coordinator 外的角色 |
-| 合併 | `gh pr merge <n> --merge` | **只有 lead**（supervisor、admin 沿用） |
+| gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
+| 開 issue | `gh issue create`（#254） | 只有 admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
+| 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
+| 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead、supervisor）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
-| herdr | `herdr …`（只對自己的 tab） | 全部 |
+| herdr | `herdr tab／pane／agent …`，只限自己 issue 的 issue team：tab 標籤 `i<n>`、agent 名稱 `i<n>-…`、自己的 pane id；`list`、`current` 不需指定目標（#254） | 除 coordinator、admin 外的角色；coordinator 與 admin 管理所有 issue。判定依據是環境變數 `HERDR_TRACKS_ISSUE`（見下）；沒有設定一律 deny |
 | 一般檔案 | `ls`、`cat`、`grep`、`diff` 等唯讀指令 | 全部 |
-| 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、tester、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍 |
+| 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、tester、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍，且不得是 worktree 根、`.git`，或含 `.git` 檔的目錄（移除 worktree 用 `git worktree remove`，#254） |
 
 禁止（附理由，擋下時回報該理由）：
 
@@ -53,6 +55,12 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `echo／printf／cat` 含 `$GH_TOKEN`、`printenv GH_TOKEN`、單獨的 `env`／`set` | 不得讀取或印出 token |
 | 把 `git config user.email` 改成非 noreply 信箱、`git remote set-url／add` | 不洩露身分、不改 remote |
 | `git reset --hard`、`git clean -fd…`，且目前目錄不在可寫範圍 | 只允許在該 issue 的 worktree 內，不得動 `src` |
+| builder 等非 admin 角色的 `gh issue create`（#254） | 只有 admin 開 issue；其他角色在 issue 留言上報 |
+| 非 admin 角色的 `gh pr close`、`gh issue close`，或以 `gh api` 設 `state=closed`、graphql `closeIssue`／`closePullRequest`（#254） | 關閉只由 admin 執行 |
+| 非 admin 角色的 `gh pr merge`、`gh api` 的 `/merge`、graphql `mergePullRequest`／`enablePullRequestAutoMerge`（#254） | 合併只允許 `lead_run` 內部呼叫與 admin |
+| 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
+| `rm`／`rmdir` 指向 worktree 根、`.git`，或含 `.git` 檔的目錄（#254） | 移除 worktree 用 `git worktree remove` |
+| 引號、多餘空白、`-R`／`--repo`、`env` 前綴、絕對路徑 `gh` 等換寫法 | deny 規則同時比對原文與收斂後的寫法，換寫法不能繞過（#254） |
 
 ## commit 的方式（#222）
 
@@ -73,7 +81,7 @@ policy.decide_trust(pol, role, path, ctx)        # -> (verdict, reason)；角色
 policy.summary(pol)                              # 預檢顯示用的一行摘要
 ```
 
-- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir"}`；缺的鍵對應的路徑根會被略過。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
+- `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`，未知角色丟 `ValueError`。
 - 命令列：`python3 -I tools/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -91,15 +99,19 @@ init = ["{ws}", "{ws}/src"]       # owner 在 init 一次性同意
 lead = ["{ws}/worktree/*/*"]      # 每個 `*` ＝正好一層：<issue>/<slug> 兩層（自己建立的 worktree），不含 src 與工作區根
 [trust_remove]                    # 過渡期：只准移除、不准寫入
 lead = ["{ws}/.worktree/*"]       # 舊結構 .worktree/<分支>
+[herdr]                           # herdr 指令範圍（#254）
+unrestricted = ["coordinator", "admin"]   # 不受自己 issue 限制的角色
+scoped = ["tab", "pane", "agent"]         # 其餘角色可用的子命令
+untargeted = ["list", "current"]          # 不需指定目標的唯讀動詞
 [[commands.deny]]                 # 必須有 reason；pattern 為 Python 正規表示式
 pattern = '\bgit\s+push\b.*--force'
 reason = "禁止 force push"
 [[commands.allow]]                # roles 省略＝所有角色
 pattern = '^gh\s+pr\s+merge\b.*--merge\b'
-roles = ["lead"]
+roles = ["admin"]
 ```
 
-載入時會驗證：版本、正規表示式、deny 一定有理由、roles 只能是上面的角色名、`[trust]` 的角色只能是 `init` 或上面的角色名且值為字串清單；有錯就拒絕載入並指出哪一條。
+載入時會驗證：版本、`[herdr]` 的鍵與角色名、正規表示式、deny 一定有理由、roles 只能是上面的角色名、`[trust]` 的角色只能是 `init` 或上面的角色名且值為字串清單；有錯就拒絕載入並指出哪一條。
 
 ## 信任記錄的角色分權（#180）
 
@@ -116,6 +128,7 @@ lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked
 ## 限制（要誠實說）
 
 - 這是**以指令文字判斷的輔助防線**，不是沙箱：無法涵蓋重新導向到路徑（例如 `cat > 檔案`）、腳本內部的呼叫、或編碼過的指令。真正的保護在伺服器端（ruleset、merge queue、agent 帳號非 admin）；本機隔離見 #154（docker 沙箱）。
+- herdr 範圍只看指令文字：自己 issue team 後來才建立的 pane，id 不在 `herdr_ids` 內，要用 agent 名稱 `i<n>-…` 或 tab 標籤 `i<n>` 指定；指令文字裡寫成 `i<n>` 樣式的其他參數會被當作目標而可能誤擋（保守）。`rm` 只擋 worktree 根與 `.git`，不涵蓋 `find -delete`、腳本內部刪除等其他手法（見上一條）。
 - 只對「由 hook 或 driver 呼叫它」的路徑生效；不會自動安裝 hook（見 `hooks.md`）。
 - 預檢會顯示目前生效的政策，並檢查必要的 hook（`gh_explicit_account.py`）是否已寫進 Claude 設定（唯讀）。
 
