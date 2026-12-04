@@ -86,6 +86,7 @@
 | R57 | agent 帳號不得是 admin | `config.md`「不得是 repo 的 admin」 | 硬性 | `use/preflight.py` | `tests/test_preflight.py::PermissionTest::test_agent_account_must_not_be_admin` | — |
 | R58 | coordinator 不讀 issue 內文與 PR diff | `coordinator.md`「coordinator 不讀 issue 內文與 PR diff」 | 硬性 | `use/coordinator.py` | `tests/test_coordinator.py::NoRead::test_full_flow_never_touches_gh`、`tests/test_coordinator_cli.py::SourceTest::test_cli_does_not_call_gh_issue_or_pr_content` | — |
 | R59 | repo 不放個資 | `privacy.md`「命中內網 IP、家目錄路徑、非 noreply 信箱」 | 硬性 | `tests/test_privacy.py`、`gates/comment_lint.py` | `tests/test_privacy.py::PrivacyScan::test_patterns_catch_known_leaks`、`tests/test_comment_lint.py::LintTest::test_privacy_is_a_gate` | — |
+| R69 | reviewer 與 builder 不同廠牌 | `agents.md`「reviewer 與 builder 須使用不同廠牌」 | 硬性 | `use/roles.py#def check_vendor`、`use/preflight.py` | `tests/test_review_vendor.py::VendorCheckTest::test_bypass_case_whitespace_and_alias_still_same_vendor`、`tests/test_review_vendor.py::VendorCheckTest::test_bypass_empty_nonstring_unknown_fail`、`tests/test_review_vendor.py::ResolveAllTest::test_workflow_refuses_even_in_dry_run` | — |
 | R60 | 先開 issue 再 push | `rules.md`「先開 issue 再 push」 | 未強制 | — | — | #325 |
 | R61 | `gh issue create` 必帶 `--label` 與 `--body-file` | `rules.md`「必須帶 `--label` 與 `--body-file`（org #70）」 | 未強制 | — | — | #325 |
 | R62 | commit 不署名 | `rules.md`「；不署名。」 | 未強制 | — | — | #325 |
