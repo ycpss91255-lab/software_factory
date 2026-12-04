@@ -71,6 +71,9 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
+                                              "output": {"type": "string"}},
+             "required": ["command", "exit_code", "output"]}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
@@ -80,7 +83,8 @@ FIND_SCHEMA = {
             "severity": {"type": "string", "enum": ["blocker", "major", "minor"]}},
             "required": ["file", "issue", "fix", "severity"]}},
         "checks": {"type": "array", "items": {"type": "object", "properties": {
-            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}},
+            "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
+            "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
             "required": ["id", "pass", "reason"]}},
     },
     "required": ["axis", "findings", "checks"],
@@ -165,8 +169,31 @@ def pr_number(text):
     return int(m.group(1)) if m else None
 
 
-def review_result(results):
+def rerun_gaps(check):
+    """Spec 的 evidence_verified 重跑產物缺口（#315）：紅、綠各一次重跑的指令、整數退出碼、輸出摘要；紅須非 0、綠須為 0。"""
+    rr = check.get("rerun")
+    if not isinstance(rr, dict):
+        return ["缺 rerun（紅、綠各一次重跑的指令、退出碼、輸出摘要）"]
+    gaps = []
+    for side, want_fail in (("red", True), ("green", False)):
+        run = rr.get(side)
+        if not isinstance(run, dict):
+            gaps.append(f"缺 {side} 重跑")
+            continue
+        for key in ("command", "output"):
+            if not (isinstance(run.get(key), str) and run[key].strip()):
+                gaps.append(f"{side} 重跑缺 {key}")
+        code = run.get("exit_code")
+        if not isinstance(code, int) or isinstance(code, bool):
+            gaps.append(f"{side} 重跑缺整數 exit_code")
+        elif (code != 0) != want_fail:
+            gaps.append(f"{side} 重跑退出碼 {code} 不符（紅須非 0、綠須為 0）")
+    return gaps
+
+
+def review_result(results, need_rerun=True):
     """兩個面向分開檢查、不合併排序（#119）：未通過的檢查項轉成 major；缺必填檢查項或缺面向視為 review 不完整。
+    need_rerun（改到行為的 PR）時，Spec 的 evidence_verified 須附重跑產物，缺則視為未通過（#315）。
     回傳 (通過, 回饋文字)。"""
     by = {r["axis"]: r for r in results if r}
     lines = []
@@ -181,6 +208,8 @@ def review_result(results):
         for c in r.get("checks", []):
             if not c["pass"]:
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
+            elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
+                lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             if f["severity"] != "minor":
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
@@ -428,7 +457,9 @@ class Runner:
                   f"交接留言引用上面的識別，不要寫 agent 或模型名稱。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
+                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
+                             "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
+                             "output（輸出摘要），缺則不算通過）、"
                              "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
         if axis == "standards":
             return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
@@ -515,7 +546,8 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return {"blocker": "builder 沒有回報可辨識的 PR"}
-            gates = pr_gates.evaluate(self.snapshot(self.ctx["pr"]))
+            snap = self.snapshot(self.ctx["pr"])
+            gates = pr_gates.evaluate(snap)
             if pr_gates.exit_code(gates) != 0:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
@@ -527,7 +559,7 @@ class Runner:
                                           self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
-            ok, fb = review_result(results)
+            ok, fb = review_result(results, need_rerun=pr_gates.is_behavior_change(snap))
             return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
