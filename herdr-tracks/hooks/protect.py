@@ -22,7 +22,8 @@ def _git_args(args):
     return args
 
 
-def _refspecs(args):
+def _push_parts(args):
+    flags = []
     positional = []
     explicit_remote = False
     options = iter(args)
@@ -35,15 +36,24 @@ def _refspecs(args):
             if not equals:
                 next(options, None)
             explicit_remote |= option == "--repo"
-        elif not arg.startswith("-"):
+        elif arg.startswith("-"):
+            flags.append(option)
+        else:
             positional.append(arg)
-    return positional if explicit_remote else positional[1:]
+    return flags, positional if explicit_remote else positional[1:]
 
 
 def _check_push(args):
-    if {arg for arg in args if arg.startswith("--")} & {"--all", "--branches", "--mirror"}:
+    flags, refspecs = _push_parts(args)
+    if any(
+        flag in {"--force", "--force-with-lease"}
+        or (not flag.startswith("--") and "f" in flag.split("o", 1)[0])
+        for flag in flags
+    ) or any(refspec.startswith("+") for refspec in refspecs):
+        return "deny", "禁止 force push"
+    if set(flags) & {"--all", "--branches", "--mirror"}:
         return "deny", "禁止可能包含主線的批次 push"
-    for refspec in _refspecs(args):
+    for refspec in refspecs:
         destination = refspec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/heads/")
         if any(fnmatchcase(branch, destination) for branch in ("agent", "main")):
             return "deny", "禁止直接 push 到主線"
