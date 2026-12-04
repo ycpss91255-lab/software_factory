@@ -95,3 +95,40 @@ class RunGuardTest(WsCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitFailureModesTest(WsCase):
+    """git 判定失敗時一律拒絕（fail closed）：只有明確的「不是 git repo」才放行。"""
+
+    def fake_git(self, rc, stderr, stdout=""):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append((cmd, kw))
+            return subprocess.CompletedProcess(cmd, rc, stdout, stderr)
+        old = init.subprocess.run
+        init.subprocess.run = fake
+        self.addCleanup(setattr, init.subprocess, "run", old)
+        init.subprocess.run = fake
+        return calls
+
+    def test_dubious_ownership_is_refused_not_treated_as_outside_git(self):
+        self.fake_git(128, "fatal: detected dubious ownership in repository at '/x'\n")
+        with self.assertRaises(init.UnsafeLocation):
+            init.ensure_outside_git(os.path.join(self.ws, "state.json"))
+
+    def test_other_git_errors_are_refused(self):
+        self.fake_git(1, "fatal: something unexpected\n")
+        with self.assertRaises(init.UnsafeLocation):
+            init.ensure_outside_git(os.path.join(self.ws, "state.json"))
+
+    def test_plain_not_a_repo_is_allowed(self):
+        self.fake_git(128, "fatal: not a git repository (or any parent up to mount point /)\n")
+        init.ensure_outside_git(os.path.join(self.ws, "state.json"))
+
+    def test_git_is_run_with_c_locale_and_safe_directory_override(self):
+        calls = self.fake_git(128, "fatal: not a git repository\n")
+        init.ensure_outside_git(os.path.join(self.ws, "state.json"))
+        cmd, kw = calls[0]
+        self.assertEqual(kw["env"].get("LC_ALL"), "C")
+        self.assertIn("safe.directory=*", cmd)
