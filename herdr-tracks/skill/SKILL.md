@@ -13,6 +13,10 @@ description: 以 herdr 平行開發 issue 的完整流程（研究→實作→re
 
 main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
 
+## 建立後不編輯（#224）
+
+issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用留言；標籤、狀態、指派不在此限。政策檔與 `hooks/no_edit_guard.py` 強制（見 `references/hooks.md`）。
+
 ## 步驟
 
 1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `config.example.toml` 為底，與使用者確認角色分配、forge 帳號、是否用遠端機器（欄位見 `references/config.md`）。設定檔只存帳號名稱，絕不存 token。
@@ -34,7 +38,7 @@ main session 只做：與使用者討論、分派任務、監控進度。實作�
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `.worktree/<branch>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
-- `references/hooks.md`：hook 範本——agent pane 內缺明確帳號的 gh 一律擋下（不自動安裝，由使用者決定）
+- `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（不自動安裝，由使用者決定）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
 - 完成即關閉、不保留（#188）：階段結束關閉該階段 agent、`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；見 `references/cleanup.md`、`references/coordinator.md`

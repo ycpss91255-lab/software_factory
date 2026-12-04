@@ -41,3 +41,25 @@
 
 ## 與操作邊界政策的關係（#161）
 這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I tools/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已安裝（唯讀）。
+
+# hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
+
+`hooks/no_edit_guard.py` 是另一個 PreToolUse hook（#157 的 policy_guard 尚未合併，先提供最小版；風格沿用 `gh_explicit_account.py`）。
+
+| 指令 | 結果 |
+|---|---|
+| `gh issue／pr edit`，旗標只有 `--add-label`、`--remove-label`、`--add-assignee`、`--remove-assignee`、`--add-reviewer`、`--remove-reviewer`、`--add-project`、`--remove-project`、`--milestone`、`--remove-milestone`、`-R` | 放行 |
+| `gh issue／pr edit` 帶 `--title`、`--body`、`--body-file` 或任何不在上面清單的旗標 | 擋下 |
+| `gh issue／pr comment --edit-last`、`--delete-last` | 擋下 |
+| `gh api` 以 PATCH／PUT／DELETE 打 issues、pulls、comments、reviews；或對 `…/issues/N`、`…/comments/ID` 帶 `-f`／`-F`／`--input` | 擋下 |
+| `gh api graphql` 的 update／delete Issue、IssueComment、PullRequest、PullRequestReview 等 mutation | 擋下 |
+| 新增留言、建立 issue／PR、標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
+| 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
+
+## 安裝（由你自己做）
+在 `settings.json` 的 `hooks.PreToolUse`（matcher `Bash`）加一筆 command：`python3 -I <repo>/herdr-tracks/hooks/no_edit_guard.py`，可與其他 hook 並存。與 `gh_explicit_account.py` 不同，它**不看** `HERDR_TRACKS_AGENT`：裝在哪個 session 就在哪個 session 生效（包含使用者的主 session）。擋下時結束碼 2、原因寫到 stderr。
+
+## 限制
+- 以指令文字判斷：腳本內部、別名、拼接出來的 gh 呼叫看不到；`bash -c`、`eval` 與巢狀只解包到有限層數。
+- 只攔 Bash 工具；網頁介面或其他工具的編輯不在範圍。
+- 真正的保護是規則加政策檔（`policy.default.toml` 的 deny 規則，供 approvals 與預檢使用）；hook 是輔助。
