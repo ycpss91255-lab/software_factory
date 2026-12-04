@@ -1,4 +1,4 @@
-"""預檢：專案符合 <name>_ws/src 加 .worktree 佈局（#105，佈局見 #26）。全程唯讀。"""
+"""預檢：專案符合 <name>_ws/src 加 worktree/<issue>/<slug> 佈局（#105、#238）。全程唯讀。"""
 import os
 import subprocess
 import sys
@@ -24,9 +24,9 @@ def make_ws(root, name="demo_ws"):
     return ws
 
 
-def layout_rows(ws, wt_dir=".worktree"):
+def layout_rows(ws):
     rows = []
-    preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), ws, wt_dir)
+    preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), ws)
     return rows
 
 
@@ -44,8 +44,31 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(bad(layout_rows(self.ws)), [])
 
     def test_worktree_under_dir_passes(self):
-        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/1-a", os.path.join(self.ws, ".worktree", "feat-1-a"))
+        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/1-a", os.path.join(self.ws, "worktree", "1", "a"))
         self.assertEqual(bad(layout_rows(self.ws)), [])
+
+    def test_purpose_name_folder_passes(self):
+        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "chore/draft", os.path.join(self.ws, "worktree", "adr-0010", "draft"))
+        self.assertEqual(bad(layout_rows(self.ws)), [])
+
+    def test_one_level_and_three_level_worktrees_fail(self):
+        for rel in (("worktree", "feat-1-a"), ("worktree", "1", "a", "b")):
+            with self.subTest(rel=rel):
+                ws = make_ws(tempfile.mkdtemp(dir=self.tmp.name))
+                git(os.path.join(ws, "src"), "worktree", "add", "-q", "-b", "feat/1-a", os.path.join(ws, *rel))
+                self.assertIn("佈局：worktree 都在 worktree/<issue>/<slug> 底下", bad(layout_rows(ws)))
+
+    def test_legacy_worktree_is_tolerated_but_reported(self):
+        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/1-a", os.path.join(self.ws, ".worktree", "feat-1-a"))
+        rows = layout_rows(self.ws)
+        self.assertEqual(bad(rows), [])
+        legacy = [r for r in rows if "舊結構" in r[1]]
+        self.assertEqual(len(legacy), 1)
+        self.assertIn("feat-1-a", legacy[0][2])
+        self.assertIn("worktree-prune.sh", legacy[0][3])
+
+    def test_no_legacy_row_without_legacy_worktrees(self):
+        self.assertFalse([r for r in layout_rows(self.ws) if "舊結構" in r[1]])
 
     def test_missing_ws_or_src_fails_with_fix(self):
         rows = layout_rows(os.path.join(self.tmp.name, "nope_ws"))
@@ -67,24 +90,22 @@ class LayoutTest(unittest.TestCase):
 
     def test_worktree_outside_dir_fails(self):
         git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/2-b", os.path.join(self.tmp.name, "elsewhere"))
-        self.assertIn("佈局：worktree 都在 .worktree 底下", bad(layout_rows(self.ws)))
+        self.assertIn("佈局：worktree 都在 worktree/<issue>/<slug> 底下", bad(layout_rows(self.ws)))
 
-    def test_dir_name_must_match_branch(self):
-        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/3-c", os.path.join(self.ws, ".worktree", "wrong-name"))
-        self.assertIn("佈局：worktree 目錄名與分支名一致", bad(layout_rows(self.ws)))
+    def test_issue_folder_must_match_branch_number(self):
+        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/3-c", os.path.join(self.ws, "worktree", "9", "c"))
+        self.assertIn("佈局：worktree 第一層與分支的 issue 編號一致", bad(layout_rows(self.ws)))
 
-    def test_custom_dir_name(self):
-        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/4-d", os.path.join(self.ws, ".wt", "feat-4-d"))
-        self.assertEqual(bad(layout_rows(self.ws, ".wt")), [])
-        # 設定的目錄名與實際不同時，worktree 算在目錄外
-        self.assertIn("佈局：worktree 都在 .worktree 底下", bad(layout_rows(self.ws, ".worktree")))
+    def test_custom_dir_name_is_not_a_valid_layout(self):
+        git(os.path.join(self.ws, "src"), "worktree", "add", "-q", "-b", "feat/4-d", os.path.join(self.ws, ".wt", "4", "d"))
+        self.assertIn("佈局：worktree 都在 worktree/<issue>/<slug> 底下", bad(layout_rows(self.ws)))
 
     def test_read_only(self):
         before = subprocess.run([*G, "-C", os.path.join(self.ws, "src"), "status", "--porcelain=v2", "--branch"], capture_output=True, text=True).stdout
         layout_rows(self.ws)
         after = subprocess.run([*G, "-C", os.path.join(self.ws, "src"), "status", "--porcelain=v2", "--branch"], capture_output=True, text=True).stdout
         self.assertEqual(before, after)
-        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree")))  # 不替使用者建立目錄
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))  # 不替使用者建立目錄
 
 
 class CollectLayoutTest(unittest.TestCase):
@@ -102,10 +123,10 @@ class CollectLayoutTest(unittest.TestCase):
         self.assertTrue(lay)
         self.assertTrue(all(r[0] for r in lay), lay)
 
-    def test_worktree_dir_from_config(self):
+    def test_worktree_dir_setting_is_ignored(self):
         with tempfile.TemporaryDirectory() as d:
             ws = make_ws(d)
-            git(os.path.join(ws, "src"), "worktree", "add", "-q", "-b", "feat/5-e", os.path.join(ws, ".wt", "feat-5-e"))
+            git(os.path.join(ws, "src"), "worktree", "add", "-q", "-b", "feat/5-e", os.path.join(ws, "worktree", "5", "e"))
             cfg = {"workspace": {"ws_dir": ws, "worktree_dir": ".wt"}}
             rows = preflight.collect(cfg, run=lambda c, timeout=15, env=None: (0, "", ""), which=lambda c: "/bin/" + c, scan_root=d)
         self.assertTrue(all(r[0] for r in rows if r[1].startswith("佈局")))
@@ -162,7 +183,7 @@ class LayoutBaseTest(unittest.TestCase):
 
     def rows(self, base):
         rows = []
-        preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), self.ws, ".worktree", base)
+        preflight.check_layout(lambda ok, name, detail="", fix="": rows.append((ok, name, detail, fix)), self.ws, base)
         return rows
 
     def test_src_on_default_branch_agent_passes(self):
@@ -187,7 +208,7 @@ class LayoutBaseTest(unittest.TestCase):
 
     def test_unknown_base_still_checks_other_rows(self):
         git(self.src, "worktree", "add", "-q", "-b", "feat/2-b", os.path.join(self.tmp.name, "elsewhere"))
-        self.assertIn("佈局：worktree 都在 .worktree 底下", bad(self.rows(None)))
+        self.assertIn("佈局：worktree 都在 worktree/<issue>/<slug> 底下", bad(self.rows(None)))
 
 
 class CollectDefaultBranchTest(unittest.TestCase):
