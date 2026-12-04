@@ -48,6 +48,10 @@ def _default_run(cmd, env=None):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def skip_lint_marker(reason):   # 骨架（紅 commit）
+    return ""
+
+
 def ignored_prs(comments):
     """issue 留言中記錄過的「已放棄的舊 PR」編號集合（#216）。"""
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
@@ -220,6 +224,9 @@ class LeadIO:
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作，改以目前的分支重做。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
         self.comment(issue, body)
+
+    def record_skip_issue_lint(self, issue, reason):   # 骨架（紅 commit）
+        return False
 
     # ---- 合併 ----
     def _find_pr(self, issue):

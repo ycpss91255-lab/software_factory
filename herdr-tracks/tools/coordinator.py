@@ -436,6 +436,7 @@ def main(argv=None, run=None, launcher=None, now=None):
     d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),
                    help="分支類型，轉給 lead_run.py；沒給就用它的預設")
     d.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：轉給 lead_run.py 略過 Test seams 檢查")
+    d.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON")   # 骨架（紅 commit）
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它")

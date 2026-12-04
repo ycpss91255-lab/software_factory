@@ -207,7 +207,7 @@ def _default_sh(argv, timeout=300):
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", wt_dir=".worktree", config=None,
-                 ignore_prs=()):
+                 ignore_prs=(), issue_lint_since=0, skip_issue_lint=False):   # 骨架（紅 commit）：先接受、不使用
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -544,6 +544,10 @@ def plan(runner, lead_acct):
             "lead": lead_acct, "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
+def apply_skip_issue_lint(io, issue, reason):   # 骨架（紅 commit）
+    return ""
+
+
 def apply_ignores(io, issue, prs):
     """--ignore-pr：逐一記錄放棄的舊 PR；被拒絕（不是已關閉未合併）回傳錯誤訊息，成功回 None（#216）。"""
     for n in prs:
@@ -597,6 +601,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
+    ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON")   # 骨架（紅 commit）
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)

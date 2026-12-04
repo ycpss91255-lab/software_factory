@@ -44,6 +44,18 @@ def _privacy(text):
     return ["含個資：" + "、".join(hits)] if hits else []
 
 
+# 骨架（紅 commit）：只回預設值，讓失敗落在斷言；實作在綠 commit
+DEFAULT_ISSUE_LINT_SINCE = 0
+
+
+def issue_lint_since(cfg):
+    return DEFAULT_ISSUE_LINT_SINCE
+
+
+def is_exempt(number, cfg):
+    return False
+
+
 def kind_from_labels(labels, default="feature"):
     """issue 的標籤含 research 就是研究類（Test seams 免填）；否則沿用 default（feature 或 bug）。"""
     return "research" if "research" in (labels or ()) else default
