@@ -121,12 +121,15 @@ if [ -z "$PR" ] && git -C "$SRC" show-ref --verify --quiet "refs/heads/$BRANCH";
   die 2 "分支衝突：本機已有分支 '$BRANCH'"
 fi
 
-mkdir -p "$WS/worktree/$G"
+# 失敗時只移除自己新建的空 issue 資料夾（rmdir 非遞迴：已有其他 worktree 的資料夾不會被動到）
+ISSUE_DIR="$WS/worktree/$G"
+mkdir -p "$ISSUE_DIR"
+fail() { rmdir "$ISSUE_DIR" 2>/dev/null; die "$@"; }
 if [ -z "$PR" ]; then
-  git -C "$SRC" worktree add -q -b "$BRANCH" "$TARGET" "$BASE" || die 1 "建立 worktree 失敗"
+  git -C "$SRC" worktree add -q -b "$BRANCH" "$TARGET" "$BASE" || fail 1 "建立 worktree 失敗"
 else
-  git -C "$SRC" worktree add -q --detach "$TARGET" "$BASE" || die 1 "建立 worktree 失敗"
-  (cd "$TARGET" && gh pr checkout "$PR") || { git -C "$SRC" worktree remove "$TARGET" 2>/dev/null; die 1 "gh pr checkout $PR 失敗，已移除暫時的 worktree"; }
+  git -C "$SRC" worktree add -q --detach "$TARGET" "$BASE" || fail 1 "建立 worktree 失敗"
+  (cd "$TARGET" && gh pr checkout "$PR") || { git -C "$SRC" worktree remove "$TARGET" 2>/dev/null; fail 1 "gh pr checkout $PR 失敗，已移除暫時的 worktree"; }
 fi
 if [ -n "${HERDR_TRACKS_CONFIG:-}" ]; then
   TRUST_PY="${TRUST_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../herdr-tracks/tools/trust.py}"
