@@ -200,6 +200,17 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 - **非互動環境：** 照 #252 只輸出待回答清單（建議值僅供參考，不會自動採用），結束碼 3。
 - **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後使用者重跑 `init.py --ws <ws>`（互動模式）更新標記。
 
+## 沙箱同意 sandbox-consent（#280）
+
+docker 沙箱啟用時，若 docker 不是 rootless（agent 容器背後是 root daemon，容器逃逸一次就等於整台機器），必須使用者明確同意才可繼續；同意記錄由程式檢查。
+
+- 項目 `sandbox-consent` v1 是引導式題目項目。設定檔取自 `--config`（沒指定就不檢查沙箱，算完成）；**沒啟用沙箱、或 docker 是 rootless，一律算完成**，不問、不呼叫 docker。只有「啟用且不是 rootless」才缺少。
+- 同意只能由使用者在終端機（TTY）互動模式親手輸入同意詞 `agree-non-rootless`：Enter、y、yes、大小寫不同都不算，沒有預設值。agent 環境（`HERDR_TRACKS_AGENT`）與非 TTY 輸入先於任何讀寫就被拒絕；`--apply --yes` 不會替它寫入（引導式項目 apply 永遠拒絕）；政策 deny agent 對 `<ws>/.herdr-tracks` 的寫入。
+- 記錄是 `<ws>/.herdr-tracks/settings/sandbox_rootless_consent.json`，格式固定為 `{"key", "value"}`，value 是 `non-rootless:` 加上 daemon 指紋（綁定 ID、名稱、資料目錄、`DOCKER_HOST`）：換了 daemon、指到別的端點、daemon 重建，記錄就不符。init 不覆蓋既有記錄；不符或格式被動過時項目為 conflict，請使用者確認後自行刪除該檔再重做。
+- 沙箱預檢（use 啟動前）**自己讀這個記錄驗證**，不信任 init.json 的 done；所以啟用沙箱後才換成非 rootless、或記錄被改，都會在啟動前停下（結束碼 7）。限制：同一個使用者身分、完全照格式偽造的檔案程式分辨不出來，靠政策與日後容器隔離（#154）擋；刻意配置偽 TTY 的人同樣擋不住。
+- **版本契約**：新增必備項目 `sandbox-consent`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.2.0。舊標記沒有這一項，use 預檢會擋下並要求重跑 init 一次（沒啟用沙箱時該項直接完成，不會多問任何問題）；版本落後預設只警告（`[init] outdated`）。
+- 建議改用 rootless docker：不需要同意，也是沙箱預設的前提。agent 不得代為輸入同意詞、寫記錄或帶旗標。
+
 ## use 預檢（#251）
 
 init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 tdd-workflow skill 的 `references/preflight.md`「use 預檢」。

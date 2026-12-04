@@ -89,6 +89,28 @@ remote_home = "C:/Users/<user>"
 - `[init] outdated` 決定「標記的 `skill_version` 低於目前 `herdr-tracks/VERSION`」時 use 預檢怎麼處理：`"warn"`（**預設**，沒寫就是它）只在標準錯誤警告並放行，`"block"` 擋下並回結束碼 6。其他值是設定錯誤（結束碼 1），不會默默當成 warn。
 - lead_run 與 coordinator dispatch 讀同一份 `--config`；範例見 `config.example.toml`。
 
+## 沙箱（#280，上層 #154）
+
+可省略；沒寫就是沒有沙箱，既有流程完全不受影響。沙箱只適用於 repo 自己有 docker 環境（有 `devel` stage 的 Dockerfile）者；範例見 `config.example.toml`。
+
+```toml
+# [sandbox]
+# enabled        = false              # 預設 false；true 才做沙箱預檢
+# base_image     = "proj:devel"       # repo 的 devel stage 建出的本機映像；enabled = true 時必填
+# extra_packages = []                 # 外包一層時額外安裝的套件名稱（不含 docker、ssh）
+```
+
+| 鍵 | 預設 | 說明 |
+|---|---|---|
+| `enabled` | 預設 `false` | 布林；`false` 時預檢整個略過（不呼叫 docker、不寫任何檔案） |
+| `base_image` | 空字串 | 映像名稱（小寫，不含空白與選項）；預檢在這個本機映像內檢查 libc 與路徑一致性，不拉取、不建置 |
+| `extra_packages` | 空清單 | 套件名稱清單（小寫英數與 `+ . _ -`，可帶 `=版本`，最多 64 個）；`docker`、`podman`、`openssh`、`ssh` 類套件一律拒絕（映像不含 docker 與 ssh） |
+
+- **未知鍵與型別錯誤一律是設定錯誤**（結束碼 1，lead_run 與 coordinator dispatch 都是）。這同時是硬規則的強制點：**agent 容器永遠不取得 docker socket**，所以設定沒有任何掛載、socket、環境變數的鍵，也沒有 token 的鍵；**不設資源上限**，所以沒有 memory、cpus、pids 之類的鍵，也沒有資源上限的預設值，容器與 host 共用資源。
+- 範圍僅限 builder、tester、reviewer、researcher；lead 與 coordinator 不進容器。Windows 不處理（有 WSL 者視同 Ubuntu）。本設定與預檢不含容器啟動與映像建置（見後續 issue #281 起）。
+- **預檢失敗一律停止並上報，不降級為無沙箱**：已啟用但預檢未過時，lead_run 與 coordinator dispatch 在 use 預檢之後、任何 agent 與 GitHub 動作之前停下，結束碼 7；lead 寫 blocked 回報（`blocked #<n> <issue 連結>`），coordinator 把該 issue 記為被擋。沒有任何旗標或環境變數可以略過。要暫時不用沙箱，由使用者自己把 `enabled` 改回 `false`（agent 不得代改設定）。
+- 預檢項目：devel stage 的 Dockerfile、docker 可連、是否 rootless、devel 映像基底是 glibc、daemon 與工作環境的路徑一致；細節見 `preflight.md`「沙箱預檢」。docker 不是 rootless 時，預檢警告，並要求使用者在 init 互動模式（TTY）輸入同意詞 `agree-non-rootless`；預檢自己讀同意記錄驗證（見 tdd-workflow-init 的 `init-settings.md`），無記錄、記錄被動過或與目前 daemon 不符都停止。
+
 ## workspace 佈局與 worktree
 
 一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入（`wtDir` 固定為 `worktree`）。

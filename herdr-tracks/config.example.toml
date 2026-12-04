@@ -24,6 +24,14 @@ research  = "agy"      # 研究查詢
 # [init]
 # outdated = "warn"
 
+# 可省略；docker 沙箱（#280）。沒寫就是沒有沙箱（預設關閉）；只適用於 repo 自己有 docker 環境（devel stage 的 Dockerfile）者
+# 已啟用但預檢失敗（docker 連不上、非 rootless 沒有使用者同意、devel 映像不是 glibc、路徑不一致、找不到 devel stage）一律停止並上報（結束碼 7），不降級為無沙箱
+# 未知鍵一律拒絕：沒有掛載、socket、環境變數、token 或資源上限的設定（agent 容器永遠不取得 docker socket、不設資源上限）；範圍僅 builder、tester、reviewer、researcher
+# [sandbox]
+# enabled        = false              # 預設 false
+# base_image     = "proj:devel"       # repo 的 devel stage 建出的本機映像；enabled = true 時必填
+# extra_packages = []                 # 外包一層時額外安裝的套件名稱（不含 docker、ssh）
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"

@@ -133,6 +133,15 @@ lead 啟動前 `lead_run.py` 檢查 `src` 已信任，沒信任就回報 blocked
 - 只對「由 hook 或 driver 呼叫它」的路徑生效；不會自動安裝 hook（見 `hooks.md`）。
 - 預檢會顯示目前生效的政策，並檢查必要的 hook（`gh_explicit_account.py`）是否已寫進 Claude 設定（唯讀）。
 
+## docker 沙箱的邊界與限制（#280）
+
+本 issue 只含設定、預檢與同意記錄，不含容器啟動與映像建置（#281 起）；這裡記下已強制與還沒涵蓋的部分。
+
+- **agent 容器永遠不取得 docker socket**：設定沒有掛載或環境變數的鍵（未知鍵拒絕）；`shared/dockerenv.py` 的 `guard_args` 檢查每個 docker `run`／`create`，拒絕掛 socket（含符號連結、socket 的上層目錄、含 socket 的目錄）、`DOCKER_HOST`、`--privileged`、`--device`、`--volumes-from`、`--pid host`、`-H`／`--context`；所有 docker 呼叫經 `dockerenv.call`，`default_run` 再檢查一次。後續的 launcher（#282）必須只經 `call()` 啟動容器。
+- **同意記錄**：只能由 init 互動模式經 TTY 寫入；預檢自己讀並綁定 daemon 指紋。限制：同一個使用者身分、完全照格式偽造的檔案程式分辨不出來，靠政策（deny agent 寫 `.herdr-tracks`）與日後容器隔離擋；偽 TTY 同樣擋不住。
+- **不設資源上限**：容器與 host 共用資源；失控的 agent 可能拖慢整台機器，這是使用者的決定（#154）。
+- 沒涵蓋：容器逃逸、映像供應鏈、網路隔離（第一階段不限制）、Windows 原生、各發行版 rootless 的特殊設定。
+
 ## worktree 刪除為什麼會卡住、現在怎麼處理
 
 過去以 `rm -rf` 刪 worktree 常卡住。原因與處理（`worktree-prune.sh` 與 `cleanup.py`）：
