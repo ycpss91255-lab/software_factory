@@ -110,11 +110,13 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 - 每個 gh 呼叫以 `GH_TOKEN=$(gh auth token --user <帳號>)` 在該行程內指定；絕不 `gh auth switch`／`gh auth login`、不改 git 全域設定。
 - token 不寫進任何檔案、不傳到遠端機器。
 - git commit 作者：`git -c user.name=<name> -c user.email=<id>+<name>@users.noreply.github.com commit ...`；`<id>` 用 `gh api user --jq .id` 取得。不使用私人 email。
-- push 用行程內 credential helper，不留 token：
+- builder 推送自己的 feature 分支只用固定參數的腳本（#295）：
 
 ```
-git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user <帳號>)"; }; f' push -u origin <分支>
+python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>
 ```
+
+  分支取自 worktree 的 HEAD，只推 `(feat|fix|docs|chore|test|refactor)/<n>-<slug>`，拒絕 `agent`、`main` 與預設分支；一律明確 refspec，不 force、不刪除、不 `--mirror／--all／--tags`；origin 必須是設定檔 `[forge]` 的 https repo。帳號取自設定檔 `[forge.accounts] builder`，token 只放在 git 子行程的環境變數（行程內 credential helper 讀取），不寫檔、不印出、不改全域設定、不 `gh auth switch`。builder 直接 `git push`、自己拼 credential helper（`-c credential.*`、`--config-env`、`GIT_CONFIG_*`、`GIT_ASKPASS`、`git config credential.*`）一律被政策拒絕。
 
 ### 權限與不使用 fork（#112，依 #53）
 
