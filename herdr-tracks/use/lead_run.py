@@ -282,7 +282,7 @@ class Runner:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
-            # builder 預設 noreply commit 身分（pane 環境變數），只需單純 git commit（#222）
+            # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
             gname, gemail = self.builder_identity()
             argv += ["--git-name", gname, "--git-email", gemail]
         st = self.settings.get(role) or {}
