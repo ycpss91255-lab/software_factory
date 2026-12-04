@@ -59,6 +59,13 @@ def _rules(table, kind):
     return out
 
 
+def config_file(cfg):
+    """設定檔 [policy] file 指定的生效政策路徑（#311）：展開 ~、相對路徑依目前目錄轉成絕對路徑；沒設定回傳 None（用預設政策）。
+    預檢、lead_run 給 approvals.py 的 --policy 都用這個，確保讀的是同一份。"""
+    pf = (cfg.get("policy") or {}).get("file")
+    return os.path.abspath(os.path.expanduser(pf)) if pf else None
+
+
 def load(path=None):
     path = path or DEFAULT
     with open(path, "rb") as f:

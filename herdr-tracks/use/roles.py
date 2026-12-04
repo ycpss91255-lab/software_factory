@@ -15,17 +15,45 @@ DEFAULT_ROLES = {
 }
 
 
+# 廠牌（#308）：reviewer 與 builder 不得同廠牌，讓盲點不重疊
+VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
+# 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
+ALIASES = {
+    "claude-code": "claude", "claude_code": "claude", "anthropic": "claude",
+    "codex-cli": "codex", "codex_cli": "codex", "openai": "codex",
+    "antigravity": "agy", "google": "agy",
+}
+# 須不同廠牌的角色組：兩位 reviewer（spec、standards）與 tester 都沿用 review 的 agent，
+# 所以「至少一位不同」與「兩位都不同」目前是同一個判斷
+VENDOR_SEPARATION = (("coding", "review"),)
+
+
+def canonical_agent(role, agent):
+    """設定值 → 正式 agent 名稱（去空白、轉小寫、解析別名）；空值、非字串或不支援丟 ValueError。"""
+    if not isinstance(agent, str):
+        raise ValueError(f"角色 {role} 的 agent 必須是字串，目前是 {type(agent).__name__}；可用：{', '.join(AGENTS)}")
+    key = agent.strip().lower()
+    key = ALIASES.get(key, key)
+    if key not in AGENTS:
+        raise ValueError(f"角色 {role} 的 agent {agent!r} 不支援；可用：{', '.join(AGENTS)}")
+    return key
+
+
 def load_roles(cfg):
-    """合併設定檔的 [roles] 與預設值；不支援的角色或 agent 丟 ValueError。"""
+    """合併設定檔的 [roles] 與預設值（agent 名稱正規化）；不支援的角色或 agent 丟 ValueError。"""
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
         if role not in DEFAULT_ROLES:
             raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(DEFAULT_ROLES)}")
-        if agent not in AGENTS:
-            raise ValueError(f"角色 {role} 的 agent {agent!r} 不支援；可用：{', '.join(AGENTS)}")
-        roles[role] = agent
+        roles[role] = canonical_agent(role, agent)
     return roles
+
+
+def check_vendor(cfg):
+    """回傳同廠牌違規清單 [(角色A, 角色B, 廠牌)]（含預設值造成的相同）；設定有誤丟 ValueError。"""
+    roles = load_roles(cfg)
+    return [(a, b, VENDOR[roles[a]]) for a, b in VENDOR_SEPARATION if VENDOR[roles[a]] == VENDOR[roles[b]]]
 
 
 def kind_for(role, roles):
@@ -175,6 +203,7 @@ def resolve_all(cfg):
         "roles": load_roles(cfg),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
+        "vendor_violations": [list(v) for v in check_vendor(cfg)],
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
@@ -183,7 +212,7 @@ def resolve_all(cfg):
 
 def main(argv=None):
     """python3 use/roles.py <config.toml> → 印出 resolve_all 的 JSON。
-    結束碼：0 正常、1 有相對角色共用帳號、2 設定有誤。"""
+    結束碼：0 正常、1 有相對角色共用帳號或 review 與 coding 同廠牌、2 設定有誤。"""
     import json
     import sys
     import tomllib
@@ -198,7 +227,7 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    return 1 if out["separation_violations"] else 0
+    return 1 if out["separation_violations"] or out["vendor_violations"] else 0
 
 
 if __name__ == "__main__":

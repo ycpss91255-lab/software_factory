@@ -20,8 +20,8 @@
 ## 狀態表
 | issue | 狀態 | 最後交接留言 | 更新 | 資源 |
 |---|---|---|---|---|
-「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；進行中為「-」。
-狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時，見下）、疑似異常（lead 已結束卻沒有最終回報，見「狀態隨 lead 更新」）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
+「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；進行中為「-」。
+狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時或副作用判定，見下）、疑似卡住（核准提示）（#309，見「以副作用判斷卡住」）、疑似異常（lead 已結束卻沒有最終回報，見「狀態隨 lead 更新」）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
 
 ## 通知規則
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
@@ -45,7 +45,7 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
 python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
 python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
-python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>]
+python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
 python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
 python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
 ```
@@ -59,7 +59,17 @@ python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回�
 - `watch`：`herdr agent wait` 後把 agent 狀態更新進表（herdr 的 `working` 才算心跳）；逾時不改變狀態；wait 失敗（agent 已結束或不存在）時改走「狀態隨 lead 更新」的刷新（#187）。
 - `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`）記入表；上報標籤行（`needs-decision`、`needs-info`、`ready-for-human` `#<n> <連結>`）會轉成給使用者的一句請求（需要你決定、補充資訊或處理；只含編號與連結），對應表見 `escalation.md`。
 - `status`：印出狀態表；加 `--refresh` 時先對每個「進行中」「疑似卡住」的 issue 刷新（見下）；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
+- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
+
+## 以副作用判斷卡住（#309）
+herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr 可能仍顯示 `working`，而 lead 長時間等待 builder 時也不會有回報。`status --stuck` 改看副作用，由 `stuck.py` 判定、`StatusTable.check_stuck` 寫入狀態表：
+
+- **蒐集（唯讀，不按任何鍵）：** 只呼叫 `herdr agent list` 與 `herdr pane read`（遠端加 `--machine`），讀本 issue `i<n>-` 開頭每個 agent 的畫面最後 40 行，經 `redact` 遮蔽後正規化再取 SHA-256；同時讀 `<ws>/worktree/<n>/*` 的最後 commit 時間（`git log -1 --format=%ct`，需 `--ws`），與 `<box>/i<n>-*.result.json` 交接結果檔的檔名與修改時間（agent 階段結束時與交接留言同時寫入；不讀內容，box 由 `--box` 或 `--ws` 推得）。coordinator 不用 gh，所以不直接讀 GitHub 上的交接留言。
+- **正規化：** 去掉 ANSI 控制碼、spinner 字元、行尾游標（`█`、`▌`、`_` 等）、時鐘與日期、經過時間（`32s`、`1m 47s`）、多餘空白與空行。只有游標閃動或時間戳變化不算進展。
+- **角色時限（stuck-after，秒）：** lead 2400、builder 1800、tester 1200、review（含各輪 reviewer）1200、其他 1800；以 `--stuck-after builder=600` 覆寫，可重複，格式錯誤時結束碼 1、JSON 含 `error`。
+- **判定：** 第一次觀察只建立基準。某 agent 的畫面雜湊變了、新開了 agent、worktree 有新 commit 或有新的交接結果檔，都算進展：計時重設、更新時間設為現在（也算 `--stale-timeout` 的心跳），先前的疑似卡住改回進行中且不通知。所有 agent 都超過各自時限沒有進展 → 「疑似卡住」；任一 agent 畫面是核准提示（`approvals.parse_prompt` 認得的提示）且超過它的時限 → 「疑似卡住（核准提示）」（優先，其他 agent 有進展也照標）。
+- **通知：** 同一段卡住只通知 coordinator 一次（`#<n> 疑似卡住（核准提示）`）；`--refresh` 依 herdr 狀態把表改回進行中後再判定也不重複通知；有進展後再卡住才會再通知。核准提示本身仍由 `approvals.py` 依政策處理，coordinator 不代按。
+- **範圍：** 只處理進行中、疑似卡住、疑似卡住（核准提示）的 issue；herdr 讀不到時不動。狀態表只存雜湊與時間，不存畫面文字。遠端時畫面照常讀取，worktree 與 box 只看 coordinator 本機的路徑（讀不到就只用畫面判定）。沒給 `--stuck` 時不讀任何畫面。
 
 ## 啟動 lead 的環境（#174）
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。

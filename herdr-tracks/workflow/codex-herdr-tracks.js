@@ -46,6 +46,10 @@ if ((R.separation_violations || []).length) {
   const v = R.separation_violations.map(x => `${x[0]}≠${x[1]}（共用 ${x[2]}）`).join('、')
   throw new Error(`相對角色共用同一個帳號：${v}。請在設定檔改成不同帳號`)
 }
+if ((R.vendor_violations || []).length) {
+  const v = R.vendor_violations.map(x => `${x[0]}≠${x[1]}（都是 ${x[2]}）`).join('、')
+  throw new Error(`review 與 coding 同廠牌（#308）：${v}。請在設定檔 [roles] 改成不同廠牌的 agent`)
+}
 const ROLES = R.roles
 const ACCT = R.accounts || {}
 const I = A.issue
