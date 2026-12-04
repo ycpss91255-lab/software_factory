@@ -151,7 +151,7 @@ class ExecuteTest(unittest.TestCase):
     def test_dry_run_runs_nothing_but_worktree_preview(self):
         p = mkplan(agents=[agent("i7-claude-sup", "w1:p2", "w1:t7")], tabs=[tab("w1:t7", "i7")])
         r = cleanup.execute(p, self.run_ok, dry_run=True)
-        self.assertEqual(self.calls, [["bash", PRUNE, "<ws>", "--branch", "feat/7-demo", "--dry-run"]])
+        self.assertEqual(self.calls, [["bash", PRUNE, "<ws>", "--issue", "7", "--dry-run"]])
         self.assertTrue(all(x["status"] in ("dry-run", "preview") for x in r["results"]))
 
     def test_execute_continues_after_failure(self):

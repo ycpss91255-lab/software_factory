@@ -10,7 +10,7 @@ lead 與 i<issue> tab 不關，由 coordinator 在收到 done 回報後關閉。
 
 用法：cleanup.py --issue N --pr M --repo ORG/REPO --gh-user 帳號 --ws <name>_ws --branch 分支 --prune <worktree-prune.sh>
                  [--machine 標籤 --ssh-target user@host --ssh-key 私鑰 --remote-box 遠端暫存目錄(相對家目錄)]
-                 [--remote-worktree 遠端 worktree 路徑(相對家目錄，須在 .worktree 底下)]
+                 [--remote-worktree 遠端 worktree 路徑(相對家目錄，須是 worktree\\<issue>\\<slug>，或過渡期的 .worktree 底下)]
                  [--box 本機暫存目錄] [--comment-out 檔案] [--execute]
 """
 import argparse
@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 import handoff  # noqa: E402
+import wtlayout  # noqa: E402
 
 
 def owned_agent(issue, name):
@@ -50,7 +51,8 @@ def _herdr(machine):
 
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
-         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=()):
+         remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
+         isdir=os.path.isdir):
     """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。
     closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。"""
     closing = False
@@ -89,12 +91,24 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
             continue
         items.append({"kind": "pane", "id": a["pane_id"], "name": a["name"],
                       "command": h + ["pane", "close", a["pane_id"]]})
-    items.append({"kind": "worktree", "id": branch, "name": branch,
-                  "command": ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])})
+    parsed = wtlayout.parse_branch(branch)
+    if not closing and parsed and parsed[0] == str(issue):   # 同 issue 整個資料夾一次清理（#238）；新舊兩種佈局都處理
+        wt_cmd = ["bash", prune, ws, "--issue", str(issue)]
+    else:                                                   # 關閉未合併只動這一個分支；分支不依慣例命名時也只能以分支找
+        wt_cmd = ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])
+    items.append({"kind": "worktree", "id": branch, "name": branch, "command": wt_cmd})
     if trust_script:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
-        wt_path = f"{ws}/.worktree/{branch.replace('/', '-')}"
-        items.append({"kind": "trust", "id": wt_path, "name": f".worktree/{branch.replace('/', '-')}",
-                      "command": ["python3", trust_script, "--path", wt_path, "--role", "lead", "--ws", ws, "--remove", "--apply"]})
+        paths = []
+        try:
+            paths.append(wtlayout.new_path(ws, branch, issue))
+        except ValueError:
+            pass
+        legacy = wtlayout.legacy_path(ws, branch)
+        if isdir(legacy) or not paths:   # 過渡期：舊位置存在才多移除一筆
+            paths.append(legacy)
+        for wt_path in paths:
+            items.append({"kind": "trust", "id": wt_path, "name": wt_path.replace(ws.rstrip("/") + "/", "", 1),
+                          "command": ["python3", trust_script, "--path", wt_path, "--role", "lead", "--ws", ws, "--remove", "--apply"]})
     if machine and ssh_target and remote_box:
         opts = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + (["-i", ssh_key] if ssh_key else [])
         rb = remote_box.replace("/", "\\")
@@ -103,13 +117,20 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     if machine and ssh_target and remote_worktree:
         opts = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + (["-i", ssh_key] if ssh_key else [])
         rw = remote_worktree.replace("/", "\\")
-        if "\\.worktree\\" in rw:   # 只允許刪 .worktree 底下的資料夾，絕不動 src
+        parts = rw.strip("\\").split("\\")
+        if "worktree" in parts and len(parts) - parts.index("worktree") == 3:   # ...\worktree\<issue>\<slug>（#238）
+            parent = "\\".join(parts[:-1])
+            items.append({"kind": "remote_worktree", "id": remote_worktree, "name": rw,
+                          # 刪完 slug 後，issue 資料夾空了就以非遞迴的 rmdir 移除（非空會失敗而保留）
+                          "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}" & rmdir "{parent}" 2>nul'],
+                          "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
+        elif "\\.worktree\\" in rw:   # 過渡期：舊結構 .worktree\<分支>；只允許刪 worktree 底下的資料夾，絕不動 src
             items.append({"kind": "remote_worktree", "id": remote_worktree, "name": rw,
                           "command": ["ssh", *opts, ssh_target, f'rmdir /s /q "{rw}"'],
                           # rmdir 在資料夾被 pane 或程序占用時會回 0 卻沒刪掉（#197），刪後以 if exist 驗證
                           "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
         else:
-            skipped.append({"what": f"遠端 worktree {rw}", "reason": "不在 .worktree 底下，不刪除"})
+            skipped.append({"what": f"遠端 worktree {rw}", "reason": "不在 worktree\\<issue>\\<slug>（或過渡期的 .worktree）底下，不刪除"})
     if box and box_files:
         mine_files = sorted(f for f in box_files if f.startswith(f"i{issue}-"))
         if issue_closed:
@@ -137,7 +158,7 @@ def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir):
             problems.append("查不到遠端分支（無法確認本機 tip 已推送）")
         elif remote != local:
             problems.append("本機 tip 不在遠端（遠端沒有同名分支，或 tip 不同）；請先推送，或確認不需要這些提交")
-    wt = f"{ws}/.worktree/{branch.replace('/', '-')}"
+    wt = wtlayout.locate(ws, branch, isdir=isdir)   # 新位置優先，過渡期也看舊位置
     if isdir(wt):
         rc, st = run(["git", "-C", wt, "status", "--porcelain"])
         if rc != 0:
@@ -163,8 +184,8 @@ def _delete_verified(it, run):
 
 
 def _worktree_gone(out, exists):
-    """worktree-prune.sh 宣稱「已刪除：<路徑>」的路徑必須真的不存在；保留的項目（警告）不算失敗。"""
-    left = [ln[len("已刪除："):].strip() for ln in out.splitlines() if ln.startswith("已刪除：")]
+    """worktree-prune.sh 宣稱「已刪除：<路徑>」「已移除空資料夾：<路徑>」的路徑必須真的不存在；保留的項目（警告）不算失敗。"""
+    left = [ln.split("：", 1)[1].split("（分支")[0].strip() for ln in out.splitlines() if ln.startswith(("已刪除：", "已移除空資料夾："))]
     still = [x for x in left if x and exists(x)]
     return still
 
