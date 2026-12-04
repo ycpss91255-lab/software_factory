@@ -333,7 +333,7 @@ class BuilderTaskTest(unittest.TestCase):
         r, d, _ = make(tmp, drive=d)
         r.verify(7)
         t = d.tasks["i7-codex-builder"][0]
-        for needle in ("#7", "feat/7-demo", "Red:", "Commit 對照表", "介面X", "--user bld", "agent", "Closes #7"):
+        for needle in ("#7", "feat/7-demo", "Red:", "Commit 對照表", "介面X", "push_branch.py", "agent", "Closes #7"):
             self.assertIn(needle, t)
 
 

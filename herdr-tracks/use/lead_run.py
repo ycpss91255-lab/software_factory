@@ -326,12 +326,16 @@ class Runner:
     # ---- 任務文字 ----
     def _rules(self):
         lang = self.R.get("language", "zh-TW")
-        user = self.acct.get("builder")
+        parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
+        push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
         return f"""【共同規則】
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
-- git push 一律用：git -c credential.helper= -c credential.helper='!f() {{ echo username=x-access-token; echo "password=$(gh auth token --user {user})"; }}; f' push origin <branch>
+- builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
+  不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
+- 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
+- 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。改用政策允許的寫法；確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。

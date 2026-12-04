@@ -8,6 +8,8 @@
 | deny | 明確禁止，附理由 | 不做；需要時上報 |
 | uncovered | 政策沒涵蓋 | **視為禁止並上報**，不猜、不試 |
 
+被拒絕或未涵蓋時（#295）：**不要請人手動核准單一指令**。改用政策允許的寫法（例如推送用 `push_branch.py`、測試照原樣跑全套）；確實需要新規則時，在 blocked 回報引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補哪一條。未涵蓋的理由訊息本身也會帶這段指引。
+
 deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴格的一段。改動政策屬於決策，要記錄（#124）。
 
 ## 路徑
@@ -30,13 +32,14 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 類別 | 指令 | 角色 |
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
-| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
+| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
+| 推送 feature branch | `python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
 | 開 issue | `gh issue create`（#254） | 只有 admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
 | 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
 | 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead、supervisor）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
-| 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
+| 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`；全套照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295） | 全部 |
 | herdr | `herdr tab／pane／agent …`，只限自己 issue 的 issue team：tab 標籤 `i<n>`、agent 名稱 `i<n>-…`、自己的 pane id；`list`、`current` 不需指定目標（#254） | 除 coordinator、admin 外的角色；coordinator 與 admin 管理所有 issue。判定依據是環境變數 `HERDR_TRACKS_ISSUE`（見下）；沒有設定一律 deny |
 | 一般檔案 | `ls`、`cat`、`grep`、`diff` 等唯讀指令 | 全部 |
 | 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、tester、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍，且不得是 worktree 根、`.git`，或含 `.git` 檔的目錄（移除 worktree 用 `git worktree remove`，#254） |
@@ -61,6 +64,10 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | scoped 角色（除 coordinator、admin 外）自己 issue 的 `herdr tab close`、`herdr pane close`（#243） | 關閉由 lead 的狀態機在 PR 關閉後自動整組執行，放棄用 `lead_run.py --abandon "<原因>"`；deny 訊息附指令範例 |
 | 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
 | `rm`／`rmdir` 指向 worktree 根、`.git`，或含 `.git` 檔的目錄（#254） | 移除 worktree 用 `git worktree remove` |
+| 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；照原樣跑全套（`approvals.py` 送 `esc`，不上報） |
+| builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
+| 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
+| builder 直接 `git push`（含 `:ref`、`+ref`、`--delete`、`--mirror`、`--all`、`--tags`、推到 URL）；`push_branch.py` 帶 `--config`、`--worktree` 以外的參數，或由 builder 以外的角色執行（#295） | 推送只經固定參數的 `push_branch.py` |
 | 引號、多餘空白、`-R`／`--repo`、`env` 前綴、絕對路徑 `gh` 等換寫法 | deny 規則同時比對原文與收斂後的寫法，換寫法不能繞過（#254） |
 
 ## commit 的方式（#222）

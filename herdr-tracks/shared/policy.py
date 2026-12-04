@@ -30,6 +30,9 @@ TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 
+# 被擋時的指引（#295）：指向政策檔（相對路徑，不含家目錄），不要請人手動核准單一指令
+POLICY_HINT = ("不要請人手動核准單一指令：改用政策允許的寫法，或在回報中指出政策檔"
+               "（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則")
 _TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
 _ASSIGN = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)+")
 _GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|"
@@ -221,6 +224,8 @@ def _scan(cmd):
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
+        elif (ch == "&" and ((buf and buf[-1] in "<>") or cmd.startswith(">", i + 1))) or (ch == "|" and buf and buf[-1] == ">"):
+            buf.append(ch)   # 重新導向 2>&1、>&、<&、&>、&>>、>| 不是串接（#295）；跳脫的 \> 是兩字元元素，不算
         elif ch in "&|":
             segs.append("".join(buf)); buf = []
             if i + 1 < len(cmd) and cmd[i + 1] == ch:
@@ -413,7 +418,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
-    return "uncovered", f"政策沒有涵蓋這個指令（角色 {role}）：{body[:80]}；視為禁止，請上報"
+    # 政策檔指引放在回顯指令之前：上報依據會被截短（approvals 只留 120 字），指引不能排在最後被截掉
+    return "uncovered", (f"政策沒有涵蓋，視為禁止（角色 {role}；政策檔 herdr-tracks/policy.default.toml）：{body[:80]}；"
+                         f"{POLICY_HINT}")
 
 
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
