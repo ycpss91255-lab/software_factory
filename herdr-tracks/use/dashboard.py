@@ -103,13 +103,15 @@ def message(row):
 
 def new_events(st, rows):
     """狀態轉換去重：每個 issue 記最後通知過的狀態；狀態進入通知類且與記錄不同才產生事件，回到進行中則重設。
-    還沒建立基準（第一次、dashboard.json 遺失或損毀）只記錄不產生事件。"""
+    還沒建立基準（第一次、dashboard.json 遺失或損毀）只記錄不產生事件。
+    這輪讀不到 herdr 的 issue（observed=False）不以非通知狀態覆蓋記錄：疑似卡住、疑似異常只在看板記憶體內推導，
+    狀態檔仍寫進行中，讀不到時若重設，恢復後同一事件會再通知一次。"""
     first = not st.get("baselined")
     notified = st.setdefault("notified", {})
     out = []
     for r in rows:
         k, s = str(r["issue"]), r.get("state")
-        if s is None:
+        if s is None or (not r.get("observed", True) and s not in coordinator.NOTIFY_STATES):
             continue
         if s in coordinator.NOTIFY_STATES and notified.get(k) != s and not first:
             out.append(message(r))
@@ -367,20 +369,24 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None
     probes = st.setdefault("probes", {})
     t = co.StatusTable.load(state_path)
     lim = lim or stuck.limits()
-    verdicts = {}
+    verdicts, unobserved = {}, set()
     for n in sorted(t.rows):
         row = t.rows[n]
         if isinstance(probes.get(str(n)), dict):
             row["probe"] = probes[str(n)]
         try:
-            co.refresh(n, g, machine, t, now, report_file=co.report_file_for(state_path, n))
+            if co.refresh(n, g, machine, t, now, report_file=co.report_file_for(state_path, n)) == "unknown":
+                unobserved.add(n)
         except Exception:  # noqa: BLE001
-            pass
+            unobserved.add(n)
         if row.get("state") in co.LIVE_STATES:
             try:
-                verdicts[n] = t.check_stuck(n, stuck.observe(n, g, machine, ws=ws, box=box, git=git), now, lim)
+                obs = stuck.observe(n, g, machine, ws=ws, box=box, git=git)
+                if obs.get("agents") is None:
+                    unobserved.add(n)
+                verdicts[n] = t.check_stuck(n, obs, now, lim)
             except Exception:  # noqa: BLE001
-                pass
+                unobserved.add(n)
         if isinstance(row.get("probe"), dict):
             probes[str(n)] = row["probe"]
     by = list_agents(g, machine)
@@ -393,7 +399,7 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None
         rows.append({"issue": n, "state": row.get("state"), "handoff_url": row.get("handoff_url"),
                      "updated": row.get("updated"), "dispatched_at": row.get("dispatched_at"),
                      "phase": phase_of(ag, row.get("state")), "review_round": review, "fix_rounds": fix,
-                     "stuck": verdicts.get(n), "agents": ag, "results": res,
+                     "stuck": verdicts.get(n), "agents": ag, "results": res, "observed": n not in unobserved,
                      "pr": pr_state(row.get("state"), review, any(stuck.role_of(x[0].split(".", 1)[0]) == "builder" for x in res))})
     events = new_events(st, rows)
     notify(events, g, coordinator, desktop, which)

@@ -67,7 +67,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 - **PR／合併不用 gh：** coordinator 不呼叫 gh，所以由本機檔案推得：完成回報為「已結束（合併或關閉）」（無法區分合併與關閉未合併，看交接留言）；有審查輪次為「審查中 r<k>」；有 builder 交接結果檔為「已實作」。
 - **資源與可展開數：** 經轉接層呼叫 `resources.dashboard_summary()`（#80）與 `expand.dashboard_summary()`（#317），各回一行摘要；模組或掛鉤不存在、丟例外、10 秒內沒回應都顯示 `n/a`，看板照常運作。資源最多每 5 分鐘取一次。
 - **只讀（程式強制）：** herdr 呼叫經 `dashboard.guard`，只放行 `agent list`、`agent read`、`pane read`，以及本機的 `agent prompt <--coordinator 名稱>` 與 `notification show`；其他呼叫（關閉、送字、啟動、送給其他 agent）一律拒絕、不送出。不寫回狀態表、不關閉任何 agent 或 tab（補關仍由 `status --refresh` 與 `report` 負責），不讀 issue 內文與 PR diff。
-- **主動通知：** 狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常時，以 `herdr agent prompt <coordinator> "#<n> <狀態> <連結>"` 與桌面通知（`herdr notification show`，不可用時 `notify-send`，都沒有就略過）各送一次。去重記在 `<box>/dashboard.json`：同一事件連續刷新不重複；送出失敗（herdr 不可用）也算送過，不每輪重試；回到進行中後再進入同一狀態才會再通知。第一次啟動、或 `dashboard.json` 遺失或損毀時只建立基準、不補發（看板上仍看得到）。狀態表損毀時顯示空表、不中斷。
+- **主動通知：** 狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常時，以 `herdr agent prompt <coordinator> "#<n> <狀態> <連結>"` 與桌面通知（`herdr notification show`，不可用時 `notify-send`，都沒有就略過）各送一次。去重記在 `<box>/dashboard.json`：同一事件連續刷新不重複；送出失敗（herdr 不可用）也算送過，不每輪重試；herdr 讀不到的那一輪不重設去重（疑似卡住、疑似異常只在看板內推導，恢復後不重複通知）；回到進行中後再進入同一狀態才會再通知。第一次啟動、或 `dashboard.json` 遺失或損毀時只建立基準、不補發（看板上仍看得到）。狀態表損毀時顯示空表、不中斷。
 - **效能指標：** 追加到 `<box>/metrics.jsonl`（只追加，不改寫）。每個交接結果檔 `<box>/i<n>-*.result.json`（agent 階段結束時寫）一筆 `{"type":"stage","issue","role","start","end","duration_s","review_round","fix_rounds"}`，`duration_s` 為距上一個階段結束（第一個為派工）的秒數；完成時一筆 `{"type":"total","issue","dispatched_at","end","total_s","review_rounds","fix_rounds","stages"}`，`total_s` 為派工到完成回報的秒數（派工時間由 `dispatch` 記在狀態表的 `dispatched_at`）。去重鍵（`key`）從 metrics.jsonl 讀回，`dashboard.json` 遺失也不重複追加。不含 token、issue 內文、連結與 agent CLI 名稱。
 
 ## 啟動 lead 的環境（#174）
