@@ -249,8 +249,10 @@ def _step(name, fn, incomplete):
     """盡力執行一個記錄步驟；失敗只記入 incomplete，不中斷其餘步驟（#186）。"""
     try:
         return fn()
-    except Exception:  # noqa: BLE001 - 記錄步驟失敗不得讓上報本身失敗
+    except Exception as e:  # noqa: BLE001 - 記錄步驟失敗不得讓上報本身失敗
         incomplete.append(name)
+        # 原因只寫標準錯誤（已遮蔽 token），不貼到 GitHub；否則 incomplete 只有步驟名，無從判斷（#296）
+        print(f"警告：{name} 未完成：{type(e).__name__}: {herdr_drive.redact(str(e))[:300]}", file=sys.stderr)
         return None
 
 
