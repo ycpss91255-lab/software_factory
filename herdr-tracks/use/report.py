@@ -132,7 +132,7 @@ _DEFAULT_OPTIONS = [
     {"name": "不同意，由 owner 另行指示", "impact": "流程維持暫停，等 owner 指示後再繼續"},
 ]
 _SEAM_OPTIONS = [
-    {"name": "補齊 Test seams 後重跑", "impact": "owner 在 issue 補上「## Test seams」，lead 重跑同一指令即可接續"},
+    {"name": "以留言提供 Test seams 後重跑", "impact": "owner 在 issue 追加留言提供「## Test seams」段落（不編輯內文），lead 重跑同一指令即可接續"},
     {"name": "同意本 issue 不設 Test seams", "impact": "owner 說明理由並記錄決策，lead 以略過 seams 檢查（--no-behavior）的方式繼續"},
 ]
 
