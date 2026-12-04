@@ -134,7 +134,7 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
             if old.get("name") == name:
                 raise RestartFailed(f"{identity(axis, rnd)}：agent 名稱沿用第 {prnd} 輪；每輪必須是全新 agent，不派工")
     started = cur.get("started") if isinstance(cur, dict) and cur.get("started") is not None else clock()
-    prev = _previous(state, rnd)
+    prev = [p for p in _previous(state, rnd) if _agent_records(p[1])]   # 沿用結果的輪次（#307）沒有啟動 agent，不算
     prev_round = prev[0][0] if prev else None
     h = team_layout.Herdr(run, machine, workspace)
     retired = []
@@ -260,21 +260,70 @@ def round_comment(issue, rnd, names, retired, pr=None):
 
 
 # ---- 審查結果綁定 patch-id（#307）----
+def _git(cwd, *args, data=None):
+    kw = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, check=True, timeout=120, **kw).stdout
+
+
 def patch_id(cwd, base_ref, head="HEAD"):
-    """PR diff（merge-base..head）的 patch-id；算不出來（不是 git repo、找不到基底、diff 為空）回傳 None。"""
-    raise NotImplementedError
+    """PR diff 的 patch-id：`git diff <merge-base>..<head> | git patch-id --verbatim`（只計算，不 rebase、不 fetch、不改任何 ref）。
+    用 --verbatim（隱含 --stable）而不是只用 --stable：--stable 會忽略空白，Python 的縮排改了也算同一個 patch，不能沿用審查結果。
+    commit 訊息、commit 的切法與 merge-base 都不影響結果，只看內容。
+    算不出來（不是 git repo、找不到基底、diff 為空）回傳 None：一律不沿用，走每輪重啟。"""
+    if not cwd or not base_ref or not os.path.isdir(cwd):
+        return None
+    try:
+        mb = _git(cwd, "merge-base", base_ref, head).decode().strip()
+        diff = _git(cwd, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", f"{mb}..{head}")
+        if not diff.strip():
+            return None
+        out = _git(cwd, "patch-id", "--verbatim", data=diff).decode().split()
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    return out[0] if out else None
 
 
 def reusable_verdict(state, rnd, pr, pid):
-    """最近一輪有結果的審查若 PR 與 patch-id 都相同，回傳 (輪次, 結果)；否則 None。"""
-    raise NotImplementedError
+    """rnd 之前最近一輪有審查結果的記錄，PR 與 patch-id 都相同就回傳 (輪次, 結果)；否則 None。
+    只看最近一輪：內容改過又改回去，仍要重審。patch-id 是 None（算不出來）一律不沿用。"""
+    if not pid:
+        return None
+    for prnd, rec in _previous(state, rnd):
+        verdict = rec.get("verdict")
+        if not isinstance(verdict, dict):
+            continue
+        if rec.get("pr") == pr and rec.get("patch_id") == pid and verdict.get("review") in ("pass", "return"):
+            return prnd, verdict
+        return None
+    return None
+
+
+def round_record(state, rnd):
+    rec = _rounds(state).get(str(rnd))
+    return rec if isinstance(rec, dict) else {}
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None):
-    """把該輪的 PR、patch-id 與審查結果寫入狀態檔的輪次記錄。"""
-    raise NotImplementedError
+    """把該輪的 PR、patch-id 與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。"""
+    state = read_state(box, issue)
+    rounds = dict(_rounds(state))
+    rec = dict(round_record(state, rnd))
+    rec.update(pr=pr, patch_id=pid, verdict={"review": "pass" if passed else "return", "feedback": feedback or ""})
+    if reused_from is not None:
+        rec["reused_from"] = reused_from
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return rec
 
 
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None):
-    """沿用上一輪結果時的交接留言。"""
-    raise NotImplementedError
+    """沿用上一輪結果時的交接留言：說明 patch-id 相同、沿用哪一輪、結果為何，結尾附機器標記與交接區塊。
+    標記是 review-reuse（不是 review-round）：這一輪沒有啟動 agent，不列入重啟輪次標記。"""
+    result = "通過" if verdict.get("review") == "pass" else "退回修正"
+    lines = [f"第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
+             f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
+             "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。",
+             "", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"]
+    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": "", "status": "ok",
+             "decisions": [], "blockers": [], "next": "沿用的審查結果依閘門判斷", "task_hash": f"review-reuse-{rnd}"}
+    return handoff.render("\n".join(lines), block)

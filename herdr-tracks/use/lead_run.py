@@ -521,6 +521,9 @@ class Runner:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
+            reused = self.reuse_round(self.ctx["round"])   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
+            if reused:
+                return reused
             rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
             results = []
             for s in steps:
@@ -529,11 +532,43 @@ class Runner:
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
             ok, fb = review_result(results)
+            round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), ok, fb)
             return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
             return {"blocker": f"每輪重啟失敗：{e}"}
+
+    # ---- 審查結果綁定 patch-id（#307）----
+    def patch_id(self):
+        """本輪 PR diff 的 patch-id：在 worktree 以 origin/<base> 與 HEAD 的 merge-base 計算（只計算，不 rebase、不 fetch）。"""
+        if self.patch_id_fn:
+            return self.patch_id_fn()
+        return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None)
+
+    def reuse_round(self, rnd):
+        """patch-id 與最近一輪有結果的審查相同（同一個 PR）就沿用該輪結果：不關閉、不啟動任何 reviewer 或 tester，
+        記入狀態檔並在 issue 留沿用的交接留言；回傳 verify 的結果。不同或算不出來回傳 None，照每輪重啟（#247）。
+        重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。"""
+        state = round_restart.read_state(self.box, self.n)
+        cur = round_restart.round_record(state, rnd)
+        if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
+            v = cur["verdict"]
+            return {"gates_ok": True, "review": v["review"], "feedback": v.get("feedback", "")}
+        pid = self.ctx["patch_id"] = self.patch_id()
+        if cur.get("restarted"):
+            return None
+        found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid)
+        if not found:
+            return None
+        prev, v = found
+        round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
+                                     reused_from=prev)
+        try:
+            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"]))
+        except Exception as e:  # noqa: BLE001 - 留言失敗不擋；沿用已記在狀態檔
+            print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
+        return {"gates_ok": True, "review": v["review"], "feedback": v.get("feedback", "")}
 
     # ---- 每輪重啟（#247）----
     def _issue_comments(self):
