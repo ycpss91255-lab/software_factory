@@ -45,11 +45,11 @@ class AskTest(AskBase):
         res, out = self.run_session("abc\nxyz\ny\n")
         self.assertEqual((self.value("key_a"), self.value("key_b")), ("abc", "xyz"))
         self.assertEqual(sorted(os.path.basename(p) for p in res["written"]), ["key_a.json", "key_b.json"])
-        for needle in ("問題甲", "說明甲", "問題乙", "說明乙", "預設：dflt"):
+        for needle in ("問題甲", "說明甲", "問題乙", "說明乙", "Default: dflt"):
             self.assertIn(needle, out)
         # 預覽（內容與位置）要出現在同意提示之前
         self.assertIn(guided.settings_path(self.ws, "key_a"), out)
-        self.assertLess(out.index(guided.settings_path(self.ws, "key_a")), out.rindex("同意"))
+        self.assertLess(out.index(guided.settings_path(self.ws, "key_a")), out.rindex("Write these changes?"))
 
     def test_enter_accepts_the_declared_default_only_at_a_tty(self):
         self.run_session("\nxyz\ny\n")
@@ -94,7 +94,7 @@ class ValidationAndSkipTest(AskBase):
     def test_empty_answer_without_default_is_asked_again(self):
         _, out = self.run_session("abc\n\nxyz\ny\n")
         self.assertEqual(self.value("key_b"), "xyz")
-        self.assertIn("跳過", out)
+        self.assertIn("skip", out)
 
     def test_invalid_answers_never_reach_disk_even_if_the_user_gives_up(self):
         before = snapshot(self.tmp)
@@ -120,7 +120,7 @@ class ValidationAndSkipTest(AskBase):
         before = snapshot(self.tmp)
         res, out = self.run_session("/skip\n/skip\n")
         self.assertEqual(res["skipped"], ["qa", "qb"])
-        self.assertNotIn("同意寫入", out)
+        self.assertNotIn("Write these changes?", out)
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_eof_marks_the_remaining_questions_as_skipped(self):

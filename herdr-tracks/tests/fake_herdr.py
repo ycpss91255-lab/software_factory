@@ -25,6 +25,7 @@ class FakeHerdr:
         self.flaky = dict(flaky or {})   # "pane close" -> 還會失敗幾次（之後恢復正常）；#247 重啟失敗重試用
         self.n_session = 0
         self.machines = {}
+        self.texts = []         # pane send-text 的 (pane_id, text)；init_launch 測試（#292）用
 
     # ---- 建構輔助 ----
     def add_tab(self, label):
@@ -158,6 +159,11 @@ class FakeHerdr:
             return ok({"tab": {"tab_id": tid}, "root_pane": {"pane_id": pid}})
         if key == "tab close":
             self.tabs.pop(argv[2], None)
+            return ok({"type": "ok"})
+        if key == "pane send-text":
+            if self._tab_of(argv[2]) is None:
+                return 1, "no such pane"
+            self.texts.append((argv[2], argv[3]))
             return ok({"type": "ok"})
         if key == "pane list":
             return ok({"panes": [{"pane_id": p, "tab_id": t} for t in self.tabs for p in self._leaves(self.tabs[t]["root"])]})

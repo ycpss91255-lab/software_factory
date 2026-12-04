@@ -25,13 +25,13 @@ class CliTest(WsCase):
         for name in ("trust", "issue-pr-templates"):
             self.assertIn(name, out)
         self.assertIn("dry-run", out)
-        self.assertIn("互動模式", out)
+        self.assertIn("interactive mode", out)
 
     def test_apply_without_yes_is_refused_with_reason_and_example_and_writes_nothing(self):
         before = snapshot(self.tmp)
         out = self.go("--apply", expect=2)
         self.assertEqual(snapshot(self.tmp), before)
-        self.assertIn("同意", out)
+        self.assertIn("consent", out)
         self.assertIn("--apply --yes", out)
 
     def test_yes_alone_does_not_write(self):
@@ -47,7 +47,7 @@ class CliTest(WsCase):
         snap = snapshot(self.tmp)
         out = self.go("--only", "trust", "--apply", "--yes")
         self.assertEqual(snapshot(self.tmp), snap)
-        self.assertIn("沒有變更", out)
+        self.assertIn("No changes", out)
 
     def test_json_output(self):
         d = json.loads(self.go("--json", expect=3))

@@ -105,7 +105,7 @@ class LeadRunTest(Env):
                     self.assertEqual(res["status"], "sandbox-preflight-failed")
                     self.assertEqual(res["blocked"], 7)
                     self.assertTrue(res["problems"] and res["hint"])
-                    self.assertIn("不降級", res["hint"])
+                    self.assertIn("not downgrading", res["hint"])
                     line = res["report"]
                     self.assertEqual(report.parse_report(line)["status"], "blocked")
                     self.assertEqual(report.parse_report(line)["issue"], 7)

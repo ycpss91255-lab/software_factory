@@ -35,9 +35,9 @@ class CheckTest(WsCase):
         r = self.check()
         self.assertTrue(r["blocked"])
         self.assertFalse(r["ok"])
-        self.assertIn("不存在", "".join(r["problems"]))
+        self.assertIn("does not exist", "".join(r["problems"]))
         self.assertIn(f"init.py --ws {self.ws}", r["hint"])
-        self.assertIn("互動模式", r["hint"])
+        self.assertIn("interactive mode", r["hint"])
 
     def test_corrupt_marker_blocks_and_is_not_touched(self):
         os.makedirs(os.path.dirname(init.marker_path(self.ws)))
@@ -46,7 +46,7 @@ class CheckTest(WsCase):
                 f.write(raw)
             r = self.check()
             self.assertTrue(r["blocked"], raw)
-            self.assertIn("損毀", "".join(r["problems"]), raw)
+            self.assertIn("corrupt", "".join(r["problems"]), raw)
         self.assertEqual(os.listdir(os.path.dirname(init.marker_path(self.ws))), ["init.json"])   # 沒有備份檔
 
     def test_item_missing_from_marker_is_listed(self):

@@ -78,7 +78,7 @@ class BlockedTest(Env):
                     res = json.loads(out)
                     self.assertEqual(res["status"], "init-incomplete")
                     self.assertIn("init.py --ws " + self.ws, res["hint"])
-                    self.assertIn("互動模式", res["hint"])
+                    self.assertIn("interactive mode", res["hint"])
                     self.assertEqual(snapshot(self.tmp), before)
                     self.started.assert_not_called()
                     self.io.assert_not_called()
@@ -130,7 +130,7 @@ class PassTest(Env):
         rc, out, err = self.run_main("--dry-run")
         self.assertEqual(rc, 0)
         json.loads(out)                       # stdout 仍是單純的 JSON
-        self.assertIn("重跑 init", err)
+        self.assertIn("rerun init", err)
 
 
 class OutdatedBlockTest(Env):

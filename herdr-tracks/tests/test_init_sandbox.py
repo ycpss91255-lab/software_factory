@@ -121,7 +121,7 @@ class CheckTest(Base):
                 st = init.evaluate(self.item(), self.ctx())
                 self.assertEqual(st.state, "conflict")
                 self.assertIn(sandbox.consent_path(self.ws), st.detail)
-                self.assertIn("刪除", st.detail)
+                self.assertIn("delete", st.detail)
 
     def test_unreachable_docker_or_invalid_config_is_conflict_not_done(self):
         self.enabled()

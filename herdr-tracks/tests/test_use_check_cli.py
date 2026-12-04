@@ -30,14 +30,14 @@ class CliTest(WsCase):
         self.assertEqual(rc, 6)
         res = json.loads(out)
         self.assertEqual(res["status"], "init-incomplete")
-        self.assertIn("互動模式", res["hint"])
+        self.assertIn("interactive mode", res["hint"])
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_outdated_warns_on_stderr_and_config_can_block(self):
         complete_marker(self.ws, skill_version="0.0.1")
         rc, out, err = self.run_cli("--ws", self.ws)
         self.assertEqual(rc, 0)
-        self.assertIn("重跑 init", err)
+        self.assertIn("rerun init", err)
         json.loads(out)
         cfg = os.path.join(self.tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""use 預檢（#251）：issue team 啟動前，只讀 <ws>/.herdr-tracks/init.json，init 沒完成就停下並列出缺什麼。
+"""use preflight (#251): before the issue team starts, read only <ws>/.herdr-tracks/init.json; if init is not finished, stop and list what is missing.
 
-與 preflight.py 分開：這裡不跑任何項目的 check（不看 trust、模板、帳號、遠端），只信任 init 寫下的標記；
-標記內容與實際環境是否一致由 init.py（dry-run）與 preflight.py 負責，不在 use 預檢重複。
-全程唯讀：不寫標記、不備份損毀標記、不建立任何檔案或資料夾。
+Separate from preflight.py: this runs no item's check (it does not look at trust, templates, accounts or remotes) and trusts only the marker init wrote;
+whether the marker matches the real environment is the job of init.py (dry-run) and preflight.py, not repeated in the use preflight.
+Read-only throughout: it writes no marker, backs up no corrupt marker, and creates no file or folder.
 
-fail-closed：讀不到、解析不了、註冊表載入失敗、版本字串無法比較，一律視為未完成。
-沒有略過旗標或環境變數；唯一能放行的是標記完整且所有項目 done。
-lead_run.py 與 coordinator.py dispatch 啟動時呼叫同一個 gate()，這裡是唯一的判定點。
+fail-closed: unreadable, unparsable, a registry that fails to load, or a version string that cannot be compared are all treated as not finished.
+There is no skip flag or environment variable; the only way through is a complete marker with every item done.
+lead_run.py and coordinator.py dispatch call the same gate() at startup, and this is the single place that decides.
 
-設定檔（與 lead_run、coordinator 共用同一份 --config）：
+Config file (the same --config shared with lead_run and coordinator):
   [init]
-  outdated = "warn"   # 標記的 skill 版本低於目前 herdr-tracks/VERSION：warn（預設，只警告）或 block（擋下）
+  outdated = "warn"   # the marker's skill version is below the current herdr-tracks/VERSION: warn (default, only warns) or block (blocks)
 
-結束碼：放行回 None（版本落後的警告印在 stderr）；擋下回 6（USE_BLOCKED_EXIT）；設定檔有誤丟 ValueError，由入口回 1。
-用法：python3 -I use_check.py --ws <ws> [--config <設定檔>]    單獨執行時結束碼 0 放行、6 擋下、1 設定檔錯誤。
+Exit codes: returns None to let through (a version-behind warning goes to stderr); returns 6 (USE_BLOCKED_EXIT) to block; a bad config file raises ValueError, which the entry point turns into 1.
+Usage: python3 -I use_check.py --ws <ws> [--config <config file>]    when run on its own the exit code is 0 to let through, 6 to block, 1 for a config file error.
 """
 import argparse
 import json
@@ -23,9 +23,9 @@ import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:               # python3 -I 不含腳本目錄
+if HERE not in sys.path:               # python3 -I does not include the script directory
     sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
 
 USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
@@ -33,13 +33,13 @@ DEFAULT_OUTDATED = "warn"
 
 
 def outdated_mode(cfg):
-    """設定檔 [init] outdated：warn（預設）或 block；其他值是設定錯誤（丟 ValueError，呼叫端回結束碼 1）。"""
+    """Config file [init] outdated: warn (default) or block; any other value is a configuration error (raises ValueError, the caller returns exit code 1)."""
     sec = (cfg or {}).get("init", {})
     if not isinstance(sec, dict):
-        raise ValueError("[init] 必須是表格")
+        raise ValueError("[init] must be a table")
     v = sec.get("outdated", DEFAULT_OUTDATED)
     if v not in OUTDATED_MODES:
-        raise ValueError(f"[init] outdated 只能是 {' 或 '.join(OUTDATED_MODES)}：{v!r}")
+        raise ValueError(f"[init] outdated must be {' or '.join(OUTDATED_MODES)}: {v!r}")
     return v
 
 
@@ -47,79 +47,84 @@ def _init_cmd(ws):
     return f"python3 herdr-tracks/init/init.py --ws {ws}"
 
 
+def _launch_cmd(ws):
+    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws} --herdr"
+
+
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False):
     return {"ok": not blocked, "ws": ws, "blocked": blocked, "problems": list(problems), "missing": list(missing),
             "warnings": list(warnings), "outdated": outdated,
-            "hint": (f"請到 tdd-workflow-init skill 完成設定，不要在 tdd-workflow 內自行修正。先看計畫（唯讀 dry-run）：{_init_cmd(ws)}；請使用者在終端機自行執行 {_init_cmd(ws)} 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）；"
-                     "agent 不得代為同意或帶寫入旗標，缺項由使用者逐項回答（#252、#275），不由 agent 代填") if blocked or outdated else ""}
+            "hint": (f"Finish the setup in the tdd-workflow-init skill; do not fix it from inside tdd-workflow. First view the plan (read-only dry-run): {_init_cmd(ws)}; ask the user to run {_init_cmd(ws)} in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview), "
+                     f"or run {_launch_cmd(ws)} to put that command on the input line of the `init` tab (it does not press Enter) and ask the user to switch to that tab and press Enter; "
+                     "the agent must not consent or pass write flags on the user's behalf, and each missing item is answered by the user (#252, #275), never filled in by the agent") if blocked or outdated else ""}
 
 
 def check(ws, outdated="warn"):
-    """唯讀預檢，回傳 {ok, blocked, problems, missing, warnings, outdated, hint}；任何例外都視為擋下。"""
+    """Read-only preflight, returns {ok, blocked, problems, missing, warnings, outdated, hint}; any exception counts as blocked."""
     try:
         return _check(ws, outdated)
-    except Exception as e:  # noqa: BLE001  fail-closed：預檢本身出錯不得放行
-        return _result(ws, True, [f"預檢無法完成，視為 init 未完成：{type(e).__name__}: {e}"], [])
+    except Exception as e:  # noqa: BLE001  fail-closed: an error in the preflight itself must not let it through
+        return _result(ws, True, [f"The preflight could not complete, treating init as not finished: {type(e).__name__}: {e}"], [])
 
 
 def _check(ws, outdated):
     import init_contract as contract
     if outdated not in OUTDATED_MODES:
-        raise ValueError(f"outdated 只能是 {' 或 '.join(OUTDATED_MODES)}")
+        raise ValueError(f"outdated must be {' or '.join(OUTDATED_MODES)}")
     if not isinstance(ws, str) or not os.path.isdir(ws):
-        return _result(ws, True, [f"ws 不存在：{ws}"], [])
+        return _result(ws, True, [f"ws does not exist: {ws}"], [])
     m = contract.load_marker(ws)
     if m["status"] == "absent":
-        return _result(ws, True, [f"init 標記不存在：{m['path']}。請先執行 init"], [])
+        return _result(ws, True, [f"init marker does not exist: {m['path']}. Run init first"], [])
     if m["status"] != "ok":
-        return _result(ws, True, [f"init 標記損毀（{m['reason']}），視為未完成：{m['path']}"], [])
-    problems, missing = [f"標記內項目記錄無效：{p}" for p in m["problems"]], []
+        return _result(ws, True, [f"init marker is corrupt ({m['reason']}), treating init as not finished: {m['path']}"], [])
+    problems, missing = [f"Invalid item record in the marker: {p}" for p in m["problems"]], []
     for it in contract.items():
         e = m["items"].get(it.name)
         if e is None:
             missing.append(it.name)
-            problems.append(f"項目 {it.name}：標記沒有這一項（尚未 init）")
+            problems.append(f"Item {it.name}: not in the marker (init has not run)")
         elif e["state"] != "done":
             missing.append(it.name)
-            problems.append(f"項目 {it.name}：狀態 {e['state']}，不是 done")
+            problems.append(f"Item {it.name}: state is {e['state']}, not done")
         elif e["version"] < it.version:
             missing.append(it.name)
-            problems.append(f"項目 {it.name}：標記版本 v{e['version']} 低於目前 v{it.version}，需重跑 init")
+            problems.append(f"Item {it.name}: marker version v{e['version']} is below the current v{it.version}, rerun init")
     cur = contract.skill_version()
     cmp = contract.compare_versions(m["skill_version"], cur)
     if cmp is None:
-        problems.append(f"無法比較版本（標記 {m['skill_version']!r}、目前 {cur!r}），視為未完成")
+        problems.append(f"Cannot compare versions (marker {m['skill_version']!r}, current {cur!r}), treating init as not finished")
         return _result(ws, True, problems, [], missing)
     lag = cmp < 0
     warnings = []
     if lag:
-        msg = f"標記的 skill 版本 {m['skill_version']} 低於目前 {cur}，請重跑 init"
+        msg = f"The marker's skill version {m['skill_version']} is below the current {cur}, rerun init"
         if outdated == "block":
-            problems.append(msg + "（設定 [init] outdated = \"block\"，擋下）")
+            problems.append(msg + " (config [init] outdated = \"block\", blocking)")
         else:
-            warnings.append(msg + "（設定 [init] outdated = \"warn\"，僅警告）")
+            warnings.append(msg + " (config [init] outdated = \"warn\", warning only)")
     return _result(ws, bool(problems), problems, warnings, missing, outdated=lag)
 
 
 def gate(ws, cfg, err=None):
-    """啟動入口的唯一呼叫點：回傳 (None, result) 放行或 (結束碼, result) 擋下；警告印到 err（預設 stderr）。
-    cfg 是已解析的設定檔 dict；[init] 設定錯誤丟 ValueError，由呼叫端回報為設定錯誤。"""
+    """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
+    cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
     res = check(ws, outdated_mode(cfg))
     for w in res["warnings"]:
-        print(f"警告：{w}。{res['hint']}", file=err or sys.stderr)
+        print(f"Warning: {w}. {res['hint']}", file=err or sys.stderr)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res
 
 
 def blocked_payload(res):
-    """啟動入口擋下時印在 stdout 的 JSON（各入口共用，格式固定）。"""
-    return {"status": "init-incomplete", "error": "init 尚未完成，不啟動 issue team：" + "；".join(res["problems"]),
+    """JSON printed to stdout when a launch entry is blocked (shared by all entries, fixed format)."""
+    return {"status": "init-incomplete", "error": "init is not finished; not starting the issue team: " + "; ".join(res["problems"]),
             "missing": res["missing"], "problems": res["problems"], "hint": res["hint"]}
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="use 預檢：唯讀檢查 <ws>/.herdr-tracks/init.json（#251）")
+    ap = argparse.ArgumentParser(description="use preflight: read-only check of <ws>/.herdr-tracks/init.json (#251)")
     ap.add_argument("--ws", required=True)
-    ap.add_argument("--config", help="設定檔（讀 [init] outdated）；沒給用預設 warn")
+    ap.add_argument("--config", help="config file (reads [init] outdated); defaults to warn when not given")
     a = ap.parse_args(argv)
     cfg = {}
     try:
@@ -127,8 +132,8 @@ def main(argv=None):
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
         rc, res = gate(a.ws, cfg)
-    except (OSError, ValueError) as e:       # TOMLDecodeError 是 ValueError
-        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+    except (OSError, ValueError) as e:       # TOMLDecodeError is a ValueError
+        print(json.dumps({"error": f"Config file error: {e}"}, ensure_ascii=False))
         return 1
     print(json.dumps(blocked_payload(res) if rc else res, ensure_ascii=False))
     return rc or 0

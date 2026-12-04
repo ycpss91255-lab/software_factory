@@ -76,7 +76,7 @@ class PlainItemEnterTest(Base):
 
     def test_garbage_is_asked_again_and_is_not_consent(self):
         res, out = self.go("maybe\nyy\n\n\n", registry=[self.a.item()])    # 亂打兩次重問，Enter 採 y，最終 Enter
-        self.assertEqual(out.count("請輸入 y、n 或 s"), 2)
+        self.assertEqual(out.count("Please enter y, n or s"), 2)
         self.assertTrue(self.exists(self.a))
         before = snapshot(self.tmp)
         res, out = self.go("maybe\n", registry=[self.b.item()])             # 只有亂打然後 EOF：視為跳過，不寫入
@@ -97,7 +97,7 @@ class PlainItemEnterTest(Base):
 
     def test_skipping_everything_still_asks_no_final_confirmation(self):
         _, out = self.go("s\ns\n")
-        self.assertNotIn("同意寫入", out)
+        self.assertNotIn("Write these changes?", out)
 
 
 class GuidedQuestionUnchangedTest(Base):
@@ -107,7 +107,7 @@ class GuidedQuestionUnchangedTest(Base):
         reg = [self.a.item(), guided.question_item("pair", 1, [self.QA], "要回答嗎？")]
         res, out = self.go("\nBAD VALUE\n\n\n", registry=reg)
         self.assertIn("只能是小寫英數", out)
-        self.assertIn("按 Enter 採用", out)
+        self.assertIn("press Enter to use it", out)
         with open(guided.settings_path(self.ws, "key_a")) as f:
             self.assertEqual(json.load(f)["value"], "dflt")
         self.assertTrue(self.exists(self.a))
@@ -122,7 +122,7 @@ class ExplicitConsentTest(Base):
     def test_plain_item_with_explicit_consent_does_not_take_enter_but_takes_a_typed_y(self):
         f, hard = hard_item()
         res, out = self.go("\n\ny\n\n", registry=[hard])         # 兩次 Enter 被拒、重問；y 同意；最終 Enter
-        self.assertEqual(out.count("請輸入 y、n 或 s（Enter 不算同意）"), 2)
+        self.assertEqual(out.count("Please enter y, n or s (Enter is not consent)"), 2)
         self.assertIn("[y/n/s]", out)
         self.assertNotIn("[Y/n/s]", out)
         self.assertTrue(self.exists(f) and res["written"])
@@ -137,8 +137,8 @@ class ExplicitConsentTest(Base):
         self.assertIsNone(guided.default_for(q, self.ws))
         out = io.StringIO()
         self.assertEqual(guided._ask_one(q, io.StringIO("\n\niagree\n"), out, guided.default_for(q, self.ws)), "iagree")
-        self.assertNotIn("按 Enter 採用", out.getvalue())
-        self.assertEqual(out.getvalue().count("格式不符"), 2)
+        self.assertNotIn("press Enter to use it", out.getvalue())
+        self.assertEqual(out.getvalue().count("Invalid format"), 2)
 
     def test_registering_an_explicit_question_with_a_default_is_refused(self):
         q = guided.Question("risky", "risky_k", "p", "h", label, default="dflt", explicit_consent=True)

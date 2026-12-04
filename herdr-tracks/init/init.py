@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""init 框架（#250）：項目註冊表、dry-run 預設、同意才寫、冪等、<ws>/.herdr-tracks/init.json 標記。
+"""init framework (#250): item registry, dry-run by default, write only with consent, idempotent, <ws>/.herdr-tracks/init.json marker.
 
-項目以註冊表掛入：init.register(init.Item(name, version, check, question, apply))。
-  check(ctx) -> init.Status(state, detail, diff)    state 為 done／missing／conflict；只讀，不得寫入
-  question                                         引導問題文字（dry-run 顯示）；有 questions（guided.Question）的項目由 init/guided.py 在 TTY 逐題詢問，init 不代寫
-  apply(ctx)                                       只在 state 為 missing 且使用者同意後呼叫；寫 ws 下的檔案一律用 ctx.write_text
-硬規則的強制點：
-  - 同意：只有 consent is True 才寫；run、apply_item、Context.write_text、write_marker 都各自檢查
-  - 位置：ensure_outside_git 在 run 入口與每次 write_text 呼叫；目標在 git 工作樹內或 ws 以外就拒絕
-    （唯一經 PR 進 repo 的是模板項目，它走 init_templates 在工作分支寫 .github，不經 write_text）
+Items are plugged into the registry: init.register(init.Item(name, version, check, question, apply)).
+  check(ctx) -> init.Status(state, detail, diff)    state is done/missing/conflict; read-only, must not write
+  question                                         guiding question text (shown by dry-run); items with questions (guided.Question) are asked one by one in a TTY by init/guided.py, init never answers for the user
+  apply(ctx)                                       called only when state is missing and the user consented; writes under ws must go through ctx.write_text
+Where the hard rules are enforced:
+  - consent: writes happen only when consent is True; run, apply_item, Context.write_text and write_marker each check it on their own
+  - location: ensure_outside_git runs at the entry of run and on every write_text call; a target inside a git work tree or outside ws is refused
+    (the only thing that goes into a repo through a PR is the template item, which writes .github on a work branch via init_templates, not through write_text)
 
-用法：init.py --ws <ws> [--only 項目] [--json]    使用者在 TTY 執行：互動模式（#275；同意只能來自終端機輸入）
-      init.py --ws <ws> --apply --yes            只保留給非互動腳本（CI、自動化）；HERDR_TRACKS_AGENT 環境一律拒絕
-無 TTY（stdin 或 stdout 任一不是 TTY）：只 dry-run 並列待回答清單。限制：刻意配置偽 TTY 的人擋不住，真正隔離靠 docker 沙箱（#154）
-結束碼：0 成功（含沒有缺少項目的 dry-run）；1 有項目寫入失敗；2 拒絕或錯誤（agent 環境帶旗標或互動、未同意、ws 在 git 內、ws 不存在、項目不存在）；
-        3 仍有缺少的項目（無 TTY 的待回答清單，或互動後有跳過或拒絕）
+Usage: init.py --ws <ws> [--only ITEM] [--json]    run by the user in a TTY: interactive mode (#275; consent can only come from terminal input)
+       init.py --ws <ws> --apply --yes             kept for non-interactive scripts (CI, automation) only; always refused in a HERDR_TRACKS_AGENT environment
+Without a TTY (stdin or stdout is not a TTY): dry-run only, with a list of pending answers. Limit: someone who deliberately sets up a fake TTY cannot be stopped; real isolation is the docker sandbox (#154)
+Exit codes: 0 success (including a dry-run with nothing missing); 1 an item failed to write; 2 refused or error (flags or interaction in an agent environment, no consent, ws inside git, ws missing, unknown item);
+        3 items are still missing (pending-answer list without a TTY, or skipped/declined after interaction)
 """
 import argparse
 import dataclasses
@@ -28,10 +28,10 @@ import tempfile
 from typing import Callable, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:               # python3 -I 不含腳本目錄
+if HERE not in sys.path:               # python3 -I does not include the script directory
     sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # 共用程式（#287）
-if __name__ == "__main__":             # 當腳本執行時，讓 init_items 的 `import init` 拿到同一份模組與註冊表
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
+if __name__ == "__main__":             # when run as a script, make init_items' `import init` get this same module and registry
     sys.modules.setdefault("init", sys.modules[__name__])
 
 
@@ -66,8 +66,8 @@ class Item:
     question: str
     apply: Callable
     writes_repo: bool = False
-    questions: tuple = ()      # 引導式題目（guided.Question；#252）：非空代表答案只能由使用者在 TTY 回答，init 不代答
-    explicit_consent: bool = False   # 高風險同意（#290）：true 時互動模式不接受 Enter 預設（只接受親手輸入）；預設 false
+    questions: tuple = ()      # guided questions (guided.Question; #252): non-empty means the answers can only come from the user in a TTY; init never answers for them
+    explicit_consent: bool = False   # high-risk consent (#290): when true, interactive mode does not accept the Enter default (only typed input); default false
 
 
 REGISTRY = []
@@ -76,23 +76,23 @@ NAME_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
 
 @dataclasses.dataclass
 class Context:
-    """傳給項目的 check／apply 的環境：ws、HOME、選項。"""
+    """Environment passed to an item's check/apply: ws, HOME, options."""
     ws: str
     home: str
     consent: Optional[bool] = None
     options: dict = dataclasses.field(default_factory=dict)
 
 
-EXIT_PENDING = 3       # 無 TTY 的 dry-run 或互動後仍有缺少的項目（需使用者回答）
-CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。原因：寫入必須由使用者明確同意。"
-                "修正範例：使用者在終端機執行 python3 herdr-tracks/init/init.py --ws <ws> 進入互動模式；非互動腳本（CI、自動化）才用 --apply --yes")
-AGENT_FLAG_HELP = ("init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，"
-                   "旗標是任何程序都能傳的，不算同意；--apply --yes 只保留給非互動腳本（CI、自動化）。"
-                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/init/init.py --ws <ws>（互動模式）；agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫")
+EXIT_PENDING = 3       # dry-run without a TTY, or items still missing after interaction (the user needs to answer)
+CONSENT_HELP = ("init: no user consent, refusing to write anything. Reason: writing requires explicit user consent. "
+                "Example fix: the user runs python3 herdr-tracks/init/init.py --ws <ws> in a terminal to enter interactive mode; only non-interactive scripts (CI, automation) use --apply --yes")
+AGENT_FLAG_HELP = ("init: refusing --apply/--yes: HERDR_TRACKS_AGENT detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); "
+                   "a flag can be passed by any process, so it does not count as consent; --apply --yes is kept for non-interactive scripts (CI, automation) only. "
+                   "Example fix: ask the user to run python3 -I herdr-tracks/init/init.py --ws <ws> (interactive mode) in a terminal; an agent may only run a dry-run without --apply (without a TTY, or with --json) to view the plan")
 
 
 def require_consent(consent):
-    """唯一的同意判定：只有布林 True 算同意。None、False、空字串、"y"、1 等一律拒絕。"""
+    """The only consent check: only the boolean True counts. None, False, an empty string, "y", 1 and so on are all refused."""
     if consent is not True:
         raise ConsentRequired(CONSENT_HELP)
 
@@ -107,15 +107,15 @@ def _atomic_write(path, text):
 
 
 def _write_text(self, path, text, overwrite=False):
-    """項目寫入 ws 下的檔案的唯一入口：先驗同意；預設不覆蓋已存在的檔。"""
+    """The only entry for an item to write a file under ws: verify consent first; by default do not overwrite an existing file."""
     require_consent(self.consent)
     root = os.path.realpath(self.ws)
     real = os.path.realpath(path)
     if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
-        raise InitError(f"拒絕寫入 {path}：不在 ws（{self.ws}）之下。skill 的設定與狀態只放 <ws>")
+        raise InitError(f"Refusing to write {path}: not under ws ({self.ws}). The skill's settings and state live only under <ws>")
     ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
-        raise InitError(f"{path} 已存在，不覆蓋（冪等：只補缺少的）")
+        raise InitError(f"{path} already exists, not overwriting (idempotent: only fill in what is missing)")
     _atomic_write(path, text)
     return path
 
@@ -124,24 +124,24 @@ Context.write_text = _write_text
 
 
 def apply_item(item, ctx):
-    """執行項目的寫入動作的唯一入口：先驗同意，再呼叫 item.apply。"""
+    """The only entry for running an item's write action: verify consent first, then call item.apply."""
     require_consent(ctx.consent)
     return item.apply(ctx)
 
 
 def register(item, registry=None):
-    """把一個項目掛入註冊表（預設是全域 REGISTRY；測試可傳自己的清單）。名稱重複或欄位不全一律拒絕。"""
+    """Plug an item into the registry (the global REGISTRY by default; tests may pass their own list). Duplicate names or incomplete fields are always refused."""
     reg = REGISTRY if registry is None else registry
     if not isinstance(item.name, str) or not NAME_RX.match(item.name):
-        raise InitError(f"項目名稱需為小寫英數、-、_ 且以字母開頭：{item.name!r}")
+        raise InitError(f"Item name must be lowercase alphanumerics, - or _ and start with a letter: {item.name!r}")
     if not isinstance(item.version, int) or isinstance(item.version, bool) or item.version < 1:
-        raise InitError(f"項目 {item.name} 的版本號需為 >= 1 的整數")
+        raise InitError(f"Item {item.name} needs an integer version >= 1")
     if not callable(item.check) or not callable(item.apply):
-        raise InitError(f"項目 {item.name} 需要可呼叫的 check 與 apply")
+        raise InitError(f"Item {item.name} needs callable check and apply")
     if not isinstance(item.question, str) or not item.question.strip():
-        raise InitError(f"項目 {item.name} 需要引導問題（question）")
+        raise InitError(f"Item {item.name} needs a guiding question (question)")
     if any(i.name == item.name for i in reg):
-        raise InitError(f"項目 {item.name} 已註冊，不重複掛入")
+        raise InitError(f"Item {item.name} is already registered, not adding it twice")
     if item.questions:
         import guided
         guided.validate_questions(item.questions, [q for i in reg for q in i.questions])
@@ -153,7 +153,7 @@ _builtin_loaded = []
 
 
 def _ensure_builtin():
-    """第一次用到全域註冊表時，載入 init_items.PROVIDERS 的項目；任何項目被拒絕（例如名稱重複）就整批作廢並丟出錯誤。"""
+    """On first use of the global registry, load the items from init_items.PROVIDERS; if any item is rejected (for example a duplicate name) the whole batch is discarded and the error is raised."""
     if _builtin_loaded:
         return
     import init_items
@@ -168,7 +168,7 @@ def _ensure_builtin():
 
 
 def reset_registry():
-    """清空全域註冊表，下次 items() 重新載入內建項目（測試與重新載入 PROVIDERS 用）。"""
+    """Clear the global registry; the next items() call reloads the built-in items (for tests and for reloading PROVIDERS)."""
     REGISTRY.clear()
     _builtin_loaded.clear()
 
@@ -180,7 +180,7 @@ def items(registry=None):
 
 
 def _git_dir_of(path):
-    """path 最近的既有祖先若在 git repo（工作樹或 .git 內）就回傳 repo 的 git 目錄，否則 None；無法判定時丟 UnsafeLocation。"""
+    """If the nearest existing ancestor of path is in a git repo (work tree or inside .git), return the repo's git directory, else None; raise UnsafeLocation when it cannot be determined."""
     probe = os.path.realpath(path)
     while not os.path.isdir(probe):
         parent = os.path.dirname(probe)
@@ -188,26 +188,26 @@ def _git_dir_of(path):
             break
         probe = parent
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["LC_ALL"] = "C"                      # 錯誤訊息不受語系影響，才能可靠判定「不是 git repo」
+    env["LC_ALL"] = "C"                      # error messages must not depend on the locale, so "not a git repository" can be detected reliably
     try:
         p = subprocess.run(["git", "-c", "safe.directory=*", "-C", probe, "rev-parse", "--absolute-git-dir"],
                            capture_output=True, text=True, env=env)
     except OSError as e:
-        raise UnsafeLocation(f"無法確認 {path} 不在 git 工作樹內（git 無法執行：{e}），為安全起見拒絕寫入") from e
+        raise UnsafeLocation(f"Cannot confirm that {path} is outside a git work tree (git could not run: {e}); refusing to write for safety") from e
     if p.returncode == 0:
         return p.stdout.strip() or "(git)"
     if "not a git repository" in p.stderr:
         return None
-    raise UnsafeLocation(f"無法確認 {path} 不在 git 工作樹內（git 回報：{p.stderr.strip()[:120]}），為安全起見拒絕寫入")
+    raise UnsafeLocation(f"Cannot confirm that {path} is outside a git work tree (git reported: {p.stderr.strip()[:120]}); refusing to write for safety")
 
 
 def ensure_outside_git(path):
-    """硬規則的強制點：skill 的設定、政策檔、hook 腳本與狀態不得進 repo 歷史，目標在任何 git 工作樹內就拒絕。"""
+    """Hard-rule enforcement: the skill's settings, policy files, hook scripts and state must not enter repo history; refuse when the target is in any git work tree."""
     gd = _git_dir_of(path)
     if gd is not None:
         raise UnsafeLocation(
-            f"拒絕寫入 {path}：它位於 git 工作樹內（{gd}）。原因：skill 的設定、政策檔、hook 腳本與狀態一律放 <ws> 下，不進 repo 歷史。"
-            "修正範例：把 --ws 指到不在任何 git repo 內的資料夾，例如 python3 herdr-tracks/init/init.py --ws ~/work/demo_ws")
+            f"Refusing to write {path}: it is inside a git work tree ({gd}). Reason: the skill's settings, policy files, hook scripts and state always live under <ws>, not in repo history. "
+            "Example fix: point --ws at a folder that is not in any git repo, for example python3 herdr-tracks/init/init.py --ws ~/work/demo_ws")
 
 
 def _now():
@@ -215,8 +215,8 @@ def _now():
 
 
 def _next_marker(prev, rows, now):
-    """依這次各項目狀態算出下一版標記內容（不含 updated_at）。未變的項目沿用原完成時間，才不會每次都改檔。"""
-    items = dict(prev["items"])                  # 這次沒檢查的項目維持原記錄
+    """Compute the next marker content from this run's item states (without updated_at). Unchanged items keep their original completion time so the file is not rewritten every time."""
+    items = dict(prev["items"])                  # items not checked this time keep their previous record
     for r in rows:
         old = prev["items"].get(r["name"])
         if r["state"] == "done":
@@ -234,7 +234,7 @@ def _marker_changed(prev, nxt):
 
 
 def write_marker(ctx, marker, now=None):
-    """寫 init.json（經同意與位置檢查的寫入口）；原檔損毀時先備份為 init.json.corrupt-<時間>，不直接蓋掉。"""
+    """Write init.json (through the consent and location checked write path); a corrupt file is first backed up as init.json.corrupt-<time>, never overwritten directly."""
     require_consent(ctx.consent)
     path = marker_path(ctx.ws)
     prev = load_marker(ctx.ws)
@@ -253,13 +253,13 @@ def write_marker(ctx, marker, now=None):
 
 
 def evaluate(item, ctx):
-    """執行項目的 check；例外或不認得的狀態一律當作 conflict，絕不當作 done。"""
+    """Run the item's check; an exception or an unknown state is always treated as conflict, never as done."""
     try:
         st = item.check(ctx)
         if not isinstance(st, Status) or st.state not in STATES:
-            raise ValueError(f"check 回傳了不認得的狀態：{getattr(st, 'state', st)!r}")
-    except Exception as e:  # noqa: BLE001  項目的 check 由各 issue 實作，任何失敗都要被擋成非 done
-        return Status("conflict", f"檢查失敗：{e}")
+            raise ValueError(f"check returned an unknown state: {getattr(st, 'state', st)!r}")
+    except Exception as e:  # noqa: BLE001  checks are implemented by individual issues; any failure must be blocked as non-done
+        return Status("conflict", f"Check failed: {e}")
     return st
 
 
@@ -267,7 +267,7 @@ ACTION = {"done": "skip", "missing": "write", "conflict": "manual"}
 
 
 def _action(item, st):
-    """有引導式題目的項目缺少時不由 init 寫入（init 沒有使用者的答案），改由 guided.py 逐題詢問。"""
+    """When an item with guided questions is missing, init does not write it (init has no user answers); guided.py asks the questions instead."""
     return "ask" if st.state == "missing" and item.questions else ACTION[st.state]
 
 
@@ -279,15 +279,15 @@ def _row(item, st):
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
     ws = os.path.abspath(ws)
     if not os.path.isdir(ws):
-        raise InitError(f"ws 不存在：{ws}（init 不建立 ws 本身）")
+        raise InitError(f"ws does not exist: {ws} (init does not create ws itself)")
     if not dry_run:
-        require_consent(consent)   # 沒同意就在做任何事之前拒絕
+        require_consent(consent)   # refuse before doing anything when there is no consent
     ensure_outside_git(ws)
     chosen = items(registry)
     if only is not None:
         unknown = [n for n in only if n not in {i.name for i in chosen}]
         if unknown:
-            raise InitError("找不到項目：" + "、".join(unknown))
+            raise InitError("Items not found: " + ", ".join(unknown))
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
@@ -304,7 +304,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     for item, row in zip(chosen, rows):
         if row["state"] != "missing" or item.questions:
             continue
-        if apply_only is not None and item.name not in apply_only:    # 互動模式：使用者跳過或拒絕的項目維持缺少
+        if apply_only is not None and item.name not in apply_only:    # interactive mode: items the user skipped or declined stay missing
             row["action"] = "declined"
             continue
         try:
@@ -312,8 +312,8 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             row["action"] = "applied"
         except ConsentRequired:
             raise
-        except Exception as e:  # noqa: BLE001  一個項目失敗不影響其他項目，但要回報
-            row["action"], row["detail"], plan["failed"] = "failed", f"寫入失敗：{e}", True
+        except Exception as e:  # noqa: BLE001  one failed item does not affect the others, but it must be reported
+            row["action"], row["detail"], plan["failed"] = "failed", f"Write failed: {e}", True
         st = evaluate(item, ctx)
         row["state"], row["diff"] = st.state, st.diff
         if row["action"] == "applied":
@@ -327,37 +327,37 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
 
 
 ICON = {"done": "✓", "missing": "+", "conflict": "!"}
-LABEL = {"done": "已完成", "missing": "缺少", "conflict": "衝突（不覆蓋，需自行處理）"}
-ACTION_LABEL = {"skip": "略過", "write": "會寫入（使用者在互動模式確認後才執行）", "manual": "不寫入，需手動處理",
-                "ask": "不由 init 代寫；需使用者在終端機互動回答（python3 herdr-tracks/init/init.py --ws <ws>）",
-                "applied": "已寫入", "failed": "寫入失敗", "declined": "未寫入（使用者跳過）"}
+LABEL = {"done": "done", "missing": "missing", "conflict": "conflict (not overwritten, handle it yourself)"}
+ACTION_LABEL = {"skip": "skip", "write": "will write (only after the user confirms in interactive mode)", "manual": "not written, handle manually",
+                "ask": "not written by init; the user must answer interactively in a terminal (python3 herdr-tracks/init/init.py --ws <ws>)",
+                "applied": "written", "failed": "write failed", "declined": "not written (skipped by the user)"}
 
 
 def render(plan, footer=True):
-    lines = [f"工作區：{plan['ws']}（skill 版本 {plan['skill_version']}）"]
+    lines = [f"Workspace: {plan['ws']} (skill version {plan['skill_version']})"]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {LABEL[r['state']]}  → {ACTION_LABEL[r['action']]}")
         if r["detail"]:
             lines.append(f"    {r['detail']}")
         if r["state"] == "missing" and not plan["applied"]:
-            lines.append(f"    問：{r['question']}")
+            lines.append(f"    Q: {r['question']}")
         if r["diff"]:
             lines += ["    " + ln for ln in r["diff"].splitlines()]
     m = plan["marker"]
     if m["status"] == "corrupt":
-        lines.append(f"標記 {m['path']} 損毀（{m['reason']}），不當作已完成；寫入時會先備份再重建")
+        lines.append(f"Marker {m['path']} is corrupt ({m['reason']}); it is not treated as done, and a write will back it up and rebuild it")
     for pr in m["problems"]:
-        lines.append(f"標記內有無效的項目記錄，已忽略：{pr}")
+        lines.append(f"The marker has an invalid item record, ignored: {pr}")
     if plan["applied"]:
         if m["written"]:
-            lines.append(f"已更新標記 {m['path']}")
+            lines.append(f"Marker {m['path']} updated")
         elif any(r["action"] == "applied" for r in plan["items"]):
-            lines.append("標記無需更新")
+            lines.append("Marker needs no update")
         else:
-            lines.append("沒有變更：所有項目已完成，標記無需更新")
+            lines.append("No changes: all items are done, the marker needs no update")
     elif footer:
-        lines.append(f"這是 dry-run，沒有寫入任何東西。{'標記會更新。' if m['changed'] else ''}"
-                     "請使用者在終端機執行 python3 herdr-tracks/init/init.py --ws <ws> 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）")
+        lines.append(f"This is a dry-run; nothing was written. {'The marker would be updated. ' if m['changed'] else ''}"
+                     "Ask the user to run python3 herdr-tracks/init/init.py --ws <ws> in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview)")
     return "\n".join(lines)
 
 
@@ -369,11 +369,11 @@ def _is_tty(inp):
 
 
 def _choose(item, inp, out):
-    """問一個項目 y／n／跳過；回傳 y、n、s。一般項目只按 Enter 等同 y（#290；只在 TTY 輸入才算）；
-    explicit_consent 的項目、非 TTY 輸入的 Enter 不算同意；亂打都不算同意，重問；EOF 視為跳過。"""
+    """Ask one item y/n/skip; returns y, n or s. For a normal item, just pressing Enter equals y (#290; only for TTY input);
+    for explicit_consent items, or non-TTY input, Enter is not consent; any other input is not consent and is asked again; EOF counts as skip."""
     enter_ok = _is_tty(inp) and not item.explicit_consent
     hint = "[Y/n/s]" if enter_ok else "[y/n/s]"
-    out.write(f"\n[{item.name}] {item.question}\n  y 同意 / n 不要 / s 跳過（該項維持缺少）；{'直接按 Enter 等同 y' if enter_ok else '必須親手輸入，Enter 不算同意'}\n")
+    out.write(f"\n[{item.name}] {item.question}\n  y = agree / n = no / s = skip (the item stays missing); {'just press Enter to mean y' if enter_ok else 'must be typed by hand, Enter is not consent'}\n")
     while True:
         out.write(f"  {hint} > ")
         out.flush()
@@ -385,12 +385,12 @@ def _choose(item, inp, out):
         c = CHOICES.get(line.strip().lower())
         if c:
             return c
-        out.write(f"  請輸入 y、n 或 s（{'Enter 等同 y' if enter_ok else 'Enter 不算同意'}）\n")
+        out.write(f"  Please enter y, n or s ({'Enter means y' if enter_ok else 'Enter is not consent'})\n")
 
 
 def _preview(out, plan, items, answers, ws):
     import guided
-    out.write("\n將寫入：\n")
+    out.write("\nWill write:\n")
     by = {r["name"]: r for r in plan["items"]}
     for it in items:
         r = by[it.name]
@@ -399,22 +399,22 @@ def _preview(out, plan, items, answers, ws):
             out.write(f"      {ln}\n")
     for q, v in answers:
         out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
-    out.write(f"  {marker_path(ws)}  ←  更新各項目狀態（跳過的項目記為 missing）\n")
+    out.write(f"  {marker_path(ws)}  <-  update item states (skipped items are recorded as missing)\n")
 
 
 def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
-    """互動模式（#275）：同意只能來自 TTY 輸入。agent 環境與非 TTY 輸入一律拒絕（先於任何讀取與寫入）。
-    流程：顯示整份計畫 → 逐項問 y／n／跳過（引導式題目逐題問，沿用 guided 的驗證與重問）→ 預覽寫入位置與內容 → 輸入 y 才寫入。
-    回傳 {plan, approved, answered, skipped, written, code}；code：0 全部完成、1 有項目寫入失敗、3 仍有缺少的項目。"""
+    """Interactive mode (#275): consent can only come from TTY input. Agent environments and non-TTY input are always refused (before any read or write).
+    Flow: show the whole plan -> ask each item y/n/skip (guided questions are asked one by one, reusing guided's validation and re-asking) -> preview write locations and contents -> write only after y.
+    Returns {plan, approved, answered, skipped, written, code}; code: 0 all done, 1 an item failed to write, 3 items still missing."""
     import guided
     if guided.is_agent(env):
         raise guided.AgentRefused(
-            f"拒絕互動：偵測到 {guided.AGENT_ENV}（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，agent 不得代答、不得套預設。"
-            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}（agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫）")
+            f"Refusing interaction: {guided.AGENT_ENV} detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); the agent must not answer for the user or apply defaults. "
+            f"Example fix: ask the user to run {interactive_command(ws)} in a terminal (an agent may only run a dry-run without --apply, without a TTY or with --json, to view the plan)")
     if not (hasattr(inp, "isatty") and inp.isatty()):
         raise guided.NotInteractive(
-            "拒絕互動：輸入不是 TTY。原因：同意只能由使用者在終端機輸入，管線、檔案與 agent 無法代答。"
-            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}")
+            "Refusing interaction: input is not a TTY. Reason: consent can only be typed by the user in a terminal; pipes, files and agents cannot answer for the user. "
+            f"Example fix: ask the user to run {interactive_command(ws)} in a terminal")
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -445,12 +445,12 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
         _preview(out, plan, approved, answers, ws)
-        out.write("同意寫入嗎？[Y/n]（直接按 Enter 等同 y） ")
+        out.write("Write these changes? [Y/n] (just press Enter to mean y) ")
         out.flush()
         raw = inp.readline()
         answer = raw.strip().lower()
         out.write("\n")
-        if raw != "" and answer in ("", "y", "yes"):        # EOF（raw 為空字串）不算同意；只按 Enter（"\n"）才等同 y
+        if raw != "" and answer in ("", "y", "yes"):        # EOF (raw is the empty string) is not consent; only a bare Enter ("\n") means y
             ctx = Context(ws, home, True, dict(options or {}))
             if answers:
                 guided.write_answers(ctx, answers)
@@ -478,17 +478,17 @@ def _pending_rows(ws, home, only):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="init：逐項檢查並設定 herdr-tracks 工作區。使用者在終端機（TTY）直接執行（不帶旗標）進入互動模式：先顯示計畫，逐項詢問，"
-                    "預覽後輸入 y 才寫入。無 TTY 只 dry-run 並列出待回答清單（結束碼 3）。",
-        allow_abbrev=False)     # 旗標縮寫（--app、--ye）不認得，政策的字串比對才擋得住 --apply、--yes（#275）
-    ap.add_argument("--ws", required=True, help="<name>_ws 工作區根（需已存在，且不在任何 git 工作樹內）")
-    ap.add_argument("--apply", action="store_true", help="非互動腳本（CI、自動化）用：要寫入（仍需 --yes）；HERDR_TRACKS_AGENT 環境一律拒絕")
-    ap.add_argument("--yes", action="store_true", help="非互動腳本（CI、自動化）用：明確同意寫入；HERDR_TRACKS_AGENT 環境一律拒絕")
-    ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
-    ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 信任設定所在的家目錄")
-    ap.add_argument("--base", help="src 的預設分支（模板項目用；預設取 origin/HEAD）")
-    ap.add_argument("--config", help="herdr-tracks 設定檔；有些題目的建議預設值要唯讀查詢 repo，帳號取自 [forge.accounts]（沒給就不查、不給預設）")
-    ap.add_argument("--json", action="store_true", help="輸出 JSON（不進互動模式）")
+        description="init: check and set up a herdr-tracks workspace item by item. The user runs it directly in a terminal (TTY) without flags to enter interactive mode: it shows the plan, asks item by item, "
+                    "and writes only after you type y at the preview. Without a TTY it only dry-runs and lists the pending answers (exit code 3).",
+        allow_abbrev=False)     # flag abbreviations (--app, --ye) are not recognized, so the policy's string match can block --apply and --yes (#275)
+    ap.add_argument("--ws", required=True, help="<name>_ws workspace root (must exist and not be inside any git work tree)")
+    ap.add_argument("--apply", action="store_true", help="for non-interactive scripts (CI, automation): write (still needs --yes); always refused in a HERDR_TRACKS_AGENT environment")
+    ap.add_argument("--yes", action="store_true", help="for non-interactive scripts (CI, automation): explicitly consent to writing; always refused in a HERDR_TRACKS_AGENT environment")
+    ap.add_argument("--only", action="append", help="process only this item (repeatable)")
+    ap.add_argument("--home", default=os.path.expanduser("~"), help="home directory that holds the agents' trust settings")
+    ap.add_argument("--base", help="default branch of src (for the template item; defaults to origin/HEAD)")
+    ap.add_argument("--config", help="herdr-tracks config file; some questions look up a suggested default by querying the repo read-only, and the account comes from [forge.accounts] (without it nothing is queried and no default is offered)")
+    ap.add_argument("--json", action="store_true", help="print JSON (does not enter interactive mode)")
     a = ap.parse_args(argv)
     if a.config:
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
@@ -501,7 +501,7 @@ def main(argv=None):
         return 2
     options = {"base": a.base} if a.base else None
     try:
-        if a.apply and a.yes:     # 非互動腳本路徑：旗標就是同意；agent 環境已在上面拒絕
+        if a.apply and a.yes:     # non-interactive script path: the flags are the consent; agent environments were already refused above
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
             return 1 if plan.get("failed") else 0
@@ -512,7 +512,7 @@ def main(argv=None):
         rows = _pending_rows(plan["ws"], a.home, a.only)
         code = EXIT_PENDING if any(r["state"] == "missing" for r in plan["items"]) else 0
     except InitError as e:
-        print(f"init：{e}", file=sys.stderr)
+        print(f"init: {e}", file=sys.stderr)
         return 2
     if a.json:
         print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"])), ensure_ascii=False))

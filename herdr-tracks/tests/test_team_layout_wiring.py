@@ -172,11 +172,11 @@ class NoDirectSplitInToolsTest(unittest.TestCase):
 
     def test_tab_create_only_in_team_layout(self):
         for fn, src in self.sources():
-            if fn != "team_layout.py":
+            if fn not in ("team_layout.py", "init_launch.py"):    # init_launch：init 的單一 `init` tab（不是 issue team 版面，#292）
                 self.assertNotRegex(src, r"""["']tab["']\s*,\s*["']create["']|herdr tab create""", fn)
 
     def test_pane_split_only_in_allowed_files(self):
-        allowed = {"team_layout.py", "preflight.py", "herdr_drive.py"}   # preflight：預檢臨時 pane；herdr_drive：--split-in（非 issue team）
+        allowed = {"team_layout.py", "preflight.py", "herdr_drive.py", "init_launch.py"}   # preflight：預檢臨時 pane；herdr_drive：--split-in（非 issue team）；init_launch：`init` tab 的新 pane（非 issue team，#292）
         for fn, src in self.sources():
             if fn not in allowed:
                 self.assertNotRegex(src, r"""["']pane["']\s*,\s*["']split["']|herdr pane split""", fn)

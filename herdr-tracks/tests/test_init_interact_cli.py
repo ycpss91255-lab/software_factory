@@ -65,7 +65,7 @@ class AgentFlagRefusalTest(Base):
         for val in ("1", "true", "yes"):
             p = self.go("--apply", "--yes", expect=2, env={"HERDR_TRACKS_AGENT": val})
             out = p.stdout + p.stderr
-            for needle in ("HERDR_TRACKS_AGENT", "使用者", "終端機", "init.py --ws"):
+            for needle in ("HERDR_TRACKS_AGENT", "user", "terminal", "init.py --ws"):
                 self.assertIn(needle, out)
         self.assertEqual(snapshot(self.tmp), before)
 
@@ -96,7 +96,7 @@ class AgentFlagRefusalTest(Base):
         p = subprocess.run([sys.executable, "-I", TOOL, "init", "--help"], capture_output=True, text=True,
                            env=env_with({"HERDR_TRACKS_AGENT": "1"}))
         self.assertEqual(p.returncode, 0)
-        self.assertIn("互動", p.stdout)
+        self.assertIn("interactive", p.stdout)
         self.assertEqual(snapshot(self.tmp), before)
 
 
@@ -105,7 +105,7 @@ class NoTtyTest(Base):
         before = snapshot(self.tmp)
         p = self.go(expect=3)
         self.assertEqual(snapshot(self.tmp), before)
-        for needle in ("dry-run", "trust", "guided-demo", "替這個工作區取一個短標籤", "終端機", "init.py --ws"):
+        for needle in ("dry-run", "trust", "guided-demo", "替這個工作區取一個短標籤", "terminal", "init.py --ws"):
             self.assertIn(needle, p.stdout)
 
     def test_json_lists_pending_with_exit_code(self):
@@ -145,7 +145,7 @@ class PtyEndToEndTest(Base):
     def test_user_answers_at_a_real_tty_previews_and_consents(self):
         rc, out = run_pty(self.args(), "y\nmy-ws\ny\n")
         self.assertEqual(rc, 0, out)
-        for needle in ("trust", "替這個工作區取一個短標籤", "將寫入", "同意寫入嗎"):
+        for needle in ("trust", "替這個工作區取一個短標籤", "Will write", "Write these changes?"):
             self.assertIn(needle, out)
         with open(os.path.join(self.ws, ".herdr-tracks", "settings", "demo_label.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["value"], "my-ws")

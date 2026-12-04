@@ -180,7 +180,7 @@ class VersionMismatchBlocksTest(unittest.TestCase):
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         out = json.loads(r.stdout)
         self.assertIn("tdd-workflow-init", out["hint"])
-        self.assertIn("互動模式", out["hint"])
+        self.assertIn("interactive mode", out["hint"])
 
     def test_older_marker_only_warns_by_default(self):
         r = self.run_gate("0.0.1", "warn")

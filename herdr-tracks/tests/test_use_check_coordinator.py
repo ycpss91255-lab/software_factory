@@ -71,7 +71,7 @@ class BlockedTest(Env):
                 res = json.loads(out.splitlines()[0])
                 self.assertEqual(res["status"], "init-incomplete")
                 self.assertIn("init.py --ws " + self.ws, res["hint"])
-                self.assertIn("互動模式", res["hint"])
+                self.assertIn("interactive mode", res["hint"])
                 self.launcher.assert_not_called()
                 self.assertEqual(self.herdr_calls, [])
                 self.assertEqual(snapshot(self.tmp), before)          # 狀態表也沒建立
@@ -123,7 +123,7 @@ class PassTest(Env):
         rc, out, err = self.dispatch()
         self.assertEqual(rc, 0)
         json.loads(out)
-        self.assertIn("重跑 init", err)
+        self.assertIn("rerun init", err)
         self.launcher.assert_called_once()
 
 

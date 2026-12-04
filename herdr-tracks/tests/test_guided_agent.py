@@ -46,7 +46,7 @@ class AgentRefusalTest(WsCase):
                 guided.session(self.ws, FakeTTY("abc\ny\n"), io.StringIO(), home=self.home, items=self.items(),
                                env={"HERDR_TRACKS_AGENT": val})
             msg = str(cm.exception)
-            for needle in ("HERDR_TRACKS_AGENT", "agent", "使用者", "guided.py --ws"):
+            for needle in ("HERDR_TRACKS_AGENT", "agent", "user", "guided.py --ws"):
                 self.assertIn(needle, msg)
             self.assertEqual(FakeTTY.reads, 0)
         self.assertEqual(snapshot(self.tmp), before)
@@ -105,13 +105,13 @@ class PtyEndToEndTest(WsCase):
         self.assertEqual(self.value(), "my-ws")
         path = os.path.join(self.ws, ".herdr-tracks", "settings", "demo_label.json")
         self.assertTrue(os.path.exists(path))
-        for needle in ("替這個工作區取一個短標籤", "預設：demo", path):
+        for needle in ("替這個工作區取一個短標籤", "Default: demo", path):
             self.assertIn(needle, out)
 
     def test_invalid_then_valid_default_skip_and_idempotent_rerun(self):
         rc, out = run_pty(self.args(), "Bad Label!\n\ny\n")     # 先錯、再 Enter 採用預設、同意
         self.assertEqual(rc, 0, out)
-        self.assertIn("格式不符", out)
+        self.assertIn("Invalid format", out)
         self.assertEqual(self.value(), "demo")
         before = snapshot(self.tmp)
         rc, out = run_pty(self.args(), "")                       # 重跑：沒有題目、沒有變更

@@ -57,3 +57,10 @@ repo 刪除或改名的檔案不會被 `cp` 清掉；更新後 `diff -r` 若出�
 ## init 框架與標記（#250）
 
 安裝後的一次性設定用 `python3 -I herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
+
+## 用 `init_launch.py` 準備 init 指令（#292）
+
+使用者不必自己貼很長的指令：agent 先跑不帶 `--apply` 的 dry-run 念出計畫，再執行 `python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行指令（`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config>`，絕對路徑、shell 安全引號）放進目前 herdr workspace 的 `init` tab 輸入列：已有 `init` tab 就重用並開一個新的普通 pane（不打進既有 pane），沒有就新建；不搶焦點（`--no-focus`）、不按 Enter。請使用者切到 `init` tab 按 Enter 進入互動模式；完成後 agent 以 `python3 -I herdr-tracks/use/use_check.py --ws <ws> --config <config>` 驗證。
+
+- 預設 `--print`：只印單行指令（不含換行、不含 `--apply`／`--yes`）。`--herdr` 才動 herdr；herdr 不可用、不在 herdr 內或任何呼叫失敗，退回只印指令（結束碼 0，原因寫 stderr）。
+- 程式強制：腳本不寫任何設定、不替使用者按 Enter（只用 `herdr pane send-text` 送不含換行的文字，沒有 `pane run`、`send-keys`）；路徑含 `--apply`、`--yes`、換行或控制字元會被拒絕（結束碼 2）；`HERDR_TRACKS_AGENT` 環境可執行，但政策對 `init.py --apply`／`--yes` 的 deny 不變，同意仍只來自使用者在終端機按 Enter（#275、#277、#290）。

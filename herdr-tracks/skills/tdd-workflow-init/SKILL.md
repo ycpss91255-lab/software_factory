@@ -8,7 +8,7 @@ description: tdd-workflow 的一次性設定：在 `<ws>` 工作區預先信任�
 
 tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第一次設定、設定缺項或預檢要求重跑時使用；日常派工與執行在 `tdd-workflow`，這個 skill 不啟動任何 issue team。
 
-程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_items.py` 項目註冊表、`init_templates.py`、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#287。
+程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#287、#292。
 
 ## 規則
 
@@ -19,9 +19,10 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 ## 步驟
 
 1. **安裝**：兩個 skill 都要安裝，做法與舊版 `herdr-tracks` 的汰換見 `references/install.md`。
-2. **看計畫（唯讀）**：`python3 -I herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）。
-3. **請使用者互動執行**：使用者在終端機執行同一個指令進入互動模式，逐項回答（`[Y/n/s]`，只按 Enter 等同 y；高風險同意須親手輸入），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
-4. **確認**：重跑 dry-run 全部 ✓，再回到 `tdd-workflow`。
+2. **看計畫（唯讀）**：`python3 -I herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）；agent 把計畫念給使用者聽。
+3. **準備指令（不代同意）**：`python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行 init 指令放進目前 herdr workspace 的 `init` tab（已有就重用並開新 pane，沒有就新建）的輸入列，不按 Enter、不搶焦點。不在 herdr 內或 herdr 不可用時退回只印單行指令（`--print`，預設），請使用者自行貼上。這支腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境也可執行；它只準備指令，不代同意。
+4. **請使用者按 Enter**：請使用者切到 `init` tab 按 Enter，進入互動模式，逐項回答（`[Y/n/s]`，只按 Enter 等同 y；高風險同意須親手輸入），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
+5. **確認**：使用者完成後，agent 以 `python3 -I herdr-tracks/use/use_check.py --ws <ws> --config <config>` 驗證（結束碼 0 才算完成；擋下時依輸出補項目），再回到 `tdd-workflow`。
 
 ## 參考文件（需要時再讀）
 

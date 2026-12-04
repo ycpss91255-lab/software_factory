@@ -92,7 +92,7 @@ class CliNoTtyTest(WsCase):
         lint = [i for i in init.items() if i.name == "issue-lint-since"][0]
         guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo"), (lint.questions[0], "242")])
         out, _ = self.go(expect=0)
-        self.assertIn("沒有待回答", out)
+        self.assertIn("No pending questions", out)
 
     def test_ws_must_exist_and_be_outside_git(self):
         p = subprocess.run([sys.executable, "-I", TOOL, "guided", "--ws", os.path.join(self.tmp, "nope")],
