@@ -320,7 +320,7 @@ class Runner:
         argrole = "builder" if role == "coding" else ("tester" if role == "tester" else "reviewer")
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
-                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--audit-file", self.audit_file]
+                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--repo", self.repo, "--audit-file", self.audit_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
     # ---- 任務文字 ----

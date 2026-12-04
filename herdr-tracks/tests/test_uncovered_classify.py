@@ -94,8 +94,9 @@ class MajorEscalatesTest(Base):
         for rid in ("push", "remote_delete", "repo_settings", "external_repo", "spend_credentials",
                     "outside_workspace", "unverifiable"):
             self.assertIn(rid, ids)
-        doc = open(os.path.join(HERE, "..", "skills", "tdd-workflow", "references", "boundaries.md"),
-                   encoding="utf-8").read()
+        with open(os.path.join(HERE, "..", "skills", "tdd-workflow", "references", "boundaries.md"),
+                  encoding="utf-8") as f:
+            doc = f.read()
         for rid in ids:
             self.assertIn(f"`{rid}`", doc, f"boundaries.md 要列出重大清單 {rid}")
 
@@ -172,7 +173,8 @@ class HandleLogTest(Base):
         self.assertEqual(keys, [("p9", "y")])
         res2, keys2 = self.handle("curl -X POST https://example.com", audit)
         self.assertEqual((res2["action"], keys2), ("escalate", []))
-        rows = [json.loads(x) for x in open(audit, encoding="utf-8") if x.strip()]
+        with open(audit, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f if x.strip()]
         self.assertEqual(len(rows), 3)   # 只追加，不覆寫
         self.assertEqual((rows[1]["verdict"], rows[1]["class"], rows[1]["rule"]), ("auto", "auto", "local"))
         self.assertEqual((rows[2]["class"], rows[2]["rule"]), ("major", "network"))

@@ -1,12 +1,12 @@
 # 操作邊界：agent 可以做與禁止做的事（#161）
 
-範圍由一份政策檔定義：`herdr-tracks/policy.default.toml`（隨 skill 提供）。使用者可複製後修改，並在設定檔 `[policy] file = "<路徑>"` 指定。**判定只有三種**：
+範圍由一份政策檔定義：`herdr-tracks/policy.default.toml`（隨 skill 提供）。使用者可複製後修改，並在設定檔 `[policy] file = "<路徑>"` 指定。政策的**判定只有三種**；核准提示（`approvals.py`）再把未涵蓋的指令交給程式分類（#305，見下方「未涵蓋指令的程式分類」）：
 
-| 判定 | 意思 | agent 該怎麼做 |
+| 判定 | 意思 | 核准提示的處理 |
 |---|---|---|
-| allow | 明確允許 | 直接做 |
-| deny | 明確禁止，附理由 | 不做；需要時上報 |
-| uncovered | 政策沒涵蓋 | **視為禁止並上報**，不猜、不試 |
+| allow | 明確允許 | 批准 |
+| deny | 明確禁止，附理由 | 拒絕（送 `esc`），agent 改用允許的寫法 |
+| uncovered | 政策沒涵蓋 | **不再一律上報**：只影響本 issue worktree 或 `<box>`、可還原、無對外寫入 → 自動放行並記錄；違反 contract → 拒絕附原因；固定的重大清單 → 才上報 |
 
 被拒絕或未涵蓋時（#295）：**不要請人手動核准單一指令**。改用政策允許的寫法（例如推送用 `push_branch.py`、測試照原樣跑全套）；確實需要新規則時，在 blocked 回報引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補哪一條。未涵蓋的理由訊息本身也會帶這段指引。
 
@@ -75,7 +75,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 - builder 的 pane 已預設該帳號的 noreply 身分（`GIT_AUTHOR_*`／`GIT_COMMITTER_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`），所以**只用單純的 `git add <paths>` 與 `git commit`**。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
 - **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本）。一個 commit 一次 `git add` 加 `git commit`。
-- 複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：任一段未涵蓋就整體上報，deny 先於其他。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者一律上報。
+- 複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者一律上報。
 - 限制：環境變數是否被 codex／claude 傳進其沙箱的子行程，沒有實測確認；若 `git commit` 回報缺少身分，請上報而不是自行改設定。
 
 ## 介面（#157 的 hook 與預檢使用）
@@ -171,11 +171,50 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|
-| 指令核准（codex 的 `Would you like to run the following command?`） | `policy.decide_command`，角色是發出提示的 agent 的角色 | allow → 送 `y`（單次）；deny → 送 `esc` 並記錄；未涵蓋或解析不出指令 → 不按鍵、上報 |
+| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny 或違反 contract → 送 `esc` 並記錄；重大清單（含解析不出、無法判定）→ 不按鍵、上報 |
 | 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny → `esc`；未涵蓋或解析不出路徑 → 不按鍵、上報 |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
 - 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
-- 每次判定寫一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`：時間、角色、類型、動作、判定、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落（只寫角色，不寫 agent 名稱）。
+- 每次判定**追加**一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`（`<box>` 預設 `<ws>/.box`）：時間、角色、類型、動作、判定（`allow`／`auto`／`deny`／`uncovered`）、分類（`policy`／`auto`／`contract`／`major`）與規則 id、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落，含一行「自動判定：自動放行 a、拒絕 b、上報 c（各規則次數）」（只寫角色，不寫 agent 名稱）。這個檔是 `<box>` 的控制檔，agent 寫入、覆寫、移除一律拒絕（`control_file`）。
 - **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（codex、claude 都支援），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
 - 這是以指令文字判斷的輔助防線（見上），不能取代伺服器端保護與沙箱（#154）。
+
+## 未涵蓋指令的程式分類（#305）
+
+原則：非重大的事由 agent 依 contract（目標 repo 的 `AGENTS.md` 與本政策檔）自行處理，不問使用者；只有固定、由程式判定的重大事項才上報。實作在 `shared/uncovered.py`（`classify`），由 `approvals.py` 在核准提示時呼叫；清單寫在程式內，不放政策檔，複製出去的政策檔不能放寬。複合指令逐段判定、取最嚴格（allow < 自動放行 < 上報 < 拒絕）；串接中的 `cd` 會更新後續各段的目前目錄。
+
+**自動放行（`auto`／`local`）**——全部成立才放行，並追加到 `<box>/approvals-<issue>.jsonl`：
+- 程式在已知效果的白名單：唯讀工具（`find`（不帶 `-exec`／`-delete`／`-fprint`）、`jq`、`cut`、`tr`、`realpath`…）與本機檔案工具（`mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir`、`ln`（不含 `-s`）、`chmod`、`tee`），或 `git -C <本 issue 的 worktree> …` 去掉 `-C` 後政策允許。
+- 每個寫入目標（參數、`>`／`>>`／`2>`／`&>` 等重新導向）以 `realpath` 解析後落在本 issue 的 worktree 或 `<box>`；讀取目標落在可寫或可讀範圍。`..`、符號連結、絕對路徑都先解析再比對；萬用字元依實際檔案展開逐一比對。
+- 角色可寫檔（政策對 `touch` 放行的角色：lead、builder、tester、supervisor、admin）。
+- 沒有對外寫入：沒有網址、沒有網路或遠端工具。
+
+**違反 contract → 拒絕附原因（送 `esc`）：**
+
+| 規則 | 條件 |
+|---|---|
+| `policy` | 政策檔的 deny 規則 |
+| `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔 |
+| `deny_path` | 寫入 `<ws>/src`、`<ws>/.herdr-tracks`，或讀寫金鑰與 CLI 設定 |
+| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣 |
+| `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
+
+**重大清單 → 上報（固定，`uncovered.MAJOR`；測試強制本表與程式一致）：**
+
+| 規則 | 條件 |
+|---|---|
+| `push` | `git push`（含預設分支、刪除遠端分支；政策沒放行的推送寫法） |
+| `remote_delete` | 刪除遠端資源：`gh … delete／remove`、`DELETE` 方法 |
+| `repo_settings` | 改 repo 設定：`gh repo／ruleset／secret／variable／label／release／workflow／run／cache／project／gist…`、`git remote` |
+| `external_repo` | 對其他 repo 留言或寫入：`gh` 的 `-R`／`--repo`／網址指向本 issue 以外的 repo（**政策允許的 `gh pr／issue comment` 也檢查**；`approvals.py --repo` 由 `lead_run` 帶入） |
+| `github_write` | 其他政策沒放行的 `gh` 指令（GitHub 都是對外寫入） |
+| `spend_credentials` | 花費或憑證：發佈套件（`npm publish`、`twine`…）、雲端 CLI（`aws`、`gcloud`、`az`、`terraform`、`kubectl`…）、`gh codespace`、`gh auth`、`ssh-keygen`、`gpg` |
+| `system` | 系統權限與其他行程：`sudo`、`kill`、`systemctl`、`crontab`、`chown`… |
+| `network` | 對外連線：`curl`、`wget`、`ssh`、`scp`、`rsync`、套件管理器（`pip`、`npm`…）、`docker`、`git clone` |
+| `outside_workspace` | 工作區外的路徑：寫入目標不在本 issue worktree 或 `<box>`、讀取目標不在可讀範圍、`cd` 到範圍外（含 `..`、符號連結、絕對路徑解析後在外面） |
+| `unverifiable` | 程式無法判定效果：變數或指令展開（`$`、反引號）、`~user`、大括號展開、子 shell 與行程替換 `<( )`、指令前的環境變數設定、行內程式碼（`python3 -c`）、直譯器與包裝程式（`python`、`node`、`bash`、`sed`、`awk`、`make`、`env`、`xargs`…）、未知程式、政策沒放行的 git 子命令（git 的設定與 ref 在 `<ws>/src/.git`，不只影響本 worktree）、建立符號連結（`ln -s`、`cp -s`）、`find -exec／-delete`、引號不平衡 |
+
+- `unverifiable` 讓「效果看不出來」的指令也上報，超出「只有重大才上報」的字面：自動放行是白名單，不是「不在重大清單就放行」。要讓某個常用指令不再上報，就在政策檔補一條 allow（改政策屬於決策，#124）。
+- 上報與拒絕的理由都帶規則 id；上報理由開頭指向政策檔（#295：不要請人手動核准單一指令）。
+- 限制：同上「以指令文字判斷的輔助防線」；行內程式碼、腳本內部的呼叫看不到，所以一律 `unverifiable`。

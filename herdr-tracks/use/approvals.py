@@ -2,17 +2,19 @@
 """核准提示處理（#205）：agent 在 herdr pane 內遇到核准提示時，只能由這支工具依政策判定後回應。
 
 規則（沒有無條件批准的程式路徑）：
-  - 指令提示：以 policy.decide_command 判定（角色＝發出提示的 agent 的角色）；allow 才批准，deny 拒絕，
-    uncovered（含空白或解析不出的指令）不按任何鍵、上報
+  - 指令提示：以 uncovered.classify 判定（角色＝發出提示的 agent 的角色；它先跑 policy.decide_command）：
+    政策 allow 批准、deny 拒絕；政策未涵蓋的指令由程式分類（#305）——只影響本 issue worktree 或 <box>、可還原、
+    無對外寫入 → 自動放行；違反 contract → 拒絕；固定的重大清單（uncovered.MAJOR，含無法判定者）→ 不按任何鍵、上報
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
   - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
     永遠允許（codex 的 p、claude 的 1、2）與 Enter 一律不送；其他 tools 的原始碼不得自己送 send-keys
-  - 每次判定都寫一行稽核紀錄（JSON Lines）：時間、角色、類型、動作、判定、指令摘要（經 redact、去除家目錄、截斷）、依據；
-    `audit_section()` 把紀錄整理成留言的「## 核准紀錄」段落（只寫角色，不寫 agent 名稱，#24）
+  - 每次判定都追加一行稽核紀錄（JSON Lines，<box>/approvals-<issue>.jsonl）：時間、角色、類型、動作、判定、
+    分類（policy／auto／contract／major）與規則 id、指令摘要（經 redact、去除家目錄、截斷）、依據；
+    `audit_section()` 把紀錄整理成留言的「## 核准紀錄」段落與自動判定摘要（只寫角色，不寫 agent 名稱，#24）
 
 命令列：approvals.py handle --agent <名稱> --kind codex|claude --role <角色> --worktree … --ws … --box … --cwd …
-                            [--policy 檔] [--audit-file 檔] [--machine 標籤]
+                            [--repo owner/name] [--policy 檔] [--audit-file 檔] [--machine 標籤]
   結束碼：0＝已批准、2＝已拒絕、3＝上報（沒有按鍵）、4＝畫面上沒有核准提示。stdout 第一行是 JSON 結果。
 """
 import argparse
@@ -28,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import herdr_drive  # noqa: E402
 import policy  # noqa: E402
 import report  # noqa: E402
+import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
 APPROVE_KEY = {"codex": "y", "claude": "4"}
@@ -79,28 +82,41 @@ def parse_prompt(screen):
     return None
 
 
-def decide(pol, role, prompt, ctx, cwd=None):
-    """回傳 (approve|reject|escalate, 依據)。只有政策明確 allow 才會是 approve。"""
+def classify_prompt(pol, role, prompt, ctx, cwd=None):
+    """回傳 (approve|reject|escalate, 依據, 分類, 規則 id)。分類：policy（政策明確判定）、auto（自動放行）、
+    contract（違反 contract 拒絕）、major（重大清單或無法判定，上報）。"""
     t = prompt.get("type")
     if t == "trust":
-        return "escalate", "信任資料夾提示一律由使用者處理（#168、#180），不代按"
+        return "escalate", "信任資料夾提示一律由使用者處理（#168、#180），不代按", "major", "trust"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():
-            return "escalate", "解析不出提示中的指令，視為未涵蓋並上報"
-        v, why = policy.decide_command(pol, role, cmd, ctx, cwd)
-    elif t == "read_outside":
+            return "escalate", "解析不出提示中的指令，視為未涵蓋並上報", "major", "unverifiable"
+        r = uncovered.classify(pol, role, cmd, ctx, cwd)
+        v, why, rule = r["verdict"], r["reason"], r["rule"]
+        if v == "allow":
+            return "approve", why or "政策允許", "policy", rule
+        if v == "auto":
+            return "approve", why, "auto", rule
+        if v == "deny":
+            return "reject", why or "政策禁止", ("policy" if rule == "policy" else "contract"), rule
+        return "escalate", why, "major", rule
+    if t == "read_outside":
         path = prompt.get("path") or ""
         if not path:
-            return "escalate", "解析不出提示中的路徑，視為未涵蓋並上報"
+            return "escalate", "解析不出提示中的路徑，視為未涵蓋並上報", "major", "unverifiable"
         v, why = policy.decide_path(pol, path, "read", ctx)
-    else:
-        return "escalate", f"未知的提示類型：{t!r}"
-    if v == "allow":
-        return "approve", why or "政策允許"
-    if v == "deny":
-        return "reject", why or "政策禁止"
-    return "escalate", why or "政策沒有涵蓋，視為禁止並上報"
+        if v == "allow":
+            return "approve", why or "政策允許", "policy", "policy"
+        if v == "deny":
+            return "reject", why or "政策禁止", "policy", "policy"
+        return "escalate", why or "可讀範圍以外，上報", "major", "outside_workspace"
+    return "escalate", f"未知的提示類型：{t!r}", "major", "unverifiable"
+
+
+def decide(pol, role, prompt, ctx, cwd=None):
+    """回傳 (approve|reject|escalate, 依據)。approve 只來自政策明確 allow 或 #305 的自動放行（白名單、範圍內）。"""
+    return classify_prompt(pol, role, prompt, ctx, cwd)[:2]
 
 
 def _send(herdr, pane, key):
@@ -156,20 +172,22 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     prompt = parse_prompt(_read_screen(herdr, pane))
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    verdict, why = decide(pol, role, prompt, ctx, cwd)
+    verdict, why, cls, rule = classify_prompt(pol, role, prompt, ctx, cwd)
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
         if key is None:
             verdict, action, why = "escalate", "escalate", f"{kind} 的批准按鍵沒有實測確認，不代按並上報"
+            cls, rule = "major", "unverifiable"
         else:
             _send(herdr, pane, key)
     elif verdict == "reject":
         _send(herdr, pane, REJECT_KEY)
     target = prompt.get("command") or prompt.get("path") or ""
-    entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action,
-             "verdict": {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action],
-             "target": _mask(target), "basis": _mask(why)}
+    verdict_name = "auto" if (action == "approved" and cls == "auto") else \
+        {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]
+    entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,
+             "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
     return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
 
@@ -203,8 +221,23 @@ def audit_section(path):
         cell = lambda k: _mask(str(e.get(k, ""))).replace("|", "\\|")  # noqa: E731
         rows.append(f"| {e.get('ts', '')} | {cell('role')} | {cell('type')} | {names.get(e.get('action'), cell('action'))} "
                     f"| {cell('basis')} | {cell('target')} |")
-    return (f"## 核准紀錄\n共 {len(es)} 次：批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}\n\n"
-            + "\n".join(rows) + "\n")
+    return (f"## 核准紀錄\n共 {len(es)} 次：批准 {n['approved']}、拒絕 {n['rejected']}、上報 {n['escalate']}\n"
+            + _auto_summary(es) + "\n" + "\n".join(rows) + "\n")
+
+
+def _auto_summary(es):
+    """#305 的自動判定摘要：程式對政策未涵蓋指令的分類（自動放行、contract 拒絕、重大清單上報）與各規則次數。"""
+    auto = [e for e in es if e.get("class") in ("auto", "contract", "major")]
+    if not auto:
+        return ""
+    k = {c: sum(1 for e in auto if e.get("class") == c) for c in ("auto", "contract", "major")}
+    by = {}
+    for e in auto:
+        key = (e.get("class"), str(e.get("rule", "")))
+        by[key] = by.get(key, 0) + 1
+    names = {"auto": "自動放行", "contract": "拒絕", "major": "上報"}
+    parts = [f"{names[c]}／{_mask(r).replace('|', '')} {n}" for (c, r), n in sorted(by.items())]
+    return (f"自動判定：自動放行 {k['auto']}、拒絕 {k['contract']}、上報 {k['major']}（{'；'.join(parts)}）\n")
 
 
 def main(argv=None, herdr=None):
@@ -218,11 +251,12 @@ def main(argv=None, herdr=None):
     h.add_argument("--policy")
     h.add_argument("--audit-file")
     h.add_argument("--machine")
+    h.add_argument("--repo")
     for k in ("worktree", "box", "ws", "skill", "config-dir"):
         h.add_argument(f"--{k}")
     a = ap.parse_args(argv)
     ctx = {k: v for k, v in (("worktree", a.worktree), ("box", a.box), ("ws", a.ws), ("skill", a.skill),
-                             ("config_dir", a.config_dir)) if v}
+                             ("config_dir", a.config_dir), ("repo", a.repo)) if v}
     if herdr is None:
         herdr_drive.MACHINE = a.machine
         herdr = herdr_drive.herdr
