@@ -154,6 +154,32 @@ class NotifyOnceTest(Base):
             self.assertEqual(events, [])
         self.assertEqual(len(h.prompts()), 1)          # 送過一次（失敗也算），不每輪重試
 
+    def test_herdr_outage_between_ticks_does_not_rearm_stuck(self):
+        h = FakeHerdr(agents={"i7-claude-lead": "idle"}, screens={"i7-claude-lead": "waiting\n"})
+        lim = {"lead": 100, "builder": 100, "tester": 100, "review": 100, "default": 100}
+        self.tick(h, 1100, lim=lim)
+        self.tick(h, 1300, lim=lim)
+        self.assertEqual(len(h.prompts()), 1)
+        h.down = True
+        self.tick(h, 1400, lim=lim)                    # 讀不到：狀態檔仍寫進行中，但不能因此重設去重
+        h.down = False
+        _, events = self.tick(h, 1500, lim=lim)
+        self.assertEqual(events, [])
+        self.assertEqual(len(h.prompts()), 1)
+
+    def test_herdr_outage_between_ticks_does_not_rearm_lead_gone(self):
+        h = FakeHerdr()
+        self.tick(h, 1100)
+        h.agents = {}
+        _, events = self.tick(h, 1200)
+        self.assertEqual(events, ["#7 疑似異常"])
+        h.down = True
+        self.tick(h, 1300)
+        h.down = False
+        _, events = self.tick(h, 1400)
+        self.assertEqual(events, [])
+        self.assertEqual(len(h.prompts()), 1)
+
     def test_back_to_progress_then_stuck_again_notifies_again(self):
         d = D()
         st = {"baselined": True, "notified": {}}
