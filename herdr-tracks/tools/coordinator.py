@@ -18,6 +18,7 @@ import report  # noqa: E402
 
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
 NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", "疑似異常")
+KEEP_STATES = ("被擋", "需要決定", "疑似卡住", "疑似異常")   # 整組保留（含 tab），不關閉（#233）
 LIVE_STATES = ("進行中", "疑似卡住")   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -147,11 +148,24 @@ class StatusTable:
     def pop_notification(self):
         return self._pending.pop(0) if self._pending else None
 
+    @staticmethod
+    def _resources(row):
+        """agent 與 tab 的處置（#233）：完成後整組關閉；被擋、需要決定、疑似卡住或異常整組保留（含 tab），標示原因。"""
+        state = row["state"]
+        if state in KEEP_STATES:
+            return f"保留（{state}）：agent 與 tab 不關閉"
+        if state == "完成":
+            closed = row.get("closed")
+            if not closed:
+                return "待關閉"
+            return f"殘留 {len(closed['residual'])} 項" if closed.get("residual") else "已關閉"
+        return "-"
+
     def render(self):
-        lines = ["| issue | 狀態 | 最後交接留言 | 更新 |", "|---|---|---|---|"]
+        lines = ["| issue | 狀態 | 最後交接留言 | 更新 | 資源 |", "|---|---|---|---|---|"]
         for n in sorted(self.rows):
             r = self.rows[n]
-            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} |")
+            lines.append(f"| #{n} | {r['state']} | {r['handoff_url'] or '-'} | {r['updated']} | {self._resources(r)} |")
         return "\n".join(lines) + "\n"
 
 

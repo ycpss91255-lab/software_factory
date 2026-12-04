@@ -1,4 +1,4 @@
-"""完成即關閉相關 agent 與 tab（#188）：done 後關閉 lead 與 tab、驗證無殘留、孤兒掃描、階段結束關閉。全部以假 herdr 測試。"""
+"""完成即關閉相關 agent 與 tab（#188、#233）：done 後關閉 lead 與 tab、驗證無殘留、孤兒掃描；階段結束不關閉（#233）。全部以假 herdr 測試。"""
 import io
 import json
 import os
@@ -232,19 +232,11 @@ class SweepTest(unittest.TestCase):
         self.assertEqual(json.loads(out.splitlines()[0])["orphans"], [])
 
 
-class PhaseEndClosesAgentTest(unittest.TestCase):
-    """builder、tester、reviewer 在階段結果收齊後立即關閉自己的 agent pane。"""
+class PhaseEndKeepsAgentTest(unittest.TestCase):
+    """階段結束只寫交接，不關 agent（#233）；整組在 PR 合併或關閉後由收尾一次關閉。退回修正沿用同一個 builder。"""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-
-    def sh_with_agents(self, cmds, agents):
-        def sh(argv, timeout=None):
-            cmds.append(list(argv))
-            if argv[:3] == ["herdr", "agent", "list"]:
-                return 0, json.dumps({"result": {"agents": agents}})
-            return 0, ""
-        return sh
 
     def happy(self):
         d = tlr.FakeDrive()
@@ -254,47 +246,41 @@ class PhaseEndClosesAgentTest(unittest.TestCase):
         d.on("tester", tlr.ok(tlr.finding("tester")))
         return d
 
-    def test_each_finished_agent_pane_is_closed(self):
-        r, d, cmds = tlr.make(self.tmp, drive=self.happy())
-        agents = [{"name": n, "pane_id": f"p-{n}"} for n in
-                  ("i7-codex-builder", "i7-claude-review-spec", "i7-claude-review-standards", "i7-claude-tester")]
-        r.sh = self.sh_with_agents(cmds, agents)
-        r.verify(7)
-        closed = [c[3] for c in cmds if c[:3] == ["herdr", "pane", "close"]]
-        self.assertEqual(sorted(closed), sorted(f"p-{a['name']}" for a in agents))
+    @staticmethod
+    def closes(cmds):
+        return [c for c in cmds if c[:3] == ["herdr", "pane", "close"] or c[:3] == ["herdr", "tab", "close"]]
 
-    def test_failed_step_does_not_close(self):
+    def test_finished_stages_do_not_close_or_even_list_agents(self):
+        r, d, cmds = tlr.make(self.tmp, drive=self.happy())
+        res = r.verify(7)
+        self.assertTrue(res["gates_ok"])
+        self.assertEqual(self.closes(cmds), [])
+        self.assertFalse([c for c in cmds if c[:2] == ["herdr", "agent"]])
+        self.assertNotIn("closed_agents", r.ctx)
+        self.assertNotIn("close_failed", r.ctx)
+        self.assertEqual(len(d.calls), 4)   # builder、spec、standards、tester 都跑完了
+
+    def test_blocked_step_keeps_the_agent(self):
         d = tlr.FakeDrive()
         d.on("builder", (3, {"status": "blocked", "screen": "trust"}))
         r, _, cmds = tlr.make(self.tmp, drive=d)
-        r.sh = self.sh_with_agents(cmds, [{"name": "i7-codex-builder", "pane_id": "pb"}])
         with self.assertRaises(tlr.lead_run.Waiting):
             r._builder()
-        self.assertFalse([c for c in cmds if c[:3] == ["herdr", "pane", "close"]])
+        self.assertEqual(self.closes(cmds), [])
 
-    def test_close_failure_does_not_break_the_step(self):
+    def test_fix_round_goes_back_to_the_same_builder_without_restart(self):
         r, d, cmds = tlr.make(self.tmp, drive=self.happy())
+        r._builder()
+        r.fix(7, "1. 補測試")
+        names = [c[c.index("--name") + 1] for c in d.calls]
+        self.assertEqual(names, ["i7-codex-builder", "i7-codex-builder"])
+        self.assertIn("補測試", d.tasks["i7-codex-builder"][-1])
+        self.assertNotEqual(d.tasks["i7-codex-builder"][0], d.tasks["i7-codex-builder"][-1])
+        self.assertEqual(self.closes(cmds), [])
+        self.assertFalse([c for c in cmds if "start" in c])   # lead_run 自己不啟動或重啟 agent；重啟只在 herdr_drive 發現 agent 不在時發生
 
-        def sh(argv, timeout=None):
-            cmds.append(list(argv))
-            if argv[:2] == ["herdr", "agent"]:
-                raise OSError("herdr 不見了")
-            return 0, ""
-        r.sh = sh
-        res = r.verify(7)
-        self.assertTrue(res["gates_ok"])
-        self.assertTrue(r.ctx.get("close_failed"))
-
-    def test_only_own_named_agent_is_closed(self):
-        r, d, cmds = tlr.make(self.tmp, drive=self.happy())
-        agents = [{"name": "i7-codex-builder", "pane_id": "pb"}, {"name": "i70-codex-builder", "pane_id": "p70"},
-                  {"name": "mine", "pane_id": "pm"}]
-        r.sh = self.sh_with_agents(cmds, agents)
-        r.verify(7)
-        closed = [c[3] for c in cmds if c[:3] == ["herdr", "pane", "close"]]
-        self.assertIn("pb", closed)
-        self.assertNotIn("p70", closed)
-        self.assertNotIn("pm", closed)
+    def test_runner_has_no_phase_end_close_helper(self):
+        self.assertFalse(hasattr(tlr.lead_run.Runner, "_close_agent"))
 
 
 class CleanupCommentTest(unittest.TestCase):

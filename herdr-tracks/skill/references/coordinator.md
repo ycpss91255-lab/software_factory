@@ -7,8 +7,9 @@
 - `coordinator.watch(n, run)`：以 `herdr agent wait` 監控 lead。
 
 ## 狀態表
-| issue | 狀態 | 最後交接留言 | 更新 |
-|---|---|---|---|
+| issue | 狀態 | 最後交接留言 | 更新 | 資源 |
+|---|---|---|---|---|
+「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；進行中為「-」。
 狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時，見下）、疑似異常（lead 已結束卻沒有最終回報，見「狀態隨 lead 更新」）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
 
 ## 通知規則
@@ -65,8 +66,10 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 
 先讀後關：`report --line done …` 與 `status --refresh` 都是先取得回報再關閉 lead 與 tab（見「完成即關閉」），回報檔不會因為關閉而消失。`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`（回報檔在 coordinator 本機）。與心跳（`--stale-timeout`）可同時使用。
 
-## 完成即關閉（#188）
-- `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab，再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端。`blocked`、`needs-decision`、`needs-owner` 不關閉。
+## 完成即關閉（#188、#233）
+agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
+- `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。
+- `blocked`、`needs-decision`、`needs-owner`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
-- `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中的 issue 不會被列入。
+- `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。
 - 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。

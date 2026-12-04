@@ -97,10 +97,12 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 最終回報狀態檔（#206）
 `lead_run.py` 結束（done、blocked、needs-decision）時，把 `report` 欄位的那一行回報原子寫入狀態檔：`--report-file` 指定的路徑，沒給就是 `<box>/lead-<issue>.report`。stdout 仍只有一行結果 JSON。coordinator 讀這個檔更新狀態表，不依賴 herdr 畫面（agent 被關閉後讀不到）。等待中（exit 4）不寫檔；寫檔失敗只在標準錯誤提示，結果照常輸出。
 
-## 完成即關閉（#188）
-- 每個階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後，`lead_run.py` 立即關閉該 agent 的 pane（`herdr agent list` 找名稱完全相符者再 `pane close`）；關閉失敗只記在 `ctx.close_failed`，不影響階段結果。
-- 清理（`cleanup.py`）結束後會列出殘留的本 issue agent；lead 自己與 `i<n>` tab 由 coordinator 在收到 `done` 後關閉，清理留言有說明。
-- 詳見 `cleanup.md` 的「完成即關閉、不保留」。
+## 完成即關閉（#188、#233）
+- 階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後只寫交接，**不關 agent**；整組在 PR 合併或關閉後由收尾一次關閉，不做階段性關閉。
+- 退回修正沿用同一個 builder：任務文字帶回饋後再次呼叫 `herdr_drive`，它對仍存在的 agent 以 `herdr agent prompt` 送回新任務，agent 已不在才重新啟動；`lead_run.py` 自己不啟動也不關閉任何 agent。reviewer、tester 的後續輪次同樣回到原本的 agent（第 N 輪審查的任務文字仍要求獨立檢查、不參考其他面向的結論）。
+- 收尾順序：整組關閉 agent 與 pane（先關，避免占用 worktree）→ `cleanup.py` 刪 worktree 與信任記錄 → 清理留言 → 回報 `done`，由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）→ 驗證 `herdr agent list`、`tab list` 無 `i<n>` 殘留。`cleanup.py` 整組關閉時不關 lead，也不關 lead 所在的 tab，清理留言有說明。
+- blocked、needs-decision 時整組保留（含 tab）；放棄 issue 的做法見 `cleanup.md`。
+- 詳見 `cleanup.md` 的「完成即關閉、整組一次關閉」。
 
 ## 上報與例外不中斷（#186）
 
