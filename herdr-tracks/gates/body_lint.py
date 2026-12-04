@@ -42,6 +42,32 @@ def _section(text, title):
     return body
 
 
+def _sections(text, titles):
+    """text 中屬於 titles 的段落 {標題: 原文內容}；同一標題取第一個。"""
+    out = {}
+    for t in titles:
+        m = re.search(r"^#{2,3}\s*" + re.escape(t) + r"\s*$(.*?)(?=^#{2,3}\s|\Z)", text, re.S | re.M)
+        if m:
+            out[t] = m.group(1)
+    return out
+
+
+def with_supplements(body, comments, titles=ISSUE_SECTIONS):
+    """issue 內文加上追加留言補充的段落（#312）：內文建立後不編輯，缺漏以留言補。
+    留言中標題屬於 titles 的段落取代內文的同名段落（內文沒有就附加在後）；多則留言時較新的為準，其他標題不採用。
+    呼叫端負責只傳信任作者（lead、admin）的留言。"""
+    text = body or ""
+    for c in comments or ():
+        for t, content in _sections(str(c or ""), titles).items():
+            block = f"## {t}\n{content.strip()}\n\n"
+            rx = re.compile(r"^#{2,3}\s*" + re.escape(t) + r"\s*$.*?(?=^#{2,3}\s|\Z)", re.S | re.M)
+            if rx.search(text):
+                text = rx.sub(lambda _m: block, text, count=1)
+            else:
+                text = text.rstrip("\n") + "\n\n" + block
+    return text
+
+
 def _privacy(text):
     hits = [n for n, rx in pr_gates.PRIVACY.items() if rx.search(text)]
     return ["含個資：" + "、".join(hits)] if hits else []
