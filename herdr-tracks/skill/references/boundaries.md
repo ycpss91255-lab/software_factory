@@ -31,7 +31,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
-| gh 寫入 | `gh pr／issue create／comment／edit／review` | 除 coordinator 外的角色 |
+| gh 寫入 | `gh pr／issue create／comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標 | 除 coordinator 外的角色 |
 | 合併 | `gh pr merge <n> --merge` | **只有 lead**（supervisor、admin 沿用） |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
 | herdr | `herdr …`（只對自己的 tab） | 全部 |
@@ -43,6 +43,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 指令 | 理由 |
 |---|---|
 | `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
+| `gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言 | 建立後不編輯（#224）：寫錯就關閉另開，補充用新的留言；標籤、狀態、指派不在此限 |
 | `git push --force`、`-f`、`+ref` | 禁止 force push |
 | `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
 | `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |

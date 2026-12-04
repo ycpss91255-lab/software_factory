@@ -1,0 +1,76 @@
+"""no_edit_guard hook（#224）：issue、PR 內文與標題及留言建立後不得編輯或刪除；對硬規則 fail-closed。
+以子行程餵 PreToolUse 的 JSON，驗證結束碼與訊息；不連 GitHub。"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(__file__)
+HOOK = os.path.join(HERE, "..", "hooks", "no_edit_guard.py")
+sys.path.insert(0, HERE)
+from test_policy_no_edit import ALLOWED, DENIED  # noqa: E402
+
+
+def run_hook(command, tool="Bash", raw=None, agent=False):
+    env = {k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"}
+    if agent:
+        env["HERDR_TRACKS_AGENT"] = "1"
+    data = raw if raw is not None else json.dumps({"tool_name": tool, "tool_input": {"command": command}})
+    p = subprocess.run([sys.executable, "-I", HOOK], input=data, capture_output=True, text=True, env=env)
+    return p.returncode, p.stderr
+
+
+class NoEditGuardTest(unittest.TestCase):
+    def test_edits_blocked_with_reason_in_and_out_of_agent_pane(self):
+        for agent in (True, False):
+            for cmd in DENIED:
+                rc, err = run_hook(cmd, agent=agent)
+                self.assertEqual(rc, 2, cmd)
+                self.assertIn("不得編輯", err, cmd)
+
+    def test_labels_assignees_and_new_comments_pass(self):
+        for cmd in ALLOWED:
+            self.assertEqual(run_hook(cmd)[0], 0, cmd)
+
+    def test_wrapped_and_chained_forms_blocked(self):
+        for cmd in ("bash -c 'gh issue edit 5 --body x'",
+                    "sh -lc \"echo hi && gh pr edit 3 --title t\"",
+                    "GH_TOKEN=$(gh auth token --user a) gh issue edit 5 --body x",
+                    "git fetch && gh pr edit 3 --title t",
+                    "echo $(gh issue edit 5 --body x)",
+                    "gh api repos/o/r/issues/5 -XPATCH -f body=x",
+                    "gh api repos/o/r/issues/comments/9 -X DELETE",
+                    "gh api repos/o/r/issues/5 -f body=x",
+                    "gh api repos/o/r/issues/comments/9 --input f.json"):
+            self.assertEqual(run_hook(cmd)[0], 2, cmd)
+
+    def test_unknown_edit_flag_blocked_fail_closed(self):
+        self.assertEqual(run_hook("gh issue edit 5 --add-label x --some-new-flag y")[0], 2)
+
+    def test_unparseable_gh_command_blocked_but_plain_text_passes(self):
+        self.assertEqual(run_hook("gh issue edit 5 --body 'oops")[0], 2)
+        self.assertEqual(run_hook("echo 'unbalanced")[0], 0)
+
+    def test_invalid_input_blocked_fail_closed(self):
+        self.assertEqual(run_hook("", raw="not json")[0], 2)
+        self.assertEqual(run_hook("", raw=json.dumps({"tool_name": "Bash", "tool_input": {"command": 5}}))[0], 2)
+        self.assertEqual(run_hook("", raw=json.dumps(["x"]))[0], 2)
+
+    def test_non_bash_tool_and_unrelated_commands_pass(self):
+        self.assertEqual(run_hook("gh issue edit 5 --body x", tool="Read")[0], 0)
+        for cmd in ("git status", "gh pr view 3", "gh api repos/o/r/issues/5", "gh api repos/o/r/issues/5/comments -f body=x",
+                    'git commit -m "docs: 說明 gh issue edit 5 --body x 已禁止"'):
+            self.assertEqual(run_hook(cmd)[0], 0, cmd)
+
+    def test_decide_is_importable(self):
+        spec = importlib.util.spec_from_file_location("no_edit_guard", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.decide("gh issue edit 5 --body x")[0], "deny")
+        self.assertEqual(mod.decide("gh issue edit 5 --add-label bug")[0], "allow")
+
+
+if __name__ == "__main__":
+    unittest.main()
