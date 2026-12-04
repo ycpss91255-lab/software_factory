@@ -190,6 +190,26 @@ class WorktreeAddPrTest(WsCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(os.path.isdir(os.path.join(self.ws, "worktree", "7", "from-pr")))
 
+    def test_failed_pr_checkout_leaves_no_empty_issue_folder(self):
+        d = self._fake_gh()
+        gh = os.path.join(d, "gh")
+        with open(gh, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\ncase "$1 $2" in\n  "pr view") echo "feat/238-from-pr";;\n  "pr checkout") exit 1;;\nesac\n')
+        env = {"PATH": d + os.pathsep + os.environ["PATH"], "GH_TOKEN": "dummy"}
+        p = self.script("worktree-add.sh", self.ws, "--pr", "7", env=env)
+        self.assertEqual(p.returncode, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree", "238")), "失敗後不留空的 issue 資料夾")
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def test_failed_pr_checkout_keeps_an_issue_folder_that_has_other_trees(self):
+        self.assertEqual(self.script("worktree-add.sh", self.ws, "feat/238-first").returncode, 0)
+        d = self._fake_gh()
+        with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\ncase "$1 $2" in\n  "pr view") echo "feat/238-from-pr";;\n  "pr checkout") exit 1;;\nesac\n')
+        env = {"PATH": d + os.pathsep + os.environ["PATH"], "GH_TOKEN": "dummy"}
+        self.assertEqual(self.script("worktree-add.sh", self.ws, "--pr", "7", env=env).returncode, 1)
+        self.assertTrue(os.path.isdir(os.path.join(self.ws, "worktree", "238", "first")))
+
     def test_pr_requires_explicit_token(self):
         env = {"PATH": self._fake_gh() + os.pathsep + os.environ["PATH"], "GH_TOKEN": ""}
         p = self.script("worktree-add.sh", self.ws, "--pr", "7", env=env)
