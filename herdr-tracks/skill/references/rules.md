@@ -88,6 +88,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 | Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit） |
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
+- **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
 - 未通過的檢查項由 workflow 轉成 major 意見，進入 Fix 由 builder 修正；缺必填檢查項時 workflow 回傳 `reviewIncomplete`，不進入 Fix。
 - refactor 需求只提出，不由 reviewer 自己改。
 

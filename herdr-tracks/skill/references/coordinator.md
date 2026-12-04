@@ -67,7 +67,7 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 先讀後關：`report --line done …` 與 `status --refresh` 都是先取得回報再關閉 lead 與 tab（見「完成即關閉」），回報檔不會因為關閉而消失。`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`（回報檔在 coordinator 本機）。與心跳（`--stale-timeout`）可同時使用。
 
 ## 完成即關閉（#188、#233）
-agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
+agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉（唯一例外是每輪取代關閉：每輪 review 開始前 lead 先關閉上一輪的 reviewer 與 tester，#247）：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
 - `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。
 - `blocked`、`needs-decision`、`needs-info`、`ready-for-human`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並回報 `done`，coordinator 照常關閉 lead 與 `i<n>` tab（#243）。
 - **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後回報 `done`，之後走上面同一條 `report` 的關閉流程；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
