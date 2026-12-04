@@ -57,7 +57,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     name = lead_name(issue)
     r = herdr("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", tab_label(issue), "--no-focus")
     pane = r["result"]["root_pane"]["pane_id"]
-    herdr("pane", "run", pane, herdr_drive.pane_init_cmd(gh_user, cwd))
+    herdr("pane", "run", pane, herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue))
     sleep(3)
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", *herdr_drive.start_args("claude", name, model, effort))
