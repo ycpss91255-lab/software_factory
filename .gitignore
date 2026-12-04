@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+# 本機設定檔（含 ssh 連線資訊，#80）：不 commit，repo 只放 config.example.toml
+herdr-tracks/config.toml
+herdr-tracks.toml
+*.local.toml
