@@ -85,7 +85,7 @@ class RegistryTest(Base):
         self.assertTrue(self.item().interactive_only)
 
     def test_skill_version_is_bumped_for_the_new_required_item(self):
-        self.assertEqual(init_contract.compare_versions(init_contract.skill_version(), "0.3.0"), 0)
+        self.assertGreaterEqual(init_contract.compare_versions(init_contract.skill_version(), "0.3.0"), 0)
 
 
 class CheckTest(Base):

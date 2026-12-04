@@ -93,7 +93,7 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 
 issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
 
-與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記），不跑任何項目的 check，不查信任、模板、帳號、遠端。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
+與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）與 `<ws>/src/AGENTS.md` 的雜湊（#333，只警告），不跑任何項目的 check，不查信任、模板、帳號、遠端。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
 
 | 情況 | 結果 |
 |---|---|
@@ -102,6 +102,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 缺項：已註冊的項目在標記裡沒有、`state` 不是 `done`（含 conflict）、項目版本低於目前註冊版本、項目記錄無效 | 擋下，逐項列出 |
 | 標記的 `skill_version` 低於目前 `herdr-tracks/VERSION` | 預設警告（標準錯誤，仍放行）；`[init] outdated = "block"` 才擋下。預設值 `warn`，寫在 `config.md` 與 `config.example.toml` |
 | 標記的 `skill_version` 與目前相同或較新 | 無提示 |
+| `agents-md` 項目記錄的 `fingerprint` 與目前 `<ws>/src/AGENTS.md` 的雜湊不同，或檔案不再符合 layout 規則（#333） | 警告（標準錯誤，仍放行），請檢視後重跑 init 重新確認；沒有記錄雜湊時不比對 |
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
 - **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。

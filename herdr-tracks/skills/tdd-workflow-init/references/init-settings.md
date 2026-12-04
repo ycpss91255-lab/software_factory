@@ -245,6 +245,17 @@ docker 沙箱啟用時，若 docker 不是 rootless（agent 容器背後是 root
 - **版本契約**：新增必備項目 `sandbox-image`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.3.0；舊標記沒有這一項，use 預檢會擋下並要求重跑 init 一次（沒啟用沙箱時直接完成，不會多問）。
 - **不含**：容器啟動與登入進容器（#282 launcher）；`extra_packages` 目前不接到映像建置，只有三個 CLI。
 
+## 目標 repo 的 AGENTS.md agents-md（#333）
+
+agent 自行判斷（#305）的原則來源是目標 repo 的 `AGENTS.md`。layout 慣例：`<ws>/src` 只有一份 `AGENTS.md`，`CLAUDE.md` 是指向它的符號連結。
+
+- **項目 `agents-md` v1**：`check` 唯讀（判定在 `shared/agents_md.py` 的 `inspect`，init 與 use 預檢共用）。`src` 不是 git repo 為 conflict；以下任一情況為 missing：`AGENTS.md` 不存在、是指向 repo 外的符號連結、不是一般檔案、空檔或只有空白；`CLAUDE.md` 不存在、是一般檔案、或是指向別處的符號連結。全部符合才 done。
+- **init 不寫 repo**：缺少時提示用 PR 補上（一份 `AGENTS.md`＋`CLAUDE.md` 符號連結），再重跑 init。強制方式：項目是 `manual_only`，missing 時動作是「需手動處理」，`init.run`（含 `--apply --yes`）與互動模式都不 apply、不詢問 y/n，結束碼不因它變成寫入失敗；`apply` 本身也拒絕。
+- **雜湊記錄**：done 時 init 把 `AGENTS.md` 的 `sha256:<hex>` 記在 `init.json` 該項目的 `fingerprint` 欄位（選填欄位，舊標記沒有也合法；有但不是非空字串視為無效記錄）。內容改變後重跑 init 會更新雜湊與完成時間。
+- **use 預檢**：`use_check.py` 讀目前 `AGENTS.md` 的雜湊與記錄比對；內容改變、或不再符合上述規則時**只警告、不擋下**，提示檢視新原則後重跑 init 重新確認。沒有記錄雜湊時不比對。use 預檢仍然唯讀，不寫回 `init.json`（記錄只由 init 寫入）。
+- **版本契約**：新增必備項目 `agents-md`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.4.0；舊標記沒有這一項，use 預檢會擋下，目標 repo 沒有 `AGENTS.md` 時要先以 PR 補上再重跑 init。
+- **不含**：`AGENTS.md` 的內容品質（只檢查存在、非空與連結）。
+
 ## use 預檢（#251）
 
 init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 tdd-workflow skill 的 `references/preflight.md`「use 預檢」。
