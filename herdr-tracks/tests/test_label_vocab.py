@@ -7,8 +7,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import lead  # noqa: E402
 import report  # noqa: E402
-from test_lead import BAD, OK, URL, FakeIO  # noqa: E402
-from test_report import esc  # noqa: E402
+from test_lead import BAD, OK, FakeIO  # noqa: E402
+from test_report import URL, esc  # noqa: E402
 
 LEGACY = report.LEGACY_LABELS[0]
 SEAM = {"kind": "seam_change", "question": "Test seams 缺漏", "options": [{"name": "A", "impact": "x"}], "recommendation": "A"}
