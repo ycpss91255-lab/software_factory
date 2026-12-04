@@ -195,7 +195,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 內建的引導式項目 `issue-lint-since`：編號小於 `issue_lint_since` 的既有 issue 一併豁免 Test seams 與格式檢查（lead 與 `body_lint` 共用 `body_lint.is_exempt`）。
 
 - **檢查：** `<ws>/.herdr-tracks/settings/issue_lint_since.json` 存在且值為 >= 1 的整數（字串存放）；壞檔判 conflict，不覆蓋。
-- **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
+- **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`init.py --config <設定檔>`、`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
 - **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply --yes` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 `boundaries.md`）。
 - **非互動環境：** 照 #252 只輸出待回答清單（建議值僅供參考，不會自動採用），結束碼 3。
 - **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後使用者重跑 `init.py --ws <ws>`（互動模式）更新標記。

@@ -83,7 +83,7 @@ CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。�
                 "修正範例：使用者在終端機執行 python3 herdr-tracks/tools/init.py --ws <ws> 進入互動模式；非互動腳本（CI、自動化）才用 --apply --yes")
 AGENT_FLAG_HELP = ("init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，"
                    "旗標是任何程序都能傳的，不算同意；--apply --yes 只保留給非互動腳本（CI、自動化）。"
-                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/init.py --ws <ws>（互動模式）；agent 只可執行不帶 --apply 的 dry-run 查看計畫")
+                   "修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/tools/init.py --ws <ws>（互動模式）；agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫")
 
 
 def require_consent(consent):
@@ -473,7 +473,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     if guided.is_agent(env):
         raise guided.AgentRefused(
             f"拒絕互動：偵測到 {guided.AGENT_ENV}（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入，agent 不得代答、不得套預設。"
-            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}（agent 只可用不帶 --apply 的 dry-run 查看計畫）")
+            f"修正範例：請使用者在終端機自行執行 {interactive_command(ws)}（agent 只可在無 TTY 下執行不帶 --apply 的 dry-run，或加 --json，查看計畫）")
     if not (hasattr(inp, "isatty") and inp.isatty()):
         raise guided.NotInteractive(
             "拒絕互動：輸入不是 TTY。原因：同意只能由使用者在終端機輸入，管線、檔案與 agent 無法代答。"
@@ -549,8 +549,11 @@ def main(argv=None):
     ap.add_argument("--only", action="append", help="只處理這個項目（可重複）")
     ap.add_argument("--home", default=os.path.expanduser("~"), help="agent 信任設定所在的家目錄")
     ap.add_argument("--base", help="src 的預設分支（模板項目用；預設取 origin/HEAD）")
+    ap.add_argument("--config", help="herdr-tracks 設定檔；有些題目的建議預設值要唯讀查詢 repo，帳號取自 [forge.accounts]（沒給就不查、不給預設）")
     ap.add_argument("--json", action="store_true", help="輸出 JSON（不進互動模式）")
     a = ap.parse_args(argv)
+    if a.config:
+        os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     import guided
     if (a.apply or a.yes) and guided.is_agent():
         print(AGENT_FLAG_HELP.replace("<ws>", os.path.abspath(a.ws)), file=sys.stderr)
