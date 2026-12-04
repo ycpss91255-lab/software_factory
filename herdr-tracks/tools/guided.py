@@ -194,3 +194,22 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None):
         res["written"] = write_answers(init.Context(ws, home, True), answers)
     return res
 
+
+
+EXIT_PENDING = 3       # 還有待回答的問題（無 TTY 只列清單，或問答後仍有跳過）
+
+
+class NotInteractive(init.InitError):
+    pass
+
+
+def pending_list(ws, home=None, items=None):
+    raise NotImplementedError
+
+
+def main(argv=None):
+    raise NotImplementedError
+
+
+if __name__ == "__main__":
+    sys.exit(main())
