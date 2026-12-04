@@ -47,10 +47,15 @@ def _init_cmd(ws):
     return f"python3 herdr-tracks/init/init.py --ws {ws}"
 
 
+def _launch_cmd(ws):
+    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws} --herdr"
+
+
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False):
     return {"ok": not blocked, "ws": ws, "blocked": blocked, "problems": list(problems), "missing": list(missing),
             "warnings": list(warnings), "outdated": outdated,
-            "hint": (f"Finish the setup in the tdd-workflow-init skill; do not fix it from inside tdd-workflow. First view the plan (read-only dry-run): {_init_cmd(ws)}; ask the user to run {_init_cmd(ws)} in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview); "
+            "hint": (f"Finish the setup in the tdd-workflow-init skill; do not fix it from inside tdd-workflow. First view the plan (read-only dry-run): {_init_cmd(ws)}; ask the user to run {_init_cmd(ws)} in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview), "
+                     f"or run {_launch_cmd(ws)} to put that command on the input line of the `init` tab (it does not press Enter) and ask the user to switch to that tab and press Enter; "
                      "the agent must not consent or pass write flags on the user's behalf, and each missing item is answered by the user (#252, #275), never filled in by the agent") if blocked or outdated else ""}
 
 

@@ -136,6 +136,8 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 - 例外：`Item` 與 `guided.Question` 的欄位 `explicit_consent`（預設 false）為 true 者是「高風險同意」，由程式強制：互動模式不接受 Enter、不套任何預設值（註冊時帶預設值即拒絕），提示為 `[y/n/s]`，必須親手輸入。`sandbox-consent` 的同意詞 `agree-non-rootless` 即是（Enter、y 都不算）。
 - 新增同意詞型題目或項目必須設 `explicit_consent=True`；`tests/test_init_explicit_consent_scan.py` 以原始碼與註冊表掃描，忘了設就失敗。
 
+**A 流程：用 `init_launch.py` 準備指令（#292）：** agent 先跑 dry-run 念出計畫，再執行 `python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整單行指令放進目前 herdr workspace 的 `init` tab 的輸入列（不按 Enter、不搶焦點；已有 `init` tab 就重用並開新 pane），請使用者切過去按 Enter；完成後以 `use/use_check.py` 驗證。預設 `--print` 只印單行指令；herdr 不可用時退回只印指令。腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境可執行但不代同意；policy 對 `init.py --apply`／`--yes` 的 deny 不變。細節見 `install.md` 的「用 `init_launch.py` 準備 init 指令」。
+
 **互動模式與非互動旗標的差異：**
 
 | | 互動模式（`init.py --ws <ws>`） | 非互動旗標（`--apply --yes`） |

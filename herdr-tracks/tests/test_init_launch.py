@@ -46,7 +46,7 @@ class BuildCommandTest(unittest.TestCase):
             finally:
                 os.chdir(cwd)
         toks = shlex.split(cmd)
-        self.assertEqual(toks[toks.index("--ws") + 1], os.path.realpath(os.path.join(d, "ws")) if False else os.path.abspath(os.path.join(d, "ws")))
+        self.assertEqual(toks[toks.index("--ws") + 1], os.path.abspath(os.path.join(d, "ws")))
         self.assertTrue(os.path.isabs(toks[toks.index("--config") + 1]))
         self.assertTrue(os.path.isabs(toks[2]))
 
@@ -62,7 +62,7 @@ class BuildCommandTest(unittest.TestCase):
         for ws in nasty:
             with self.subTest(ws=ws):
                 cmd = init_launch.build_command(ws, ws + "/c f.toml")
-                self.assertEqual(shlex.split(cmd)[3:], ["--ws", ws, "--config", ws + "/c f.toml"][0:0] + ["--ws", ws, "--config", ws + "/c f.toml"])
+                self.assertEqual(shlex.split(cmd)[3:], ["--ws", ws, "--config", ws + "/c f.toml"])
                 tail = cmd.split(" -I ", 1)[1]
                 p = subprocess.run(["sh", "-c", "printf '%s\\n' " + tail], capture_output=True, text=True)    # 真的 shell 解析後必須逐字還原
                 self.assertEqual(p.stdout.split("\n")[:-1], [INIT_PY, "--ws", ws, "--config", ws + "/c f.toml"])
@@ -281,7 +281,8 @@ class CliTest(unittest.TestCase):
 
 class SourceAndPolicyTest(unittest.TestCase):
     def test_source_never_uses_pane_run_or_send_keys(self):
-        src = open(SCRIPT, encoding="utf-8").read()
+        with open(SCRIPT, encoding="utf-8") as f:
+            src = f.read()
         for bad in ("send-keys", '"run"', "'run'"):
             self.assertNotIn(bad, src)
 
