@@ -929,6 +929,11 @@ def main(argv=None, run=None, home=None):
         v = "、".join(f"{x[0]}≠{x[1]}（共用 {x[2]}）" for x in resolved["separation_violations"])
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
+    if resolved["vendor_violations"]:   # #308：唯一入口強制（原本只在已移除的 JS 流程腳本，#316）
+        v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["vendor_violations"])
+        print(json.dumps({"error": f"review 與 coding 同廠牌（#308）：{v}；請在設定檔 [roles] 改成不同廠牌的 agent"},
+                         ensure_ascii=False))
+        return 1
     try:
         legacy = body_lint.legacy_config_problem(cfg)
         if legacy:

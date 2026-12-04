@@ -64,7 +64,7 @@ remote_home = "C:/Users/<user>"
 - 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
 - 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR；沒寫的角色用預設值。
 - 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `use/roles.py` 的 `load_roles` 丟出清楚的錯誤。agent 名稱先去頭尾空白、轉小寫並解析別名（`claude-code`、`anthropic` → `claude`；`codex-cli`、`openai` → `codex`；`antigravity`、`google` → `agy`）；空值與非字串一律是設定錯誤（#308）。
-- **reviewer 與 builder 須使用不同廠牌的 CLI（#308）**：`review` 與 `coding` 解析後同廠牌（含沒寫 `review` 而沿用預設 `claude`、`coding` 又設成 `claude` 的情況）時，預檢「廠牌分離：coding≠review」為 ✗ 並說明兩者都是哪個 agent；`roles.py` 的輸出多一個 `vendor_violations`，非空時結束碼 1、workflow 拒絕執行（連 dry-run 也一樣）。兩位 reviewer（spec、standards）與 tester 都沿用 `review` 的 agent，所以「至少一位不同」與「兩位都不同」目前是同一個判斷；日後若開放各 reviewer 分別指定 agent，建議兩位都須與 builder 不同廠牌。
+- **reviewer 與 builder 須使用不同廠牌的 CLI（#308）**：`review` 與 `coding` 解析後同廠牌（含沒寫 `review` 而沿用預設 `claude`、`coding` 又設成 `claude` 的情況）時，預檢「廠牌分離：coding≠review」為 ✗ 並說明兩者都是哪個 agent；`roles.py` 的輸出多一個 `vendor_violations`，非空時結束碼 1、`lead_run.py` 拒絕執行（連 `--dry-run` 也一樣，結束碼 1）。兩位 reviewer（spec、standards）與 tester 都沿用 `review` 的 agent，所以「至少一位不同」與「兩位都不同」目前是同一個判斷；日後若開放各 reviewer 分別指定 agent，建議兩位都須與 builder 不同廠牌。
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - `lead_run.py` 依解析結果以 `herdr_drive.py --kind` 啟動各角色的 agent。
