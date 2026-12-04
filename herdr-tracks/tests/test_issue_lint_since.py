@@ -176,13 +176,11 @@ class RecordSkipTest(unittest.TestCase):
         self.assertEqual(len(self.posted()), 1)
 
     def test_same_reason_is_not_posted_twice(self):
-        self.comments([])
-        self.io.record_skip_issue_lint(7, "既有 issue")
         marker = lead_io.skip_lint_marker("既有 issue")
         self.assertIn("herdr-tracks:skip-issue-lint:", marker)
         self.comments(["lead 略過 issue 格式檢查\n\n" + marker + "\n"])
         self.assertFalse(self.io.record_skip_issue_lint(7, "既有 issue"))
-        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.posted(), [])
 
     def test_different_reason_is_posted_again(self):
         self.comments(["x\n" + lead_io.skip_lint_marker("原因甲") + "\n"])
