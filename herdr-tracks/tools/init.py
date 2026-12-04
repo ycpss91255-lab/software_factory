@@ -7,6 +7,7 @@ import dataclasses
 import os
 import re
 import sys
+import tempfile
 from typing import Callable, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +54,43 @@ class Context:
     home: str
     consent: Optional[bool] = None
     options: dict = dataclasses.field(default_factory=dict)
+
+
+CONSENT_HELP = ("init：未取得使用者同意，拒絕寫入任何東西。原因：寫入必須由使用者明確同意（預設只 dry-run）。"
+                "修正範例：先看 dry-run 計畫，確認後執行 python3 herdr-tracks/tools/init.py --ws <ws> --apply --yes")
+
+
+def require_consent(consent):
+    """唯一的同意判定：只有布林 True 算同意。None、False、空字串、"y"、1 等一律拒絕。"""
+    if consent is not True:
+        raise ConsentRequired(CONSENT_HELP)
+
+
+def _atomic_write(path, text):
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".init-")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _write_text(self, path, text, overwrite=False):
+    """項目寫入 ws 下的檔案的唯一入口：先驗同意；預設不覆蓋已存在的檔。"""
+    require_consent(self.consent)
+    if os.path.exists(path) and not overwrite:
+        raise InitError(f"{path} 已存在，不覆蓋（冪等：只補缺少的）")
+    _atomic_write(path, text)
+    return path
+
+
+Context.write_text = _write_text
+
+
+def apply_item(item, ctx):
+    """執行項目的寫入動作的唯一入口：先驗同意，再呼叫 item.apply。"""
+    require_consent(ctx.consent)
+    return item.apply(ctx)
 
 
 def register(item, registry=None):
@@ -119,6 +157,8 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     ws = os.path.abspath(ws)
     if not os.path.isdir(ws):
         raise InitError(f"ws 不存在：{ws}（init 不建立 ws 本身）")
+    if not dry_run:
+        require_consent(consent)   # 沒同意就在做任何事之前拒絕
     chosen = items(registry)
     if only is not None:
         unknown = [n for n in only if n not in {i.name for i in chosen}]
@@ -130,7 +170,23 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     plan = {"applied": False, "ws": ws, "items": rows}
     if dry_run:
         return plan
-    raise NotImplementedError
+    require_consent(consent)
+    plan["applied"], plan["failed"] = True, False
+    for item, row in zip(chosen, rows):
+        if row["state"] != "missing":
+            continue
+        try:
+            apply_item(item, ctx)
+            row["action"] = "applied"
+        except ConsentRequired:
+            raise
+        except Exception as e:  # noqa: BLE001  一個項目失敗不影響其他項目，但要回報
+            row["action"], row["detail"], plan["failed"] = "failed", f"寫入失敗：{e}", True
+        st = evaluate(item, ctx)
+        row["state"], row["diff"] = st.state, st.diff
+        if row["action"] == "applied":
+            row["detail"] = st.detail
+    return plan
 
 
 def main(argv=None):
