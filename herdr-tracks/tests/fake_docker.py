@@ -65,10 +65,18 @@ class FakeDocker:
 
 
 class NoRealProcess:
-    """mixin：測試期間任何 subprocess.run／Popen 都視為「呼叫了真實 docker」而失敗。"""
+    """mixin：測試期間任何啟動 docker 的 subprocess 呼叫都視為「呼叫了真實 docker」而失敗（git 等其他程式照常執行）。"""
 
     def block_processes(self):
         for name in ("run", "Popen", "check_output", "call", "check_call"):
-            p = mock.patch.object(subprocess, name, side_effect=AssertionError("測試不得呼叫真實外部程式（docker）"))
+            real = getattr(subprocess, name)
+
+            def guard(*a, _real=real, **kw):
+                cmd = a[0] if a else kw.get("args")
+                first = cmd[0] if isinstance(cmd, (list, tuple)) and cmd else str(cmd).split()[0] if cmd else ""
+                if os.path.basename(str(first)) in ("docker", "podman"):
+                    raise AssertionError("測試不得呼叫真實 docker")
+                return _real(*a, **kw)
+            p = mock.patch.object(subprocess, name, side_effect=guard)
             p.start()
             self.addCleanup(p.stop)
