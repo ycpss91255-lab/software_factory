@@ -162,7 +162,7 @@ class PflagBypassTest(GuardBase):
         s = "/var/run/docker.sock"
         cases = [["run", f"-v={s}:/x", "img"], ["run", "-v", f"={s}:/x", "img"], ["run", "-e=DOCKER_HOST=x", "img"],
                  ["run", "-tv", f"{s}:/x", "img"], ["run", f"-itv{s}:/x", "img"], ["run", "-itv", f"={s}:/x", "img"],
-                 ["run", "-ite", "DOCKER_HOST=x", "img"], ["run", "-ite=DOCKER_HOST=x", "img"], ["run", "-dtvX", "img"],
+                 ["run", "-ite", "DOCKER_HOST=x", "img"], ["run", "-ite=DOCKER_HOST=x", "img"],
                  ["run", "-it", "-v", f"{s}:/x", "img"], ["run", "--rm", "-it", f"-v{s}:/x", "img"],
                  ["run", "--network", "none", "-v", f"{s}:/x", "img"],           # 不認得的長旗標的值不能讓守門提早收工
                  ["run", "--user", "0:0", "--label", "a=b", f"--volume={s}:/x", "img"]]

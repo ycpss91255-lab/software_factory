@@ -739,15 +739,16 @@ def src_trust_block(resolved, ws, home):
 
 
 def sandbox_blocked(sbx, a, repo, cfg):
-    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（coordinator 讀回報檔；連結指向 issue 本身，這裡不碰 GitHub），
+    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（--dry-run 不寫；coordinator 讀回報檔；連結指向 issue 本身，這裡不碰 GitHub），
     回傳固定結束碼 7；不啟動任何 agent，也不降級為無沙箱。"""
     host = (cfg.get("forge") or {}).get("host") or "github.com"
     line = f"blocked #{a.issue} https://{host}/{repo}/issues/{a.issue}"
     print(json.dumps(dict(sandbox.blocked_payload(sbx, a.issue), report=line), ensure_ascii=False))
-    try:
-        write_report(a.report_file or report_path(a.box or herdr_drive.default_box(a.ws), a.issue), line)
-    except OSError as e:
-        print(f"警告：無法寫入回報檔：{type(e).__name__}", file=sys.stderr)
+    if not a.dry_run:      # dry-run 與其他預檢一樣不寫任何檔案；回報行仍在輸出的 report 欄位
+        try:
+            write_report(a.report_file or report_path(a.box or herdr_drive.default_box(a.ws), a.issue), line)
+        except OSError as e:
+            print(f"警告：無法寫入回報檔：{type(e).__name__}", file=sys.stderr)
     return sandbox.SANDBOX_BLOCKED_EXIT
 
 

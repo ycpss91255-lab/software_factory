@@ -5,9 +5,11 @@
 掛 socket（含符號連結、上層目錄）、DOCKER_HOST、--privileged、--device、--volumes-from、換掉 daemon（-H／--context）一律丟 DockerError，
 任何 runner（包含測試的假 docker）都繞不過。runner 介面：run(argv) -> (結束碼, stdout, stderr)；argv 不含開頭的 docker。
 """
+import csv
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 
@@ -139,25 +141,48 @@ def _bind_problem(src, socks):
 
 
 VALUE_FLAGS = ("--volume", "--mount", "--env", "--env-file", "--volumes-from", "--device", "--pid", "--host", "--context",
-               "-v", "-e", "-H")
+               "--volume-driver")
+BOOL_SHORT = "dituPq"            # docker run 的布林短旗標；其他短旗標只認下面會帶值的
+VALUE_SHORT = "acehlmpuvwH"
+VOLUME_NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def _split_flag(argv):
-    """把參數展開成 (旗標, 值)：支援「--flag value」「--flag=value」「-fvalue」；只有已知會帶值的旗標才吃下一個參數
-    （--rm、--privileged 這類布林旗標不吃）；非旗標的位置參數旗標為 None。"""
+    """依 docker（pflag）的規則把參數展開成 (旗標, 值)：--flag value、--flag=value、-fvalue、-f=value、串在一起的短旗標（-itv x、-itvx）；
+    只有已知會帶值的長旗標才吃下一個參數；看不懂的短旗標一律拒絕（fail-closed）；`--` 之後都是位置參數（映像與容器指令）。非旗標的旗標為 None。"""
     i, out = 0, []
     while i < len(argv):
         a = argv[i]
-        if a.startswith("--") and "=" in a:
-            f, v = a.split("=", 1)
-            out.append((f, v))
-        elif a in VALUE_FLAGS:
-            out.append((a, argv[i + 1] if i + 1 < len(argv) else None))
-            i += 1
-        elif a.startswith("-") and not a.startswith("--") and len(a) > 2 and a[1] in "veH":
-            out.append((a[:2], a[2:]))
-        elif a.startswith("-"):
-            out.append((a, None))
+        if a == "--":
+            out += [(None, x) for x in argv[i + 1:]]
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if eq:
+                out.append((name, val))
+            elif name in VALUE_FLAGS:
+                out.append((name, argv[i + 1] if i + 1 < len(argv) else None))
+                i += 1
+            else:
+                out.append((name, None))
+        elif a.startswith("-") and len(a) > 1:
+            j = 1
+            while j < len(a):
+                c = a[j]
+                if c in BOOL_SHORT:
+                    out.append(("-" + c, None))
+                    j += 1
+                    continue
+                if c not in VALUE_SHORT:
+                    raise DockerError(f"拒絕不認得的短旗標 -{c}（{a}）：守門無法確認它不會取得 docker socket")
+                rest = a[j + 1:]
+                if rest.startswith("="):
+                    rest = rest[1:]
+                elif rest == "":
+                    rest = argv[i + 1] if i + 1 < len(argv) else None
+                    i += 1
+                out.append(("-" + c, rest))
+                break
         else:
             out.append((None, a))
         i += 1
@@ -181,36 +206,65 @@ def _envfile_problem(path):
     return None
 
 
-def _mount_sources(flag, value):
-    """-v／--volume／--mount 的值 → [(來源, 是否為 bind)]。"""
+def _csv_fields(value):
+    """--mount 的值依 docker 的規則解析：CSV（可用引號）、鍵不分大小寫；回傳 [(鍵, 值)]，無法解析就拒絕。"""
+    try:
+        row = next(csv.reader([value or ""], strict=True), [])
+    except csv.Error as e:
+        raise DockerError(f"拒絕 --mount：無法解析（{e}）") from e
+    return [(k.strip().lower(), v.strip()) for k, _, v in (part.partition("=") for part in row)]
+
+
+def _source_problem(src, socks):
+    """一個掛載來源的檢查：絕對路徑走 _bind_problem；volume 名稱（不含 / 且不以 . ~ 開頭）放行；其他（相對路徑、怪名稱）一律拒絕。"""
+    if src.startswith("/"):
+        return _bind_problem(src, socks)
+    if VOLUME_NAME_RX.fullmatch(src):
+        return None
+    return f"掛載來源 {src!r} 不是絕對路徑也不是 volume 名稱（相對路徑無法確認不是 docker socket）"
+
+
+def _check_mount(flag, value, socks):
     if flag in ("-v", "--volume"):
-        return [((value or "").split(":", 1)[0], None)]
-    fields = {}
-    for part in (value or "").split(","):
-        k, _, v = part.partition("=")
-        fields[k.strip()] = v.strip()
-    src = fields.get("source") or fields.get("src") or ""
-    return [(src, fields.get("type", "volume") == "bind")] if src else []
+        src = (value or "").split(":", 1)[0]
+        why = _source_problem(src, socks)
+        if why:
+            raise DockerError(f"拒絕掛載：{why}。agent 容器永遠不得取得 docker socket")
+        return
+    fields = _csv_fields(value)
+    keys = [k for k, _ in fields]
+    if any(k in ("volume-opt", "volume-driver") for k in keys):
+        raise DockerError("拒絕 --mount：不得用 volume-opt／volume-driver 把 host 目錄掛成 volume（docker socket 防線）")
+    types = [v for k, v in fields if k == "type"]
+    sources = [v for k, v in fields if k in ("source", "src")]
+    if "bind" in types and not sources:
+        raise DockerError("拒絕 --mount：bind 沒有來源，無法確認它不是 docker socket")
+    for src in sources:
+        why = _source_problem(src, socks)
+        if why is None and "bind" in types and not src.startswith("/"):
+            why = f"bind 的來源必須是絕對路徑（{src}）"
+        if why:
+            raise DockerError(f"拒絕掛載：{why}。agent 容器永遠不得取得 docker socket")
 
 
 def guard_args(argv, env=None):
-    """檢查一次 docker 呼叫的參數；違反「agent 容器不取得 docker socket」的任何跡象就丟 DockerError。只檢查會建立容器的 run／create。"""
-    argv = [a for a in argv]
+    """檢查一次 docker 呼叫的參數；違反「agent 容器不取得 docker socket」的任何跡象就丟 DockerError。
+    第一個參數必須是子指令（任何全域旗標，例如 -H、--context、-c，一律拒絕）；只檢查會建立容器的 run／create。"""
+    argv = list(argv)
     if any(not isinstance(a, str) for a in argv):
         raise DockerError("docker 參數必須都是字串")
-    flags = [f for f, _ in _split_flag(argv) if f]
-    for f in flags:
-        if f in GLOBAL_HOST_FLAGS:
-            raise DockerError(f"拒絕 {f}：不得改用其他 daemon 或 context；docker 一律用目前環境的設定")
-    rest = [a for a in argv if not a.startswith("-")]
-    cmd = rest[0] if rest else ""
+    if argv and argv[0].startswith("-"):
+        raise DockerError(f"拒絕全域旗標 {argv[0]}：不得改用其他 daemon 或 context；docker 一律用目前環境的設定，子指令必須放在最前面")
+    cmd = argv[0] if argv else ""
     if cmd == "container":
-        cmd = rest[1] if len(rest) > 1 else ""
+        cmd = argv[1] if len(argv) > 1 else ""
     if cmd not in CREATE_COMMANDS:
         return
     socks = known_sockets(env)
-    for flag, value in _split_flag(argv):
-        if flag in ("--privileged", "--device", "--volumes-from"):
+    for flag, value in _split_flag(argv[1:]):
+        if flag in GLOBAL_HOST_FLAGS:
+            raise DockerError(f"拒絕 {flag}：不得改用其他 daemon 或 context")
+        if flag in ("--privileged", "--device", "--volumes-from", "--volume-driver"):
             raise DockerError(f"拒絕 {flag}：agent 容器不得特權、不得掛裝置、不得繼承其他容器的掛載（docker socket 防線）")
         if flag == "--pid" and (value or "").startswith("host"):
             raise DockerError("拒絕 --pid host：agent 容器不得看到 host 行程")
@@ -223,9 +277,4 @@ def guard_args(argv, env=None):
             if p:
                 raise DockerError(f"拒絕 {p}")
         if flag in ("-v", "--volume", "--mount"):
-            for src, is_bind in _mount_sources(flag, value):
-                if is_bind and not src.startswith("/"):
-                    raise DockerError(f"拒絕掛載：bind 的來源必須是絕對路徑（{src}）；agent 容器不得取得 docker socket，相對路徑無法確認")
-                why = _bind_problem(src, socks)
-                if why:
-                    raise DockerError(f"拒絕掛載：{why}。agent 容器永遠不得取得 docker socket")
+            _check_mount(flag, value, socks)
