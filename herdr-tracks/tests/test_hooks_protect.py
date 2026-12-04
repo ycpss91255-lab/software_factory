@@ -50,3 +50,15 @@ class ProtectHookTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(decide(command), ("deny", "禁止 force push"))
+
+    def test_api_write(self):
+        self.assertEqual(decide("gh api -X GET repos/org/repo"), ("allow", ""))
+        for command in (
+            "gh api -X PATCH repos/org/repo",
+            "gh api repos/org/repo --method=PUT",
+            "gh api -XDELETE repos/org/repo",
+            "gh api repos/org/repo -fprivate=true",
+            "gh api repos/org/repo --input '<workdir>/payload.json'",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(decide(command), ("deny", "gh api 只允許唯讀查詢"))
