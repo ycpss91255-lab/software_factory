@@ -17,13 +17,18 @@ import init_contract
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
 import dockerenv  # noqa: E402
 import sandbox  # noqa: E402
+from init_i18n import tr  # noqa: E402
 
 NAME = "sandbox-consent"
 
-PROMPT = (f"The current docker is not rootless: the agent container runs behind a root daemon, so one container escape equals the whole machine. To keep using the sandbox, type {sandbox.PHRASE} to agree "
-          "(anything else does not count as consent)")
-HELP = (f"The consent phrase must be {sandbox.PHRASE} and can only be typed by you in a terminal; the record is bound to the current docker daemon (ID, name, data directory, DOCKER_HOST), "
-        "so a different daemon needs fresh consent; the preflight re-verifies it every time. Switching to rootless docker (no consent needed) is recommended. The agent must not type it")
+
+
+def prompt():
+    return tr("sbx_item.prompt", phrase=sandbox.PHRASE)
+
+
+def help_text():
+    return tr("sbx_item.help", phrase=sandbox.PHRASE)
 
 
 def _config():
@@ -39,32 +44,32 @@ def check(ctx):
     try:
         conf = _config()
     except (OSError, ValueError) as e:
-        return init.Status("conflict", f"Cannot read the sandbox settings (the config file or [sandbox] is invalid): {e}")
+        return init.Status("conflict", tr("sbx_item.bad_config", error=e))
     if conf is None:
-        return init.Status("done", "No config file given (--config), so the sandbox is not checked; to enable the sandbox, rerun init with --config pointing at the config file")
+        return init.Status("done", tr("sbx_item.no_config"))
     if not conf["enabled"]:
-        return init.Status("done", "The sandbox is not enabled ([sandbox] enabled is not true), so no consent record is needed")
+        return init.Status("done", tr("sbx_item.disabled"))
     try:
         info = dockerenv.info()
     except dockerenv.DockerError as e:
-        return init.Status("conflict", f"Cannot determine whether docker is rootless: {e}")
+        return init.Status("conflict", tr("sbx_item.docker_unknown", error=e))
     if dockerenv.is_rootless(info):
-        return init.Status("done", "docker is rootless, so no consent record is needed")
+        return init.Status("done", tr("sbx_item.rootless"))
     state = sandbox.read_consent(ctx.ws)[0]
     why = sandbox.consent_problem(ctx.ws, info)
     if why is None:
-        return init.Status("done", "docker is not rootless and the user has consented (the record matches the current daemon)")
+        return init.Status("done", tr("sbx_item.consented"))
     if state == "absent":
-        return init.Status("missing", "docker is not rootless; the user's consent is required to use the sandbox: " + why)
-    return init.Status("conflict", why + ". init does not overwrite an existing record; the user should confirm, delete that file themselves, then rerun interactive mode")
+        return init.Status("missing", tr("sbx_item.needs_consent", reason=why))
+    return init.Status("conflict", tr("sbx_item.bad_record", reason=why))
 
 
 def _no_apply(ctx):
-    raise init.InitError("Consent can only be typed by the user in a TTY; init does not write it")
+    raise init.InitError(tr("sbx_item.no_apply"))
 
 
 def sandbox_items():
-    q = guided.Question("sandbox-rootless-consent", sandbox.CONSENT_KEY, PROMPT, HELP, lambda raw: sandbox.validate_consent_answer(raw),
+    q = guided.Question("sandbox-rootless-consent", sandbox.CONSENT_KEY, prompt(), help_text(), lambda raw: sandbox.validate_consent_answer(raw),
                        explicit_consent=True)
     return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check,
-                      "Agree to use the sandbox on a non-rootless docker? (the consent phrase must be typed by hand; not needed when docker is rootless or the sandbox is not enabled)", _no_apply, questions=(q,), explicit_consent=True)]
+                      tr("sbx_item.question"), _no_apply, questions=(q,), explicit_consent=True)]

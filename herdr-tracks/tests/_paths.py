@@ -8,6 +8,21 @@ for _d in ("use", "init", "shared"):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+# init 介面預設中文（#298）；既有測試的斷言是英文，所以測試一律以設定檔 [init] lang = "en" 執行（只走設定檔這一條管道，
+# 不加別的語系開關）。在最外層測試程序強制覆寫而不是 setdefault：外部殼層的 HERDR_TRACKS_CONFIG 不得影響測試；
+# 測試啟動的子程序（已帶 HERDR_TRACKS_TEST_LANG_CONFIG）不再覆寫，保留測試自己傳入的設定檔。要測預設中文的測試自行改掉或移除。
+if not os.environ.get("HERDR_TRACKS_TEST_LANG_CONFIG"):
+    import atexit
+    import shutil
+    import tempfile
+    _cfg_dir = tempfile.mkdtemp(prefix="ht-lang-")
+    atexit.register(shutil.rmtree, _cfg_dir, True)
+    _cfg = os.path.join(_cfg_dir, "config.toml")
+    with open(_cfg, "w", encoding="utf-8") as _f:
+        _f.write('[init]\nlang = "en"\n')
+    os.environ["HERDR_TRACKS_TEST_LANG_CONFIG"] = _cfg
+    os.environ["HERDR_TRACKS_CONFIG"] = _cfg
+
 
 def code_files():
     """所有程式檔 (檔名, 絕對路徑)，依檔名排序；來源掃描類測試用（跨 init、use、shared）。"""

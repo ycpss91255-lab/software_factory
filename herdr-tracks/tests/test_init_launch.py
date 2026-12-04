@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import init_launch  # noqa: E402
@@ -28,7 +29,9 @@ def calls_with(h, *prefix):
 
 def run_main(argv, h=None, env=None):
     out, err = io.StringIO(), io.StringIO()
-    rc = init_launch.main(argv, run=h, env=env if env is not None else {"HERDR_WORKSPACE_ID": "w1"}, out=out, err=err)
+    # 訊息語系取自 --config 的 [init] lang（#298）；這裡的 /w/c.toml 不存在，斷言是英文，所以固定以 en 執行
+    with mock.patch.object(init_launch, "current_lang", lambda config=None, env=None: "en"):
+        rc = init_launch.main(argv, run=h, env=env if env is not None else {"HERDR_WORKSPACE_ID": "w1"}, out=out, err=err)
     return rc, out.getvalue(), err.getvalue()
 
 

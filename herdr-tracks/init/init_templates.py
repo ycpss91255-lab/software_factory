@@ -24,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I does not include the script directory
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
 import wtlayout  # noqa: E402
+from init_i18n import tr  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TEMPLATES = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github")
@@ -37,7 +38,7 @@ class InitError(Exception):
 def _git(repo, *args, check=True):
     p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if check and p.returncode != 0:
-        raise InitError(f"git {' '.join(args[:2])} failed: {(p.stderr or p.stdout).strip()[:200]}")
+        raise InitError(tr("templates.git_failed", cmd=' '.join(args[:2]), error=(p.stderr or p.stdout).strip()[:200]))
     return p.returncode, p.stdout.strip()
 
 
@@ -46,7 +47,7 @@ def default_branch(repo, base=None):
         return base
     rc, out = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
     if rc != 0 or not out:
-        raise InitError("Cannot determine the default branch: specify it with --base, or run git remote set-head origin -a in the target")
+        raise InitError(tr("templates.no_default_branch"))
     return out.split("/", 1)[1] if "/" in out else out
 
 
@@ -74,7 +75,7 @@ def classify(src, dest_root):
             items.append({"path": rel, "status": "identical"})
         else:
             diff = "".join(difflib.unified_diff(have.splitlines(True), want.splitlines(True),
-                                                f"target {rel}", f"template {rel}"))
+                                                tr("templates.diff_target", path=rel), tr("templates.diff_template", path=rel)))
             items.append({"path": rel, "status": "differs", "diff": diff})
     return items
 
@@ -91,24 +92,22 @@ def _write_missing(src, dest_root, items):
 
 
 def next_steps(wt, branch):
-    return (f"Next step (this tool does not commit or push): review the .github changes in {wt}; git add .github; commit using the commit template in skills/tdd-workflow/templates; "
-            f"push branch {branch} with the builder account in credential-helper form; run gates/body_lint.py pr <body file> first, then open a PR (Closes the matching issue). "
-            "Do not change the default branch directly.")
+    return tr("templates.next_steps", wt=wt, branch=branch)
 
 
 def run(target, apply=False, branch=None, templates=None, base=None):
     target = os.path.abspath(target)
     rc, _ = _git(target, "rev-parse", "--git-dir", check=False)
     if rc != 0:
-        raise InitError(f"{target} is not a git repo")
+        raise InitError(tr("templates.not_repo", target=target))
     src = os.path.abspath(templates or DEFAULT_TEMPLATES)
     if not os.path.isdir(src):
-        raise InitError(f"Template source not found: {src}")
+        raise InitError(tr("templates.no_source", src=src))
     default = default_branch(target, base)
     _, current = _git(target, "symbolic-ref", "--short", "-q", "HEAD", check=False)
     name = branch or DEFAULT_BRANCH_NAME
     if apply and name == default:
-        raise InitError(f"Refusing to write to default branch {default}: templates are submitted by PR, use a different --branch")
+        raise InitError(tr("templates.default_branch", default=default))
     plan = {"applied": False, "target": target, "default_branch": default, "branch": current or name,
             "worktree": None, "files": classify(src, target)}
     if not apply:
@@ -117,13 +116,13 @@ def run(target, apply=False, branch=None, templates=None, base=None):
         plan["branch"], plan["worktree"] = current, target
     else:
         if _git(target, "show-ref", "--verify", "--quiet", f"refs/heads/{name}", check=False)[0] == 0:
-            raise InitError(f"Branch {name} already exists, not reusing it; use a different --branch or deal with the old branch first")
+            raise InitError(tr("templates.branch_exists", name=name))
         try:
             wt = wtlayout.new_path(os.path.abspath(os.path.dirname(target)), name, issue="init")
         except ValueError as e:
             raise InitError(str(e))
         if os.path.exists(wt):
-            raise InitError(f"{wt} already exists, not overwriting")
+            raise InitError(tr("templates.wt_exists", wt=wt))
         os.makedirs(os.path.dirname(wt), exist_ok=True)
         _git(target, "worktree", "add", "-q", "-b", name, wt, default)
         plan["branch"], plan["worktree"] = name, wt
@@ -135,31 +134,31 @@ def run(target, apply=False, branch=None, templates=None, base=None):
 
 
 ICON = {"missing": "+", "created": "+", "identical": "=", "differs": "!"}
-LABEL = {"missing": "missing (created only with --apply)", "created": "created", "identical": "exists and identical, skipped",
-         "differs": "exists but differs, not overwritten (diff below)"}
+LABEL_KEY = {"missing": "templates.label_missing", "created": "templates.label_created", "identical": "templates.label_identical",
+             "differs": "templates.label_differs"}
 
 
 def render(plan):
-    lines = [f"Target: {plan['target']} (default branch {plan['default_branch']})"]
+    lines = [tr("templates.target", target=plan['target'], default=plan['default_branch'])]
     for it in plan["files"]:
-        lines.append(f"{ICON[it['status']]} .github/{it['path']}  {LABEL[it['status']]}")
+        lines.append(f"{ICON[it['status']]} .github/{it['path']}  {tr(LABEL_KEY[it['status']])}")
         if it.get("diff"):
             lines.append(it["diff"].rstrip("\n"))
     if plan["applied"]:
-        lines.append(f"Write location: {plan['worktree']} (branch {plan['branch']})")
+        lines.append(tr("templates.location", worktree=plan['worktree'], branch=plan['branch']))
         lines.append(plan["next_steps"])
     else:
-        lines.append("This is a dry-run; nothing was written. Add --apply after consenting; it writes in a separate worktree and branch, leaving the default branch untouched.")
+        lines.append(tr("templates.dry_run"))
     return "\n".join(lines)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--target", required=True, help="target repo directory (usually <ws>/src)")
-    ap.add_argument("--apply", action="store_true", help="consent to writing (dry-run only by default)")
-    ap.add_argument("--branch", help=f"work branch name (default {DEFAULT_BRANCH_NAME})")
-    ap.add_argument("--templates", help="template source directory (default skills/tdd-workflow-init/templates/github)")
-    ap.add_argument("--base", help="default branch (default: taken from origin/HEAD)")
+    ap = argparse.ArgumentParser(description=tr("templates.description"))
+    ap.add_argument("--target", required=True, help=tr("templates.help_target"))
+    ap.add_argument("--apply", action="store_true", help=tr("templates.help_apply"))
+    ap.add_argument("--branch", help=tr("templates.help_branch", default=DEFAULT_BRANCH_NAME))
+    ap.add_argument("--templates", help=tr("templates.help_templates"))
+    ap.add_argument("--base", help=tr("templates.help_base"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:

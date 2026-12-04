@@ -138,6 +138,18 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 
 **A 流程：用 `init_launch.py` 準備指令（#292）：** agent 先跑 dry-run 念出計畫，再執行 `python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整單行指令放進目前 herdr workspace 的 `init` tab 的輸入列（不按 Enter、不搶焦點；已有 `init` tab 就重用並開新 pane），請使用者切過去按 Enter；完成後以 `use/use_check.py` 驗證。預設 `--print` 只印單行指令；herdr 不可用時退回只印指令。腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境可執行但不代同意；policy 對 `init.py --apply`／`--yes` 的 deny 不變。細節見 `install.md` 的「用 `init_launch.py` 準備 init 指令」。
 
+**介面語系 `[init] lang`（#298）：** init 的提示、說明與錯誤訊息預設是繁體中文。要改成英文，在設定檔加：
+
+```toml
+[init]
+lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
+```
+
+- 只看設定檔（`init.py`／`guided.py`／`init_launch.py` 的 `--config`，沒給時看 `HERDR_TRACKS_CONFIG`），**不讀系統 locale**（`LANG`、`LC_ALL` 不影響）；沒有設定檔也是 `zh_TW`。其他值會在標準錯誤警告並改用 `zh_TW`。
+- 範圍：`init/` 全部、`shared/sandbox.py`、`shared/dockerenv.py`（沙箱預檢與 docker 守門的訊息）、`init_launch.py` 的輸出。按鍵字母（`[Y/n/s]`、`[y/n/s]`、`[Y/n]`、`/skip`、`agree-non-rootless`）、Enter 預設 y（#291）、結束碼、JSON 欄位名與旗標兩種語系都相同。
+- 字串放在語系檔 `herdr-tracks/init/i18n/zh_TW.toml` 與 `en.toml`（`en` 與 #292 的英文原文逐字相同），程式以鍵取字串（`shared/init_i18n.py` 的 `tr`）。兩份語系檔的鍵與佔位必須一致；萬一 `zh_TW` 缺鍵，該句退回英文並在標準錯誤警告。
+- 強制（測試）：`tests/test_init_i18n.py` 檢查兩份語系檔鍵與佔位一致、原始碼用到的鍵都存在；`tests/english_scope.py` 掃描範圍內的程式檔與 `en.toml`，中文只允許出現在 `zh_TW.toml`。繞過測試：程式檔寫中文字串、語系檔少一鍵或多一鍵，都會失敗。
+
 **互動模式與非互動旗標的差異：**
 
 | | 互動模式（`init.py --ws <ws>`） | 非互動旗標（`--apply --yes`） |
