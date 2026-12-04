@@ -17,6 +17,7 @@ ctx：{"worktree", "box", "ws", "skill", "config_dir"}，缺的鍵對應的路�
         結束碼 0＝allow、2＝deny、3＝uncovered；理由寫到 stderr。
 """
 import argparse
+import glob
 import os
 import re
 import shlex
@@ -249,13 +250,12 @@ def _split(cmd):
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
 
 
-def _canon(seg):
-    """把一段指令的寫法收斂成標準形（#254），讓 deny 規則不被換寫法繞過：去掉引號與多餘空白（含 tab）、
-    環境變數前綴與 env、絕對路徑的 gh 收成 gh、gh 的全域旗標 -R／--repo 拿掉。無法解析就原樣回傳。"""
+def _canon_tokens(seg):
+    """_canon 的 token 版：去掉 env、環境變數前綴，gh 的路徑與全域旗標；無法解析回傳 None。"""
     try:
         toks = shlex.split(seg)
     except ValueError:
-        return seg
+        return None
     i = 0
     while i < len(toks) and (toks[i] == "env" or re.match(r"^[A-Za-z_]\w*=", toks[i])):
         i += 1
@@ -265,7 +265,14 @@ def _canon(seg):
         while j < len(toks) and _GH_GLOBAL.match(toks[j]):
             j += 1 if "=" in toks[j] else 2
         toks = out + toks[j:]
-    return " ".join(toks)
+    return toks
+
+
+def _canon(seg):
+    """把一段指令的寫法收斂成標準形（#254），讓 deny 規則不被換寫法繞過：去掉引號與多餘空白（含 tab）、
+    環境變數前綴與 env、絕對路徑的 gh 收成 gh、gh 的全域旗標 -R／--repo 拿掉。無法解析就原樣回傳。"""
+    toks = _canon_tokens(seg)
+    return seg if toks is None else " ".join(toks)
 
 
 def _rm_paths(body, cwd):
@@ -274,14 +281,23 @@ def _rm_paths(body, cwd):
     except ValueError:
         return None
     args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
-    return [a if os.path.isabs(os.path.expanduser(a)) else os.path.join(cwd or "", a) for a in args]
+    out = []
+    for a in args:
+        # 變數、~+、~user、大括號展開後的結果文字看不出來，無法判定就拒絕（#254）
+        if re.search(r"[$`{]", a) or (a.startswith("~") and a != "~" and not a.startswith("~/")):
+            return None
+        p = os.path.expanduser(a)
+        p = p if os.path.isabs(p) else os.path.join(cwd or "", p)
+        # 萬用字元（含 .* 會碰到 .git）依實際檔案展開，逐一判定；沒有符合的就保留原樣
+        out.extend(sorted(glob.glob(p)) or [p] if re.search(r"[*?\[]", p) else [p])
+    return out
 
 
 _HERDR_ID = re.compile(r"^w\d+:\w+$")                 # tab／pane id，例如 w4:t8、w4:pA
 _HERDR_NAME = re.compile(r"^i(\d+)(?:-[\w.-]+)?$")      # tab 標籤 i<n>、agent 名稱 i<n>-<kind>-<角色>
 
 
-def _herdr(pol, role, body, ctx):
+def _herdr(pol, role, toks, ctx):
     """herdr 指令的範圍（#254）：政策檔 [herdr] unrestricted 的角色（coordinator、admin）不限；其他角色只能對
     自己 issue 的 tab、pane、agent 操作。自己的 issue 取自 ctx["issue"]（環境變數 HERDR_TRACKS_ISSUE），
     自己的 pane id 取自 ctx["herdr_ids"]（HERDR_TAB_ID、HERDR_PANE_ID）；沒有 issue 約定就拒絕（fail-closed）。
@@ -292,16 +308,15 @@ def _herdr(pol, role, body, ctx):
     issue = str(ctx.get("issue") or "")
     if not issue.isdigit():
         return "deny", "herdr 指令需要 HERDR_TRACKS_ISSUE（自己的 issue 編號）才能判定範圍，沒有設定一律拒絕；請上報"
-    try:
-        toks = shlex.split(body)
-    except ValueError:
-        return "deny", "herdr 指令無法解析，視為禁止"
     scope = f"herdr 指令只限自己 issue（HERDR_TRACKS_ISSUE={issue}）的 tab、pane、agent"
     if len(toks) < 2 or toks[1] not in cfg["scoped"]:
         return "deny", f"{scope}；伺服器、workspace 與其他子命令只有 {'、'.join(cfg['unrestricted']) or '無'} 可用"
     own_ids = set(ctx.get("herdr_ids") or ())
     own = foreign = 0
     for t in toks[2:]:
+        if re.search(r"[$`]", t) and not re.search(r"\s", t):   # 目標來自變數展開，看不出指向誰
+            foreign += 1
+            continue
         t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
         m = _HERDR_NAME.match(t)
         if _HERDR_ID.match(t):
@@ -383,9 +398,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             why = _rm_protected(p, ctx)
             if why:
                 return "deny", why
-    hbody = _canon(body)   # env、環境變數前綴與引號都不能讓 herdr 指令躲過範圍檢查
-    if re.match(r"^herdr\b", hbody):
-        scoped = _herdr(pol, role, hbody, ctx)
+    htoks = _canon_tokens(body)   # env、環境變數前綴與引號都不能讓 herdr 指令躲過範圍檢查
+    if htoks is None and re.match(r"^herdr\b", body):
+        return "deny", "herdr 指令無法解析，視為禁止"
+    if htoks and htoks[0] == "herdr":
+        scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
             return scoped
     for r in pol["commands"]["allow"]:
