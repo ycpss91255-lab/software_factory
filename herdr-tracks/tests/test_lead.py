@@ -1,6 +1,7 @@
 """issue lead（#143）：以假 herdr 與假 io 測試通過、退回、上報三種路徑。不連 GitHub。"""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
@@ -18,8 +19,10 @@ class FakeHerdr:
 
     def __call__(self, *args):
         self.calls.append(args)
+        if args[:2] == ("tab", "list"):
+            return {"result": {"tabs": []}}
         if args[:2] == ("tab", "create"):
-            return {"result": {"root_pane": {"pane_id": "p1"}}}
+            return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
         return {}
 
 
@@ -74,13 +77,15 @@ class NamingTest(unittest.TestCase):
 class LaunchTest(unittest.TestCase):
     def test_launch_uses_herdr_in_issue_tab(self):
         h = FakeHerdr()
-        lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", herdr=h, model="m", effort="high", sleep=lambda s: None)
+        with tempfile.TemporaryDirectory() as box:
+            lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", herdr=h, model="m", effort="high",
+                        sleep=lambda s: None, box=box)
         c = h.calls
-        self.assertEqual(c[0][:2], ("tab", "create"))
-        self.assertIn("i7", c[0])
-        self.assertEqual(c[1][:2], ("pane", "run"))
-        self.assertIn("GH_TOKEN", c[1][-1])
-        self.assertIn("lead-acct", c[1][-1])
+        create = next(x for x in c if x[:2] == ("tab", "create"))   # 由 team_layout 建立（#271）
+        self.assertIn("i7", create)
+        run = next(x for x in c if x[:2] == ("pane", "run"))
+        self.assertIn("GH_TOKEN", run[-1])
+        self.assertIn("lead-acct", run[-1])
         start = next(x for x in c if x[:2] == ("agent", "start"))
         self.assertEqual(start[2], "i7-claude-lead")
         self.assertIn("--kind", start)

@@ -20,6 +20,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import team_layout  # noqa: E402
+
 BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
 
 
@@ -197,19 +200,6 @@ def pick_pane(tab_anchor):
     return best["pane_id"], ("right" if r["width"] > 2.2 * r["height"] else "down")
 
 
-def tab_pane(workspace, label, cwd):
-    """找出標籤為 label 的 tab（herdr 會在標籤前加圖示，所以比對結尾）；沒有就建立。
-    回傳 (pane_id, direction)；新建 tab 時直接用它的根 pane（direction 為 None）。"""
-    tabs = herdr("tab", "list", "--workspace", workspace)["result"]["tabs"]
-    for t in tabs:
-        if t["label"].split(" ")[-1] == label:
-            panes = [p for p in herdr("pane", "list", "--workspace", workspace)["result"]["panes"]
-                     if p["tab_id"] == t["tab_id"]]
-            return pick_pane(panes[0]["pane_id"])
-    r = herdr("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", label, "--no-focus")["result"]
-    return r["root_pane"]["pane_id"], None
-
-
 # 各 agent 的 model／effort 旗標（以各 CLI 的 --help 實查，見 references/agents.md）。
 # 沒有的項目表示「未確認」：指定了就報錯，不臆測、不靜默忽略。
 MODEL_FLAG = {"claude": "--model", "codex": "-m", "agy": "--model"}
@@ -307,10 +297,12 @@ def ensure_agent(a):
     if a.use_pane:
         pane = a.use_pane
     elif a.tab:
-        target, direction = tab_pane(a.workspace, a.tab, a.cwd)
-        pane = target if direction is None else herdr(
-            "pane", "split", "--pane", target, "--direction", direction,
-            "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
+        # issue team 版面（#271）：位置固定、只由 team_layout 建立；本檔不再自行 pane split／tab create
+        role = _opt(a, "role") or team_layout.role_of_agent(a.name)
+        if not role:
+            raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
+        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or BOX_DEFAULT, workspace=a.workspace,
+                                       machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))["pane_id"]
     else:
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
@@ -342,7 +334,9 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--use-pane", help="直接使用這個空 shell pane")
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
-    g.add_argument("--tab", help="放進標籤為此值的 tab（不存在就建立），例如 i35")
+    g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
+    ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
                     help="要啟動的 agent 種類（預設 claude，行為不變）")
     ap.add_argument("--model", help="agent 使用的 model；未指定就用該 agent 的預設值（不傳參數）")

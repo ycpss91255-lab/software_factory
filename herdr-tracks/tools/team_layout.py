@@ -194,7 +194,9 @@ class Herdr:
         for e in env:
             a += ["--env", e]
         r = self.call(*a)
-        return r["tab"]["tab_id"], r["root_pane"]["pane_id"]
+        if not (r.get("root_pane") or {}).get("pane_id"):
+            raise TeamLayoutError("herdr tab create 沒有回傳根 pane")
+        return (r.get("tab") or {}).get("tab_id"), r["root_pane"]["pane_id"]
 
     def split(self, pane, direction, ratio, cwd=None, env=()):
         a = ["pane", "split", "--pane", pane, "--direction", direction, "--ratio", f"{ratio:.4f}", "--no-focus"]
