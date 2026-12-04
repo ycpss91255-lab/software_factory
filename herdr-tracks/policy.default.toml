@@ -41,6 +41,10 @@ reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
 pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
 [[commands.deny]]
+pattern = '\bgh\s+issue\s+create\b'
+reason = "只有 admin 與 triage 角色可以 gh issue create；builder 等其他角色發現問題請在自己的 issue 留言，由 admin 或 triage 開新 issue（#254）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher"]
+[[commands.deny]]
 pattern = '\bgh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
 reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
 [[commands.deny]]
@@ -84,8 +88,12 @@ roles = ["lead", "builder", "tester", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]
-pattern = '^gh\s+(?:pr|issue)\s+(?:create|comment|review)\b'
+pattern = '^gh\s+(?:pr|issue)\s+(?:comment|review)\b|^gh\s+pr\s+create\b'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+# 開 issue 只有 admin 與 triage（supervisor，即 supervise／triage 角色）；builder 等其他角色不開 issue（#254）
+[[commands.allow]]
+pattern = '^gh\s+issue\s+create\b'
+roles = ["supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:issue|pr)\s+edit(?:\s+(?:\d+|https?://\S+|-R\s+\S+|--repo[ =]\S+|--(?:add|remove)-(?:label|assignee|reviewer|project)[ =](?:"[^"]*"|[^\s"]+)|--milestone[ =](?:"[^"]*"|[^\s"]+)|--remove-milestone))+\s*$'
 roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
