@@ -26,6 +26,18 @@ import init  # noqa: E402
 ID_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
 KEY_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
 
+AGENT_ENV = "HERDR_TRACKS_AGENT"
+EXIT_PENDING = 3       # 還有待回答的問題（無 TTY 只列清單，或問答後仍有跳過）
+EXIT_REFUSED = 2
+
+
+class NotInteractive(init.InitError):
+    pass
+
+
+class AgentRefused(init.InitError):
+    pass
+
 
 @dataclasses.dataclass
 class Question:
@@ -175,6 +187,10 @@ def _ask_one(q, inp, out):
 
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
     """TTY 引導式問答：逐題詢問、預覽寫入內容與位置、經同意才寫入。回傳 {answered, skipped, written}。"""
+    environ = os.environ if env is None else env
+    if environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false"):
+        raise AgentRefused(f"拒絕互動答題：偵測到 {AGENT_ENV}（agent 環境）。原因：設定值只能由使用者本人輸入，agent 不得代答、不得套預設。"
+                           "修正範例：把待回答的問題轉述給使用者（不帶 TTY 執行會列出清單），請使用者自己在終端機執行 " + answer_command(ws))
     if not (hasattr(inp, "isatty") and inp.isatty()):
         raise NotInteractive("拒絕詢問：輸入不是 TTY。原因：答案只能由使用者在終端機（TTY）輸入，管線、檔案與 agent 無法代答。"
                              "修正範例：請使用者在終端機自行執行 " + answer_command(ws))
@@ -200,18 +216,6 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None):
         res["written"] = write_answers(init.Context(ws, home, True), answers)
     return res
 
-
-
-EXIT_PENDING = 3       # 還有待回答的問題（無 TTY 只列清單，或問答後仍有跳過）
-EXIT_REFUSED = 2
-
-
-class NotInteractive(init.InitError):
-    pass
-
-
-class AgentRefused(init.InitError):
-    pass
 
 
 def pending_list(ws, home=None, items=None):
