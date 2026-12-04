@@ -1,0 +1,350 @@
+"""規則與強制機制對照表（#310）：每條硬性規則都要列出強制機制與至少一個繞過測試，引用的測試必須存在。
+
+對照表在 skills/tdd-workflow/references/enforcement-map.md。這裡的檢查只讀檔案與 AST，不匯入被引用的測試模組。
+抓得到：新增硬性規則卻未列入對照表、硬性規則缺強制機制或繞過測試、引用不存在的檔案／字串／測試、
+規則被改寫措辭（錨點對不上）。抓不到：強制機制本身是否足夠。
+"""
+import ast
+import os
+import re
+import shutil
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+MAP_REL = "skills/tdd-workflow/references/enforcement-map.md"
+LEVELS = ("硬性", "未強制", "非規則")
+HEADER = ("ID", "規則", "錨點", "等級", "強制機制", "繞過測試", "後續")
+# 標為硬性規則的寫法：含這個字的行；表頭或表前一行含 TABLE_MARKERS 的表格的每一列；標題含 MARKER 的段落的每一行
+MARKER = "強制"
+TABLE_MARKERS = ("強制", "禁止")
+NONE = ("", "—", "-")
+
+
+def read(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
+def doc_paths(root):
+    """受掃描的規則文件：兩個 skill 的 SKILL.md 與 references/*.md（對照表本身除外），鍵是錨點用的短名。"""
+    out = {}
+    for skill in ("tdd-workflow", "tdd-workflow-init"):
+        base = os.path.join(root, "skills", skill)
+        if os.path.isfile(os.path.join(base, "SKILL.md")):
+            out[f"{skill}/SKILL.md"] = os.path.join(base, "SKILL.md")
+        ref = os.path.join(base, "references")
+        if os.path.isdir(ref):
+            for f in sorted(os.listdir(ref)):
+                if f.endswith(".md") and os.path.join(ref, f) != os.path.join(root, MAP_REL):
+                    out[f] = os.path.join(ref, f)
+    return out
+
+
+def _cells(line):
+    s = line.strip()
+    if not (s.startswith("|") and s.endswith("|")):
+        return None
+    return [c.strip() for c in s[1:-1].split("|")]
+
+
+def _is_sep(cells):
+    return cells is not None and all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+
+
+def parse_map(text):
+    """回傳 (rows, errors)。rows 是表頭為 HEADER 的表格的每一列。"""
+    lines = text.splitlines()
+    rows, errors = [], []
+    for i, ln in enumerate(lines):
+        if _cells(ln) == list(HEADER) and i + 1 < len(lines) and _is_sep(_cells(lines[i + 1])):
+            for j in range(i + 2, len(lines)):
+                c = _cells(lines[j])
+                if c is None:
+                    break
+                if len(c) != len(HEADER):
+                    errors.append(f"第 {j + 1} 行欄位數 {len(c)}，應為 {len(HEADER)}（錨點與說明不可含 |）")
+                    continue
+                rid, rule, anchors, level, mech, tests, follow = c
+                rows.append({
+                    "line": j + 1, "id": rid, "rule": rule, "level": level,
+                    "anchors": re.findall(r"`([^`「」]+)`「([^「」]+)」", anchors),
+                    "anchor_cell": anchors,
+                    "mechanisms": re.findall(r"`([^`]+)`", mech),
+                    "mech_cell": mech,
+                    "tests": re.findall(r"`([^`]+)`", tests),
+                    "tests_cell": tests,
+                    "follow": follow,
+                })
+    if not rows and not errors:
+        errors.append("找不到對照表（表頭須為 | " + " | ".join(HEADER) + " |）")
+    return rows, errors
+
+
+def missing_test_error(root, ref):
+    """ref 形如 tests/test_x.py::Class::test_method（相對 herdr-tracks）；以 AST 確認類別與方法存在。"""
+    parts = ref.split("::")
+    if len(parts) != 3:
+        return f"測試名稱格式應為 <檔案>::<類別>::<方法>：{ref}"
+    path, cls, meth = parts
+    full = os.path.normpath(os.path.join(root, path))
+    if not os.path.isfile(full):
+        return f"測試檔不存在：{path}"
+    tree = ast.parse(read(full))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == cls:
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == meth:
+                    return None
+            return f"測試方法不存在：{ref}"
+    return f"測試類別不存在：{path}::{cls}"
+
+
+def mechanism_error(root, ref):
+    """ref 形如 <路徑> 或 <路徑>#<必須出現的字串>（相對 herdr-tracks）。"""
+    path, _, needle = ref.partition("#")
+    full = os.path.normpath(os.path.join(root, path))
+    if not os.path.exists(full):
+        return f"強制機制的檔案不存在：{path}"
+    if needle and (not os.path.isfile(full) or needle not in read(full)):
+        return f"強制機制的檔案 {path} 找不到「{needle}」"
+    return None
+
+
+def check_rows(rows, root, docs):
+    errors, seen = [], set()
+    for r in rows:
+        where = f"{r['id'] or '?'}（第 {r['line']} 行）"
+        if not re.fullmatch(r"R\d+", r["id"]):
+            errors.append(f"{where}：ID 應為 R<數字>")
+        if r["id"] in seen:
+            errors.append(f"{where}：ID 重複")
+        seen.add(r["id"])
+        if r["level"] not in LEVELS:
+            errors.append(f"{where}：等級只能是 {'、'.join(LEVELS)}")
+        if not r["anchors"]:
+            errors.append(f"{where}：缺錨點（格式 `檔名`「原文」）")
+        for name, text in r["anchors"]:
+            if name not in docs:
+                errors.append(f"{where}：錨點的文件不存在：{name}")
+            elif not any(text in ln for ln in read(docs[name]).splitlines()):
+                errors.append(f"{where}：{name} 找不到錨點原文「{text}」（規則被改寫？請同步更新對照表）")
+        if r["level"] == "硬性":
+            if not r["mechanisms"]:
+                errors.append(f"{where}：硬性規則缺強制機制")
+            if not r["tests"]:
+                errors.append(f"{where}：硬性規則缺繞過測試")
+            if r["follow"] not in NONE:
+                errors.append(f"{where}：硬性規則不應有後續 issue（已強制）")
+        elif r["level"] == "未強制":
+            if not re.fullmatch(r"#\d+", r["follow"]):
+                errors.append(f"{where}：未強制的規則必須列出後續 issue（#<編號>）")
+        elif r["level"] == "非規則":
+            if r["mech_cell"] not in NONE or r["tests_cell"] not in NONE:
+                errors.append(f"{where}：非規則不列強制機制與測試")
+        for m in r["mechanisms"]:
+            e = mechanism_error(root, m)
+            if e:
+                errors.append(f"{where}：{e}")
+        for t in r["tests"]:
+            e = missing_test_error(root, t)
+            if e:
+                errors.append(f"{where}：{e}")
+    return errors
+
+
+def marked_lines(text):
+    """文件中標為硬性規則的行：[(行號, 內容)]。標題列、表頭與分隔列本身不算。"""
+    lines = text.splitlines()
+    out, in_fence = [], False
+    heading_level, heading_marked = 0, False
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = re.match(r"(#+)\s", ln)
+        if m:
+            lvl = len(m.group(1))
+            if heading_marked and lvl <= heading_level:
+                heading_marked = False
+            if not heading_marked and MARKER in ln:
+                heading_level, heading_marked = lvl, True
+            continue
+        if not ln.strip():
+            continue
+        cells = _cells(ln)
+        if cells is not None:
+            if _is_sep(cells) or (i + 1 < len(lines) and _is_sep(_cells(lines[i + 1]))):
+                continue
+            # 找這張表的表頭與表前一行
+            k = i
+            while k > 0 and _cells(lines[k - 1]) is not None:
+                k -= 1
+            before = next((lines[p] for p in range(k - 1, -1, -1) if lines[p].strip()), "")
+            if any(t in lines[k] or t in before for t in TABLE_MARKERS) or MARKER in ln or heading_marked:
+                out.append((i + 1, ln))
+            continue
+        if MARKER in ln or heading_marked:
+            out.append((i + 1, ln))
+    return out
+
+
+def coverage_errors(rows, docs):
+    anchors = {}
+    for r in rows:
+        for name, text in r["anchors"]:
+            anchors.setdefault(name, []).append(text)
+    errors = []
+    for name, path in docs.items():
+        for no, ln in marked_lines(read(path)):
+            if not any(a in ln for a in anchors.get(name, [])):
+                errors.append(f"{name}:{no} 標為硬性規則卻不在對照表：{ln.strip()[:80]}")
+    return errors
+
+
+def check(root):
+    """整體檢查，回傳錯誤清單（空＝通過）。"""
+    path = os.path.join(root, MAP_REL)
+    if not os.path.isfile(path):
+        return [f"對照表不存在：{MAP_REL}"]
+    rows, errors = parse_map(read(path))
+    docs = doc_paths(root)
+    return errors + check_rows(rows, root, docs) + coverage_errors(rows, docs)
+
+
+class RepoMapTest(unittest.TestCase):
+    def test_every_hard_rule_has_a_mechanism_and_an_existing_bypass_test(self):
+        errors = check(ROOT)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_unenforced_rules_are_listed_with_follow_up_issues(self):
+        path = os.path.join(ROOT, MAP_REL)
+        self.assertTrue(os.path.isfile(path), f"對照表不存在：{MAP_REL}")
+        rows, _ = parse_map(read(path))
+        self.assertTrue(any(r["level"] == "硬性" for r in rows))
+        for r in rows:
+            if r["level"] == "未強制":
+                self.assertRegex(r["follow"], r"^#\d+$", r["id"])
+
+
+FIXTURE_DOC = """# 規則
+
+- 一般說明，不是規則。
+- 不得直接推送 main（政策強制）。
+
+禁止：
+
+| 指令 | 理由 |
+|---|---|
+| `git push --force` | 禁止 force push |
+"""
+
+FIXTURE_TEST = """import unittest
+class GuardTest(unittest.TestCase):
+    def test_force_push_denied(self):
+        pass
+    def test_main_push_denied(self):
+        pass
+"""
+
+FIXTURE_MAP = """# 對照表
+
+| ID | 規則 | 錨點 | 等級 | 強制機制 | 繞過測試 | 後續 |
+|---|---|---|---|---|---|---|
+| R1 | 不直接推 main | `rules.md`「不得直接推送 main」 | 硬性 | `policy.toml#push main` | `tests/test_guard.py::GuardTest::test_main_push_denied` | — |
+| R2 | 禁止 force push | `rules.md`「禁止 force push」 | 硬性 | `policy.toml` | `tests/test_guard.py::GuardTest::test_force_push_denied` | — |
+"""
+
+
+class CheckerBypassTest(unittest.TestCase):
+    """繞過測試：以臨時目錄的假文件、假政策與假測試驗證檢查會失敗。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="enfmap-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.write("skills/tdd-workflow/SKILL.md", "# skill\n")
+        self.write("skills/tdd-workflow/references/rules.md", FIXTURE_DOC)
+        self.write("tests/test_guard.py", FIXTURE_TEST)
+        self.write("policy.toml", "deny = 'push main'\n")
+        self.write(MAP_REL, FIXTURE_MAP)
+
+    def write(self, rel, text):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def edit(self, rel, old, new):
+        p = os.path.join(self.root, rel)
+        text = read(p)
+        self.assertIn(old, text)
+        self.write(rel, text.replace(old, new))
+
+    def assertFails(self, needle):
+        errors = check(self.root)
+        self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_fixture_passes(self):
+        self.assertEqual(check(self.root), [])
+
+    def test_reworded_rule_fails(self):
+        self.edit("skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
+        self.assertFails("找不到錨點原文")
+
+    def test_misspelled_test_name_fails(self):
+        self.edit(MAP_REL, "test_main_push_denied", "test_main_push_deny")
+        self.assertFails("測試方法不存在")
+
+    def test_misspelled_test_class_or_file_fails(self):
+        self.edit(MAP_REL, "GuardTest::test_force", "GaurdTest::test_force")
+        self.assertFails("測試類別不存在")
+        self.edit(MAP_REL, "tests/test_guard.py::GuardTest::test_main", "tests/test_gaurd.py::GuardTest::test_main")
+        self.assertFails("測試檔不存在")
+
+    def test_hard_rule_without_mechanism_fails(self):
+        self.edit(MAP_REL, "| `policy.toml` |", "| — |")
+        self.assertFails("硬性規則缺強制機制")
+
+    def test_hard_rule_without_bypass_test_fails(self):
+        self.edit(MAP_REL, "| `tests/test_guard.py::GuardTest::test_force_push_denied` |", "| — |")
+        self.assertFails("硬性規則缺繞過測試")
+
+    def test_mechanism_file_or_needle_missing_fails(self):
+        self.edit("policy.toml", "push main", "push")
+        self.assertFails("找不到「push main」")
+        os.remove(os.path.join(self.root, "policy.toml"))
+        self.assertFails("強制機制的檔案不存在")
+
+    def test_new_hard_rule_missing_from_the_map_fails(self):
+        self.edit("skills/tdd-workflow/references/rules.md", "- 一般說明，不是規則。",
+                  "- 一般說明，不是規則。\n- 不得刪除分支（程式強制）。")
+        self.assertFails("標為硬性規則卻不在對照表")
+
+    def test_new_row_in_a_forbidden_table_missing_from_the_map_fails(self):
+        self.edit("skills/tdd-workflow/references/rules.md", "| 禁止 force push |",
+                  "| 禁止 force push |\n| `git branch -D` | 不刪分支 |")
+        self.assertFails("標為硬性規則卻不在對照表")
+
+    def test_section_under_an_enforcement_heading_is_marked(self):
+        self.assertEqual(marked_lines("## 強制方式\n說明一\n\n## 其他\n說明二\n"), [(2, "說明一")])
+
+    def test_unenforced_rule_needs_a_follow_up_issue(self):
+        self.edit(MAP_REL, "| 硬性 | `policy.toml` | `tests/test_guard.py::GuardTest::test_force_push_denied` | — |",
+                  "| 未強制 | — | — | — |")
+        self.assertFails("必須列出後續 issue")
+
+    def test_unknown_level_and_duplicate_id_fail(self):
+        self.edit(MAP_REL, "| R2 |", "| R1 |")
+        self.assertFails("ID 重複")
+        self.edit(MAP_REL, "| 硬性 | `policy.toml` |", "| 建議 | `policy.toml` |")
+        self.assertFails("等級只能是")
+
+    def test_missing_map_fails(self):
+        os.remove(os.path.join(self.root, MAP_REL))
+        self.assertFails("對照表不存在")
+
+
+if __name__ == "__main__":
+    unittest.main()
