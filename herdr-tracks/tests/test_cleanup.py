@@ -101,15 +101,35 @@ class PlanTest(unittest.TestCase):
         p = mkplan(branch="chore/herdr-templates")
         self.assertIn(["bash", PRUNE, "<ws>", "--branch", "chore/herdr-templates"], cmds(p))
 
-    def test_remote_worktree_new_layout_removed_and_empty_issue_dir_dropped(self):
+    def test_remote_worktree_new_layout_removed_then_empty_issue_dir_dropped_best_effort(self):
         p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
                    remote_worktree="work\\proj_ws\\worktree\\7\\demo")
-        item = [i for i in p["items"] if i["kind"] == "remote_worktree"]
-        self.assertEqual(len(item), 1)
-        cmd = item[0]["command"][-1]
-        self.assertIn('rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"', cmd)
-        self.assertIn('rmdir "work\\proj_ws\\worktree\\7"', cmd)          # 空的 issue 資料夾（非遞迴，非空就留下）
-        self.assertIn('work\\proj_ws\\worktree\\7\\demo', item[0]["verify"][-1])
+        kinds = [i["kind"] for i in p["items"]]
+        item = p["items"][kinds.index("remote_worktree")]
+        self.assertEqual(item["command"][-1], 'rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"')   # 主指令只管 slug，成敗由驗證決定
+        self.assertIn('work\\proj_ws\\worktree\\7\\demo', item["verify"][-1])
+        issue_dir = p["items"][kinds.index("remote_issue_dir")]
+        self.assertEqual(kinds.index("remote_issue_dir"), kinds.index("remote_worktree") + 1)
+        self.assertEqual(issue_dir["command"][-1], 'rmdir "work\\proj_ws\\worktree\\7" 2>nul')       # 非遞迴：非空會失敗而保留
+        self.assertTrue(issue_dir.get("best_effort"))
+
+    def test_remote_issue_dir_still_holding_other_trees_is_not_a_failure(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\worktree\\7\\demo")
+
+        def run(cmd):
+            if cmd[0] == "ssh" and "2>nul" in cmd[-1]:
+                return 1, "目錄不是空的"       # 同 issue 還有別的 worktree
+            return 0, ""
+        res = cleanup.execute(p, run, dry_run=False)
+        by = {r["kind"]: r["status"] for r in res["results"] if r["kind"].startswith("remote_")}
+        self.assertEqual(by["remote_worktree"], "done")
+        self.assertEqual(by["remote_issue_dir"], "done")
+
+    def test_legacy_remote_worktree_has_no_issue_dir_item(self):
+        p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box",
+                   remote_worktree="work\\proj_ws\\.worktree\\feat-7-demo")
+        self.assertFalse([i for i in p["items"] if i["kind"] == "remote_issue_dir"])
 
     def test_remote_worktree_one_level_under_worktree_is_refused(self):
         p = mkplan(machine="Win", ssh_target="<user>@<host>", remote_box="work\\.box", remote_worktree="work\\proj_ws\\worktree\\7")
