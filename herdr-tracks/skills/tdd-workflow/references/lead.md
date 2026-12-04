@@ -68,10 +68,12 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 流程（`run_issue`）
 1. 驗收（`io.verify`）：閘門（#126）與 reviewer 的 Spec／Standards 結論；blocker／major 缺重現證據或證據 SHA 不屬本 PR 的降為建議、不擋，base 已重現的記為既有問題，合併後列在最終交接留言待開後續 issue（#306，規則見 `gates.md`）
-2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`
+2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`。**合併不等使用者（#305）：** `lead.judge` 在閘門通過且審查 `pass` 時直接回傳 merge，`run_issue` 呼叫 `LeadIO.merge`（`gh pr merge <PR> --merge`）；`lead_run.py` 沒有另外的合併旗標，也沒有等待人核准的步驟。人只核准 milestone → main（#46），閘門（CI、hook、測試設定）歸人所有。
 3. 未通過 → 把回饋交給 builder 修正再驗；連續失敗超過上限（預設 3 次）就上報，不無限重試
 
 ## 上報（只有三種，見 `escalation.md`）
+非重大的事不上報（#305）：核准提示中政策未涵蓋的指令由程式分類，本機可還原者自動放行並記錄、違反 contract 或非重大者拒絕（送 `esc`，agent 自行改做法），只有固定的重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報；清單見 `boundaries.md`「未涵蓋指令的程式分類」。
+
 | 情況 | kind |
 |---|---|
 | 需要使用者決定：範圍、seam、跳過、不可逆操作（lead 無權，#124） | `needs_decision` |
@@ -145,7 +147,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 核准提示（#205）
 
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
-- **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。結束碼 3（政策未涵蓋、信任資料夾、解析不出指令）依「上報」處理，需要使用者決定。
+- **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3（重大清單、信任資料夾）依「上報」處理，需要使用者決定。
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
-- 每次判定都寫入 `<box>/approvals-<issue>.jsonl`，完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要）。讀取紀錄失敗不影響完成。
+- 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。

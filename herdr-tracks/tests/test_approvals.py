@@ -102,11 +102,13 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(v, "reject")
         self.assertIn("push", why)
 
-    def test_uncovered_command_escalates(self):
-        self.assertEqual(self.d("curl -sI https://example.com")[0], "escalate")
+    def test_uncovered_non_major_rejected_major_escalates(self):
+        # #305：非重大（對外讀取、無法判定）送 esc 讓 agent 自行改做法；只有重大清單上報
+        self.assertEqual(self.d("curl -sI https://example.com")[0], "reject")
+        self.assertEqual(self.d("sudo ls")[0], "escalate")
 
-    def test_empty_command_escalates(self):
-        self.assertEqual(self.d("")[0], "escalate")
+    def test_empty_command_rejected(self):
+        self.assertEqual(self.d("")[0], "reject")
 
     def test_trust_never_approved(self):
         v, _ = approvals.decide(self.pol, "builder", {"type": "trust"}, CTX, CWD)
@@ -150,8 +152,13 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(h.keys(), [("p9", "esc")])
         self.assertEqual(self.entries()[0]["verdict"], "deny")
 
-    def test_uncovered_sends_nothing_and_escalates(self):
+    def test_uncovered_non_major_sends_esc(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="curl -sI https://example.com"))
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+
+    def test_major_sends_nothing_and_escalates(self):
+        res, h = self.run_handle(CODEX_SCREEN.format(cmd="sudo ls"))
         self.assertEqual(res["action"], "escalate")
         self.assertEqual(h.keys(), [])
         self.assertEqual(self.entries()[0]["verdict"], "uncovered")
@@ -261,7 +268,8 @@ class CliTest(unittest.TestCase):
                 "--audit-file", audit]
         cases = ((CODEX_SCREEN.format(cmd="python3 -m unittest"), 0),
                  (CODEX_SCREEN.format(cmd="git push origin agent"), 2),
-                 (CODEX_SCREEN.format(cmd="curl -sI https://example.com"), 3),
+                 (CODEX_SCREEN.format(cmd="curl -sI https://example.com"), 2),
+                 (CODEX_SCREEN.format(cmd="sudo ls"), 3),
                  ("一般輸出", 4))
         for scr, want in cases:
             out = io.StringIO()

@@ -412,7 +412,7 @@ class Runner:
         argrole = "builder" if role == "coding" else ("tester" if role == "tester" else "reviewer")
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
-                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--audit-file", self.audit_file]
+                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--repo", self.repo, "--audit-file", self.audit_file]
         if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
@@ -433,7 +433,7 @@ class Runner:
 - builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
-- 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。改用政策允許的寫法；確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
+- 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
