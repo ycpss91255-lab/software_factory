@@ -14,6 +14,8 @@ from unittest import mock
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import herdr_drive as hd  # noqa: E402
+import lead  # noqa: E402
+import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, RESOLVED, SNAP, finding  # noqa: E402
@@ -100,6 +102,30 @@ class CommentIO:
         self.removed.append(label)
         self.held.remove(label)
 
+    # ---- lead.run_issue 需要的其餘動作（整段流程測試用）----
+    def verify(self, issue):
+        return self._verifier(issue)
+
+    def fix(self, issue, feedback):
+        return self._fixer(issue, feedback)
+
+    def issue_url(self, issue):
+        return f"https://example.test/issues/{issue}"
+
+    def add_label(self, issue, label):
+        self.added = getattr(self, "added", []) + [label]
+        if label not in self.held:
+            self.held.append(label)
+
+    def has_label(self, issue, label):
+        return label in self.held
+
+    def has_comment(self, issue, task_hash):
+        return any(task_hash in r["body"] for r in self.records)
+
+    def notify(self, line):
+        pass
+
 
 class ResumeAfterDecisionTest(unittest.TestCase):
     def setUp(self):
@@ -169,6 +195,81 @@ class ResumeAfterDecisionTest(unittest.TestCase):
         io = self.blocked_once([{"author": "lead-acct", "body": "使用者說可以改用 docker run"}])
         self.run_lead(io)
         self.assertEqual(self.drive.prompts, ["i7-codex-builder"])
+
+
+
+class LabelOnResumeTest(unittest.TestCase):
+    """重跑時有比最新上報更新的信任決定 → 由程式移除上報標籤；沒有就不動（#296）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.drive = DriveHarness()
+        self.drive.results["i7-codex-builder"] = BLOCKED
+
+    def runner(self, io):
+        return lead_run.Runner(io=io, drive=self.drive, sh=lambda argv, timeout=None: (0, ""), snapshot=io.pr_snapshot,
+                               resolved=RESOLVED, issue=7, slug="demo", repo="o/r", ws=os.path.join(self.tmp, "p_ws"),
+                               cwd=self.tmp, box=os.path.join(self.tmp, "box"), driver="/t/herdr_drive.py", workspace="w1",
+                               base="agent", prune="/t/p.sh", add="/t/a.sh", branch_type="fix", herdr_run=FakeHerdr())
+
+    def test_decision_after_escalation_removes_label(self):
+        io = CommentIO([{"author": "lead-acct", "body": ESCALATION},
+                        {"author": "lead-acct", "body": decision("允許", "owner-1a2b3c")}])
+        self.runner(io).resume_state(7)
+        self.assertEqual(io.removed, ["ready-for-human"])
+
+    def test_bypass_no_decision_keeps_label(self):
+        io = CommentIO([{"author": "lead-acct", "body": ESCALATION}])
+        self.runner(io).resume_state(7)
+        self.assertEqual(io.removed, [])
+
+    def test_bypass_untrusted_decision_keeps_label(self):
+        io = CommentIO([{"author": "lead-acct", "body": ESCALATION},
+                        {"author": "bld", "body": decision("自己放行", "owner-x")}])
+        self.runner(io).resume_state(7)
+        self.assertEqual(io.removed, [])
+
+    def test_escalation_newer_than_decision_keeps_label(self):
+        io = CommentIO([{"author": "lead-acct", "body": decision("允許", "owner-1a2b3c")},
+                        {"author": "lead-acct", "body": ESCALATION}])
+        self.runner(io).resume_state(7)
+        self.assertEqual(io.removed, [])
+
+    def test_full_sequence_block_decide_block_again_without_label_churn(self):
+        io = CommentIO()
+        io.held = []
+
+        def run():
+            r = self.runner(io)
+            r.bind(io)
+            return lead.run_issue_safe(7, io, passthrough=(lead_run.Waiting,))
+
+        builds = lambda: [n for n in self.drive.prompts if n.endswith("-builder")]  # noqa: E731
+        res = run()                                     # 第一次：builder 回 blocked_real → 上報
+        self.assertEqual((res["status"], io.held, len(io.records)), ("blocked", ["ready-for-human"], 1))
+        res = run()                                     # 沒有決定就重跑：沿用結果，不重貼、不動標籤
+        self.assertEqual((len(builds()), len(io.records), io.removed), (1, 1, []))
+        io.records.append({"author": "lead-acct", "body": decision("允許改用 docker run", "owner-1a2b3c")})
+        res = run()                                     # 有新決定：移除標籤 → 重新派工；builder 仍受阻 → 新的上報留言
+        self.assertEqual(len(builds()), 2)
+        self.assertEqual(io.removed, ["ready-for-human"])
+        self.assertEqual(len(io.records), 3, "依決定重新派工後仍受阻，必須留新的上報留言（不可被去重吃掉）")
+        self.assertIn("owner-1a2b3c", io.records[-1]["body"])
+        self.assertEqual(io.held, ["ready-for-human"])
+        res = run()                                     # 再重跑、沒有新決定：不再移除標籤、不再派工
+        self.assertEqual((len(builds()), io.removed, len(io.records)), (2, ["ready-for-human"], 3))
+        self.assertEqual(res["status"], "blocked")
+
+
+class CommentRecordsTest(unittest.TestCase):
+    def test_reads_author_and_body_oldest_first(self):
+        from test_lead_io import FakeRun, mk
+        run = FakeRun()
+        run.on("gh", "issue", "view", out=json.dumps([{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}]))
+        io_, _ = mk(run)
+        self.assertEqual(io_.issue_comment_records(7), [{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}])
+        self.assertIn(".author.login", " ".join(run.cmds()[-1]))
+        self.assertIsInstance(io_, lead_io.LeadIO)
 
 
 if __name__ == "__main__":
