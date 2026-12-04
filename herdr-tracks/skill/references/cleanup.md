@@ -7,8 +7,8 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 | 對象 | 動作 | 依據 |
 |---|---|---|
 | 本機 worktree 與本機分支 | 呼叫 `worktree-prune.sh <ws> --branch <分支>`：已併入 main 才刪；有未提交變更或未推送提交的保留並警告 | #35、#36 |
-| herdr tab（標籤 `i<n>`） | `herdr tab close`；tab 內有非本 issue 的 agent 時不關 tab，只關本 issue 的 pane，並記為未清理 | 一個 issue 一個 tab |
-| herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的 agent，關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則 |
+| herdr tab（標籤 `i<n>`） | `herdr tab close`；tab 內有 lead（它正在執行本工具）或非本 issue 的 agent 時不關 tab，只關其餘 agent 的 pane，並記為未清理；lead 與 tab 由 coordinator 在 `done` 後關閉（#233） | 一個 issue 一個 tab |
+| herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的非 lead agent，整組關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則、#233 |
 | 資料夾信任記錄 | 加 `--trust-script <trust.py>` 時，worktree 刪除之後呼叫 `trust.py --path <ws>/.worktree/<分支> --remove --apply`：只移除該 worktree 精確路徑的記錄（寫前備份），不動上層與其他路徑；失敗不中止其餘清理 | #168 |
 | 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的）；以 `--remote-worktree` 指定時，用 `rmdir /s /q` 刪遠端 `.worktree` 底下的 worktree（路徑不含 `\.worktree\` 就拒絕，絕不動 `src`） | #86、#151 |
 | driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的檔案；未關閉就保留並記為未清理 | `herdr_drive.py` |
@@ -59,19 +59,30 @@ python3 -I tools/cleanup.py --issue 7 --pr 12 ... --closed-unmerged --execute
 GH_TOKEN=$(gh auth token --user <admin帳號>) gh issue comment <n> -R <org>/<repo> --body-file <box>/i<n>.cleanup.md
 ```
 
-## 完成即關閉、不保留（#188）
-issue 完成後，與它相關的 herdr agent、pane、tab 全部關閉，不留閒置：
+## 完成即關閉、整組一次關閉（#188、#233）
+issue 完成後，與它相關的 herdr agent、pane、tab 全部關閉，不留閒置。**關閉時機是 issue 的 PR 關閉（合併或關閉）之後整組一次關閉，不做階段性關閉**：builder、tester、reviewer、researcher 在階段結束只寫交接，不關 agent（#188 原本的階段結束關閉已移除）；退回修正沿用同一個 builder（`herdr_drive` 以 `herdr agent prompt` 送回新任務，agent 已不在才重啟），reviewer 與 tester 的後續輪次同樣回到原本的 agent。
+
+### 收尾順序
+PR 合併後，lead 依序做（`lead.run_issue` 的收尾；PR 已關閉的放棄情形見下）：
+
+1. 先關閉：`cleanup.py` 整組關閉該 issue 所有 `i<n>-*` 的 builder、tester、reviewer、researcher agent 與 pane（先關，避免 agent 的工作目錄在 worktree 內占用檔案）。lead 不關自己，tab 內有 lead 時 tab 也保留。
+2. 同一個 `cleanup.py`：刪 worktree 與本機分支、移除信任記錄。
+3. 留清理留言（含關閉後仍存在的 agent 的驗證結果）。
+4. lead 回報 `done`；coordinator 收到後關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
+5. 驗證：`herdr agent list`、`herdr tab list` 沒有 `i<n>-` 前綴的 agent 與 `i<n>` 標籤的 tab（遠端用 `--machine` 同樣檢查）；仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。
 
 | 時機 | 誰關 | 關什麼 |
 |---|---|---|
-| 階段結果收齊後 | `lead_run.py` | 剛完成的 builder、tester、reviewer 的 agent pane（只關名稱完全相符者）；退回修正需要時由 herdr_drive 重新啟動 |
-| 本 issue 清理時 | `cleanup.py` | 本 issue 的其餘 pane 與 tab；結束後再讀一次 agent 清單，列出殘留 |
-| 收到 `done` 回報後 | coordinator | lead 與 `i<n>` tab（lead 無法關閉自己） |
-| 收到 `blocked`、`needs-decision` | 不關 | 保留 lead 與 tab，等使用者決定 |
+| PR 合併後的清理 | `cleanup.py`（lead 執行） | 本 issue 非 lead 的所有 agent 與 pane；結束後再讀一次 agent 清單，列出殘留 |
+| 收到 `done` 回報後 | coordinator | lead 與 `i<n>` tab，並驗證無殘留 |
+| 收到 `blocked`、`needs-decision` | 不關 | 整組保留（含 tab），等使用者決定；狀態表的「資源」欄標示「保留」與原因 |
 
-關閉後依命名（`i<n>-` 前綴、`i<n>` 標籤）檢查 `herdr agent list` 與 `tab list`，仍有殘留就重試一次，仍在的記在狀態表（`closed.residual`）與清理留言「關閉後仍存在的 agent」。不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
+### 例外：blocked、needs-decision 與放棄 issue
+- blocked、needs-decision（含疑似卡住、疑似異常）時整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent（`--ignore-pr` 見 `lead.md`）。
+- **放棄 issue：** PR 已關閉未合併且決定不做時，先在 issue 留言記錄放棄與原因，再以同一組工具整組關閉：`cleanup.py ... --closed-unmerged --execute`（關非 lead 的 agent 與 pane、刪 worktree 與信任；條件見上方 #217），再 `coordinator.py sweep --state <狀態檔> --done <n> --close` 關閉 lead 與 tab 並驗證無殘留。
 
-孤兒掃描：`coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成的 issue。
+### 孤兒掃描
+`coordinator.py sweep --state <狀態檔>` 預設只列出已完成卻還存在的 agent 與 tab，加 `--close` 才關閉並記錄；`--done 7,9` 可補上呼叫端已確認完成（含放棄）的 issue。進行中、被擋、需要決定的 issue 不會被列入。只依命名比對（`i<n>-` 前綴、`i<n>` 標籤；`i3` 不會誤中 `i31`），不動其他 issue 或使用者自己開的 tab（tab 內有別人的 agent 時只關本 issue 的 pane）。
 
 ## 與自動清理的分工
 #37（`post-merge` hook）與 #38（`gh pr merge` 後同步 `src`）實作後會自動觸發本機 worktree 的清理；herdr 資源與清理留言仍由本工具負責。
