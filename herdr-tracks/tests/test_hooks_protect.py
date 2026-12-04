@@ -37,3 +37,16 @@ class ProtectHookTests(unittest.TestCase):
                 verdict, reason = decide(command)
                 self.assertEqual(verdict, "deny")
                 self.assertIn("主線", reason)
+
+    def test_force_push(self):
+        self.assertEqual(
+            decide("git push --push-option +example origin feature/topic"), ("allow", "")
+        )
+        for command in (
+            "git push --force origin feature/topic",
+            "git push -vf origin feature/topic",
+            "git push origin feature/topic --force-with-lease=feature/topic",
+            "git push --repo origin +HEAD:feature/topic",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(decide(command), ("deny", "禁止 force push"))
