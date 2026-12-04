@@ -38,11 +38,19 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 ## 每輪重啟（#247）
 reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 agent**（新 session，不帶上一輪對話，避免被上一輪判斷錨定）；包含退回修正後的下一輪。builder 沿用同一個 agent 與 session（續跑，保留實作 context）。這由 `lead_run.py` 的程式強制（`use/round_restart.py`），沒有續用上一輪 reviewer 或 tester 的路徑，不靠文字約定。
 - **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartFailed`，`verify` 回傳阻礙，`lead.judge` 以 `unrecoverable` 上報，issue 加 `ready-for-human`，issue team 保留。上報訊息只寫角色與 pane（不含 CLI 名稱，交接區塊不得有 agent 名稱，#24）；完整名稱只在狀態檔與每輪留言的敘述。
+- **同時派出（#317）：** 每輪的 tester、reviewer-spec、reviewer-standards 同時派出：`Runner.verify` 先以 `herdr_drive --poll-s 0` 逐一交派（只交派不等；交派依序以免同時改 issue team 版面），三位都在跑之後才逐一以完整輪詢等結果。某一位仍在跑（結束碼 4 等待中）時其他位已在工作，重跑只繼續等待，不重複交派。
 - **名稱與識別：** 第 1 輪沿用 `i<n>-<agent>-review-spec`、`-review-standards`、`-tester`；第 2 輪起加 `-r<輪次>`（例如 `i7-claude-review-spec-r2`）。識別是 `spec-r2`、`standards-r2`、`tester-r2`（不含 agent 或模型名稱，#24），寫入審查任務、狀態檔與 issue 留言。**派工後** `confirm_fresh` 再確認新 agent 的 session 不同於先前任何一輪，且（herdr 有提供啟動時間時）不早於本輪開始；不符就不採用這一輪的結果並上報（herdr 目前沒有啟動時間欄位，所以主要靠 session 與本輪開始時間記錄）。
 - **狀態檔：** `<box>/lead-<n>.state.json` 的 `rounds` 記每輪的開始時間、各面向的識別、名稱、pane、session，以及被取代的上一輪 agent 與關閉結果；與 `fix_rounds` 合併寫入，互不覆蓋。重跑（結束碼 4 處理後以相同指令重跑）時輪次不變：本輪已重啟過就**不再動任何 agent**，不會關掉正在工作的 reviewer。
 - **交接留言：** 每輪開始時 lead 在 issue 留一則留言（交接區塊 `phase=review`、`role=supervisor`，內文列出新 agent 的識別與名稱、被取代的舊 agent 與關閉結果，結尾機器標記 `<!-- herdr-tracks:review-round:<輪次> pr=<PR> spec=spec-r<輪次> … -->`，綁定 PR；同一輪不重貼）。輪次以 GitHub 為準（#210）：狀態檔遺失時，同一個 PR 的標記已到第 N 輪，這一輪就不低於 N（不會因為狀態檔不見而倒退被擋）；換 PR 重做（`--ignore-pr`）時舊 PR 的標記不算。驗證（輪次與 agent 識別不得與上一輪相同）：標記的識別必須與輪次相符、輪次不得倒退或重複，狀態檔相鄰兩輪同一面向的名稱、識別、session 不得相同（`round_restart.marker_problems`、`sequence_problems`）；違反就不派工並上報。
 - **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`，閘門或審查連續失敗超過上限仍照上方「上報」以 `unrecoverable`（`ready-for-human`）上報。
 - **整組關閉的關係：** 每輪取代關閉是 `cleanup.md`「完成即關閉、整組一次關閉」（#233）唯一的例外；PR 關閉後的整組關閉仍關閉最後一輪的 agent 與 builder，並一起刪位置表。
+
+## 審查結果綁定 patch-id（#307）
+審查結果綁定 PR diff 的 patch-id：只是 merge 進基底分支、diff 內容沒變時沿用原審查結果，不重開 reviewer 與 tester；內容一變就照「每輪重啟（#247）」重審。由 lead 程式判定（`Runner.reuse_round`、`round_restart.patch_id`／`reusable_verdict`），不靠文字約定。
+- **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
+- **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
+- **比對：** 閘門通過、重啟檢查之前先比對：rnd 之前最近一輪有結果的記錄，同一個 PR 且 patch-id 相同就沿用該輪結果（含退回的回饋），本輪記錄 `reused_from`，不關閉、不啟動任何 reviewer 或 tester，並在 issue 留沿用的交接留言（`phase=review`、`role=supervisor`，說明沿用哪一輪與 patch-id，機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`；不是 `review-round` 標記，這一輪沒有啟動 agent）。只看最近一輪：內容改過又改回原樣仍要重審。
+- **不沿用：** patch-id 不同、PR 不同、算不出來（worktree 不在、不是 git repo、找不到基底、diff 為空）一律走每輪重啟；狀態檔遺失時沒有可比對的記錄，也走重啟。重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。沿用之後的下一輪重啟，被取代的 agent 記為實際執行的那一輪。沿用的退回仍計入 `fix_rounds` 上限。
 
 ## 啟動（全部用 herdr）
 一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。

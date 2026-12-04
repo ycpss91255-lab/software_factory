@@ -64,17 +64,17 @@ remote_home = "C:/Users/<user>"
 - 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
 - 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR；沒寫的角色用預設值。
 - 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `use/roles.py` 的 `load_roles` 丟出清楚的錯誤。agent 名稱先去頭尾空白、轉小寫並解析別名（`claude-code`、`anthropic` → `claude`；`codex-cli`、`openai` → `codex`；`antigravity`、`google` → `agy`）；空值與非字串一律是設定錯誤（#308）。
-- **reviewer 與 builder 須使用不同廠牌的 CLI（#308）**：`review` 與 `coding` 解析後同廠牌（含沒寫 `review` 而沿用預設 `claude`、`coding` 又設成 `claude` 的情況）時，預檢「廠牌分離：coding≠review」為 ✗ 並說明兩者都是哪個 agent；`roles.py` 的輸出多一個 `vendor_violations`，非空時結束碼 1、workflow 拒絕執行（連 dry-run 也一樣）。兩位 reviewer（spec、standards）與 tester 都沿用 `review` 的 agent，所以「至少一位不同」與「兩位都不同」目前是同一個判斷；日後若開放各 reviewer 分別指定 agent，建議兩位都須與 builder 不同廠牌。
+- **reviewer 與 builder 須使用不同廠牌的 CLI（#308）**：`review` 與 `coding` 解析後同廠牌（含沒寫 `review` 而沿用預設 `claude`、`coding` 又設成 `claude` 的情況）時，預檢「廠牌分離：coding≠review」為 ✗ 並說明兩者都是哪個 agent；`roles.py` 的輸出多一個 `vendor_violations`，非空時結束碼 1、`lead_run.py` 拒絕執行（連 `--dry-run` 也一樣，結束碼 1）。兩位 reviewer（spec、standards）與 tester 都沿用 `review` 的 agent，所以「至少一位不同」與「兩位都不同」目前是同一個判斷；日後若開放各 reviewer 分別指定 agent，建議兩位都須與 builder 不同廠牌。
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
-- 流程腳本（Workflow）把角色接到 `--kind` 的部分屬於 #89，尚未完成。
+- `lead_run.py` 依解析結果以 `herdr_drive.py --kind` 啟動各角色的 agent。
 
 ## model 與 effort（#117）
 
-- 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）與 `driver`（workflow 的薄驅動）。
-- **沒指定（沒寫或空字串）就用該 agent 的預設值，不傳任何參數**；薄驅動的預設是 sonnet／low，由 workflow 的 `agent()` 呼叫帶入。
+- 每個角色都可以在 `[agents.<角色>]` 指定 `model` 與 `effort`；角色名為 `coding`、`supervise`、`review`、`triage`、`research`，加上 `tester`（沿用 `review` 的 agent）。`driver`（原 JS 流程腳本的薄驅動）已移除（#316）；`[agents]` 底下沒有程式使用的鍵（含舊的 `driver`）不是設定錯誤，只在標準錯誤警告一行並忽略。
+- **沒指定（沒寫或空字串）就用該 agent 的預設值，不傳任何參數**。
 - 旗標以各 CLI 的 `--help` 實查（對照見 `agents.md`）：claude、agy 支援 model 與 effort；codex 只支援 model，**effort 旗標未確認，指定會被預檢擋下**，不靜默忽略。
-- `use/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，workflow 依角色接到 driver 指令（`--model`、`--effort`）、builder 的啟動參數與薄驅動。
+- `use/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，`lead_run.py` 依角色接到 `herdr_drive.py` 指令（`--model`、`--effort`）與 builder 的啟動參數。
 - 預檢逐角色檢查設定是否被該 agent 支援；全部未指定時只顯示一列資訊「全部使用各 agent 的預設值」。
 - 使用者什麼都沒輸入時的詢問流程與建議值見 tdd-workflow-init skill 的 `references/init-settings.md`。
 

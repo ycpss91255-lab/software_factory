@@ -1,6 +1,5 @@
 """建立前格式檢查接進流程（#228）：lead 啟動前檢查 issue 內文、builder 開 PR 前檢查描述、政策放行檢查指令。"""
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,7 +9,6 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
-from test_workflow import ACCTS, HARNESS, SCRIPT, base_args, steps  # noqa: E402
 
 SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"
 FORM_RENDERED = ("### 任務目標\n\n做 demo\n\n### 內容\n\n新增 demo\n\n### Test seams\n\n- 介面X｜抓得到：A｜抓不到：B\n\n"
@@ -59,13 +57,6 @@ class BuilderPrLintTextTest(unittest.TestCase):
         self.assertIn("body_lint.py pr", t)
         self.assertIn("commit_lint.py", t)
         self.assertLess(t.index("body_lint.py pr"), t.index("gh pr create") if "gh pr create" in t else len(t))
-
-    @unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
-    def test_workflow_builder_task_runs_body_lint_before_pr(self):
-        import json
-        out = json.loads(subprocess.run(["node", HARNESS, SCRIPT, json.dumps(base_args(accounts=dict(ACCTS)))],
-                                        capture_output=True, text=True).stdout)
-        self.assertIn("body_lint.py pr", steps(out)["i7-claude-supervisor"]["task"])
 
 
 class PolicyAllowsLintTest(unittest.TestCase):

@@ -1,7 +1,5 @@
 """#127：產出語言由使用者在設定檔指定；機器可讀區塊的鍵名固定英文，不受語言設定影響。"""
-import json
 import os
-import subprocess
 import sys
 import unittest
 
@@ -10,7 +8,6 @@ sys.path.insert(0, HERE)
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import preflight  # noqa: E402
 import roles  # noqa: E402
-import test_workflow as tw  # noqa: E402
 
 
 class LoadLanguageTest(unittest.TestCase):
@@ -70,40 +67,6 @@ class PreflightLanguageTest(unittest.TestCase):
         rows = self._rows({"language": {"default": "中文"}})
         self.assertFalse(rows[0][0])
         self.assertTrue(rows[0][3])
-
-
-@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "需要 node")
-class WorkflowLanguageTest(unittest.TestCase):
-    def _task(self, language=None):
-        cfg = {"forge": {"accounts": tw.ACCTS, "repo": "o/r"}}
-        if language:
-            cfg["language"] = language
-        args = tw.base_args()
-        args["resolved"] = roles.resolve_all(cfg)
-        rc, out, err = tw.run(args)
-        assert rc == 0, (out, err)
-        return tw.steps(out)["i7-claude-supervisor"]["task"], out
-
-    def test_default_is_traditional_chinese(self):
-        task, _ = self._task()
-        self.assertIn("所有 GitHub 文字用繁體中文", task)
-
-    def test_english_setting(self):
-        task, _ = self._task({"default": "en"})
-        self.assertIn("All GitHub text in English", task)
-        self.assertNotIn("所有 GitHub 文字用繁體中文", task)
-
-    def test_unknown_tag_is_used_verbatim(self):
-        task, _ = self._task({"default": "fr"})
-        self.assertIn("fr", task)
-
-    def test_machine_keys_do_not_depend_on_language(self):
-        keys = {}
-        for lang in ("zh-TW", "en"):
-            _, out = self._task({"default": lang})
-            keys[lang] = sorted(out["result"]["plan"]["steps"][0])
-        self.assertEqual(keys["zh-TW"], keys["en"])
-        self.assertIn("ghUser", keys["en"])
 
 
 if __name__ == "__main__":

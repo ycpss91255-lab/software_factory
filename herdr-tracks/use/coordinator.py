@@ -512,13 +512,87 @@ def _team_box(a):
     return herdr_drive.default_box(ws) if ws else None
 
 
-def main(argv=None, run=None, launcher=None, now=None, git=None):
+# ---- 以 token 換時間（#317）：批次派工與 expand ----
+BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "coordinator", "box")
+
+
+def _default_gh(cfg):
+    import lead_io
+    io = lead_io.LeadIO(cfg["forge"]["repo"], cfg["forge"]["accounts"]["lead"])
+    return io.gh
+
+
+def expand_plan(state, gh=None, resources=None):
+    """佇列中現在能開工的 issue（不派工）；佇列是空的就不查 GitHub。Stop hook 與 expand --dry-run 共用。"""
+    import expand
+    q = expand.load_queue(state)
+    if not any(e.get("status") == "queued" for e in q["issues"].values()):
+        return {"ready": [], "deferred": [], "skipped": [], "capacity": None}, q
+    import tomllib
+    with open(q["options"]["config"], "rb") as f:
+        cfg = tomllib.load(f)
+    gh = gh or _default_gh(cfg)
+    rows = StatusTable.load(state).rows
+    live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
+    held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
+            for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
+    return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
+
+
+def run_expand(a, run, launcher, ts, gh, resources):
+    """dispatch --issues：排入佇列後展開；expand：只展開。能開工的 issue 逐一以單一 issue 的 dispatch 啟動
+    （同一套預檢與失敗清理），單一失敗不影響其他；全部試過才以非零結束碼回報失敗。"""
+    import expand
+    if a.cmd == "dispatch":
+        try:
+            specs = expand.parse_specs(a.issues)
+        except ValueError as e:
+            _emit({"error": str(e)})
+            return 1
+        q = expand.load_queue(a.state)
+        expand.enqueue(q, specs, {k: getattr(a, k, None) for k in BATCH_OPTIONS})
+        expand.save_queue(a.state, q)
+    try:
+        p, q = expand_plan(a.state, gh, resources)
+    except Exception as e:  # noqa: BLE001  設定或 gh 帳號有誤：不派工
+        _emit({"error": f"無法計算可展開的 issue：{str(e)[:200]}"})
+        return 1
+    summary = {"ready": [n for n, _, _ in p["ready"]], "dispatched": [], "failed": [], "deferred": p["deferred"],
+               "skipped": p["skipped"], "capacity": p["capacity"]}
+    if not getattr(a, "dry_run", False):
+        for x in p["skipped"]:   # 不再排隊：已關閉的標 closed，其餘（進行中、保留、完成）回到 dispatched，保留預估檔案
+            q["issues"][x["issue"]]["status"] = "closed" if x["reason"] == "closed" else "dispatched"
+        if p["skipped"]:
+            expand.save_queue(a.state, q)
+        o = q["options"]
+        for n, slug, files in p["ready"]:
+            argv = ["dispatch", "--config", o["config"], "--issue", str(n), "--slug", slug, "--ws", o["ws"], "--cwd", o["cwd"],
+                    "--state", a.state]
+            for k in ("base", "branch_type", "machine", "workspace", "coordinator", "box"):
+                if o.get(k) is not None:
+                    argv += ["--" + k.replace("_", "-"), o[k]]
+            try:
+                rc = main(argv, run=run, launcher=launcher, now=ts)
+            except Exception as e:  # noqa: BLE001  單一 issue 的意外不影響其他
+                _emit({"error": str(e)[:300], "blocked": n})
+                rc = 1
+            q["issues"][n].update(status="dispatched" if rc == 0 else "failed", files=files, retry=False)
+            expand.save_queue(a.state, q)
+            summary["dispatched" if rc == 0 else "failed"].append(n)
+    _emit({"expand": summary})
+    return 1 if summary["failed"] else 0
+
+
+def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
     d.add_argument("--config", required=True)
-    d.add_argument("--issue", type=int, required=True)
-    d.add_argument("--slug", required=True)
+    one = d.add_mutually_exclusive_group(required=True)
+    one.add_argument("--issue", type=int)
+    one.add_argument("--issues", help="一次派出多個 issue：<編號>[:<slug>],…；先排入佇列再 expand（#317）")
+    d.add_argument("--slug", help="--issue 時必填")
     d.add_argument("--ws", required=True)
     d.add_argument("--cwd", required=True)
     d.add_argument("--base", default=None, help="明確指定 base 分支；沒給就由 lead_run.py 解析 repo 預設分支")
@@ -544,7 +618,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None):
     sw.add_argument("--done", default="", help="額外指定已完成的 issue（逗號分隔）；呼叫端自行確認")
     sw.add_argument("--close", action="store_true", help="關閉並記錄（預設只列出）")
     sw.add_argument("--machine")
-    for p in (d, st, w, r, sw):
+    ex = sub.add_parser("expand", help="計算並派出佇列中所有現在能開工的 issue（相依、檔案重疊、資源；#317）")
+    ex.add_argument("--dry-run", action="store_true", help="只列出會派出哪些 issue，不派工")
+    for p in (d, st, w, r, sw, ex):
         p.add_argument("--state", required=True, help="狀態表存檔路徑")
     for p in (d, st, r, sw):
         p.add_argument("--box", help="issue team 位置表所在的 box（預設 <ws>/.box；整組關閉時刪除位置表，#271）")
@@ -557,7 +633,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None):
     st.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC",
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
     a = ap.parse_args(argv)
+    if a.cmd == "dispatch" and a.issue is not None and not a.slug:
+        ap.error("--issue 需要 --slug")
+    if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
+        ap.error("--no-behavior、--skip-issue-lint 只適用單一 --issue（各 issue 不同，批次不轉傳）")
     ts = now if now is not None else time.time()
+    if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):   # 以 token 換時間（#317）：批次與 expand
+        return run_expand(a, run, launcher, ts, gh, resources)
     t = StatusTable.load(a.state)
 
     if a.cmd == "dispatch":
