@@ -37,6 +37,7 @@ import preflight  # noqa: E402
 import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
+import round_restart  # noqa: E402
 import seams  # noqa: E402
 import use_check  # noqa: E402
 import wtlayout  # noqa: E402
@@ -97,6 +98,9 @@ class Waiting(Exception):
 
 class DriveFailed(RuntimeError):
     pass
+
+
+RestartFailed = round_restart.RestartFailed   # 每輪重啟失敗（#247）：舊 agent 關不掉或偵測到沿用，不派工
 
 
 SEAM_FORMAT_HINT = ("格式：每個 seam 一行，三個欄位都必填：`介面｜抓得到：<能抓到的問題>｜抓不到：<抓不到的問題>`，"
@@ -239,17 +243,19 @@ class Runner:
     def builder_name(self):
         return f"i{self.n}-{self.roles['coding']}-builder"
 
-    def reviewer_name(self, axis):
-        return f"i{self.n}-{self.roles['review']}-{'review-' + axis if axis != 'tester' else 'tester'}"
+    def reviewer_name(self, axis, rnd=1):
+        """reviewer／tester 每輪是全新 agent（#247）：第 1 輪 i<n>-<cli>-review-spec，第 2 輪起加 -r<輪次>；builder 名稱不隨輪次變。"""
+        return round_restart.agent_name(self.n, self.roles["review"], axis, rnd)
 
-    def steps(self):
-        out = [{"name": self.builder_name(), "kind": self.roles["coding"], "gh_user": self.acct.get("builder"), "role": "coding"}]
-        for axis in ("spec", "standards", "tester"):
+    def steps(self, rnd=1):
+        out = [{"name": self.builder_name(), "kind": self.roles["coding"], "gh_user": self.acct.get("builder"), "role": "coding",
+                "axis": None}]
+        for axis in round_restart.AXES:
             if axis == "tester" and not self.acct.get("tester"):
                 continue
             user = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
-            out.append({"name": self.reviewer_name(axis), "kind": self.roles["review"], "gh_user": user,
-                        "role": "tester" if axis == "tester" else "review"})
+            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.roles["review"], "gh_user": user,
+                        "role": "tester" if axis == "tester" else "review", "axis": axis})
         return out
 
     # ---- 驅動 ----
@@ -284,7 +290,8 @@ class Runner:
         except ValueError:
             raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）")
         if rc == 0:
-            return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）
+            return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）。
+            # 例外：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester 再啟動全新的（#247，round_restart.start_round）
         if rc == 3:
             raise Waiting("blocked", data.get("screen", ""), self.approve_cmd(name, kind, role))
         if rc == 5:
@@ -363,7 +370,9 @@ class Runner:
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
         common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
-                  f"第 {self.ctx['round']} 輪審查。你用全新的 context 審查，不參考其他 reviewer 的結論；結果只回報本面向。\n")
+                  f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
+                  f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
+                  f"交接留言引用上面的識別，不要寫 agent 或模型名稱。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
                              "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
@@ -455,15 +464,50 @@ class Runner:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
+            rnd = self.ctx["round"]
+            steps = self.steps(rnd)[1:]
+            self.start_round(rnd, steps)   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
             results = []
-            for s in self.steps()[1:]:
-                axis = "tester" if s["role"] == "tester" else s["name"].rsplit("review-", 1)[-1]
+            for s in steps:
                 results.append(self._step(s["name"], s["kind"], s["gh_user"], s["role"],
-                                          self.review_task(axis, self.ctx["pr"]), FIND_SCHEMA))
+                                          self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
+                round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
+                                            workspace=self.workspace)
             ok, fb = review_result(results)
             return {"gates_ok": True, "review": "pass" if ok else "return", "feedback": fb}
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
+        except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
+            return {"blocker": f"每輪重啟失敗：{e}"}
+
+    # ---- 每輪重啟（#247）----
+    def _issue_comments(self):
+        fn = getattr(self.io, "issue_comments", None)
+        try:
+            return list(fn(self.n)) if fn else []
+        except Exception:  # noqa: BLE001 - 取不到留言時以狀態檔為準
+            return []
+
+    def start_round(self, rnd, steps):
+        """每輪派工前的重啟檢查：先確認 issue 上的輪次標記沒有倒退或重複，再關舊的、驗證無殘留，最後在 issue 留該輪交接留言。
+        任何一步不通過都丟 RestartFailed，不派工。本輪已重啟過（重跑）就不再動任何 agent，也不重貼留言。"""
+        names = {s["axis"]: s["name"] for s in steps}
+        comments = self._issue_comments()
+        problems = round_restart.marker_problems(round_restart.parse_markers(comments) +
+                                                 [(rnd, {a: round_restart.identity(a, rnd) for a in names})])
+        if problems:
+            raise RestartFailed("；".join(problems))
+        info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
+                                         workspace=self.workspace)
+        problems = round_restart.sequence_problems(round_restart.read_state(self.box, self.n))
+        if problems:
+            raise RestartFailed("；".join(problems))
+        if info["resumed"] or any(m[0] == rnd for m in round_restart.parse_markers(comments)):
+            return
+        try:
+            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"]))
+        except Exception as e:  # noqa: BLE001 - 留言失敗不擋審查；識別已記在狀態檔
+            print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
 
     # ---- 續跑（#210）：從 GitHub 的既有狀態判定階段，不依賴本機記憶 ----
     def _state_path(self):
@@ -478,11 +522,7 @@ class Runner:
             return 0
 
     def _save_rounds(self, n):
-        os.makedirs(self.box, exist_ok=True)
-        tmp = self._state_path() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"fix_rounds": n}, f)
-        os.replace(tmp, self._state_path())
+        round_restart.update_state(self.box, self.n, fix_rounds=n)   # 合併寫入：不抹掉每輪的 agent 識別記錄（#247）
 
     def _load_ignores(self):
         """讀 issue 留言；先前以 --ignore-pr 放棄的舊 PR 記錄在留言，重跑不必再帶參數（#216）。回傳留言內文清單。"""

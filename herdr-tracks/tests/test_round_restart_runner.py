@@ -70,7 +70,7 @@ class Setup:
         self.tmp = tempfile.mkdtemp()
         self.box = os.path.join(self.tmp, "box")
         self.fh = FakeHerdr()
-        tl.ensure_slot("i7", "lead", self.box, run=self.fh)
+        self.fh.add_agent("i7-claude-lead", tl.ensure_slot("i7", "lead", self.box, run=self.fh)["pane_id"])
         self.drive = LayoutDrive(self.fh, self.box)
         self.io = RecIO(comments)
         extra = {"resolved": resolved} if resolved else {}
