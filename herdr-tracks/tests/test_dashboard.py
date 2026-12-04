@@ -467,12 +467,50 @@ class CliTest(Base):
             self.assertIn("error", buf.getvalue())
 
 
+class ResourceIntervalTest(Base):
+    """資源取樣間隔可設定，預設 60 秒（連續 3 次取樣 → 約 3 分鐘內通知）。"""
+
+    def _run(self, extra):
+        d = D()
+        calls = []
+        orig = d.resources_sample
+        d.resources_sample = lambda cfg, **kw: calls.append(cfg) or {"hosts": []}
+        self.addCleanup(setattr, d, "resources_sample", orig)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = coordinator.main(["dashboard", "--state", self.state, "--ws", self.ws, "--iterations", "3",
+                                   "--interval", "0", "--no-desktop", *extra], run=FakeHerdr(), now=1100)
+        return rc, calls, buf.getvalue()
+
+    def test_default_resource_interval_is_60s(self):
+        import argparse
+        p = argparse.ArgumentParser()
+        D().add_args(p)
+        self.assertEqual(p.parse_args(["--state", "s"]).resource_interval, 60)
+        self.assertEqual(p.parse_args(["--state", "s", "--resource-interval", "20"]).resource_interval, 20)
+        rc, calls, _ = self._run([])
+        self.assertEqual((rc, len(calls)), (0, 1))          # 同一時刻 3 次刷新：60 秒內只取樣一次
+
+    def test_resource_interval_zero_samples_every_tick(self):
+        rc, calls, _ = self._run(["--resource-interval", "0"])
+        self.assertEqual((rc, len(calls)), (0, 3))
+
+    def test_negative_resource_interval_is_rejected(self):
+        rc, calls, out = self._run(["--resource-interval", "-1"])
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("error", out)
+
+    def test_expandable_count_is_labelled_without_dependencies(self):
+        text, _ = self.tick(FakeHerdr(), 1100, providers={"expand": lambda sample, live: "排隊 2、名額 n/a"})
+        self.assertIn("可展開數（未含相依判斷）：排隊 2", text)
+
+
 class DocsTest(unittest.TestCase):
     def test_coordinator_md_documents_dashboard(self):
         p = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow", "references", "coordinator.md")
         text = open(p, encoding="utf-8").read()
         for needle in ("#324", "coordinator.py dashboard", "metrics.jsonl", "--interval", "n/a", "resources.collect",
-                       "不重複通知 lead 已回報", "recovered"):
+                       "不重複通知 lead 已回報", "recovered", "--resource-interval", "未含相依判斷"):
             self.assertTrue(needle in text, f"coordinator.md 缺少 {needle}")
 
 
