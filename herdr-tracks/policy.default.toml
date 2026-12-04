@@ -53,6 +53,10 @@ reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
 [[commands.deny]]
 pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
+# ---- 測試指令（#295）：全套測試照原樣跑，不得隱藏警告；-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings 一律拒絕 ----
+[[commands.deny]]
+pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*PYTHONWARNINGS=|^(?:\S*/)?python[\d.]*(?=\s.*\s-m\s*(?:unittest|pytest)\b).*?\s-[A-Za-z]*W|^(?:(?:\S*/)?python[\d.]*\s+(?:\S+\s+)*?-m\s*pytest|(?:\S*/)?pytest)\b.*(?:\s-[A-Za-z]*W|\s-p\s*no:warnings|\s--disable-warnings|filterwarnings)'
+reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings）；請照原樣跑全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
 reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"

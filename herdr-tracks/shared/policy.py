@@ -221,6 +221,8 @@ def _scan(cmd):
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
+        elif (ch == "&" and ((buf and buf[-1] in "<>") or cmd.startswith(">", i + 1))) or (ch == "|" and buf and buf[-1] == ">"):
+            buf.append(ch)   # 重新導向 2>&1、>&、<&、&>、&>>、>| 不是串接（#295）；跳脫的 \> 是兩字元元素，不算
         elif ch in "&|":
             segs.append("".join(buf)); buf = []
             if i + 1 < len(cmd) and cmd[i + 1] == ch:
