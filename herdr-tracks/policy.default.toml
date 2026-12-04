@@ -129,7 +129,7 @@ pattern = '\bgit\s+(?:config\b.*user\.email\s+(?!\S*users\.noreply\.github\.com)
 reason = "不得改寫 commit 身分為非 noreply 信箱，或改 remote"
 [[commands.deny]]
 pattern = '\bgit\s+(?:-C\s+\S+\s+)*-c\s*user\.'
-reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，直接 git commit 即可（#222）"
+reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，commit 一律用 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>（#222、#303）"
 [[commands.deny]]
 pattern = '(?:^|\s)(?:tee|cp|mv|touch|ln|install|truncate|dd|sed|perl|rm|rmdir|mkdir|chmod|chown)\b.*\.herdr-tracks|>\s*\S*\.herdr-tracks'
 reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/init/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
@@ -141,7 +141,27 @@ pattern = '^(?:(?:env|nohup|time|nice|sudo|exec|command|setsid|timeout|xargs|std
 reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/init/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
 [[commands.deny]]
 pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)\S*\.box/\S+'
-reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；commit 只用單純的 git add <paths> 與 git commit（#222）"
+reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；builder 先 git add <paths>，再以 commit_tdd.py 提交（訊息檔可放 .box，腳本不行；#222、#303）"
+
+# ---- commit（#303）：builder 的 commit 只經固定參數的 commit_tdd.py（訊息檔在 <ws>/.box、先過 commit_lint、身分固定 noreply、
+# 不帶 --amend／--no-verify／-a）。多行 git commit -m 在核准畫面會被截斷，看不到完整指令，所以 builder 一律不直接 git commit ----
+[[commands.deny]]
+pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+commit\b'
+reason = "builder 的 commit 只用 commit_tdd.py（政策檔 herdr-tracks/policy.default.toml，#303）：先 git add <paths>，訊息寫進 <ws>/.box 的檔案（範本 templates/commit-*.txt），再執行 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>；不直接 git commit（-m 多行訊息在核准畫面會被截斷）"
+roles = ["builder"]
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b(?=.*\s-(?!-worktree(?:=|\s|$)|-message-file(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
+reason = "commit_tdd.py 只收 --worktree 與 --message-file（政策檔 herdr-tracks/policy.default.toml，#303）：沒有 --amend、--no-verify、-a、--allow-empty、-m 或指定作者的參數，也不得以環境變數前綴改身分"
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
+reason = "commit_tdd.py 只給會修改 worktree 的角色（builder 等）提交；coordinator、reviewer、researcher 不 commit。規則見政策檔 herdr-tracks/policy.default.toml（#303）"
+roles = ["coordinator", "reviewer", "researcher"]
+
+# ---- 改檔（#303）：worktree 的變更一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit／Write），diff 完整可審；
+# sed -i、perl -i 原地改檔（含 -i.bak、-Ei、--in-place、env／xargs 前綴、find -exec）一律拒絕，唯讀的 sed -n、perl -ne 不在此限 ----
+[[commands.deny]]
+pattern = '^(?:(?:env|nohup|time|nice|command|xargs|stdbuf|timeout|sudo)\s+(?:\S+\s+)*?)?(?:\S*/)?(?:g?sed\s(?:.*\s)?(?:-[A-Za-z]*i|--in-place\b)|perl\s(?:.*\s)?-[A-Za-z0-9]*i)|\s-exec(?:dir)?\s+(?:\S*/)?(?:g?sed\s(?:.*\s)?(?:-[A-Za-z]*i|--in-place\b)|perl\s(?:.*\s)?-[A-Za-z0-9]*i)'
+reason = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）（政策檔 herdr-tracks/policy.default.toml，#303）：不得以 sed -i、perl -i 原地改檔，改動要以完整 diff 呈現；唯讀的 sed -n、perl -ne 不在此限"
 
 # ---- 指令：allow（需 deny 與內建檢查都通過）----
 # roles 省略＝所有角色；可寫的角色：lead、builder、tester、reviewer、researcher、supervisor、admin、coordinator
@@ -191,5 +211,5 @@ roles = ["coordinator", "admin"]
 [[commands.allow]]
 pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'
 [[commands.allow]]
-pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir)\b'
+pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir|tee)\b'
 roles = ["lead", "builder", "tester", "supervisor", "admin"]
