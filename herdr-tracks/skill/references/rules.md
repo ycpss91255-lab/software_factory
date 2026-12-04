@@ -31,7 +31,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附「## Red evidence」。herdr-tracks 的 agent 流程刻意不同：
 
 - 每個行為先 commit 會失敗的測試（`test(<scope>): red — ...`），再 commit 讓它通過的最小實作（`feat/fix(<scope>): ...`）。
-- PR 描述列出紅→綠 commit 對。
+- 證據寫在各 commit 的訊息本文，PR 描述只放 commit 對照表（#226）。
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
 
@@ -59,16 +59,22 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 - Standards reviewer 檢查「測試只用了約定的 seam」。
 - 解析工具：`python3 tools/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
 
-### 完成前的本機測試與紅綠證據（#118）
+### 完成前的本機測試與紅綠證據（#118、#226）
 
-builder 宣告完成前，必須在本機實際跑過全部相關測試，並把紅燈與綠燈記錄寫進 PR 描述，讓 reviewer 直接驗證，不必相信自述。
+builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD 證據一律記錄在 **commit 訊息本文**，reviewer 與 tester 能直接驗證，不必相信自述；`gates/pr_gates.py` 以 SHA 串成的鏈核對。範本在 `skill/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`（`git config commit.template <檔>` 或 `git commit -t <檔>`），格式檢查是 `gates/commit_lint.py`，`skill/templates/commit-msg.sh` 可作 commit-msg hook。
 
-- `## Red evidence`：修正前失敗的指令與輸出，加一句話說明**為何因預期的原因失敗**（避免「錯因的紅」）。
-- `## Green evidence`：同一指令在實作後通過的輸出，並列出紅綠 commit 對。
-- 紅燈若靠修改程式或 fixture 製造，附 `diff` 證明修改確實生效。
-- 輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
+| 種類 | 主旨 | 本文必填 |
+|---|---|---|
+| 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam |
+| 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>` |
+| 整理（可選） | `refactor(<範圍>): （REFACTOR）<整理>（#n）` | 整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 `Green: <綠 commit SHA>` |
+
+- pr_gates 核對：每個行為有紅綠對且順序正確、綠引用的紅 SHA 存在於此 PR 歷史、描述中的 SHA 都存在、對照表涵蓋所有紅綠整理 commit、REFACTOR 沒動測試檔。
+- 紅燈若靠修改程式或 fixture 製造，在紅 commit 本文附 `diff` 證明修改確實生效；輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
 - 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+- **PR 描述**在建立時一次寫好（範本 `skill/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
+- **之後的補充一律用留言**：tester 在拋棄式 worktree 檢出紅 SHA 確認失敗、再檢出綠 SHA 確認通過；Spec／Standards reviewer 的結論；退回修正新增的 commit 對照。
 - 監督者驗收：supervisor 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
 
 ### reviewer 的兩個面向與測試品質檢查（#119）
@@ -118,7 +124,7 @@ git -c credential.helper= -c credential.helper='!f() { echo username=x-access-to
 ## 合併規則（#96）
 
 - 只允許 merge commit：由 admin 以 `gh pr merge --merge` 合併；不 squash、不 rebase；agent 帳號不合併。
-- 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`）並附紅綠 commit 對與 Red evidence。
+- 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`），描述放 commit 對照表，紅綠證據在 commit 訊息。
 - 預檢會唯讀檢查 repo 的合併方式設定與 base 分支保護，不符就列出補法，由 owner 決定是否調整；工具本身不修改 repo 設定。
 - 空 repo 的起步：`main` 無法經 PR 建立，由 owner 放一個空的初始 commit 作為唯一一次例外，之後一律走 PR。
 - workflow 的共同規則已寫入上述限制，dry-run 計畫中每個任務都會帶上。
