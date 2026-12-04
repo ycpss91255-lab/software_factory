@@ -418,7 +418,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
-    return "uncovered", (f"政策沒有涵蓋這個指令（角色 {role}）：{body[:80]}；視為禁止。{POLICY_HINT}")
+    # 政策檔指引放在回顯指令之前：上報依據會被截短（approvals 只留 120 字），指引不能排在最後被截掉
+    return "uncovered", (f"政策沒有涵蓋，視為禁止（角色 {role}；政策檔 herdr-tracks/policy.default.toml）：{body[:80]}；"
+                         f"{POLICY_HINT}")
 
 
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
