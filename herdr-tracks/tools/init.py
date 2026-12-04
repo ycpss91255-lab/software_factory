@@ -3,7 +3,7 @@
 
 項目以註冊表掛入：init.register(init.Item(name, version, check, question, apply))。
   check(ctx) -> init.Status(state, detail, diff)    state 為 done／missing／conflict；只讀，不得寫入
-  question                                         引導問題文字（本 issue 只顯示；逐項詢問由 #252 實作）
+  question                                         引導問題文字（dry-run 顯示）；有 questions（guided.Question）的項目由 tools/guided.py 在 TTY 逐題詢問，init 不代寫
   apply(ctx)                                       只在 state 為 missing 且使用者同意後呼叫；寫 ws 下的檔案一律用 ctx.write_text
 硬規則的強制點：
   - 同意：只有 consent is True 才寫；run、apply_item、Context.write_text、write_marker 都各自檢查

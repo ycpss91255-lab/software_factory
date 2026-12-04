@@ -76,7 +76,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 ## init 框架與標記（#250）
 
-init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**預設 dry-run，不寫任何東西**。要寫入必須明確同意：`--apply --yes`；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 仍是 dry-run。引導式逐項詢問不在這一版（#252），use 預檢標記也不在這一版（#251）。
+init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**預設 dry-run，不寫任何東西**。要寫入必須明確同意：`--apply --yes`；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 仍是 dry-run。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`tools/guided.py`）；use 預檢標記不在這一版（#251）。
 
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
@@ -101,6 +101,7 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 | `check(ctx)` | 只讀，回傳 `init.Status(state, detail, diff)`；`state` 是 `done`／`missing`／`conflict`。丟例外或回傳不認得的狀態一律視為 conflict，絕不當作 done |
 | `question` | 引導問題文字（本版只在 dry-run 顯示；逐項詢問由 #252 實作） |
 | `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
+| `questions` | 預設空。非空代表這個項目的值只能由使用者在 TTY 回答：`init.py` 把缺少的列為 `action: ask`、**不呼叫 apply、不代寫**，改由 `guided.py` 詢問（見下一節） |
 | `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
 
 內建項目放在 `tools/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
@@ -115,3 +116,41 @@ init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢�
 - `skill_version` 取自 `herdr-tracks/VERSION`；`init.compare_versions(a, b)` 以數字比較 X.Y.Z（供 #251 判斷版本落後；不是 X.Y.Z 回傳 None）。
 - 未完成（missing、conflict）的項目 `completed_at` 為 null；已完成的項目沿用原完成時間，所以第二次執行不改檔。
 - 損毀（無法解析、頂層缺欄位或型別錯、schema 不符）時：`load_marker` 回傳 `status: corrupt` 且不含任何項目，**不當作已完成**；項目仍照 `check` 的實際結果判定；同意寫入時先備份為 `init.json.corrupt-<時間>` 再重建。個別壞掉的項目記錄丟棄並列在 `problems`。
+
+## 引導式設定（#252）
+
+固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/tools/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們。
+
+**流程：**
+
+1. 固定腳本檢查：每題的答案檔 `<ws>/.herdr-tracks/settings/<設定鍵>.json`（內容 `{"key", "value"}`）是否存在且通過驗證。齊全 → done，不再詢問（冪等）；缺少 → missing；壞檔或值不合格 → conflict，不覆蓋、由使用者處理。
+2. 有 TTY（stdin 與 stdout 都是 TTY）→ 逐題詢問：每題顯示問題、說明、預設值（若有，按 Enter 採用）。答案經題目的 `validate` 驗證，格式錯誤顯示原因並重問，不寫入。輸入 `/skip`（或輸入結束 EOF）跳過該題，該題維持缺少，下次再問；預設值不會因為跳過而被寫入。
+3. 全部問完後先顯示「將寫入的檔案與值」，使用者輸入 y 同意才寫入（沿用 init 的同意、不覆蓋、outside-git 規則，經 `Context.write_text`）；不同意或輸入結束就什麼都不寫。
+4. 沒有 TTY → 不猜、不套用預設，輸出「待回答的問題」清單（文字，或 `--json`：`pending`、`exit_code`、`answer_with`）並以**結束碼 3** 結束，由使用者回答後再跑。管線輸入（`echo y | guided.py`）被忽略。
+5. `HERDR_TRACKS_AGENT=1`（agent 環境，`0`、空、未設不算）下，即使有 TTY 也**拒絕互動答題**：結束碼 2，說明原因並指向修正（把問題轉述給使用者，由使用者自己執行）；無 TTY 時仍可列出清單供 agent 轉述。
+
+結束碼：0 設定齊全或本次全部回答並寫入；2 拒絕或錯誤（agent 環境、ws 不存在或在 git 內、項目不存在）；3 仍有待回答的題目（無 TTY 列清單、跳過、或未同意寫入）。
+
+**強制點（程式強制，不靠提示）：**
+
+| 規則 | 強制點 | 繞過時 |
+|---|---|---|
+| 答案只來自 TTY | `guided.session` 要求輸入 `isatty()` 為真；`guided.py` 沒有任何帶入答案、預設或同意的旗標 | 非 TTY 丟 `guided.NotInteractive`，不讀輸入、不寫；多餘旗標被 argparse 拒絕（結束碼 2） |
+| agent 不得代答 | `guided.session` 在讀任何輸入之前檢查 `HERDR_TRACKS_AGENT` | 丟 `guided.AgentRefused`（結束碼 2），設定不變 |
+| 不套用預設 | 預設值只在 TTY 逐題詢問、使用者按 Enter 時採用；清單輸出的 `default` 只是提示 | 無 TTY 與 agent 路徑沒有採用預設的程式路徑 |
+| 驗證後才寫入 | `guided.write_answers` 先驗同意、再逐題 `validate`、確認目標都不存在，全部通過才寫（全有或全無） | 驗證失敗丟 `ValueError`，不留任何檔案 |
+| 位置與不覆蓋 | `write_answers` 經 `Context.write_text`：只寫 `<ws>` 下、不在 git 工作樹內、已存在不覆蓋 | `UnsafeLocation`／`InitError` |
+
+限制：TTY 檢查擋得住管線、重導與一般 agent 工具呼叫，擋不住「刻意配置一個偽 TTY 的人」；它是防誤用而不是防惡意，真正的隔離由 docker 沙箱提供。上面「model 與 effort」流程在非互動時用預設值，是另一個項目的規則；引導式項目一律不套預設。
+
+**題目註冊介面（後續 issue 掛入題目的方式）：** 在自己的模組寫一個回傳項目清單的函式，用 `guided.question_item(name, version, [guided.Question(...)], 問題文字)` 建立項目，加進 `init_items.PROVIDERS`（見 `init_items.guided_items` 的 `guided-demo` 示範）。
+
+| `guided.Question` 欄位 | 內容 |
+|---|---|
+| `id` | 題目 id；小寫英數、`-`、`_`，以字母開頭；全註冊表唯一 |
+| `key` | 目的設定鍵；同樣的字元限制（不可含路徑）；答案存成 `<ws>/.herdr-tracks/settings/<key>.json`；全註冊表唯一 |
+| `prompt`、`help` | 問題文字與說明；都必填，詢問與待回答清單都會顯示 |
+| `validate(原始字串)` | 驗證函式，回傳正規化後的值；格式錯誤丟 `ValueError`（訊息會顯示給使用者）。寫入前一定再驗證一次 |
+| `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
+
+註冊時 `guided.validate_questions` 檢查以上欄位與重複（`init.register` 呼叫），壞宣告一律丟 `InitError`。檢查函式（`guided.status`）由 `question_item` 內建：看答案檔是否存在且通過驗證；項目不需要、也不能自行寫 `apply`（`question_item` 的 apply 永遠拒絕）。成本上限、git 身分、ruleset、記憶、docker 等項目由後續 issue 以此介面掛入。答案寫完後重跑 `init.py --apply --yes` 會把該項目記為 done 並更新標記。
