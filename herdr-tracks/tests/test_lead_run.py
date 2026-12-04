@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 
@@ -405,6 +406,7 @@ class MainTest(unittest.TestCase):
         from contextlib import redirect_stdout
         buf = _io.StringIO()
         with redirect_stdout(buf):
+            complete_marker(tmp + "/p_ws")
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws",
                                 "--cwd", tmp, "--dry-run"])
         self.assertEqual(rc, 0)
@@ -426,6 +428,7 @@ class MainTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
                     '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="x"\nbuilder="x"\nreviewer="rev"\n')
+        complete_marker(tmp)
         rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--dry-run"])
         self.assertEqual(rc, 1)
 
@@ -444,6 +447,7 @@ class BaseResolveTest(unittest.TestCase):
             f.write(self.CFG % extra_ws)
         buf = _io.StringIO()
         with redirect_stdout(buf):
+            complete_marker(tmp + "/p_ws")
             rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--dry-run", *extra_args], run=run)
         return rc, json.loads(buf.getvalue())
