@@ -56,7 +56,7 @@ python3 -I use/team_layout.py show   --tab i7 --box <box>
 - `herdr_drive.py --split-in` 是非 issue team 的通用切法，不在本版面內。
 
 ## 強制方式
-`policy.default.toml` 的 deny：`herdr [--machine …] pane split`、`herdr … tab create` 一律擋（各角色皆然，含引號與環境變數前綴的寫法），reason 指向 `team_layout.py`；`team_layout.py` 本身由既有的 `tools/*.py` allow 規則放行。政策由 #253 的 hook 在執行前判定（#254）。測試另以原始碼掃描確保 `tools/` 內只有 `team_layout.py`（以及預檢與 `--split-in`）會呼叫 `pane split`、只有它會 `tab create`。
+`policy.default.toml` 的 deny：`herdr [--machine …] pane split`、`herdr … tab create` 一律擋（各角色皆然，含引號與環境變數前綴的寫法），reason 指向 `team_layout.py`；`team_layout.py` 本身由既有的 `(init|use|shared)/*.py` allow 規則放行。政策由 #253 的 hook 在執行前判定（#254）。測試另以原始碼掃描確保 `init/`、`use/`、`shared/` 內只有 `team_layout.py`（以及預檢與 `--split-in`）會呼叫 `pane split`、只有它會 `tab create`。
 
 ## herdr 實測與限制（0.9.5）
 實測（臨時 tab，用完關閉；遠端用已存 machine，同樣只開臨時 tab）：

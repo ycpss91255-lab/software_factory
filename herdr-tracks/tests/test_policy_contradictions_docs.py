@@ -3,7 +3,7 @@ import os
 import re
 import unittest
 
-ROOT = os.path.join(os.path.dirname(__file__), "..", "skill")
+ROOT = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow")
 
 
 def read(*parts):
@@ -29,7 +29,7 @@ class MergeConsistencyTest(unittest.TestCase):
         self.assertIn("admin", row)
 
     def test_policy_has_no_allow_merge_for_agent_roles(self):
-        toml = read("..", "policy.default.toml")
+        toml = read("..", "..", "policy.default.toml")
         m = re.search(r"pattern = '\^gh\\s\+pr\\s\+merge[^\n]*\nroles = (\[[^\]]*\])", toml)
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), '["admin"]')

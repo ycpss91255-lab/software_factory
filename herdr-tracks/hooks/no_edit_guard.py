@@ -12,7 +12,7 @@
 和 gh_explicit_account.py 不同：這是硬規則，所以 fail-closed。輸入不是合法 JSON、Bash 的指令不是字串、
 含 gh 的指令無法解析時一律擋下（結束碼 2）；非 Bash 工具放行。使用者主 session 也適用，不看 HERDR_TRACKS_AGENT。
 限制：以指令文字判斷，腳本內部、別名或組出來的 gh 呼叫看不到；真正的保護仍在伺服器端與規則。
-本檔只是範本：不會自動安裝，不修改任何設定；安裝方式見 skill/references/hooks.md。"""
+本檔只是範本：不會自動安裝，不修改任何設定；安裝方式見 skills/tdd-workflow/references/hooks.md。"""
 import json
 import re
 import shlex

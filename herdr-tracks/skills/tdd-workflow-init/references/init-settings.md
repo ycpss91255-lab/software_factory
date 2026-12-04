@@ -1,6 +1,6 @@
 # 初始設定流程：model 與 effort（init 階段）
 
-給 `/herdr-tracks` 的設定階段使用（#117）。目標：每個角色的 model 與 effort 都由使用者決定；使用者沒有任何輸入時，主動詢問並提供建議。
+給 `/tdd-workflow-init` 的設定階段使用（#117）。目標：每個角色的 model 與 effort 都由使用者決定；使用者沒有任何輸入時，主動詢問並提供建議。
 
 ## 流程
 
@@ -67,12 +67,12 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 ## init 建立 issue 與 PR 模板（#228）
 
-模板是 skill 的交付物（來源 `skill/templates/github/`，說明與 gh 實測見 `templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
+模板是 skill 的交付物（來源 `skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
 
 1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 `templates.md`）。
+4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
 
 ## init 框架與標記（#250）
 
@@ -196,10 +196,10 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 
 - **檢查：** `<ws>/.herdr-tracks/settings/issue_lint_since.json` 存在且值為 >= 1 的整數（字串存放）；壞檔判 conflict，不覆蓋。
 - **缺少時是引導式問題：** 建議值＝`<ws>/src` 的 repo 目前最大的 issue／PR 編號加一，由唯讀 `gh issue list`、`gh pr list`（帳號取自設定檔 `[forge.accounts]` 的 admin，其次 lead；`init.py --config <設定檔>`、`guided.py --config <設定檔>` 或環境變數 `HERDR_TRACKS_CONFIG`；沒有設定檔或查詢失敗就不給建議值，不猜）算出，顯示給使用者確認。**不寫死**任何門檻（舊的 231 已移除）。
-- **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply --yes` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 `boundaries.md`）。
+- **誰能寫：** 只有使用者在 TTY 按 Enter 或輸入數字並同意寫入；agent 環境（`HERDR_TRACKS_AGENT`）拒絕、`init.py --apply --yes` 不代寫、政策 deny agent 寫入 `<ws>/.herdr-tracks`（見 tdd-workflow skill 的 `references/boundaries.md`）。
 - **非互動環境：** 照 #252 只輸出待回答清單（建議值僅供參考，不會自動採用），結束碼 3。
 - **缺設定的程式內行為：** 不豁免（所有 issue 都檢查），lead 與 `body_lint` 在 stderr 警告並指向 `guided.py`；`use` 預檢也會因此項目缺少而停下（#236 use 缺項不啟動），答完後使用者重跑 `init.py --ws <ws>`（互動模式）更新標記。
 
 ## use 預檢（#251）
 
-init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 `preflight.md`「use 預檢」。
+init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 tdd-workflow skill 的 `references/preflight.md`「use 預檢」。

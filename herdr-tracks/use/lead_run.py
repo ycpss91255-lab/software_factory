@@ -337,7 +337,7 @@ class Runner:
 
     def _evidence(self):
         return """【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
-- 證據一律寫在 commit 訊息本文（範本 skill/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
+- 證據一律寫在 commit 訊息本文（範本 skills/tdd-workflow/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
 - 紅 commit：主旨 test(<範圍>): red — <行為>（#n）；本文必填：指令、失敗輸出摘要（已遮蔽）、為何因預期的原因失敗、對應 seam。
 - 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
 - 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
@@ -448,7 +448,7 @@ class Runner:
                 errs = [] if not self.lint_applies() else body_lint.check_issue(self.io.issue_body(issue), "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段，請 owner 對照 skill/templates/issue.md 補齊，"
+                                         "不能進入 builder 階段，請 owner 對照 skills/tdd-workflow/templates/issue.md 補齊，"
                                          "並用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查。",
                                          "options": None, "recommendation": None}}
             if not self.ctx["built"]:

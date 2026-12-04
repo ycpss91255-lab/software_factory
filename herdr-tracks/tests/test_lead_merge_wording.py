@@ -6,7 +6,7 @@ import unittest
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import lead  # noqa: E402
 
-REF = os.path.join(os.path.dirname(__file__), "..", "skill", "references")
+REF = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow", "references")
 
 
 def read(name):

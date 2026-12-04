@@ -15,12 +15,12 @@
 | 名稱 | 判準 | 備註 |
 |---|---|---|
 | `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個） | 「單一事件」的客觀代理，不等於真的單一事件 |
-| `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `skill/templates/pr.md`；描述建立後不編輯 |
+| `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `skills/tdd-workflow/templates/pr.md`；描述建立後不編輯 |
 | `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改文件的 PR 略過（`.md`、`docs/`、`.txt`、`.gitignore`） |
 | `description_shas` | 描述中的 SHA（7 到 40 位十六進位，含 commit 連結）都存在於此 PR 歷史 | 只看描述；純數字的短字串不當成 SHA |
 | `commit_table` | 每個紅、綠、整理 commit 的 SHA 都出現在描述或留言的對照表 | 退回修正新增的 commit 在留言補充對照 |
 | `pr_description_format`（建立前） | 同上，建立前用 `python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>` 檢查，issue 用 `body_lint.py issue <內文檔>`（#228） | 缺段落就結束碼 1 並印範例；接受 `##` 與 forms 的 `###` 標題；issue 檢查只套用新 issue（`issue_lint_since` 由 init 寫入 `<ws>/.herdr-tracks/settings/`，編號小於它的既有 issue 連 Test seams 一併豁免，缺設定不豁免，#242），research 類 Test seams 免填，細節見 `templates.md` |
-| `commit_messages` | 每個 commit 訊息通過 `gates/commit_lint.py`：主旨有 issue 引用，紅、綠、整理的必填本文齊全 | 範本 `skill/templates/commit-*.txt`；可裝 `commit-msg.sh` 在本機提早擋下 |
+| `commit_messages` | 每個 commit 訊息通過 `gates/commit_lint.py`：主旨有 issue 引用，紅、綠、整理的必填本文齊全 | 範本 `skills/tdd-workflow/templates/commit-*.txt`；可裝 `commit-msg.sh` 在本機提早擋下 |
 | `refactor_no_test_change` | 主旨含 `（REFACTOR）` 的 commit 沒有動到測試檔 | 檔案層級的代理判斷；斷言層級仍由 reviewer 看 diff |
 | `privacy_clean` | 標題、描述、留言、commit 主旨沒有內網 IP、家目錄路徑、非 noreply 信箱 | 規則與 `tests/test_privacy.py` 一致 |
 | `handoff_schema` | 有交接留言時，JSON 區塊的欄位齊全、`status` 為 `ok`／`blocked`／`failed` | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |

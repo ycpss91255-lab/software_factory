@@ -22,7 +22,7 @@ def doc_files():
 
 class WorktreeLayoutDocsTest(unittest.TestCase):
     def test_worktree_doc_describes_the_two_level_layout_and_enforcement(self):
-        doc = read("skill", "references", "worktree.md")
+        doc = read("skills", "tdd-workflow", "references", "worktree.md")
         for needle in ("worktree/<issue>/<slug>", "agent_harness", "第二層", "fix/1073-review", "worktree/1073/review", "--check-path",
                        "--issue", "整組", "過渡", "worktree-prune.sh", "<name>_ws/.box", "#238"):
             self.assertIn(needle, doc, needle)
@@ -54,19 +54,19 @@ class WorktreeLayoutDocsTest(unittest.TestCase):
         self.assertIn("worktree/<issue>/<slug>", read("config.example.toml"))
 
     def test_boundaries_doc_shows_the_two_level_trust_rule(self):
-        doc = read("skill", "references", "boundaries.md")
+        doc = read("skills", "tdd-workflow", "references", "boundaries.md")
         self.assertIn('lead = ["{ws}/worktree/*/*"]', doc)
         self.assertIn("[trust_remove]", doc)
         self.assertNotIn("{worktree_dir}", doc)
 
     def test_other_docs_use_the_new_layout(self):
-        for rel, needle in ((("skill", "SKILL.md"), "worktree/<issue>/<slug>"),
-                            (("skill", "references", "cleanup.md"), "--issue"),
-                            (("skill", "references", "preflight.md"), "worktree/<issue>/<slug>"),
-                            (("skill", "references", "init-settings.md"), "worktree/<issue>/<slug>"),
-                            (("skill", "references", "install.md"), "worktree/init/"),
-                            (("skill", "references", "rules.md"), "worktree/<issue>/<slug>"),
-                            (("skill", "references", "boundaries.md"), "worktree/<issue>/<slug>")):
+        for rel, needle in ((("skills", "tdd-workflow", "SKILL.md"), "worktree/<issue>/<slug>"),
+                            (("skills", "tdd-workflow", "references", "cleanup.md"), "--issue"),
+                            (("skills", "tdd-workflow", "references", "preflight.md"), "worktree/<issue>/<slug>"),
+                            (("skills", "tdd-workflow-init", "references", "init-settings.md"), "worktree/<issue>/<slug>"),
+                            (("skills", "tdd-workflow-init", "references", "install.md"), "worktree/init/"),
+                            (("skills", "tdd-workflow", "references", "rules.md"), "worktree/<issue>/<slug>"),
+                            (("skills", "tdd-workflow", "references", "boundaries.md"), "worktree/<issue>/<slug>")):
             self.assertIn(needle, read(*rel), "/".join(rel))
 
     def test_worktree_tools_readme_documents_add_and_prune_changes(self):

@@ -3,8 +3,8 @@ import os
 import unittest
 
 HERE = os.path.dirname(__file__)
-DOC = os.path.join(HERE, "..", "skill", "references", "init-settings.md")
-SKILL = os.path.join(HERE, "..", "skill", "SKILL.md")
+DOC = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "references", "init-settings.md")
+SKILL = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "SKILL.md")
 
 
 def read(p):

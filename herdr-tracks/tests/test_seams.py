@@ -16,7 +16,7 @@ from test_workflow import HARNESS, SCRIPT, base_args  # noqa: E402
 from test_builder_evidence import EVIDENCE_OK, SPEC_OK, STD_OK, build, run_real  # noqa: E402
 
 NODE = subprocess.run(["node", "--version"], capture_output=True).returncode == 0
-TEMPLATE = os.path.join(HERE, "..", "skill", "templates", "issue.md")
+TEMPLATE = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates", "issue.md")
 
 BODY = """## 任務目標
 做 demo

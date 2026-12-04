@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""init 在「目標 repo」建立 issue 與 PR 模板（#228）。模板來源是 skill/templates/github/（YAML issue forms 三種、
+"""init 在「目標 repo」建立 issue 與 PR 模板（#228）。模板來源是 skills/tdd-workflow-init/templates/github/（YAML issue forms 三種、
 config.yml、pull_request_template.md），目標是 <ws>/src 這個 repo 的 .github/。
 
 規則：
@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import wtlayout  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_TEMPLATES = os.path.join(HERE, "..", "skill", "templates", "github")
+DEFAULT_TEMPLATES = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github")
 DEFAULT_BRANCH_NAME = "chore/herdr-tracks-templates"
 
 
@@ -91,7 +91,7 @@ def _write_missing(src, dest_root, items):
 
 
 def next_steps(wt, branch):
-    return (f"下一步（本工具不 commit、不 push）：在 {wt} 檢查 .github 的變更；git add .github；用 skill/templates 的 commit 範本 commit；"
+    return (f"下一步（本工具不 commit、不 push）：在 {wt} 檢查 .github 的變更；git add .github；用 skills/tdd-workflow/templates 的 commit 範本 commit；"
             f"以 builder 帳號用 credential helper 形式 push 分支 {branch}；先跑 gates/body_lint.py pr <描述檔>，再開 PR（Closes 對應的 issue）。"
             "不要直接改預設分支。")
 
@@ -158,7 +158,7 @@ def main(argv=None):
     ap.add_argument("--target", required=True, help="目標 repo 目錄（通常是 <ws>/src）")
     ap.add_argument("--apply", action="store_true", help="同意寫入（預設只 dry-run）")
     ap.add_argument("--branch", help=f"工作分支名稱（預設 {DEFAULT_BRANCH_NAME}）")
-    ap.add_argument("--templates", help="範本來源目錄（預設 skill/templates/github）")
+    ap.add_argument("--templates", help="範本來源目錄（預設 skills/tdd-workflow-init/templates/github）")
     ap.add_argument("--base", help="預設分支（預設取 origin/HEAD）")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

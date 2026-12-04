@@ -74,7 +74,7 @@ remote_home = "C:/Users/<user>"
 - 旗標以各 CLI 的 `--help` 實查（對照見 `agents.md`）：claude、agy 支援 model 與 effort；codex 只支援 model，**effort 旗標未確認，指定會被預檢擋下**，不靜默忽略。
 - `use/roles.py` 的 `load_agent_settings`、`settings_for` 解析與組出參數；`resolve_all` 的輸出多一個 `agent_settings`，workflow 依角色接到 driver 指令（`--model`、`--effort`）、builder 的啟動參數與薄驅動。
 - 預檢逐角色檢查設定是否被該 agent 支援；全部未指定時只顯示一列資訊「全部使用各 agent 的預設值」。
-- 使用者什麼都沒輸入時的詢問流程與建議值見 `init-settings.md`。
+- 使用者什麼都沒輸入時的詢問流程與建議值見 tdd-workflow-init skill 的 `references/init-settings.md`。
 
 ## 語言（#127）
 

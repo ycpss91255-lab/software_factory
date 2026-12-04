@@ -1,16 +1,16 @@
 # issue 與 PR 模板（#228）
 
-模板是 herdr-tracks skill 的交付物：來源放在 `skill/templates/`，由 init 在**目標 repo** 建立；不直接放在 software_factory 或 org 的 `.github`。
+模板是 herdr-tracks skill 的交付物：來源放在 `skills/tdd-workflow/templates/`，由 init 在**目標 repo** 建立；不直接放在 software_factory 或 org 的 `.github`。
 
 ## 來源檔
 
 | 檔案 | 用途 |
 |---|---|
-| `skill/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**feature、bug 表單的五個都是必填 textarea；research 表單的 Test seams 免填**（`required: false`，其餘四個仍必填） |
-| `skill/templates/github/ISSUE_TEMPLATE/config.yml` | `blank_issues_enabled: false`，不允許空白 issue |
-| `skill/templates/github/pull_request_template.md` | PR 描述範本（與 `pr.md` 相同）：事件、Commit 對照表、Test seams、未涵蓋、檢查結果 |
-| `skill/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
-| `skill/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`、`commit-msg.sh` | commit 範本與 commit-msg hook 範本（#226） |
+| `skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**feature、bug 表單的五個都是必填 textarea；research 表單的 Test seams 免填**（`required: false`，其餘四個仍必填） |
+| `skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/config.yml` | `blank_issues_enabled: false`，不允許空白 issue |
+| `skills/tdd-workflow-init/templates/github/pull_request_template.md` | PR 描述範本（與 `pr.md` 相同）：事件、Commit 對照表、Test seams、未涵蓋、檢查結果 |
+| `skills/tdd-workflow/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
+| `skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`、`commit-msg.sh` | commit 範本與 commit-msg hook 範本（#226） |
 
 ## 建立前的格式檢查：`gates/body_lint.py`
 
@@ -42,6 +42,6 @@ issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr 
 
 ## 與 org 標準的關係
 
-- 這組模板屬於 herdr-tracks，不屬於 software_factory 或 org；init 只寫到**目標 repo**，且要使用者同意（見 `init-settings.md` 的「init 建立 issue 與 PR 模板」）。
+- 這組模板屬於 herdr-tracks，不屬於 software_factory 或 org；init 只寫到**目標 repo**，且要使用者同意（見 tdd-workflow-init skill 的 `references/init-settings.md` 的「init 建立 issue 與 PR 模板」）。
 - GitHub 支援在 org 的 `.github` repo 放預設模板，沒有自己模板的 repo 會繼承。是否把同一組模板提供給 software_factory、或放進 org 的 `.github` repo 當預設，由使用者決定；本 skill **不自行套用**，也不修改 org repo。建議（只是建議）記在 PR 說明與一個建議 issue：org 預設放同一組，各 repo 自己的模板優先；之後只維護一份來源。
 - 已存在的模板一律不覆蓋，init 只列差異。

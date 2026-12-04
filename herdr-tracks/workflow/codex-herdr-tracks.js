@@ -188,7 +188,7 @@ function driveCommand(name, kind, ghUser, role) {
 
 const EVIDENCE = `
 【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
-- 證據一律寫在 commit 訊息本文（範本 skill/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
+- 證據一律寫在 commit 訊息本文（範本 skills/tdd-workflow/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
 - 紅 commit：主旨 test(<範圍>): red — <行為>（#n）；本文必填：指令、失敗輸出摘要（已遮蔽）、為何因預期的原因失敗、對應 seam。
 - 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
 - 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。

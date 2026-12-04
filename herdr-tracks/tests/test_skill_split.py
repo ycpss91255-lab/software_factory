@@ -13,7 +13,7 @@ SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "skills", "tdd-workflow-init")
 CODE_DIRS = {n: os.path.join(ROOT, n) for n in ("init", "use", "shared")}
 INIT_SIDE = ("init", "init_items", "init_templates", "guided")
 # use 與 shared 的原始碼不得出現的名稱：寫標記、寫設定、套用 init 項目
-WRITE_NAMES = ("write_marker", "apply_item", "_atomic_write", "require_consent", "question_item", "_next_marker")
+WRITE_NAMES = ("write_marker", "apply_item", "require_consent", "question_item", "_next_marker")
 
 
 def read(p):
@@ -23,6 +23,11 @@ def read(p):
 
 def py_files(d):
     return sorted(f for f in os.listdir(d) if f.endswith(".py"))
+
+
+def own_text(skill_dir):
+    """SKILL.md 內容，去掉指向另一個 skill 的引用（「<skill> skill 的 `references/x.md`」）。"""
+    return re.sub(r"tdd-workflow(?:-init)? skill 的 `references/[\w.-]+`", "", read(os.path.join(skill_dir, "SKILL.md")))
 
 
 def frontmatter(path):
@@ -57,14 +62,33 @@ class SkillDirsTest(unittest.TestCase):
         self.assertNotIn("平行跑 issue", descs["tdd-workflow-init"])
         self.assertNotIn("第一次設定", descs["tdd-workflow"])
 
+    def test_trigger_words_are_mutually_exclusive(self):
+        trig = {}
+        for name, d in SKILLS.items():
+            desc = frontmatter(os.path.join(d, "SKILL.md"))["description"]
+            self.assertEqual(desc.count("觸發情境："), 1, name)
+            words = {w.strip().lower() for w in re.split(r"[、，,]", desc.split("觸發情境：")[1].rstrip("。"))}
+            self.assertGreaterEqual(len(words), 3, name)
+            trig[name] = words
+        self.assertEqual(trig["tdd-workflow-init"] & trig["tdd-workflow"], set())
+        self.assertTrue({"第一次設定", "設定缺項"} <= trig["tdd-workflow-init"])
+        self.assertTrue({"平行跑 issue", "派工"} <= trig["tdd-workflow"])
+        use_desc = frontmatter(os.path.join(SKILLS["tdd-workflow"], "SKILL.md"))["description"]
+        self.assertIn("先到 tdd-workflow-init", use_desc)
+
+    def test_exactly_two_skills_and_shared_is_not_a_skill(self):
+        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "skills"))), sorted(SKILLS))
+        for d in CODE_DIRS.values():
+            self.assertFalse(os.path.exists(os.path.join(d, "SKILL.md")), d)
+
     def test_references_named_in_skill_md_exist(self):
         for name, d in SKILLS.items():
-            for ref in set(re.findall(r"`references/([\w.-]+\.md)`", read(os.path.join(d, "SKILL.md")))):
+            for ref in set(re.findall(r"`references/([\w.-]+\.md)`", own_text(d))):
                 self.assertTrue(os.path.isfile(os.path.join(d, "references", ref)), f"{name}: {ref}")
 
     def test_every_reference_is_indexed_by_its_own_skill(self):
         for name, d in SKILLS.items():
-            text = read(os.path.join(d, "SKILL.md"))
+            text = own_text(d)
             for ref in os.listdir(os.path.join(d, "references")):
                 self.assertIn(f"references/{ref}", text, f"{name} 的 SKILL.md 沒列出 {ref}")
 

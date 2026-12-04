@@ -5,8 +5,8 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-TPL = os.path.join(HERE, "..", "skill", "templates")
-GH = os.path.join(TPL, "github")
+TPL = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates")
+GH = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github")
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import body_lint  # noqa: E402
 
