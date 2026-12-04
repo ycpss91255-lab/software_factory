@@ -45,11 +45,13 @@ class Base(unittest.TestCase):
 
 class AutoAllowTest(Base):
     """本 issue worktree 或 .box 內、可還原、無對外寫入：自動放行。"""
-    LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > sub/b.json", "tee sub/notes.txt",
-             "cd sub && realpath x", "ln a.txt sub/b.txt", "cut -d, -f1 data.csv > out.csv")
+    # #303 起以 >／tee 改寫 worktree 內的檔案由政策拒絕（改用 CLI 內建編輯），輸出記錄寫到 <box>
+    LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
+             "cd sub && realpath x", "ln a.txt sub/b.txt", "cut -d, -f1 data.csv > {box}/out.csv")
 
     def test_local_reversible_commands_auto_allowed(self):
         for cmd in self.LOCAL:
+            cmd = cmd.replace("{box}", self.box)
             with self.subTest(cmd=cmd):
                 self.assertEqual(policy.decide_command(self.pol, "builder", cmd, self.ctx, self.wt)[0], "uncovered")
                 c = self.cls(cmd)
@@ -77,7 +79,7 @@ class MajorEscalatesTest(Base):
         ("builder", "npm publish", "spend_credentials"),
         ("builder", "ssh-keygen -t ed25519", "spend_credentials"),
         ("builder", "sudo touch x", "system"),
-        ("builder", "tee /etc/hosts.bak", "outside_workspace"),
+        ("builder", "chmod +x /etc/hosts", "outside_workspace"),
     )
 
     def test_major_list_escalates(self):
@@ -141,7 +143,7 @@ class NonMajorDeniedTest(Base):
             "bash -c 'touch x && curl y'", "ln -s /etc etc", "make", "npm install", "docker run x", ""]
         ids = {m[0] for m in uncovered.MAJOR}
         for cmd in cmds:
-            cmd = cmd.replace("{wt}", self.wt)
+            cmd = cmd.replace("{wt}", self.wt).replace("{box}", self.box)
             for role in ("builder", "reviewer", "lead"):
                 with self.subTest(cmd=cmd, role=role):
                     c = self.cls(cmd, role) if cmd else {"verdict": "deny", "rule": "unverifiable"}
@@ -156,8 +158,8 @@ class ContractDenyTest(Base):
     def test_contract_violations_denied_with_reason(self):
         for role, cmd, rule in (
                 ("reviewer", "mkdir notes", "role"),
-                ("reviewer", "tee sub/x", "role"),
-                ("builder", "tee {ws}/src/README.md", "deny_path"),
+                ("reviewer", "chmod +x a.sh", "role"),
+                ("builder", "chmod +x {ws}/src/README.md", "deny_path"),
                 ("builder", "jq . a > {box}/approvals-7.jsonl", "control_file"),
                 ("builder", "tee {box}/lead-7.state.json", "control_file"),
                 ("builder", "git rebase origin/agent", "history_rewrite")):
@@ -227,7 +229,7 @@ class HandleLogTest(Base):
 
     def test_final_handoff_summary_lists_auto_decisions(self):
         audit = os.path.join(self.box, "approvals-7.jsonl")
-        for cmd in ("chmod +x a.sh", "tee sub/x", "git rebase origin/agent", "npm publish"):
+        for cmd in ("chmod +x a.sh", "chmod +x b.sh", "git rebase origin/agent", "npm publish"):
             self.handle(cmd, audit)
         s = approvals.audit_section(audit)
         self.assertTrue(s.startswith("## 核准紀錄"))

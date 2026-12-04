@@ -4,7 +4,7 @@
 判定結果三種：allow（明確允許）、deny（明確禁止，附理由）、uncovered（政策沒涵蓋＝視為禁止並上報，不猜）。
 deny 先於 allow；複合指令（; && || | 換行）取最嚴格的一段。
 這是「以指令文字判斷」的輔助防線：真正的保護在伺服器端（ruleset、merge queue、帳號權限），
-也無法涵蓋重新導向到路徑（例如 cat > 檔案）；沙箱見 #154。
+重新導向與 tee 的目標只放行 <ws>/.box 與 /dev/null 等裝置（#303）；沙箱見 #154。
 
 介面（#157 的 hook 與預檢使用）：
     pol = policy.load(path=None)                       # 預設讀 herdr-tracks/policy.default.toml
@@ -374,6 +374,70 @@ def _rm_protected(path, ctx):
     return None
 
 
+# ---- 輸出導向（#303）：> >> >| &> &>> 與 tee 的目標只能是 <ws>/.box（任務暫存目錄）或 /dev/null 這類裝置；
+# 寫進 worktree 等於改原始碼（要用 CLI 內建的編輯功能，diff 才完整可審），寫到 /tmp 等其他位置不在可寫範圍 ----
+_REDIRECT_OPS = (">", ">>", ">|", "&>", "&>>", ">&")
+_DEVICES = re.compile(r"^/dev/(?:null|stdout|stderr|fd/\d+)$")
+REDIRECT_BOX = "輸出請寫到 <ws>/.box（政策檔 herdr-tracks/policy.default.toml，#303）"
+REDIRECT_WT = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）（政策檔 herdr-tracks/policy.default.toml，#303）"
+
+
+def _write_targets(seg):
+    """一段指令的寫入目標（重新導向與 tee 的檔案參數，已去引號）；None＝無法解析。fd 複製（2>&1、>&2、>&-）不算目標。"""
+    lex = shlex.shlex(seg.replace("<tok>", "TOK").replace("<msg>", "MSG"), posix=False, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        toks = list(lex)
+    except ValueError:
+        return []   # 引號不平衡：decide_command 已判未涵蓋，這裡不另下結論
+    out = []
+    for i, t in enumerate(toks):
+        if t not in _REDIRECT_OPS:
+            continue
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t == ">&" and re.match(r"^(?:\d+|-)$", nxt):
+            continue
+        try:
+            parts = shlex.split(nxt)   # 非 posix 切法保留引號，這裡去掉
+        except ValueError:
+            return None
+        if len(parts) != 1:
+            return None
+        out.append(parts[0])
+    words = _canon_tokens(seg)
+    if words and os.path.basename(words[0]) == "tee":
+        out += [w for w in words[1:] if not w.startswith("-")]
+    return out
+
+
+def _redirect(pol, seg, ctx, cwd):
+    """輸出導向的判定（#303）：回傳 None＝沒有寫入目標或全部在 <ws>/.box／裝置，否則 (deny, 理由)。"""
+    targets = _write_targets(seg)
+    if targets is None:
+        return "deny", f"{REDIRECT_BOX}：無法解析重新導向或 tee 的目標，請寫明確的路徑"
+    box = ctx.get("box") or (os.path.join(ctx["ws"], ".box") if ctx.get("ws") else None)
+    for t in targets:
+        if _DEVICES.match(t):
+            continue
+        if re.search(r"[$`*?\[{]", t) or (t.startswith("~") and t != "~" and not t.startswith("~/")) or not t:
+            return "deny", f"{REDIRECT_BOX}：重新導向目標含變數、萬用字元或 ~user，無法判定：{t[:60]}"
+        p = os.path.expanduser(t)
+        if not os.path.isabs(p):
+            if not cwd:
+                return "deny", f"{REDIRECT_BOX}：相對路徑的重新導向目標無法判定（沒有工作目錄）：{t[:60]}"
+            p = os.path.join(cwd, p)
+        v, why = decide_path(pol, p, "write", ctx)
+        if v == "deny":
+            return "deny", why
+        if box and _under(_real(p), _real(box)):
+            continue
+        if ctx.get("worktree") and _under(_real(p), _real(ctx["worktree"])):
+            return "deny", f"{REDIRECT_WT}：不得以 >、>> 或 tee 改寫 worktree 內的檔案 {t[:60]}；輸出記錄請寫到 <ws>/.box"
+        return "deny", (f"{REDIRECT_BOX}：重新導向或 tee 的目標 {t[:60]} 不在 <ws>/.box；不寫 /tmp 等其他位置，"
+                        "只看結果可接 2>&1 | tail -n <行數>")
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -383,6 +447,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     for r in pol["commands"]["deny"]:
         if (r["roles"] is None or role in r["roles"]) and (r["rx"].search(plain) or r["rx"].search(canon)):
             return "deny", r["reason"]
+    redirected = _redirect(pol, seg, ctx, cwd)
+    if redirected:
+        return redirected
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
     cd = re.match(r"^cd\s+(\S+)$", body)

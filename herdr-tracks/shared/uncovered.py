@@ -46,7 +46,7 @@ NON_MAJOR = (
     ("push_branch", "推送 feature 分支的其他寫法（只經 push_branch.py）"),
 )
 ALTERNATIVES = ("改用允許的做法：測試照原樣跑 python3 -I -m unittest discover -s <測試目錄>；改檔用 CLI 內建編輯"
-                "（codex 的 apply_patch）；commit 用 git add <paths> 與 git commit；推送用 push_branch.py --config "
+                "（codex 的 apply_patch）；commit 用 git add <paths> 加 commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>（builder）或 git commit（其他可寫角色）；推送用 push_branch.py --config "
                 "<設定檔> --worktree <worktree>；暫存寫到 <ws>/.box；GitHub 用政策允許的 gh 寫法")
 CONTRACT = (
     ("policy", "政策檔的 deny 規則"),

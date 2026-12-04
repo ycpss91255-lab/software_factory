@@ -5,6 +5,7 @@
   不用 `gh auth switch`（會影響其他 agent）、token 不進 argv、不寫檔、不出現在例外訊息。
 - 所有外部呼叫經注入的 run(cmd, env)->(rc, out) 與 herdr(*args)，測試用假的；不連 GitHub 與 herdr。
 - 合併只用 `--merge`（走 merge queue），輪詢到 MERGED；逾時、被移出 queue 都明確丟 MergeError，由 lead 上報。
+- 合併綁定驗收對象（#313）：repo、PR 編號、base、完整 head SHA 全部比對並帶 `--match-head-commit`；不符丟 StaleVerificationError，lead 回到驗收。
 - verify／fix 由 workflow 驅動 builder、tester、reviewer 完成，這裡只接注入的 callable，不自己判斷內容。
 """
 import hashlib
@@ -46,6 +47,14 @@ class ClosedUnmergedError(MergeError):
     def __init__(self, pr, message):
         super().__init__(message)
         self.pr = pr
+
+
+class StaleVerificationError(MergeError):
+    """合併前發現 PR 與驗收時記下的對象（repo、PR 編號、base、完整 head SHA）不符（#313）：不合併，lead 回到驗收。"""
+
+
+BINDING_KEYS = ("repo", "pr", "base", "head_sha")
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _default_run(cmd, env=None):
@@ -357,21 +366,74 @@ class LeadIO:
             raise MergeError(f"找不到唯一對應 issue #{issue} 的 PR（符合 {len(hits)} 個）")
         return hits[0]
 
-    def merge(self, issue):
-        pr = self._find_pr(issue)
-        n = pr["number"]
-        rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", check=False)
+    def pr_binding(self, pr):
+        """驗收對象（#313）：repo、PR 編號、base、完整 head SHA，以及 head 分支名（供驗收比對用）。"""
+        info = self._pr_view(pr)
+        sha = str(info.get("headRefOid") or "")
+        if not _FULL_SHA.fullmatch(sha):
+            raise GhError(f"PR #{pr} 取不到完整的 head SHA")
+        return {"repo": self.repo, "pr": int(info.get("number") or pr), "base": str(info.get("baseRefName") or ""),
+                "head_sha": sha, "head_ref": str(info.get("headRefName") or "")}
+
+    def _pr_view(self, n, check=True):
+        rc, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json",
+                           "number,state,baseRefName,headRefOid,headRefName", check=check)
+        return _parse_json(out, "gh pr view") if rc == 0 and "{" in out else {}
+
+    @staticmethod
+    def _drift(binding, info):
+        """PR 現況與驗收對象不同的欄位（#313）；空清單代表一致。"""
+        out = []
+        if info.get("baseRefName") != binding["base"]:
+            out.append(f"base {binding['base']} → {info.get('baseRefName') or '未知'}")
+        if info.get("headRefOid") != binding["head_sha"]:
+            out.append(f"head {binding['head_sha'][:12]} → {str(info.get('headRefOid') or '未知')[:12]}")
+        return out
+
+    def merge(self, issue, binding=None):
+        """只合併驗收過的那一版（#313）：binding 是 verify 記下的 repo、PR 編號、base、完整 head SHA；
+        缺綁定或格式不對就拒絕；與現況任一不符丟 StaleVerificationError（回到驗收）；milestone → main 須人類核准，不由 agent 合併。
+        merge queue 下 gh pr merge 只是排入佇列：輪詢到 MERGED，期間 head 或 base 變動同樣回到驗收。"""
+        if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
+                or not _FULL_SHA.fullmatch(str(binding["head_sha"])):
+            raise MergeError(f"issue #{issue} 沒有綁定驗收對象（repo、PR 編號、base、完整 head SHA），拒絕合併")
+        if binding["repo"] != self.repo:
+            raise StaleVerificationError(f"驗收的 repo {binding['repo']} 與合併目標 {self.repo} 不同")
+        n = self._find_pr(issue)["number"]
+        if n != binding["pr"]:
+            raise StaleVerificationError(f"驗收的是 PR #{binding['pr']}，目前對應的是 PR #{n}")
+        info = self._pr_view(n)
+        if info.get("state") == "CLOSED":
+            raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併")
+        if info.get("state") == "MERGED" and not self._drift(binding, info):   # 已由先前的排隊合併：同一版，不重下指令
+            return {"pr": n, "head_sha": binding["head_sha"][:12]}
+        if info.get("state") != "OPEN":
+            raise MergeError(f"PR #{n} 狀態為 {info.get('state') or '未知'}，不是可合併的開啟狀態")
+        if info.get("baseRefName") == "main" and str(info.get("headRefName") or "").startswith("milestone/"):
+            raise MergeError(f"PR #{n} 是 milestone → main 的發布，須人類核准後由人合併，agent 不合併")
+        drift = self._drift(binding, info)
+        if drift:
+            raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        sha = binding["head_sha"]
+        rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
         if rc != 0:
+            drift = self._drift(binding, self._pr_view(n, check=False))
+            if drift:
+                raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
             raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
         deadline = self._clock() + self.merge_timeout
         while True:
-            rc, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json", "state,headRefOid", check=False)
-            info = _parse_json(out, "gh pr view") if rc == 0 and "{" in out else {}
+            info = self._pr_view(n, check=False)
             state = info.get("state")
             if state == "MERGED":
-                return {"pr": n, "head_sha": (info.get("headRefOid") or pr.get("headRefOid") or "")[:12]}
+                if info.get("headRefOid") != sha:
+                    raise MergeError(f"PR #{n} 已合併，但合併的 head {str(info.get('headRefOid'))[:12]} 不是驗收的 {sha[:12]}；需要人工確認")
+                return {"pr": n, "head_sha": sha[:12]}
             if state == "CLOSED":
                 raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
+            drift = self._drift(binding, info) if state == "OPEN" else []
+            if drift:   # 排隊中被 push 或改 base：GitHub 會移出佇列，回到驗收後重新排
+                raise StaleVerificationError(f"PR #{n} 排入 merge queue 後變動（{'；'.join(drift)}）")
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
