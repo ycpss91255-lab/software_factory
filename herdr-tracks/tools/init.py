@@ -14,6 +14,10 @@ import tempfile
 from typing import Callable, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:               # python3 -I 不含腳本目錄
+    sys.path.insert(0, HERE)
+if __name__ == "__main__":             # 當腳本執行時，讓 init_items 的 `import init` 拿到同一份模組與註冊表
+    sys.modules.setdefault("init", sys.modules[__name__])
 STATES = ("done", "missing", "conflict")
 
 
@@ -118,7 +122,22 @@ def register(item, registry=None):
     return item
 
 
+_builtin_loaded = []
+
+
+def _ensure_builtin():
+    """第一次用到全域註冊表時掛入內建項目（trust、模板）；測試傳自己的 registry 清單就不受影響。"""
+    if not _builtin_loaded:
+        _builtin_loaded.append(True)
+        import init_items
+        for it in init_items.builtin_items():
+            if not any(i.name == it.name for i in REGISTRY):
+                register(it)
+
+
 def items(registry=None):
+    if registry is None:
+        _ensure_builtin()
     return list(REGISTRY if registry is None else registry)
 
 
