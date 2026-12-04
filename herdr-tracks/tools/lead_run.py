@@ -180,7 +180,10 @@ def fetch_snapshot(io, repo, pr):
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
-        commits.append({"sha": c["oid"], "subject": c.get("messageHeadline", ""), "body": c.get("messageBody", ""),
+        # gh pr view 的 messageHeadline 在 72 字元截斷（加省略號），改用 REST 的完整訊息切主旨與本文（#226）
+        msg = ((detail.get("commit") or {}).get("message") or "")
+        subject, _, body = msg.partition("\n") if msg else (c.get("messageHeadline", ""), "", c.get("messageBody", ""))
+        commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                                   for f in detail.get("files", [])]})
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits,
