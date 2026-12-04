@@ -6,6 +6,18 @@
 - `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`report`、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
 - `coordinator.watch(n, run)`：以 `herdr agent wait` 監控 lead。
 
+## 以 token 換時間：無相依就全部展開（#317）
+能並行的工作立即全部派出，不以用量為由排隊；只有真正相依才依序。這由程式判斷與強制，不靠 agent 記憶或提示：
+- `dispatch --issues 12:slug-a,13:slug-b,14`（沒給 slug 時用 `issue`）：把這些 issue 排入佇列（狀態表旁的 `<state 去副檔名>.queue.json`，記派工共用選項、slug、狀態與預估檔案），接著執行 `expand`。`--issue` 與 `--issues` 二擇一；`--slug` 只在 `--issue` 時必填。單一 `--issue` 的行為不變（不查相依）。
+- **不重複啟動：** 已關閉的 issue、狀態表中進行中（含疑似卡住）、完成、整組保留（被擋、需要決定、疑似異常）的 issue 一律跳過（`skipped`，原因 `closed`、`in_progress`、`done`、`kept`）；只有先前啟動失敗（佇列 failed）的 issue 重新排入時可重試。`--no-behavior`、`--skip-issue-lint` 只適用單一 `--issue`，與 `--issues` 併用直接報錯。
+- `expand --state <檔> [--dry-run]`：計算佇列中現在能開工的 issue 並全部派出（每個都走單一 issue 的 `dispatch`，同一套預檢與失敗清理）。**單一失敗不影響其他**：全部試過後，有失敗才以結束碼 1 回報；失敗的 issue 記為「被擋」、佇列標 failed，不會被自動重試（處理後以 `dispatch --issues` 重新排入）。`--dry-run` 只列出不派工。最後一行 JSON 為 `{"expand": {"ready", "dispatched", "failed", "deferred", "skipped", "capacity"}}`，`deferred` 每筆含 `reason`、`blockers`、`hint`。
+- **相依（一次唯讀 GraphQL，以 lead 帳號）：** 未關閉的 `Blocked by` → `blocked_by`，取 GitHub 關係與內文「Blocked by」行（issue 模板的「相關」段落，例如 `Blocked by：#280（…）、#236／#250`，該行所有 `#編號`）的聯集；內文列出的 issue 另查狀態，已關閉的不算。自己底下還有未關閉的 sub-issue（parent 等子 issue）→ `sub_issues_open`。**同一 parent 下的順序不算相依**（owner 決定）：sibling 沒有 Blocked by 就同時展開。讀不到關係或內文列出的 issue 查不到狀態 → `relations_unavailable`，延後，不猜成沒有相依。
+- **循環相依：** 排隊中的 issue 互相 Blocked by（關係或內文皆算，含多於兩個的環）時一個都不派，原因 `cycle`，由 owner 在 GitHub 解除其中一條；其他 issue 照常展開。
+- **預估改動檔案：** 只取 issue 標題與內文中的路徑字樣（例如 `use/coordinator.py`，字面比對，不解讀內文；這是 `expand` 唯一讀內文的地方）；與進行中（或本次已選）的 issue 重疊（路徑相同或一方是另一方的結尾）→ `file_overlap`；抓不到任何路徑視為不衝突，合併時以 merge 解衝突。
+- **資源（#80 的 `use/resources.py`）：** 直接呼叫 `resources.collect(cfg)`（本機加設定檔 `[machine]`、`[[resources.hosts]]` 的主機）。**名額只算派工所在的主機**（有 `--machine` 就是該 label，否則本機）：dispatch 目前只派到這一台，其他主機只在 `capacity.hosts` 列出准入結果，名額為 0，直到 dispatch 能指定主機。`recommended_parallel` 依 #80 以目前可用的核心與記憶體計算，已反映執行中的團隊，所以 `can_admit(host, cfg, running=0)` 只當過載閘門（連不上、過載就不准入），准入時名額 = `recommended_parallel`，**不再減去進行中的 issue 數**（避免扣兩次）。結果在 `capacity.slots`。只有 `resources` 匯入失敗或 `collect` 失敗才退回本機估算 `min(總核心數 // 2, 總記憶體 // 4 GiB)`（至少 1）；這是總量，所以要再減進行中數（`source: estimate`）。名額用完 → `capacity`。
+- **Stop hook（`hooks/coordinator_stop.py`，範本）：** 安裝在 coordinator session，`expand` 仍會派工時不允許停下等待，訊息指向 `expand`；安裝見 `hooks.md`。
+- **`--warn-panes` 只警告、不阻擋：** `team_layout` 的 pane 數警示門檻只印警告並照常建立，不得以此為由延後派工或減少同時進行的 issue；真正的上限只有上面的資源名額。
+
 ## 狀態表
 | issue | 狀態 | 最後交接留言 | 更新 | 資源 |
 |---|---|---|---|---|
@@ -19,7 +31,7 @@
 lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## 禁止
-coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。
+coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。唯一例外是 `expand`：只從標題與內文取路徑字樣預估改動檔案（字面比對，不解讀內容，#317）。
 
 ## 存檔續跑與心跳（#151）
 - `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 lead 回報與 herdr 重新推導。
@@ -32,6 +44,8 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 
 ```
 python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
+python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
+python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
 python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
 python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
 python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"

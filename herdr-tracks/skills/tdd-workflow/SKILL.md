@@ -16,6 +16,10 @@ description: 以 herdr 平行開發 issue 的日常流程（研究→實作→re
 
 main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
 
+## 以 token 換時間（#317）
+
+開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，coordinator session 以 Stop hook（`hooks/coordinator_stop.py`）強制：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
+
 ## 建立後不編輯（#224）
 
 issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開，補充用留言；標籤、狀態、指派不在此限；`gh pr edit --base`／`-B` 只改目標分支，基底不算內容，允許（不得與內容旗標混用）。政策檔與 `hooks/no_edit_guard.py` 強制（見 `references/hooks.md`）。

@@ -352,7 +352,7 @@ class Runner:
         return out
 
     # ---- 驅動 ----
-    def _step(self, name, kind, gh_user, role, task, schema):
+    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480):
         os.makedirs(self.box, exist_ok=True)
         task_f, schema_f = os.path.join(self.box, f"{name}.task.md"), os.path.join(self.box, f"{name}.schema.json")
         with open(task_f, "w", encoding="utf-8") as f:
@@ -362,7 +362,7 @@ class Runner:
         cwd = self.wt_path if role == "coding" else self.cwd
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
-                "--cwd", cwd, "--box", self.box, "--poll-s", "480"]
+                "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s)]
         role_slot = team_layout.role_of_agent(name)   # issue team 版面位置（#271）：由 team_layout 決定，不在這裡 split
         if role_slot:
             argv += ["--role", role_slot]
@@ -652,10 +652,20 @@ class Runner:
             if reused:
                 return reused
             rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
+            # 同時派出（#317）：先逐一交派（poll 0，只交派不等），三位都在跑之後才逐一等結果；交派仍依序，避免同時改版面
+            tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
+            done = {}
+            for s in steps:
+                try:
+                    done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
+                                                 poll_s=0)
+                except Waiting as w:
+                    if w.reason != "running":
+                        raise
             results = []
             for s in steps:
-                results.append(self._step(s["name"], s["kind"], s["gh_user"], s["role"],
-                                          self.review_task(s["axis"], self.ctx["pr"]), FIND_SCHEMA))
+                results.append(done[s["name"]] if s["name"] in done else
+                               self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA))
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
