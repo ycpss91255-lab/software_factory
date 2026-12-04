@@ -43,7 +43,7 @@ coordinator 呼叫 `tools/lead.py` 的 `launch(issue, 設定檔, workspace, cwd,
 
 `launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
-> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 加 needs-owner 並留決策請求）；完成時留最終交接留言並回報一行狀態。
+> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；完成時留最終交接留言並回報一行狀態。
 
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
@@ -59,12 +59,12 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 無法恢復的阻礙：權限不足、環境損壞、閘門連續失敗 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
 
-上報動作：在 issue 留決策請求留言（結尾有交接區塊）、加 `needs-owner` label、向 coordinator 發 `needs-owner #<n> <連結>`。使用者決定後由 lead 記錄決策並移除 label。
+上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 記錄決策並移除 label。
 
 **重複上報去重（#218）：** 同一個 issue 重跑 lead 又遇到同一個阻礙時，不重複洗版。上報前先查 issue：
 
 - 交接區塊的 `task_hash` 為 `esc-<上報類別與問題的 hash>`；issue 已有 `status=blocked` 且 `task_hash` 相同的上報留言，就不再貼留言
-- issue 已有 `needs-owner` 標籤就不再呼叫加標籤
+- issue 已有該原因對應的標籤（舊標籤視為 `needs-decision`）就不再呼叫加標籤
 - 向 coordinator 的通知照常發送（coordinator 要知道這次仍是 blocked）
 - 阻礙內容不同（類別或問題不同）仍貼新留言；查詢失敗時退回保守行為（照舊貼留言與加標籤），不中斷上報
 - 去重由 `LeadIO.has_comment`、`LeadIO.has_label` 提供；io 沒有這兩個查詢時維持舊行為
@@ -73,7 +73,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 `verify、fix、record_decision、merge、cleanup、comment、add_label、notify、issue_url`。io 的真實實作是 `tools/lead_io.py` 的 `LeadIO`（#151）：
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
 - 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
-- label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。
+- label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
 - 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。
 - `verify`、`fix`、`cleanup` 由 `lead_run.py` 的 `Runner` 實作並注入（`Runner.bind(io)`）；`lead_io.gh()` 是唯讀查詢的公開入口，PR 快照經它取得。合併或清理失敗（`GhError`）一律上報為 `unrecoverable`，不中斷。
 - Test seams：`lead.load_seams(issue, io)` 經 `io.issue_body` 讀 issue 內文並解析「## Test seams」，不再由呼叫端手動帶入。
@@ -84,7 +84,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 3. coordinator 以 `coordinator.dispatch(<n>, …)` 開 `i<n>` tab 與 `i<n>-claude-lead`，用 `watch` 等待。
 4. lead 以 `LeadIO(repo, <lead 帳號>, verifier=…, fixer=…, cleaner=…, coordinator=<coordinator agent 名稱>)` 跑 `lead.run_issue`。
 5. 檢查：PR 為 merge commit、issue 有最終交接留言、tab 與 agent 已關閉、coordinator 狀態表為「完成」，且 coordinator 全程沒有讀 issue 內文。
-6. 另跑一次故意讓閘門連續失敗，確認上報（`needs-owner` label 加決策請求留言）。
+6. 另跑一次故意讓閘門連續失敗，確認上報（`ready-for-human` label 加決策請求留言）。
 
 
 ## 設定檔路徑的傳遞（#174）
@@ -109,7 +109,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
 - 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
 - 留言、加 label、通知三步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。
-- `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-owner` 並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
+- `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `ready-for-human` 並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
 
 ## 核准提示（#205）

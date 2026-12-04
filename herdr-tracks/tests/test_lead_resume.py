@@ -64,7 +64,7 @@ class WrapupTest(unittest.TestCase):
         self.assertIn("未完成", io.comments[0])
         self.assertIn("cleanup", io.comments[0])
         self.assertEqual(io.log[-2:], ["comment", ("notify", f"done #7 {CMT}")])
-        self.assertNotIn(("label", "needs-owner"), io.log)
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
 
     def test_cleanup_failure_right_after_merge_is_not_an_escalation(self):
         io = FailingCleanup([OK])
@@ -73,7 +73,7 @@ class WrapupTest(unittest.TestCase):
         self.assertEqual(r["incomplete"], ["cleanup"])
         self.assertIn("merge", io.log)
         self.assertIn("未完成", io.comments[0])
-        self.assertNotIn(("label", "needs-owner"), io.log)
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
 
     def test_comment_failure_still_reports_done_with_issue_url(self):
         io = FailingComment([], resume=MERGED)
@@ -105,7 +105,7 @@ class ResumeStageTest(unittest.TestCase):
         io = ResumeIO([], resume={"stage": "blocked", "reason": "PR #12 已關閉但未合併"})
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "blocked")
-        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertIn(("label", "ready-for-human"), io.log)
         self.assertNotIn("verify", io.log)
         self.assertIn("已關閉", io.comments[-1])
 

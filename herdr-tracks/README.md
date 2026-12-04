@@ -37,7 +37,7 @@ lead 只在以下三種情況上報。
 | `unrecoverable` | 遇到無法恢復的阻礙。 |
 | `cross_issue_conflict` | 發生跨 issue 衝突，並記錄另一個 issue 的編號。 |
 
-lead 加上 `needs-owner` 標籤並在 issue 留下決策請求。需要使用者決定時，留言列出選項、影響和建議。lead 將 issue 編號與留言連結交給 coordinator，收到轉達的決定後記錄於 issue，再移除標籤。
+lead 依原因在 issue 加上標籤並留下決策請求：`needs-decision`（需要決定）、`needs-info`（規格或資訊不足，例如 Test seams 缺漏）、`ready-for-human`（需要人處理，例如登入、外部權限、人工測試）；原因與標籤的對應表見 [escalation.md](skill/references/escalation.md)。同一 issue 只留一個狀態標籤（套用時一併移除 `needs-triage`）。需要使用者決定時，留言列出選項、影響和建議。lead 將 issue 編號與留言連結交給 coordinator，收到轉達的決定後記錄於 issue，再移除標籤。
 
 ## References 索引
 

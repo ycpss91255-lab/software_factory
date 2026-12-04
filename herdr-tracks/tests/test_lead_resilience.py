@@ -116,7 +116,7 @@ class RunIssueEscalationTest(unittest.TestCase):
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "needs-decision")
         self.assertIn("comment", io.log)
-        self.assertIn(("label", report.LABEL), io.log)
+        self.assertIn(("label", "needs-info"), io.log)
         self.assertIn("Test seams", io.comments[0])
         self.assertIn("選項", io.comments[0])
         self.assertIn("建議", io.comments[0])
@@ -125,7 +125,7 @@ class RunIssueEscalationTest(unittest.TestCase):
         io = FakeIO([decision("scope_change", "要不要擴大範圍")])
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "needs-decision")
-        self.assertIn(("label", report.LABEL), io.log)
+        self.assertIn(("label", "needs-decision"), io.log)
 
     def test_pii_in_question_falls_back_to_generic_comment(self):
         io = FakeIO([{"blocker": "路徑 " + HOME_PATH + "/secret 不存在"}])
@@ -133,14 +133,14 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertEqual(res["status"], "blocked")
         self.assertEqual(len(io.comments), 1)
         self.assertNotIn(HOME_PATH, io.comments[0])
-        self.assertIn(("label", report.LABEL), io.log)
-        self.assertTrue(res["report"].startswith(report.LABEL))
+        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertTrue(res["report"].startswith("ready-for-human"))
 
     def test_failing_comment_does_not_stop_label_and_notify(self):
         io = FakeIO([decision("seam_change")], fail={"comment"})
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "needs-decision")
-        self.assertIn(("label", report.LABEL), io.log)
+        self.assertIn(("label", "needs-info"), io.log)
         self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
         self.assertIn("comment", res["incomplete"])
 
@@ -165,7 +165,7 @@ class RunIssueSafeTest(unittest.TestCase):
         self.assertIn("RuntimeError", err)
         self.assertEqual(len(io.comments), 1)
         self.assertIn("RuntimeError", io.comments[0])
-        self.assertIn(("label", report.LABEL), io.log)
+        self.assertIn(("label", "ready-for-human"), io.log)
         self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
 
     def test_exception_message_with_pii_is_not_posted(self):

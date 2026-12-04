@@ -1,10 +1,12 @@
 """lead 的真實 io（#151）：以假的 gh 與假的 herdr 測試，不連 GitHub、不連 herdr。"""
+import json
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import lead_io  # noqa: E402
+import report  # noqa: E402
 
 SECRET = "tok-SECRET-123"
 REPO = "org/repo"
@@ -61,7 +63,7 @@ class AccountTest(unittest.TestCase):
     def test_token_injected_in_process_env_not_in_argv(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         gh_calls = [(c, t) for c, t in r.calls if c[:3] != ["gh", "auth", "token"]]
         self.assertTrue(gh_calls)
         for cmd, tok in gh_calls:
@@ -71,14 +73,14 @@ class AccountTest(unittest.TestCase):
     def test_never_uses_auth_switch(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "auth", "switch"]])
 
     def test_unknown_account_raises(self):
         r = FakeRun(user="someone-else")
         io, _ = mk(r)
         with self.assertRaises(lead_io.AccountError):
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
 
     def test_account_mismatch_raises(self):
         r = FakeRun()
@@ -91,7 +93,7 @@ class AccountTest(unittest.TestCase):
             return orig(cmd, env)
         io = lead_io.LeadIO(REPO, "lead-acct", run=mismatch)
         with self.assertRaises(lead_io.AccountError) as cm:
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
         self.assertNotIn(SECRET, str(cm.exception))
 
 
@@ -99,31 +101,118 @@ class LabelTest(unittest.TestCase):
     def test_label_added(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
-        self.assertIn(["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-owner"], r.cmds())
+        io.add_label(7, "needs-decision")
+        self.assertIn(["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-decision"], r.cmds())
 
     def test_missing_label_is_created_then_retried(self):
         r = FakeRun()
-        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-decision' not found"), (0, "")])
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         creates = [c for c in r.cmds() if c[:3] == ["gh", "label", "create"]]
         self.assertEqual(len(creates), 1)
         self.assertEqual(len([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]]), 2)
 
     def test_label_already_exists_is_not_an_error(self):
         r = FakeRun()
-        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
-        r.on("gh", "label", "create", rc=1, out="label with name needs-owner already exists")
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-decision' not found"), (0, "")])
+        r.on("gh", "label", "create", rc=1, out="label with name needs-decision already exists")
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
 
     def test_other_edit_failure_raises(self):
         r = FakeRun()
         r.on("gh", "issue", "edit", rc=1, out="HTTP 403")
         io, _ = mk(r)
         with self.assertRaises(lead_io.GhError):
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
+
+
+class StatusLabelTest(unittest.TestCase):
+    """同一 issue 只留一個狀態標籤（#237）：套用上報標籤時一併移除其他狀態標籤；直接再套第二個會被移除舊的或被拒絕，並附原因。"""
+
+    def run_with(self, present, label):
+        r = FakeRun()
+        r.on("gh", "issue", "view", out=json.dumps(present))
+        io, _ = mk(r)
+        note = io.add_label(7, label)
+        edits = [c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]]
+        return r, note, edits
+
+    def test_needs_triage_is_removed_in_the_same_edit(self):
+        _, _, edits = self.run_with(["bug", "needs-triage"], "needs-decision")
+        self.assertEqual(edits, [["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-decision",
+                                  "--remove-label", "needs-triage"]])
+
+    def test_second_status_label_replaces_the_first_with_a_reason(self):
+        _, note, edits = self.run_with(["needs-decision"], "needs-info")
+        self.assertEqual(len(edits), 1)
+        self.assertIn("--remove-label", edits[0])
+        self.assertEqual(edits[0][edits[0].index("--remove-label") + 1], "needs-decision")
+        self.assertIn("同一 issue 只留一個狀態標籤", note)
+        self.assertIn("needs-decision", note)
+
+    def test_legacy_label_is_removed_when_a_new_status_is_applied(self):
+        _, _, edits = self.run_with([report.LEGACY_LABELS[0], "bug"], "ready-for-human")
+        self.assertIn(report.LEGACY_LABELS[0], edits[0])
+        self.assertNotIn("bug", edits[0])
+
+    def test_only_present_labels_are_removed(self):
+        _, _, edits = self.run_with(["bug"], "needs-info")
+        self.assertNotIn("--remove-label", edits[0])
+
+    def test_already_holding_the_label_changes_nothing(self):
+        _, note, edits = self.run_with(["needs-info"], "needs-info")
+        self.assertEqual(edits, [])
+        self.assertEqual(note, "")
+
+    def test_the_legacy_label_counts_as_needs_decision(self):
+        _, _, edits = self.run_with([report.LEGACY_LABELS[0]], "needs-decision")
+        self.assertEqual(edits, [])
+
+    def test_triage_is_never_applied_over_a_decision_state(self):
+        r = FakeRun()
+        r.on("gh", "issue", "view", out=json.dumps(["needs-info"]))
+        io, _ = mk(r)
+        with self.assertRaises(ValueError) as cm:
+            io.add_label(7, "needs-triage")
+        self.assertIn("needs-info", str(cm.exception))
+        self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]])
+
+    def test_the_legacy_label_can_no_longer_be_applied(self):
+        r = FakeRun()
+        io, _ = mk(r)
+        with self.assertRaises(ValueError):
+            io.add_label(7, report.LEGACY_LABELS[0])
+        self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]])
+
+    def test_label_read_failure_does_not_add_blindly(self):
+        r = FakeRun()
+        r.on("gh", "issue", "view", rc=1, out="HTTP 500")
+        io, _ = mk(r)
+        with self.assertRaises(lead_io.GhError):
+            io.add_label(7, "needs-info")
+        self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]])
+
+    def test_non_status_labels_are_untouched(self):
+        r = FakeRun()
+        io, _ = mk(r)
+        io.add_label(7, "research")
+        self.assertEqual([c for c in r.cmds() if c[:3] == ["gh", "issue", "view"]], [])
+
+
+class SingleEntryPointTest(unittest.TestCase):
+    """狀態標籤只能經 LeadIO.add_label 套用：tools 內其他檔案不得自行呼叫 gh 加標籤。"""
+
+    def test_only_lead_io_adds_labels(self):
+        tools = os.path.join(os.path.dirname(__file__), "..", "tools")
+        offenders = []
+        for name in sorted(os.listdir(tools)):
+            if name.endswith(".py") and name != "lead_io.py":
+                with open(os.path.join(tools, name), encoding="utf-8") as fh:
+                    if "--add-label" in fh.read():
+                        offenders.append(name)
+        self.assertEqual(offenders, [])
 
 
 class CommentTest(unittest.TestCase):

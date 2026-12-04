@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import coordinator  # noqa: E402
+import report  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
@@ -78,11 +79,17 @@ class ReportTest(Env):
         self.assertIn("#7 完成", out)
         self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "完成")
 
-    def test_needs_owner_is_relayed(self):
-        rc, out = cli(["report", "--state", self.state, "--line", f"needs-owner #7 {URL}"], now=50)
+    def test_escalation_labels_are_relayed_with_their_own_request(self):
+        for label, text in (("needs-decision", "需要你決定"), ("needs-info", "需要你補充資訊"), ("ready-for-human", "需要你處理")):
+            rc, out = cli(["report", "--state", self.state, "--line", f"{label} #7 {URL}"], now=50)
+            self.assertEqual(rc, 0, label)
+            self.assertIn(f"issue #7 {text}", out, label)
+            self.assertIn(URL, out)
+
+    def test_legacy_label_line_is_read_as_needs_decision(self):
+        rc, out = cli(["report", "--state", self.state, "--line", f"{report.LEGACY_LABELS[0]} #7 {URL}"], now=50)
         self.assertEqual(rc, 0)
         self.assertIn("issue #7 需要你決定", out)
-        self.assertIn(URL, out)
 
     def test_invalid_line_exit_1(self):
         rc, out = cli(["report", "--state", self.state, "--line", "亂寫"], now=50)

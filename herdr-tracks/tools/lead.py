@@ -46,7 +46,7 @@ def prompt(issue, config_path, cmd=None):
                 f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、合併（--merge）、清理。"
-            f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 加 needs-owner 並留決策請求）；"
+            f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；"
             f"完成時留最終交接留言並回報一行狀態。")
 
 
@@ -202,7 +202,7 @@ def _step(name, fn, incomplete):
 
 
 def _escalate(issue, io, escalation):
-    """上報：決策請求留言、加 needs-owner、通知 coordinator。缺欄位補預設；內容未通過格式或隱私檢查時改用泛用訊息；
+    """上報：決策請求留言、依原因加標籤、通知 coordinator。缺欄位補預設；內容未通過格式或隱私檢查時改用泛用訊息；
     任何一步失敗都不丟例外，只在回傳的 incomplete 列出（#186）。"""
     incomplete = []
     url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
@@ -221,12 +221,14 @@ def _escalate(issue, io, escalation):
     # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）；通知 coordinator 照舊
     if not _already(io, "has_comment", False, issue, thash):
         _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
-    if not _already(io, "has_label", False, issue, report.LABEL):
-        _step("label", lambda: io.add_label(issue, report.LABEL), incomplete)
+    label = report.label_for(e)
+    held = any(_already(io, "has_label", False, issue, n) for n in (label, *(report.LEGACY_LABELS if label == "needs-decision" else ())))
+    if not held:
+        _step("label", lambda: io.add_label(issue, label), incomplete)
     try:
         line = report.format_notify(e)
     except ValueError:
-        line = f"{report.LABEL} #{issue} {url}".strip()
+        line = f"{label} #{issue} {url}".strip()
     _step("notify", lambda: io.notify(line), incomplete)
     res = {"status": status, "report": line}
     if incomplete:

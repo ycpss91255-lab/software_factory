@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 import decisions  # noqa: E402
 import handoff  # noqa: E402
+import report  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")   # 與 lead.LEAD_DECIDES 相同（#124）
 LABEL_COLOR = "d93f0b"
@@ -144,7 +145,42 @@ class LeadIO:
         return out.strip().splitlines()[-1] if out.strip() else ""
 
     def add_label(self, issue, label):
-        args = ("issue", "edit", str(issue), "-R", self.repo, "--add-label", label)
+        """加標籤。狀態標籤（report.STATUS_LABELS）同一 issue 只留一個（#237）：套用上報標籤時，同一個 edit 一併移除
+        現有的其他狀態標籤（含 needs-triage 與舊標籤）；回傳說明移除了什麼與原因的文字（沒有就空字串）。
+        needs-triage 不得套在已有決定狀態的 issue 上、舊標籤不得再套用：丟 ValueError 並附原因。"""
+        if label not in report.STATUS_LABELS:
+            self._add(issue, label, ())
+            return ""
+        if label in report.LEGACY_LABELS:
+            raise ValueError(f"{label} 已移除，不得再套用；請改用 {'／'.join(report.ESCALATION_LABELS)}")
+        present = [n for n in self.labels(issue) if n in report.STATUS_LABELS]
+        held = {report.canonical_label(n) for n in present}
+        if label == report.TRIAGE_LABEL and held - {report.TRIAGE_LABEL}:
+            raise ValueError(f"issue #{issue} 已是 {'、'.join(sorted(held - {report.TRIAGE_LABEL}))}，不得再套 {label}（同一 issue 只留一個狀態標籤）")
+        holds = any(report.canonical_label(n) == label for n in present)
+        drop = [n for n in present if report.canonical_label(n) != label]
+        if holds and not drop:
+            return ""
+        if holds:
+            self._gh(*self._edit(issue, (), drop))
+        else:
+            self._add(issue, label, drop)
+        return self._why(label, drop)
+
+    @staticmethod
+    def _why(label, drop):
+        return f"套用 {label}，移除 {'、'.join(drop)}：同一 issue 只留一個狀態標籤" if drop else ""
+
+    def _edit(self, issue, add, remove):
+        args = ["issue", "edit", str(issue), "-R", self.repo]
+        for n in add:
+            args += ["--add-label", n]
+        for n in remove:
+            args += ["--remove-label", n]
+        return args
+
+    def _add(self, issue, label, remove):
+        args = tuple(self._edit(issue, (label,), remove))
         rc, out = self._gh(*args, check=False)
         if rc == 0:
             return
@@ -155,12 +191,17 @@ class LeadIO:
             raise GhError(f"gh label create 失敗：{self._scrub(out)[:300]}")
         self._gh(*args)
 
-    def has_label(self, issue, label):
-        """issue 目前是否已有該標籤（#218，上報去重用）；只讀。"""
+    def labels(self, issue):
+        """issue 目前的標籤名稱；只讀。讀不到丟 GhError。"""
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
                        "--jq", "[.labels[].name]")[1]
         data = _parse_json(out or "[]", "gh issue view")
-        return label in data if isinstance(data, list) else False
+        return [str(n) for n in data] if isinstance(data, list) else []
+
+    def has_label(self, issue, label):
+        """issue 目前是否已有該標籤（#218，上報去重用）；只讀。舊標籤視為 needs-decision（#237）。"""
+        names = self.labels(issue)
+        return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
         """issue 是否已有同一個 task_hash 的上報交接留言（status=blocked，#218）；只讀。"""
