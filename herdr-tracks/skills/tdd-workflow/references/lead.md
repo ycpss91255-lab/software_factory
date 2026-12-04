@@ -59,7 +59,7 @@ coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, l
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
 ## 流程（`run_issue`）
-1. 驗收（`io.verify`）：閘門（#126）與 reviewer 的 Spec／Standards 結論
+1. 驗收（`io.verify`）：閘門（#126）與 reviewer 的 Spec／Standards 結論；blocker／major 缺重現證據或證據 SHA 不屬本 PR 的降為建議、不擋，base 已重現的記為既有問題，合併後列在最終交接留言待開後續 issue（#306，規則見 `gates.md`）
 2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`
 3. 未通過 → 把回饋交給 builder 修正再驗；連續失敗超過上限（預設 3 次）就上報，不無限重試
 

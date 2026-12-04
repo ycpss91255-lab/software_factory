@@ -289,7 +289,11 @@ class EscalationTest(unittest.TestCase):
 
     def test_restart_failure_is_escalated_with_a_valid_block_and_the_real_reason(self):
         s = Setup()
-        spec_bad = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker"}
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"   # blocker 要附屬於本 PR 的重現證據才擋（#306）
+        s.io.snap = dict(s.io.snap, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
+                                              "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}])
+        spec_bad = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker",
+                    "repro": {"command": "python3 -I x.py", "output": "AssertionError", "sha": sha[:7]}}
         s.drive.on("review-spec", ok(finding("spec", [spec_bad])), ok(finding("spec")))
         runner = s.r
 
