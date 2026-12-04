@@ -21,9 +21,10 @@ import use_check  # noqa: E402
 
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
-NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", "疑似異常")
-KEEP_STATES = ("被擋", "需要決定", "疑似卡住", "疑似異常")   # 整組保留（含 tab），不關閉（#233）
-LIVE_STATES = ("進行中", "疑似卡住")   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
+STUCK_APPROVAL = "疑似卡住（核准提示）"   # 畫面停在核准提示超過時限（#309）
+NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")
+KEEP_STATES = ("被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
@@ -126,6 +127,29 @@ class StatusTable:
                 self._set(n, "疑似卡住", row["updated"])  # 保留最後更新時間，不重設計時
                 out.append(n)
         return out
+
+    def check_stuck(self, n, obs, now, lim):
+        """以副作用判斷卡住（#309）：obs 來自 stuck.observe（畫面雜湊、最後 commit、交接結果檔），lim 為各角色 stuck-after 秒數。
+        有進展：算心跳（更新時間設為 now），先前因卡住標記的狀態改回進行中，不通知。
+        判定卡住：標成疑似卡住或疑似卡住（核准提示），同一段卡住只通知一次（herdr 狀態把表改回進行中也不重複通知）。
+        只處理進行中、疑似卡住的 issue；回傳判定（None、疑似卡住、疑似卡住（核准提示））。"""
+        import stuck
+        row = self.rows.get(n)
+        if not row or row["state"] not in LIVE_STATES:
+            return None
+        probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
+        row["probe"] = probe
+        if verdict is None:
+            if probe.get("progress") == now and "agents" in probe and probe["agents"]:
+                row["updated"] = now
+                if row["state"] != "進行中":
+                    row["state"] = "進行中"
+            return None
+        row["state"] = verdict
+        if probe.get("notified") != verdict:
+            probe["notified"] = verdict
+            self._pending.append(f"#{n} {verdict}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
+        return verdict
 
     def save(self, path):
         """原子寫入（先寫暫存檔再 replace），重啟後以 load 續跑；檔案只含狀態與連結，不含 token 或內文。"""
@@ -488,7 +512,7 @@ def _team_box(a):
     return herdr_drive.default_box(ws) if ws else None
 
 
-def main(argv=None, run=None, launcher=None, now=None):
+def main(argv=None, run=None, launcher=None, now=None, git=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
@@ -529,6 +553,9 @@ def main(argv=None, run=None, launcher=None, now=None):
     st.add_argument("--refresh", action="store_true", help="讀 herdr 的 lead 狀態與最終回報更新狀態表（#187）；沒給就只讀存檔")
     st.add_argument("--machine", help="與 --refresh 搭配：lead 所在的機器")
     st.add_argument("--stale-timeout", type=int, help="進行中超過這麼多秒沒更新就標成疑似卡住")
+    st.add_argument("--stuck", action="store_true", help="以副作用判斷卡住（#309）：唯讀讀 i<n>- agent 的畫面、worktree 最後 commit、交接結果檔")
+    st.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC",
+                    help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
     a = ap.parse_args(argv)
     ts = now if now is not None else time.time()
     t = StatusTable.load(a.state)
@@ -667,6 +694,13 @@ def main(argv=None, run=None, launcher=None, now=None):
         return 0
 
     # status
+    if a.stuck:   # 時限格式先檢查，錯了就不呼叫 herdr、不動狀態表（#309）
+        import stuck
+        try:
+            lim = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
+        except ValueError as e:
+            _emit({"error": str(e)})
+            return 1
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
@@ -675,6 +709,12 @@ def main(argv=None, run=None, launcher=None, now=None):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
             if res is not None:
                 print(close_summary(n, res))
+    if a.stuck:
+        run = run or _herdr_run
+        box = _team_box(a)
+        for n in sorted(t.rows):
+            if t.rows[n]["state"] in LIVE_STATES:
+                t.check_stuck(n, stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git), ts, lim)
     if a.stale_timeout:
         t.check_stale(ts, a.stale_timeout)
     notes = _flush_notifications(t)
