@@ -464,9 +464,7 @@ class Runner:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
-            rnd = self.ctx["round"]
-            steps = self.steps(rnd)[1:]
-            self.start_round(rnd, steps)   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
+            rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
             results = []
             for s in steps:
                 results.append(self._step(s["name"], s["kind"], s["gh_user"], s["role"],
@@ -488,13 +486,19 @@ class Runner:
         except Exception:  # noqa: BLE001 - 取不到留言時以狀態檔為準
             return []
 
-    def start_round(self, rnd, steps):
-        """每輪派工前的重啟檢查：先確認 issue 上的輪次標記沒有倒退或重複，再關舊的、驗證無殘留，最後在 issue 留該輪交接留言。
-        任何一步不通過都丟 RestartFailed，不派工。本輪已重啟過（重跑）就不再動任何 agent，也不重貼留言。"""
-        names = {s["axis"]: s["name"] for s in steps}
+    def start_round(self, rnd):
+        """每輪派工前的重啟檢查，回傳 (實際輪次, 本輪 steps)：先確認 issue 上同一個 PR 的輪次標記沒有倒退或重複，再關舊的、驗證無殘留，
+        最後在 issue 留該輪交接留言。任何一步不通過都丟 RestartFailed，不派工。本輪已重啟過（重跑）就不再動任何 agent，也不重貼留言。
+        輪次以 GitHub 為準（#210）：狀態檔遺失時，同一個 PR 的標記已到第 N 輪，就不低於第 N 輪（換 PR 重做時舊 PR 的標記不算）。"""
+        pr = self.ctx["pr"]
         comments = self._issue_comments()
-        problems = round_restart.marker_problems(round_restart.parse_markers(comments) +
-                                                 [(rnd, {a: round_restart.identity(a, rnd) for a in names})])
+        markers = round_restart.parse_markers(comments)
+        floor = round_restart.latest_round(markers, pr)
+        if floor > rnd:
+            rnd = self.ctx["round"] = floor
+        steps = self.steps(rnd)[1:]
+        names = {s["axis"]: s["name"] for s in steps}
+        problems = round_restart.marker_problems(markers + [(rnd, {a: round_restart.identity(a, rnd) for a in names}, pr)], pr)
         if problems:
             raise RestartFailed("；".join(problems))
         info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
@@ -502,12 +506,13 @@ class Runner:
         problems = round_restart.sequence_problems(round_restart.read_state(self.box, self.n))
         if problems:
             raise RestartFailed("；".join(problems))
-        if info["resumed"] or any(m[0] == rnd for m in round_restart.parse_markers(comments)):
-            return
+        if info["resumed"] or floor >= rnd:
+            return rnd, steps
         try:
-            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"]))
+            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr))
         except Exception as e:  # noqa: BLE001 - 留言失敗不擋審查；識別已記在狀態檔
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
+        return rnd, steps
 
     # ---- 續跑（#210）：從 GitHub 的既有狀態判定階段，不依賴本機記憶 ----
     def _state_path(self):
