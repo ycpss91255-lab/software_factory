@@ -32,6 +32,7 @@ import herdr_drive  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
+import body_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import seams  # noqa: E402
@@ -337,6 +338,7 @@ class Runner:
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
+- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後才 gh pr create --body-file；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
@@ -418,6 +420,12 @@ class Runner:
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
                                          "不能進入 builder 階段，請 owner 補上「## Test seams」欄位。" + SEAM_FORMAT_HINT,
+                                         "options": None, "recommendation": None}}
+                errs = body_lint.check_issue(self.io.issue_body(issue), "bug" if self.branch.startswith("fix/") else "feature")
+                if errs:
+                    return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
+                                         "不能進入 builder 階段，請 owner 對照 skill/templates/issue.md 補齊，"
+                                         "並用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查。",
                                          "options": None, "recommendation": None}}
             if not self.ctx["built"]:
                 self._builder()

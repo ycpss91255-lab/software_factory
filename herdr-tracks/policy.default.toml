@@ -99,6 +99,8 @@ pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*te
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/\S+\.py\b'
 [[commands.allow]]
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint)\.py\b'
+[[commands.allow]]
 pattern = '^herdr\b'
 [[commands.allow]]
 pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'

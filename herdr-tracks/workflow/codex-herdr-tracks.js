@@ -195,6 +195,7 @@ const EVIDENCE = `
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
+- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後才 gh pr create --body-file；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 監督者驗收：builder 回報完成時，逐項核對上述證據與 evidence 欄位（local_tests、behavior_change、red、green、red_reason、pairs）；證據不齊就退回 builder 補齊，不要回報 done。
 `
