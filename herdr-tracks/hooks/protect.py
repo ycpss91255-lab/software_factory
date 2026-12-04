@@ -62,7 +62,7 @@ def _check_push(args):
         for flag in flags
     ) or any(refspec.startswith("+") for refspec in refspecs):
         return "deny", "禁止 force push"
-    if set(flags) & {"--all", "--branches", "--mirror"}:
+    if set(flags) & {"--all", "--branches", "--mirror"} or ":" in refspecs:
         return "deny", "禁止可能包含主線的批次 push"
     for refspec in refspecs:
         destination = refspec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/heads/")
