@@ -44,10 +44,11 @@ class PromptReadsWholeCommandTest(unittest.TestCase):
         self.assertEqual(v, "reject")
         self.assertIn("push", why)
 
-    def test_unbalanced_quote_escalates(self):
+    def test_unbalanced_quote_rejected_not_escalated(self):
+        # #305：引號不平衡無法判定，非重大 → 送 esc 讓 agent 以完整寫法重試，不交給人
         pol = policy.load()
         v, _ = approvals.decide(pol, "builder", {"type": "command", "command": 'git commit -m "abc'}, CTX, CWD)
-        self.assertEqual(v, "escalate")
+        self.assertEqual(v, "reject")
 
     def test_plain_multi_paragraph_message_is_approved(self):
         pol = policy.load()

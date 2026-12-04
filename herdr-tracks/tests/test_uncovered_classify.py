@@ -68,17 +68,16 @@ class MajorEscalatesTest(Base):
     """固定的重大清單由程式判定，仍上報。"""
     CASES = (
         ("lead", f"git -C {{wt}} push origin agent", "push"),
+        ("lead", f"git -C {{wt}} push origin main", "push"),
         ("builder", TOK + "gh repo edit --visibility public", "repo_settings"),
         ("builder", TOK + "gh release delete v1 -y", "remote_delete"),
+        ("lead", f"git -C {{wt}} push origin --delete feat/1-x", "remote_delete"),
         ("builder", TOK + "gh issue comment 3 -R other/repo -b hi", "external_repo"),
         ("builder", TOK + "gh pr comment 3 --repo=other/repo -b hi", "external_repo"),
-        ("builder", "curl -X POST -d x https://example.com", "network"),
-        ("builder", "curl -sI https://example.com", "network"),
         ("builder", "npm publish", "spend_credentials"),
         ("builder", "ssh-keygen -t ed25519", "spend_credentials"),
         ("builder", "sudo touch x", "system"),
         ("builder", "tee /etc/hosts.bak", "outside_workspace"),
-        ("builder", "frobnicate --all", "unverifiable"),
     )
 
     def test_major_list_escalates(self):
@@ -91,9 +90,8 @@ class MajorEscalatesTest(Base):
 
     def test_major_rules_are_fixed_code_constants_and_documented(self):
         ids = [m[0] for m in uncovered.MAJOR]
-        for rid in ("push", "remote_delete", "repo_settings", "external_repo", "spend_credentials",
-                    "outside_workspace", "unverifiable"):
-            self.assertIn(rid, ids)
+        self.assertEqual(set(ids), {"push", "remote_delete", "repo_settings", "external_repo", "spend_credentials",
+                                    "system", "outside_workspace"})
         with open(os.path.join(HERE, "..", "skills", "tdd-workflow", "references", "boundaries.md"),
                   encoding="utf-8") as f:
             doc = f.read()
@@ -102,6 +100,54 @@ class MajorEscalatesTest(Base):
 
     def test_same_repo_comment_still_allowed(self):
         self.assertEqual(self.cls(TOK + f"gh issue comment 3 -R {REPO} -b hi")["verdict"], "allow")
+
+
+class NonMajorDeniedTest(Base):
+    """owner 原則（#305）：非重大的事不得交給人。無法判定、對外讀取、工作區外讀取、非預設分支的推送寫法、
+    本 repo 內政策沒放行的 gh 指令 → 拒絕（送 esc），理由指向允許的替代做法，agent 自行改做法。"""
+    CASES = (
+        ("builder", "frobnicate --all", "unverifiable"),
+        ("builder", "python3 -c 'print(1)'", "unverifiable"),
+        ("builder", "sed -n 1,5p a.py", "unverifiable"),
+        ("builder", "env FOO=1 touch x", "unverifiable"),
+        ("builder", "touch $HOME/x", "unverifiable"),
+        ("builder", "find . -delete", "unverifiable"),
+        ("builder", "curl -sI https://example.com", "network"),
+        ("builder", "curl -X POST -d x https://example.com", "network"),
+        ("builder", TOK + "gh pr ready 3", "github_write"),
+        ("builder", "jq . /etc/hostname", "outside_read"),
+        ("builder", "cd /etc && ls", "outside_read"),
+        ("lead", "git -C {wt} push origin feat/7-x", "push_branch"),
+        ("builder", "git tag v9", "unverifiable"),
+    )
+
+    def test_non_major_denied_with_alternative(self):
+        for role, cmd, rule in self.CASES:
+            cmd = cmd.replace("{wt}", self.wt)
+            with self.subTest(cmd=cmd):
+                c = self.cls(cmd, role)
+                self.assertEqual((c["verdict"], c["rule"]), ("deny", rule), c)
+                self.assertIn("policy.default.toml", c["reason"][:120])
+                self.assertEqual(self.verdict(cmd, role), "reject")
+
+    def test_unverifiable_reason_points_to_allowed_alternatives(self):
+        why = self.cls("frobnicate --all")["reason"]
+        for alt in ("unittest", "apply_patch", "push_branch.py"):
+            self.assertIn(alt, why)
+
+    def test_only_major_rules_ever_escalate(self):
+        cmds = [c for _, c, _ in self.CASES] + [c for _, c, _ in MajorEscalatesTest.CASES] + list(AutoAllowTest.LOCAL) + [
+            "touch ../../../../../outside/x", "touch link/x", "cat <(curl x)", "xargs rm < list", "tee ~root/x",
+            "bash -c 'touch x && curl y'", "ln -s /etc etc", "make", "npm install", "docker run x", ""]
+        ids = {m[0] for m in uncovered.MAJOR}
+        for cmd in cmds:
+            cmd = cmd.replace("{wt}", self.wt)
+            for role in ("builder", "reviewer", "lead"):
+                with self.subTest(cmd=cmd, role=role):
+                    c = self.cls(cmd, role) if cmd else {"verdict": "deny", "rule": "unverifiable"}
+                    if c["verdict"] == "escalate":
+                        self.assertIn(c["rule"], ids, c)
+        self.assertEqual(self.verdict(""), "reject")
 
 
 class ContractDenyTest(Base):
@@ -171,13 +217,13 @@ class HandleLogTest(Base):
         res, keys = self.handle("chmod +x scripts/run.sh", audit)
         self.assertEqual(res["action"], "approved")
         self.assertEqual(keys, [("p9", "y")])
-        res2, keys2 = self.handle("curl -X POST https://example.com", audit)
+        res2, keys2 = self.handle("sudo ls", audit)
         self.assertEqual((res2["action"], keys2), ("escalate", []))
         with open(audit, encoding="utf-8") as f:
             rows = [json.loads(x) for x in f if x.strip()]
         self.assertEqual(len(rows), 3)   # 只追加，不覆寫
         self.assertEqual((rows[1]["verdict"], rows[1]["class"], rows[1]["rule"]), ("auto", "auto", "local"))
-        self.assertEqual((rows[2]["class"], rows[2]["rule"]), ("major", "network"))
+        self.assertEqual((rows[2]["class"], rows[2]["rule"]), ("major", "system"))
 
     def test_final_handoff_summary_lists_auto_decisions(self):
         audit = os.path.join(self.box, "approvals-7.jsonl")
