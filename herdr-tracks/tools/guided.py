@@ -132,5 +132,61 @@ def _no_apply(ctx):
     raise init.InitError("引導式項目只能由使用者在 TTY 回答，init 不代寫")
 
 
+def _pending(ws, home, items):
+    """固定腳本找出待回答的題目：[(項目, 題目)]。只含 check 為 missing 的項目裡尚無答案檔的題目。"""
+    ctx = init.Context(ws, home or os.path.expanduser("~"))
+    out = []
+    for it in items:
+        if not it.questions or init.evaluate(it, ctx).state != "missing":
+            continue
+        out += [(it, q) for q in it.questions if _load(ws, q)[0] == "absent"]
+    return out
+
+
+def _ask_one(q, inp, out):
+    out.write(f"\n{q.prompt}\n  說明：{q.help}\n")
+    if q.default is not None:
+        out.write(f"  預設：{q.default}（按 Enter 採用）\n")
+    out.write("  > ")
+    out.flush()
+    line = inp.readline()
+    if line == "":
+        return None
+    line = line.strip()
+    if line == "" and q.default is not None:
+        line = q.default
+    return q.validate(line)
+
+
 def session(ws, inp, out, home=None, items=None, only=None, env=None):
-    raise NotImplementedError
+    """TTY 引導式問答：逐題詢問、預覽寫入內容與位置、經同意才寫入。回傳 {answered, written}。"""
+    ws = os.path.abspath(ws)
+    home = home or os.path.expanduser("~")
+    answers = []
+    for it, q in _pending(ws, home, init.items() if items is None else items):
+        value = _ask_one(q, inp, out)
+        if value is None:
+            break
+        answers.append((q, value))
+    res = {"answered": [q.id for q, _ in answers], "written": []}
+    if not answers:
+        return res
+    out.write("\n將寫入：\n")
+    for q, v in answers:
+        out.write(f"  {settings_path(ws, q.key)}  ←  {v}\n")
+    out.write("同意寫入嗎？[y/N] ")
+    out.flush()
+    ok = inp.readline().strip().lower() in ("y", "yes")
+    if ok:
+        res["written"] = write_answers(init.Context(ws, home, True), answers)
+    return res
+
+
+def question_item(name, version, questions, question):
+    """建立帶題目的 init 項目；check 看 <ws>/.herdr-tracks/settings/ 是否已有答案，apply 永遠拒絕（答案只來自使用者）。"""
+    qs = tuple(questions)
+    return init.Item(name, version, lambda ctx: status(ctx, qs), question, _no_apply, questions=qs)
+
+
+def _no_apply(ctx):
+    raise init.InitError("引導式項目只能由使用者在 TTY 回答，init 不代寫")
