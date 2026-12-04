@@ -6,7 +6,7 @@
 
 | 檔案 | 用途 |
 |---|---|
-| `skill/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**五個都是必填 textarea**（研究類的 Test seams 可寫「無（研究類，沒有行為變更）」） |
+| `skill/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**feature、bug 表單的五個都是必填 textarea；research 表單的 Test seams 免填**（`required: false`，其餘四個仍必填） |
 | `skill/templates/github/ISSUE_TEMPLATE/config.yml` | `blank_issues_enabled: false`，不允許空白 issue |
 | `skill/templates/github/pull_request_template.md` | PR 描述範本（與 `pr.md` 相同）：事件、Commit 對照表、Test seams、未涵蓋、檢查結果 |
 | `skill/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
@@ -19,7 +19,11 @@ issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr 
 - `python3 -I herdr-tracks/gates/body_lint.py issue <body 檔> [--kind feature|bug|research]`
 - `python3 -I herdr-tracks/gates/body_lint.py pr <body 檔>`
 
-缺必填段落就結束碼 1，並印出缺漏與範例。接受 `##` 與網頁 forms 渲染的 `###` 標題；`seams.py` 同樣接受。接進流程的位置：lead 啟動前檢查 issue 內文（不合格回報 `scope_change` 決策）、builder 開 PR 前檢查描述、`pr_gates` 的 `pr_description_format` 在 PR 上再檢查一次。**admin 手動 `gh issue create` 前也要先跑**；coordinator 本身不開 issue 或 PR，所以沒有接線，這一步要靠流程紀律（或另外的 hook）。
+缺必填段落就結束碼 1，並印出缺漏與範例。
+
+- **research 類免填 Test seams：** 研究不改行為。`--kind research`，或 `--labels research,…`（issue 掛了 `research` 標籤，標籤優先於 `--kind`）時，Test seams 缺段落、`_No response_`、任意內容都通過、有填也不檢查格式；其餘四段仍必填。feature、bug 維持必填。lead 啟動前的檢查對有 `research` 標籤的 issue 同樣略過 Test seams（含 `seams.parse_seams` 那一關），與表單、body_lint 一致；JS workflow 的 dry-run 本來就豁免 `kind: research`。
+- **既有 issue 豁免：** 閘門只套用新 issue。設定檔 `[gates] issue_lint_since = <編號>`（預設 231，即建立此閘門時 repo 最大的 issue／PR 編號 230 加 1）；編號小於它的 issue 不套用。`body_lint.py issue <檔> --issue <編號> [--config <設定檔>]` 編號小於門檻就結束碼 0 並註明豁免；建立前還沒有編號，不給 `--issue` 就一律檢查。lead 啟動前的格式檢查同樣依編號豁免（Test seams 檢查仍適用於既有 issue）。
+- **明確略過：** `lead_run.py --skip-issue-lint [原因]`（`coordinator.py dispatch` 也接受並原樣轉給 lead）略過 lead 的格式檢查，並在 issue 留一則留言記錄原因（機器標記是原因的雜湊，同一原因不重複留言）；沒給原因用預設原因。接受 `##` 與網頁 forms 渲染的 `###` 標題；`seams.py` 同樣接受。接進流程的位置：lead 啟動前檢查 issue 內文（不合格回報 `scope_change` 決策）、builder 開 PR 前檢查描述、`pr_gates` 的 `pr_description_format` 在 PR 上再檢查一次。**admin 手動 `gh issue create` 前也要先跑**；coordinator 本身不開 issue 或 PR，所以沒有接線，這一步要靠流程紀律（或另外的 hook）。
 
 ## gh 的實測行為（gh 2.106.0，2026-12）
 
