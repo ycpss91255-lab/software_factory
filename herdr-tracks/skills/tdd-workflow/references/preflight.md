@@ -70,6 +70,24 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 - 輸出以 `<<B:nonce>>`／`<<E:nonce:rc>>` 標記截取；回顯的指令行把標記拆開，不會被誤認為輸出
 - Linux／macOS 遠端的行為未另行驗證
 
+## 沙箱預檢（#280）
+
+啟用 `[sandbox]`（預設關閉，見 `config.md`）時，`lead_run.py` 與 `coordinator.py dispatch` 在 use 預檢之後、src 信任檢查、LeadIO、herdr 與 launcher 之前，**呼叫同一個 `sandbox.gate()`**（`shared/sandbox.py`；判定只有這一處）。關閉時完全略過，不呼叫 docker、不寫任何檔案。`--abandon` 不啟動 agent，不經此預檢。
+
+| 檢查（`checks[].name`） | 內容 |
+|---|---|
+| `devel-dockerfile` | `<ws>/src` 下（最多 3 層）有含 `FROM … AS devel`（devel stage）的 Dockerfile；沒有就失敗 |
+| `docker` | docker 可連：唯讀 `docker info` 連得上；連不上、沒有 docker、輸出無法解析都失敗 |
+| `rootless` | `SecurityOptions` 有 `name=rootless` 就通過；不是時警告，並由程式讀同意記錄（無記錄、格式被動過、與目前 daemon 不符都失敗）；失敗時不在該 daemon 上跑任何容器 |
+| `image-libc` | devel 映像（`base_image`）的基底是否為 glibc，不符就停止並說明（不要求 base 改基底） |
+| `path-consistency` | 路徑一致性探測：在 `<ws>/.box` 寫隨機探針檔，唯讀掛進拋棄式容器讀回；讀不回就失敗（root daemon 常見是靜默掛成空目錄） |
+
+- **glibc 檢查的做法與取捨**：在本機已有的 devel 映像內，以拋棄式容器（`--pull=never`、`--network none`、唯讀、`--cap-drop ALL`）偵測 musl 與 glibc 載入器。不讀 Dockerfile 的 `FROM`（多階段、`ARG` 不可靠），也不依賴映像標示（維護者不一定標）；代價是映像必須已在本機且含 `sh`，否則停止，**不拉取、不建置**（映像建置是後續 issue）。無法判定（沒有 sh、輸出不認得）一律失敗。
+- **不降級**：任何失敗（含預檢本身出錯）結果都是 `ok = false`，**結束碼 7**（固定，use 預檢是 6、派工失敗是 5）。stdout 印 JSON：`status: sandbox-preflight-failed`、`error`、`problems`、`checks`（只列失敗項，含 `detail` 與 `fix`）、`hint`、`blocked`（issue 編號）。lead_run 另寫 blocked 回報行（`<box>/lead-<n>.report`，連結指向 issue 本身，不碰 GitHub）；coordinator 把該 issue 記為被擋並通知，不啟動 lead。`preflight`／`gate` 沒有略過或降級的參數，環境變數也無效。
+- 警告（例如非 rootless）印在標準錯誤，通過時也會印。
+- 設定錯誤（未知鍵、型別、`enabled = true` 缺 `base_image`）是結束碼 1，與其他設定檔錯誤一致。
+- docker 呼叫一律經 `shared/dockerenv.py` 的 `call()`（內有 docker socket 守門）；測試只用假 docker，不呼叫真實 docker。
+
 ## use 預檢（#251）
 
 issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
