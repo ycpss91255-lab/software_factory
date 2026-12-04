@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 import image_helpers as ih
+import isolation
 import sandbox_image as si
 
 
@@ -42,6 +43,98 @@ class ArchiveClockTest(unittest.TestCase):
                     fetch(pinned[n]["url"], dest)
                     with open(dest, "rb") as f:
                         self.assertEqual(hashlib.sha512(f.read()).hexdigest(), pinned[n]["sha512"])
+
+
+def run_sample(body):
+    """Run body(self) as a one-off test case (defined here so discovery never collects it) and return its TestResult."""
+    sample = type("Sample", (unittest.TestCase,), {"test_sample": body})("test_sample")
+    result = unittest.TestResult()
+    sample.run(result)
+    return result
+
+
+def problems(result):
+    return [str(e[1]) for e in result.failures + result.errors]
+
+
+class GuardTest(unittest.TestCase):
+    def fixed_name(self, root):
+        return os.path.join(root, "herdr-tracks-fixed-329.txt")
+
+    def test_guard_is_installed_by_paths(self):
+        self.assertTrue(isolation.installed())
+        self.assertNotEqual(os.path.realpath(tempfile.gettempdir()), os.path.realpath(isolation.SHARED_TMP))
+
+    def test_bypass_writing_a_fixed_name_in_the_shared_temp_dir_fails(self):
+        path = self.fixed_name(isolation.SHARED_TMP)
+
+        def body(_t):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x")
+        res = run_sample(body)
+        self.assertTrue(any(path in p for p in problems(res)), problems(res))
+        self.assertFalse(os.path.exists(path))
+
+    def test_bypass_mkdir_with_a_fixed_name_in_the_shared_temp_dir_fails(self):
+        path = self.fixed_name(isolation.SHARED_TMP) + ".d"
+        res = run_sample(lambda _t: os.mkdir(path))
+        self.assertTrue(any(path in p for p in problems(res)), problems(res))
+        self.assertFalse(os.path.exists(path))
+
+    def test_bypass_writing_into_home_fails(self):
+        home = os.path.realpath(os.path.expanduser("~"))
+        if home == isolation.REPO or home.startswith(isolation.REPO + os.sep) or isolation.REPO.startswith(home + os.sep):
+            self.skipTest("HOME and the repo overlap here; the HOME rule is covered on machines where they do not")
+        path = self.fixed_name(home)
+        res = run_sample(lambda _t: open(path, "a").close())
+        self.assertTrue(any(path in p for p in problems(res)), problems(res))
+        self.assertFalse(os.path.exists(path))
+
+    def test_bypass_swallowed_write_error_is_still_reported(self):
+        path = self.fixed_name(isolation.SHARED_TMP)
+
+        def body(_t):
+            try:
+                open(path, "w").close()
+            except Exception:
+                pass
+        res = run_sample(body)
+        self.assertTrue(any(path in p for p in problems(res)), problems(res))
+
+    def test_bypass_global_env_change_without_restore_fails_and_is_undone(self):
+        os.environ.pop("HT_LEAK_329", None)
+        res = run_sample(lambda _t: os.environ.__setitem__("HT_LEAK_329", "1"))
+        self.assertTrue(any("HT_LEAK_329" in p for p in problems(res)), problems(res))
+        self.assertNotIn("HT_LEAK_329", os.environ)
+
+    def test_bypass_removed_env_var_is_reported_and_put_back(self):
+        with mock.patch.dict(os.environ, {"HT_KEEP_329": "v"}):
+            res = run_sample(lambda _t: os.environ.pop("HT_KEEP_329"))
+            self.assertTrue(any("HT_KEEP_329" in p for p in problems(res)), problems(res))
+            self.assertEqual(os.environ.get("HT_KEEP_329"), "v")
+
+    def test_bypass_cwd_change_without_restore_fails_and_is_undone(self):
+        here, d = os.getcwd(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        res = run_sample(lambda _t: os.chdir(d))
+        self.assertTrue(any("cwd" in p for p in problems(res)), problems(res))
+        self.assertEqual(os.getcwd(), here)
+
+    def test_restored_env_and_private_temp_files_pass(self):
+        def body(t):
+            p = mock.patch.dict(os.environ, {"HT_OK_329": "1"})
+            p.start()
+            t.addCleanup(p.stop)
+            d = tempfile.mkdtemp()
+            t.addCleanup(shutil.rmtree, d, True)
+            with open(os.path.join(d, "f"), "w", encoding="utf-8") as f:
+                f.write("x")
+            fd, name = tempfile.mkstemp()
+            os.close(fd)
+            os.remove(name)
+        res = run_sample(body)
+        self.assertEqual(problems(res), [])
+        self.assertTrue(res.wasSuccessful())
 
 
 if __name__ == "__main__":
