@@ -40,7 +40,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 流程：
 
-1. 列出要信任的路徑：`<name>_ws`、`<name>_ws/src`（lead 的工作目錄）與每個 `.worktree/<branch>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
+1. 列出要信任的路徑：`<name>_ws`、`<name>_ws/src`（lead 的工作目錄）與每個 `worktree/<issue>/<slug>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
 2. 先 dry-run：`python3 herdr-tracks/tools/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
 3. 問使用者是否同意；同意才加 `--apply`。寫入前備份為 `<檔>.bak-<時間>`、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
 4. 不寫任何 token，工具只動信任相關的鍵。
@@ -50,7 +50,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 | 角色 | 可信任的路徑 | 方式 |
 |---|---|---|
 | owner（init，一次性同意） | `<name>_ws` 與 `<name>_ws/src` | `trust.py --role init --ws <ws> --path …`，預設 dry-run，`--apply` 才寫入 |
-| issue lead | 自己建立的 `<name>_ws/.worktree/<名稱>`（正好一層） | `worktree-add.sh` 與 `cleanup.py` 以 `--role lead` 呼叫；不可動 `src` 與工作區根 |
+| issue lead | 自己建立的 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層；舊結構的 `.worktree/<名稱>` 只能移除記錄，不能再寫入） | `worktree-add.sh` 與 `cleanup.py` 以 `--role lead` 呼叫；不可動 `src` 與工作區根 |
 | coordinator、builder、tester、reviewer、researcher | 無 | 一律拒絕（結束碼 2） |
 
 沒給 `--role` 且沒給 `--auto-config` 時視為 owner 手動執行（舊行為，不限路徑）；`--auto-config` 一律以 lead 執行；`--role init`、`--role lead` 需要 `--ws`（或 `--auto-config` 設定檔的 `[workspace] ws_dir`）。lead 啟動前 `lead_run.py` 會確認 `src` 已信任，沒信任就回報 blocked（`reason=trust_folder`）並指向 init 補法，不自己寫。這是政策層的輔助防線，真正的隔離由 docker 沙箱（#154）提供。
@@ -71,5 +71,5 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/tools/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
-3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/.worktree/`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
+3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 `templates.md`）。

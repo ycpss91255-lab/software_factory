@@ -22,7 +22,7 @@ lead = ["{ws}/worktree/*/*"]
 
 # 過渡期：舊結構 <ws>/.worktree/<分支> 的信任記錄只准移除（清理舊 worktree 用），不准寫入。
 [trust_remove]
-lead = ["{ws}/.worktree/*"]
+lead = ["{ws}/.worktree/*"]   # 舊結構（過渡期）
 
 # ---- 指令：deny（先判定）----
 # ---- 不得編輯（#224）：issue、PR、留言建立後不改內文與標題，不編輯或刪除留言；寫錯就關閉另開，補充用留言 ----
