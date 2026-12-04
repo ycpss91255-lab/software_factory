@@ -133,8 +133,9 @@ class ReviewResultTest(unittest.TestCase):
         self.assertTrue(ok_)
 
     def test_major_finding_returns(self):
-        f = {"file": "a.py", "issue": "壞了", "fix": "修", "severity": "major"}
-        ok_, fb = lead_run.review_result([finding("spec", [f]), finding("standards")])
+        f = {"file": "a.py", "issue": "壞了", "fix": "修", "severity": "major",
+             "repro": {"command": "python3 -I a.py", "output": "KeyError", "sha": "abc1234"}}   # 附本 PR 的重現證據才擋（#306）
+        ok_, fb = lead_run.review_result([finding("spec", [f]), finding("standards")], pr_shas=["abc1234def"])
         self.assertFalse(ok_)
         self.assertIn("a.py", fb)
 
@@ -274,9 +275,13 @@ class VerifyTest(unittest.TestCase):
 
     def test_review_major_returns_feedback(self):
         d = self.happy_drive()
-        f = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker"}
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"   # blocker 要附屬於本 PR 的重現證據才擋（#306）
+        f = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker",
+             "repro": {"command": "python3 -I x.py", "output": "AssertionError", "sha": sha[:7]}}
         d.on("review-spec", ok(finding("spec", [f])))
-        r, d, _ = make(self.tmp, drive=d)
+        snap = dict(SNAP, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
+                                    "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}])
+        r, d, _ = make(self.tmp, drive=d, io=FakeIO(snap=snap))
         res = r.verify(7)
         self.assertEqual(res["review"], "return")
         self.assertIn("邏輯錯", res["feedback"])
