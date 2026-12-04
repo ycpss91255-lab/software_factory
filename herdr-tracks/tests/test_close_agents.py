@@ -138,7 +138,7 @@ class ReportClosesOnDoneTest(unittest.TestCase):
         self.assertIn("已關閉", out)
 
     def test_blocked_and_needs_decision_keep_lead(self):
-        for line in (f"blocked #7 {URL}", f"needs-decision #7 {URL}", f"needs-owner #7 {URL}"):
+        for line in (f"blocked #7 {URL}", f"needs-decision #7 {URL}", f"ready-for-human #7 {URL}"):
             h = StatefulHerdr(*world())
             cli(["report", "--state", self.state, "--line", line], run=h, now=50)
             self.assertEqual(h.closes(), [], line)

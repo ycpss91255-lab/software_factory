@@ -94,7 +94,8 @@ class LaunchTest(unittest.TestCase):
     def test_prompt_has_no_token_or_pii(self):
         p = lead.prompt(7, "cfg.toml")
         self.assertEqual(report._scan({"p": p}), [])
-        self.assertIn("needs-owner", p)
+        for label in report.ESCALATION_LABELS:
+            self.assertIn(label, p)
 
 
 class JudgeTest(unittest.TestCase):
@@ -146,7 +147,7 @@ class MergeFailureTest(unittest.TestCase):
         io = IO([OK])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "blocked")
-        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertIn(("label", "ready-for-human"), io.log)
         self.assertNotIn("cleanup", io.log)
         self.assertIn("逾時", io.comments[-1])
 
@@ -159,7 +160,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertEqual(report.parse_report(r["report"])["handoff_url"], CMT)
-        self.assertNotIn(("label", "needs-owner"), io.log)
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
 
     def test_return_then_pass(self):
         io = FakeIO([BAD, OK])
@@ -174,7 +175,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(io.log.count("verify"), 3)
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "fix"].__len__(), 2)
-        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertIn(("label", "ready-for-human"), io.log)
         self.assertNotIn("merge", io.log)
 
     def test_escalate_needs_decision(self):
@@ -183,7 +184,7 @@ class RunTest(unittest.TestCase):
         io = FakeIO([{**OK, "decision": d}])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "needs-decision")
-        self.assertEqual(io.log[-2:], [("label", "needs-owner"), ("notify", f"needs-owner #7 {URL}")])
+        self.assertEqual(io.log[-2:], [("label", "needs-info"), ("notify", f"needs-info #7 {URL}")])
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertNotIn("merge", io.log)
         self.assertNotIn("cleanup", io.log)

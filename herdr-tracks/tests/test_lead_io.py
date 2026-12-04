@@ -61,7 +61,7 @@ class AccountTest(unittest.TestCase):
     def test_token_injected_in_process_env_not_in_argv(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         gh_calls = [(c, t) for c, t in r.calls if c[:3] != ["gh", "auth", "token"]]
         self.assertTrue(gh_calls)
         for cmd, tok in gh_calls:
@@ -71,14 +71,14 @@ class AccountTest(unittest.TestCase):
     def test_never_uses_auth_switch(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         self.assertFalse([c for c in r.cmds() if c[:3] == ["gh", "auth", "switch"]])
 
     def test_unknown_account_raises(self):
         r = FakeRun(user="someone-else")
         io, _ = mk(r)
         with self.assertRaises(lead_io.AccountError):
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
 
     def test_account_mismatch_raises(self):
         r = FakeRun()
@@ -91,7 +91,7 @@ class AccountTest(unittest.TestCase):
             return orig(cmd, env)
         io = lead_io.LeadIO(REPO, "lead-acct", run=mismatch)
         with self.assertRaises(lead_io.AccountError) as cm:
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
         self.assertNotIn(SECRET, str(cm.exception))
 
 
@@ -99,31 +99,31 @@ class LabelTest(unittest.TestCase):
     def test_label_added(self):
         r = FakeRun()
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
-        self.assertIn(["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-owner"], r.cmds())
+        io.add_label(7, "needs-decision")
+        self.assertIn(["gh", "issue", "edit", "7", "-R", REPO, "--add-label", "needs-decision"], r.cmds())
 
     def test_missing_label_is_created_then_retried(self):
         r = FakeRun()
-        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-decision' not found"), (0, "")])
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
         creates = [c for c in r.cmds() if c[:3] == ["gh", "label", "create"]]
         self.assertEqual(len(creates), 1)
         self.assertEqual(len([c for c in r.cmds() if c[:3] == ["gh", "issue", "edit"]]), 2)
 
     def test_label_already_exists_is_not_an_error(self):
         r = FakeRun()
-        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-owner' not found"), (0, "")])
-        r.on("gh", "label", "create", rc=1, out="label with name needs-owner already exists")
+        r.on("gh", "issue", "edit", seq=[(1, "label 'needs-decision' not found"), (0, "")])
+        r.on("gh", "label", "create", rc=1, out="label with name needs-decision already exists")
         io, _ = mk(r)
-        io.add_label(7, "needs-owner")
+        io.add_label(7, "needs-decision")
 
     def test_other_edit_failure_raises(self):
         r = FakeRun()
         r.on("gh", "issue", "edit", rc=1, out="HTTP 403")
         io, _ = mk(r)
         with self.assertRaises(lead_io.GhError):
-            io.add_label(7, "needs-owner")
+            io.add_label(7, "needs-decision")
 
 
 class CommentTest(unittest.TestCase):

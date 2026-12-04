@@ -59,7 +59,7 @@ class EscalationDedupeTest(unittest.TestCase):
         blocked_run(io)
         blocked_run(io)
         self.assertEqual(len(io.comments), 1)
-        self.assertEqual(io.log.count(("label", "needs-owner")), 1)
+        self.assertEqual(io.log.count(("label", "ready-for-human")), 1)
 
     def test_second_run_still_notifies_the_coordinator(self):
         io = DedupeIO([BAD, BAD])
@@ -73,12 +73,12 @@ class EscalationDedupeTest(unittest.TestCase):
         blocked_run(io)
         blocked_run(io)
         self.assertEqual(len(io.comments), 2)
-        self.assertEqual(io.log.count(("label", "needs-owner")), 1)
+        self.assertEqual(io.log.count(("label", "ready-for-human")), 1)
 
     def test_label_already_on_the_issue_is_not_added_again(self):
-        io = DedupeIO([BAD], labels={"needs-owner"})
+        io = DedupeIO([BAD], labels={"ready-for-human"})
         blocked_run(io)
-        self.assertNotIn(("label", "needs-owner"), io.log)
+        self.assertNotIn(("label", "ready-for-human"), io.log)
         self.assertEqual(len(io.comments), 1)
 
     def test_query_failure_falls_back_to_commenting(self):
@@ -86,7 +86,7 @@ class EscalationDedupeTest(unittest.TestCase):
         r = blocked_run(io)
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(len(io.comments), 1)
-        self.assertIn(("label", "needs-owner"), io.log)
+        self.assertIn(("label", "ready-for-human"), io.log)
         self.assertNotIn("incomplete", r)
 
     def test_io_without_the_queries_behaves_as_before(self):
@@ -122,9 +122,9 @@ class LeadIOQueriesTest(unittest.TestCase):
 
     def test_has_label_reads_the_issue_labels(self):
         run = FakeRun()
-        run.on("gh", "issue", "view", out=json.dumps(["bug", "needs-owner"]))
+        run.on("gh", "issue", "view", out=json.dumps(["bug", "needs-decision"]))
         io, _ = mk(run)
-        self.assertTrue(io.has_label(7, "needs-owner"))
+        self.assertTrue(io.has_label(7, "needs-decision"))
         self.assertFalse(io.has_label(7, "other"))
         cmd = [c for c in run.cmds() if c[:3] == ["gh", "issue", "view"]][0]
         self.assertIn("labels", cmd)
