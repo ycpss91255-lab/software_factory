@@ -53,6 +53,23 @@ reason = "不得直接 push 預設分支或 main，一律經 PR 與 merge queue"
 [[commands.deny]]
 pattern = '\bgit\s+push\b.*(?:--force\b|--force-with-lease|\s-f\b|\s\+\S)'
 reason = "禁止 force push"
+# ---- 推送（#295）：builder 推送自己的 feature 分支只經固定參數的 push_branch.py（帳號取自設定檔的 builder、只推 feature 分支、不 force）；
+# 任何 agent 角色都不得自行拼 credential helper（-c credential.*、--config-env、GIT_CONFIG_*／ASKPASS 環境變數、git config credential.*）----
+[[commands.deny]]
+pattern = '''^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:-c\s*["']?credential\.|--config-env\b)|^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+config\b.*\bcredential\.|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_ASKPASS|SSH_ASKPASS)='''
+reason = "不得自行拼 credential helper 或以 -c credential.*、--config-env、GIT_CONFIG_*／GIT_ASKPASS 環境變數、git config credential.* 注入憑證。builder 推送自己的 feature 分支請用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b'
+reason = "push_branch.py 以設定檔的 builder 帳號推送，只有 builder 可以執行；其他角色不得以 builder 帳號推送。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+roles = ["coordinator", "lead", "tester", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b(?=.*\s(?:-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$))\S*|[+:]\S*))'
+reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>：分支取自 worktree 的 HEAD，沒有 force、刪除、mirror、all、tags 或指定帳號的參數。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+[[commands.deny]]
+pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+push\b'
+reason = "builder 不直接 git push：推送自己的 feature 分支一律用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>（帳號取自設定檔的 builder、只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>、不 force、不刪除），不得自行拼 credential helper。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+roles = ["builder"]
 # ---- 測試指令（#295）：全套測試照原樣跑，不得隱藏警告；-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings 一律拒絕 ----
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*PYTHONWARNINGS=|^(?:\S*/)?python[\d.]*(?=\s.*\s-m\s*(?:unittest|pytest)\b).*?\s-[A-Za-z]*W|^(?:(?:\S*/)?python[\d.]*\s+(?:\S+\s+)*?-m\s*pytest|(?:\S*/)?pytest)\b.*(?:\s-[A-Za-z]*W|\s-p\s*no:warnings|\s--disable-warnings|filterwarnings)'
