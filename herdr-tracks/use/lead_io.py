@@ -252,6 +252,14 @@ class LeadIO:
         data = _parse_json(out or "[]", "gh issue view")
         return [str(c) for c in data] if isinstance(data, list) else []
 
+    def issue_comment_records(self, issue):
+        """issue 的留言（作者與內文），依時間由舊到新（#296：判定決策留言是否來自信任作者）；只讀。"""
+        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
+                       "--jq", "[.comments[] | {author: .author.login, body: .body}]")[1]
+        data = _parse_json(out or "[]", "gh issue view")
+        return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or "")}
+                for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+
     def _issue_prs(self, issue):
         """對應本次工作的 PR 清單：內文有 Closes／Fixes／Resolves／Refs #n；設了 branch 時另要求 head 分支名相同，
         並排除已放棄的 PR（#216）。分支名不同的舊 PR（含已關閉未合併者）不算同一次工作。"""

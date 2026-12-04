@@ -29,6 +29,7 @@ sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import decisions  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
@@ -358,15 +359,39 @@ class Runner:
         return (f"Test seams（issue 約定的 seam，測試只能經由這些介面）：\n{lines}\n"
                 "只測約定的 seam；認為 seam 不合適時不自行更改，在 issue 留言請 owner 同意後再改。")
 
+    # ---- 上報後的決定（#296）----
+    def trusted_authors(self):
+        """能記錄決定的帳號：只有 lead 與 admin；builder、reviewer、tester 的留言不算（不能自己解除上報）。"""
+        return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
+
+    def _comment_records(self):
+        fn = getattr(self.io, "issue_comment_records", None)
+        try:
+            return list(fn(self.n)) if fn else []
+        except Exception:  # noqa: BLE001 - 讀不到作者就當作沒有決定（維持上報，不放寬）
+            return []
+
+    def owner_decisions(self):
+        return decisions.trusted_decisions(self._comment_records(), self.trusted_authors())
+
+    def _decision_text(self, found):
+        if not found:
+            return ""
+        items = "\n".join("- " + body.replace("\n", "\n  ") for _, _, body in found)
+        return ("【已記錄的決定（lead 依使用者決定記錄於 issue，依時間由舊到新）】\n"
+                "先前的上報已由使用者決定；依下列決定繼續，不再就同一件事回報 blocked_real：\n" + items)
+
     def build_task(self, feedback=None):
-        head = (f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
+        found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
+        self.ctx["decision_ids"] = [d for _, d, _ in found]
+        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文，先用 gh issue view 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
         body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        return "\n\n".join(x for x in (self._rules(), head + body, self._seam_text(), self._evidence()) if x)
+        return "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
 
     def review_task(self, axis, pr):
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")

@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
@@ -46,6 +47,22 @@ def check_decision(d):
 
 def marker(decision_id):
     return f"[decision:{decision_id}]"
+
+
+_MARKER_RE = re.compile(r"\[decision:([A-Za-z0-9_.-]+)\]")
+
+
+def trusted_decisions(records, trusted):
+    """上報後接續用（#296）：信任作者（lead、admin 帳號）留下、含 [decision:<id>] 標記的決策留言，依時間由舊到新。
+    records 是 [{"author", "body"}]；其他作者（含 builder、reviewer）的標記一律不算。回傳 [(位置, id, 內文)]。"""
+    out = []
+    for i, r in enumerate(records or ()):
+        if not isinstance(r, dict) or r.get("author") not in trusted:
+            continue
+        m = _MARKER_RE.search(str(r.get("body") or ""))
+        if m:
+            out.append((i, m.group(1), str(r["body"]).strip()))
+    return out
 
 
 def format_comment(d, date, basis="", reason=""):
