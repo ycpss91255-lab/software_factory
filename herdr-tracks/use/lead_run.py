@@ -707,6 +707,7 @@ class Runner:
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds   # 續跑掛鉤（#210）
         io.begin_close, io.close_agents = self.begin_close, self.close_agents   # 整組關閉掛鉤（#243）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
+        io.decision_authors = sorted(self.trusted_authors())   # 上報去重只算最新決定之後的上報（#296）
         return io
 
 

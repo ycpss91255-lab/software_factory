@@ -94,6 +94,12 @@ def _parse_json(text, what):
     raise GhError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
 
 
+def _is_escalation(body, task_hash):
+    """留言是否為同一個 task_hash 的上報交接（status=blocked，#218）。"""
+    b = handoff.parse(body)
+    return bool(b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash)
+
+
 class LeadIO:
     def __init__(self, repo, gh_user, run=None, sleep=None, clock=None, merge_timeout=900, poll_s=10,
                  verifier=None, fixer=None, cleaner=None, herdr=None, coordinator=None, tmpdir=None):
@@ -223,12 +229,15 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        """issue 是否已有同一個 task_hash 的上報交接留言（status=blocked，#218）；只讀。"""
-        for c in self.issue_comments(issue):
-            b = handoff.parse(c)
-            if b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash:
-                return True
-        return False
+        """issue 是否已有同一個 task_hash 的上報交接留言（status=blocked，#218）；只讀。
+        設了 decision_authors（#296，lead_run 綁定為 lead 與 admin 帳號）時，只算最新一則信任決策留言之後的上報：
+        決定之後仍是同一個問題就留新的上報，否則決定永遠比最新上報新，每次重跑都會移除再加回標籤。"""
+        trusted = set(getattr(self, "decision_authors", None) or ())
+        if trusted:
+            recs = self.issue_comment_records(issue)
+            after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0]
+            return any(_is_escalation(r["body"], task_hash) for r in recs[after + 1:])
+        return any(_is_escalation(c, task_hash) for c in self.issue_comments(issue))
 
     def remove_label(self, issue, label):
         self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)
