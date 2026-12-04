@@ -1,0 +1,446 @@
+"""issue team 版面腳本（#271）：以假 herdr 測切法順序、重啟補回原位、冪等、位置表損毀、研究類、非 i<n> tab、遠端。"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+import team_layout as tl  # noqa: E402
+from fake_herdr import FakeHerdr  # noqa: E402
+
+RIGHT = ("builder", "tester", "reviewer-spec", "reviewer-standards")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.box = self._d.name
+        self.fh = FakeHerdr()
+        self.warns = []
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def ens(self, role, tab="i7", **kw):
+        kw.setdefault("warn", self.warns.append)
+        return tl.ensure_slot(tab, role, self.box, run=self.fh, **kw)
+
+    def team(self, roles=RIGHT, **kw):
+        out = {"lead": self.ens("lead", **kw)["pane_id"]}
+        for r in roles:
+            out[r] = self.ens(r, **kw)["pane_id"]
+        return out
+
+    def table(self, n=7):
+        with open(tl.table_path(self.box, n), encoding="utf-8") as f:
+            return json.load(f)
+
+    def tid(self, label="i7"):
+        return next(t for t, v in self.fh.tabs.items() if v["label"] == label)
+
+    def order_by_y(self, tid):
+        r = self.fh.rects(tid)[0]
+        return sorted((p for p in r if r[p]["x"] > 0), key=lambda p: r[p]["y"])
+
+
+class PureTest(unittest.TestCase):
+    def test_issue_of_label(self):
+        self.assertEqual(tl.issue_of_label("i31"), 31)
+        self.assertEqual(tl.issue_of_label("\U000f0eb5 i31"), 31)
+        for bad in ("seggpt", "worktool", "i", "i3x", "xi3", "", None):
+            self.assertIsNone(tl.issue_of_label(bad))
+
+    def test_plan_insert_keeps_canonical_order(self):
+        self.assertEqual(tl.plan_insert([], "builder"), 0)
+        self.assertEqual(tl.plan_insert(["builder"], "tester"), 1)
+        self.assertEqual(tl.plan_insert(["builder", "reviewer-spec"], "tester"), 1)
+        self.assertEqual(tl.plan_insert(["tester"], "builder"), 0)
+        self.assertEqual(tl.plan_insert(["builder", "tester"], "researcher"), 0)
+
+    def test_extra_instances_append_at_bottom(self):
+        col = ["builder", "tester", "reviewer-standards"]
+        self.assertEqual(tl.plan_insert(col, "tester#2"), 3)
+        self.assertEqual(tl.plan_insert(col + ["tester#2"], "builder#2"), 4)
+        self.assertEqual(tl.plan_insert(["builder", "tester#2"], "tester"), 1)
+
+    def test_border_targets_equal_split(self):
+        self.assertEqual(tl.border_targets(0, 60, 4), [15, 30, 45])
+        self.assertEqual(tl.border_targets(0, 60, 1), [])
+
+    def test_bad_role(self):
+        with self.assertRaises(tl.TeamLayoutError):
+            tl.slot_key("designer")
+
+
+class SplitOrderTest(Base):
+    def test_lead_is_root_pane_of_new_i_tab(self):
+        r = self.ens("lead")
+        self.assertTrue(r["created"])
+        self.assertEqual(self.fh.split_calls(), [])
+        tab_create = [c for c in self.fh.calls if c[:2] == ["tab", "create"]][0]
+        self.assertIn("--no-focus", tab_create)
+        self.assertEqual(tab_create[tab_create.index("--label") + 1], "i7")
+        self.assertEqual(self.table()["slots"]["lead"], r["pane_id"])
+
+    def test_first_right_pane_splits_lead_right_with_ratio(self):
+        lead = self.ens("lead")["pane_id"]
+        self.ens("builder", ratio=0.4)
+        c = self.fh.split_calls()[0]
+        self.assertEqual(c[c.index("--pane") + 1], lead)
+        self.assertEqual(c[c.index("--direction") + 1], "right")
+        self.assertAlmostEqual(float(c[c.index("--ratio") + 1]), 0.4)
+
+    def test_default_ratio_is_half(self):
+        self.ens("lead")
+        self.ens("builder")
+        c = self.fh.split_calls()[0]
+        self.assertAlmostEqual(float(c[c.index("--ratio") + 1]), 0.5)
+
+    def test_each_next_role_splits_previous_right_pane_down(self):
+        p = self.team()
+        calls = self.fh.split_calls()
+        self.assertEqual(len(calls), 4)
+        prev = p["lead"]
+        for c, role in zip(calls, RIGHT):
+            self.assertEqual(c[c.index("--pane") + 1], prev)
+            self.assertEqual(c[c.index("--direction") + 1], "right" if role == "builder" else "down")
+            prev = p[role]
+
+    def test_all_splits_no_focus(self):
+        self.team()
+        for c in self.fh.split_calls():
+            self.assertIn("--no-focus", c)
+
+    def test_cwd_and_env_passed(self):
+        self.ens("lead")
+        self.ens("builder", cwd="/w", env=["A=1"])
+        c = self.fh.split_calls()[0]
+        self.assertEqual(c[c.index("--cwd") + 1], "/w")
+        self.assertEqual(c[c.index("--env") + 1], "A=1")
+
+    def test_layout_lead_left_full_height_right_top_down_in_order(self):
+        p = self.team()
+        tid = self.tid()
+        r = self.fh.rects(tid)[0]
+        self.assertEqual(r[p["lead"]]["height"], self.fh.h)
+        self.assertEqual(r[p["lead"]]["x"], 0)
+        self.assertEqual(self.order_by_y(tid), [p[x] for x in RIGHT])
+
+    def test_heights_roughly_equal(self):
+        p = self.team()
+        hs = self.fh.heights(self.tid(), [p[x] for x in RIGHT])
+        self.assertLessEqual(max(hs) - min(hs), 2, hs)
+
+    def test_missing_middle_roles_keep_relative_order(self):
+        self.ens("lead")
+        a = self.ens("reviewer-standards")["pane_id"]
+        b = self.ens("builder")["pane_id"]
+        c = self.ens("reviewer-spec")["pane_id"]
+        self.assertEqual(self.order_by_y(self.tid()), [b, c, a])
+        self.assertEqual(self.table()["column"], ["builder", "reviewer-spec", "reviewer-standards"])
+
+    def test_right_side_unlimited_with_extra_instances(self):
+        p = self.team()
+        extras = [self.ens("tester", instance=i)["pane_id"] for i in (2, 3)]
+        order = self.order_by_y(self.tid())
+        self.assertEqual(order, [p[x] for x in RIGHT] + extras)
+        self.assertEqual(self.table()["column"][-2:], ["tester#2", "tester#3"])
+        hs = self.fh.heights(self.tid(), order)
+        self.assertLessEqual(max(hs) - min(hs), 2, hs)
+
+    def test_extra_instance_does_not_move_existing_panes(self):
+        p = self.team()
+        before = {x: self.fh.rects(self.tid())[0][p[x]]["y"] for x in RIGHT}
+        self.ens("tester", instance=2)
+        self.assertEqual(self.order_by_y(self.tid())[:4], [p[x] for x in RIGHT])
+        self.assertEqual(self.table()["slots"]["tester"], p["tester"])
+        self.assertTrue(all(isinstance(v, int) for v in before.values()))
+
+    def test_many_panes_warn_but_still_created(self):
+        self.ens("lead")
+        for r in RIGHT:
+            self.ens(r)
+        for i in range(2, 6):
+            self.ens("tester", instance=i, warn_panes=8)
+        self.assertEqual(len(self.table()["column"]), 8)
+        self.assertEqual(self.warns, [])
+        r = self.ens("tester", instance=6, warn_panes=8)
+        self.assertTrue(r["created"])
+        self.assertEqual(len(self.warns), 1)
+        self.assertIn("9", self.warns[0])
+        self.assertEqual(len(self.table()["column"]), 9)
+
+    def test_warn_threshold_configurable(self):
+        self.ens("lead")
+        self.ens("builder", warn_panes=1)
+        self.assertEqual(self.warns, [])
+        self.ens("tester", warn_panes=1)
+        self.assertEqual(len(self.warns), 1)
+
+
+class IdempotentTest(Base):
+    def test_same_role_twice_returns_same_pane_no_extra_split(self):
+        self.ens("lead")
+        a = self.ens("builder")
+        n = len(self.fh.split_calls())
+        b = self.ens("builder")
+        self.assertEqual(a["pane_id"], b["pane_id"])
+        self.assertFalse(b["created"])
+        self.assertEqual(len(self.fh.split_calls()), n)
+
+    def test_whole_team_twice_no_new_calls(self):
+        self.team()
+        n = len(self.fh.split_calls())
+        self.team()
+        self.assertEqual(len(self.fh.split_calls()), n)
+        self.assertEqual(len([c for c in self.fh.calls if c[:2] == ["tab", "create"]]), 1)
+
+    def test_non_lead_role_creates_tab_and_lead_first(self):
+        r = self.ens("builder")
+        self.assertTrue(r["created"])
+        self.assertEqual(self.table()["slots"]["lead"], self.fh._leaves(self.fh.tabs[self.tid()]["root"])[0])
+        self.assertEqual(len(self.fh.tabs), 1)
+
+
+class RestartTest(Base):
+    def test_retire_closes_old_and_new_returns_to_same_place(self):
+        p = self.team()
+        tid = self.tid()
+        self.assertTrue(tl.retire_slot("i7", "tester", self.box, run=self.fh))
+        self.assertNotIn(p["tester"], self.fh.rects(tid)[0])
+        self.assertNotIn("tester", self.table()["slots"])
+        new = self.ens("tester")
+        self.assertTrue(new["created"])
+        order = self.order_by_y(tid)
+        self.assertEqual(order, [p["builder"], new["pane_id"], p["reviewer-spec"], p["reviewer-standards"]])
+        self.assertEqual(self.table()["column"], list(RIGHT))
+
+    def test_vanished_pane_rebuilt_at_original_position(self):
+        p = self.team()
+        self.fh.kill_pane(p["reviewer-spec"])
+        new = self.ens("reviewer-spec")
+        self.assertTrue(new["created"])
+        self.assertEqual(self.order_by_y(self.tid()),
+                         [p["builder"], p["tester"], new["pane_id"], p["reviewer-standards"]])
+
+    def test_vanished_top_pane_rebuilt_on_top(self):
+        p = self.team()
+        self.fh.kill_pane(p["builder"])
+        new = self.ens("builder")
+        self.assertEqual(self.order_by_y(self.tid())[0], new["pane_id"])
+        self.assertEqual(self.table()["column"], list(RIGHT))
+
+    def test_vanished_last_pane_rebuilt_at_bottom(self):
+        p = self.team()
+        self.fh.kill_pane(p["reviewer-standards"])
+        new = self.ens("reviewer-standards")
+        self.assertEqual(self.order_by_y(self.tid())[-1], new["pane_id"])
+
+    def test_live_pane_reused_for_restart_in_same_pane(self):
+        p = self.team()
+        again = self.ens("tester")
+        self.assertEqual(again["pane_id"], p["tester"])
+        self.assertFalse(again["created"])
+
+    def test_restart_keeps_equal_heights(self):
+        p = self.team()
+        tl.retire_slot("i7", "builder", self.box, run=self.fh)
+        self.ens("builder")
+        hs = self.fh.heights(self.tid(), self.order_by_y(self.tid()))
+        self.assertLessEqual(max(hs) - min(hs), 2, hs)
+
+    def test_retire_unknown_role_is_noop(self):
+        self.ens("lead")
+        self.assertFalse(tl.retire_slot("i7", "tester", self.box, run=self.fh))
+
+    def test_retire_lead_refused(self):
+        self.ens("lead")
+        with self.assertRaises(tl.TeamLayoutError):
+            tl.retire_slot("i7", "lead", self.box, run=self.fh)
+
+    def test_lead_vanished_is_error_not_silent_rebuild(self):
+        p = self.team()
+        self.fh.kill_pane(p["lead"])
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("tester", instance=2)
+
+
+class CorruptTableTest(Base):
+    def _corrupt(self, text):
+        with open(tl.table_path(self.box, 7), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_garbage_table_rebuilt_from_agent_names_and_logged(self):
+        p = self.team()
+        for role, name in (("lead", "i7-claude-lead"), ("builder", "i7-codex-builder"), ("tester", "i7-claude-tester"),
+                           ("reviewer-spec", "i7-claude-review-spec")):
+            self.fh.add_agent(name, p[role])
+        self._corrupt("{not json")
+        n = len(self.fh.split_calls())
+        r = self.ens("reviewer-spec")
+        self.assertEqual(r["pane_id"], p["reviewer-spec"])
+        self.assertFalse(r["created"])
+        self.assertEqual(len(self.fh.split_calls()), n)
+        self.assertEqual(self.table()["slots"]["builder"], p["builder"])
+        with open(tl.log_path(self.box, 7), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("重建位置表", log)
+        self.assertTrue(r["warnings"])
+
+    def test_wrong_structure_treated_as_corrupt(self):
+        self.team()
+        self._corrupt(json.dumps({"version": 1, "issue": 7, "slots": {"x": 1}, "column": []}))
+        t, problem = tl.load_table(self.box, 7)
+        self.assertIsNone(t)
+        self.assertTrue(problem)
+
+    def test_rebuild_without_agents_falls_back_to_leftmost_lead_and_creates_missing(self):
+        p = self.team(roles=())
+        self._corrupt("")
+        r = self.ens("builder")
+        self.assertTrue(r["created"])
+        self.assertEqual(self.table()["slots"]["lead"], p["lead"])
+        self.assertEqual(len(self.fh.tabs), 1)
+
+    def test_corrupt_table_and_tab_gone_recreates_tab(self):
+        self.team()
+        self._corrupt("[]")
+        self.fh.tabs.clear()
+        r = self.ens("lead")
+        self.assertTrue(r["created"])
+        self.assertEqual(len(self.fh.tabs), 1)
+        with open(tl.log_path(self.box, 7), encoding="utf-8") as f:
+            self.assertIn("損毀", f.read())
+
+    def test_stale_table_for_closed_tab_is_discarded(self):
+        self.team()
+        self.fh.tabs.clear()
+        r = self.ens("builder")
+        self.assertTrue(r["created"])
+        self.assertEqual(list(self.table()["slots"]), ["lead", "builder"])
+
+
+class ResearchTest(Base):
+    def test_researcher_slot_on_top_for_research_issue(self):
+        p = self.team(roles=("builder", "tester"), research=True)
+        r = self.ens("researcher", research=True)
+        self.assertEqual(self.order_by_y(self.tid())[0], r["pane_id"])
+        self.assertEqual(self.table()["column"][0], "researcher")
+        self.assertTrue(self.table()["research"])
+        self.assertIn("builder", p)
+
+    def test_researcher_first_then_others_go_below(self):
+        self.ens("lead", research=True)
+        r = self.ens("researcher", research=True)["pane_id"]
+        b = self.ens("builder", research=True)["pane_id"]
+        self.assertEqual(self.order_by_y(self.tid()), [r, b])
+
+    def test_researcher_refused_for_non_research_issue(self):
+        self.ens("lead")
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("researcher")
+        self.assertEqual(self.fh.split_calls(), [])
+
+
+class NonIssueTabTest(Base):
+    def test_non_issue_tab_names_untouched(self):
+        self.fh.add_tab("seggpt")
+        self.fh.add_tab("worktool")
+        self.fh.add_tab("i31")
+        before = len(self.fh.tabs)
+        for label in ("seggpt", "worktool", "demo-team", "i", "i7x"):
+            with self.assertRaises(tl.TeamLayoutError):
+                tl.ensure_slot(label, "builder", self.box, run=self.fh)
+        self.assertEqual(len(self.fh.tabs), before)
+        self.assertEqual([c for c in self.fh.calls if c[0] in ("tab", "pane") and c[1] in ("create", "split", "close")], [])
+
+    def test_other_issue_tab_not_touched(self):
+        other, root = self.fh.add_tab("i31")
+        self.team()
+        self.assertEqual(self.fh.tabs[other]["root"].id, root)
+        self.assertEqual(len(self.fh._leaves(self.fh.tabs[other]["root"])), 1)
+
+    def test_icon_prefixed_label_matches_existing_tab(self):
+        tid, root = self.fh.add_tab("\U000f0eb5 i7")
+        r = self.ens("lead")
+        self.assertFalse(r["created"])
+        self.assertEqual(r["tab_id"], tid)
+
+    def test_retire_non_issue_refused(self):
+        with self.assertRaises(tl.TeamLayoutError):
+            tl.retire_slot("seggpt", "tester", self.box, run=self.fh)
+
+
+class RemoteTest(Base):
+    def test_machine_forwarded_on_every_call(self):
+        self.ens("lead", machine="Win")
+        self.ens("builder", machine="Win")
+        self.ens("tester", machine="Win")
+        self.assertTrue(self.fh.machines["Win"])
+        self.assertEqual(len([c for c in self.fh.machines["Win"] if c[:2] == ["pane", "split"]]), 2)
+        self.assertEqual(self.table()["machine"], "Win")
+
+    def test_no_machine_flag_when_local(self):
+        self.team()
+        self.assertEqual(self.fh.machines, {})
+
+
+class ForgetTest(Base):
+    def test_forget_removes_table_and_log(self):
+        self.team()
+        tl.record(self.box, 7, "x")
+        self.assertTrue(tl.forget(self.box, 7))
+        self.assertFalse(os.path.exists(tl.table_path(self.box, 7)))
+        self.assertFalse(os.path.exists(tl.log_path(self.box, 7)))
+        self.assertFalse(tl.forget(self.box, 7))
+
+    def test_forget_only_that_issue(self):
+        self.team()
+        self.ens("lead", tab="i8")
+        tl.forget(self.box, 7)
+        self.assertTrue(os.path.exists(tl.table_path(self.box, 8)))
+
+
+class CliTest(Base):
+    def run_cli(self, *a):
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = tl.main(list(a), run=self.fh)
+        return rc, json.loads(buf.getvalue())
+
+    def test_ensure_cli(self):
+        rc, out = self.run_cli("ensure", "--tab", "i7", "--role", "lead", "--box", self.box)
+        self.assertEqual(rc, 0)
+        self.assertTrue(out["created"])
+        rc, out = self.run_cli("ensure", "--tab", "i7", "--role", "builder", "--box", self.box, "--ratio", "0.4")
+        self.assertEqual(rc, 0)
+
+    def test_ensure_cli_non_issue_tab_exit_1(self):
+        rc, out = self.run_cli("ensure", "--tab", "seggpt", "--role", "builder", "--box", self.box)
+        self.assertEqual(rc, 1)
+        self.assertIn("error", out)
+
+    def test_forget_and_show_cli(self):
+        self.team()
+        rc, out = self.run_cli("show", "--tab", "i7", "--box", self.box)
+        self.assertEqual(out["table"]["column"], list(RIGHT))
+        rc, out = self.run_cli("forget", "--issue", "7", "--box", self.box)
+        self.assertTrue(out["forgotten"])
+
+
+class RoleOfAgentTest(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(tl.role_of_agent("i7-codex-builder"), "builder")
+        self.assertEqual(tl.role_of_agent("i7-claude-review-spec"), "reviewer-spec")
+        self.assertEqual(tl.role_of_agent("i7-claude-review-standards"), "reviewer-standards")
+        self.assertEqual(tl.role_of_agent("i7-claude-tester"), "tester")
+        self.assertEqual(tl.role_of_agent("i7-agy-researcher"), "researcher")
+        self.assertIsNone(tl.role_of_agent("random"))
+
+
+if __name__ == "__main__":
+    unittest.main()
