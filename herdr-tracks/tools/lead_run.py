@@ -180,7 +180,10 @@ def fetch_snapshot(io, repo, pr):
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
-        commits.append({"sha": c["oid"], "subject": c.get("messageHeadline", ""),
+        # gh pr view 的 messageHeadline 在 72 字元截斷（加省略號），改用 REST 的完整訊息切主旨與本文（#226）
+        msg = ((detail.get("commit") or {}).get("message") or "")
+        subject, _, body = msg.partition("\n") if msg else (c.get("messageHeadline", ""), "", c.get("messageBody", ""))
+        commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                                   for f in detail.get("files", [])]})
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits,
@@ -321,18 +324,23 @@ class Runner:
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - git push 一律用：git -c credential.helper= -c credential.helper='!f() {{ echo username=x-access-token; echo "password=$(gh auth token --user {user})"; }}; f' push origin <branch>
-- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit。PR 描述列出 red→green 的 commit 對。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
+- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""
 
     def _evidence(self):
-        return """【完成前的本機測試與紅綠證據】
-- 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。
-- PR 描述寫兩段：## Red evidence（修正前失敗的測試指令與輸出，加一句說明為何因預期的原因失敗）、## Green evidence（同一指令實作後通過的輸出，並列出紅綠 commit 對）。
-- 輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
-- 一個行為對應一組紅綠 commit；只改文件或註解、沒有行為變更時不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+        return """【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
+- 證據一律寫在 commit 訊息本文（範本 skill/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
+- 紅 commit：主旨 test(<範圍>): red — <行為>（#n）；本文必填：指令、失敗輸出摘要（已遮蔽）、為何因預期的原因失敗、對應 seam。
+- 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
+- 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
+- 紅燈若是靠修改程式或 fixture 才製造出來的，在紅 commit 本文附 diff 證明該修改確實生效。輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
+- 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
+- PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
+- 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
+- 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
     def _seam_text(self):
@@ -349,7 +357,7 @@ class Runner:
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
         body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 回覆理由，更新 PR 描述數字並 push）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
-                "新的行為仍各自先紅後綠。"
+                "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
         return "\n\n".join(x for x in (self._rules(), head + body, self._seam_text(), self._evidence()) if x)
 
@@ -360,14 +368,14 @@ class Runner:
                   f"第 {self.ctx['round']} 輪審查。你用全新的 context 審查，不參考其他 reviewer 的結論；結果只回報本面向。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
-                             "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 送出 review。")
+                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過）、"
+                             "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
         if axis == "standards":
             return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                              "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
-                             "另檢查 commit 單一職責與個資。若含（REFACTOR）commit，驗證它沒有修改測試檔。axis 填 standards。完成後以 gh pr review --comment 送出 review。")
-        return common + ("獨立驗證，不信任 builder 的自述：在另一個乾淨的 worktree 取得 PR 分支，自己跑測試與驗收項目，"
-                         "確認紅燈在綠燈前確實失敗，並另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+                             "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。若含（REFACTOR）commit，驗證它沒有修改測試檔。axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+        return common + ("獨立驗證，不信任 builder 的自述：在拋棄式 worktree（另一個乾淨的 worktree，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
+                         "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
 
     # ---- worktree ----
     def ensure_worktree(self):

@@ -111,7 +111,7 @@ const RULES = `
 - 合併規則：只允許 merge commit（由 admin 以 gh pr merge --merge 合併；不 squash、不 rebase）；不直接 push 到 ${base}，所有變更先有 issue、再以 feature branch 開 PR。
 - 一個 issue 一個 PR（Closes #<issue>）；git push 一律用：
   git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$(gh auth token --user ${builderAcct})"; }; f' push origin <branch>
-- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。PR 描述列出 red→green 的 commit 對與證據。
+- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、先實際看到失敗，再寫最小實作讓它通過並 commit（feat/fix(<scope>): ...）。證據寫在 commit 訊息，PR 描述只放 commit 對照表。
 - REFACTOR：整理程式碼（不改行為）時另成一個 commit，主旨含「（REFACTOR）」，例如 refactor(<scope>): （REFACTOR）...；該 commit 不得改變行為，也不得新增或修改測試的斷言（不動任何測試檔），整理前後測試都要是綠的。大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。不設獨立的 refactor 角色，是否需要整理由 reviewer 的 Standards 面向提出。
 - 單一職責 commit：一個 commit 只做一件事；訊息中文、結尾引用 issue；不署名；作者信箱用 noreply 信箱。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（真實姓名與信箱、主機名、內網 IP、登入名稱與家目錄路徑、token）；範例與證據一律用 <user>、<host>、<workdir> 這類佔位。
@@ -186,15 +186,16 @@ function driveCommand(name, kind, ghUser, role) {
 }
 
 const EVIDENCE = `
-【完成前的本機測試與紅綠證據】（builder 與監督者都適用）
-- builder 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數，不得宣告完成。
-- PR 描述寫兩段：
-  ## Red evidence：修正前失敗的測試指令與輸出，加一句話說明為何因預期的原因失敗（不是別的原因的紅燈）。
-  ## Green evidence：同一指令在實作後通過的輸出，並列出紅綠 commit 對。
-- 紅燈若是靠修改程式或 fixture 才製造出來的，附 diff 證明該修改確實生效。
-- 貼出的輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
+【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
+- 證據一律寫在 commit 訊息本文（範本 skill/templates/commit-red.txt、commit-green.txt、commit-refactor.txt；格式檢查 gates/commit_lint.py）。
+- 紅 commit：主旨 test(<範圍>): red — <行為>（#n）；本文必填：指令、失敗輸出摘要（已遮蔽）、為何因預期的原因失敗、對應 seam。
+- 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
+- 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
+- 紅燈若是靠修改程式或 fixture 才製造出來的，在紅 commit 本文附 diff 證明該修改確實生效。輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
-- 只改文件或註解、沒有行為變更時，不需要紅綠證據，但仍要在本機跑相關檢查並回報。
+- PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
+- 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
+- 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 監督者驗收：builder 回報完成時，逐項核對上述證據與 evidence 欄位（local_tests、behavior_change、red、green、red_reason、pairs）；證據不齊就退回 builder 補齊，不要回報 done。
 `
 
@@ -234,7 +235,7 @@ builder agent 名為 "${builderName}"：
 ${goal}
 ${seamBlock()}
 ${I.tdd ? 'TDD 項目（每項先 red 再 green）：\n' + I.tdd : ''}
-交付：分支 ${branch} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 red→green commit 對照與結果數字；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
+交付：分支 ${branch} push origin 到本 track 的 feature branch，開一個 PR 到 ${base}（Closes #${I.number}），描述含 commit 對照表與結果一行（不重貼測試輸出）；每個里程碑由 builder 以 ${builderAcct} 在 #${I.number} 留進度。
 迴圈：herdr agent wait ${builderName} --timeout 3000000 → blocked：依準則批准或拒絕 → idle/done：讀畫面（herdr agent read ${builderName} --source recent-unwrapped --lines 60）判斷；未完成就 herdr agent prompt ${builderName} 給明確指示。不替它寫程式碼。
 ${EVIDENCE}
 結束時以 ${supAcct} 在 PR 留監督摘要（含核准/拒絕清單、TDD 遵守情況），並回報 PR 的 CI 狀態。`
@@ -249,7 +250,7 @@ ${FRESH}
 Spec 面向：實作是否符合 issue 的需求與驗收標準。審查重點：${lens.prompt}
 一律檢查並在 checks 逐項回答（pass 是／否，reason 一句話）：
 - requirements_met：是否滿足 issue #${I.number} 的需求與每一項驗收標準；
-- evidence_verified：紅綠證據是否真實——自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 之後通過，而不是只看 PR 描述的自述；
+- evidence_verified：紅綠證據是否真實——自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 之後通過，而不是只看 commit 訊息與描述的自述（SHA 取自 commit 訊息的 Red:）；
 - single_event：PR 是否只處理 #${I.number}，沒有夾帶無關修改或個資。
 只回報有證據、影響正確性或可重現性的問題。axis 填 spec。完成後以 gh pr review --comment 對 PR 送出 review，標題註明面向「Spec」與視角「${lens.key}」。`
 }
@@ -271,7 +272,7 @@ ${seamBlock() ? seamBlock().split('\n').slice(0, -1).join('\n') + '\n檢查測�
 function testerTask(build) {
   return `${RULES}
 你是 PR ${build.pr}（issue #${I.number}）的 tester，帳號 ${ACCT.tester}（與 builder 立場相對，不是 builder 的帳號）。獨立驗證，不信任 builder 的自述：
-1. 在另一個乾淨的 worktree（${ws}/${wtDir}/ 底下，不要用 builder 的）取得 PR 分支，自己跑測試與驗收項目，確認 red commit 的測試在 green 之前確實失敗、green 之後通過。
+1. 在拋棄式 worktree（${ws}/${wtDir}/ 底下另一個乾淨的 worktree，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。同時自己跑測試與驗收項目。
 2. 另外試至少三個 builder 沒涵蓋的邊界或反例。
 3. 只讀不改：不修改 PR 分支、不操作 builder。
 實作摘要：${build.summary}

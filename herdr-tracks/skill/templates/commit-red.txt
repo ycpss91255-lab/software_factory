@@ -1,0 +1,16 @@
+test(<範圍>): red — <行為>（#n）
+
+指令：
+  <跑測試的指令，例如 python3 -I -m unittest discover -s tests -p test_x.py>
+
+失敗輸出摘要：
+  <已遮蔽（<user>、<host>、<REDACTED>）的失敗輸出，只貼關鍵行>
+
+為何因預期原因失敗：
+  <說明失敗是因為行為尚未實作，不是匯入錯誤或拼字錯誤>
+
+對應 seam：<issue 約定的介面>
+
+# 紅 commit 只加會失敗的測試，並且先實際看到它失敗。
+# 以 # 開頭的行是 git 的註解，不會進入訊息。
+# 使用：git config commit.template <本檔路徑>，或 git commit -t <本檔路徑>

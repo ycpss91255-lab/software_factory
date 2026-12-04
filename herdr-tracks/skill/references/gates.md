@@ -15,8 +15,11 @@
 | 名稱 | 判準 | 備註 |
 |---|---|---|
 | `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個） | 「單一事件」的客觀代理，不等於真的單一事件 |
-| `red_green_evidence` | 改到行為的 PR，`## Red evidence` 與 `## Green evidence` 兩段都存在且非空 | 只改文件的 PR 略過（`.md`、`docs/`、`.txt`、`.gitignore`） |
-| `red_green_commit_pair` | 至少有一個「紅 commit」，其後接一個 `feat`／`fix`／`perf` 的綠 commit | 紅 commit 的主旨含 `test(<範圍>): red` 或 `（RED）` |
+| `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `skill/templates/pr.md`；描述建立後不編輯 |
+| `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改文件的 PR 略過（`.md`、`docs/`、`.txt`、`.gitignore`） |
+| `description_shas` | 描述中的 SHA（7 到 40 位十六進位，含 commit 連結）都存在於此 PR 歷史 | 只看描述；純數字的短字串不當成 SHA |
+| `commit_table` | 每個紅、綠、整理 commit 的 SHA 都出現在描述或留言的對照表 | 退回修正新增的 commit 在留言補充對照 |
+| `commit_messages` | 每個 commit 訊息通過 `gates/commit_lint.py`：主旨有 issue 引用，紅、綠、整理的必填本文齊全 | 範本 `skill/templates/commit-*.txt`；可裝 `commit-msg.sh` 在本機提早擋下 |
 | `refactor_no_test_change` | 主旨含 `（REFACTOR）` 的 commit 沒有動到測試檔 | 檔案層級的代理判斷；斷言層級仍由 reviewer 看 diff |
 | `privacy_clean` | 標題、描述、留言、commit 主旨沒有內網 IP、家目錄路徑、非 noreply 信箱 | 規則與 `tests/test_privacy.py` 一致 |
 | `handoff_schema` | 有交接留言時，JSON 區塊的欄位齊全、`status` 為 `ok`／`blocked`／`failed` | 預設沒有交接留言就略過；設定 `require_handoff = true` 才要求存在。欄位依 #122 |
@@ -32,6 +35,7 @@
 | `pr_files` | PR 檔案數 | 40 |
 | `pr_lines` | PR 變更行數 | 1000 |
 | `pr_commits` | PR commit 數 | 20 |
+| `evidence_not_in_description` | 描述含 `## Red evidence`／`## Green evidence`（不重貼測試輸出） | 有就警示，不擋合併 |
 
 **這些數字是保守的起始值，沒有真實資料支撐，標為待校準。** 累積幾十個 PR 之後，看實際分布（例如取第 90 百分位）再調整；調整只改設定檔，不改程式。
 

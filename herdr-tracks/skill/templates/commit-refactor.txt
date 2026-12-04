@@ -1,0 +1,14 @@
+refactor(<範圍>): （REFACTOR）<整理>（#n）
+
+指令：
+  <整理前後都跑的測試指令>
+
+整理前後測試：
+  <整理前：綠（測試數）；整理後：綠（測試數）>
+
+未改行為與測試檔：
+  <確認沒有改變行為，git diff --name-only 沒有任何測試檔>
+
+Green: <被整理的綠 commit SHA，7 到 40 位十六進位>
+
+# 整理 commit 是可選的；不得新增或修改任何測試檔（pr_gates 與 refactor_check 會檢查）。
