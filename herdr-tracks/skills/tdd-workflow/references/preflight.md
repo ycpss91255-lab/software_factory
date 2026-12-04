@@ -81,8 +81,9 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 | `rootless` | `SecurityOptions` 有 `name=rootless` 就通過；不是時警告，並由程式讀同意記錄（無記錄、格式被動過、與目前 daemon 不符都失敗）；失敗時不在該 daemon 上跑任何容器 |
 | `image-libc` | devel 映像（`base_image`）的基底是否為 glibc，不符就停止並說明（不要求 base 改基底） |
 | `path-consistency` | 路徑一致性探測：在 `<ws>/.box` 寫隨機探針檔，唯讀掛進拋棄式容器讀回；讀不回就失敗（root daemon 常見是靜默掛成空目錄） |
+| `agent-image` | 沙箱映像（#281）：本機有外包一層建出的共用映像，帶 `herdr-tracks.shared=1`、沒有 `herdr-tracks.issue` 標籤，且版本與 `sandbox/versions.toml` 相符；缺映像、版本落後（`outdated`）、標籤錯都失敗並停止，修法是請使用者跑 init 互動模式同意 `sandbox-image` 項目。預檢只唯讀 `docker image inspect`，從不建置 |
 
-- **glibc 檢查的做法與取捨**：在本機已有的 devel 映像內，以拋棄式容器（`--pull=never`、`--network none`、唯讀、`--cap-drop ALL`）偵測 musl 與 glibc 載入器。不讀 Dockerfile 的 `FROM`（多階段、`ARG` 不可靠），也不依賴映像標示（維護者不一定標）；代價是映像必須已在本機且含 `sh`，否則停止，**不拉取、不建置**（映像建置是後續 issue）。無法判定（沒有 sh、輸出不認得）一律失敗。
+- **glibc 檢查的做法與取捨**：在本機已有的 devel 映像內，以拋棄式容器（`--pull=never`、`--network none`、唯讀、`--cap-drop ALL`）偵測 musl 與 glibc 載入器。不讀 Dockerfile 的 `FROM`（多階段、`ARG` 不可靠），也不依賴映像標示（維護者不一定標）；代價是映像必須已在本機且含 `sh`，否則停止，**預檢不拉取、不建置**（外包映像只由 init 的 `sandbox-image` 項目在使用者同意後建置）。無法判定（沒有 sh、輸出不認得）一律失敗。
 - **不降級**：任何失敗（含預檢本身出錯）結果都是 `ok = false`，**結束碼 7**（固定，use 預檢是 6、派工失敗是 5）。stdout 印 JSON：`status: sandbox-preflight-failed`、`error`、`problems`、`checks`（只列失敗項，含 `detail` 與 `fix`）、`hint`、`blocked`（issue 編號）。lead_run 另寫 blocked 回報行（`<box>/lead-<n>.report`，連結指向 issue 本身，不碰 GitHub；`--dry-run` 不寫檔，回報行只在 stdout 的 `report` 欄位）；coordinator 把該 issue 記為被擋並通知，不啟動 lead。`preflight`／`gate` 沒有略過或降級的參數，環境變數也無效。
 - 警告（例如非 rootless）印在標準錯誤，通過時也會印。
 - 設定錯誤（未知鍵、型別、`enabled = true` 缺 `base_image`）是結束碼 1，與其他設定檔錯誤一致。

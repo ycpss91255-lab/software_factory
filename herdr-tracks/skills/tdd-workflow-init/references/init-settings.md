@@ -220,6 +220,20 @@ docker 沙箱啟用時，若 docker 不是 rootless（agent 容器背後是 root
 - **版本契約**：新增必備項目 `sandbox-consent`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.2.0。舊標記沒有這一項，use 預檢會擋下並要求重跑 init 一次（沒啟用沙箱時該項直接完成，不會多問任何問題）；版本落後預設只警告（`[init] outdated`）。
 - 建議改用 rootless docker：不需要同意，也是沙箱預設的前提。agent 不得代為輸入同意詞、寫記錄或帶旗標。
 
+## 沙箱映像 sandbox-image（#281）
+
+沙箱啟用時，agent 容器用的映像是「外包一層」：以使用者在 `[sandbox] base_image` 指定的映像為 `FROM`，只加 claude、codex、agy 三個 CLI（版本固定在 `herdr-tracks/sandbox/versions.toml`）。日後改用 base 的 `devel-agent` stage 是另一個 issue，不在此處理。
+
+- **內容**：`herdr-tracks/sandbox/Dockerfile.agent` 只有 `ARG BASE_IMAGE`、`FROM ${BASE_IMAGE}` 與 `COPY` 三個執行檔；不含 docker、ssh、憑證、token（程式會檢查 Dockerfile 結構：基底不是 `${BASE_IMAGE}`、裝 docker 或 ssh、複製憑證路徑、`ADD`、token 類 `ENV` 都拒絕）。三個執行檔由 host 端程式下載並驗 sha512，放進 daemon 看得到的固定路徑 `<ws>/.box/sandbox-image` 後建置（`--pull=false --network none`，唯一建置參數是 `BASE_IMAGE`，不含 token 或登入檔），建完清掉該目錄。只支援 linux-x64。
+- **`versions.toml`**：每個 CLI 一段，`version`（`X.Y.Z`，不接受範圍或 latest）、`url`（https 且含版本）、`sha512`、`member`；少一個 CLI、未固定、雜湊格式錯都是錯誤。
+- **項目 `sandbox-image` v1**：`check` 唯讀，`docker image inspect` 檢查映像存在、標籤正確、版本相符：相符為 done，缺或落後（`outdated`）為 missing，標籤錯（有 `herdr-tracks.issue` 或沒有 `herdr-tracks.shared=1`）或 docker 查不到為 conflict；可重複執行，冪等（已相符不重建）。沒有 `--config`、沙箱未啟用、或 repo 沒有 devel stage（不適用）一律算 done，不呼叫 docker、不建置。
+- **同意與強制方式**：只在 init **互動模式**（TTY）使用者輸入 y 並於預覽確認後才建置，程式強制：項目是 `interactive_only`（`init.run` 對它永遠不 apply，除非 `interact` 傳入 `apply_only`，所以 `--apply --yes` 只會回報 `refused` 與原因）、`apply` 自己再檢查同意與互動標記與 agent 環境、`interact` 先於任何讀寫拒絕 agent 環境與非 TTY、項目是 `explicit_consent`（Enter 不算）。繞過測試涵蓋：無 TTY、agent 環境、帶旗標、直接呼叫 apply，預期都不建置並說明原因。
+- **標籤規則**：映像標 `herdr-tracks.shared=1`（另有 `herdr-tracks.base`、`herdr-tracks.cli.<名稱>`、`herdr-tracks.recipe` 記基底與版本），**不標 `herdr-tracks.issue=<n>`**。強制在 `shared/dockerenv.py` 的 `guard_args`：任何 `docker build` 沒有 `herdr-tracks.shared=1`、或帶 `herdr-tracks.issue` 標籤、或帶 token 類建置參數、`--secret`、`--ssh` 都在呼叫 docker 之前被拒；建完還會再檢查映像標籤，不符就回報失敗（不刪映像）。繞過測試：以假 docker 餵錯誤標籤設定，預期被拒。
+- **共用映像不隨 issue 清理**：任何 issue 的清理都不得刪映像（不刪映像、不 `rmi`），刪映像只由使用者明確指令；本專案目前沒有 docker build／tag 的政策規則，也沒有清理腳本會對映像執行 `rmi`，往後新增清理時須沿用此規則並用正向標籤過濾（docker 的 `--filter` 不支援 `label!=`）。
+- **版本更新流程**：更新版本視為決策。編輯 `versions.toml`（版本、url、sha512 一起改，經 PR），之後項目與預檢的 `agent-image` 檢查都會變成 missing（`outdated`），沙箱啟用時預檢停止；由使用者重跑 `init.py`（互動模式）同意重建。不會自動重建，舊映像也不會被刪。
+- **版本契約**：新增必備項目 `sandbox-image`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.3.0；舊標記沒有這一項，use 預檢會擋下並要求重跑 init 一次（沒啟用沙箱時直接完成，不會多問）。
+- **不含**：容器啟動與登入進容器（#282 launcher）；`extra_packages` 目前不接到映像建置，只有三個 CLI。
+
 ## use 預檢（#251）
 
 init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 tdd-workflow skill 的 `references/preflight.md`「use 預檢」。

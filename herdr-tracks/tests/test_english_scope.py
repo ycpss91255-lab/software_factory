@@ -15,7 +15,8 @@ class EnglishScopeTest(unittest.TestCase):
     def test_scope_lists_expected_files_by_directory_scan(self):
         names = {os.path.relpath(p, es.ROOT) for p in es.scope_files()}
         for must in ("init/init.py", "init/guided.py", "init/init_items.py", "init/init_templates.py", "init/init_sandbox.py",
-                     "shared/init_contract.py", "shared/sandbox.py", "shared/dockerenv.py", "use/use_check.py"):
+                     "shared/init_contract.py", "shared/sandbox.py", "shared/dockerenv.py", "use/use_check.py",
+                     "init/init_sandbox_image.py", "shared/sandbox_image.py", "sandbox/Dockerfile.agent", "sandbox/versions.toml"):
             self.assertIn(must, names)
 
     def test_new_init_file_is_picked_up_automatically(self):

@@ -68,6 +68,7 @@ class Item:
     writes_repo: bool = False
     questions: tuple = ()      # guided questions (guided.Question; #252): non-empty means the answers can only come from the user in a TTY; init never answers for them
     explicit_consent: bool = False   # high-risk consent (#290): when true, interactive mode does not accept the Enter default (only typed input); default false
+    interactive_only: bool = False   # applied only from interactive mode (#281): run never applies it unless interact passes it in apply_only, so --apply --yes refuses it; default false
 
 
 REGISTRY = []
@@ -304,6 +305,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
     for item, row in zip(chosen, rows):
         if row["state"] != "missing" or item.questions:
             continue
+        if item.interactive_only and apply_only is None:     # --apply --yes and plain run(consent=True): the flags are not consent for this item
+            row["action"], row["detail"] = "refused", ("Not applied: this item is applied only in init interactive mode (the user types the answer in a terminal); "
+                                                       "--apply --yes and non-interactive runs never apply it. " + row["detail"])
+            continue
         if apply_only is not None and item.name not in apply_only:    # interactive mode: items the user skipped or declined stay missing
             row["action"] = "declined"
             continue
@@ -330,7 +335,8 @@ ICON = {"done": "✓", "missing": "+", "conflict": "!"}
 LABEL = {"done": "done", "missing": "missing", "conflict": "conflict (not overwritten, handle it yourself)"}
 ACTION_LABEL = {"skip": "skip", "write": "will write (only after the user confirms in interactive mode)", "manual": "not written, handle manually",
                 "ask": "not written by init; the user must answer interactively in a terminal (python3 herdr-tracks/init/init.py --ws <ws>)",
-                "applied": "written", "failed": "write failed", "declined": "not written (skipped by the user)"}
+                "applied": "written", "failed": "write failed", "declined": "not written (skipped by the user)",
+                "refused": "not applied (interactive mode only; the user must answer in a terminal)"}
 
 
 def render(plan, footer=True):
@@ -451,7 +457,8 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
         answer = raw.strip().lower()
         out.write("\n")
         if raw != "" and answer in ("", "y", "yes"):        # EOF (raw is the empty string) is not consent; only a bare Enter ("\n") means y
-            ctx = Context(ws, home, True, dict(options or {}))
+            options = dict(options or {}, interactive=True)       # only this path (TTY, not an agent) marks the run interactive, which interactive-only items require
+            ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
             res["plan"] = run(ws, dry_run=False, consent=True, registry=registry, home=home, options=options, only=only,
