@@ -38,7 +38,7 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
-  - **重派（舊 PR 已關閉未合併，#216）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；沿用同一個分支名時，lead 會 blocked 並提示，需在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 重跑（`dispatch` 不傳 `--ignore-pr`）。
+  - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。
   - `--skip-issue-lint [原因]`（#228）原樣（原因經 shlex.quote）轉給 `lead_run.py`：明確略過 issue 格式檢查，原因由 lead 留言記錄在 issue；沒給就不傳。編號小於 `[gates] issue_lint_since` 的既有 issue 本來就豁免，不需要這個旗標。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。
@@ -69,7 +69,8 @@ python3 -I tools/coordinator.py report   --state <檔> --line "<lead 的一行�
 ## 完成即關閉（#188、#233）
 agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
 - `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。
-- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。
+- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並回報 `done`，coordinator 照常關閉 lead 與 `i<n>` tab（#243）。
+- **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後回報 `done`，之後走上面同一條 `report` 的關閉流程；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。
 - 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。

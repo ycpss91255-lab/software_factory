@@ -15,7 +15,7 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
   - 沒有對應 PR，或有 PR 但沒有 builder 的成功交接（`role=builder`、`phase=build|fix`、`status=ok`）→ 從頭開始。
   - 有 builder 的成功交接且 PR 仍開著 → **不得再啟動 builder**，直接進入閘門與審查（verify）。
   - PR 已合併 → 不再驗收、不再合併，只補收尾（清理、最終交接留言、回報）；最終交接留言已存在就不重貼。
-  - PR 已關閉但未合併 → 無法續跑，上報 `needs_decision`；留言提示 `--ignore-pr <n>`。
+  - PR 已關閉但未合併 → **不再 blocked 保留（#243）**，與 PR 已合併一樣由 lead 自動整組關閉 issue team（`lead.close_team`，順序見 `cleanup.md`），留言記錄原因與結果後回報 `done`；合併途中 PR 被關閉（例如移出 merge queue，`ClosedUnmergedError`）也走同一條路徑。沿用同一個分支名要重做時，必須先以 `--ignore-pr <n>` 放棄舊 PR，否則會被整組關閉。
   - **只認同一次工作的 PR（#216）：** PR 必須內文有 `Closes #<n>` **且** head 分支名等於本次分支（`<type>/<n>-<slug>`）才算。舊 PR 已關閉未合併、分支名不同（例如換 slug 或改用乾淨分支重做）→ 視為可新開，不 blocked；合併時同樣只認同分支名的未關閉 PR。
   - **`--ignore-pr <n>`（可重複）：** 同分支名的舊 PR 已關閉未合併、仍要重做時，明確放棄它。只允許已關閉未合併的 PR（開著或已合併的拒絕，結束碼 1）；會在 issue 留言記錄並附機器標記 `<!-- herdr-tracks:ignore-pr:<n> -->`，同一個 PR 不重複記錄；之後重跑讀取標記，不必再帶參數。
   - 同一 issue 同時有兩個以上未關閉的 PR → 無法判定，記為 blocked，不猜。
@@ -103,7 +103,9 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後只寫交接，**不關 agent**；整組在 PR 合併或關閉後由收尾一次關閉，不做階段性關閉。
 - 退回修正沿用同一個 builder：任務文字帶回饋後再次呼叫 `herdr_drive`，它對仍存在的 agent 以 `herdr agent prompt` 送回新任務，agent 已不在才重新啟動；`lead_run.py` 自己不啟動也不關閉任何 agent。reviewer、tester 的後續輪次同樣回到原本的 agent（第 N 輪審查的任務文字仍要求獨立檢查、不參考其他面向的結論）。
 - 收尾順序：整組關閉 agent 與 pane（先關，避免占用 worktree）→ `cleanup.py` 刪 worktree 與信任記錄 → 清理留言 → 回報 `done`，由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）→ 驗證 `herdr agent list`、`tab list` 無 `i<n>` 殘留。`cleanup.py` 整組關閉時不關 lead，也不關 lead 所在的 tab，清理留言有說明。
-- blocked、needs-decision 時整組保留（含 tab）；放棄 issue 的做法見 `cleanup.md`。
+- 只有 blocked、needs-decision、needs-info、ready-for-human 這四種情況 issue team 不關閉、整組保留（含 tab）；PR 關閉（合併或關閉未合併）一律整組關閉。放棄 issue 的做法見下方與 `cleanup.md`。
+- **放棄 issue：`lead_run.py ... --abandon "<原因>"`（#243）。** 只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時拒絕並說明（結束碼 1，不留言、不關閉任何東西）。通過後先在 issue 留記錄（機器標記 `<!-- herdr-tracks:abandon:<hash> -->`，同一原因不重複），再呼叫與自動路徑共用的 `close_team`（agent 與 pane → 掛鉤 → worktree、信任、位置表 → 清理留言 → 回報 `done`，由 coordinator 關閉 lead 與 tab）。重跑冪等；任一步失敗停在該步、記錄並加 `ready-for-human`。agent 不得自行 `gh pr close`、`gh issue close` 或 `herdr tab／pane close`（政策 deny，訊息附本指令範例）。
+- **整組關閉的掛鉤點：** `lead.register_cleanup_hook(<名稱>, fn)`；docker 資源清理（#248）之後掛在「關閉 agent 之後、清理 worktree 之前」，本 issue 不實作。
 - 詳見 `cleanup.md` 的「完成即關閉、整組一次關閉」。
 
 ## 上報與例外不中斷（#186）
