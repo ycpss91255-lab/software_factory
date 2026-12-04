@@ -116,7 +116,8 @@ class PassTest(Env):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
         self.launcher.assert_called_once()
-        self.assertEqual(err, "")
+        # 預檢完整時沒有 init 警告；沒給 --coordinator 的警告（#301）不算
+        self.assertEqual([ln for ln in err.splitlines() if "--coordinator" not in ln], [])
 
     def test_outdated_marker_warns_on_stderr_but_dispatches_by_default(self):
         complete_marker(self.ws, skill_version="0.0.1")
