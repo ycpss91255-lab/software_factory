@@ -4,6 +4,8 @@
 骨架：介面已定，行為尚未實作（由後續 commit 以先紅後綠補上）。
 """
 import dataclasses
+import datetime
+import json
 import os
 import re
 import subprocess
@@ -120,12 +122,27 @@ def items(registry=None):
     return list(REGISTRY if registry is None else registry)
 
 
+VERSION_FILE = os.path.join(HERE, "..", "VERSION")
+SCHEMA = 1
+
+
 def skill_version():
-    raise NotImplementedError
+    """skill 版本，取自 herdr-tracks/VERSION。"""
+    with open(VERSION_FILE, encoding="utf-8") as f:
+        return f.read().strip()
+
+
+def _vkey(v):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v.strip()) if isinstance(v, str) else None
+    return tuple(int(x) for x in m.groups()) if m else None
 
 
 def compare_versions(a, b):
-    raise NotImplementedError
+    """-1、0、1；任一邊不是 X.Y.Z 就回傳 None（呼叫端自行決定怎麼處理）。"""
+    ka, kb = _vkey(a), _vkey(b)
+    if ka is None or kb is None:
+        return None
+    return (ka > kb) - (ka < kb)
 
 
 def _git_dir_of(path):
@@ -157,8 +174,96 @@ def marker_path(ws):
     return os.path.join(ws, ".herdr-tracks", "init.json")
 
 
+def _entry_problem(e):
+    if not isinstance(e, dict):
+        return "不是物件"
+    v = e.get("version")
+    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+        return "version 缺少或不是 >= 1 的整數"
+    if e.get("state") not in STATES:
+        return f"state 不是 {'、'.join(STATES)} 之一"
+    c = e.get("completed_at")
+    if e["state"] == "done" and not (isinstance(c, str) and c):
+        return "done 的項目缺 completed_at"
+    if e["state"] != "done" and c is not None:
+        return "未完成的項目不該有 completed_at"
+    return None
+
+
 def load_marker(ws):
-    raise NotImplementedError
+    """讀 init.json；回傳 {path, status: absent|ok|corrupt, reason, skill_version, items, problems}。
+    損毀（無法解析、頂層缺欄位或型別錯）時 items 為空，絕不當作已完成；個別壞掉的項目記錄丟棄並列在 problems。"""
+    path = marker_path(ws)
+    out = {"path": path, "status": "absent", "reason": "", "skill_version": None, "items": {}, "problems": []}
+    if not os.path.exists(path):
+        return out
+
+    def corrupt(why):
+        out.update(status="corrupt", reason=why, skill_version=None, items={}, problems=[])
+        return out
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:       # UnicodeDecodeError 與 JSONDecodeError 都是 ValueError
+        return corrupt(f"無法讀取或解析：{e}")
+    if not isinstance(d, dict):
+        return corrupt("頂層不是物件")
+    if d.get("schema") != SCHEMA:
+        return corrupt(f"schema 不是 {SCHEMA}")
+    if not isinstance(d.get("skill_version"), str) or not d["skill_version"]:
+        return corrupt("缺少 skill_version")
+    if not isinstance(d.get("items"), dict):
+        return corrupt("缺少 items 或不是物件")
+    out.update(status="ok", skill_version=d["skill_version"])
+    for name, e in d["items"].items():
+        why = _entry_problem(e)
+        if why:
+            out["problems"].append(f"{name}: {why}")
+        else:
+            out["items"][name] = {"version": e["version"], "state": e["state"], "completed_at": e["completed_at"]}
+    return out
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _next_marker(prev, rows, now):
+    """依這次各項目狀態算出下一版標記內容（不含 updated_at）。未變的項目沿用原完成時間，才不會每次都改檔。"""
+    items = dict(prev["items"])                  # 這次沒檢查的項目維持原記錄
+    for r in rows:
+        old = prev["items"].get(r["name"])
+        if r["state"] == "done":
+            same = old and old["state"] == "done" and old["version"] == r["version"]
+            done_at = old["completed_at"] if same else now
+        else:
+            done_at = None
+        items[r["name"]] = {"version": r["version"], "state": r["state"], "completed_at": done_at}
+    return {"schema": SCHEMA, "skill_version": skill_version(), "items": items}
+
+
+def _marker_changed(prev, nxt):
+    return prev["status"] != "ok" or bool(prev["problems"]) or prev["skill_version"] != nxt["skill_version"] \
+        or prev["items"] != nxt["items"]
+
+
+def write_marker(ctx, marker, now=None):
+    """寫 init.json（經同意與位置檢查的寫入口）；原檔損毀時先備份為 init.json.corrupt-<時間>，不直接蓋掉。"""
+    require_consent(ctx.consent)
+    path = marker_path(ctx.ws)
+    prev = load_marker(ctx.ws)
+    now = now or _now()
+    if prev["status"] == "corrupt":
+        stamp = re.sub(r"\D", "", now)
+        bak, n = f"{path}.corrupt-{stamp}", 1
+        while os.path.exists(bak):
+            n += 1
+            bak = f"{path}.corrupt-{stamp}-{n}"
+        with open(path, "rb") as f:
+            raw = f.read()
+        ctx.write_text(bak, raw.decode("utf-8", errors="replace"))
+    body = dict(marker, updated_at=now)
+    ctx.write_text(path, json.dumps(body, ensure_ascii=False, indent=2) + "\n", overwrite=True)
 
 
 def evaluate(item, ctx):
@@ -180,7 +285,7 @@ def _row(item, st):
             "question": item.question, "action": ACTION[st.state]}
 
 
-def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None):
+def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None):
     ws = os.path.abspath(ws)
     if not os.path.isdir(ws):
         raise InitError(f"ws 不存在：{ws}（init 不建立 ws 本身）")
@@ -195,8 +300,13 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
-    plan = {"applied": False, "ws": ws, "items": rows}
+    now = now or _now()
+    prev = load_marker(ws)
+    plan = {"applied": False, "ws": ws, "items": rows, "skill_version": skill_version(),
+            "marker": {"path": prev["path"], "status": prev["status"], "reason": prev["reason"],
+                       "problems": prev["problems"], "changed": False, "written": False}}
     if dry_run:
+        plan["marker"]["changed"] = _marker_changed(prev, _next_marker(prev, rows, now))
         return plan
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
@@ -214,6 +324,11 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         row["state"], row["diff"] = st.state, st.diff
         if row["action"] == "applied":
             row["detail"] = st.detail
+    nxt = _next_marker(prev, rows, now)
+    plan["marker"]["changed"] = _marker_changed(prev, nxt)
+    if plan["marker"]["changed"]:
+        write_marker(ctx, nxt, now)
+        plan["marker"]["written"] = True
     return plan
 
 
