@@ -14,9 +14,13 @@ lead_run.py 與 coordinator.py dispatch 啟動時呼叫同一個 gate()，這裡
   outdated = "warn"   # 標記的 skill 版本低於目前 herdr-tracks/VERSION：warn（預設，只警告）或 block（擋下）
 
 結束碼：放行回 None（版本落後的警告印在 stderr）；擋下回 6（USE_BLOCKED_EXIT）；設定檔有誤丟 ValueError，由入口回 1。
+用法：python3 -I use_check.py --ws <ws> [--config <設定檔>]    單獨執行時結束碼 0 放行、6 擋下、1 設定檔錯誤。
 """
+import argparse
+import json
 import os
 import sys
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:               # python3 -I 不含腳本目錄
@@ -109,3 +113,25 @@ def blocked_payload(res):
     """啟動入口擋下時印在 stdout 的 JSON（各入口共用，格式固定）。"""
     return {"status": "init-incomplete", "error": "init 尚未完成，不啟動 issue team：" + "；".join(res["problems"]),
             "missing": res["missing"], "problems": res["problems"], "hint": res["hint"]}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="use 預檢：唯讀檢查 <ws>/.herdr-tracks/init.json（#251）")
+    ap.add_argument("--ws", required=True)
+    ap.add_argument("--config", help="設定檔（讀 [init] outdated）；沒給用預設 warn")
+    a = ap.parse_args(argv)
+    cfg = {}
+    try:
+        if a.config:
+            with open(a.config, "rb") as f:
+                cfg = tomllib.load(f)
+        rc, res = gate(a.ws, cfg)
+    except (OSError, ValueError) as e:       # TOMLDecodeError 是 ValueError
+        print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
+        return 1
+    print(json.dumps(blocked_payload(res) if rc else res, ensure_ascii=False))
+    return rc or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
