@@ -280,6 +280,8 @@ class Runner:
         if role == "coding":
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
+            # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
+            argv += ["--add-dir", os.path.join(self.ws, ".box")]
             # builder 預設 noreply commit 身分（pane 環境變數），只需單純 git commit（#222）
             gname, gemail = self.builder_identity()
             argv += ["--git-name", gname, "--git-email", gemail]
@@ -328,6 +330,10 @@ class Runner:
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
         push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
+        box = os.path.join(self.ws, ".box")
+        msg = os.path.join(box, f"i{self.n}-commit-msg.txt")
+        commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
+                          ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
@@ -337,7 +343,9 @@ class Runner:
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。改用政策允許的寫法；確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 - TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言。
-- commit 單一職責、訊息中文、結尾引用 issue；不署名。身分已預設為該帳號的 noreply 信箱：只用單純的 git add <paths> 與 git commit，不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
+- commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
+  不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
+- 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。"""
