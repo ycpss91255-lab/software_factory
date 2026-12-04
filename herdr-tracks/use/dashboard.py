@@ -8,12 +8,15 @@ PR／合併（由 lead 的回報檔與 box 內的狀態檔推得，不用 gh）�
     與 `notification show`；其他呼叫（關閉、送字、啟動）一律丟 ReadOnlyViolation，不會送出。
   - 不寫回 coordinator 的狀態表（每輪重新讀取，只在記憶體內推導）；不關閉任何 agent 或 tab。
   - 自己的資料只寫 `<box>/dashboard.json`（通知去重、卡住基準）與 `<box>/metrics.jsonl`（只追加）。
-通知：狀態變成完成、被擋、需要決定、疑似卡住、疑似異常時，以 `herdr agent prompt <coordinator>` 與桌面通知各送一次；
+通知：只通知沒有別人會回報的事件（owner 決定）：疑似卡住、疑似卡住（核准提示）、疑似異常，以及資源轉換
+（resources.transitions：unreachable、overloaded、recovered）；完成、被擋、需要決定由 lead 通知，只顯示不重送。
+以 `herdr agent prompt <coordinator>` 與桌面通知各送一次；
 同一事件不重複（送出失敗也算送過，不每輪重試）。看板第一次啟動、或 dashboard.json 遺失或損毀時只建立基準、不補發。
 效能指標：每個交接結果檔（`<box>/i<n>-*.result.json`，agent 階段結束時寫）追加一筆 stage，完成時追加一筆 total；
 以檔名與修改時間的雜湊去重，去重鍵也從 metrics.jsonl 本身讀回，dashboard.json 遺失也不重複追加。
 不含 token、issue 內文與 agent CLI 名稱（只記角色）。
-#80、#317 以轉接層取得：模組或掛鉤不存在、丟例外或逾時都顯示 n/a，不影響看板。
+#80：直接呼叫 resources.collect(cfg)（最多每 5 分鐘一次，10 秒逾時）；#317：expand 有 plan 時讀它的本機佇列。
+任何一方不存在、丟例外或逾時都顯示 n/a，不影響看板。
 """
 import glob
 import hashlib
@@ -35,7 +38,8 @@ DEFAULT_INTERVAL = 30
 RESOURCE_TTL = 300          # 資源資訊（可能要連別台電腦）最多每 5 分鐘取一次
 ADAPTER_TIMEOUT = 10
 READ_ONLY = {("agent", "list"), ("agent", "read"), ("pane", "read")}
-TERMINAL = ("完成", "被擋", "需要決定", "疑似異常")
+# 看板只通知沒有別人會回報的事件（owner 決定，PR #337）：完成、被擋、需要決定由 lead 以 agent prompt 通知 coordinator
+DASH_NOTIFY = ("疑似卡住", coordinator.STUCK_APPROVAL, "疑似異常")
 PHASE_ORDER = {"default": 0, "lead": 0, "builder": 1, "tester": 2, "review": 2}
 CLEAR = "\x1b[H\x1b[2J"
 NA = "n/a"
@@ -102,7 +106,8 @@ def message(row):
 
 
 def new_events(st, rows):
-    """狀態轉換去重：每個 issue 記最後通知過的狀態；狀態進入通知類且與記錄不同才產生事件，回到進行中則重設。
+    """狀態轉換去重：每個 issue 記最後的狀態；進入看板通知類（疑似卡住、疑似卡住（核准提示）、疑似異常）且與記錄不同
+    才產生事件，回到進行中則重設。完成、被擋、需要決定只記錄不通知（lead 已通知 coordinator，不重複通知 lead 已回報的狀態）。
     還沒建立基準（第一次、dashboard.json 遺失或損毀）只記錄不產生事件。
     這輪讀不到 herdr 的 issue（observed=False）不以非通知狀態覆蓋記錄：疑似卡住、疑似異常只在看板記憶體內推導，
     狀態檔仍寫進行中，讀不到時若重設，恢復後同一事件會再通知一次。"""
@@ -113,7 +118,7 @@ def new_events(st, rows):
         k, s = str(r["issue"]), r.get("state")
         if s is None or (not r.get("observed", True) and s not in coordinator.NOTIFY_STATES):
             continue
-        if s in coordinator.NOTIFY_STATES and notified.get(k) != s and not first:
+        if s in DASH_NOTIFY and notified.get(k) != s and not first:
             out.append(message(r))
         notified[k] = s
     st["baselined"] = True
@@ -280,41 +285,119 @@ def append_metrics(path, recs):
             f.write(json.dumps(x, ensure_ascii=False) + "\n")
 
 
-# ---- #80、#317 轉接層 ----
-def adapter(module, hook, timeout=ADAPTER_TIMEOUT):
-    """呼叫 <module>.<hook>() 取一行摘要；模組或掛鉤不存在、丟例外、逾時或回傳空值都回 n/a。"""
-    try:
-        fn = getattr(importlib.import_module(module), hook)
-    except Exception:  # noqa: BLE001  半成品模組可能丟任何例外
-        return NA
+# ---- #80（resources.collect）與 #317（expand）轉接層 ----
+def _call_timeout(fn, timeout):
+    """在背景執行緒呼叫 fn()；丟例外或逾時回 None（可能要連別台電腦，不能卡住看板）。"""
     box = {}
 
     def call():
         try:
             box["v"] = fn()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  半成品模組可能丟任何例外
             pass
     th = threading.Thread(target=call, daemon=True)
     th.start()
     th.join(timeout)
-    v = box.get("v")
-    text = " ".join(str(v).split())[:200] if v is not None else ""
-    return text or NA
+    return box.get("v")
 
 
-def default_providers():
-    return {"resources": lambda: adapter("resources", "dashboard_summary"),
-            "expand": lambda: adapter("expand", "dashboard_summary")}
-
-
-def _provide(providers, name):
-    fn = providers.get(name)
-    if fn is None:
-        return NA
+def resources_sample(cfg, module="resources", timeout=ADAPTER_TIMEOUT):
+    """呼叫 resources.collect(cfg)（#80）；模組不存在、丟例外、逾時或輸出不合格回 None（看板顯示 n/a）。"""
     try:
-        return str(fn()) or NA
+        collect = importlib.import_module(module).collect
+    except Exception:  # noqa: BLE001
+        return None
+    v = _call_timeout(lambda: collect(cfg), timeout)
+    return v if isinstance(v, dict) and isinstance(v.get("hosts"), list) else None
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def total_parallel(sample):
+    return sum(int(h.get("recommended_parallel")) for h in sample["hosts"]
+               if isinstance(h, dict) and h.get("reachable") and _num(h.get("recommended_parallel")))
+
+
+def resources_summary(sample, states=None):
+    if not sample:
+        return NA
+    hosts = [h for h in sample["hosts"] if isinstance(h, dict)]
+    up = [h for h in hosts if h.get("reachable")]
+    parts = []
+    for h in hosts:
+        name = str(h.get("name"))
+        state = (states or {}).get(name) or ("ok" if h.get("reachable") else "unreachable")
+        parts.append(f"{name}:{state}")
+    return f"建議平行 {total_parallel(sample)}（可連 {len(up)}/{len(hosts)} 台；{' '.join(parts)}）"
+
+
+def expand_summary(state_path, sample, live, module="expand"):
+    """#317 容錯轉接：expand 模組有 plan 時讀它的佇列（load_queue，本機檔案），算排隊數與資源名額。
+    不呼叫 plan 本身：plan 要查 GitHub 相依關係（gh），coordinator 不呼叫 gh。模組不存在或任何錯誤回 n/a。"""
+    try:
+        m = importlib.import_module(module)
+        if not callable(getattr(m, "plan", None)):
+            return NA
+        q = m.load_queue(state_path)
+        queued = sum(1 for e in q["issues"].values() if isinstance(e, dict) and e.get("status") == "queued")
     except Exception:  # noqa: BLE001
         return NA
+    if not sample:
+        return f"排隊 {queued}、名額 {NA}"
+    slots = max(0, total_parallel(sample) - live)
+    return f"排隊 {queued}、名額 {slots}、可展開 {min(queued, slots)}"
+
+
+def _seed_state(h, th, rs):
+    if not h.get("reachable"):
+        return "unreachable"
+    return "overloaded" if rs.overload_reasons(h, th) else "ok"
+
+
+def resource_events(st, sample, cfg, first):
+    """資源轉換（unreachable、overloaded、recovered）依 resources.transitions 的遲滯規則，每次轉換通知一次。
+    同一份取樣（_sampled_at 相同，快取中）不重算；還沒建立基準時以目前狀態為基準、不產生事件。"""
+    if not sample:
+        return []
+    stamp = sample.get("_sampled_at")
+    if stamp is not None and stamp == st.get("resource_sampled_at"):
+        return []
+    try:
+        import resources as rs
+        th = rs.monitor_thresholds(cfg or {})
+    except Exception:  # noqa: BLE001
+        return []
+    st["resource_sampled_at"] = stamp
+    prev = st.get("resources") if isinstance(st.get("resources"), dict) else None
+    if first or prev is None:
+        st["resources"] = {str(h.get("name")): {"state": _seed_state(h, th, rs), "pending": None, "count": 0}
+                           for h in sample["hosts"] if isinstance(h, dict)}
+        return []
+    try:
+        states, evs = rs.transitions(prev, sample, th)
+    except Exception:  # noqa: BLE001
+        return []
+    st["resources"] = states
+    out = []
+    for e in evs:
+        detail = e.get("reason") if e["event"] == "unreachable" else ",".join(e.get("conditions") or [])
+        out.append(f"資源 {e['host']} {e['event']}" + (f"（{detail}）" if detail and e["event"] != "recovered" else ""))
+    return out
+
+
+def default_providers(cfg=None, state_path=None):
+    return {"resources": lambda: resources_sample(cfg or {}),
+            "expand": lambda sample, live: expand_summary(state_path, sample, live)}
+
+
+def stamped(fn, clock):
+    """取樣加上 _sampled_at，讓看板分辨新取樣與快取（資源轉換只在新取樣時計數）。"""
+    def g():
+        v = fn()
+        return dict(v, _sampled_at=clock()) if isinstance(v, dict) else v
+    return g
 
 
 def cached(fn, ttl, clock):
@@ -359,7 +442,7 @@ def render(rows, now, resources, expand, herdr_ok, events, warnings=(), interval
 
 
 def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None, lim=None, desktop=True,
-         which=shutil.which, providers=None, git=None, interval=None):
+         which=shutil.which, providers=None, git=None, interval=None, cfg=None):
     """刷新一次：回傳 (看板文字, 這次送出的通知)。不寫回狀態表、不關閉任何東西。"""
     import coordinator as co
     g = guard(run, coordinator)
@@ -401,7 +484,13 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None
                      "phase": phase_of(ag, row.get("state")), "review_round": review, "fix_rounds": fix,
                      "stuck": verdicts.get(n), "agents": ag, "results": res, "observed": n not in unobserved,
                      "pr": pr_state(row.get("state"), review, any(stuck.role_of(x[0].split(".", 1)[0]) == "builder" for x in res))})
-    events = new_events(st, rows)
+    providers = default_providers(cfg, state_path) if providers is None else providers
+    try:
+        sample = providers["resources"]() if "resources" in providers else None
+    except Exception:  # noqa: BLE001
+        sample = None
+    first = not st.get("baselined")
+    events = new_events(st, rows) + resource_events(st, sample, cfg, first)
     notify(events, g, coordinator, desktop, which)
     warnings = []
     try:
@@ -412,9 +501,13 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None
         _write_json(dpath, st)
     except OSError as e:
         warnings.append(f"看板狀態寫入失敗（{type(e).__name__}）；下次啟動只建立基準")
-    providers = default_providers() if providers is None else providers
-    text = render(rows, now, _provide(providers, "resources"), _provide(providers, "expand"), by is not None,
-                  events, warnings, interval)
+    live = sum(1 for r in rows if r["state"] in co.LIVE_STATES)
+    try:
+        expand = str(providers["expand"](sample, live)) if "expand" in providers else NA
+    except Exception:  # noqa: BLE001
+        expand = NA
+    states = {k: v.get("state") for k, v in (st.get("resources") or {}).items() if isinstance(v, dict)}
+    text = render(rows, now, resources_summary(sample, states), expand, by is not None, events, warnings, interval)
     return text, events
 
 
@@ -430,6 +523,7 @@ def add_args(p):
     p.add_argument("--iterations", type=int, help="刷新幾次後結束（預設不結束）")
     p.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC", help="覆寫角色的卡住時限（同 status --stuck-after）")
     p.add_argument("--no-desktop", action="store_true", help="不送桌面通知")
+    p.add_argument("--config", help="設定檔（資源主機清單與門檻，交給 resources.collect；沒給只看本機）")
 
 
 def main(a, run=None, now=None, git=None, sleep=time.sleep):
@@ -441,18 +535,27 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep):
     except ValueError as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 1
+    cfg = {}
+    if a.config:
+        try:
+            import tomllib
+            with open(a.config, "rb") as f:
+                cfg = tomllib.load(f)
+        except (OSError, ValueError) as e:
+            print(json.dumps({"error": f"設定檔有誤：{type(e).__name__}"}, ensure_ascii=False))
+            return 1
     import coordinator as co
     run = run or co._herdr_run
     clock = (lambda: now) if now is not None else time.time
-    providers = default_providers()
-    providers["resources"] = cached(providers["resources"], RESOURCE_TTL, clock)
+    providers = default_providers(cfg, a.state)
+    providers["resources"] = cached(stamped(providers["resources"], clock), RESOURCE_TTL, clock)
     total = 1 if a.once else a.iterations
     i = 0
     try:
         while total is None or i < total:
             try:
                 text, _ = tick(a.state, run, clock(), box=a.box, ws=a.ws, machine=a.machine, coordinator=a.coordinator,
-                               lim=lim, desktop=not a.no_desktop, providers=providers, git=git, interval=a.interval)
+                               lim=lim, desktop=not a.no_desktop, providers=providers, git=git, interval=a.interval, cfg=cfg)
             except Exception as e:  # noqa: BLE001  一輪失敗不中斷看板
                 text = f"看板刷新失敗（{type(e).__name__}），{a.interval} 秒後重試\n"
             print((CLEAR if sys.stdout.isatty() else "") + text, end="", flush=True)
