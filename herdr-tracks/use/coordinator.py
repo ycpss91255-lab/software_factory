@@ -82,6 +82,7 @@ class StatusTable:
 
     def dispatched(self, n, now):
         self._set(n, "進行中", now)
+        self.rows[n].setdefault("dispatched_at", now)   # 派工時間：看板算派工到完成的總時間（#324）
 
     def blocked(self, n, now):
         """派工失敗等無法由 lead 回報的阻礙：直接記為被擋並通知一次。"""
@@ -632,7 +633,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     st.add_argument("--stuck", action="store_true", help="以副作用判斷卡住（#309）：唯讀讀 i<n>- agent 的畫面、worktree 最後 commit、交接結果檔")
     st.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC",
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
+    import dashboard
+    dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
+    if a.cmd == "dashboard":
+        return dashboard.main(a, run=run, now=now, git=git)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
