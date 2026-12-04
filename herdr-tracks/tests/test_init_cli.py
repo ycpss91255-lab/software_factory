@@ -52,7 +52,7 @@ class CliTest(WsCase):
     def test_json_output(self):
         d = json.loads(self.go("--json", expect=3))
         self.assertFalse(d["applied"])
-        self.assertEqual([i["name"] for i in d["items"]], ["trust", "issue-pr-templates", "issue-lint-since", "sandbox-consent"])
+        self.assertEqual([i["name"] for i in d["items"]], ["trust", "issue-pr-templates", "issue-lint-since", "sandbox-consent", "sandbox-image"])
 
     def test_ws_inside_git_worktree_is_refused(self):
         repo = os.path.join(self.tmp, "repo")

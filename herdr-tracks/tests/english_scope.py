@@ -14,6 +14,9 @@ SCOPE_FILES = (
     "shared/init_contract.py",
     "shared/sandbox.py",
     "shared/dockerenv.py",
+    "shared/sandbox_image.py",
+    "sandbox/Dockerfile.agent",
+    "sandbox/versions.toml",
     "use/use_check.py",
 )
 
