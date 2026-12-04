@@ -30,7 +30,7 @@ class CliTest(WsCase):
         self.assertEqual(rc, 6)
         res = json.loads(out)
         self.assertEqual(res["status"], "init-incomplete")
-        self.assertIn("--apply --yes", res["hint"])
+        self.assertIn("互動模式", res["hint"])
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_outdated_warns_on_stderr_and_config_can_block(self):

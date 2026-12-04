@@ -49,8 +49,8 @@ def _init_cmd(ws):
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False):
     return {"ok": not blocked, "ws": ws, "blocked": blocked, "problems": list(problems), "missing": list(missing),
             "warnings": list(warnings), "outdated": outdated,
-            "hint": (f"先看計畫：{_init_cmd(ws)}；確認後寫入：{_init_cmd(ws)} --apply --yes；"
-                     "缺項由使用者逐項回答（#252），不由 agent 代填") if blocked or outdated else ""}
+            "hint": (f"先看計畫（唯讀 dry-run）：{_init_cmd(ws)}；請使用者在終端機自行執行 {_init_cmd(ws)} 進入互動模式（逐項詢問，預覽後輸入 y 才寫入）；"
+                     "agent 不得代為同意或帶寫入旗標，缺項由使用者逐項回答（#252、#275），不由 agent 代填") if blocked or outdated else ""}
 
 
 def check(ws, outdated="warn"):

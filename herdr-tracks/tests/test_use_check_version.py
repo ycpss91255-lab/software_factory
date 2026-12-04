@@ -40,7 +40,7 @@ class LagTest(WsCase):
         self.assertTrue(r["outdated"])
         self.assertIn("0.0.1", r["warnings"][0])
         self.assertIn(init.skill_version(), r["warnings"][0])
-        self.assertIn("--apply --yes", r["hint"])
+        self.assertIn("互動模式", r["hint"])
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_older_marker_blocks_when_configured(self):
@@ -91,7 +91,7 @@ class GateTest(WsCase):
         self.assertEqual(rc, 6)
         payload = use_check.blocked_payload(res)
         self.assertEqual(payload["status"], "init-incomplete")
-        self.assertIn("--apply --yes", payload["hint"])
+        self.assertIn("互動模式", payload["hint"])
         json.dumps(payload, ensure_ascii=False)
 
     def test_configured_block_on_lag(self):

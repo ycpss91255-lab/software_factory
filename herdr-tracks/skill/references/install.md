@@ -35,4 +35,4 @@ repo 刪除或改名的檔案不會被 `cp` 清掉；更新後 `diff -r` 若出�
 
 ## init 框架與標記（#250）
 
-安裝後的一次性設定用 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：預設 dry-run 只列出每個項目是已完成、缺少或衝突；確認後才加 `--apply --yes` 寫入（缺 `--yes` 會被拒絕）。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
+安裝後的一次性設定用 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：先顯示計畫，逐項詢問（y／n／跳過），預覽將寫入的位置與內容，輸入 y 才寫入；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。

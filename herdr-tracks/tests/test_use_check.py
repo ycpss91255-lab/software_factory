@@ -36,7 +36,7 @@ class CheckTest(WsCase):
         self.assertFalse(r["ok"])
         self.assertIn("不存在", "".join(r["problems"]))
         self.assertIn(f"init.py --ws {self.ws}", r["hint"])
-        self.assertIn("--apply --yes", r["hint"])
+        self.assertIn("互動模式", r["hint"])
 
     def test_corrupt_marker_blocks_and_is_not_touched(self):
         os.makedirs(os.path.dirname(init.marker_path(self.ws)))
