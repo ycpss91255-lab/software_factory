@@ -278,5 +278,16 @@ class RunnerGitTest(unittest.TestCase):
         self.assertIn("i7-claude-review-spec-r3", s.live())
 
 
+class DocsTest(unittest.TestCase):
+    def test_lead_doc_describes_the_patch_id_reuse(self):
+        path = os.path.join(HERE, "..", "skills", "tdd-workflow", "references", "lead.md")
+        with open(path, encoding="utf-8") as f:
+            doc = f.read()
+        for needle in ("審查結果綁定 patch-id（#307）", "git patch-id --verbatim", "merge-base", "不 rebase", "reuse_round",
+                       "review-reuse", "沿用", "每輪重啟（#247）", "縮排", "commit 訊息", "新增檔案", "patch_id", "verdict",
+                       "reused_from", "算不出來", "內容改過又改回", "lead 程式判定"):
+            self.assertIn(needle, doc, needle)
+
+
 if __name__ == "__main__":
     unittest.main()
