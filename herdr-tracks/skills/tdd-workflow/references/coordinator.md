@@ -35,6 +35,7 @@ python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <
 python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
 python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
 python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
+python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> --coordinator <本 agent 名稱> [--interval 30] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
   - **先命名自己的 pane（#301）：** lead 完成或上報時以 `herdr agent prompt <--coordinator 名稱>` 通知 coordinator，所以 coordinator 必須先在自己的 pane 執行 `herdr agent rename <pane> <名稱>`，再以同一名稱 `dispatch --coordinator <名稱>`。`dispatch` 在 use 預檢之後、建立任何 tab 或 pane 之前以 `herdr agent list`（遠端加 `--machine`）確認有完全同名的 agent；名稱不存在、空字串、只有空白、大小寫或前後空白不同都不派工，結束碼 1、不動狀態表，stdout 的 JSON 含 `error` 與 `hint`（`herdr agent rename <pane> <名稱>`）；`agent list` 失敗或輸出無法解析時同樣拒絕。沒給 `--coordinator` 時照常派工（lead 不通知），但在標準錯誤警告一次。
@@ -57,6 +58,17 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 - **判定：** 第一次觀察只建立基準。某 agent 的畫面雜湊變了、新開了 agent、worktree 有新 commit 或有新的交接結果檔，都算進展：計時重設、更新時間設為現在（也算 `--stale-timeout` 的心跳），先前的疑似卡住改回進行中且不通知。所有 agent 都超過各自時限沒有進展 → 「疑似卡住」；任一 agent 畫面是核准提示（`approvals.parse_prompt` 認得的提示）且超過它的時限 → 「疑似卡住（核准提示）」（優先，其他 agent 有進展也照標）。
 - **通知：** 同一段卡住只通知 coordinator 一次（`#<n> 疑似卡住（核准提示）`）；`--refresh` 依 herdr 狀態把表改回進行中後再判定也不重複通知；有進展後再卡住才會再通知。核准提示本身仍由 `approvals.py` 依政策處理，coordinator 不代按。
 - **範圍：** 只處理進行中、疑似卡住、疑似卡住（核准提示）的 issue；herdr 讀不到時不動。狀態表只存雜湊與時間，不存畫面文字。遠端時畫面照常讀取，worktree 與 box 只看 coordinator 本機的路徑（讀不到就只用畫面判定）。沒給 `--stuck` 時不讀任何畫面。
+
+## 長時間看板（#324）
+`coordinator.py dashboard` 在一個 herdr pane 內長時間運行，每 `--interval` 秒（預設 30）刷新一次，同時看到所有 issue team：
+
+- **啟動：** 開一個新的 herdr pane（例如 coordinator 旁邊），執行上面「命令列入口」的 `dashboard` 指令；`--state` 與 `status` 用同一個檔（建議 `<ws>/.box/state.json`），`--coordinator` 用 coordinator 自己的 agent 名稱（同 `dispatch`，#301）。Ctrl-C 結束；`--once` 只刷新一次。
+- **顯示：** 每個 issue 的狀態（狀態表）、階段（目前工作中的角色：lead、builder、tester、review；完成為「回報」）與輪次（`<box>/lead-<n>.state.json` 的審查輪次與修正輪數）、卡住判定（同 `status --stuck`，#309，預設角色時限，可用 `--stuck-after` 覆寫）、PR／合併、各角色 agent 狀態（只顯示角色，不顯示 agent CLI 名稱）、已耗時、最後交接留言；上方一行為資源與建議平行數（#80）與可展開數（#317）。
+- **PR／合併不用 gh：** coordinator 不呼叫 gh，所以由本機檔案推得：完成回報為「已結束（合併或關閉）」（無法區分合併與關閉未合併，看交接留言）；有審查輪次為「審查中 r<k>」；有 builder 交接結果檔為「已實作」。
+- **資源與可展開數：** 經轉接層呼叫 `resources.dashboard_summary()`（#80）與 `expand.dashboard_summary()`（#317），各回一行摘要；模組或掛鉤不存在、丟例外、10 秒內沒回應都顯示 `n/a`，看板照常運作。資源最多每 5 分鐘取一次。
+- **只讀（程式強制）：** herdr 呼叫經 `dashboard.guard`，只放行 `agent list`、`agent read`、`pane read`，以及本機的 `agent prompt <--coordinator 名稱>` 與 `notification show`；其他呼叫（關閉、送字、啟動、送給其他 agent）一律拒絕、不送出。不寫回狀態表、不關閉任何 agent 或 tab（補關仍由 `status --refresh` 與 `report` 負責），不讀 issue 內文與 PR diff。
+- **主動通知：** 狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常時，以 `herdr agent prompt <coordinator> "#<n> <狀態> <連結>"` 與桌面通知（`herdr notification show`，不可用時 `notify-send`，都沒有就略過）各送一次。去重記在 `<box>/dashboard.json`：同一事件連續刷新不重複；送出失敗（herdr 不可用）也算送過，不每輪重試；回到進行中後再進入同一狀態才會再通知。第一次啟動、或 `dashboard.json` 遺失或損毀時只建立基準、不補發（看板上仍看得到）。狀態表損毀時顯示空表、不中斷。
+- **效能指標：** 追加到 `<box>/metrics.jsonl`（只追加，不改寫）。每個交接結果檔 `<box>/i<n>-*.result.json`（agent 階段結束時寫）一筆 `{"type":"stage","issue","role","start","end","duration_s","review_round","fix_rounds"}`，`duration_s` 為距上一個階段結束（第一個為派工）的秒數；完成時一筆 `{"type":"total","issue","dispatched_at","end","total_s","review_rounds","fix_rounds","stages"}`，`total_s` 為派工到完成回報的秒數（派工時間由 `dispatch` 記在狀態表的 `dispatched_at`）。去重鍵（`key`）從 metrics.jsonl 讀回，`dashboard.json` 遺失也不重複追加。不含 token、issue 內文、連結與 agent CLI 名稱。
 
 ## 啟動 lead 的環境（#174）
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。
