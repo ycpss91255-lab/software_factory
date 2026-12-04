@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 import dockerenv
+import sandbox_image
 
 ALLOWED_KEYS = ("enabled", "base_image", "extra_packages")
 MAX_PACKAGES = 64
@@ -25,7 +26,7 @@ DENIED_PACKAGES = ("docker", "docker.io", "docker-ce", "docker-ce-cli", "docker-
 IMAGE_RX = re.compile(r"^[a-z0-9][a-z0-9._-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)*(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?"
                       r"(?:@sha256:[0-9a-f]{64})?$")
 SANDBOX_BLOCKED_EXIT = 7            # exit code when the preflight fails (differs from 6 of the use preflight and 5 of the coordinator)
-CHECK_NAMES = ("devel-dockerfile", "docker", "rootless", "image-libc", "path-consistency")
+CHECK_NAMES = ("devel-dockerfile", "docker", "rootless", "image-libc", "path-consistency", "agent-image")
 PACKAGE_RX = re.compile(r"^[a-z0-9][a-z0-9+._-]*(?:=[A-Za-z0-9.+:~_-]+)?$")
 
 
@@ -230,6 +231,21 @@ def _path_probe(run, image, ws, env):
                   "Make sure docker and the working environment are on the same machine and in the same filesystem namespace (DOCKER_HOST, remote daemon, WSL and Windows paths); the path must be identical")
 
 
+IMAGE_PREFIX = {"missing": "The sandbox image is missing", "outdated": "The sandbox image is outdated", "bad-labels": "The sandbox image has wrong labels"}
+
+
+def _agent_image(conf, ws, run, env):
+    """The shared agent image (#281, built by the init item sandbox-image) must exist locally, carry herdr-tracks.shared=1 and match the pinned versions; the preflight never builds it."""
+    st = sandbox_image.status(ws, conf, run=run, env=env)
+    fix = ("Ask the user to run this in a terminal and agree to the sandbox-image item: " + INIT_CMD.format(ws=ws) + " (interactive mode); the agent must not build the image "
+           "or pass flags for it. Updating the pinned versions in herdr-tracks/sandbox/versions.toml also needs this rebuild")
+    if st.state == "ok":
+        return _check("agent-image", True, st.detail)
+    if st.state == "not-applicable":
+        return _check("agent-image", True, st.detail)
+    return _check("agent-image", False, f"{IMAGE_PREFIX.get(st.state, 'The sandbox image is not usable')}: {st.detail}", fix)
+
+
 def _preflight(conf, ws, run, env):
     checks, warnings = [], []
     found = find_devel_dockerfile(os.path.join(ws, "src"))
@@ -256,6 +272,8 @@ def _preflight(conf, ws, run, env):
     checks.append(_image_libc(run, conf["base_image"], env))
     if checks[-1]["ok"]:
         checks.append(_path_probe(run, conf["base_image"], ws, env))
+    if checks[-1]["ok"]:
+        checks.append(_agent_image(conf, ws, run, env))
     return _result(conf, checks, warnings)
 
 

@@ -1,0 +1,21 @@
+# Pinned CLI versions for the sandbox agent image (#281). linux-x64 release archives only.
+# Changing a version, url or hash is a decision: the image-check then reports the image as outdated and the user rebuilds it in init interactive mode (nothing rebuilds automatically).
+# Each entry: version (X.Y.Z, no ranges or latest), url (https, must contain the version), sha512 (hex of the archive), member (path of the executable inside the archive).
+
+[claude]
+version = "2.1.336"
+url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.336.tgz"
+sha512 = "15118123d2547d7468120039105928fce902fe5df30d1c04411d37dafd136527b52aef9eb2d59734175b6cefefeee6602daf30fe348b422c49e781f061d9358b"
+member = "package/claude"
+
+[codex]
+version = "0.173.0"
+url = "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-linux-x64.tgz"
+sha512 = "d625d999f5dda777d644801eaab13169756e6f0ebde52a494bf1c430cedd7f04d591475b18ad5f54b9102054faf073703805241d9a6f8c40daae0891ccd7c102"
+member = "package/vendor/x86_64-unknown-linux-musl/bin/codex"
+
+[agy]
+version = "1.5.24"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz"
+sha512 = "00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4"
+member = "antigravity"

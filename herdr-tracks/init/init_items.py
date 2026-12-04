@@ -11,6 +11,7 @@ import guided
 import init
 import init_contract
 import init_sandbox
+import init_sandbox_image
 import init_templates
 import policy
 import trust
@@ -179,7 +180,7 @@ def lint_since_items():
     return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], "Set the exemption threshold for existing issues? (the Test seams and format checks apply only to issues numbered at or above it; the answer can only be typed by the user in a TTY)")]
 
 
-PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items]     # each element is a function that takes no arguments and returns a list of init.Item; later issues append here
+PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items]     # each element is a function that takes no arguments and returns a list of init.Item; later issues append here
 # Guided questions are plugged in as real items with guided.question_item (currently only issue-lint-since, #242); demo items must not go here
 # (the use preflight requires every registered item to be done, so the demo item guided-demo could never complete; it exists only in tests and docs)
 

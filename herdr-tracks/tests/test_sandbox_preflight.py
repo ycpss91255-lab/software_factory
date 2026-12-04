@@ -46,7 +46,7 @@ class HappyPathTest(SandboxCase):
         res = self.pf(fake)
         self.assertTrue(res["ok"], res["problems"])
         self.assertFalse(res["skipped"])
-        self.assertEqual([c["name"] for c in res["checks"]], ["devel-dockerfile", "docker", "rootless", "image-libc", "path-consistency"])
+        self.assertEqual([c["name"] for c in res["checks"]], ["devel-dockerfile", "docker", "rootless", "image-libc", "path-consistency", "agent-image"])
         self.assertTrue(all(c["ok"] for c in res["checks"]))
         self.assertEqual(res["warnings"], [])
 
@@ -60,7 +60,8 @@ class HappyPathTest(SandboxCase):
                 self.assertTrue(any(need in a for a in argv), f"{need} 不在 {argv}")
             self.assertEqual(argv[argv.index("--network") + 1], "none")
             self.assertIn("proj:devel", argv)
-        self.assertEqual({c[0] for c in fake.calls}, {"info", "run"})        # 只有唯讀 info 與拋棄式 run，沒有 pull、build、rmi、prune
+        self.assertEqual({c[0] for c in fake.calls}, {"info", "run", "image"})        # 只有唯讀 info、拋棄式 run 與唯讀 image inspect，沒有 pull、build、rmi、prune
+        self.assertTrue(all(c[1] == "inspect" for c in fake.calls if c[0] == "image"))
 
     def test_probe_dir_is_under_box_and_removed_afterwards(self):
         self.pf(FakeDocker())

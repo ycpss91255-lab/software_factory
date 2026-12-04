@@ -1,0 +1,6 @@
+# Wrapper layer for the sandbox agent image (#281): FROM the user-specified [sandbox] base_image and add only the claude, codex and agy CLIs.
+# The three binaries are downloaded and hash-verified on the host (see shared/sandbox_image.py) into the fixed build context, then copied in.
+# No docker, no ssh, no credentials, no tokens: the only build argument is BASE_IMAGE.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY claude codex agy /usr/local/bin/

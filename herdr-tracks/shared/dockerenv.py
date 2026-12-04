@@ -19,6 +19,7 @@ class DockerError(Exception):
 
 
 TIMEOUT = 120
+BUILD_TIMEOUT = 3600                 # a build downloads and copies about 1 GB, so it gets far more time than a query
 SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", "/var/run/podman/podman.sock", "/run/podman/podman.sock",
                 "/run/containerd/containerd.sock", "/var/run/containerd/containerd.sock")
 FORBIDDEN_ENV = ("DOCKER_HOST", "CONTAINER_HOST")
@@ -33,8 +34,9 @@ def _short(text, n=200):
 def default_run(argv):
     """Actually run docker (the only place that starts a docker process): arguments are a list, no shell; guard_args first. Returns (exit code, stdout, stderr)."""
     guard_args(argv)
+    is_build = list(argv)[:1] == ["build"] or list(argv)[:2] == ["image", "build"]
     try:
-        p = subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=TIMEOUT)
+        p = subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=BUILD_TIMEOUT if is_build else TIMEOUT)
     except FileNotFoundError as e:
         raise DockerError("docker command not found (not installed or not in PATH)") from e
     except (OSError, subprocess.SubprocessError) as e:
@@ -247,6 +249,67 @@ def _check_mount(flag, value, socks):
             raise DockerError(f"Refusing mount: {why}. The agent container must never get the docker socket")
 
 
+BUILD_COMMANDS = ("build",)
+SHARED_LABEL = "herdr-tracks.shared=1"
+ISSUE_LABEL_PREFIX = "herdr-tracks.issue"
+BUILD_VALUE_FLAGS = ("--label", "-l", "--build-arg", "--secret", "--ssh", "--host", "--context", "-t", "--tag", "-f", "--file", "--network",
+                     "--target", "--platform", "--output", "-o", "--cache-from", "--cache-to", "--add-host", "--iidfile", "--progress")
+SECRETISH = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|API_?KEY|PRIVATE", re.I)
+
+
+def _build_flags(args):
+    """Expand the arguments of a docker build into (flag, value) pairs (--flag value, --flag=value, -fvalue); positional arguments have flag None."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if eq:
+                out.append((name, val))
+            elif name in BUILD_VALUE_FLAGS:
+                out.append((name, args[i + 1] if i + 1 < len(args) else None))
+                i += 1
+            else:
+                out.append((name, None))
+        elif a.startswith("-") and len(a) > 1:
+            flag, rest = a[:2], a[2:]
+            if flag in BUILD_VALUE_FLAGS:
+                if rest.startswith("="):
+                    rest = rest[1:]
+                elif rest == "":
+                    rest = args[i + 1] if i + 1 < len(args) else None
+                    i += 1
+                out.append((flag, rest))
+            else:
+                out.append((flag, None))
+        else:
+            out.append((None, a))
+        i += 1
+    return out
+
+
+def guard_build(args):
+    """Hard rule for the shared sandbox image (#281, #248): every docker build must carry the label herdr-tracks.shared=1 and never a herdr-tracks.issue label;
+    no secrets, ssh forwarding or token-like build arguments; the image carries no docker, ssh or credentials."""
+    labels = []
+    for flag, value in _build_flags(args):
+        if flag in ("--label", "-l"):
+            labels.append((value or "").strip())
+        elif flag in ("--secret", "--ssh"):
+            raise DockerError(f"Refusing {flag}: a sandbox image build must not receive secrets or ssh agents")
+        elif flag in ("--host", "--context"):
+            raise DockerError(f"Refusing {flag}: must not switch to another daemon or context")
+        elif flag == "--build-arg":
+            name = (value or "").split("=", 1)[0]
+            if SECRETISH.search(name):
+                raise DockerError(f"Refusing build argument {name}: a build argument must not carry a token or login file")
+    for lab in labels:
+        if lab.split("=", 1)[0].startswith(ISSUE_LABEL_PREFIX):
+            raise DockerError("Refusing label " + lab.split("=", 1)[0] + ": the shared sandbox image is never labeled herdr-tracks.issue=<n> (it is shared by all issues and not removed with an issue)")
+    if SHARED_LABEL not in labels:
+        raise DockerError(f"Refusing docker build without the label {SHARED_LABEL}: the sandbox image is shared by all issues and must be labeled so")
+
+
 def guard_args(argv, env=None):
     """Check the arguments of one docker call; any sign of violating "the agent container does not get the docker socket" raises DockerError.
     The first argument must be the subcommand (any global flag, for example -H, --context, -c, is always refused); only run/create, which create containers, are checked."""
@@ -258,6 +321,12 @@ def guard_args(argv, env=None):
     cmd = argv[0] if argv else ""
     if cmd == "container":
         cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "image" and len(argv) > 1 and argv[1] in BUILD_COMMANDS:
+        guard_build(argv[2:])
+        return
+    if cmd in BUILD_COMMANDS:
+        guard_build(argv[1:])
+        return
     if cmd not in CREATE_COMMANDS:
         return
     socks = known_sockets(env)
