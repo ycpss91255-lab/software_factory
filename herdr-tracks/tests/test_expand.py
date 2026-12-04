@@ -304,7 +304,9 @@ class CapacityAdapterTest(unittest.TestCase):
     def collect(self, *hosts):
         return lambda cfg: {"per_job": {"cores": 2, "mem_mb": 4096}, "hosts": list(hosts)}
 
-    def test_sums_admissible_hosts_with_running_on_dispatch_host(self):
+    def test_only_dispatch_host_counts_and_running_is_not_subtracted(self):
+        """名額只算派工所在的主機（其他主機只列出、名額 0）；recommended_parallel 已反映執行中團隊，
+        can_admit 只當過載閘門（running=0），准入時名額 = recommended_parallel，不再減進行中數。"""
         calls = []
 
         def admit(h, cfg, running=None):
@@ -312,9 +314,10 @@ class CapacityAdapterTest(unittest.TestCase):
             return (h["reachable"], "ok" if h["reachable"] else "unreachable:timeout")
         r = expand.capacity({}, running=1, collect=self.collect(host("local", 4, local=True), host("b", 3),
                                                                 host("c", 9, reachable=False)), admit=admit)
-        self.assertEqual((r["slots"], r["source"]), (6, "resources"))
-        self.assertEqual(calls, [("local", 1), ("b", 0), ("c", 0)])
-        self.assertEqual({h["name"]: h["slots"] for h in r["hosts"]}, {"local": 3, "b": 3, "c": 0})
+        self.assertEqual((r["slots"], r["source"]), (4, "resources"))
+        self.assertEqual(calls, [("local", 0), ("b", 0), ("c", 0)])
+        self.assertEqual({h["name"]: (h["slots"], h["dispatch_host"]) for h in r["hosts"]},
+                         {"local": (4, True), "b": (0, False), "c": (0, False)})
 
     def test_refused_host_contributes_nothing(self):
         r = expand.capacity({}, running=0, collect=self.collect(host("local", 4, local=True)),
@@ -322,23 +325,19 @@ class CapacityAdapterTest(unittest.TestCase):
         self.assertEqual(r["slots"], 0)
         self.assertEqual(r["hosts"][0]["reason"], "overloaded:cpu_busy")
 
-    def test_running_counts_on_configured_machine_when_dispatching_remotely(self):
-        calls = []
+    def test_remote_machine_is_the_only_counted_host_when_dispatching_there(self):
+        r = expand.capacity({}, running=2, machine="m1", collect=self.collect(host("local", 4, local=True), host("m1", 5)),
+                            admit=lambda h, cfg, running=None: (running == 0, "ok"))
+        self.assertEqual(r["slots"], 5)
+        self.assertEqual({h["name"]: h["slots"] for h in r["hosts"]}, {"local": 0, "m1": 5})
 
-        def admit(h, cfg, running=None):
-            calls.append((h["name"], running))
-            return True, "ok"
-        expand.capacity({}, running=2, machine="m1", collect=self.collect(host("local", 4, local=True), host("m1", 5)),
-                        admit=admit)
-        self.assertEqual(calls, [("local", 0), ("m1", 2)])
-
-    def test_real_can_admit_is_used_by_default(self):
-        """預設用真正的 resources.can_admit：過載取樣不准入、未過載准入，running 不會漏傳（否則一律 running_unknown）。"""
+    def test_real_can_admit_is_used_as_overload_gate(self):
+        """預設用真正的 resources.can_admit：過載取樣不准入；running=0 傳入，所以不會被當成 running_unknown。"""
         ok = host("local", 4, local=True, cpu_busy_pct=10, mem_available_pct=60)
-        hot = host("b", 4, cpu_busy_pct=99, mem_available_pct=60)
-        r = expand.capacity({}, running=1, collect=self.collect(ok, hot))
-        self.assertEqual({h["name"]: (h["slots"], h["reason"]) for h in r["hosts"]},
-                         {"local": (3, "ok"), "b": (0, "overloaded:cpu_busy")})
+        hot = host("local", 4, local=True, cpu_busy_pct=99, mem_available_pct=60)
+        self.assertEqual(expand.capacity({}, running=3, collect=self.collect(ok))["slots"], 4)
+        r = expand.capacity({}, running=0, collect=self.collect(hot))
+        self.assertEqual((r["slots"], r["hosts"][0]["reason"]), (0, "overloaded:cpu_busy"))
 
     def test_collect_failure_falls_back_to_estimate(self):
         def boom(cfg):
@@ -426,6 +425,11 @@ class DocsTest(unittest.TestCase):
         self.assertNotIn("字樣不算相依", coord)
         self.assertIn("同一 parent 下的順序不算相依", coord)
         self.assertIn("stop_hook_active` 為 true | 放行", hooks)
+
+    def test_capacity_rules_documented(self):
+        coord = self.read("references", "coordinator.md")
+        self.assertIn("只算派工所在的主機", coord)
+        self.assertIn("不再減去進行中", coord)
 
     def test_no_body_rule_names_the_expand_exception(self):
         coord = self.read("references", "coordinator.md")
