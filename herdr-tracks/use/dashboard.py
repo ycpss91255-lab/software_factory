@@ -15,7 +15,8 @@ PR／合併（由 lead 的回報檔與 box 內的狀態檔推得，不用 gh）�
 效能指標：每個交接結果檔（`<box>/i<n>-*.result.json`，agent 階段結束時寫）追加一筆 stage，完成時追加一筆 total；
 以檔名與修改時間的雜湊去重，去重鍵也從 metrics.jsonl 本身讀回，dashboard.json 遺失也不重複追加。
 不含 token、issue 內文與 agent CLI 名稱（只記角色）。
-#80：直接呼叫 resources.collect(cfg)（每 --resource-interval 秒一次，預設 60，10 秒逾時）；#317：expand 有 plan 時讀它的本機佇列。
+#80：直接呼叫 resources.collect(cfg)（每 --resource-interval 秒一次，預設 60，10 秒逾時）；
+#317：讀 expand 的本機佇列，名額用 expand.capacity（不呼叫 plan，未含相依判斷）。
 任何一方不存在、丟例外或逾時都顯示 n/a，不影響看板。
 """
 import glob
@@ -333,9 +334,11 @@ def resources_summary(sample, states=None):
     return f"建議平行 {total_parallel(sample)}（可連 {len(up)}/{len(hosts)} 台；{' '.join(parts)}）"
 
 
-def expand_summary(state_path, sample, live, module="expand"):
-    """#317 容錯轉接：expand 模組有 plan 時讀它的佇列（load_queue，本機檔案），算排隊數與資源名額。
-    不呼叫 plan 本身：plan 要查 GitHub 相依關係（gh），coordinator 不呼叫 gh。模組不存在或任何錯誤回 n/a。"""
+def expand_summary(state_path, sample, live, module="expand", cfg=None, machine=None):
+    """#317（expand）：讀它的佇列（load_queue，本機檔案）算排隊數；名額用 expand.capacity，
+    把看板已取得的資源取樣交給它（不再收集一次），與 expand dispatch 的判斷一致（不減兩次進行中數）。
+    不呼叫 plan 本身：plan 要查 GitHub 相依關係（gh），coordinator 不呼叫 gh，所以畫面標示「未含相依判斷」。
+    模組沒有 capacity 時退回「建議平行數 − 進行中數」；模組不存在或任何錯誤回 n/a。"""
     try:
         m = importlib.import_module(module)
         if not callable(getattr(m, "plan", None)):
@@ -346,7 +349,13 @@ def expand_summary(state_path, sample, live, module="expand"):
         return NA
     if not sample:
         return f"排隊 {queued}、名額 {NA}"
-    slots = max(0, total_parallel(sample) - live)
+    try:
+        if callable(getattr(m, "capacity", None)):
+            slots = int(m.capacity(cfg or {}, running=live, machine=machine, collect=lambda _cfg: sample)["slots"])
+        else:
+            slots = max(0, total_parallel(sample) - live)
+    except Exception:  # noqa: BLE001
+        return f"排隊 {queued}、名額 {NA}"
     return f"排隊 {queued}、名額 {slots}、可展開 {min(queued, slots)}"
 
 
@@ -387,9 +396,9 @@ def resource_events(st, sample, cfg, first):
     return out
 
 
-def default_providers(cfg=None, state_path=None):
+def default_providers(cfg=None, state_path=None, machine=None):
     return {"resources": lambda: resources_sample(cfg or {}),
-            "expand": lambda sample, live: expand_summary(state_path, sample, live)}
+            "expand": lambda sample, live: expand_summary(state_path, sample, live, cfg=cfg, machine=machine)}
 
 
 def stamped(fn, clock):
@@ -549,7 +558,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep):
     import coordinator as co
     run = run or co._herdr_run
     clock = (lambda: now) if now is not None else time.time
-    providers = default_providers(cfg, a.state)
+    providers = default_providers(cfg, a.state, a.machine)
     providers["resources"] = cached(stamped(providers["resources"], clock), a.resource_interval, clock)
     total = 1 if a.once else a.iterations
     i = 0
