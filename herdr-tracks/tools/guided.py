@@ -130,3 +130,7 @@ def question_item(name, version, questions, question):
 
 def _no_apply(ctx):
     raise init.InitError("引導式項目只能由使用者在 TTY 回答，init 不代寫")
+
+
+def session(ws, inp, out, home=None, items=None, only=None, env=None):
+    raise NotImplementedError
