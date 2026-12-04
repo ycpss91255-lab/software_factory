@@ -290,9 +290,9 @@ class VerifyTest(unittest.TestCase):
         r, d, _ = make(self.tmp, drive=self.happy_drive())
         r.verify(7)
         r.verify(7)
-        t = d.tasks["i7-claude-review-spec"]
-        self.assertEqual(len(t), 2)
-        self.assertNotEqual(t[0], t[1])
+        t1, t2 = d.tasks["i7-claude-review-spec"], d.tasks["i7-claude-review-spec-r2"]   # 每輪是全新 agent（#247）
+        self.assertEqual((len(t1), len(t2)), (1, 1))
+        self.assertNotEqual(t1[0], t2[0])
 
 
 class FixTest(unittest.TestCase):
