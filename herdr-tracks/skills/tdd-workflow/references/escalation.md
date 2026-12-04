@@ -50,7 +50,7 @@ python3 use/label_sync.py --source <org>/base --target <org>/software_factory --
 只新增：只執行 `gh label list` 與 `gh label create`，永不使用 `--force`，目標已有的同名標籤一律不碰。
 
 ## 回覆
-使用者決定由 coordinator 轉述（`decided_by` 必須是 `owner`）。lead 在 issue 記錄決策留言（#124，標記 `[decision:<id>]`），再移除該上報標籤（現有的狀態標籤，`LeadIO.remove_label`）；回覆可帶 `label` 指明要移除哪一個（預設 `needs-decision`）。
+使用者決定由 coordinator 轉述（`decided_by` 必須是 `owner`）。lead 以原本的 `lead_run.py` 指令加 `--decision "<決定>"` 重跑（#296）。程式在 issue 記錄決策留言（#124，標記 `[decision:owner-<hash>]`），移除上報標籤（`LeadIO.remove_label`），並把決定納入 builder 任務而重新派工。只有 lead 與 admin 帳號留下的標記算數。沒有新決定的重跑維持上報。細節見 `lead.md` 的「上報後接續」。
 
 ## 檢查
 所有往來內容通過個資掃描（#95）與 AI 標記掃描（#24）；缺欄位、狀態或 kind 不合法時驗證失敗。`report.py` 只產生文字與計畫，不連 GitHub；label 與留言由呼叫者執行，且每個 `gh` 呼叫帶明確帳號（lead 專屬帳號，見 #142）。

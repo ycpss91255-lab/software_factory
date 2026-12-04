@@ -6,7 +6,7 @@
 lead agent 不自己摸索流程，而是在自己的 pane 執行 `use/lead_run.py`，由它走完 `run_issue`：
 
 ```
-python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
+python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--decision "<使用者的決定>"] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
 ```
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
 - 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`（reviewer 與 tester 第 2 輪起名稱加 `-r<輪次>`，見「每輪重啟（#247）」）；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh；合併由 `lead_run` 內部呼叫（`lead_io`），lead 的 Bash 不自己下 `gh pr merge`（政策只對 admin 放行，#254）。
@@ -70,7 +70,15 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 無法恢復的阻礙：權限不足、環境損壞、閘門連續失敗 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
 
-上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 記錄決策並移除 label。
+上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
+
+**上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者的決定經 coordinator 轉述給 lead：
+- lead 以原本的 `lead_run.py` 指令加 `--decision "<決定>"` 重跑。程式在 issue 留「owner 決定」留言，附標記 `[decision:owner-<hash>]`；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
+- 決定的判定只認 lead 與 admin 帳號留下、含 `[decision:<id>]` 標記的留言（`decisions.trusted_decisions`）。builder、reviewer、tester 或其他人留下的標記不算，沒有標記的一般留言也不算。
+- 重跑時，若最新的決定比最新的上報留言還新（`decisions.resume_due`），`Runner.resume_state` 先移除上報標籤（`needs-decision`、`needs-info`、`ready-for-human` 與舊標籤），由程式執行。
+- 所有決定依時間附在 builder 任務文字中。task hash 因此改變，`herdr_drive` 會重新交派，不再沿用快取的 blocked 結果。沒有新決定的重跑任務文字不變，照舊沿用結果並維持上報（冪等）。
+- 依決定重新派工後仍受阻時，上報問題會帶上決定 id，所以會留新的上報留言並重新加標籤。之後沒有新決定的重跑不會再移除標籤。
+- 不要手動刪 `<box>` 的結果檔或狀態檔，也不要手動移除標籤。
 
 **重複上報去重（#218）：** 同一個 issue 重跑 lead 又遇到同一個阻礙時，不重複洗版。上報前先查 issue：
 
@@ -121,7 +129,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
 - 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
-- 留言、加 label、通知三步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。
+- 留言、加 label、通知三步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤，例如通知 coordinator 時 herdr 回 `agent_not_found`（`--coordinator` 的名稱不是 herdr agent）或 `agent_blocked`。
 - `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `ready-for-human` 並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
 
