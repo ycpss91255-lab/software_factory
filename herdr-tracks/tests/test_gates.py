@@ -7,19 +7,32 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import pr_gates  # noqa: E402
 
-EVID = "## Red evidence\n指令與失敗輸出\n\n## Green evidence\n同一指令通過\n"
+R = "a1b2c3d4" * 5
+G = "e5f6a7b8" * 5
+F = "0f9e8d7c" * 5
+RED_MSG = ("指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n")
+GREEN_MSG = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + R + "\n"
+REFACTOR_MSG = ("指令：\n  t\n\n整理前後測試：\n  綠到綠\n\n未改行為與測試檔：\n  確認\n\nGreen: " + G + "\n")
+SECTIONS = ("## 事件\n只處理一件事\n\n## Commit 對照表\n| 行為 | 紅 | 綠 |\n|---|---|---|\n| 新行為 | " + R + " | " + G + " |\n\n"
+            "## Test seams\n- x｜抓得到：a｜抓不到：b\n\n## 未涵蓋\n無\n\n## 檢查結果\n隱私掃描與全部測試通過\n")
+BODY = "Closes #7\n\n" + SECTIONS
 
 
-def commit(subject, files=None):
-    return {"sha": "a" * 7, "subject": subject,
+def commit(subject, files=None, sha=None, body=""):
+    return {"sha": sha or "b" * 40, "subject": subject, "body": body,
             "files": files if files is not None else [{"path": "src/a.py", "additions": 5, "deletions": 1}]}
 
 
-def pr(body="Closes #7\n" + EVID, commits=None, files=None, comments=None):
-    commits = commits if commits is not None else [
-        commit("test(x): red — 新行為（#7）", [{"path": "tests/test_a.py", "additions": 10, "deletions": 0}]),
-        commit("feat(x): 實作新行為（#7）"),
-    ]
+def red(sha=R, subject="test(x): red — 新行為（#7）"):
+    return commit(subject, [{"path": "tests/test_a.py", "additions": 10, "deletions": 0}], sha, RED_MSG)
+
+
+def green(sha=G, body=GREEN_MSG, subject="feat(x): 實作新行為（#7）"):
+    return commit(subject, None, sha, body)
+
+
+def pr(body=BODY, commits=None, files=None, comments=None):
+    commits = commits if commits is not None else [red(), green()]
     files = files if files is not None else [
         {"path": "src/a.py", "additions": 5, "deletions": 1},
         {"path": "tests/test_a.py", "additions": 10, "deletions": 0},
@@ -29,7 +42,7 @@ def pr(body="Closes #7\n" + EVID, commits=None, files=None, comments=None):
 
 
 def result(res, name):
-    return next(r for r in res if r["name"] == name)
+    return next((r for r in res if r["name"] == name), {"name": name, "status": "missing", "detail": "沒有這個閘門"})
 
 
 class GateTest(unittest.TestCase):
@@ -39,43 +52,121 @@ class GateTest(unittest.TestCase):
 
     def test_closes_exactly_one(self):
         self.assertEqual(result(pr_gates.evaluate(pr()), "closes_exactly_one")["status"], "pass")
-        two = pr(body="Closes #7\nCloses #8\n" + EVID)
+        two = pr(body="Closes #7\nCloses #8\n" + SECTIONS)
         self.assertEqual(result(pr_gates.evaluate(two), "closes_exactly_one")["status"], "fail")
-        none = pr(body=EVID)
+        none = pr(body=SECTIONS)
         self.assertEqual(result(pr_gates.evaluate(none), "closes_exactly_one")["status"], "fail")
 
     def test_same_issue_repeated_counts_once(self):
-        r = pr(body="Closes #7\nfixes #7\n" + EVID)
+        r = pr(body="Closes #7\nfixes #7\n" + SECTIONS)
         self.assertEqual(result(pr_gates.evaluate(r), "closes_exactly_one")["status"], "pass")
 
-    def test_behavior_change_needs_evidence_sections(self):
-        r = pr(body="Closes #7\n沒有證據\n")
-        self.assertEqual(result(pr_gates.evaluate(r), "red_green_evidence")["status"], "fail")
+    def test_old_description_evidence_gates_are_gone(self):
+        names = [r["name"] for r in pr_gates.evaluate(pr())]
+        self.assertNotIn("red_green_evidence", names)
+        self.assertNotIn("red_green_commit_pair", names)
 
-    def test_empty_evidence_section_fails(self):
-        r = pr(body="Closes #7\n## Red evidence\n\n## Green evidence\n\n")
-        self.assertEqual(result(pr_gates.evaluate(r), "red_green_evidence")["status"], "fail")
+    def test_chain_passes_for_red_then_green(self):
+        self.assertEqual(result(pr_gates.evaluate(pr()), "commit_chain")["status"], "pass")
 
-    def test_docs_only_pr_skips_evidence(self):
-        r = pr(body="Closes #7\n純文件\n",
-               commits=[commit("docs(x): 說明（#7）", [{"path": "docs/a.md", "additions": 3, "deletions": 0}])],
-               files=[{"path": "docs/a.md", "additions": 3, "deletions": 0}])
-        self.assertEqual(result(pr_gates.evaluate(r), "red_green_evidence")["status"], "skip")
+    def test_green_without_red_reference_fails(self):
+        r = pr(commits=[red(), green(body=GREEN_MSG.replace("Red: " + R, ""))])
+        self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "fail")
 
-    def test_needs_red_green_commit_pair(self):
-        r = pr(commits=[commit("feat(x): 實作新行為（#7）")])
-        self.assertEqual(result(pr_gates.evaluate(r), "red_green_commit_pair")["status"], "fail")
+    def test_green_referencing_unknown_sha_fails(self):
+        r = pr(commits=[red(), green(body=GREEN_MSG.replace(R, "9" * 40))])
+        res = result(pr_gates.evaluate(r), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("不存在", res["detail"])
 
     def test_green_must_come_after_red(self):
-        r = pr(commits=[commit("feat(x): 實作新行為（#7）"),
-                        commit("test(x): red — 新行為（#7）")])
-        self.assertEqual(result(pr_gates.evaluate(r), "red_green_commit_pair")["status"], "fail")
+        r = pr(commits=[green(), red()])
+        res = result(pr_gates.evaluate(r), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("順序", res["detail"])
+
+    def test_red_without_green_fails(self):
+        r = pr(commits=[red()])
+        res = result(pr_gates.evaluate(r), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("沒有對應的綠", res["detail"])
+
+    def test_green_referencing_a_non_red_commit_fails(self):
+        other = commit("docs(x): 說明（#7）", [{"path": "a.md", "additions": 1, "deletions": 0}], R)
+        r = pr(commits=[other, green()])
+        self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "fail")
+
+    def test_abbreviated_sha_reference_is_accepted(self):
+        r = pr(commits=[red(), green(body=GREEN_MSG.replace(R, R[:9]))])
+        self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "pass")
+
+    def test_fix_round_adds_a_second_pair(self):
+        r2, g2 = "1a2b3c4d" * 5, "5e6f7a8b" * 5
+        more = [red(r2, "test(x): red — 退回修正的行為（#7）"), green(g2, GREEN_MSG.replace(R, r2), "fix(x): 退回修正（#7）")]
+        body = BODY.replace("\n\n## Test seams", "\n| 修正 | " + r2 + " | " + g2 + " |\n\n## Test seams")
+        res = pr_gates.evaluate(pr(body=body, commits=[red(), green()] + more))
+        self.assertEqual(result(res, "commit_chain")["status"], "pass")
+        self.assertEqual(result(res, "commit_table")["status"], "pass")
+
+    def test_docs_only_pr_skips_chain(self):
+        r = pr(body="Closes #7\n\n" + SECTIONS.replace(R, "").replace(G, ""),
+               commits=[commit("docs(x): 說明（#7）", [{"path": "docs/a.md", "additions": 3, "deletions": 0}])],
+               files=[{"path": "docs/a.md", "additions": 3, "deletions": 0}])
+        self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "skip")
+
+    def test_description_shas_must_exist_in_history(self):
+        r = pr(body=BODY + "\n參考 deadbee1234 與 " + "7" * 40 + "\n")
+        res = result(pr_gates.evaluate(r), "description_shas")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("deadbee1234", res["detail"])
+        self.assertEqual(result(pr_gates.evaluate(pr()), "description_shas")["status"], "pass")
+
+    def test_commit_links_in_description_are_checked(self):
+        r = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + "6" * 40 + "\n")
+        self.assertEqual(result(pr_gates.evaluate(r), "description_shas")["status"], "fail")
+        ok = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + R + "\n")
+        self.assertEqual(result(pr_gates.evaluate(ok), "description_shas")["status"], "pass")
+
+    def test_table_must_list_every_red_green_and_refactor_commit(self):
+        missing = pr(body=BODY.replace(G, "完成"))
+        self.assertEqual(result(pr_gates.evaluate(missing), "commit_table")["status"], "fail")
+        self.assertEqual(result(pr_gates.evaluate(pr()), "commit_table")["status"], "pass")
+
+    def test_refactor_must_reference_an_existing_green(self):
+        rf = commit("refactor(x): （REFACTOR）整理（#7）", None, F, REFACTOR_MSG)
+        ok = pr(body=BODY.replace("\n\n## Test seams", "\n| 整理 | " + F + " | |\n\n## Test seams"), commits=[red(), green(), rf])
+        self.assertEqual(result(pr_gates.evaluate(ok), "commit_chain")["status"], "pass")
+        bad = commit("refactor(x): （REFACTOR）整理（#7）", None, F, REFACTOR_MSG.replace(G, "8" * 40))
+        r = pr(body=ok["body"], commits=[red(), green(), bad])
+        res = result(pr_gates.evaluate(r), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("Green", res["detail"])
+
+    def test_commit_messages_must_pass_commit_lint(self):
+        r = pr(commits=[red(), green(body="指令：\n  t\n\nRed: " + R + "\n")])
+        res = result(pr_gates.evaluate(r), "commit_messages")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("通過輸出", res["detail"])
+        self.assertEqual(result(pr_gates.evaluate(pr()), "commit_messages")["status"], "pass")
+
+    def test_description_needs_the_five_sections(self):
+        for title in ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果"):
+            r = pr(body=BODY.replace("## " + title, "## 其他"))
+            res = result(pr_gates.evaluate(r), "pr_description_format")
+            self.assertEqual(res["status"], "fail", title)
+            self.assertIn(title, res["detail"])
+        self.assertEqual(result(pr_gates.evaluate(pr()), "pr_description_format")["status"], "pass")
+
+    def test_pasted_evidence_in_description_warns(self):
+        r = pr(body=BODY + "\n## Red evidence\n輸出\n")
+        self.assertEqual(result(pr_gates.evaluate(r), "evidence_not_in_description")["status"], "warn")
+        self.assertEqual(result(pr_gates.evaluate(pr()), "evidence_not_in_description")["status"], "pass")
 
     def test_refactor_must_not_touch_tests(self):
-        bad = pr(commits=pr()["commits"] + [commit("refactor(x): 整理（REFACTOR）（#7）",
+        bad = pr(commits=pr()["commits"] + [commit("refactor(x): （REFACTOR）整理（#7）",
                                                    [{"path": "tests/test_a.py", "additions": 1, "deletions": 1}])])
         self.assertEqual(result(pr_gates.evaluate(bad), "refactor_no_test_change")["status"], "fail")
-        ok = pr(commits=pr()["commits"] + [commit("refactor(x): 整理（REFACTOR）（#7）")])
+        ok = pr(commits=pr()["commits"] + [commit("refactor(x): （REFACTOR）整理（#7）")])
         self.assertEqual(result(pr_gates.evaluate(ok), "refactor_no_test_change")["status"], "pass")
 
     def test_no_refactor_commit_is_skip(self):
@@ -83,7 +174,7 @@ class GateTest(unittest.TestCase):
 
     def test_privacy_in_body_and_comments(self):
         leak = "ssh u@" + "172." + "16.0.9"
-        r = pr(body="Closes #7\n" + EVID + leak)
+        r = pr(body=BODY + leak)
         self.assertEqual(result(pr_gates.evaluate(r), "privacy_clean")["status"], "fail")
         r2 = pr(comments=[{"body": "路徑 /ho" + "me/someone/x"}])
         self.assertEqual(result(pr_gates.evaluate(r2), "privacy_clean")["status"], "fail")
@@ -113,8 +204,8 @@ class GateTest(unittest.TestCase):
 
 class WarnTest(unittest.TestCase):
     def test_commit_size_warning_and_override(self):
-        big = commit("feat(x): 大", [{"path": "src/a.py", "additions": 400, "deletions": 0}])
-        r = pr(commits=[commit("test(x): red — a（#7）", [{"path": "tests/test_a.py", "additions": 1, "deletions": 0}]), big])
+        big = commit("feat(x): 大（#7）", [{"path": "src/a.py", "additions": 400, "deletions": 0}], G, GREEN_MSG)
+        r = pr(commits=[red(), big])
         res = pr_gates.evaluate(r)
         self.assertEqual(result(res, "commit_lines")["status"], "warn")
         res2 = pr_gates.evaluate(r, {"max_commit_lines": 1000})
