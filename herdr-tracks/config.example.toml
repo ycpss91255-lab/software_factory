@@ -2,7 +2,7 @@
 [roles]
 coding    = "codex"    # 實作
 supervise = "claude"   # 監督實作中的 agent
-review    = "claude"   # PR review
+review    = "claude"   # PR review；須與 coding 不同廠牌，同廠牌預檢失敗（#308）
 triage    = "claude"   # issue / PR 審核
 research  = "agy"      # 研究查詢
 
