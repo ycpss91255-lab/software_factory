@@ -32,7 +32,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`push`（feature branch）、`stash`、`worktree add／remove／prune` | lead、builder、tester、supervisor、admin |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
-| 開 issue | `gh issue create`（#254） | 只有 admin 與 triage（supervisor）；builder 等其他角色 deny，改在自己的 issue 留言上報 |
+| 開 issue | `gh issue create`（#254） | 只有 admin；builder 等其他角色 deny，改在自己的 issue 留言上報（triage 角色與政策角色的對應待確認，確認前不放行） |
 | 關閉 | `gh pr close`、`gh issue close`（#254） | 只有 admin；其他角色 deny（含 `gh api` 以 `state=closed`、graphql `closeIssue`／`closePullRequest`） |
 | 合併 | `gh pr merge <n> --merge`（#254） | **只有 admin**；agent 角色（含 lead、supervisor）一律 deny，由 `lead_run` 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）合併 |
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node` | 全部 |
@@ -54,7 +54,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `echo／printf／cat` 含 `$GH_TOKEN`、`printenv GH_TOKEN`、單獨的 `env`／`set` | 不得讀取或印出 token |
 | 把 `git config user.email` 改成非 noreply 信箱、`git remote set-url／add` | 不洩露身分、不改 remote |
 | `git reset --hard`、`git clean -fd…`，且目前目錄不在可寫範圍 | 只允許在該 issue 的 worktree 內，不得動 `src` |
-| builder 等非 admin／triage 角色的 `gh issue create`（#254） | 只有 admin 與 triage 開 issue；其他角色在 issue 留言上報 |
+| builder 等非 admin 角色的 `gh issue create`（#254） | 只有 admin 開 issue；其他角色在 issue 留言上報 |
 | 非 admin 角色的 `gh pr close`、`gh issue close`，或以 `gh api` 設 `state=closed`、graphql `closeIssue`／`closePullRequest`（#254） | 關閉只由 admin 執行 |
 | 非 admin 角色的 `gh pr merge`、`gh api` 的 `/merge`、graphql `mergePullRequest`／`enablePullRequestAutoMerge`（#254） | 合併只允許 `lead_run` 內部呼叫與 admin |
 | 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
