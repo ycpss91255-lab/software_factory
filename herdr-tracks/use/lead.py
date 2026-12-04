@@ -92,7 +92,8 @@ def load_seams(issue, io):
 def judge(result, failures, max_failures=MAX_FAILURES):
     """依一次驗收結果決定下一步，回傳 {"action": merge|return|escalate, ...}。
 
-    result 欄位：gates_ok、review（pass／return）、feedback、decision（需要決定的事）、conflict（他 issue）、blocker。
+    result 欄位：gates_ok、review（pass／return）、feedback、decision（需要決定的事）、conflict（他 issue）、blocker、
+    pre_existing（base 上已重現的既有問題，#306：不擋，合併時帶給最終交接留言）。
     """
     if result.get("blocker"):
         return {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": result["blocker"]}}
@@ -109,7 +110,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
                 "options": d.get("options"), "recommendation": d.get("recommendation")}}
         decisions.append(d)
     if result.get("gates_ok") and result.get("review") == "pass":
-        act = {"action": "merge", "decisions": decisions}
+        act = {"action": "merge", "decisions": decisions, "pre_existing": list(result.get("pre_existing") or [])}
         if result.get("binding"):   # 驗收對象（#313）：合併時逐項比對
             act["binding"] = result["binding"]
         return act
@@ -200,14 +201,15 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
             break
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
-                          decisions=[d.get("summary", "") for d in act["decisions"]])
+                          decisions=[d.get("summary", "") for d in act["decisions"]],
+                          pre_existing=act.get("pre_existing", ()))
     return _escalate(issue, io, act["escalation"])
 
 
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=()):
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=()):
     """PR 關閉後整組關閉 issue team 並收尾（#210、#233、#243）；自動路徑與 --abandon 共用這個函式。
 
     outcome：merged（PR 已合併）、closed（PR 已關閉未合併）、abandoned（--abandon，PR 已關閉未合併或尚無 PR）。
@@ -242,11 +244,16 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose = (f"issue #{issue} 已放棄（原因：{reason}）；" + (f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR") +
                      f"，lead 已整組關閉 {TEAM_SCOPE}。")
         prose += "清理完成。" if "cleanup" not in incomplete else "清理未完成。"
+        if pre_existing:   # 審查發現的既有問題（#306）：base 上同樣重現，不擋本 PR，列出待開後續 issue（目前不自動開）
+            prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
+                      "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)   # 核准紀錄（#205）：有紀錄才附上，失敗不影響完成
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
+        if pre_existing:
+            nxt = ("" if nxt == "無" else nxt + "；") + f"為 {len(pre_existing)} 項既有問題開後續 issue"
         block = _block(issue, "ok", pr, head_sha, list(decisions), [], nxt)
         url = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
     if not url:

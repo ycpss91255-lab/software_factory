@@ -54,6 +54,23 @@
 
 第二層的警示是這些問題的輔助證據（例如檔案數很多，提醒 reviewer 多看「單一事件」那一項），不能取代回答。
 
+## 審查發現的重現證據（#306）
+
+reviewer（Spec、Standards）與 tester 回報的發現中，`severity` 為 `blocker` 或 `major` 的是「必須修正」。由 `use/lead_run.py` 的 `classify_finding`／`review_outcome` 判定（程式強制，不靠文字約定），只有附齊證據才擋 PR：
+
+| 欄位 | 內容 |
+|---|---|
+| `repro.command` | 實際跑過、能重現問題的指令 |
+| `repro.output` | 輸出摘要（個資用佔位） |
+| `repro.sha` | 執行時的 commit SHA（7 到 40 位十六進位），必須是本 PR 的 commit（前綴比對 PR 快照的 commit） |
+| `base.reproduces`、`base.command`、`base.output`、`base.sha` | 選填：在 base 上重跑同一指令也重現時填寫，`base.sha` 不得是本 PR 的 commit |
+
+- **擋**：`repro` 三欄都有內容且 SHA 屬於本 PR。
+- **降為建議（不擋）**：缺 `repro`、任一欄空白（含只貼結論沒有指令）、SHA 不是十六進位或少於 7 位、SHA 不屬於本 PR（例如他 PR 的 SHA）。退回修正時，降級的建議附在回饋後面供 builder 參考。
+- **既有問題（不擋）**：`base.reproduces` 為真且 base 的三欄齊全、SHA 不屬於本 PR。跨輪累積，合併後由 lead 列在最終交接留言的「既有問題」段落並在 `next` 註明要開後續 issue；**目前不自動開 issue**，由人依清單開。base 證據不齊或 SHA 屬於本 PR 時不採信，照一般發現判定。
+- `minor` 不受影響；未通過的檢查項（`checks`）與缺面向、缺必填檢查項仍照舊視為必須修正，不在此規則內。
+- **限制**：程式只能檢查欄位是否齊全與 SHA 歸屬，**無法驗證輸出是否真實**，也無法確認 base 上真的重現。
+
 ## 用法
 
 ```
