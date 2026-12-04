@@ -1,8 +1,23 @@
 """每輪 review 重啟（#247）：tester、reviewer-spec、reviewer-standards 每一輪都是全新 agent，builder 沿用。
 
-介面（實作見後續 commit）：start_round（重啟檢查，先關舊的再讓 team_layout 補回原位）、confirm_fresh（派工後確認是新 session）、
-sequence_problems／marker_problems（輪次與 agent 識別不得與上一輪相同）、round_comment（輪次識別的交接留言）。
+強制在 lead_run 的程式裡，沒有「續用上一輪 reviewer」的路徑：
+- start_round（重啟檢查）：每輪派工前呼叫。先經 team_layout.retire_slot 關掉舊的，再依 agent list 把該角色殘留的 agent 以 pane id 逐一關閉
+  （失敗重試一次，仍有殘留就丟 RestartFailed，不派工）；舊 agent 還在、名稱沿用上一輪、狀態記錄不一致一律不派工。
+  關完後新 agent 由 herdr_drive 以 team_layout.ensure_slot 補回同一個位置（位置表順序不變）。
+- confirm_fresh：派工後確認新 agent 的 session 不同於上一輪（herdr 沒有啟動時間欄位時只比 session；有 started_at 就一併比對本輪開始時間）。
+- 輪次與 agent 識別記在 `<box>/lead-<n>.state.json` 的 rounds，並以交接留言（含機器標記）寫入 issue；
+  sequence_problems／marker_problems 檢查「輪次與 agent 識別不得與上一輪相同」。
+識別（spec-r2 這種）不含 agent CLI 名稱（#24）；第 1 輪沿用原本的名稱 i<n>-<cli>-review-spec，第 2 輪起名稱加 -r<輪次>。
+herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的。
 """
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+import handoff  # noqa: E402
+import team_layout  # noqa: E402
 
 
 class RestartFailed(Exception):
@@ -10,55 +25,215 @@ class RestartFailed(Exception):
 
 
 AXES = ("spec", "standards", "tester")
+_CORE = {"spec": "review-spec", "standards": "review-standards", "tester": "tester"}
+MARKER_RX = re.compile(r"<!--\s*herdr-tracks:review-round:(\d+)((?:\s+[a-z]+=[a-z]+-r\d+)+)\s*-->")
 
 
 def layout_role(axis):
-    raise NotImplementedError
+    if axis not in AXES:
+        raise ValueError(f"不合法的 review 面向：{axis!r}（可用：{', '.join(AXES)}）")
+    return "tester" if axis == "tester" else f"reviewer-{axis}"
 
 
 def identity(axis, rnd):
-    raise NotImplementedError
+    layout_role(axis)
+    return f"{axis}-r{rnd}"
 
 
 def agent_name(issue, kind, axis, rnd):
-    raise NotImplementedError
+    """第 1 輪沿用原名 i<n>-<cli>-review-spec；第 2 輪起加 -r<輪次>，名稱不會與上一輪相同。"""
+    layout_role(axis)
+    base = f"i{issue}-{kind}-{_CORE[axis]}"
+    return base if rnd <= 1 else f"{base}-r{rnd}"
 
 
+# ---- 狀態檔（與 lead_run 的 fix_rounds 同一個檔，合併寫入）----
 def state_path(box, issue):
-    raise NotImplementedError
+    return os.path.join(box, f"lead-{issue}.state.json")
 
 
 def read_state(box, issue):
-    raise NotImplementedError
+    try:
+        with open(state_path(box, issue), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def update_state(box, issue, **changes):
-    raise NotImplementedError
+    """讀出整個狀態檔、只更新指定的鍵、原子寫回；其他鍵（例如 fix_rounds）原樣保留。"""
+    st = read_state(box, issue)
+    st.update(changes)
+    os.makedirs(box, exist_ok=True)
+    tmp = state_path(box, issue) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, state_path(box, issue))
+    return st
+
+
+def _rounds(state):
+    r = state.get("rounds")
+    return r if isinstance(r, dict) else {}
+
+
+def _previous(state, rnd):
+    """比 rnd 小的輪次記錄，由新到舊：[(輪次, 記錄)]。"""
+    out = []
+    for k, v in _rounds(state).items():
+        if k.isdigit() and int(k) < rnd and isinstance(v, dict):
+            out.append((int(k), v))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def _agent_records(rec):
+    a = rec.get("agents") if isinstance(rec, dict) else None
+    return a if isinstance(a, dict) else {}
+
+
+# ---- 重啟檢查 ----
+def _stale(h, tab_id, lrole):
+    return [a for a in h.agents(tab_id) if team_layout.role_of_agent(a.get("name")) == lrole]
+
+
+def _purge(h, tab_id, lrole, retries):
+    """關閉該角色在 tab 內所有 agent 與 pane（以 pane id，不靠位置表），驗證無殘留；回傳被關閉的 [(名稱, pane)]。"""
+    found = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole)]
+    for _ in range(retries + 1):
+        for a in _stale(h, tab_id, lrole):
+            try:
+                h.close(a["pane_id"])
+            except team_layout.TeamLayoutError:
+                pass
+        if not _stale(h, tab_id, lrole):
+            return found
+    left = "、".join(f"{a.get('name')}（{a['pane_id']}）" for a in _stale(h, tab_id, lrole))
+    raise RestartFailed(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請人工處理後重跑")
 
 
 def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine=None, retries=1):
-    raise NotImplementedError
+    """每輪 review 派工前的重啟檢查。names：{面向: 本輪 agent 名稱}（只含本輪要用的面向）。
+    回傳 {"resumed": bool, "started": 本輪開始時間, "retired": [{"round","axis","name","pane","result"}], "agents": {...}}。
+    本輪已重啟過（重跑、等待後接續）就不再動任何 agent；否則關舊的、驗證無殘留、寫入本輪記錄。"""
+    state = read_state(box, issue)
+    cur = _rounds(state).get(str(rnd))
+    if isinstance(cur, dict) and cur.get("restarted"):
+        return {"resumed": True, "started": cur.get("started"), "retired": [], "agents": _agent_records(cur)}
+    for prnd, rec in _previous(state, rnd):   # 名稱沿用上一輪：一律不派工（在碰任何 agent 之前就擋下）
+        for axis, name in names.items():
+            old = _agent_records(rec).get(axis) or {}
+            if old.get("name") == name:
+                raise RestartFailed(f"{axis} 的 agent 名稱 {name} 沿用第 {prnd} 輪；每輪必須是全新 agent，不派工")
+    started = cur.get("started") if isinstance(cur, dict) and cur.get("started") is not None else clock()
+    prev = _previous(state, rnd)
+    prev_round = prev[0][0] if prev else None
+    h = team_layout.Herdr(run, machine, workspace)
+    n = issue
+    tab_id = h.find_tab(n)
+    retired = []
+    if tab_id is not None:
+        for axis in names:
+            lrole = layout_role(axis)
+            old = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole)]   # 先記下舊的，retire 之後 agent list 就看不到了
+            try:
+                team_layout.retire_slot(tab, lrole, box, workspace=workspace, machine=machine, run=run)
+            except team_layout.TeamLayoutError:
+                pass   # 位置表或關閉失敗：下面依 agent list 與 pane id 再關一次並驗證
+            for name, pane in dict.fromkeys(old + _purge(h, tab_id, lrole, retries)):
+                retired.append({"round": prev_round, "axis": axis, "name": name, "pane": pane, "result": "closed"})
+    agents = {a: {"id": identity(a, rnd), "name": nm} for a, nm in names.items()}
+    rounds = dict(_rounds(state))
+    rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired}
+    update_state(box, issue, rounds=rounds)
+    return {"resumed": False, "started": started, "retired": retired, "agents": agents}
 
 
 def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine=None):
-    raise NotImplementedError
+    """派工後確認這個 agent 是本輪才啟動的新 agent：session 不得出現在先前任何一輪；有 started_at 時不得早於本輪開始。
+    通過就把 pane 與 session 記入該輪記錄並回傳；列表裡找不到（agent 已不在）回傳 {}。"""
+    h = team_layout.Herdr(run, machine, workspace)
+    tab_id = h.find_tab(issue)
+    if tab_id is None:
+        return {}
+    a = next((x for x in h.agents(tab_id) if x.get("name") == name), None)
+    if a is None:
+        return {}
+    state = read_state(box, issue)
+    sess = a.get("agent_session")
+    session = json.dumps(sess, sort_keys=True, ensure_ascii=False) if sess else None
+    if session:
+        for prnd, rec in _previous(state, rnd):
+            if (_agent_records(rec).get(axis) or {}).get("session") == session:
+                raise RestartFailed(f"{axis}（{name}）的 session 與第 {prnd} 輪相同，沿用了上一輪的 agent；不採用這個結果")
+    cur = _rounds(state).get(str(rnd)) or {}
+    began, st = cur.get("started"), a.get("started_at")
+    if isinstance(st, (int, float)) and isinstance(began, (int, float)) and st < began:
+        raise RestartFailed(f"{axis}（{name}）的啟動時間早於本輪開始，沿用了舊的 agent；不採用這個結果")
+    rounds = dict(_rounds(state))
+    rec = dict(rounds.get(str(rnd)) or {})
+    agents = dict(_agent_records(rec))
+    agents[axis] = {**(agents.get(axis) or {"id": identity(axis, rnd), "name": name}), "pane": a["pane_id"], "session": session}
+    rec["agents"] = agents
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return agents[axis]
 
 
+# ---- 輪次與識別不得與上一輪相同 ----
 def sequence_problems(state):
-    raise NotImplementedError
+    """依狀態檔的輪次記錄檢查：相鄰兩輪同一面向的名稱、識別、session 不得相同。回傳問題清單。"""
+    probs = []
+    keys = sorted(int(k) for k in _rounds(state) if k.isdigit())
+    for a, b in zip(keys, keys[1:]):
+        ra, rb = _agent_records(_rounds(state)[str(a)]), _agent_records(_rounds(state)[str(b)])
+        for axis in rb:
+            old, new = ra.get(axis) or {}, rb[axis] or {}
+            for field, label in (("name", "名稱"), ("id", "識別"), ("session", "session")):
+                if old.get(field) and old.get(field) == new.get(field):
+                    probs.append(f"第 {b} 輪的 {axis} {label}與第 {a} 輪相同（{new.get(field)}）；每輪必須是全新 agent")
+    return probs
 
 
 def round_marker(rnd, axes):
-    raise NotImplementedError
+    return f"<!-- herdr-tracks:review-round:{rnd} " + " ".join(f"{a}={identity(a, rnd)}" for a in axes) + " -->"
 
 
 def parse_markers(comments):
-    raise NotImplementedError
+    """依留言順序取出所有輪次標記：[(輪次, {面向: 識別})]。"""
+    out = []
+    for c in comments or []:
+        for m in MARKER_RX.finditer(c or ""):
+            out.append((int(m.group(1)), dict(p.split("=", 1) for p in m.group(2).split())))
+    return out
 
 
 def marker_problems(markers):
-    raise NotImplementedError
+    """issue 上的輪次標記必須：識別與輪次相符、同一輪的識別一致（同一則重貼不算）、輪次依序增加不得倒退或重複使用上一輪的識別。"""
+    probs, seen, last = [], {}, 0
+    for rnd, ids in markers:
+        for axis, ident in ids.items():
+            if ident != f"{axis}-r{rnd}":
+                probs.append(f"輪次標記第 {rnd} 輪的 {axis} 識別 {ident} 與輪次不符")
+        if rnd in seen:
+            if seen[rnd] != ids:
+                probs.append(f"第 {rnd} 輪有兩組不同的 agent 識別：{seen[rnd]} 與 {ids}")
+            continue
+        if rnd < last:
+            probs.append(f"輪次倒退：第 {rnd} 輪的標記出現在第 {last} 輪之後（每輪的輪次與 agent 識別不得與上一輪相同）")
+        seen[rnd] = ids
+        last = max(last, rnd)
+    return probs
 
 
 def round_comment(issue, rnd, names, retired):
-    raise NotImplementedError
+    """該輪交接留言：新 agent 的識別（輪次編號）與被取代的上一輪 agent 的關閉結果，結尾附機器標記與交接區塊。"""
+    lines = [f"第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
+    lines += [f"- {a}（識別 {identity(a, rnd)}）：{nm}" for a, nm in names.items()]
+    if retired:
+        lines += ["", "被取代並已先關閉的上一輪 agent："]
+        lines += [f"- 第 {r.get('round') or '?'} 輪 {r['axis']}：{r['name']}，關閉結果 {r['result']}" for r in retired]
+    lines += ["", round_marker(rnd, list(names))]
+    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": None, "head_sha": "", "status": "ok",
+             "decisions": [], "blockers": [], "next": "本輪審查結果收齊後依閘門判斷", "task_hash": f"review-round-{rnd}"}
+    return handoff.render("\n".join(lines), block)
