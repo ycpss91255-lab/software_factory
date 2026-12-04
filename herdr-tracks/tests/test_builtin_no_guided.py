@@ -17,7 +17,8 @@ class BuiltinRegistryTest(WsCase):
         init.reset_registry()
         self.addCleanup(init.reset_registry)
 
-    REAL_GUIDED = ["issue-lint-since"]
+    REAL_GUIDED = ["issue-lint-since", "sandbox-consent"]     # 引導式（答案只來自 TTY）的真實項目
+    ASKED_WITHOUT_CONFIG = ["issue-lint-since"]               # sandbox-consent 沒有設定檔（沒啟用沙箱）時算完成，不會被問
 
     def test_builtin_guided_items_are_only_the_real_ones_and_no_demo(self):
         names = [i.name for i in init.items()]
@@ -26,7 +27,7 @@ class BuiltinRegistryTest(WsCase):
 
     def test_builtin_dry_run_asks_only_the_real_guided_items(self):
         plan = init.run(self.ws, home=self.home)
-        self.assertEqual([r["name"] for r in plan["items"] if r["action"] == "ask"], self.REAL_GUIDED)
+        self.assertEqual([r["name"] for r in plan["items"] if r["action"] == "ask"], self.ASKED_WITHOUT_CONFIG)
 
     def test_use_check_is_blocked_while_a_guided_item_is_unanswered_and_passes_once_it_is_done(self):
         # init 寫不了引導式項目：使用者還沒回答時標記裡它是 missing，use 預檢擋下（#236 use 缺項不啟動）；答完並重跑 init 後放行

@@ -38,6 +38,7 @@ class Base(NoRealProcess, WsCase):
         self.addCleanup(env.stop)
         os.environ.pop("HERDR_TRACKS_CONFIG", None)
         os.environ.pop("HERDR_TRACKS_AGENT", None)
+        os.environ.pop("DOCKER_HOST", None)           # 指紋綁 DOCKER_HOST，固定成沒設定才有確定的期望值
         self.fake = FakeDocker(rootless=False)
         p = mock.patch.object(dockerenv, "default_run", self.fake)
         p.start()
