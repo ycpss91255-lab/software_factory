@@ -139,6 +139,6 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。結束碼 3（政策未涵蓋、信任資料夾、解析不出指令）依「上報」處理，需要使用者決定。
-- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`（任務文字已帶入實際路徑），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體與 builder 的 `accept.py --pr` 是明確拒絕（送 `esc`），不會上報。
+- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - 每次判定都寫入 `<box>/approvals-<issue>.jsonl`，完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要）。讀取紀錄失敗不影響完成。
-- 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git`，commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
+- 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。

@@ -71,6 +71,8 @@ class DenyTest(unittest.TestCase):
     def test_read_only_dry_run_and_help_are_allowed(self):
         for cmd in ALLOWED:
             for role in ("builder", "admin"):
+                if role == "builder" and cmd.startswith("git commit"):
+                    role = "lead"   # builder 的 commit 改經 commit_tdd.py（#303）；訊息內文不被誤擋以 lead 確認
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "allow", f"{role}: {cmd}: {why}")
 

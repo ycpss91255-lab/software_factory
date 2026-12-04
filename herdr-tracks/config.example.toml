@@ -87,3 +87,25 @@ label       = "Windows"                # herdr machine add 時的 label
 ssh_target  = "<user>@<host>"
 ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略；省略時不帶 -i，由 ssh config 決定金鑰（#199）
 remote_home = "C:/Users/<user>"
+
+# 可省略；資源收集與建議平行數（#80，use/resources.py）。本機一律收集；[machine] 有 ssh_target 時也收集（名稱用 label）
+# 建議平行數 = max(0, min(floor(max(0, 核心數 - load_1m) / per_job_cores), floor(可用記憶體 MiB / per_job_mem_mb)))；遠端沒有 docker 時為 0
+# 輸出只用 name，不出現 ssh_target、帳號、金鑰路徑；這份設定檔放本機、不 commit
+# [resources]
+# per_job_cores  = 2        # 每個工作預估核心數（預設 2）
+# per_job_mem_mb = 4096     # 每個工作預估記憶體 MiB（預設 4096）
+# ssh_timeout    = 10       # 秒
+# watch 與 can_admit 的過載判定（純程式規則）：任一達到過載門檻＝過載；恢復門檻全部滿足才恢復（遲滯）；連續 sustain_samples 次才換狀態
+# cpu_busy_high = 80          # CPU 忙碌率 %（/proc/stat 差值）>= 即過載
+# cpu_busy_recover = 65       # < 才算恢復
+# mem_available_low = 15      # 可用記憶體 % <= 即過載
+# mem_available_recover = 25  # > 才算恢復
+# psi_cpu_high = 40           # /proc/pressure/cpu some avg10 >=（檔案不存在就略過）
+# psi_cpu_recover = 30
+# psi_mem_high = 10           # /proc/pressure/memory some avg10 >=
+# psi_mem_recover = 5
+# sustain_samples = 3         # 連續幾次取樣才換狀態
+# [[resources.hosts]]
+# name       = "build-1"                  # 輸出只用這個代稱
+# ssh_target = "<~/.ssh/config 的 Host 別名>"
+# ssh_key    = "<金鑰路徑>"                # 可省略；省略時由 ssh config 或 ssh-agent 決定
