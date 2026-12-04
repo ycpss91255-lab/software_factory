@@ -73,18 +73,46 @@ class EnsureAgentTest(unittest.TestCase):
 class LoadAgentSettingsTest(unittest.TestCase):
     def test_default_all_unset(self):
         s = roles.load_agent_settings({})
-        for role in ("coding", "supervise", "review", "triage", "research", "tester", "driver"):
+        for role in ("coding", "supervise", "review", "triage", "research", "tester"):
             self.assertEqual(s[role], {"model": None, "effort": None})
+        self.assertNotIn("driver", s)   # 薄驅動只屬於已移除的 JS 流程腳本（#316）
+        self.assertNotIn("driver", roles.AGENT_SETTING_ROLES)
 
     def test_given_values(self):
         s = roles.load_agent_settings({"agents": {"coding": {"model": "m", "effort": "high"}, "review": {"effort": ""}}})
         self.assertEqual(s["coding"], {"model": "m", "effort": "high"})
         self.assertEqual(s["review"], {"model": None, "effort": None})
 
-    def test_unknown_role_error(self):
-        with self.assertRaises(ValueError) as cm:
-            roles.load_agent_settings({"agents": {"cooking": {"model": "m"}}})
-        self.assertIn("cooking", str(cm.exception))
+    def test_unknown_role_warns_one_line_not_error(self):
+        """#316：沒有程式使用的鍵（含移除的 driver）只在標準錯誤警告一行，不是設定錯誤。"""
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s = roles.load_agent_settings({"agents": {"driver": {"model": "sonnet"}, "cooking": {"model": "m"},
+                                                      "coding": {"model": "m1"}}})
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("driver", lines[0])
+        self.assertIn("cooking", lines[0])
+        self.assertNotIn("driver", s)
+        self.assertNotIn("cooking", s)
+        self.assertEqual(s["coding"]["model"], "m1")
+
+    def test_known_roles_only_no_warning(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            roles.load_agent_settings({"agents": {"coding": {"model": "m1"}}})
+        self.assertEqual(err.getvalue(), "")
+
+    def test_resolve_all_with_driver_key_still_resolves(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = roles.resolve_all({"agents": {"driver": {"model": "sonnet", "effort": "low"}}})
+        self.assertNotIn("driver", out["agent_settings"])
 
     def test_non_string_error(self):
         with self.assertRaises(ValueError):
