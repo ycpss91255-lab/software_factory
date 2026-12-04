@@ -374,7 +374,8 @@ class SnapshotTest(unittest.TestCase):
                     return json.dumps({"title": "T", "body": "B", "comments": [{"body": "c"}],
                                        "commits": [{"oid": "abc", "messageHeadline": "feat: x", "messageBody": "本文"}],
                                        "files": [{"path": "a.py", "additions": 1, "deletions": 0}]})
-                return json.dumps({"files": [{"filename": "a.py", "additions": 1, "deletions": 0}]})
+                return json.dumps({"commit": {"message": "feat: x\n\n本文"},
+                                   "files": [{"filename": "a.py", "additions": 1, "deletions": 0}]})
         snap = lead_run.fetch_snapshot(G(), "o/r", 12)
         self.assertEqual(snap["title"], "T")
         self.assertEqual(snap["commits"][0]["subject"], "feat: x")
