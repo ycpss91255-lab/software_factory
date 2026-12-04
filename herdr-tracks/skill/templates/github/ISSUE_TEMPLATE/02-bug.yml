@@ -1,0 +1,43 @@
+name: 錯誤修正
+description: 現況與預期不符的問題
+title: "[修正] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 任務目標
+      description: 現象與預期，一句話說完；附可重現的步驟或指令。
+    validations:
+      required: true
+  - type: textarea
+    id: content
+    attributes:
+      label: 內容
+      description: 做什麼；大型 issue 改開 parent／sub-issue（見 issue-scope）。
+    validations:
+      required: true
+  - type: textarea
+    id: seams
+    attributes:
+      label: Test seams
+      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，格式「介面｜抓得到：…｜抓不到：…」，三個欄位都必填。
+      placeholder: "- demo.cli --json｜抓得到：參數解析與結束碼｜抓不到：與實際檔案系統的互動"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 驗收標準
+      description: 每行一個可驗證的條件；第一條通常是「重現案例先紅後綠」。
+      placeholder: "- [ ] <可驗證的條件>"
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: 相關
+      description: 一定要寫上層 issue，例如「- 上層：#141」。
+      placeholder: "- 上層：#<parent>"
+    validations:
+      required: true

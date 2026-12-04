@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唯讀預檢：herdr + agent CLI + forge 帳號 + 遠端機器（SSH 金鑰）。不修改任何東西。
 用法：preflight.py [config.toml]    結束碼 0=全過、1=有失敗"""
-import json, os, re, shutil, subprocess, sys, time, tomllib, uuid
+import glob, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghscan  # noqa: E402
@@ -416,6 +416,35 @@ REQUIRED_HOOKS = ("gh_explicit_account.py",)
 DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 測試可改成空 tuple 以免讀到真實設定
 
 
+def check_templates(add, src):
+    """目標 repo 是否已有 issue forms、config.yml 與 PR 範本（#228）。只提示、不阻擋（ok 一律為真），唯讀。
+    補法：init_templates.py 預設 dry-run，同意後加 --apply 才寫入（在另一個 worktree 與分支，不動預設分支）。"""
+    gh = os.path.join(src, ".github")
+    forms = glob.glob(os.path.join(gh, "ISSUE_TEMPLATE", "*.yml")) + glob.glob(os.path.join(gh, "ISSUE_TEMPLATE", "*.yaml"))
+    forms = [f for f in forms if os.path.basename(f) not in ("config.yml", "config.yaml")]
+    cfgf = os.path.join(gh, "ISSUE_TEMPLATE", "config.yml")
+    missing = []
+    if not forms:
+        missing.append("issue forms")
+    if not os.path.isfile(cfgf):
+        missing.append("ISSUE_TEMPLATE/config.yml")
+    if not os.path.isfile(os.path.join(gh, "pull_request_template.md")):
+        missing.append("pull_request_template.md")
+    notes = []
+    try:
+        with open(cfgf, encoding="utf-8") as f:
+            if re.search(r"^\s*blank_issues_enabled\s*:\s*true\b", f.read(), re.M):
+                notes.append("config.yml 的 blank_issues_enabled 為 true，空白 issue 會繞過表單")
+    except OSError:
+        pass
+    if missing:
+        detail = ("缺少：" + "、".join(missing) + "（提示，不阻擋）；可執行 python3 -I herdr-tracks/tools/init_templates.py "
+                  "--target <ws>/src 預覽，同意後加 --apply，會在另一個 worktree 與分支寫入，不動預設分支")
+    else:
+        detail = f"齊全（issue forms {len(forms)} 個、config.yml、pull_request_template.md）"
+    add(True, "目標 repo 的 issue／PR 模板", "；".join([detail] + notes))
+
+
 def check_policy(add, cfg, settings_files=None):
     """操作邊界政策（#161）：顯示目前生效的政策摘要；檢查必要的 hook 是否已寫進 Claude 設定。
     唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（安裝由使用者自己決定，見 references/hooks.md）。"""
@@ -476,6 +505,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     if wsc.get("ws_dir"):
         check_layout(add, os.path.expanduser(wsc["ws_dir"]), wsc.get("worktree_dir", ".worktree"),
                      resolve_default_branch(cfg, run))
+        check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
     # herdr
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])

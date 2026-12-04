@@ -28,6 +28,8 @@ GOOD_BUILD = {"status": "done", "summary": "做完", "pr": "https://github.com/o
               "approvals": [], "evidence": GOOD_EVIDENCE}
 GOOD_BODY = ("Closes #7\n\n## 事件\n只處理一件事\n\n## Commit 對照表\n無行為變更\n\n## Test seams\n- x｜抓得到：a｜抓不到：b\n\n"
              "## 未涵蓋\n無\n\n## 檢查結果\n隱私掃描與全部測試通過\n")
+GOOD_ISSUE = ("## 任務目標\n做 demo\n\n## 內容\n新增 demo\n\n## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n\n"
+              "## 驗收標準\n- [ ] demo 可用\n\n## 相關\n- 上層：#1\n")
 SNAP = {"title": "t", "body": GOOD_BODY, "commits": [], "files": [], "comments": []}
 
 
@@ -67,7 +69,7 @@ class FakeIO:
     """LeadIO 的最小替身：只提供 lead_run 需要的唯讀 gh 方法。"""
 
     def __init__(self, body=None, snap=None):
-        self.body = body if body is not None else "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"
+        self.body = body if body is not None else GOOD_ISSUE
         self.snap = snap if snap is not None else SNAP
         self.calls = []
 

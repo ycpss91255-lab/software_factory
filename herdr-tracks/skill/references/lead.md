@@ -6,7 +6,7 @@
 lead agent 不自己摸索流程，而是在自己的 pane 執行 `tools/lead_run.py`，由它走完 `run_issue`：
 
 ```
-python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--no-behavior] [--dry-run]
+python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--coordinator <名稱>] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
 ```
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言與一行回報。
 - 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh 與合併。
@@ -22,6 +22,7 @@ python3 -I tools/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws
   - 退回修正才會重啟 builder，而且一律以新增 commit 修正，不改寫、重排或刪除既有 commit（含紅綠對），不 force push。`<box>` 預設是 `<ws>/.box`（`herdr_drive.default_box(ws)`，`--box` 可覆寫；不再是 `<cwd>/.cache/agents`，lead 在 `src` 啟動時也不會弄髒 `src`，#214）。已用掉的退回輪數存在 `<box>/lead-<n>.state.json`，重跑時計入上限，不會因重跑而重置。
 - **合併後收尾必定完成（#210）：** 合併成功後依序清理、貼最終交接留言、輸出回報行並寫回報檔。每一步失敗只記錄並繼續，最後仍回報 `done`，最終交接留言與結果的 `incomplete` 欄位列出未完成項（`cleanup`、`comment`、`notify`）；收尾失敗不再被當成合併失敗而上報。重跑只補做收尾，不會再嘗試合併。
 - 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`（留言含具體錯誤、`介面｜抓得到：…｜抓不到：…` 的格式範例與兩個預設選項；格式見 `issue-scope.md`）。
+- 開工前的 issue 格式檢查（`body_lint.check_issue`，#228）只套用新 issue：編號小於設定檔 `[gates] issue_lint_since`（預設 231）的既有 issue 豁免（Test seams 檢查仍適用）；`--skip-issue-lint [原因]` 明確略過，並在 issue 留言記錄原因（機器標記為原因雜湊，同一原因不重複留言）。掛 research 標籤的 issue 不要求 Test seams（與 `body_lint`、03-research 表單一致）。`--dry-run` 的計畫列出 `issue_lint`（門檻、是否套用、是否略過）。
 - `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
 - `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
 

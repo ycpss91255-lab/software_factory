@@ -1,0 +1,2 @@
+# 不允許空白 issue：一律用上面的表單，欄位對應 skill/templates/issue.md
+blank_issues_enabled: false

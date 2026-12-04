@@ -48,6 +48,11 @@ def _default_run(cmd, env=None):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def skip_lint_marker(reason):
+    """--skip-issue-lint 留言的機器標記；以原因的雜湊去重（同一原因不重複留言）。"""
+    return f"<!-- herdr-tracks:skip-issue-lint:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:10]} -->"
+
+
 def ignored_prs(comments):
     """issue 留言中記錄過的「已放棄的舊 PR」編號集合（#216）。"""
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
@@ -220,6 +225,15 @@ class LeadIO:
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作，改以目前的分支重做。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
         self.comment(issue, body)
+
+    def record_skip_issue_lint(self, issue, reason):
+        """--skip-issue-lint：在 issue 留言記錄略過格式檢查的原因；同一原因已記錄過就不重複貼。回傳是否新貼了留言。"""
+        marker = skip_lint_marker(reason)
+        if any(marker in c for c in self.issue_comments(issue)):
+            return False
+        self.comment(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
+                            "只略過 body_lint 的 issue 格式檢查；Test seams 檢查（research 類除外）仍適用。\n\n" + marker + "\n")
+        return True
 
     # ---- 合併 ----
     def _find_pr(self, issue):

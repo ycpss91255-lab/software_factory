@@ -1,0 +1,151 @@
+"""issue 與 PR 描述的建立前格式檢查（#228）。issue forms 只作用於網頁介面，gh issue create --body-file 會繞過，
+所以由這支檢查讀 body 檔；也要接受 forms 渲染出的 `###` 標題。全部以字串與臨時檔測試，不連 GitHub。"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(__file__)
+GATES = os.path.join(HERE, "..", "gates")
+sys.path.insert(0, GATES)
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import body_lint  # noqa: E402
+import seams  # noqa: E402
+
+SEAM = "- `demo.run(x)`｜抓得到：輸入輸出對應｜抓不到：效能"
+
+
+def issue(h="##", seams_text=SEAM, drop=None, extra=""):
+    parts = [("任務目標", "讓 demo 支援空輸入。"), ("內容", "新增解析函式。"), ("Test seams", seams_text),
+             ("驗收標準", "- [ ] 空輸入回傳空清單"), ("相關", "- 上層：#141")]
+    return "\n\n".join(f"{h} {t}\n{b}" for t, b in parts if t != drop) + extra + "\n"
+
+
+PR = """Closes #7
+
+## 事件
+只處理一件事。
+
+## Commit 對照表
+| 行為 | 紅 | 綠 |
+|---|---|---|
+| 新行為 | a1b2c3d4e5f6 | 0f9e8d7c6b5a |
+
+## Test seams
+- x｜抓得到：a｜抓不到：b
+
+## 未涵蓋
+無
+
+## 檢查結果
+隱私掃描與全部測試通過
+"""
+
+
+class SeamsHeadingTest(unittest.TestCase):
+    def test_form_rendered_triple_hash_heading_is_accepted(self):
+        out, errs = seams.parse_seams(issue("###"))
+        self.assertEqual(errs, [])
+        self.assertEqual(out[0]["interface"], "`demo.run(x)`")
+
+    def test_double_hash_still_works_and_stops_at_next_heading(self):
+        out, errs = seams.parse_seams(issue("##"))
+        self.assertEqual((len(out), errs), (1, []))
+
+
+class IssueLintTest(unittest.TestCase):
+    def test_complete_issue_passes_with_either_heading_level(self):
+        for h in ("##", "###"):
+            for kind in ("feature", "bug", "research"):
+                self.assertEqual(body_lint.check_issue(issue(h), kind), [], (h, kind))
+
+    def test_each_missing_section_is_reported(self):
+        for title in ("任務目標", "內容", "Test seams", "驗收標準", "相關"):
+            errs = body_lint.check_issue(issue(drop=title))
+            self.assertTrue(any(title in e for e in errs), (title, errs))
+
+    def test_empty_or_placeholder_section_is_missing(self):
+        errs = body_lint.check_issue(issue().replace("讓 demo 支援空輸入。", "_No response_"))
+        self.assertTrue(any("任務目標" in e for e in errs), errs)
+
+    def test_incomplete_seam_line_is_reported(self):
+        errs = body_lint.check_issue(issue(seams_text="- demo.run(x)｜抓得到：輸入輸出對應"))
+        self.assertTrue(any("seam" in e.lower() for e in errs), errs)
+
+    def test_research_may_declare_no_seams(self):
+        text = issue(seams_text="無（研究類，沒有行為變更）")
+        self.assertEqual(body_lint.check_issue(text, "research"), [])
+        self.assertTrue(body_lint.check_issue(text, "feature"))
+
+    def test_acceptance_needs_a_checkbox_and_related_needs_parent(self):
+        self.assertTrue(any("驗收" in e for e in body_lint.check_issue(issue().replace("- [ ] 空輸入回傳空清單", "空輸入要回傳空清單"))))
+        self.assertTrue(any("上層" in e for e in body_lint.check_issue(issue().replace("- 上層：#141", "- 無"))))
+
+    def test_privacy_is_rejected(self):
+        leak = issue(extra="\n路徑 /ho" + "me/someone/x\n")
+        self.assertTrue(any("個資" in e for e in body_lint.check_issue(leak)))
+
+    def test_unknown_kind_rejected(self):
+        with self.assertRaises(ValueError):
+            body_lint.check_issue(issue(), "chore")
+
+
+class PrLintTest(unittest.TestCase):
+    def test_complete_pr_passes(self):
+        self.assertEqual(body_lint.check_pr(PR), [])
+
+    def test_closes_exactly_one(self):
+        self.assertTrue(any("Closes" in e for e in body_lint.check_pr(PR.replace("Closes #7", "沒有"))))
+        self.assertTrue(any("Closes" in e for e in body_lint.check_pr(PR + "\nCloses #8\n")))
+
+    def test_each_section_required(self):
+        for title in ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果"):
+            errs = body_lint.check_pr(PR.replace("## " + title, "## 其他"))
+            self.assertTrue(any(title in e for e in errs), (title, errs))
+
+    def test_table_needs_a_sha(self):
+        errs = body_lint.check_pr(PR.replace("a1b2c3d4e5f6", "待補").replace("0f9e8d7c6b5a", "待補"))
+        self.assertTrue(any("SHA" in e for e in errs), errs)
+
+    def test_pasted_evidence_headings_rejected(self):
+        self.assertTrue(any("證據" in e for e in body_lint.check_pr(PR + "\n## Red evidence\n輸出\n")))
+
+    def test_privacy_is_rejected(self):
+        self.assertTrue(any("個資" in e for e in body_lint.check_pr(PR + "\nssh u@" + "172." + "16.0.9\n")))
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, mode, text, *extra):
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return subprocess.run([sys.executable, "-I", os.path.join(GATES, "body_lint.py"), mode, f.name, *extra],
+                              capture_output=True, text=True)
+
+    def test_ok_exit_0(self):
+        self.assertEqual(self.run_cli("issue", issue()).returncode, 0)
+        self.assertEqual(self.run_cli("pr", PR).returncode, 0)
+        self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
+
+    def test_bad_issue_exit_1_with_example(self):
+        p = self.run_cli("issue", issue(drop="內容"))
+        self.assertEqual(p.returncode, 1)
+        out = p.stdout + p.stderr
+        self.assertIn("內容", out)
+        self.assertIn("範例", out)
+        self.assertIn("## Test seams", out)
+
+    def test_bad_pr_exit_1_with_example(self):
+        p = self.run_cli("pr", "Closes #7\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("## Commit 對照表", p.stdout + p.stderr)
+
+    def test_missing_file_exit_2(self):
+        p = subprocess.run([sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue", "/nonexistent/x.md"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
