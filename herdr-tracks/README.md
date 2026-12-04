@@ -45,4 +45,4 @@ lead 加上 `needs-owner` 標籤並在 issue 留下決策請求。需要使用�
 - 派工與執行：[coordinator](skill/references/coordinator.md)、[issue lead](skill/references/lead.md)、[issue 範圍](skill/references/issue-scope.md)、[工作樹](skill/references/worktree.md)、[執行環境實測](skill/references/agents.md)、[常見問題](skill/references/pitfalls.md)。
 - 溝通與決策：[留言](skill/references/comments.md)、[階段交接](skill/references/handoff.md)、[決策記錄](skill/references/decisions.md)、[回報與上報](skill/references/escalation.md)。
 - 驗收與收尾：[驗證](skill/references/verify.md)、[PR 檢查](skill/references/gates.md)、[清理](skill/references/cleanup.md)。
-- 工作規則：[共通規則](skill/references/rules.md)、[操作邊界](skill/references/boundaries.md)、[Hooks](skill/references/hooks.md)、[隱私](skill/references/privacy.md)。
+- 工作規則：[共通規則](skill/references/rules.md)、[操作邊界](skill/references/boundaries.md)、[Hooks](skill/references/hooks.md)、[隱私](skill/references/privacy.md)、[issue 與 PR 模板](skill/references/templates.md)。

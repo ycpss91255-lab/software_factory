@@ -38,6 +38,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/verify.md`：如何驗證（單元測試與 Windows 端對端）
 - `references/worktree.md`：一個 workflow 一個 worktree（`<name>_ws/src` 加 `.worktree/<branch>`）、建立、merge 後清理、遠端佈局
 - `references/issue-scope.md`：「夠小」的標準、何時先拆 parent／sub-issue
+- `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）、init 建立到目標 repo、建立前的格式檢查與 gh 實測行為
 - `references/hooks.md`：hook 範本——缺明確帳號的 gh 一律擋下；`no_edit_guard.py` 擋下編輯與刪除 issue、PR、留言（不自動安裝，由使用者決定）
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
