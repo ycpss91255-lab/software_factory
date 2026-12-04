@@ -1,5 +1,21 @@
 # 如何驗證
 
+## 一鍵驗收
+
+從乾淨的驗收 worktree 根目錄執行。腳本會檢出目標提交並留下 detached HEAD。預設比較基底為本機的 `origin/agent`，PR 則使用其基底分支對應的 `origin` ref。驗收前請更新基底 ref，或以 `--base <ref>` 指定比較基底。
+
+```sh
+python3 -I herdr-tracks/tools/accept.py --branch '<分支>'
+```
+
+有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
+
+```sh
+GH_TOKEN=$(gh auth token --user '<user>') python3 -I herdr-tracks/tools/accept.py --pr '<PR編號>'
+```
+
+檢出失敗或 HEAD 不符即中止。檢出後逐項列出兩套測試、隱私掃描、ghscan、提交作者信箱、追蹤的 `.pyc` 與提交訊息個資掃描的結果。退出碼 `0` 表示全部通過，`1` 表示驗收失敗。
+
 ## 單元測試（不連真實主機、不跑真實 agent）
 
 在 `herdr-tracks/` 目錄：
