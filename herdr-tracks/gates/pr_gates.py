@@ -30,6 +30,7 @@ DEFAULTS = {
     "max_pr_lines": 1000,
     "max_pr_commits": 20,
     "require_handoff": False,
+    "trusted_authors": None,   # None = 不過濾；lead_run 傳設定檔的帳號（#316）
 }
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
@@ -200,10 +201,18 @@ def gate_privacy(pr):
 
 
 def gate_handoff(pr, cfg):
-    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。"""
-    blocks = []
+    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。
+    留言不能編輯，所以每個作者與角色只判定最新一個區塊（較新的合格區塊取代較舊的不合格區塊）；
+    cfg["trusted_authors"] 有值時，清單外帳號（不分大小寫）的區塊一律忽略，既不擋也不算數。"""
+    trusted = cfg.get("trusted_authors")
+    trusted = None if trusted is None else {str(a).strip().lower() for a in trusted}
+    items = []
     for c in pr.get("comments", []):
-        blocks += handoff.blocks(c.get("body", ""))
+        author = c.get("author")
+        if trusted is not None and (author or "").strip().lower() not in trusted:
+            continue
+        items += [(author, raw) for raw in handoff.blocks(c.get("body", ""))]
+    blocks = [raw for _, raw in handoff.latest_per_author_role(items)]
     if not blocks:
         if cfg["require_handoff"]:
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")

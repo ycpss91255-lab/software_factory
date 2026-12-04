@@ -51,6 +51,24 @@ def check_raw(raw):
     return validate(data)
 
 
+def latest_per_author_role(items):
+    """items：依時間由舊到新的 (作者, 區塊原文)。留言不能編輯（#224），所以同一作者、同一角色只留最新一個（#316）。
+    角色取自區塊的 role；無法解析出角色的區塊以 (作者, None) 為鍵，會被同一作者之後的任何區塊取代。
+    回傳 [(作者, 區塊原文)]，依各鍵最新區塊的出現順序。"""
+    latest = {}
+    for author, raw in items:
+        who = (author or "").strip().lower()
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = None
+        role = data.get("role") if isinstance(data, dict) and isinstance(data.get("role"), str) else None
+        latest.pop((who, None), None)
+        latest.pop((who, role), None)
+        latest[(who, role)] = (author, raw)
+    return list(latest.values())
+
+
 def _strings(value):
     if isinstance(value, str):
         yield value

@@ -291,7 +291,8 @@ def fetch_snapshot(io, repo, pr):
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
-            "comments": [{"body": c.get("body", "")} for c in info.get("comments", [])]}
+            "comments": [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+                         for c in info.get("comments", [])]}
 
 
 def _default_drive(argv):
@@ -597,6 +598,10 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
+    def handoff_authors(self):
+        """PR gate 的受信任留言作者（#316）：設定檔 [forge.accounts] 的所有帳號；其他人的交接區塊不算數。"""
+        return sorted({a for a in self.acct.values() if isinstance(a, str) and a.strip()})
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
@@ -633,7 +638,7 @@ class Runner:
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
             snap = self.snapshot(self.ctx["pr"])
-            gates = pr_gates.evaluate(snap)
+            gates = pr_gates.evaluate(snap, {"trusted_authors": self.handoff_authors()})
             if pr_gates.exit_code(gates) != 0:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
