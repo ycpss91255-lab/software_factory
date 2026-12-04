@@ -20,6 +20,12 @@ lead 完成、受阻或需要決定時，向 coordinator 發一行：
 
 其餘情況 lead 自己處理，不上報。
 
+**非重大的事不上報（#305）。** 原則：agent 依 repo 的 contract（目標 repo 的 `AGENTS.md` 與 skill 政策檔）自行判斷並處理，不問使用者。
+- 核准提示中政策未涵蓋的指令不再一律上報：由程式（`shared/uncovered.py`）分類——只影響本 issue worktree 或 `<box>`、可還原、無對外寫入 → 自動放行並追加紀錄；違反 contract → 拒絕附原因（agent 改做法）；只有固定的重大清單才上報：推送、刪除遠端資源、改 repo 設定、對其他 repo 留言、花費或憑證、系統權限、對外連線、工作區外的路徑，以及程式無法判定效果者。清單與條件見 `boundaries.md`「未涵蓋指令的程式分類」，判定不靠 agent 自由心證。
+- 重大清單的上報走 `unrecoverable`（需要人處理）或 `needs_decision`（需要選擇）；上報內容引用規則 id 與理由，並指出政策檔要補哪一條（#295）。
+- 每次自動判定都追加在 `<box>/approvals-<issue>.jsonl`，最終交接留言的「## 核准紀錄」附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則）。
+- 合併不是上報事項：閘門與審查通過後，lead 經 `lead_run.py` 直接以 merge commit 合併（`lead.run_issue` → `LeadIO.merge`，`gh pr merge --merge`），不等使用者；只有 milestone → main 由人核准（#46）。builder、tester、reviewer 仍不得 `gh pr merge`（政策 deny）。
+
 ## 原因與標籤（#237）
 標籤依**原因**套用，對應表的單一來源是 `report.REASON_LABELS`，下表須與它一致（`test_label_vocab_docs` 強制）：
 
