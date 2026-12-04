@@ -73,3 +73,45 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 `templates.md`）。
+
+## init 框架與標記（#250）
+
+init 的入口是 `python3 -I herdr-tracks/tools/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**預設 dry-run，不寫任何東西**。要寫入必須明確同意：`--apply --yes`；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 仍是 dry-run。引導式逐項詢問不在這一版（#252），use 預檢標記也不在這一版（#251）。
+
+**行為規則：**
+- 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
+- 一個項目寫入失敗不影響其他項目，結束碼為 1；拒絕或錯誤（未同意、ws 不存在、項目名稱不存在、ws 在 git 工作樹內）結束碼為 2。
+- skill 自己的設定、政策檔、hook 腳本、狀態一律放 `<ws>` 底下，**不進 repo 歷史**。只有 issue 表單與 PR 模板經 PR 進 repo（沿用 `init_templates.py`：另建 worktree 與分支，不 commit、不 push）。
+
+**強制點（程式強制，不靠提示）：**
+
+| 規則 | 強制點 | 繞過時 |
+|---|---|---|
+| 無同意不寫入 | `init.require_consent`：只有布林 `True` 算同意；`run`、`apply_item`、`Context.write_text`、`write_marker` 各自檢查 | 丟 `ConsentRequired`，訊息附原因與 `--apply --yes` 範例，不留任何檔案 |
+| 不寫進 git 工作樹 | `init.ensure_outside_git`：在 `run` 入口與每次 `write_text` 呼叫；以最近的既有祖先執行 `git rev-parse` 判定（含 `.git` 內、符號連結、`GIT_DIR` 環境變數） | 丟 `UnsafeLocation`，訊息附原因與改用不在 repo 內的 `--ws` 的範例；`write_text` 另拒絕 `<ws>` 以外的路徑 |
+
+信任設定寫在家目錄的 agent 設定檔（`~/.claude.json` 等），不是 skill 的檔案，不受 git 工作樹檢查約束，仍受同意與 init 角色範圍（只信任 ws 與 ws/src）約束。
+
+**項目註冊表介面（後續 issue 掛入項目的方式）：** 每個項目是一個 `init.Item`，由 `init_items.PROVIDERS` 載入並以 `init.register` 登錄，不需要改框架。
+
+| 欄位 | 內容 |
+|---|---|
+| `name` | 小寫英數、`-`、`_`，以字母開頭；全註冊表唯一（重複拒絕） |
+| `version` | 項目版本號，>= 1 的整數；寫入標記，項目內容改版時遞增 |
+| `check(ctx)` | 只讀，回傳 `init.Status(state, detail, diff)`；`state` 是 `done`／`missing`／`conflict`。丟例外或回傳不認得的狀態一律視為 conflict，絕不當作 done |
+| `question` | 引導問題文字（本版只在 dry-run 顯示；逐項詢問由 #252 實作） |
+| `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
+| `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
+
+內建項目放在 `tools/init_items.py` 的 `builtin_items()`：`trust`（沿用 `trust.py`，init 角色範圍）與 `issue-pr-templates`（沿用 `init_templates.py`；工作分支已建立但尚未合併時算 done 並註明待以 PR 提交，所以重跑不會報「分支已存在」）。其餘項目由後續 issue 掛入：在自己的模組寫一個回傳 `init.Item` 清單的函式，加進 `init_items.PROVIDERS`（唯一的載入點，命令列與註冊表都會看到，不改框架；名稱與既有項目重複會被拒絕）。`init.register(item, registry=清單)` 是底層介面，測試用它傳入隔離的清單；`init.reset_registry()` 讓全域註冊表在下次使用時重新載入 PROVIDERS。
+
+**標記檔 `<ws>/.herdr-tracks/init.json`：**
+
+```json
+{"schema": 1, "skill_version": "0.1.0", "updated_at": "<ISO 時間>",
+ "items": {"<name>": {"version": 1, "state": "done", "completed_at": "<ISO 時間>"}}}
+```
+
+- `skill_version` 取自 `herdr-tracks/VERSION`；`init.compare_versions(a, b)` 以數字比較 X.Y.Z（供 #251 判斷版本落後；不是 X.Y.Z 回傳 None）。
+- 未完成（missing、conflict）的項目 `completed_at` 為 null；已完成的項目沿用原完成時間，所以第二次執行不改檔。
+- 損毀（無法解析、頂層缺欄位或型別錯、schema 不符）時：`load_marker` 回傳 `status: corrupt` 且不含任何項目，**不當作已完成**；項目仍照 `check` 的實際結果判定；同意寫入時先備份為 `init.json.corrupt-<時間>` 再重建。個別壞掉的項目記錄丟棄並列在 `problems`。
