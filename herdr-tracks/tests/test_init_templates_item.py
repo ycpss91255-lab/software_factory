@@ -36,7 +36,7 @@ class TemplatesItemTest(WsCase):
         git(self.src, "commit", "-q", "-m", "init")
         git(self.src, "push", "-q", "origin", "main")
         sh("git", "-C", self.src, "remote", "set-head", "origin", "main")
-        self.wt = os.path.join(self.ws, ".worktree", "chore-herdr-tracks-templates")
+        self.wt = os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates")   # 沒有 issue：第一層用途名 init（#238）
 
     def go(self, **kw):
         return init.run(self.ws, home=self.home, only=[NAME], **kw)
@@ -97,7 +97,7 @@ class TemplatesItemTest(WsCase):
         plan = self.go(dry_run=False, consent=True)
         self.assertEqual(row(plan)["state"], "conflict")
         self.assertEqual(row(plan)["action"], "manual")
-        self.assertFalse(os.path.exists(os.path.join(self.ws, ".worktree")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
         after = snapshot(self.tmp)
         after.pop(os.path.join("demo_ws", ".herdr-tracks"), None)
         after.pop(os.path.join("demo_ws", ".herdr-tracks", "init.json"), None)
