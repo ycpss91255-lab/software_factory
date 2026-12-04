@@ -15,3 +15,25 @@ class ProtectHookTests(unittest.TestCase):
             decide("GH_TOKEN=$(gh auth token --user example) gh -R org/repo pr merge 157 --admin"),
             ("deny", "禁止使用 --admin 合併"),
         )
+
+    def test_protected_destinations(self):
+        for command in (
+            "git push origin feature/topic",
+            "git push origin main:feature/topic",
+            "git push origin refs/tags/main",
+        ):
+            self.assertEqual(decide(command), ("allow", ""), command)
+        for command in (
+            "git push origin agent",
+            "git -c credential.helper= push origin 'HEAD:refs/heads/main'",
+            "git push --repo=origin main",
+            "git push --push-option value origin main",
+            "git push origin --delete agent",
+            "git push origin --all",
+            "git push origin --mirror",
+            "git push origin 'refs/heads/*:refs/heads/*'",
+        ):
+            with self.subTest(command=command):
+                verdict, reason = decide(command)
+                self.assertEqual(verdict, "deny")
+                self.assertIn("主線", reason)
