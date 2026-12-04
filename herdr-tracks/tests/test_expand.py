@@ -274,21 +274,64 @@ class CapacityAdapterTest(unittest.TestCase):
 
     def test_estimate_formula_two_inputs(self):
         gib = 1024 ** 3
-        r = expand.capacity(script=None, cores=8, mem_available=16 * gib)
+        r = expand.capacity(script=None, cores=8, mem_total=16 * gib)
         self.assertEqual((r["recommended_parallel"], r["source"]), (4, "estimate"))
-        self.assertEqual(expand.capacity(script=None, cores=16, mem_available=6 * gib)["recommended_parallel"], 1)
-        self.assertEqual(expand.capacity(script=None, cores=1, mem_available=1 * gib)["recommended_parallel"], 1)
+        self.assertEqual(expand.capacity(script=None, cores=16, mem_total=6 * gib)["recommended_parallel"], 1)
+        self.assertEqual(expand.capacity(script=None, cores=1, mem_total=1 * gib)["recommended_parallel"], 1)
 
     def test_broken_script_falls_back_to_estimate(self):
         gib = 1024 ** 3
         for res in ((1, "boom"), (0, "不是 JSON"), (0, json.dumps({"x": 1}))):
             r = expand.capacity(script="/x/r.py", run=lambda argv, res=res: res, exists=lambda p: True,
-                                cores=4, mem_available=8 * gib)
+                                cores=4, mem_total=8 * gib)
             self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"), res)
 
     def test_missing_script_falls_back(self):
-        r = expand.capacity(script="/nope/r.py", exists=lambda p: False, cores=4, mem_available=None)
+        r = expand.capacity(script="/nope/r.py", exists=lambda p: False, cores=4, mem_total=None)
         self.assertEqual((r["recommended_parallel"], r["source"]), (2, "estimate"))
+
+
+class NoDuplicateLaunchTest(Env):
+    """重新排入或之後的 expand 不得重複啟動：已關閉、進行中、整組保留的 issue 都跳過；啟動失敗後重新排入才可重試。"""
+
+    def test_closed_issue_is_skipped(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(1, "OPEN")])})
+        self.batch("1:a,2:b")
+        self.gh.issues[2] = issue(2, state="CLOSED")
+        _, out, _ = self.call("expand", "--state", self.state)
+        self.assertEqual(self.launched, [1])
+        self.assertEqual([x["issue"] for x in self.summary(out)["skipped"]], [2])
+        self.assertEqual(self.summary(out)["skipped"][0]["reason"], "closed")
+
+    def test_requeue_does_not_relaunch_running_issue(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(9, "OPEN")])})
+        self.batch("1:a,2:b")
+        self.gh.issues[2] = issue(2)
+        _, out, _ = self.batch("1:a,2:b")
+        self.assertEqual(self.launched, [1, 2])
+        self.assertEqual({x["issue"]: x["reason"] for x in self.summary(out)["skipped"]}, {1: "in_progress"})
+
+    def test_kept_team_is_not_stacked_but_failed_launch_can_retry(self):
+        self.gh = FakeGh({1: issue(1), 2: issue(2)})
+        self.fail_launch = {2}
+        self.batch("1:a,2:b")
+        t = coordinator.StatusTable.load(self.state)
+        t.on_report("needs-decision #1 https://example.test/c/1", 100)
+        t.save(self.state)
+        self.fail_launch = set()
+        _, out, _ = self.batch("1:a,2:b")
+        self.assertEqual(self.launched, [1, 2])
+        self.assertEqual({x["issue"]: x["reason"] for x in self.summary(out)["skipped"]}, {1: "kept"})
+
+    def test_issues_rejects_single_issue_only_flags(self):
+        for flag in (["--no-behavior"], ["--skip-issue-lint", "r"]):
+            with self.assertRaises(SystemExit):
+                self.batch("1:a", *flag)
+
+    def test_capacity_counts_totals_minus_running(self):
+        """估算用總核心與總記憶體，再減去進行中的 issue；不會把執行中團隊用掉的記憶體扣兩次。"""
+        gib = 1024 ** 3
+        self.assertEqual(expand.capacity(script=None, cores=8, mem_total=16 * gib)["recommended_parallel"], 4)
 
 
 class DocsTest(unittest.TestCase):
@@ -311,6 +354,11 @@ class DocsTest(unittest.TestCase):
             text = self.read(*p)
             for bad in ("為省用量", "節省 token", "一次一個 issue"):
                 self.assertNotIn(bad, text, p)
+
+    def test_no_body_rule_names_the_expand_exception(self):
+        coord = self.read("references", "coordinator.md")
+        rule = coord.split("## 禁止", 1)[1].split("##", 1)[0]
+        self.assertIn("expand", rule)
 
 
 if __name__ == "__main__":
