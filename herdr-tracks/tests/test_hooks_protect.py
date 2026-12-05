@@ -54,6 +54,9 @@ class ProtectTests(unittest.TestCase):
             f"sudo {protected}",
             f"sudo -n -- command {protected}",
             f"xargs {protected}",
+            f"nohup {protected}",
+            f"time -p {protected}",
+            'printf "%s" "$(printf %s"',
             f"bash -c '{protected}'",
             f"sh -c '{protected}'",
             f'printf "%s" "$({protected})"',
@@ -61,6 +64,8 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", (
             "command git push origin feat/demo",
+            "nohup git push origin feat/demo",
+            "time -p git push origin feat/demo",
             "bash -c 'git push origin feat/demo'",
             f"printf '%s' '$({protected})'",
             f"printf '%s' '`{protected}`'",
