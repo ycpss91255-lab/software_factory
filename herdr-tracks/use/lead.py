@@ -80,7 +80,8 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     sleep(3)
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", *herdr_drive.start_args("claude", name, model, effort))
-    herdr("agent", "prompt", name, prompt(issue, config_path, cmd))
+    for argv in herdr_drive.prompt_calls(name, prompt(issue, config_path, cmd)):   # 先清空輸入框（#356）
+        herdr(*argv)
     return name
 
 

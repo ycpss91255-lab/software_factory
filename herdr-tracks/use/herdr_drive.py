@@ -127,6 +127,7 @@ def redact(text):
 def classify_block(text):
     """依 pane 內容歸類被擋的原因，回傳 {"reason", "hint"}；不認得就是 unknown（附通用補法）。"""
     # 先用 approvals.py 的同一個辨識函式（#346）：它認得的核准提示一律歸為 approvals 處理得了的原因，兩邊不再判斷不一致
+    text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
@@ -254,12 +255,57 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
+# claude 的提示建議（#356）：輸入框會出現自動預測的文字，看起來像 coordinator 的指示。所有 claude 啟動路徑一律關閉：
+# --settings（herdr agent start 會替每個參數加殼層引號）＋ pane 環境變數 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION（pane_init_cmd），
+# 兩者並用，任一被忽略仍有效。
+NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
+NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
+# 送訊息前清空輸入框的按鍵（#356）：claude 實測 ctrl+u 清掉輸入框內容（ctrl+c 第二次會離開、esc 兩次會開 rewind，不用）；
+# codex／agy 未實測，不送任何按鍵
+CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
+
+
+def prompt_calls(target, text, *opts, kind="claude"):
+    """對 agent 送訊息的 herdr 呼叫（#356）：先清空輸入框（不把殘留或預測的文字一併送出），再 agent prompt。
+    回傳 argv 清單，呼叫端依序執行、以最後一個（agent prompt）的結果為準。這是唯一組 agent prompt 的地方。"""
+    calls = []
+    key = CLEAR_INPUT_KEY.get(kind)
+    if key:
+        calls.append(["agent", "send-keys", target, key])
+    calls.append(["agent", "prompt", target, text, *opts])
+    return calls
+
+
+_RULE = re.compile(r"^\s*─{20,}\s*$")
+_INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
+INPUT_MAX_LINES = 40
+
+
+def strip_input_box(text):
+    """去掉 claude 輸入框（上下兩條橫線之間、以 ❯ 開頭）內未送出的文字（#356）：讀畫面判斷狀態或找回報時不得把
+    提示建議或殘留輸入當成指示。核准提示（❯ 1. Yes 這類選項）不是輸入框，保留。codex／agy 的輸入框未實測，不處理。"""
+    if not text:
+        return text or ""
+    lines = text.split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        if _RULE.match(lines[i]) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
+            if end is not None:
+                out += [lines[i], lines[end]]
+                i = end + 1
+                continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def start_args(kind, name, model=None, effort=None, add_dirs=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
     model／effort／add_dirs 未指定時與原行為完全相同。"""
     if kind == "claude":
-        base = ["--permission-mode", "auto", "-n", name]
+        base = ["--permission-mode", "auto", "-n", name, *NO_SUGGEST_ARGS]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request"]
     elif kind == "agy":
@@ -300,9 +346,9 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     if remote:   # HERDR_TRACKS_ISSUE：policy 判定 herdr 指令範圍用的自己的 issue（#254）
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
-                f"$env:HERDR_TRACKS_AGENT=1; {iss}{ident}cd {cwd}")
+                f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1{iss}{ident}; cd {cwd}"
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}"
 
 
 def _opt(a, key):
@@ -444,7 +490,8 @@ def main():
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
         # --wait 會先確認 agent 開始動作，避免剛送出時仍是 idle 被誤判為「完成但沒結果」
-        r = herdr("agent", "prompt", a.name, msg, "--wait", "--timeout", "600000", check=False)
+        for argv in prompt_calls(a.name, msg, "--wait", "--timeout", "600000", kind=a.kind):
+            r = herdr(*argv, check=False)
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 

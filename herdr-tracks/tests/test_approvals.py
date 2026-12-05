@@ -12,6 +12,7 @@ from contextlib import redirect_stdout
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import approvals  # noqa: E402
+import herdr_drive  # noqa: E402
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
@@ -217,6 +218,10 @@ class SendGuardTest(unittest.TestCase):
                 continue
             src = open(path, encoding="utf-8").read()
             code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
+            if fn == "herdr_drive.py":   # 唯一例外（#356）：prompt_calls 送訊息前清空輸入框，只送 CLEAR_INPUT_KEY
+                self.assertEqual(code.count("send-keys"), 1, "herdr_drive 只有 prompt_calls 可以送按鍵")
+                self.assertEqual(set(herdr_drive.CLEAR_INPUT_KEY.values()), {"ctrl+u"})
+                continue
             self.assertNotIn("send-keys", code, f"{fn} 不得直接送按鍵；核准一律經 approvals.py")
 
 
