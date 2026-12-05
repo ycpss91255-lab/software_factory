@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 GIT_DIRS = ("git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 LINKED_DIRS = "/repo/.git/worktrees/topic\n/repo/.git\n"
+PR_VIEW = ("gh", "pr", "view", "7", "--json", "headRefOid,baseRefName")
+PR_FETCH = ("git", "fetch", "origin", "refs/pull/7/head")
+FETCH_HEAD = ("git", "rev-parse", "--verify", "FETCH_HEAD")
 
 
 def accept(argv, run):
@@ -52,6 +56,15 @@ class CheckoutTests(unittest.TestCase):
             GIT_DIRS: (0, LINKED_DIRS),
             ("git", "status", "--porcelain"): (0, "?? pending.txt\n"),
         }, "工作樹含有未提交或未追蹤檔案")
+
+    def test_pr_fetched_commit_mismatch_stops_before_switch(self):
+        self.assert_stops(["--pr", "7"], {
+            GIT_DIRS: (0, LINKED_DIRS),
+            ("git", "status", "--porcelain"): (0, ""),
+            PR_VIEW: (0, json.dumps({"headRefOid": "a" * 40, "baseRefName": "main"})),
+            PR_FETCH: (0, ""),
+            FETCH_HEAD: (0, "b" * 40),
+        }, "PR 提交已變更")
 
     def test_primary_worktree_is_rejected_before_checkout(self):
         def run_command(cmd):
