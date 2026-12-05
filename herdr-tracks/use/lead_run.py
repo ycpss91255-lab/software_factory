@@ -553,6 +553,9 @@ class Runner:
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
                   "這類既有問題不擋本 PR，由 lead 列入交接留言待開後續 issue。\n")
+        if self.ctx.get("head"):   # 審查對象綁 head（#355）：head 或 patch-id 一變，任務 hash 就變，herdr_drive 不會回傳舊結果
+            common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
+                       "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
                              "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
@@ -648,6 +651,8 @@ class Runner:
                 self._builder()
                 if self.ctx["blocker"]:
                     return {"blocker": self.ctx["blocker"]}
+            if self._resume_fix():   # 上一輪的退回已交給 builder 但還沒修完（重跑）：先等它修完，不重審也不重建（#355）
+                return {"blocker": self.ctx["blocker"]}
             if self.ctx["pending_feedback"]:
                 fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
                 return {"gates_ok": False, "review": "return", "feedback": fb}
@@ -665,7 +670,13 @@ class Runner:
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
-            reused = self.reuse_round(self.ctx["round"], binding)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
+            self.ctx["verdict_round"] = None
+            head = self.ctx["head"] = (binding or {}).get("head_sha") or None
+            pid = self.ctx["patch_id"] = self.patch_id()
+            repeat = self._pick_round(head, pid, binding)   # 輪次綁 head（#355）：head 或 patch-id 變了就開新一輪，不看行程內的計數
+            if repeat:
+                return repeat
+            reused = self.reuse_round(self.ctx["round"], binding, pid)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
             if reused:
                 return reused
             rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
@@ -688,7 +699,8 @@ class Runner:
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap))
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
-                                         suggestions=o["suggestions"], pre_existing=o["pre_existing"])
+                                         suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head)
+            self.ctx["verdict_round"] = rnd
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
         except DriveFailed as e:
             return {"blocker": f"驅動 agent 失敗：{e}"}
@@ -702,15 +714,54 @@ class Runner:
             return self.patch_id_fn()
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None)
 
-    def reuse_round(self, rnd, binding=None):
+    def _pick_round(self, head, pid, binding=None):
+        """依狀態檔決定本輪輪次（#355）。讀不到 head 時維持原本的行程內計數。
+        最近一輪的審查對象（PR、head、patch-id）與目前相同：還沒有結果就接續該輪；已有結果就是「沒有新 commit 的重跑」——
+        回傳該輪結果但不開新一輪、也不再計失敗（fix 依輪次只計一次）；builder 在本行程已依該輪回饋修完卻沒有新 commit，回傳 blocker。
+        對象不同（含沒有 head 的舊記錄）：開新一輪＝最近一輪 + 1，舊結果一律不沿用。"""
+        if not head:
+            return None
+        last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        if not last:
+            return None
+        if not round_restart.same_target(rec, self.ctx["pr"], head, pid):
+            self.ctx["round"] = last + 1
+            return None
+        self.ctx["round"] = last
+        v = rec.get("verdict")
+        if not isinstance(v, dict):
+            return None
+        if last in self.ctx.setdefault("refixed", set()):
+            return {"blocker": f"builder 已依第 {last} 輪的回饋修正並回報完成，但 PR #{self.ctx['pr']} 的 head 仍是 {head[:12]}"
+                               f"（內容沒有改變）；第 {last} 輪的結果只對這個 head 有效，不重開審查、不再累加失敗次數"}
+        self.ctx["verdict_round"] = last
+        return self._reused_result(v, binding)
+
+    def _resume_fix(self):
+        """最近一輪的退回已交給 builder（mark_fix）但沒有記錄完成：以同一份回饋再驅動 builder（herdr_drive 依任務 hash 接續，
+        還在跑就丟 Waiting）。回傳是否有 blocker。"""
+        last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        fx = rec.get("fix")
+        if not isinstance(fx, dict) or fx.get("done") or last in self.ctx.setdefault("refixed", set()):
+            return False
+        self._fix_builder(last, fx.get("feedback", ""))
+        return bool(self.ctx["blocker"])
+
+    def _fix_builder(self, rnd, feedback):
+        self._builder(feedback)
+        if rnd and not self.ctx["blocker"]:
+            round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
+            self.ctx.setdefault("refixed", set()).add(rnd)
+
+    def reuse_round(self, rnd, binding=None, pid=None):
         """patch-id 與最近一輪有結果的審查相同（同一個 PR）就沿用該輪結果：不關閉、不啟動任何 reviewer 或 tester，
         記入狀態檔並在 issue 留沿用的交接留言；回傳 verify 的結果。不同或算不出來回傳 None，照每輪重啟（#247）。
         重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。"""
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
+            self.ctx["verdict_round"] = rnd
             return self._reused_result(cur["verdict"], binding)
-        pid = self.ctx["patch_id"] = self.patch_id()
         if cur.get("restarted"):
             return None
         found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid)
@@ -719,9 +770,11 @@ class Runner:
         prev, v = found
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
-                                     pre_existing=v.get("pre_existing") or [])
+                                     pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"))
+        self.ctx["verdict_round"] = rnd
         try:
-            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"]))
+            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"],
+                                                                head=self.ctx.get("head") or ""))
         except Exception as e:  # noqa: BLE001 - 留言失敗不擋；沿用已記在狀態檔
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding)
@@ -777,15 +830,16 @@ class Runner:
         problems = round_restart.marker_problems(markers + [(rnd, {a: round_restart.identity(a, rnd) for a in names}, pr)], pr)
         if problems:
             raise RestartFailed("；".join(problems))
+        target = {"pr": pr, "head": self.ctx["head"], "patch_id": self.ctx.get("patch_id")} if self.ctx.get("head") else None
         info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
-                                         workspace=self.workspace)
+                                         workspace=self.workspace, target=target)
         problems = round_restart.sequence_problems(round_restart.read_state(self.box, self.n))
         if problems:
             raise RestartFailed("；".join(problems))
         if info["resumed"] or floor >= rnd:
             return rnd, steps
         try:
-            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr))
+            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or ""))
         except Exception as e:  # noqa: BLE001 - 留言失敗不擋審查；識別已記在狀態檔
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
         return rnd, steps
@@ -862,9 +916,16 @@ class Runner:
         return {"stage": "verify"}
 
     def fix(self, issue, feedback):
-        self._save_rounds(self.fix_rounds() + 1)
+        """退回修正。失敗次數（fix_rounds）每一輪審查結果只計一次（#355）：同一輪的結果再退回（沒有新 commit 的重跑）不累加；
+        閘門或證據不齊的退回沒有輪次，照舊每次計一次。"""
+        vr = self.ctx.pop("verdict_round", None)
+        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), vr) if vr else {}
+        if not isinstance(rec.get("fix"), dict):
+            self._save_rounds(self.fix_rounds() + 1)
+        if vr:
+            round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
         try:
-            self._builder(feedback)
+            self._fix_builder(vr, feedback)
         except DriveFailed as e:
             self.ctx["blocker"] = f"驅動 builder 失敗：{e}"
 

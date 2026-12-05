@@ -120,10 +120,11 @@ def _purge(h, tab_id, lrole, retries):
     raise RestartFailed(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請人工處理後重跑")
 
 
-def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine=None, retries=1):
+def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine=None, retries=1, target=None):
     """每輪 review 派工前的重啟檢查。names：{面向: 本輪 agent 名稱}（只含本輪要用的面向）。
     回傳 {"resumed": bool, "started": 本輪開始時間, "retired": [{"round","axis","name","pane","result"}], "agents": {...}}。
-    本輪已重啟過（重跑、等待後接續）就不再動任何 agent；否則關舊的、驗證無殘留、寫入本輪記錄。"""
+    本輪已重啟過（重跑、等待後接續）就不再動任何 agent；否則關舊的、驗證無殘留、寫入本輪記錄。
+    target：本輪審查對象 {"pr", "head", "patch_id"}（#355），一併寫入本輪記錄，重跑時據以判斷是否仍是同一個 head。"""
     state = read_state(box, issue)
     cur = _rounds(state).get(str(rnd))
     if isinstance(cur, dict) and cur.get("restarted"):
@@ -154,7 +155,7 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
         raise RestartFailed(f"herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}") from e
     agents = {a: {"id": identity(a, rnd), "name": nm} for a, nm in names.items()}
     rounds = dict(_rounds(state))
-    rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired}
+    rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired, **(target or {})}
     update_state(box, issue, rounds=rounds)
     return {"resumed": False, "started": started, "retired": retired, "agents": agents}
 
@@ -246,7 +247,7 @@ def marker_problems(markers, pr=None):
     return probs
 
 
-def round_comment(issue, rnd, names, retired, pr=None):
+def round_comment(issue, rnd, names, retired, pr=None, head=""):
     """該輪交接留言：新 agent 的識別（輪次編號）與被取代的上一輪 agent 的關閉結果，結尾附機器標記（含 PR）與交接區塊。"""
     lines = [f"第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
     lines += [f"- {a}（識別 {identity(a, rnd)}）：{nm}" for a, nm in names.items()]
@@ -254,7 +255,9 @@ def round_comment(issue, rnd, names, retired, pr=None):
         lines += ["", "被取代並已先關閉的上一輪 agent："]
         lines += [f"- 第 {r.get('round') or '?'} 輪 {r['axis']}：{r['name']}，關閉結果 {r['result']}" for r in retired]
     lines += ["", round_marker(rnd, list(names), pr)]
-    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": "", "status": "ok",
+    if head:
+        lines.insert(1, f"審查對象：PR head {head}；本輪結果只對這個 head 有效，head 改變就視為過期並開新一輪（#355）。")
+    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": head or "", "status": "ok",
              "decisions": [], "blockers": [], "next": "本輪審查結果收齊後依閘門判斷", "task_hash": f"review-round-{rnd}"}
     return handoff.render("\n".join(lines), block)
 
@@ -303,11 +306,13 @@ def round_record(state, rnd):
     return rec if isinstance(rec, dict) else {}
 
 
-def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=()):
-    """把該輪的 PR、patch-id 與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。"""
+def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None):
+    """把該輪的 PR、head（#355）、patch-id 與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。"""
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
+    if head:
+        rec["head"] = head
     rec.update(pr=pr, patch_id=pid, verdict={"review": "pass" if passed else "return", "feedback": feedback or "",
                                              "suggestions": list(suggestions), "pre_existing": list(pre_existing)})
     if reused_from is not None:
@@ -317,7 +322,7 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
     return rec
 
 
-def reuse_comment(issue, rnd, prev, pid, verdict, pr=None):
+def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):
     """沿用上一輪結果時的交接留言：說明 patch-id 相同、沿用哪一輪、結果為何，結尾附機器標記與交接區塊。
     標記是 review-reuse（不是 review-round）：這一輪沒有啟動 agent，不列入重啟輪次標記。"""
     result = "通過" if verdict.get("review") == "pass" else "退回修正"
@@ -325,6 +330,30 @@ def reuse_comment(issue, rnd, prev, pid, verdict, pr=None):
              f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
              "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。",
              "", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"]
-    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": "", "status": "ok",
+    block = {"phase": "review", "role": "supervisor", "issue": issue, "pr": pr, "head_sha": head or "", "status": "ok",
              "decisions": [], "blockers": [], "next": "沿用的審查結果依閘門判斷", "task_hash": f"review-reuse-{rnd}"}
     return handoff.render("\n".join(lines), block)
+
+
+# ---- 審查結果綁定 head（#355）----
+def last_round(state):
+    """狀態檔裡輪次最大的記錄：(輪次, 記錄)；沒有回 (0, {})。"""
+    keys = [int(k) for k, v in _rounds(state).items() if k.isdigit() and isinstance(v, dict)]
+    return (max(keys), _rounds(state)[str(max(keys))]) if keys else (0, {})
+
+
+def same_target(rec, pr, head, pid):
+    """該輪記錄的審查對象是否就是目前的 PR head：PR、head SHA 與 patch-id 都相同才算。
+    記錄沒有 head（修正前寫下的狀態檔）或目前讀不到 head 一律不算，視為過期，開新一輪。"""
+    return bool(head) and rec.get("head") == head and rec.get("pr") in (None, pr) and rec.get("patch_id") == pid
+
+
+def mark_fix(box, issue, rnd, feedback, done):
+    """記下該輪的退回已交給 builder 修正（done＝builder 已回報完成）：同一輪的退回只計一次失敗，重跑時先等 builder 修完。"""
+    state = read_state(box, issue)
+    rounds = dict(_rounds(state))
+    rec = dict(round_record(state, rnd))
+    rec["fix"] = {"feedback": feedback or "", "done": bool(done)}
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return rec

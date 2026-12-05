@@ -172,6 +172,7 @@ class NewCommitOpensANewRoundTest(unittest.TestCase):
             st["rounds"]["1"].pop(k, None)   # 修正前寫下的狀態檔（Pilot 7 的 lead-157.state.json）沒有 head
         rr.update_state(p.s.box, 7, rounds=st["rounds"])
         p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
+        p.head = HEAD_B
         p.process()
         self.assertIn("i7-claude-review-spec-r2", p.s.drive.started)
         self.assertEqual(p.fix_rounds(), 2)
