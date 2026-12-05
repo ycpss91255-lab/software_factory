@@ -109,7 +109,12 @@ def own_result(ctx, real):
     if not (ctx.get("box") and isinstance(agent, str) and agent and "/" not in agent
             and os.sep not in agent and isinstance(h, str) and _HASH.fullmatch(h)):
         return False
-    return real == os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json")
+    if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json"):
+        return False
+    try:   # 硬連結繞過（realpath 看不穿）：已存在且連結數大於 1 就不給例外，退回控制檔判定（#348）
+        return os.stat(real).st_nlink <= 1
+    except OSError:
+        return True   # 還不存在：新建
 
 
 def control_file(ctx, real):
@@ -418,6 +423,9 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         return _major("unverifiable", "建立符號連結（路徑檢查看不到之後才建立的連結）")
     if prog == "cp" and any(t in ("-s", "--symbolic-link") for t in toks[1:]):
         return _major("unverifiable", "cp -s 建立符號連結")
+    if prog == "ln" or (prog == "cp" and any(t in ("-l", "--link") or re.fullmatch(r"-[A-Za-z]*l[A-Za-z]*", t)
+                                             for t in toks[1:])):
+        writes = writes + reads   # 硬連結：之後寫新名字就是寫來源（#348），來源也照寫入目標檢查
     return _check_paths(pol, role, ctx, reads, writes, cwd) or _res(
         "auto", "local", f"自動放行（#305）：{prog} 只影響本 issue 的 worktree 或 <box>，可還原、無對外寫入")
 
