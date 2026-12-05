@@ -43,3 +43,18 @@ class ProtectTests(unittest.TestCase):
             'git push origin main:refs/heads/feat/demo',
             'git push origin refs/tags/main',
         ))
+
+    def test_api(self):
+        self.assert_verdicts("deny", (
+            'gh api -X PATCH repos/demo/<private>',
+            'gh api --method=PUT repos/demo/<private>',
+            'gh api -XDELETE repos/demo/<private>/branches/main/protection',
+            'gh api repos/demo/<private>/rulesets?includes_parents=true',
+            'gh api /orgs/<private>/rulesets',
+            'gh api repos/demo/<private>/settings',
+            'gh api repos/demo/<private> --raw-field archived=true',
+        ))
+        self.assert_verdicts("allow", (
+            'gh api --method GET repos/demo/repo',
+            'gh api repos/demo/repo/pulls',
+        ))
