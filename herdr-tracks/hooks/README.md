@@ -1,0 +1,35 @@
+# Git 與 GitHub 保護 hook（#157）
+
+`policy_guard.py` 是 Claude Code 的 PreToolUse hook 範本。在有 `HERDR_TRACKS_AGENT=1` 的 pane 中，它會檢查 Bash 工具的指令文字。拒絕時以結束碼 2 擋下工具呼叫，並在 stderr 顯示固定理由。
+
+| 指令 | 判定 |
+| --- | --- |
+| 推送至 `agent` 或 `main`、可能涵蓋主線的批次推送、強制推送 | 拒絕 |
+| `gh pr merge` 使用 `--admin` | 拒絕 |
+| `gh api` 寫入，或存取 ruleset、分支保護、設定端點 | 拒絕 |
+| 一般 feature branch 推送、`gh pr create`、`gh pr merge --merge` | 放行，其他 hook 與角色政策仍會各自判定 |
+
+## 安裝與停用
+
+在 Claude Code 的使用者或專案 `settings.json` 中，將下列設定加入現有的 `hooks.PreToolUse` 陣列。把 `<repo>` 換成 repo 的絕對路徑，並保留其他 hook 規則。
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 -I '<repo>/herdr-tracks/hooks/policy_guard.py'"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+移除這筆 command 即可停用。可與 [明確帳號 hook](../skills/tdd-workflow/references/hooks.md) 並用。Builder 的分支推送仍須使用 `push_branch.py`。
+
+## 限制
+
+判定只依賴可解析的 Bash 指令文字。腳本內部、別名、執行時展開的參數，以及從 Git 設定或目前分支推導的隱含推送目標，都超出此範本的檢查範圍。其他工具與無法解析的 hook 輸入會放行。伺服器端應使用 ruleset 保護主線，並以帳號權限限制設定修改與管理員合併。
