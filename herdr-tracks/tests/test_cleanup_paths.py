@@ -2,6 +2,7 @@
 不跟隨符號連結、不碰其他 issue。"""
 import ast
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -110,6 +111,27 @@ class BoxDirTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.outside, "keep.txt")))
         self.assertTrue(os.path.isdir(os.path.join(self.box, "i70-review-r1")))
         self.assertTrue(os.path.isfile(os.path.join(self.box, "i70-a.state.json")))
+
+
+class TrustIsolatedTest(unittest.TestCase):
+    """trust.py 從 repo 外以 python3 -I 執行不得 ImportError（比照 #340）；cleanup 撤銷信任的指令也能跑。"""
+
+    def run_trust(self, args_for):
+        """args_for(暫存目錄) -> trust.py 參數；cwd 與 HOME 都是 repo 外的暫存目錄，不帶 PYTHONPATH。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            env["HOME"] = tmp
+            return subprocess.run([sys.executable, "-I", lead_run.TRUST_PY, *args_for(tmp)], cwd=tmp, env=env,
+                                  capture_output=True, text=True, timeout=60)
+
+    def test_help_runs_isolated_outside_repo(self):
+        p = self.run_trust(lambda tmp: ["--help"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_lead_remove_dry_run_runs_isolated(self):   # cleanup 組出的撤銷信任指令（不加 --apply）
+        p = self.run_trust(lambda tmp: ["--path", os.path.join(tmp, "d_ws", "worktree", "7", "demo"), "--role", "lead",
+                                        "--ws", os.path.join(tmp, "d_ws"), "--remove"])
+        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 if __name__ == "__main__":
