@@ -168,11 +168,18 @@ class LeadIO:
 
     # ---- 留言與 label ----
     def comment(self, issue, body):
+        return self._comment("issue", issue, body)
+
+    def pr_comment(self, pr, body):
+        """PR 留言（#377：coordinator.py decide --pr）。"""
+        return self._comment("pr", pr, body)
+
+    def _comment(self, kind, n, body):
         fd, path = tempfile.mkstemp(dir=self._tmpdir, suffix=".md")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(body)
-            _, out = self._gh("issue", "comment", str(issue), "-R", self.repo, "--body-file", path)
+            _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", path)
         finally:
             if os.path.exists(path):
                 os.remove(path)

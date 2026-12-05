@@ -6,6 +6,7 @@
 留言檔由呼叫者以 gh api 取得（每則留言內文一個字串，由舊到新）。
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,8 @@ KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "
 AUTHORITY = {
     "admin": set(KINDS),
     "supervisor": {"approve", "reject", "return"},
+    # coordinator（#377）：依 contract 決定（接受偏離、判定 contract 疑義），破壞性操作與合併仍由 owner 決定
+    "coordinator": {"approve", "reject", "return", "skip", "scope_change", "seam_change"},
     "builder": set(), "tester": set(), "reviewer": set(), "researcher": set(),
 }
 _TITLE_WHO = {"admin": "owner"}
@@ -78,6 +81,56 @@ def resume_due(records, trusted):
             if b is not None and not handoff.validate(b) and b["status"] == "blocked":
                 last_esc = i
     return found[-1][0] > last_esc
+
+
+COORDINATOR_PREFIX = "coordinator-"   # coordinator 決定的標記 id 前綴（#377）
+OWNER_PREFIX = "owner-"               # owner（使用者）決定的標記 id 前綴（#296、#377）
+DECIDERS = {"owner": ("admin", OWNER_PREFIX), "coordinator": ("coordinator", COORDINATOR_PREFIX)}
+
+
+def decision_id(by, text):
+    """owner／coordinator 決定的標記 id：前綴標明實際決定者，後接決定文字的雜湊。
+    decide 與 --decision 轉給 lead 的同一段文字、同一個決定者得到同一個標記，lead 不重貼。"""
+    if by not in DECIDERS:
+        raise ValueError(f"決定者只能是 {'、'.join(DECIDERS)}：{by!r}")
+    return DECIDERS[by][1] + hashlib.sha256(str(text).strip().encode("utf-8")).hexdigest()[:10]
+
+
+def coordinator_id(text):
+    return decision_id("coordinator", text)
+
+
+def decision_comment(by, kind, basis, text, date, reason=""):
+    """coordinator.py decide 的決策留言（#377）：標題「<owner|coordinator> 決定（日期）」寫實際決定者，
+    必須有依據，kind 須在決定者的權限內（owner 等同 admin）。"""
+    text, basis = str(text or "").strip(), str(basis or "").strip()
+    if not basis:
+        raise ValueError("決定必須寫依據（--basis）")
+    did = decision_id(by, text)
+    errs = check_decision({"id": did, "kind": kind, "by": DECIDERS[by][0], "summary": text})
+    if errs:
+        raise ValueError("；".join(errs))
+    lines = [f"{by} 決定（{date}）", "", f"決定：{text}", f"類型：{kind}"]
+    if reason:
+        lines.append(f"理由：{reason}")
+    lines.append(f"依據：{basis}")
+    if by == "owner":
+        lines.append("記錄：coordinator 依使用者在對話中的決定記錄")
+    lines += ["", marker(did)]
+    return "\n".join(lines) + "\n"
+
+
+def coordinator_comment(kind, basis, text, date, reason=""):
+    return decision_comment("coordinator", kind, basis, text, date, reason)
+
+
+def forwarded_comment(by, text, date):
+    """lead_run.py --decision（#296、#377）：coordinator 轉給 lead 的決定；標題與標記寫實際決定者（預設 coordinator）。"""
+    text = str(text or "").strip()
+    src = "使用者" if by == "owner" else "coordinator"
+    return (f"{by} 決定（{date}）\n\n決定：{text}\n\n"
+            f"記錄：lead 依 coordinator 轉述的{src}決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
+            f"{marker(decision_id(by, text))}\n")
 
 
 def format_comment(d, date, basis="", reason=""):
