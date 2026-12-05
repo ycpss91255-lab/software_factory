@@ -58,7 +58,7 @@ class CompletionTest(unittest.TestCase):
 
 class EscalationTest(unittest.TestCase):
     def test_three_kinds_valid(self):
-        self.assertEqual(report.KINDS, ("needs_decision", "unrecoverable", "cross_issue_conflict"))
+        self.assertEqual(report.KINDS, ("needs_decision", "unrecoverable", "cross_issue_conflict", "coordinator_decision"))
         self.assertEqual(report.validate_escalation(esc()), [])
         self.assertEqual(report.validate_escalation(
             esc(kind="unrecoverable", question="gh 權限不足", options=[], recommendation="")), [])
