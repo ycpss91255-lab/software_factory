@@ -62,7 +62,11 @@ def _check_push(args):
             return "deny", "禁止強制推送"
         if refspec == ":":
             return "deny", "禁止可能包含主線的批次推送"
-        destination = refspec.rsplit(":", 1)[-1].removeprefix("refs/heads/")
+        destination = refspec.rsplit(":", 1)[-1]
+        if destination.startswith("refs/heads/"):
+            destination = destination.removeprefix("refs/heads/")
+        else:
+            destination = destination.removeprefix("heads/")
         if any(fnmatchcase(branch, destination) for branch in ("agent", "main")):
             return "deny", "禁止直接推送到主線"
     return "allow", ""
