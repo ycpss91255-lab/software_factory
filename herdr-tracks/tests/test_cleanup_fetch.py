@@ -1,0 +1,103 @@
+"""PR 已合併時先 fetch 再判定（#372）：以 forge 的合併 commit 為準；fetch 失敗或合併 commit 對不上就不刪 worktree 與分支並回報原因。"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import cleanup  # noqa: E402
+from test_cleanup_integration import GIT, PRUNE, git, make_ws  # noqa: E402
+
+PR = {"state": "MERGED", "baseRefName": "agent", "mergeCommit": {"oid": "m" * 40}}
+
+
+class FakeGit:
+    def __init__(self, fail=()):
+        self.calls, self.fail = [], fail
+
+    def __call__(self, cmd):
+        self.calls.append(cmd)
+        sub = next((x for x in cmd if x in ("fetch", "merge-base", "rev-parse")), "")
+        if sub in self.fail:
+            return 1, f"{sub} failed"
+        return 0, ("t" * 40 if sub == "rev-parse" else "")
+
+
+class MergeCheckTest(unittest.TestCase):
+    def test_fetch_happens_before_any_merge_decision(self):
+        g = FakeGit()
+        self.assertEqual(cleanup.merge_problems("<ws>", "feat/7-demo", PR, g), [])
+        self.assertIn("fetch", g.calls[0])
+        self.assertIn("+refs/heads/agent:refs/remotes/origin/agent", g.calls[0])
+        self.assertTrue(any("merge-base" in c and "m" * 40 in c for c in g.calls[1:]))
+
+    def test_fetch_failure_blocks_with_reason(self):   # 繞過測試：fetch 失敗不刪除
+        g = FakeGit(fail=("fetch",))
+        probs = cleanup.merge_problems("<ws>", "feat/7-demo", PR, g)
+        self.assertTrue(probs and "fetch" in probs[0])
+        self.assertEqual(len(g.calls), 1)
+
+    def test_merge_commit_not_on_base_blocks(self):
+        probs = cleanup.merge_problems("<ws>", "feat/7-demo", PR, FakeGit(fail=("merge-base",)))
+        self.assertTrue(probs)
+
+    def test_missing_merge_commit_blocks(self):
+        probs = cleanup.merge_problems("<ws>", "feat/7-demo", {"state": "MERGED", "baseRefName": "agent"}, FakeGit())
+        self.assertTrue(probs)
+
+    def test_fetch_uses_in_process_credential_helper_only(self):
+        g = FakeGit()
+        cleanup.merge_problems("<ws>", "feat/7-demo", PR, g)
+        cmd = " ".join(g.calls[0])
+        self.assertIn("credential.helper=", cmd)
+        self.assertIn("$GH_TOKEN", cmd)   # token 只經環境變數，不出現在參數
+
+    def test_plan_blocks_worktree_and_keeps_other_items(self):
+        p = cleanup.plan(7, "MERGED", [], [], "<ws>", "feat/7-demo", "<prune>", trust_script="<trust.py>",
+                         merge_problems=["git fetch origin agent 失敗"])
+        wt = [i for i in p["items"] if i["kind"] == "worktree"][0]
+        self.assertIn("fetch", wt["blocked"])
+        self.assertFalse([i for i in p["items"] if i["kind"] == "trust"])
+        calls = []
+        r = cleanup.execute(p, lambda c: (calls.append(c), (0, ""))[1], dry_run=False)
+        self.assertEqual(calls, [])                       # 不執行 worktree-prune
+        res = [x for x in r["results"] if x["kind"] == "worktree"][0]
+        self.assertEqual(res["status"], "failed")
+        self.assertIn("fetch", res["output"])
+
+    def test_unmerged_pr_is_not_cleaned(self):   # 繞過測試：PR 未合併不刪除
+        p = cleanup.plan(7, "OPEN", [], [], "<ws>", "feat/7-demo", "<prune>", merge_problems=[])
+        self.assertFalse(p["allowed"])
+
+
+@unittest.skipUnless(os.path.exists(PRUNE), "需要 worktree-tools")
+class StaleRefIntegrationTest(unittest.TestCase):
+    def test_stale_local_refs_but_pr_merged_deletes_worktree_and_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, src = make_ws(tmp)
+            bare = os.path.join(tmp, "remote.git")
+            wt = os.path.join(ws, "worktree", "7", "demo")
+            os.makedirs(os.path.dirname(wt))
+            git(src, "worktree", "add", "-q", "-b", "feat/7-demo", wt, "main")
+            git(wt, "commit", "--allow-empty", "-m", "work")
+            git(wt, "push", "-q", "origin", "feat/7-demo")
+            forge = os.path.join(tmp, "forge")
+            subprocess.run(["git", "clone", "-q", bare, forge], check=True, capture_output=True)
+            git(forge, "merge", "-q", "--no-ff", "-m", "merge PR", "origin/feat/7-demo")
+            git(forge, "push", "-q", "origin", "HEAD:main")
+            oid = subprocess.run([*GIT, "rev-parse", "HEAD"], cwd=forge, check=True, capture_output=True, text=True).stdout.strip()
+            pr = {"state": "MERGED", "baseRefName": "main", "mergeCommit": {"oid": oid}}
+            probs = cleanup.merge_problems(ws, "feat/7-demo", pr, cleanup._run)   # src 的 main 與 origin/main 都過期
+            self.assertEqual(probs, [])
+            p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE, merge_problems=probs)
+            r = cleanup.execute(p, cleanup._run, dry_run=False)
+            self.assertEqual([x["status"] for x in r["results"] if x["kind"] == "worktree"], ["done"], r)
+            self.assertFalse(os.path.exists(wt))
+            branches = subprocess.run([*GIT, "branch", "--list", "feat/7-demo"], cwd=src, capture_output=True, text=True).stdout
+            self.assertEqual(branches.strip(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
