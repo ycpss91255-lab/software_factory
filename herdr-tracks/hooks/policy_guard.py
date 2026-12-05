@@ -18,6 +18,8 @@ GIT_VALUE_OPTIONS = {
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
 WRAPPER_OPTIONS = {
     "command": set(),
+    "nohup": set(),
+    "time": {"-f", "--format", "-o", "--output"},
     "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
              "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
     "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
