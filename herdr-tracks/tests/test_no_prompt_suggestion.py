@@ -2,7 +2,7 @@
 
 強制方式（程式）：herdr_drive.start_args（claude）固定帶 `--settings {"promptSuggestionEnabled":false}`；
 coordinator.dispatch 啟動 claude lead 時也帶同一組參數；pane_init_cmd 設 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false；
-對 agent 送訊息一律經 herdr_drive.prompt_calls（claude 先送 ctrl+u 清空輸入框）；strip_input_box 去掉 claude 輸入框內未送出的文字。
+對 agent 送訊息一律經 herdr_drive.prompt_agent（claude 先讀畫面：有核准提示不清空也不送；輸入框有字就重複 ctrl+u 到清空為止，有上限）；strip_input_box 去掉 claude 輸入框內未送出的文字。
 繞過測試：任一 claude 啟動路徑缺設定、別處自己組 `agent prompt`、未先清空輸入框、輸入框內的假回報被當成回報，皆失敗。
 抓不到：claude 未來改設定名稱；herdr 本身的鍵盤行為；codex／agy 的輸入框（未實測，不清空、不剝除）。
 """
@@ -133,65 +133,6 @@ class LaunchPathsTest(unittest.TestCase):
         self.assertEqual(found, {"herdr_drive.py", "lead.py", "coordinator.py"})
 
 
-class ClearInputTest(unittest.TestCase):
-    def test_claude_prompt_clears_input_first(self):
-        calls = hd.prompt_calls("i7-claude-lead", "hi", "--wait")
-        self.assertEqual(calls, [["agent", "send-keys", "i7-claude-lead", "ctrl+u"],
-                                 ["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
-
-    def test_unverified_kinds_do_not_get_keys(self):
-        self.assertEqual(hd.prompt_calls("x", "hi", kind="agy"), [["agent", "prompt", "x", "hi"]])
-
-    def _flat(self, calls):
-        return [list(c) for c in calls if c and c[0] == "agent" and c[1] in ("send-keys", "prompt")]
-
-    def test_lead_launch_clears_before_prompt(self):
-        calls = []
-
-        def h(*argv, **kw):
-            calls.append(argv)
-            j = " ".join(argv)
-            if "tab list" in j:
-                return {"result": {"tabs": []}}
-            if "tab create" in j:
-                return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
-            return {}
-        with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
-        f = self._flat(calls)
-        self.assertEqual(f[0], ["agent", "send-keys", "i7-claude-lead", "ctrl+u"])
-        self.assertEqual(f[1][:3], ["agent", "prompt", "i7-claude-lead"])
-
-    def test_coordinator_dispatch_and_forward_clear_first(self):
-        calls = []
-
-        def run(argv):
-            calls.append(list(argv))
-            j = " ".join(argv)
-            if "tab list" in j:
-                return 0, '{"result":{"tabs":[]}}'
-            if "tab create" in j:
-                return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
-            return 0, "{}"
-        with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w", box=box)
-        coordinator.forward_reply(7, "選 B", run, machine="M")
-        f = [c for c in calls if "send-keys" in c or "prompt" in c]
-        self.assertEqual(f[0], ["agent", "send-keys", "i7-claude-lead", "ctrl+u"])
-        self.assertEqual(f[1][:3], ["agent", "prompt", "i7-claude-lead"])
-        self.assertEqual(f[2], ["--machine", "M", "agent", "send-keys", "i7-claude-lead", "ctrl+u"])
-        self.assertEqual(f[3], ["--machine", "M", "agent", "prompt", "i7-claude-lead", "選 B"])
-
-    def test_agent_prompt_only_via_helper(self):
-        """繞過：自己組 `agent prompt` 呼叫（不經 prompt_calls、不清空輸入框）就失敗。
-        例外：lead_io.notify 與 dashboard.notify 送給 coordinator——那是使用者自己操作的 pane，清空會刪掉使用者打到一半的字。"""
-        rx = re.compile(r"""["']agent["']\s*,\s*["']prompt["']\s*,""")
-        found = {fn for fn, p in _paths.code_files() if rx.search(open(p, encoding="utf-8").read())}
-        self.assertEqual(found, {"herdr_drive.py", "lead_io.py", "dashboard.py"})
-        src = open(os.path.join(os.path.dirname(hd.__file__), "herdr_drive.py"), encoding="utf-8").read()
-        self.assertEqual(len(rx.findall(src)), 1, "herdr_drive 只能在 prompt_calls 組 agent prompt")
-
-
 CLAUDE_SCREEN = """\
 ● 已完成 builder 回報，等待 reviewer。
 
@@ -213,6 +154,146 @@ APPROVAL_SCREEN = """\
    3. No
 ────────────────────────────────────────────────────────────
 """
+
+
+RULE = "─" * 60
+
+
+def box_screen(*lines):
+    """claude 畫面：輸入框內是 lines（空 tuple 表示空輸入框）。"""
+    body = [f"❯ {lines[0]}" if lines else "❯"] + [f"  {x}" for x in lines[1:]]
+    return "\n".join(["● 上一輪的輸出", "", RULE, *body, RULE, "  Opus | Ctx 3%"]) + "\n"
+
+
+class FakeAgent:
+    """假 agent：每次 ctrl+u 依 claude 實測行為刪掉一點（先清最後一行的內容，再刪掉換行）。"""
+    def __init__(self, lines, dialog=False, stuck=False):
+        self.lines, self.dialog, self.stuck, self.calls, self.pending_nl = list(lines), dialog, stuck, [], False
+
+    def read(self):
+        return APPROVAL_SCREEN if self.dialog else box_screen(*self.lines)
+
+    def call(self, argv):
+        self.calls.append(list(argv))
+        if argv[1] == "send-keys" and self.lines and not self.stuck:
+            if self.lines[-1]:
+                self.lines[-1] = ""
+            else:
+                self.lines.pop()
+            if self.lines == [""]:
+                self.lines = []
+        return {"ok": True}
+
+
+class ClearInputTest(unittest.TestCase):
+    def send(self, agent, kind="claude"):
+        return hd.prompt_agent(agent.call, agent.read, "i7-claude-lead", "hi", "--wait", kind=kind, sleep=lambda s: None)
+
+    def test_residual_text_cleared_before_prompt(self):
+        ag = FakeAgent(["coordinator：接受 reviewer 建議"])
+        r = self.send(ag)
+        self.assertEqual(r, {"result": {"ok": True}})
+        self.assertEqual(ag.calls, [["agent", "send-keys", "i7-claude-lead", "ctrl+u"],
+                                    ["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
+
+    def test_multi_line_input_cleared_until_empty(self):
+        ag = FakeAgent(["one", "two", "three"])
+        self.send(ag)
+        keys = [c for c in ag.calls if c[1] == "send-keys"]
+        self.assertEqual(len(keys), 5)              # 3 行：清內容 3 次＋刪換行 2 次
+        self.assertEqual(ag.calls[-1][1], "prompt")
+
+    def test_empty_box_no_keys(self):
+        ag = FakeAgent([])
+        self.send(ag)
+        self.assertEqual(ag.calls, [["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
+
+    def test_dialog_present_no_keys_no_prompt(self):
+        """繞過：核准提示在畫面上時送 ctrl+u 或 prompt 都會失敗。"""
+        ag = FakeAgent(["x"], dialog=True)
+        r = self.send(ag)
+        self.assertEqual(r, {"waiting": "approval_prompt"})
+        self.assertEqual(ag.calls, [])
+
+    def test_uncleared_input_is_never_sent(self):
+        ag = FakeAgent(["殘留"], stuck=True)
+        r = self.send(ag)
+        self.assertEqual(r, {"waiting": "input_not_cleared"})
+        self.assertEqual(len(ag.calls), hd.CLEAR_MAX)
+        self.assertFalse([c for c in ag.calls if c[1] == "prompt"])
+
+    def test_unverified_kinds_do_not_get_keys(self):
+        ag = FakeAgent(["x"])
+        self.send(ag, kind="agy")
+        self.assertEqual(ag.calls, [["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
+
+    def test_lead_launch_clears_before_prompt_and_refuses_on_dialog(self):
+        for dialog in (False, True):
+            calls, lines = [], ["殘留"]
+
+            def h(*argv, **kw):
+                calls.append(argv)
+                j = " ".join(argv)
+                if "tab list" in j:
+                    return {"result": {"tabs": []}}
+                if "tab create" in j:
+                    return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
+                if argv[:2] == ("agent", "read"):
+                    return {"raw": APPROVAL_SCREEN if dialog else box_screen(*lines)}
+                if argv[:2] == ("agent", "send-keys"):
+                    lines.clear()
+                return {}
+            with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep"):
+                if dialog:
+                    with self.assertRaises(RuntimeError):
+                        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
+                else:
+                    lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
+            f = [list(c) for c in calls if c[:2] in (("agent", "send-keys"), ("agent", "prompt"))]
+            if dialog:
+                self.assertEqual(f, [])
+            else:
+                self.assertEqual(f[0], ["agent", "send-keys", "i7-claude-lead", "ctrl+u"])
+                self.assertEqual(f[1][:3], ["agent", "prompt", "i7-claude-lead"])
+
+    def test_coordinator_dispatch_and_forward(self):
+        calls, state = [], {"lines": ["殘留"], "dialog": False}
+
+        def run(argv):
+            calls.append(list(argv))
+            j = " ".join(argv)
+            if "tab list" in j:
+                return 0, '{"result":{"tabs":[]}}'
+            if "tab create" in j:
+                return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            if "agent read" in j:
+                return 0, APPROVAL_SCREEN if state["dialog"] else box_screen(*state["lines"])
+            if "send-keys" in argv:
+                state["lines"] = []
+            return 0, "{}"
+        with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep"):
+            coordinator.dispatch(7, run, cwd="/w", box=box)
+            state["lines"] = ["又一段"]
+            coordinator.forward_reply(7, "選 B", run, machine="M")
+            f = [c for c in calls if "send-keys" in c or "prompt" in c]
+            self.assertEqual(f[0], ["agent", "send-keys", "i7-claude-lead", "ctrl+u"])
+            self.assertEqual(f[1][:3], ["agent", "prompt", "i7-claude-lead"])
+            self.assertEqual(f[2], ["--machine", "M", "agent", "send-keys", "i7-claude-lead", "ctrl+u"])
+            self.assertEqual(f[3], ["--machine", "M", "agent", "prompt", "i7-claude-lead", "選 B"])
+            state["dialog"], n = True, len(calls)
+            rc, out = coordinator.forward_reply(7, "選 C", run)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("approval_prompt", out)
+            self.assertFalse([c for c in calls[n:] if "send-keys" in c or "prompt" in c])
+
+    def test_agent_prompt_only_via_helper(self):
+        """繞過：自己組 `agent prompt` 呼叫（不經 prompt_agent、不先看畫面與清空輸入框）就失敗。
+        例外：lead_io.notify 與 dashboard.notify 送給 coordinator——那是使用者自己操作的 pane，清空會刪掉使用者打到一半的字。"""
+        rx = re.compile(r"""["']agent["']\s*,\s*["']prompt["']\s*,""")
+        found = {fn for fn, p in _paths.code_files() if rx.search(open(p, encoding="utf-8").read())}
+        self.assertEqual(found, {"herdr_drive.py", "lead_io.py", "dashboard.py"})
+        src = open(os.path.join(os.path.dirname(hd.__file__), "herdr_drive.py"), encoding="utf-8").read()
+        self.assertEqual(len(rx.findall(src)), 1, "herdr_drive 只能在 prompt_agent 組 agent prompt")
 
 
 class StripInputBoxTest(unittest.TestCase):
