@@ -60,6 +60,13 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **失敗次數：** `fix_rounds` 每輪審查結果只計一次（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。builder 的修正任務帶「第 N 次退回修正」（N＝已計的 `fix_rounds`），新一輪的回饋即使與上一輪逐字相同也會重新交派。
 - **重跑接續：** 該輪的修正已交給 builder 但未完成（`fix.done` 為假），重跑時先以同一份回饋接續 builder，不重建、不重審；狀態檔已有同一個 PR 的審查輪次時續跑從驗收接。
 
+## 沿用條件與決定重審（#358）
+由 lead 程式判定（`round_restart.reusable_verdict`／`verdict_trusted`／`record_verdict`／`decision_key`、`Runner._pick_round`）。
+- **缺 head 不沿用：** 與 `same_target` 一致，上一輪記錄沒有 `head`、或沿用來源（`reused_from` 一路往回）有缺 head 的輪次，一律不沿用、開新一輪；patch-id 相同也一樣（修正前的記錄可能已被改寫）。
+- **既有輪次不可變：** `record_verdict` 只寫當輪；該輪已有結果只能寫入完全相同的內容，開輪時寫下的 PR、head、patch-id、決定不得改值，違反丟 `RoundImmutable`（不寫入，`verify` 上報）。
+- **新決定開新一輪：** `--decision` 記下的 owner 決定（`[decision:owner-<hash>]`）以內容雜湊記入輪次；雜湊不同，同一個 head 也開新一輪審查，同一組決定重跑不重開。lead 自己記錄的決定不算。
+- **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
+
 ## 啟動（全部用 herdr）
 一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
