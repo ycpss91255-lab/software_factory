@@ -34,7 +34,7 @@
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
   - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
-- **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔或建立失敗時只警告，不讀 forge、不判完成。
+- **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔（例如 #371 之前派工的舊狀態檔）時，`status --refresh`、`watch`、看板在標準錯誤列出這些 issue 並提示加 `--config`；建立失敗也只警告；兩者都不讀 forge、不判完成。最終交接留言的判斷與 lead_run 的續跑共用 `handoff.is_final`。
 - **遠端 lead：** forge 讀取在 coordinator 本機進行，lead 在別台電腦（`--machine`）也看得到結論（不再依賴共用路徑上的事件檔或回報檔）。
 - **舊事件檔：** `watch-notify` 只剩讀取舊的 `<box>/notify.jsonl`（#368 的格式、offset 規則不變）；#371 起 lead 與看板都不再寫入，coordinator 不需要再以 Monitor 監看。
 

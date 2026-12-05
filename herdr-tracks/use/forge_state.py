@@ -28,8 +28,7 @@ class ForgeWriteRefused(RuntimeError):
 
 
 def _final_handoff(block, issue):
-    return (not handoff.validate(block) and block["phase"] == "report" and block["status"] == "ok"
-            and block["issue"] == issue)
+    return not handoff.validate(block) and handoff.is_final(block) and block["issue"] == issue
 
 
 def classify(snapshot, issue, trusted, pr_state=None):

@@ -318,6 +318,17 @@ def forge_readers(cfg_path=None, factory=None):
     return for_row
 
 
+def warn_missing_config(rows, cfg_path=None):
+    """沒有 --config、列上也沒有記設定檔（#371 之前派工的舊狀態檔）時，在標準錯誤列出這些 issue：它們不讀 forge、不判完成。"""
+    if cfg_path:
+        return []
+    missing = sorted(n for n, r in rows.items() if r.get("state") != "完成" and not r.get("config"))
+    if missing:
+        print("警告：" + "、".join(f"#{n}" for n in missing) + " 在狀態表沒有記設定檔（#371 之前派工），不讀 forge、不判完成；"
+              "請加 --config <設定檔>", file=sys.stderr)
+    return missing
+
+
 def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, no_behavior=False,
                      skip_issue_lint=None, abandon=None, decision=None):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。
@@ -690,6 +701,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         return 1
     t = StatusTable.load(a.state)
     readers = forge_readers(getattr(a, "config", None))
+    if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
+        warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
 
     def forge_for(n):
         return forge if forge is not None else readers(t.rows.get(n))   # None：沒有設定檔，不讀 forge

@@ -1031,7 +1031,7 @@ class Runner:
 
     def already_reported(self, issue):
         """最終交接留言（phase=report、status=ok）是否已存在；存在就不重貼（#210、#243）。"""
-        return any(b["phase"] == "report" and b["status"] == "ok" for b in self._blocks(self.io.issue_comments(issue)))
+        return any(handoff.is_final(b) for b in self._blocks(self.io.issue_comments(issue)))
 
     def abandon_state(self, issue):
         """放棄 issue（--abandon，#243）前的判定：只允許「PR 已關閉未合併」或「尚無 PR」，回傳 (PR 編號或 None, head sha)；
@@ -1061,7 +1061,7 @@ class Runner:
             return {"stage": "start"}
         blocks = self._blocks(comments)
         n = pr["number"]
-        reported = any(b["phase"] == "report" and b["status"] == "ok" for b in blocks)
+        reported = any(handoff.is_final(b) for b in blocks)
         if pr.get("state") == "CLOSED":   # PR 已關閉未合併（#243）：不再 blocked，由 lead 整組關閉；要重做需先 --ignore-pr
             self.ctx.update(pr=n)
             self.closed_unmerged = True

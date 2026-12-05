@@ -571,6 +571,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep, forge=None):
     providers = default_providers(cfg, a.state, a.machine)
     providers["resources"] = cached(stamped(providers["resources"], clock), a.resource_interval, clock)
     if forge is None:   # forge 讀取（#371）：與 status --refresh 同一個讀取器，每個 issue 快取 FORGE_TTL 秒
+        co.warn_missing_config(co.StatusTable.load(a.state).rows, a.config)
         forge = forge_cached(co.forge_readers(a.config), a.state, FORGE_TTL, clock)
     total = 1 if a.once else a.iterations
     i = 0
