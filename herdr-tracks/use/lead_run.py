@@ -536,7 +536,9 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
-        body = (f"\n\n本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        # 修正次序（#355）＝已計的 fix_rounds：每次計數的退回都不同，任務 hash 隨之改變，herdr_drive 不會回傳上一次修正的結果；
+        # 重跑接續同一次修正時不變，仍接到同一個任務
+        body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
