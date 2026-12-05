@@ -47,6 +47,12 @@ class CheckoutTests(unittest.TestCase):
             ("git", "switch", "--detach", "a" * 40): (128, ""),
         }, "無法檢出目標提交（git 退出碼 128）")
 
+    def test_dirty_worktree_stops_before_resolving_target(self):
+        self.assert_stops(["--branch", "topic"], {
+            GIT_DIRS: (0, LINKED_DIRS),
+            ("git", "status", "--porcelain"): (0, "?? pending.txt\n"),
+        }, "工作樹含有未提交或未追蹤檔案")
+
     def test_primary_worktree_is_rejected_before_checkout(self):
         def run_command(cmd):
             self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
