@@ -165,6 +165,8 @@ class FakeHerdr:
                 return 1, "no such pane"
             self.texts.append((argv[2], argv[3]))
             return ok({"type": "ok"})
+        if key in ("pane run", "pane wait-output"):   # shell 就緒等待（#363）：假 pane 立即就緒
+            return ok({"type": "ok"})
         if key == "pane list":
             return ok({"panes": [{"pane_id": p, "tab_id": t} for t in self.tabs for p in self._leaves(self.tabs[t]["root"])]})
         if key == "agent list":
