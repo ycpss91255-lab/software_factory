@@ -18,6 +18,7 @@ GIT_VALUE_OPTIONS = {
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
 PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
 PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
+SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
 WRAPPER_OPTIONS = {
     "command": set(),
     "exec": {"-a"},
@@ -237,6 +238,8 @@ def _decide(command, depth):
         if os.path.basename(words[0]) == "git":
             args = _git_args(words[1:])
             if args[:1] == ["push"]:
+                if any(match.group(1) for match in SHELL_REDIRECTION.finditer(segment)):
+                    return "deny", "無法解析含 Shell 重新導向的推送"
                 verdict, reason = _check_push(args[1:])
                 if verdict == "deny":
                     return verdict, reason
