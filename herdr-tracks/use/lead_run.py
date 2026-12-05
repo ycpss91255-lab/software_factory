@@ -907,6 +907,10 @@ class Runner:
             self.closed_unmerged = True
             return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
+        # builder 的交接可能留在 PR 上（#355）：狀態檔已有同一個 PR 的審查輪次，表示 builder 早已交付
+        rounds = round_restart.read_state(self.box, self.n).get("rounds")
+        built = built or any(isinstance(rec, dict) and rec.get("pr") == n
+                             for rec in (rounds.values() if isinstance(rounds, dict) else ()))
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
