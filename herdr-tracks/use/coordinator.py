@@ -45,6 +45,11 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                    machine=machine, cwd=cwd, run=run)["pane_id"]
     # 關閉提示建議（#356）；遠端不帶（PowerShell 可能吃掉 JSON 引號，claude 會直接結束），見 herdr_drive.NO_SUGGEST_ARGS
     extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
+    def call(*args):   # run(argv)->(rc, out) 轉成 wait_shell_ready 的介面
+        rc, out = run(_h(machine, args))
+        return {"error": out} if rc else {}
+    # shell 就緒標記出現才啟動（#363）；這條路徑不初始化帳號環境，只印標記
+    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
     run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。", run, machine, kind)
     if "waiting" in sent:

@@ -63,10 +63,20 @@ def prompt(issue, config_path, cmd=None):
             f"完成時留最終交接留言並回報一行狀態。")
 
 
+def _soft(herdr):
+    """注入的 herdr(*args) 失敗時丟 RuntimeError：轉成 wait_shell_ready 需要的含 error 的 dict。"""
+    def call(*args):
+        try:
+            return herdr(*args)
+        except RuntimeError as e:
+            return {"error": str(e)}
+    return call
+
+
 def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None):
-    """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。"""
+    """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。
+    sleep：保留給既有呼叫端，不再使用（固定等待改為 shell 就緒標記，#363）。"""
     herdr = herdr or herdr_drive.herdr
-    sleep = sleep or time.sleep
     name = lead_name(issue)
     def run(argv):   # 把注入的 herdr(*args)->dict 轉成 team_layout 的 run(argv)->(rc, out)
         try:
@@ -76,8 +86,8 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     # issue team 版面（#271）：lead 是 `i<n>` tab 的根 pane，由 team_layout 建立
     pane = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                    cwd=cwd, run=run)["pane_id"]
-    herdr("pane", "run", pane, herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue))
-    sleep(3)
+    # shell 就緒標記出現才啟動（#363，共用 #361 的等待）；逾時關閉 pane 並丟 ShellNotReady
+    herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", *herdr_drive.start_args("claude", name, model, effort))
     # 先讀畫面、清空輸入框；核准提示在畫面上就不送（#356），比照 herdr 的 agent_blocked 以例外回報給 coordinator
