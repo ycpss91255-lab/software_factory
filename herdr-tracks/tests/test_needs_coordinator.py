@@ -172,7 +172,12 @@ def reasonless_stops(source):
                 if not (isinstance(v, ast.Constant) and v.value is None):
                     bad.append(node.lineno)
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
-        for t in targets:
+        flat = []
+        while targets:   # 拆開 a, b = … 的多重指定
+            t = targets.pop()
+            targets += t.elts if isinstance(t, (ast.Tuple, ast.List)) else []
+            flat.append(t)
+        for t in flat:
             if (isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == "blocker"
                     and id(t) not in holders):
                 bad.append(t.lineno)
@@ -189,6 +194,7 @@ class StopPointsNeedAReasonTest(unittest.TestCase):
     def test_bypass_a_new_stop_point_without_a_reason_is_caught(self):
         self.assertEqual(reasonless_stops('def verify(self):\n    return {"blocker": "新的停止點"}\n'), [2])
         self.assertEqual(reasonless_stops('def fix(self):\n    self.ctx["blocker"] = "x"\n'), [2])
+        self.assertEqual(reasonless_stops('def fix(self):\n    self.ctx["blocker"], y = "x", 1\n'), [2])
 
     def test_the_holder_rejects_an_unknown_reason(self):
         r, _, _ = make(__import__("tempfile").mkdtemp(), drive=FakeDrive())

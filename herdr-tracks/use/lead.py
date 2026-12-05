@@ -59,7 +59,7 @@ def prompt(issue, config_path, cmd=None):
                 f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
-            f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；"
+            f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
             f"完成時留最終交接留言並回報一行狀態。")
 
 
@@ -108,10 +108,15 @@ def judge(result, failures, max_failures=MAX_FAILURES):
     """依一次驗收結果決定下一步，回傳 {"action": merge|return|escalate, ...}。
 
     result 欄位：gates_ok、review（pass／return）、feedback、decision（需要決定的事）、conflict（他 issue）、blocker、
+    reason（blocker 的上報原因，report.STOP_REASONS；lead_run 的每個停止點都指定，#367；沒帶時視為 unrecoverable）、
     pre_existing（base 上已重現的既有問題，#306：不擋，合併時帶給最終交接留言）。
+    閘門或審查連續失敗達上限是內建停止點，以 coordinator_decision（needs-coordinator）上報，不交給人（#367）。
     """
     if result.get("blocker"):
-        return {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": result["blocker"]}}
+        kind = result.get("reason") or "unrecoverable"
+        if kind not in report.STOP_REASONS:
+            raise ValueError(f"停止點的原因不合法：{kind!r}（可用：{', '.join(report.STOP_REASONS)}）")
+        return {"action": "escalate", "escalation": {"kind": kind, "question": result["blocker"]}}
     if result.get("conflict") is not None:
         return {"action": "escalate", "escalation": {
             "kind": "cross_issue_conflict", "other_issue": result["conflict"],
@@ -131,7 +136,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
         return act
     if failures >= max_failures:
         return {"action": "escalate", "escalation": {
-            "kind": "unrecoverable",
+            "kind": "coordinator_decision",
             "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}；最後的回饋：{result.get('feedback', '')}"}}
     return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
 
@@ -209,7 +214,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         except lead_io.StaleVerificationError as e:   # 驗收後 head、base 或 PR 變動：回到驗收，計入上限（#313）
             failures += 1
             if failures >= max_failures:
-                act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question":
+                act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
                        f"驗收後 PR 連續 {failures} 次變動，超過上限 {max_failures}，未合併：{e}"}}
                 break
             continue
@@ -310,12 +315,16 @@ def _escalate(issue, io, escalation):
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
     thash = escalation_hash(e["kind"], question)
-    block = _block(issue, "blocked", None, "", [], [question],
-                   "等待 owner 決定" if status == "needs-decision" else "等待排除阻礙", thash)
+    nxt = ("等待 owner 決定" if status == "needs-decision" else
+           "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
+    block = _block(issue, "blocked", None, "", [], [question], nxt, thash)
     # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）；通知 coordinator 照舊
     if not _already(io, "has_comment", False, issue, thash):
         _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
-    label = report.label_for(e)
+    try:
+        label = report.label_for(e)
+    except ValueError:   # 重大清單誤標 coordinator_decision（#367）：保守地交給人
+        label = report.HUMAN_LABEL
     held = any(_already(io, "has_label", False, issue, n) for n in (label, *(report.LEGACY_LABELS if label == "needs-decision" else ())))
     if not held:
         _step("label", lambda: io.add_label(issue, label), incomplete)

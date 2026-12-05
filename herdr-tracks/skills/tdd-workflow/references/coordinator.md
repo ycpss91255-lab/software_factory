@@ -28,7 +28,7 @@
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
 
 ## 上報轉述
-lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
+lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## 禁止
 coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。唯一例外是 `expand`：只從標題與內文取路徑字樣預估改動檔案（字面比對，不解讀內容，#317）。
@@ -59,7 +59,7 @@ python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> --coordinator <�
   - `--skip-issue-lint [原因]`（#228）原樣（原因經 shlex.quote）轉給 `lead_run.py`：明確略過 issue 格式檢查，原因由 lead 留言記錄在 issue；沒給就不傳。編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue 本來就豁免 Test seams 與格式檢查，不需要這個旗標（此旗標只略過格式檢查）。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。
 - `watch`：`herdr agent wait` 後把 agent 狀態更新進表（herdr 的 `working` 才算心跳）；逾時不改變狀態；wait 失敗（agent 已結束或不存在）時改走「狀態隨 lead 更新」的刷新（#187）。
-- `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`）記入表；上報標籤行（`needs-decision`、`needs-info`、`ready-for-human` `#<n> <連結>`）會轉成給使用者的一句請求（需要你決定、補充資訊或處理；只含編號與連結），對應表見 `escalation.md`。
+- `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`）記入表；上報標籤行（`needs-decision`、`needs-info`、`ready-for-human` `#<n> <連結>`）會轉成給使用者的一句請求（需要你決定、補充資訊或處理；只含編號與連結），`needs-coordinator` 則轉成「需要 coordinator 依 contract 決定」，對應表見 `escalation.md`。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘為「需要決定」，三者都整組保留。
 - `status`：印出狀態表；加 `--refresh` 時先對每個「進行中」「疑似卡住」的 issue 刷新（見下）；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
 - 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
 
@@ -106,7 +106,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 ## 完成即關閉（#188、#233）
 agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉（唯一例外是每輪取代關閉：每輪 review 開始前 lead 先關閉上一輪的 reviewer 與 tester，#247）：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
 - `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。
-- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並回報 `done`，coordinator 照常關閉 lead 與 `i<n>` tab（#243）。
+- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並回報 `done`，coordinator 照常關閉 lead 與 `i<n>` tab（#243）。
 - **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後回報 `done`，之後走上面同一條 `report` 的關閉流程；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
 - `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。

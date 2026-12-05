@@ -24,7 +24,7 @@ import team_layout  # noqa: E402
 
 
 class RestartFailed(Exception):
-    """舊 agent 關不掉、或偵測到沿用上一輪：不派工，由 lead 上報 ready-for-human。"""
+    """舊 agent 關不掉、或偵測到沿用上一輪：不派工，由 lead 上報 needs-coordinator（#367）。"""
 
 
 class RoundImmutable(RestartFailed):

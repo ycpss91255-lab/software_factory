@@ -180,7 +180,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(io.log.count("verify"), 3)
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "fix"].__len__(), 2)
-        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertIn(("label", "needs-coordinator"), io.log)
         self.assertNotIn("merge", io.log)
 
     def test_escalate_needs_decision(self):

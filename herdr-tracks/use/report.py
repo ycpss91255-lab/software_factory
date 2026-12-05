@@ -11,17 +11,21 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 from comment_lint import AI_SIG  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
+from uncovered import MAJOR_IDS  # noqa: E402
 
 STATUSES = ("done", "blocked", "needs-decision")
-KINDS = ("needs_decision", "unrecoverable", "cross_issue_conflict")
+KINDS = ("needs_decision", "unrecoverable", "cross_issue_conflict", "coordinator_decision")
 # label 詞彙（#237）。上報原因 → 標籤的唯一對應表；escalation.md 的表須與此一致（測試強制）。
 REASON_LABELS = {
     "needs_decision": "needs-decision",        # 需要決定（選項、取捨）
     "cross_issue_conflict": "needs-decision",  # 跨 issue 衝突：需要排定順序或調整範圍
     "seam_change": "needs-info",               # 規格或資訊不足，例如 Test seams 缺漏
-    "unrecoverable": "ready-for-human",        # 需要人處理：登入、外部權限、人工測試、閘門連續失敗
+    "unrecoverable": "ready-for-human",        # 需要人處理：重大清單、登入、外部權限、人工測試
+    "coordinator_decision": "needs-coordinator",  # lead_run 內建停止點（#367）：coordinator 依 contract 決定，不問人
 }
-ESCALATION_LABELS = ("needs-decision", "needs-info", "ready-for-human")
+HUMAN_LABEL = "ready-for-human"
+STOP_REASONS = ("unrecoverable", "coordinator_decision")   # lead_run 停止點（blocker）可用的原因，每個停止點都要指定（#367）
+ESCALATION_LABELS = ("needs-decision", "needs-info", "ready-for-human", "needs-coordinator")
 TRIAGE_LABEL = "needs-triage"
 LEGACY_LABELS = ("needs-owner",)  # 已移除的舊標籤；舊 issue 上殘留時讀取視為 needs-decision（唯一允許出現處）
 STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)  # 同一 issue 只留其中一個
@@ -34,8 +38,16 @@ def canonical_label(name):
     return "needs-decision" if name in LEGACY_LABELS else name
 
 
+def _major_misrouted(e):
+    """重大清單（uncovered.MAJOR）的上報不得交給 coordinator 決定（#367）。"""
+    return e.get("rule") in MAJOR_IDS and e.get("kind") == "coordinator_decision"
+
+
 def label_for(e):
-    """上報原因 → 標籤：Test seams 缺漏（decision_kind=seam_change）為 needs-info，其餘依 kind。"""
+    """上報原因 → 標籤：Test seams 缺漏（decision_kind=seam_change）為 needs-info，其餘依 kind。
+    重大清單的規則 id（rule）配 coordinator_decision 一律拒絕（ValueError）：重大清單只能交給人。"""
+    if _major_misrouted(e):
+        raise ValueError(f"重大清單 {e['rule']} 只能上報給人（{HUMAN_LABEL}），不得標 needs-coordinator")
     reason = "seam_change" if e.get("kind") == "needs_decision" and e.get("decision_kind") == "seam_change" else e.get("kind")
     return REASON_LABELS[reason]
 
@@ -104,7 +116,9 @@ def validate_escalation(e):
     if errs:
         return errs
     if e["kind"] not in KINDS:
-        return [f"kind 不合法：{e['kind']!r}（只有三種：{', '.join(KINDS)}）"]
+        return [f"kind 不合法：{e['kind']!r}（可用：{', '.join(KINDS)}）"]
+    if _major_misrouted(e):
+        return [f"重大清單 {e['rule']} 只能上報給人（{HUMAN_LABEL}），不得標 needs-coordinator"]
     if not _is_int(e["issue"]):
         errs.append("issue 必須是整數")
     if not _URL.match(str(e["url"])):

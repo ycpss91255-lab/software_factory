@@ -59,7 +59,7 @@ class EscalationDedupeTest(unittest.TestCase):
         blocked_run(io)
         blocked_run(io)
         self.assertEqual(len(io.comments), 1)
-        self.assertEqual(io.log.count(("label", "ready-for-human")), 1)
+        self.assertEqual(io.log.count(("label", "needs-coordinator")), 1)
 
     def test_second_run_still_notifies_the_coordinator(self):
         io = DedupeIO([BAD, BAD])
@@ -73,12 +73,12 @@ class EscalationDedupeTest(unittest.TestCase):
         blocked_run(io)
         blocked_run(io)
         self.assertEqual(len(io.comments), 2)
-        self.assertEqual(io.log.count(("label", "ready-for-human")), 1)
+        self.assertEqual(io.log.count(("label", "needs-coordinator")), 1)
 
     def test_label_already_on_the_issue_is_not_added_again(self):
-        io = DedupeIO([BAD], labels={"ready-for-human"})
+        io = DedupeIO([BAD], labels={"needs-coordinator"})
         blocked_run(io)
-        self.assertNotIn(("label", "ready-for-human"), io.log)
+        self.assertNotIn(("label", "needs-coordinator"), io.log)
         self.assertEqual(len(io.comments), 1)
 
     def test_query_failure_falls_back_to_commenting(self):
@@ -86,7 +86,7 @@ class EscalationDedupeTest(unittest.TestCase):
         r = blocked_run(io)
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(len(io.comments), 1)
-        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertIn(("label", "needs-coordinator"), io.log)
         self.assertNotIn("incomplete", r)
 
     def test_io_without_the_queries_behaves_as_before(self):

@@ -20,10 +20,15 @@ import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
+# needs-coordinator（#367）：lead_run 內建停止點，由 coordinator 依 contract 決定，不轉成請使用者處理
+COORDINATOR_ASK = "需要 coordinator 依 contract 決定"
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
+NEEDS_COORDINATOR = "需 coordinator 決定"
+NEEDS_HUMAN = "需要人處理"
+STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEEDS_HUMAN}   # 其餘上報標籤為「需要決定」
 STUCK_APPROVAL = "疑似卡住（核准提示）"   # 畫面停在核准提示超過時限（#309）
-NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")
-KEEP_STATES = ("被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
+NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
+KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
 LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -78,12 +83,21 @@ def forward_reply(n, text, run, machine=None):
 
 
 def relay_to_user(line):
-    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。"""
+    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。
+    needs-coordinator（#367）不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+    label, n, url = parse_escalation(line)
+    if label == "needs-coordinator":
+        return f"issue #{n} {COORDINATOR_ASK}，請見 {url}"
+    return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
+
+
+def parse_escalation(line):
+    """`<上報標籤> #<n> <url>` → (標籤（舊標籤轉成 needs-decision）, n, url)；不合法丟 ValueError。"""
     parts = (line or "").split()
     label = report.canonical_label(parts[0]) if parts else ""
     if len(parts) != 3 or label not in report.ESCALATION_LABELS or not parts[1].startswith("#") or not parts[1][1:].isdigit():
         raise ValueError(f"不是合法的上報訊息：{line!r}")
-    return f"issue {parts[1]} 需要你{RELAY_ASK[label]}，請見 {parts[2]}"
+    return label, int(parts[1][1:]), parts[2]
 
 
 class StatusTable:
@@ -114,9 +128,14 @@ class StatusTable:
             raise ValueError(f"不是合法的回報：{line!r}")
         self._set(r["issue"], STATE_BY_STATUS[r["status"]], now, r["handoff_url"])
 
+    def on_escalation(self, line, now):
+        """lead 的上報行（`<上報標籤> #<n> <url>`）：needs-coordinator 與 ready-for-human 各有自己的狀態（#367），其餘為需要決定。"""
+        label, n, url = parse_escalation(line)
+        self._set(n, STATE_BY_LABEL.get(label, "需要決定"), now, url)
+
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
-        if row and row["state"] in ("完成", "需要決定") and agent_status != "blocked":
+        if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
             return  # 已有明確回報，不被 herdr 狀態覆蓋
         state = STATE_BY_AGENT.get(agent_status, "進行中")
         if row and row["state"] == "進行中" and state == "進行中" and agent_status != "working":
@@ -632,7 +651,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     w.add_argument("--issue", type=int, required=True)
     w.add_argument("--timeout-ms", type=int, default=600000)
     w.add_argument("--machine")
-    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human）")
+    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human／needs-coordinator）")
     r.add_argument("--line", required=True)
     r.add_argument("--machine", help="lead 所在的機器（完成後關閉 lead 與 tab 用）")
     r.add_argument("--no-close", action="store_true", help="done 後不關閉 lead 與 tab（預設會關閉，#188）")
@@ -744,7 +763,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         try:
             if parts and report.canonical_label(parts[0]) in report.ESCALATION_LABELS:
                 text = relay_to_user(a.line)
-                t.on_report(f"needs-decision {parts[1]} {parts[2]}", ts)
+                t.on_escalation(a.line, ts)
                 t.pop_notification()
                 t.save(a.state)
                 print(text)
