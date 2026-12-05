@@ -132,7 +132,8 @@ class RelayLookupTest(unittest.TestCase):
 
     def test_bypass_empty_lookup_is_refused(self):
         for lk in ({}, looked(keywords=()), looked(keywords=("  ",)), {"keywords": ["紅綠分開"], "hits": []},
-                   dict(looked(), sources={"references": 0, "issues": 10}), dict(looked(), sources={"references": 3})):
+                   dict(looked(), sources={"references": 0, "issues": 10}), dict(looked(), sources={"references": 3}),
+                   dict(looked(), sources={"references": 3, "issues": 0})):   # 以空的 issue 快照跳過已關閉 issue
             with self.subTest(lk=lk):
                 with self.assertRaises(ValueError):
                     coordinator.relay_to_user(f"ready-for-human #7 {URL}", question=self.Q, lookup=lk)
