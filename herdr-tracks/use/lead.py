@@ -23,6 +23,7 @@ import report  # noqa: E402
 import seams  # noqa: E402
 import team_layout  # noqa: E402
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 ESCALATION_KINDS = report.KINDS
 # lead 能自己決定並記錄的類別（#124）；範圍、seam、跳過、不可逆操作一律上報。
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
@@ -40,9 +41,21 @@ def register_cleanup_hook(name, fn):
     return fn
 
 
-# lead 不回傳 coordinator（#371）：寫進 lead 的任務文字；政策另擋 lead 對 coordinator 送 herdr agent prompt
-NO_RETURN = ("完成與上報只寫到 forge（交接留言與狀態標籤），不得以 herdr 或任何方式傳訊給 coordinator；"
-             "coordinator 需要時自己查 forge。")
+# lead 不以 herdr 傳訊給 coordinator（#371）；上報與跨 issue 訊息改走 session message（#380）：寫進 lead 的任務文字，
+# 政策另擋 lead 對 coordinator 送 herdr agent prompt／pane send-text
+NO_RETURN = ("完成資訊只寫到 forge（最終交接留言），不通知 coordinator，coordinator 需要時自己查 forge；"
+             "不得以 herdr（agent prompt、pane send-text 等）傳訊給 coordinator 或其他 issue 的 lead（政策擋）。"
+             "使用者只與 coordinator 和 lead 互動：下層（builder、tester、reviewer、researcher）需要人介入時，"
+             "不請使用者操作下層 pane，以 needs-coordinator 上報（#380）。")
+
+
+def notify_text(coordinator):
+    """lead 傳給 coordinator 的 session message 規則（#380）：只送 lead_run 或 session_message.py 印出的固定格式一行。"""
+    who = f"coordinator session `{coordinator}`" if coordinator else "coordinator session（名稱見設定檔 [coordinator] name）"
+    return (f"lead_run 上報（結束碼 2 或 3）時，stdout 在結果 JSON 之後多一行固定格式 `<標籤> #<n> <留言連結>`："
+            f"以 SendMessage 把這一行原樣送給 {who}，不加任何其他內容；done 不送，沒有這一行也不送。"
+            f"其他要給 coordinator 或其他 issue lead（i<m>-claude-lead）的訊息，一律先以 "
+            f"python3 -I {os.path.join(HERE, 'session_message.py')} 記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
 
 
 def lead_name(issue):
@@ -53,21 +66,23 @@ def tab_label(issue):
     return f"i{issue}"
 
 
-def prompt(issue, config_path, cmd=None):
+def prompt(issue, config_path, cmd=None, coordinator=None):
     """啟動 lead 的 prompt：只含 issue 編號與設定檔路徑，其餘規則在 skill 的 references/lead.md。
-    有 cmd（lead_run.py 的完整指令，#164）時，改為要求執行該指令並依結束碼處理。"""
+    有 cmd（lead_run.py 的完整指令，#164）時，改為要求執行該指令並依結束碼處理。
+    coordinator：coordinator 的 session 名稱（設定檔 [coordinator] name，#380），寫進 session message 的收件者。"""
+    notify = notify_text(coordinator)
     if cmd:
         return (f"你是 issue #{issue} 的 lead。在這個 pane 執行下列指令，並依結束碼處理：\n{cmd}\n"
                 f"結束碼 0 = 完成，4 = 驅動中的 agent 需要處理或仍在工作（讀 stdout 的 reason 與 detail：blocked 且有 approve_cmd 就執行那個"
                 f"指令（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
-                f"不要自己手動送按鍵；結束碼 3 或信任資料夾的提示就依 references/lead.md 上報給使用者；running 就直接重跑），"
+                f"不要自己手動送按鍵；approvals 結束碼 3 就依 references/lead.md 以 needs-coordinator 上報，不請使用者操作下層 pane；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
-                f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
-                f"{NO_RETURN}")
+                f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
+                f"{notify}{NO_RETURN}")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
-            f"完成時留最終交接留言。{NO_RETURN}")
+            f"完成時留最終交接留言。{notify}{NO_RETURN}")
 
 
 def _soft(herdr):
@@ -80,7 +95,8 @@ def _soft(herdr):
     return call
 
 
-def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None):
+def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None,
+           coordinator=None):
     """以 herdr 開 `i<n>` tab、初始化帳號環境、啟動 `i<n>-claude-lead` 並送出 prompt。herdr 可注入假的。
     sleep：保留給既有呼叫端，不再使用（固定等待改為 shell 就緒標記，#363）。"""
     herdr = herdr or herdr_drive.herdr
@@ -100,7 +116,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     # 先讀畫面、清空輸入框；核准提示在畫面上就不送（#356），比照 herdr 的 agent_blocked 以例外回報給 coordinator
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
-                                    name, prompt(issue, config_path, cmd))
+                                    name, prompt(issue, config_path, cmd, coordinator))
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {name} 未送出：agent_blocked（{sent['waiting']}，#356）")
     return name
@@ -326,7 +342,9 @@ def _escalate(issue, io, escalation):
     block = _block(issue, "blocked", None, "", [], [question], nxt, thash)
     # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）
     if not _already(io, "has_comment", False, issue, thash):
-        _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+        curl = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+    else:   # 重跑沒有重貼：沿用既有上報留言的連結（#380）
+        curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
         label = report.label_for(e)
     except ValueError:   # 重大清單誤標 coordinator_decision（#367）：保守地交給人
@@ -339,9 +357,25 @@ def _escalate(issue, io, escalation):
     except ValueError:
         line = f"{label} #{issue} {url}".strip()
     res = {"status": status, "report": line}
+    msg = session_message(label, issue, curl)
+    if msg:
+        res["session_message"] = msg
     if incomplete:
         res["incomplete"] = incomplete
     return res
+
+
+def session_message(label, issue, comment_url):
+    """上報後給 coordinator 的 session message（#380）：決策請求留言已在 issue 上才有（留言連結）；沒有連結或格式不符回 None
+    （原因寫標準錯誤），lead 就不送，coordinator 仍可從 forge 的標籤得知。"""
+    if not comment_url:
+        print(f"警告：#{issue} 沒有上報留言連結，不輸出 session message（#380）", file=sys.stderr)
+        return None
+    try:
+        return report.format_session_message(label, issue, str(comment_url).strip())
+    except ValueError as e:
+        print(f"警告：#{issue} 的 session message 不合格式，不輸出：{e}", file=sys.stderr)
+        return None
 
 
 def _guarded(issue, io, fn, passthrough=(), err=None):
