@@ -691,7 +691,7 @@ class Runner:
             pid = self.ctx["patch_id"] = self.patch_id()
             found = self.owner_decisions()   # 決定綁進輪次（#358）：決定內容一變，同一個 head 也開新一輪審查
             self.ctx["decision"] = round_restart.decision_key(found)
-            self.ctx["review_context"] = self._review_context(found, snap)
+            self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""   # 只隨 owner 決定附上，開輪時記下
             repeat = self._pick_round(head, pid, binding)   # 輪次綁 head（#355）：head 或 patch-id 變了就開新一輪，不看行程內的計數
             if repeat:
                 return repeat

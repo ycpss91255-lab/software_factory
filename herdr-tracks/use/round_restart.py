@@ -325,12 +325,17 @@ def verdict_trusted(state, rnd):
         rnd = src
 
 
+OWNER_DECISION_PREFIX = "owner-"   # lead_io.record_owner_decision 的標記 id 前綴
+
+
 def decision_key(found):
-    """信任決定（decisions.trusted_decisions 的 [(位置, id, 內文)]）的內容雜湊（#358）；沒有決定回 None。
-    記入輪次記錄：決定一變，同一個 head 也要開新一輪審查；同一組決定重跑不重開。"""
-    if not found:
+    """owner 決定（--decision 記下的 [decision:owner-<hash>]）的內容雜湊（#358）；沒有回 None。
+    記入輪次記錄：決定一變，同一個 head 也要開新一輪審查；同一組決定重跑不重開。
+    lead 自己記錄的決定（合併前的 approve 等）不算：否則 head 不變也會重開審查，重回空轉。"""
+    owner = [(d, body) for _, d, body in found or () if str(d).startswith(OWNER_DECISION_PREFIX)]
+    if not owner:
         return None
-    text = "\n\0".join(f"{d}\n{body}" for _, d, body in found)
+    text = "\n\0".join(f"{d}\n{body}" for d, body in owner)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
