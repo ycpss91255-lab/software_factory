@@ -55,7 +55,7 @@ def notify_text(coordinator):
     return (f"lead_run 上報（結束碼 2 或 3）時，stdout 在結果 JSON 之後多一行固定格式 `<標籤> #<n> <留言連結>`："
             f"以 SendMessage 把這一行原樣送給 {who}，不加任何其他內容；done 不送，沒有這一行也不送。"
             f"其他要給 coordinator 或其他 issue lead（i<m>-claude-lead）的訊息，一律先以 "
-            f"python3 -I {os.path.join(HERE, 'session_message.py')} 記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
+            f"python3 -I herdr-tracks/use/session_message.py（skill 的相對路徑，同 references/lead.md；不寫絕對路徑以免帶出家目錄）記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
 
 
 def lead_name(issue):
