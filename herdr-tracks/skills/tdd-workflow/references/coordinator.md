@@ -94,7 +94,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 - 內容只有一行回報（`done`／`blocked`／`needs-decision` ＋ issue ＋ 交接留言連結，格式同 `report.py`），原子寫入；等待中（exit 4）不寫；不含 token 與內文。
 
 `refresh`（`status --refresh`；`watch` 在回報檔存在或 wait 失敗時）只用狀態檔、`herdr agent list` 與 `herdr agent read`，不讀 issue 內文與 PR diff：
-1. 回報狀態檔存在且是本 issue 的合法回報：以它為準更新狀態與交接連結，不看 herdr 狀態（agent 即使是 `done`，回報寫 `blocked` 就是「被擋」）。
+1. 回報狀態檔存在且是本 issue 的合法回報：以它為準更新狀態與交接連結，不看 herdr 狀態（agent 即使是 `done`，回報寫 `blocked` 就是「被擋」）。上報行（`needs-coordinator #<n> <url>` 等）也算：`needs-coordinator` 記為「需 coordinator 決定」、`ready-for-human` 記為「需要人處理」（#367）。
 2. 沒有狀態檔、lead 的 agent 還在且 `working`：依 herdr 狀態更新（規則同 `watch`）。
 3. 沒有狀態檔、agent 閒置或 `done` 或已不在：唯讀讀它最後 80 行，取**最後一行**屬於本 issue 的回報；有就更新。
 4. 仍讀不到回報：agent 還在就依 herdr 狀態；agent 已不在則標成「疑似異常」並通知一次（再刷新不重複通知）。

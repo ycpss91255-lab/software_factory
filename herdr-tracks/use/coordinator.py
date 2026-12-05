@@ -91,6 +91,17 @@ def relay_to_user(line):
     return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
 
 
+def line_issue(line):
+    """最終回報行（report 格式）或上報行（`<上報標籤> #<n> <url>`，#367）的 issue 編號；兩者都不是回傳 None。"""
+    r = report.parse_report(line)
+    if r:
+        return r["issue"]
+    try:
+        return parse_escalation(line)[1]
+    except ValueError:
+        return None
+
+
 def parse_escalation(line):
     """`<上報標籤> #<n> <url>` → (標籤（舊標籤轉成 needs-decision）, n, url)；不合法丟 ValueError。"""
     parts = (line or "").split()
@@ -127,6 +138,10 @@ class StatusTable:
         if r is None:
             raise ValueError(f"不是合法的回報：{line!r}")
         self._set(r["issue"], STATE_BY_STATUS[r["status"]], now, r["handoff_url"])
+
+    def on_line(self, line, now):
+        """回報檔或 lead 畫面上的一行：最終回報走 on_report，上報行走 on_escalation（#367）。"""
+        return self.on_report(line, now) if report.parse_report(line) else self.on_escalation(line, now)
 
     def on_escalation(self, line, now):
         """lead 的上報行（`<上報標籤> #<n> <url>`）：needs-coordinator 與 ready-for-human 各有自己的狀態（#367），其餘為需要決定。"""
@@ -254,8 +269,7 @@ def final_report(n, run, machine=None, lines=80):
         return None
     import herdr_drive
     for raw in reversed(herdr_drive.strip_input_box(out).splitlines()):   # 輸入框內未送出的文字不是回報（#356）
-        r = report.parse_report(raw)
-        if r and r["issue"] == n:
+        if line_issue(raw.strip()) == n:   # 上報行也算（#367）
             return raw.strip()
     return None
 
@@ -265,8 +279,7 @@ def read_report_file(path, n):
     try:
         with open(path, encoding="utf-8") as f:
             for raw in reversed(f.read().splitlines()):
-                r = report.parse_report(raw)
-                if r and r["issue"] == n:
+                if line_issue(raw.strip()) == n:   # lead_run 上報時寫的是上報行（#367）
                     return raw.strip()
     except (OSError, UnicodeDecodeError):
         return None
@@ -282,7 +295,7 @@ def refresh(n, run, machine, table, now, report_file=None):
         return "skipped"
     line = read_report_file(report_file, n) if report_file else None
     if line:
-        table.on_report(line, now)
+        table.on_line(line, now)
         return "reported"
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
@@ -297,7 +310,7 @@ def refresh(n, run, machine, table, now, report_file=None):
         return "alive"
     line = final_report(n, run, machine)   # 閒置、done 或已不在：以 lead 最後印出的回報行為準
     if line:
-        table.on_report(line, now)
+        table.on_line(line, now)
         return "reported"
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
@@ -808,7 +821,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             status = None
         final = read_report_file(report_file_for(a.state, a.issue), a.issue)
         if final:   # lead 已寫下最終回報：以回報為準，不論 herdr 的 agent 狀態（#206）
-            t.on_report(final, ts)
+            t.on_line(final, ts)
         elif status:
             t.on_agent_status(a.issue, status, ts)
         else:   # wait 失敗（agent 已結束或不存在）：改讀 lead 的實際狀態與最終回報（#187）
