@@ -323,5 +323,56 @@ class CoordinatorSeesOutDirTest(unittest.TestCase):
             self.assertEqual(dashboard.result_files(box, 8), [])
 
 
+class ReviewerOwnLogDirTest(unittest.TestCase):
+    """共同規則也給 tester／reviewer：各自的記錄目錄是自己的 <ws>/.box/out/<自己>/，不是 builder 的（寫別人的子目錄是控制檔）。"""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_tester_log_dir_is_its_own_and_allowed(self):
+        r, _, _ = tlr.make(self.tmp, box=os.path.join(self.tmp, "p_ws", ".box"))
+        r.ctx["round"] = 1
+        name = r.reviewer_name("tester", 1)
+        out = os.path.join(r.ws, ".box", "out", name)
+        t = r.review_task("tester", 12)
+        self.assertIn(f"只寫到 {out}/", t)
+        self.assertNotIn(os.path.join(r.ws, ".box", "out", r.builder_name()) + "/，", t)
+        ctx = {"worktree": r.wt_path, "box": r.box, "ws": r.ws, "agent": name}
+        v = uncovered.classify(policy.load(), "tester", f"echo ok > {out}/test.log", ctx, r.cwd)
+        self.assertIn(v["verdict"], ("allow", "auto"), v)
+
+    def test_builder_log_dir_unchanged(self):
+        r, _, _ = tlr.make(self.tmp)
+        self.assertIn(f"只寫到 {os.path.join(r.ws, '.box', 'out', r.builder_name())}/", r.build_task())
+
+
+class RestartFallbackTest(unittest.TestCase):
+    """位置表沒有這個 slot（retire_slot 什麼都沒關）時，改依 agent list 的 pane id 關閉後再確認（同 round_restart._purge）。"""
+    setUp, a, record, started = RestartStaleTest.setUp, RestartStaleTest.a, RestartStaleTest.record, RestartStaleTest.started
+
+    def go_fallback(self):
+        a = self.a()
+        self.record(["--add-dir", self.box])
+
+        def fake_herdr(*x, **k):
+            self.calls.append(x)
+            if x[:2] == ("agent", "list"):
+                return {"result": {"agents": [{"name": AGENT, "pane_id": "p7"}] if self.alive else []}}
+            if x[:2] == ("pane", "close") and x[2] == "p7":
+                self.alive = False
+            return {}
+        with mock.patch.object(hd, "agent_status", side_effect=lambda n: "idle" if self.alive else None), \
+                mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
+                mock.patch.object(hd.team_layout, "retire_slot", return_value=False), \
+                mock.patch.object(hd.team_layout, "ensure_slot", return_value={"pane_id": "p5"}), \
+                mock.patch.object(hd.time, "sleep"):
+            hd.ensure_agent(a, fresh=True)
+
+    def test_closes_by_pane_id_when_slot_missing(self):
+        self.go_fallback()
+        self.assertIn(("pane", "close", "p7"), [c[:3] for c in self.calls])
+        self.assertEqual(len(self.started()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
