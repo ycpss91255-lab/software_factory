@@ -45,6 +45,15 @@ def require(run, cmd, error):
 
 
 def checkout(args, run):
+    dirs = require(
+        run, ["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+        "無法辨識 Git 工作樹",
+    ).splitlines()
+    if len(dirs) != 2 or not all(Path(directory).is_absolute() for directory in dirs):
+        raise ValueError("無法辨識 Git 工作樹")
+    if Path(dirs[0]).resolve() == Path(dirs[1]).resolve():
+        raise ValueError("不得在主工作樹執行驗收")
+
     if require(run, ["git", "status", "--porcelain"], "無法確認工作樹狀態"):
         raise ValueError("工作樹含有未提交或未追蹤檔案")
 
