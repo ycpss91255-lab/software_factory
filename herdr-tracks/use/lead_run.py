@@ -14,6 +14,7 @@
         6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -558,6 +559,19 @@ class Runner:
             lines += [f"- {c.get('author') or '?'}：" + str(c["body"]).strip()[:limit].replace("\n", "\n  ") for c in notes]
         return "\n".join(lines)
 
+    def _with_handoff(self, task, phase, role, pr, head="", identity=None):
+        """任務文字結尾附交接區塊骨架（#364）：欄位與本任務 task_hash 的實際值寫死，識別只寫在留言內文。
+        task_hash 由骨架之前的任務文字算出（固定值），同一份任務重組結果相同，herdr_drive 依任務 hash 續跑不受影響。"""
+        th = hashlib.sha256(task.encode("utf-8")).hexdigest()[:16]
+        who = f"本輪識別 {identity} 寫在留言內文（例如標題），不寫進區塊；" if identity else ""
+        sha = "head_sha 填本任務指定的審查對象；" if head else "head_sha 填 push 後的 HEAD SHA（7 到 40 位十六進位）；"
+        return (f"{task}\n\n【交接 JSON 區塊（照抄骨架，只改值）】\n"
+                f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
+                f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
+                f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
+                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
+                + handoff.skeleton(phase, role, self.n, pr, head, th))
+
     def build_task(self, feedback=None):
         found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
         self.ctx["decision_ids"] = [d for _, d, _ in found]
@@ -570,7 +584,8 @@ class Runner:
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        return "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def review_task(self, axis, pr):
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
@@ -578,7 +593,7 @@ class Runner:
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
-                  f"交接留言引用上面的識別，不要寫 agent 或模型名稱。"
+                  f"交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。"
                   "findings 中 severity 為 blocker 或 major 的每一項都要附 repro：實際跑過、能重現問題的 command、output（輸出摘要，個資用佔位）、"
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
@@ -589,19 +604,23 @@ class Runner:
         if self.ctx.get("review_context"):
             common += self.ctx["review_context"] + "\n"
         if axis == "spec":
-            return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
-                             "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
-                             "output（輸出摘要），缺則不算通過）、"
-                             "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
-        if axis == "standards":
-            return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
-                             "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
-                             "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
-                             f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
-                             "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
-        return common + (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
-                         "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+            duty = ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
+                    "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
+                    "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
+                    "output（輸出摘要），缺則不算通過）、"
+                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
+        elif axis == "standards":
+            duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
+                    "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
+                    "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
+                    f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
+                    "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+        else:
+            duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+        tester = axis == "tester"
+        return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
+                                  self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
 
     # ---- worktree ----
     def ensure_worktree(self):

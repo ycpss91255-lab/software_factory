@@ -25,6 +25,15 @@ def render(prose, block):
     return f"{prose.rstrip()}\n\n```json\n{json.dumps(block, ensure_ascii=False, indent=2)}\n```\n"
 
 
+def skeleton(phase, role, issue, pr, head_sha, task_hash):
+    """任務文字附的交接區塊骨架（#364）：欄位恰為 KEYS，task_hash 填本任務的實際值；缺 task_hash 拒絕產生。"""
+    if not task_hash or not isinstance(task_hash, str):
+        raise ValueError("交接骨架缺 task_hash")
+    block = {"phase": phase, "role": role, "issue": issue, "pr": pr, "head_sha": head_sha or "", "status": "ok",
+             "decisions": [], "blockers": [], "next": "", "task_hash": task_hash}
+    return f"```json\n{json.dumps({k: block[k] for k in KEYS}, ensure_ascii=False, indent=2)}\n```"
+
+
 def parse(body):
     """取留言中最後一個 JSON 區塊；沒有或不是合法 JSON 回傳 None。"""
     found = _BLOCK.findall(body or "")
