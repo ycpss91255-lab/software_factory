@@ -314,10 +314,8 @@ class StripInputBoxTest(unittest.TestCase):
         self.assertEqual(hd.strip_input_box("a\nb\n"), "a\nb\n")
         self.assertEqual(hd.strip_input_box(""), "")
 
-    def test_final_report_ignores_input_box(self):
-        def run(argv):
-            return 0, CLAUDE_SCREEN
-        self.assertIsNone(coordinator.final_report(7, run))
+    def test_coordinator_no_longer_reads_report_lines_from_screens(self):
+        self.assertFalse(hasattr(coordinator, "final_report"))   # 狀態以 forge 為準（#371）
 
     def test_classify_block_ignores_input_box(self):
         scr = CLAUDE_SCREEN.replace("coordinator：接受 reviewer 建議", "please sign in")

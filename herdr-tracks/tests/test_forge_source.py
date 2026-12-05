@@ -24,6 +24,7 @@ import lead  # noqa: E402
 import lead_io  # noqa: E402
 import notify_events  # noqa: E402
 import policy  # noqa: E402
+import report  # noqa: E402
 
 try:
     import forge_state  # noqa: E402  新模組（#371）
@@ -103,7 +104,7 @@ class ClassifyTest(unittest.TestCase):
     def test_escalation_labels_map_to_kind(self):
         for label, kind in (("needs-coordinator", "needs-coordinator"), ("ready-for-human", "ready-for-human"),
                             ("needs-decision", "needs-decision"), ("needs-info", "needs-info"),
-                            ("needs-owner", "needs-decision")):
+                            (report.LEGACY_LABELS[0], "needs-decision")):
             with self.subTest(label=label):
                 r = classify(snap(labels=[label, "bug"], comments=[comment(3, block=_block(status="blocked", pr=None))]))
                 self.assertEqual(r["kind"], kind)

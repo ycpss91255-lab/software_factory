@@ -71,9 +71,9 @@ class StatusTableShowsRetentionTest(unittest.TestCase):
         t.dispatched(7, 1)
         t.dispatched(8, 1)
         t.dispatched(9, 1)
-        t.on_report(f"blocked #7 {URL}", 2)
-        t.on_report(f"needs-decision #8 {URL}", 2)
-        t.on_report(f"done #9 {URL}", 2)
+        t.blocked(7, 2)
+        t.on_forge(8, {"kind": "needs-decision", "handoff_url": URL}, 2)
+        t.on_forge(9, {"kind": "done", "handoff_url": URL}, 2)
         return t
 
     def rows(self, t):
@@ -101,9 +101,10 @@ class StatusTableShowsRetentionTest(unittest.TestCase):
 class SweepAndCloseFollowTheRuleTest(unittest.TestCase):
     def test_sweep_never_lists_blocked_or_needs_decision_issues(self):
         t = coordinator.StatusTable()
-        for n, line in ((7, "blocked"), (8, "needs-decision")):
-            t.dispatched(n, 1)
-            t.on_report(f"{line} #{n} {URL}", 2)
+        t.dispatched(7, 1)
+        t.blocked(7, 2)
+        t.dispatched(8, 1)
+        t.on_forge(8, {"kind": "needs-decision", "handoff_url": URL}, 2)
         agents, tabs = [], []
         for n in (7, 8):
             a, tb = world(n)
@@ -129,7 +130,8 @@ class SweepAndCloseFollowTheRuleTest(unittest.TestCase):
         t.dispatched(7, 1)
         t.save(state)
         h = StatefulHerdr(*world())
-        rc, out = cli(["report", "--state", state, "--line", f"done #7 {URL}"], run=h, now=50)
+        rc, out = cli(["status", "--state", state, "--refresh"], run=h, now=50,
+                      forge=lambda n: {"kind": "done" if n == 7 else None, "handoff_url": URL})   # forge 判定完成（#371）
         self.assertEqual(rc, 0)
         self.assertEqual([a["name"] for a in h.agents], ["i8-claude-lead"])
         self.assertEqual([t["tab_id"] for t in h.tabs], ["t8", "t9"])

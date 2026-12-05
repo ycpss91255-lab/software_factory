@@ -249,8 +249,8 @@ class CoordinatorStateTest(unittest.TestCase):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.dispatched(8, 1)
-        t.on_escalation(f"{COORD} #7 {URL}", 2)
-        t.on_escalation(f"{HUMAN} #8 {URL}", 2)
+        t.on_forge(7, {"kind": COORD, "handoff_url": URL}, 2)   # forge 的上報標籤（#371）
+        t.on_forge(8, {"kind": HUMAN, "handoff_url": URL}, 2)
         s7, s8 = t.rows[7]["state"], t.rows[8]["state"]
         self.assertNotEqual(s7, s8)
         self.assertIn("coordinator", s7)
@@ -260,26 +260,32 @@ class CoordinatorStateTest(unittest.TestCase):
 
     def test_herdr_status_does_not_overwrite_the_escalation_state(self):
         t = coordinator.StatusTable()
-        t.on_escalation(f"{COORD} #7 {URL}", 2)
+        t.on_forge(7, {"kind": COORD, "handoff_url": URL}, 2)
         state = t.rows[7]["state"]
         t.on_agent_status(7, "idle", 3)
         self.assertEqual(t.rows[7]["state"], state)
 
-    def test_report_command_records_the_coordinator_state(self):
+    def test_relay_text_for_the_coordinator_state(self):
+        self.assertIn("需要 coordinator 依 contract 決定", coordinator.relay_to_user(f"{COORD} #7 {URL}"))
+
+    def test_status_refresh_records_the_coordinator_state_from_forge(self):
         import io as _io
         import tempfile
         from contextlib import redirect_stdout
         state = os.path.join(tempfile.mkdtemp(), "s.json")
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1)
+        t.save(state)
         buf = _io.StringIO()
         with redirect_stdout(buf):
-            rc = coordinator.main(["report", "--state", state, "--line", f"{COORD} #7 {URL}"], now=50)
+            rc = coordinator.main(["status", "--state", state, "--refresh"], run=test_dashboard.FakeHerdr(), now=50,
+                                  forge=lambda n: {"kind": COORD, "handoff_url": URL})
         self.assertEqual(rc, 0)
-        self.assertIn("需要 coordinator 依 contract 決定", buf.getvalue())
         self.assertIn("coordinator", coordinator.StatusTable.load(state).rows[7]["state"])
 
 
 class DashboardShowsBothTest(test_dashboard.Base):
-    """lead_run 寫的回報檔是上報行時，看板（coordinator.refresh）也分開顯示兩種狀態，不被 herdr 狀態蓋成進行中。"""
+    """forge 上是上報標籤時（#371），看板（coordinator.refresh）也分開顯示兩種狀態，不被 herdr 狀態蓋成進行中。"""
 
     def board(self, line):
         h = test_dashboard.FakeHerdr()
@@ -296,13 +302,11 @@ class DashboardShowsBothTest(test_dashboard.Base):
         self.assertIn(coordinator.NEEDS_HUMAN, text)
         self.assertNotIn(coordinator.NEEDS_COORDINATOR, text)
 
-    def test_refresh_reads_an_escalation_line_from_the_report_file(self):
-        path = coordinator.report_file_for(self.state, 7)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(f"{COORD} #7 {URL}\n")
+    def test_refresh_reads_the_escalation_label_from_forge(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
-        self.assertEqual(coordinator.refresh(7, test_dashboard.FakeHerdr(), None, t, 2, report_file=path), "reported")
+        fg = lambda n: {"kind": COORD, "handoff_url": URL}   # noqa: E731
+        self.assertEqual(coordinator.refresh(7, test_dashboard.FakeHerdr(), None, t, 2, forge=fg), "reported")
         self.assertEqual(t.rows[7]["state"], coordinator.NEEDS_COORDINATOR)
 
 

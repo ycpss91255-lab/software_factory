@@ -1,4 +1,4 @@
-"""coordinator（#144）：狀態表、派工、轉述；全用假 herdr 與假 gh 層。"""
+"""coordinator（#144）：狀態表、派工、轉述；全用假 herdr 與假 gh 層。狀態結論來自 forge 判讀（on_forge，#371）。"""
 import os
 import sys
 import tempfile
@@ -35,6 +35,10 @@ class ForbiddenGh:
         raise AssertionError(f"coordinator 不得讀 issue／PR 內容：{argv}")
 
 
+def forge(kind, url=URL):
+    return {"kind": kind, "handoff_url": url, "pr": None, "pr_state": None}
+
+
 def esc():
     return {"kind": "needs_decision", "issue": 7, "question": "是否放寬範圍？",
             "options": [{"name": "A", "impact": "多改兩個檔"}, {"name": "B", "impact": "拆新 issue"}],
@@ -67,22 +71,24 @@ class Table(unittest.TestCase):
         t = coordinator.StatusTable()
         t.dispatched(7, NOW)
         self.assertEqual(t.rows[7]["state"], "進行中")
-        t.on_report(report.format_report({"status": "done", "issue": 7, "handoff_url": URL}), NOW)
+        t.on_forge(7, forge("done"), NOW)
         self.assertEqual(t.rows[7]["state"], "完成")
         self.assertEqual(t.rows[7]["handoff_url"], URL)
         self.assertEqual(t.rows[7]["updated"], NOW)
 
     def test_blocked_and_decision_states(self):
         t = coordinator.StatusTable()
-        t.on_report("blocked #8 " + URL, NOW)
-        t.on_report("needs-decision #9 " + URL, NOW)
+        t.blocked(8, NOW)
+        t.on_forge(9, forge("needs-decision"), NOW)
         self.assertEqual(t.rows[8]["state"], "被擋")
         self.assertEqual(t.rows[9]["state"], "需要決定")
 
-    def test_invalid_report_rejected(self):
+    def test_forge_without_conclusion_changes_nothing(self):
         t = coordinator.StatusTable()
-        with self.assertRaises(ValueError):
-            t.on_report("garbage", NOW)
+        t.dispatched(7, NOW)
+        for fs in (forge(None), forge("needs-triage"), None, {}):
+            self.assertFalse(t.on_forge(7, fs, NOW))
+        self.assertEqual(t.rows[7]["state"], "進行中")
 
     def test_agent_status_updates_without_report(self):
         t = coordinator.StatusTable()
@@ -94,7 +100,7 @@ class Table(unittest.TestCase):
 
     def test_render_has_no_body(self):
         t = coordinator.StatusTable()
-        t.on_report("done #7 " + URL, NOW)
+        t.on_forge(7, forge("done"), NOW)
         out = t.render()
         self.assertIn("#7", out)
         self.assertIn(URL, out)
@@ -106,7 +112,7 @@ class Notify(unittest.TestCase):
         t = coordinator.StatusTable()
         t.dispatched(7, NOW)
         self.assertIsNone(t.pop_notification())
-        t.on_report("done #7 " + URL, NOW)
+        t.on_forge(7, forge("done"), NOW)
         self.assertIn("#7", t.pop_notification())
         self.assertIsNone(t.pop_notification())
 
@@ -144,10 +150,10 @@ class NoRead(unittest.TestCase):
             coordinator.dispatch(7, h, cwd="<workdir>", box=box)
         coordinator.watch(7, h)
         t.dispatched(7, NOW)
-        t.on_report("needs-decision #7 " + URL, NOW)
+        t.on_forge(7, forge("needs-decision"), NOW)
         coordinator.relay_to_user(report.format_notify(esc()))
         coordinator.forward_reply(7, "選 B", h)
-        t.on_report("done #7 " + URL, NOW)
+        t.on_forge(7, forge("done"), NOW)
         self.assertIsNotNone(gh)
         src = open(coordinator.__file__, encoding="utf-8").read()
         for bad in ("gh issue view", "gh pr diff", "gh pr view", '"gh"', "'gh'"):
@@ -159,7 +165,7 @@ class PersistAndHeartbeatTest(unittest.TestCase):
         import tempfile
         t = coordinator.StatusTable()
         t.dispatched(7, 1000)
-        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 1100)
+        t.on_forge(7, forge("done", "https://example.invalid/o/r/issues/7#issuecomment-1"), 1100)
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "status.json")
             t.save(path)
@@ -200,13 +206,13 @@ class PersistAndHeartbeatTest(unittest.TestCase):
         t.dispatched(7, 1000)
         t.check_stale(2000, timeout_s=600)
         t.pop_notification()
-        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 2100)
+        t.on_forge(7, forge("done", "https://example.invalid/o/r/issues/7#issuecomment-1"), 2100)
         self.assertEqual(t.rows[7]["state"], "完成")
 
     def test_finished_issue_never_stale(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1000)
-        t.on_report("done #7 https://example.invalid/o/r/issues/7#issuecomment-1", 1010)
+        t.on_forge(7, forge("done", "https://example.invalid/o/r/issues/7#issuecomment-1"), 1010)
         self.assertEqual(t.check_stale(99999, timeout_s=600), [])
 
 

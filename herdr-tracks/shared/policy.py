@@ -310,6 +310,25 @@ _HERDR_ID = re.compile(r"^w\d+:\w+$")                 # tab／pane id，例如 w
 _HERDR_NAME = re.compile(r"^i(\d+)(?:-[\w.-]+)?$")      # tab 標籤 i<n>、agent 名稱 i<n>-<kind>-<角色>
 
 
+NO_RETURN_REASON = ("lead 與 issue team 不回傳 coordinator（#371）：完成與上報只寫到 forge（交接留言與狀態標籤），"
+                    "coordinator 需要時自己查 forge；不得以 herdr 傳訊給 coordinator")
+
+
+def _no_coordinator_message(toks, issue, own_ids):
+    """非 unrestricted 角色傳訊的對象必須是自己 issue 的 agent 或 pane（#371）：`agent prompt` 的對象是 prompt 後第一個
+    非旗標參數，訊息內夾帶自己的名稱不算；`pane run` 的指令字串內不得再呼叫 herdr（避開範圍檢查）。回傳拒絕理由或 None。"""
+    if toks[1:3] == ["agent", "prompt"]:
+        target = next((t for t in toks[3:] if not t.startswith("-")), None)
+        if target is None:
+            return None   # 沒有對象：交給一般的「需要明確指定」檢查
+        m = _HERDR_NAME.match(target)
+        if not ((m and int(m.group(1)) == int(issue)) or (_HERDR_ID.match(target) and target in own_ids)):
+            return f"agent prompt 的對象 {target[:40]!r} 不是自己 issue 的 agent；{NO_RETURN_REASON}"
+    if toks[1:3] == ["pane", "run"] and any(re.search(r"\bherdr\b", t) for t in toks[3:]):
+        return f"pane run 內不得再呼叫 herdr；{NO_RETURN_REASON}"
+    return None
+
+
 def _herdr(pol, role, toks, ctx):
     """herdr 指令的範圍（#254）：政策檔 [herdr] unrestricted 的角色（coordinator、admin）不限；其他角色只能對
     自己 issue 的 tab、pane、agent 操作。自己的 issue 取自 ctx["issue"]（環境變數 HERDR_TRACKS_ISSUE），
@@ -329,6 +348,9 @@ def _herdr(pol, role, toks, ctx):
                         "要放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
                         "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
     own_ids = set(ctx.get("herdr_ids") or ())
+    no_return = _no_coordinator_message(toks, issue, own_ids)
+    if no_return:
+        return "deny", f"{scope}；{no_return}"
     own = foreign = 0
     for t in toks[2:]:
         if re.search(r"[$`]", t) and not re.search(r"\s", t):   # 目標來自變數展開，看不出指向誰

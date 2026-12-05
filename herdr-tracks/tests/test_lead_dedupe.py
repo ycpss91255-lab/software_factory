@@ -61,12 +61,12 @@ class EscalationDedupeTest(unittest.TestCase):
         self.assertEqual(len(io.comments), 1)
         self.assertEqual(io.log.count(("label", "needs-coordinator")), 1)
 
-    def test_second_run_still_notifies_the_coordinator(self):
+    def test_reruns_never_message_the_coordinator(self):
         io = DedupeIO([BAD, BAD])
         blocked_run(io)
         r = blocked_run(io)
         self.assertEqual(r["status"], "blocked")
-        self.assertEqual(len([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"]), 2)
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
 
     def test_a_different_blocker_still_gets_its_own_comment(self):
         io = DedupeIO([BAD, dict(BAD, feedback="另一個問題")])

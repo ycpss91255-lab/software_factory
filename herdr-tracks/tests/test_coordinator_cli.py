@@ -72,36 +72,17 @@ class DispatchTest(Env):
 
 
 class ReportTest(Env):
-    def test_report_updates_table_and_prints_notification(self):
-        coordinator.StatusTable().save(self.state)
+    """report --line 已移除（#371）：lead 不回傳 coordinator，任何回報行都拒絕、不動狀態表、不關閉。"""
+
+    def test_report_lines_are_refused_and_table_untouched(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(self.state)
-        rc, out = cli(["report", "--state", self.state, "--line", f"done #7 {URL}", "--no-close"], now=50)
-        self.assertEqual(rc, 0)
-        self.assertIn("#7 完成", out)
-        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "完成")
-
-    def test_escalation_labels_are_relayed_with_their_own_request(self):
-        for label, text in (("needs-decision", "需要你決定"), ("needs-info", "需要你補充資訊"), ("ready-for-human", "需要你處理")):
-            rc, out = cli(["report", "--state", self.state, "--line", f"{label} #7 {URL}"], now=50)
-            self.assertEqual(rc, 0, label)
-            self.assertIn(f"issue #7 {text}", out, label)
-            self.assertIn(URL, out)
-
-    def test_legacy_label_line_is_read_as_needs_decision(self):
-        rc, out = cli(["report", "--state", self.state, "--line", f"{report.LEGACY_LABELS[0]} #7 {URL}"], now=50)
-        self.assertEqual(rc, 0)
-        self.assertIn("issue #7 需要你決定", out)
-
-    def test_invalid_line_exit_1(self):
-        rc, out = cli(["report", "--state", self.state, "--line", "亂寫"], now=50)
-        self.assertEqual(rc, 1)
-
-    def test_notification_only_once(self):
-        cli(["report", "--state", self.state, "--line", f"done #7 {URL}", "--no-close"], now=50)
-        rc, out = cli(["status", "--state", self.state], now=60)
-        self.assertNotIn("通知", out)
+        for line in (f"done #7 {URL}", f"needs-decision #7 {URL}", f"{report.LEGACY_LABELS[0]} #7 {URL}", "亂寫"):
+            rc, out = cli(["report", "--state", self.state, "--line", line], now=50)
+            self.assertEqual(rc, 1, line)
+            self.assertIn("status --refresh", json.loads(out)["error"])
+            self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "進行中")
 
 
 class StatusTest(Env):
@@ -366,19 +347,19 @@ if __name__ == "__main__":
 
 
 class WatchNotifyTest(Env):
-    """#368：coordinator.py watch-notify 監看 <box>/notify.jsonl，每個新事件印一行（背景工作或 Monitor 以通知呈現）。"""
+    """#368：coordinator.py watch-notify 監看（#371 起 lead 不寫事件，只剩讀舊檔） <box>/notify.jsonl，每個新事件印一行（背景工作或 Monitor 以通知呈現）。"""
 
     def test_prints_new_events_once_and_resumes_from_offset(self):
         import notify_events
         box = os.path.join(self.tmp, ".box")
-        notify_events.append(box, "lead", "needs-decision #7 " + URL, now=1)
+        notify_events.append(box, "dashboard", "#7 疑似卡住", now=1)
         argv = ["watch-notify", "--ws", self.tmp, "--interval", "0", "--iterations", "1"]
         rc, out = cli(argv)
         self.assertEqual(rc, 0)
         lines = out.splitlines()
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith(notify_events.PREFIX))
-        self.assertTrue(lines[0].endswith("needs-decision #7 " + URL))
+        self.assertTrue(lines[0].endswith("疑似卡住 #7"))
         self.assertEqual(cli(argv), (0, ""))           # 記得讀到哪：重跑不重複
         notify_events.append(box, "dashboard", "#8 疑似異常", now=2)
         rc, out = cli(["watch-notify", "--box", box, "--interval", "0", "--iterations", "1"])

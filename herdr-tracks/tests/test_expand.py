@@ -380,7 +380,7 @@ class NoDuplicateLaunchTest(Env):
         self.fail_launch = {2}
         self.batch("1:a,2:b")
         t = coordinator.StatusTable.load(self.state)
-        t.on_report("needs-decision #1 https://example.test/c/1", 100)
+        t.on_forge(1, {"kind": "needs-decision", "handoff_url": "https://example.test/c/1"}, 100)
         t.save(self.state)
         self.fail_launch = set()
         _, out, _ = self.batch("1:a,2:b")

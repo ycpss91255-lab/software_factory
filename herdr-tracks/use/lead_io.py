@@ -118,7 +118,7 @@ class LeadIO:
         self._clock = clock or time.monotonic
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
-        self.box = box   # 通知事件寫在 <box>/notify.jsonl（#368）
+        self.box = box   # 只留給呼叫端參考；lead 不回傳 coordinator（#371），完成與上報只寫到 forge
         self._tmpdir = tmpdir
         self._env = None
         # 同一次工作（#216）：設了 branch 就只認 head 分支名等於它的 PR；ignore_prs 是已明確放棄的舊 PR 編號。
@@ -437,15 +437,6 @@ class LeadIO:
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
-
-    # ---- 通知 ----
-    def notify(self, line):
-        """通知 coordinator（#368）：事件追加到 <box>/notify.jsonl，由 coordinator 的 watch-notify 讀取；
-        不以 herdr agent prompt 打進 coordinator 的輸入框（會與使用者輸入無法區分）。"""
-        if not self.box:
-            raise GhError("未設定 box，無法寫入通知事件")
-        import notify_events
-        return notify_events.append(self.box, "lead", line)
 
     # ---- 委派給 workflow 的動作 ----
     def verify(self, issue):

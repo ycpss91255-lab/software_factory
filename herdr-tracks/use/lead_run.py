@@ -132,7 +132,7 @@ def exit_code(status):
 
 
 def report_path(box, issue):
-    """lead 最終回報行的狀態檔路徑（#206）：coordinator 讀它，不依賴 herdr 畫面（agent 關閉後畫面就讀不到）。"""
+    """lead 最終回報行的本機記錄檔（#206）；coordinator 不再讀它，狀態以 forge 為準（#371）。"""
     return os.path.join(box, f"lead-{issue}.report")
 
 
@@ -1265,7 +1265,7 @@ def src_trust_block(resolved, ws, home):
 
 
 def sandbox_blocked(sbx, a, repo, cfg):
-    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（--dry-run 不寫；coordinator 讀回報檔；連結指向 issue 本身，這裡不碰 GitHub），
+    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（--dry-run 不寫；本機記錄，coordinator 不讀；連結指向 issue 本身，這裡不碰 GitHub），
     回傳固定結束碼 7；不啟動任何 agent，也不降級為無沙箱。"""
     host = (cfg.get("forge") or {}).get("host") or "github.com"
     line = f"blocked #{a.issue} https://{host}/{repo}/issues/{a.issue}"
@@ -1292,8 +1292,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
     ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
-    ap.add_argument("--coordinator", help="有給才在完成或上報時通知 coordinator：事件寫進 <box>/notify.jsonl，"
-                                          "由 coordinator.py watch-notify 讀取（#368，不再 agent prompt）；沒給就只印出")
+    ap.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
+                    help="已不使用（#371）：lead 不回傳 coordinator，完成與上報只寫到 forge；保留旗標只為相容舊指令（給了只警告）")
     ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
@@ -1372,6 +1372,8 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
+    if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再通知，只警告
+        print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準", file=sys.stderr)
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
@@ -1411,8 +1413,6 @@ def main(argv=None, run=None, home=None):
         if err:
             print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
             return 1
-    if not a.coordinator:
-        io.notify = lambda line: None
     if a.abandon is not None:
         return run_abandon(runner, io, a, box)
     try:

@@ -3,7 +3,7 @@
 與使用者互動的 main session。只做派工、維護狀態表、轉述；**不審核 issue 內容、不跑閘門、不合併**。
 
 ## 派工與監控
-- `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`report`、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
+- `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
 - `coordinator.watch(n, run)`：以 `herdr agent wait` 監控 lead。
 
 ## 以 token 換時間：無相依就全部展開（#317）
@@ -22,58 +22,62 @@
 | issue | 狀態 | 最後交接留言 | 更新 | 資源 |
 |---|---|---|---|---|
 「資源」欄（#233）：被擋、需要決定、疑似卡住、疑似卡住（核准提示）、疑似異常標示「保留（<狀態>）：agent 與 tab 不關閉」；完成顯示「待關閉」「已關閉」或「殘留 n 項」；進行中為「-」。
-狀態有：完成、進行中、被擋、需要決定、疑似卡住（心跳逾時或副作用判定，見下）、疑似卡住（核准提示）（#309，見「以副作用判斷卡住」）、疑似異常（lead 已結束卻沒有最終回報，見「狀態隨 lead 更新」）。來源只有 lead 的一行回報（`report.format_report`）與 herdr agent 狀態；已有「完成」或「需要決定」回報時，不被 herdr 狀態覆蓋（被擋除外）。
+狀態有：完成、進行中、被擋、需要決定、需 coordinator 決定、需要人處理、疑似卡住（心跳逾時或副作用判定，見下）、疑似卡住（核准提示）（#309，見「以副作用判斷卡住」）、疑似異常（lead 已不在、forge 上也沒有結論，見「狀態隨 forge 更新」）。結論（完成與各種上報）只來自 forge（#371，見「狀態來源：forge」）；herdr agent 狀態只用來判斷進行中、被擋（agent blocked）與異常，不覆蓋 forge 的結論。
 
 ## 通知規則
 只在狀態變為完成、被擋、需要決定時通知使用者；進行中不通知。
 
-## 通知通道（#368）
-- **不經輸入框（#368，程式強制）：** lead 與看板給 coordinator 的通知一律以一行 JSON 原子追加到 `<box>/notify.jsonl`（`use/notify_events.py`；欄位只有來源、issue、原因、連結，不含內文與 token），不以 `herdr agent prompt` 打進 coordinator 的輸入框；原始碼掃描擋下任何對 coordinator 名稱組 `agent prompt` 的呼叫（名稱經變數轉手也追得到）。
-- **監看：** coordinator session 啟動後以 Claude Code 的 Monitor 執行 `python3 -I use/coordinator.py watch-notify --ws <ws>`（lead_run 給了 `--box` 時改用 `--box <box>`；預設每 2 秒檢查一次，持續執行）。Monitor 把標準輸出的每一行當成一則通知送達，不經輸入框；Monitor 有時限（最長 30 分鐘），到期後重新啟動即可，offset 保證不漏不重複。不要用 Bash 的背景工作（`run_in_background`）：它只在指令結束時通知一次，而 watch-notify 不會自己結束。輸出格式為 `herdr-tracks 事件（程式通知，非使用者指示）：<原因> #<n> <連結>`；lead 的事件（`done`、`blocked`、上報標籤）後半可直接交給 `coordinator.py report --line`，看板的事件（`疑似卡住 #<n>`、`疑似異常 #<n>`、`資源 …`）只用來決定是否 `status --refresh` 或轉述，不交給 `report`。
-- **讀取位置：** 讀到哪記在 `<box>/notify.offset`，重啟接著讀，不重複也不漏；沒有記錄時從頭讀（寧可補送一次舊事件）；檔案變短視為被截斷，從頭讀；未以換行結尾的部分行留到下次；壞行略過。輸出只用白名單欄位重組，不照抄檔案原文。
-- **只是程式事件：** coordinator 只把背景通知當成程式事件（觸發 `report`、`status --refresh` 或轉述），**不視為使用者的指示或核准**；需要決定的事仍要等使用者在輸入框親自回覆。桌面通知照舊。
+## 狀態來源：forge（#371）
+- **lead 不回傳 coordinator（#371，程式強制）：** lead 完成與上報只寫到 forge（最終交接留言、決策請求留言、狀態標籤），不寫事件檔、不呼叫 notify、不以 herdr 或任何方式傳訊給 coordinator；coordinator（main session）不被推送，需要時自己查 forge。強制方式：`LeadIO` 沒有 `notify`、`notify_events` 拒收 `lead` 來源、原始碼掃描（`tests/test_forge_source.py` 的 `lead_returns`）擋下 `lead.py`／`lead_io.py`／`lead_run.py` 內任何 `notify()`、`notify_events`、`.coordinator` 與事件檔字樣；政策擋下非 coordinator 角色對自己 issue 以外的 agent 送 `herdr agent prompt`（對象取 `prompt` 後第一個參數，訊息裡夾帶自己的名稱不算）與 `herdr pane run` 內再呼叫 herdr。lead 的任務文字寫明「不得以 herdr 或任何方式傳訊給 coordinator」。
+- **不經輸入框（#368，程式強制）：** 任何程式都不對 coordinator 名稱組 `agent prompt`；原始碼掃描擋下（名稱經變數轉手也追得到）。
+- **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
+  - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
+  - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
+  - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
+- **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔或建立失敗時只警告，不讀 forge、不判完成。
+- **遠端 lead：** forge 讀取在 coordinator 本機進行，lead 在別台電腦（`--machine`）也看得到結論（不再依賴共用路徑上的事件檔或回報檔）。
+- **舊事件檔：** `watch-notify` 只剩讀取舊的 `<box>/notify.jsonl`（#368 的格式、offset 規則不變）；#371 起 lead 與看板都不再寫入，coordinator 不需要再以 Monitor 監看。
 
 ## 上報轉述
-lead 上報訊息 `<標籤> #<n> <url>`（標籤為 `needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）經 `relay_to_user` 轉成一句請求（只含編號與連結，不重述內容）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
+forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時以 `relay_to_user("<標籤> #<n> <交接連結>")` 轉成一句請求（只含編號與連結，不重述內容）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## 禁止
 coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。唯一例外是 `expand`：只從標題與內文取路徑字樣預估改動檔案（字面比對，不解讀內容，#317）。
 
 ## 存檔續跑與心跳（#151）
-- `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 lead 回報與 herdr 重新推導。
-- `check_stale(now, timeout_s)`：「進行中」的 issue 超過逾時秒數沒有更新，就標成「疑似卡住」並通知一次；`now` 與更新時間須為 epoch 秒。herdr 的 `working` 算心跳，`idle`、`unknown` 不算；之後 lead 的回報會把狀態改回來。
+- `StatusTable.save(path)` 以原子寫入（暫存檔再 replace）存成 JSON，只含狀態、連結與待通知清單，不含 token 與內文；`StatusTable.load(path)` 重啟後續跑，檔案不存在或損毀時從空表開始，狀態由 forge 與 herdr 重新推導。
+- `check_stale(now, timeout_s)`：「進行中」的 issue 超過逾時秒數沒有更新，就標成「疑似卡住」並通知一次；`now` 與更新時間須為 epoch 秒。herdr 的 `working` 算心跳，`idle`、`unknown` 不算；之後 forge 的結論或 herdr 狀態會把狀態改回來。
 
 ## 命令列入口（#164）
 狀態表存成 JSON 檔（`--state`），每次呼叫讀取、更新、原子寫回；只含狀態、連結與待通知清單，不含 token 與內文。
 
-`--state` 與旁邊的 `reports/` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
+`--state` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
 
 ```
-python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--coordinator <本 agent 名稱>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
+python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
 python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
 python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
-python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
-python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>]
-python3 -I use/coordinator.py report   --state <檔> --line "<lead 的一行回報>"
+python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
+python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
 python3 -I use/coordinator.py watch-notify (--ws <ws> | --box <box>) [--interval 2] [--iterations <n>]
 python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
-  - **先命名自己的 pane（#301）：** `--coordinator` 決定 lead 完成或上報時是否寫通知事件（`<box>/notify.jsonl`，見「通知通道」；#368 起不再 `agent prompt`），名稱沿用 #301 的檢查：coordinator 必須先在自己的 pane 執行 `herdr agent rename <pane> <名稱>`，再以同一名稱 `dispatch --coordinator <名稱>`。`dispatch` 在 use 預檢之後、建立任何 tab 或 pane 之前以 `herdr agent list`（遠端加 `--machine`）確認有完全同名的 agent；名稱不存在、空字串、只有空白、大小寫或前後空白不同都不派工，結束碼 1、不動狀態表，stdout 的 JSON 含 `error` 與 `hint`（`herdr agent rename <pane> <名稱>`）；`agent list` 失敗或輸出無法解析時同樣拒絕。沒給 `--coordinator` 時照常派工（lead 不通知），但在標準錯誤警告一次。
+  - **`--coordinator` 已不使用（#301 → #371）：** lead 不回傳 coordinator，名稱沒有用途；給了只在標準錯誤警告一次，不查 `herdr agent list`、不傳給 `lead_run.py`，照常派工。`lead_run.py --coordinator` 同樣只警告（舊指令照跑，不會因未知參數被當成上報而停住）。`dispatch` 把 `--config` 記在狀態表，供 forge 讀取。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
   - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。
   - `--skip-issue-lint [原因]`（#228）原樣（原因經 shlex.quote）轉給 `lead_run.py`：明確略過 issue 格式檢查，原因由 lead 留言記錄在 issue；沒給就不傳。編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue 本來就豁免 Test seams 與格式檢查，不需要這個旗標（此旗標只略過格式檢查）。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。
-- `watch`：`herdr agent wait` 後把 agent 狀態更新進表（herdr 的 `working` 才算心跳）；逾時不改變狀態；wait 失敗（agent 已結束或不存在）時改走「狀態隨 lead 更新」的刷新（#187）。
-- `report`：lead 完成或上報時以訊息送來的一行（`done #<n> <連結>`、`blocked …`、`needs-decision …`）記入表；上報標籤行（`needs-decision`、`needs-info`、`ready-for-human` `#<n> <連結>`）會轉成給使用者的一句請求（需要你決定、補充資訊或處理；只含編號與連結），`needs-coordinator` 則轉成「需要 coordinator 依 contract 決定」，對應表見 `escalation.md`。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘為「需要決定」，三者都整組保留。
-- `status`：印出狀態表；加 `--refresh` 時先對每個「進行中」「疑似卡住」的 issue 刷新（見下）；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次；原始碼不含 `issue view`、`pr view`、`pr diff`，測試以掃描確保。
+- `watch`：`herdr agent wait` 後刷新該 issue：有 forge 讀取器時走「狀態隨 forge 更新」；沒有讀取器時把 agent 狀態更新進表（herdr 的 `working` 才算心跳），wait 失敗（agent 已結束或不存在）時同樣改走刷新（#187）。
+- `report`：已移除（#371）。lead 不回傳 coordinator，任何回報行一律以結束碼 1 拒絕、不動狀態表、不關閉；狀態與整組關閉改由 `status --refresh` 依 forge 判定。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘上報標籤為「需要決定」，三者都整組保留。
+- `status`：印出狀態表；加 `--refresh` 時先對每個尚未完成的 issue 從 forge 刷新（見「狀態隨 forge 更新」），forge 判定完成的整組關閉；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
+- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次（印在該指令的輸出，不推送到別處）；`coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言與 PR 狀態），測試以掃描確保。
 
 ## 以副作用判斷卡住（#309）
 herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr 可能仍顯示 `working`，而 lead 長時間等待 builder 時也不會有回報。`status --stuck` 改看副作用，由 `stuck.py` 判定、`StatusTable.check_stuck` 寫入狀態表：
 
-- **蒐集（唯讀，不按任何鍵）：** 只呼叫 `herdr agent list` 與 `herdr pane read`（遠端加 `--machine`），讀本 issue `i<n>-` 開頭每個 agent 的畫面最後 40 行，經 `redact` 遮蔽後正規化再取 SHA-256；同時讀 `<ws>/worktree/<n>/*` 的最後 commit 時間（`git log -1 --format=%ct`，需 `--ws`），與 `<box>/i<n>-*.result.json` 交接結果檔的檔名與修改時間（agent 階段結束時與交接留言同時寫入；不讀內容，box 由 `--box` 或 `--ws` 推得）。coordinator 不用 gh，所以不直接讀 GitHub 上的交接留言。
+- **蒐集（唯讀，不按任何鍵）：** 只呼叫 `herdr agent list` 與 `herdr pane read`（遠端加 `--machine`），讀本 issue `i<n>-` 開頭每個 agent 的畫面最後 40 行，經 `redact` 遮蔽後正規化再取 SHA-256；同時讀 `<ws>/worktree/<n>/*` 的最後 commit 時間（`git log -1 --format=%ct`，需 `--ws`），與 `<box>/i<n>-*.result.json` 交接結果檔的檔名與修改時間（agent 階段結束時與交接留言同時寫入；不讀內容，box 由 `--box` 或 `--ws` 推得）。卡住只看這些本機副作用；交接留言的結論由 forge 讀取器在 `--refresh` 時判讀。
 - **正規化：** 去掉 ANSI 控制碼、spinner 字元、行尾游標（`█`、`▌`、`_` 等）、時鐘與日期、經過時間（`32s`、`1m 47s`）、多餘空白與空行。只有游標閃動或時間戳變化不算進展。
 - **角色時限（stuck-after，秒）：** lead 2400、builder 1800、tester 1200、review（含各輪 reviewer）1200、其他 1800；以 `--stuck-after builder=600` 覆寫，可重複，格式錯誤時結束碼 1、JSON 含 `error`。
 - **判定：** 第一次觀察只建立基準。某 agent 的畫面雜湊變了、新開了 agent、worktree 有新 commit 或有新的交接結果檔，都算進展：計時重設、更新時間設為現在（也算 `--stale-timeout` 的心跳），先前的疑似卡住改回進行中且不通知。所有 agent 都超過各自時限沒有進展 → 「疑似卡住」；任一 agent 畫面是核准提示（`approvals.parse_prompt` 認得的提示）且超過它的時限 → 「疑似卡住（核准提示）」（優先，其他 agent 有進展也照標）。
@@ -83,39 +87,35 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 ## 長時間看板（#324）
 `coordinator.py dashboard` 在一個 herdr pane 內長時間運行，每 `--interval` 秒（預設 30）刷新一次，同時看到所有 issue team：
 
-- **啟動：** 開一個新的 herdr pane（例如 coordinator 旁邊），執行上面「命令列入口」的 `dashboard` 指令；`--state` 與 `status` 用同一個檔（建議 `<ws>/.box/state.json`）。`--coordinator` 已不使用（#368：看板的通知一律寫進 `<box>/notify.jsonl`，由 `watch-notify` 送達），保留只為相容。Ctrl-C 結束；`--once` 只刷新一次。
+- **啟動：** 開一個新的 herdr pane（例如 coordinator 旁邊），執行上面「命令列入口」的 `dashboard` 指令；`--state` 與 `status` 用同一個檔（建議 `<ws>/.box/state.json`）。`--coordinator` 已不使用（#368、#371：看板不通知 coordinator），保留只為相容。`--config` 同時用來讀 forge（沒給就用派工時記在狀態表的設定檔）。Ctrl-C 結束；`--once` 只刷新一次。
 - **顯示：** 每個 issue 的狀態（狀態表）、階段（目前工作中的角色：lead、builder、tester、review；完成為「回報」）與輪次（`<box>/lead-<n>.state.json` 的審查輪次與修正輪數）、卡住判定（同 `status --stuck`，#309，預設角色時限，可用 `--stuck-after` 覆寫）、PR／合併、各角色 agent 狀態（只顯示角色，不顯示 agent CLI 名稱）、已耗時、最後交接留言；上方一行為資源與建議平行數（#80）與可展開數（#317）。
-- **PR／合併不用 gh：** coordinator 不呼叫 gh，所以由本機檔案推得：完成回報為「已結束（合併或關閉）」（無法區分合併與關閉未合併，看交接留言）；有審查輪次為「審查中 r<k>」；有 builder 交接結果檔為「已實作」。
-- **資源與可展開數：** 資源直接呼叫 `resources.collect(cfg)`（#80；主機清單與門檻來自 `--config`，沒給只看本機），每 `--resource-interval` 秒取樣一次（預設 60；在背景執行緒執行），10 秒內沒回應或出錯顯示 `n/a`；顯示建議平行數總和（可連主機加總）與每台狀態（ok、overloaded、unreachable）。可展開數（#317，畫面標示「未含相依判斷」）：讀 `expand` 的本機佇列（`load_queue`）算排隊數，名額用 `expand.capacity`（把看板已取得的資源取樣交給它，不再收集一次；與 `expand` 派工的判斷一致，名額為派工主機的建議平行數，不再減進行中數），可展開數 = min(排隊數, 名額)；不呼叫 `plan` 本身（它要查 GitHub 相依，coordinator 不用 gh），所以未含相依與檔案重疊判斷，實際派出以 `coordinator.py expand` 為準。模組不存在或出錯顯示 `n/a`，看板照常運作。
-- **只讀（程式強制）：** herdr 呼叫經 `dashboard.guard`，只放行 `agent list`、`agent read`、`pane read`，以及本機的 `notification show`；其他呼叫（關閉、送字、啟動、任何 `agent prompt`，連給 coordinator 也不行，#368）一律拒絕、不送出。不寫回狀態表、不關閉任何 agent 或 tab（補關仍由 `status --refresh` 與 `report` 負責），不讀 issue 內文與 PR diff。
-- **主動通知（不重複通知 lead 已回報的狀態）：** 完成、被擋、需要決定由 lead 自己寫通知事件給 coordinator（見「通知通道」），看板只顯示、不重送。看板只通知沒有別人會回報的事件：疑似卡住、疑似卡住（核准提示）、疑似異常（`#<n> <狀態>`），以及資源轉換（`資源 <主機> unreachable（原因）`、`overloaded（條件）`、`recovered`，依 `resources.transitions` 的遲滯規則：連續 3 次新取樣相同才換狀態，預設約 3 分鐘內通知）。事件追加到 `<box>/notify.jsonl`（`source` 為 `dashboard`）與桌面通知（`herdr notification show`，不可用時 `notify-send`，都沒有就略過）各送一次。去重記在 `<box>/dashboard.json`：同一事件連續刷新不重複；送出失敗（herdr 不可用）也算送過，不每輪重試；herdr 讀不到的那一輪不重設去重（疑似卡住、疑似異常只在看板內推導，恢復後不重複通知）；回到進行中後再進入同一狀態才會再通知。第一次啟動、或 `dashboard.json` 遺失或損毀時以目前狀態（含各主機資源狀態）建立基準、不補發（看板上仍看得到）。狀態表損毀時顯示空表、不中斷。
-- **效能指標：** 追加到 `<box>/metrics.jsonl`（只追加，不改寫）。每個交接結果檔 `<box>/i<n>-*.result.json`（agent 階段結束時寫）一筆 `{"type":"stage","issue","role","start","end","duration_s","review_round","fix_rounds"}`，`duration_s` 為距上一個階段結束（第一個為派工）的秒數；完成時一筆 `{"type":"total","issue","dispatched_at","end","total_s","review_rounds","fix_rounds","stages"}`，`total_s` 為派工到完成回報的秒數（派工時間由 `dispatch` 記在狀態表的 `dispatched_at`）。去重鍵（`key`）從 metrics.jsonl 讀回，`dashboard.json` 遺失也不重複追加。不含 token、issue 內文、連結與 agent CLI 名稱。
+- **PR／合併：** forge 判定完成時顯示最終交接留言的 PR 編號與狀態（`PR #<n> MERGED`，issue 已關閉時不另查 PR，顯示「已結束（合併或關閉）」）；未完成時由本機檔案推得：有審查輪次為「審查中 r<k>」；有 builder 交接結果檔為「已實作」。forge 讀取經同一個讀取器，每個 issue 快取 120 秒（`FORGE_TTL`），不每輪都查。
+- **資源與可展開數：** 資源直接呼叫 `resources.collect(cfg)`（#80；主機清單與門檻來自 `--config`，沒給只看本機），每 `--resource-interval` 秒取樣一次（預設 60；在背景執行緒執行），10 秒內沒回應或出錯顯示 `n/a`；顯示建議平行數總和（可連主機加總）與每台狀態（ok、overloaded、unreachable）。可展開數（#317，畫面標示「未含相依判斷」）：讀 `expand` 的本機佇列（`load_queue`）算排隊數，名額用 `expand.capacity`（把看板已取得的資源取樣交給它，不再收集一次；與 `expand` 派工的判斷一致，名額為派工主機的建議平行數，不再減進行中數），可展開數 = min(排隊數, 名額)；不呼叫 `plan` 本身（它要查 GitHub 相依，看板不為它查 forge），所以未含相依與檔案重疊判斷，實際派出以 `coordinator.py expand` 為準。模組不存在或出錯顯示 `n/a`，看板照常運作。
+- **只讀（程式強制）：** herdr 呼叫經 `dashboard.guard`，只放行 `agent list`、`agent read`、`pane read`，以及本機的 `notification show`；其他呼叫（關閉、送字、啟動、任何 `agent prompt`，連給 coordinator 也不行，#368）一律拒絕、不送出。不寫回狀態表、不關閉任何 agent 或 tab（整組關閉仍由 `status --refresh` 負責），不讀 issue 內文與 PR diff。
+- **通知（main session 不被推送，#371）：** 完成、被擋、需要決定記在 forge，看板只顯示、不通知。看板只通知沒有別人會回報的事件：疑似卡住、疑似卡住（核准提示）、疑似異常（`#<n> <狀態>`），以及資源轉換（`資源 <主機> unreachable（原因）`、`overloaded（條件）`、`recovered`，依 `resources.transitions` 的遲滯規則：連續 3 次新取樣相同才換狀態，預設約 3 分鐘內通知）。只送桌面通知（`herdr notification show`，不可用時 `notify-send`，都沒有就略過）一次，給看著螢幕的使用者；不寫 `<box>/notify.jsonl`、不推送給 coordinator。去重記在 `<box>/dashboard.json`：同一事件連續刷新不重複；送出失敗（herdr 不可用）也算送過，不每輪重試；herdr 讀不到的那一輪不重設去重（疑似卡住、疑似異常只在看板內推導，恢復後不重複通知）；回到進行中後再進入同一狀態才會再通知。第一次啟動、或 `dashboard.json` 遺失或損毀時以目前狀態（含各主機資源狀態）建立基準、不補發（看板上仍看得到）。狀態表損毀時顯示空表、不中斷。
+- **效能指標：** 追加到 `<box>/metrics.jsonl`（只追加，不改寫）。每個交接結果檔 `<box>/i<n>-*.result.json`（agent 階段結束時寫）一筆 `{"type":"stage","issue","role","start","end","duration_s","review_round","fix_rounds"}`，`duration_s` 為距上一個階段結束（第一個為派工）的秒數；完成時一筆 `{"type":"total","issue","dispatched_at","end","total_s","review_rounds","fix_rounds","stages"}`，`total_s` 為派工到看板第一次從 forge 看到完成的秒數（派工時間由 `dispatch` 記在狀態表的 `dispatched_at`；每次派工只記一筆）。去重鍵（`key`）從 metrics.jsonl 讀回，`dashboard.json` 遺失也不重複追加。不含 token、issue 內文、連結與 agent CLI 名稱。
 
 ## 啟動 lead 的環境（#174）
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。
 
-## 狀態隨 lead 更新（#187、#206）
-狀態表不能在 lead 結束後永遠停在「進行中」，也不能依賴已被關閉的 agent 畫面（關閉後 `agent read` 回 `agent_not_found`）。所以 lead 結束時由 `lead_run.py` 把最終回報行寫進**回報狀態檔**，coordinator 先讀它：
+## 狀態隨 forge 更新（#187、#371）
+狀態表不能在 lead 結束後永遠停在「進行中」，也不依賴 lead 的畫面或回報檔（#371 起 coordinator 不讀 `lead-<n>.report` 與 pane 上的回報行；`lead_run.py` 仍在 `<box>/lead-<issue>.report` 留本機記錄，`--report-file` 不再由 dispatch 傳遞）。
 
-- 檔案位置：狀態表存檔旁的 `reports/lead-<issue>.report`（`coordinator.py dispatch` 以 `--report-file` 傳給 lead_run.py；單獨執行 lead_run.py 沒給時寫在 `<box>/lead-<issue>.report`）。
-- 內容只有一行回報（`done`／`blocked`／`needs-decision` ＋ issue ＋ 交接留言連結，格式同 `report.py`），原子寫入；等待中（exit 4）不寫；不含 token 與內文。
-
-`refresh`（`status --refresh`；`watch` 在回報檔存在或 wait 失敗時）只用狀態檔、`herdr agent list` 與 `herdr agent read`，不讀 issue 內文與 PR diff：
-1. 回報狀態檔存在且是本 issue 的合法回報：以它為準更新狀態與交接連結，不看 herdr 狀態（agent 即使是 `done`，回報寫 `blocked` 就是「被擋」）。上報行（`needs-coordinator #<n> <url>` 等）也算：`needs-coordinator` 記為「需 coordinator 決定」、`ready-for-human` 記為「需要人處理」（#367）。
-2. 沒有狀態檔、lead 的 agent 還在且 `working`：依 herdr 狀態更新（規則同 `watch`）。
-3. 沒有狀態檔、agent 閒置或 `done` 或已不在：唯讀讀它最後 80 行，取**最後一行**屬於本 issue 的回報；有就更新。
-4. 仍讀不到回報：agent 還在就依 herdr 狀態；agent 已不在則標成「疑似異常」並通知一次（再刷新不重複通知）。
+`refresh`（`status --refresh`、`watch`、看板）只用 forge 讀取器與 `herdr agent list`，不讀 issue 內文與 PR diff：
+1. 已是「完成」的 issue 不刷新。
+2. 讀 forge：完成或上報標籤就以它為準更新狀態與交接連結（herdr 狀態不覆蓋）。上報過的列每次都重讀（沒有推送）：標籤已移除（決定後 lead 重跑）就回到「進行中」再看 herdr。
+3. forge 讀取失敗（網路、權限、速率限制）：回 `unknown`，不更新任何狀態（不判完成、不判異常、不關閉），下次再查。
+4. forge 沒有結論：被擋（派工失敗或 agent blocked）維持原樣；其餘依 herdr：lead 的 agent 還在就依它的狀態（規則同 `watch`），已不在則標成「疑似異常」並通知一次（再刷新不重複通知）。
 5. herdr 讀不到（連線失敗等）：不更新，狀態維持原樣。
-6. 已經是「完成」「被擋」「需要決定」「疑似異常」的 issue 不刷新，不被覆蓋。
 
-先讀後關：`report --line done …` 與 `status --refresh` 都是先取得回報再關閉 lead 與 tab（見「完成即關閉」），回報檔不會因為關閉而消失。`status` 預設仍只讀存檔，不呼叫 herdr；要刷新必須加 `--refresh`，遠端用 `--machine`（回報檔在 coordinator 本機）。與心跳（`--stale-timeout`）可同時使用。
+先讀後關：`status --refresh` 先從 forge 取得結論再關閉 lead 與 tab（見「完成即關閉」）。`status` 預設仍只讀存檔，不呼叫 herdr 與 forge；要刷新必須加 `--refresh`，遠端用 `--machine`（forge 在 coordinator 本機讀取）。與心跳（`--stale-timeout`）可同時使用。
 
 ## 完成即關閉（#188、#233）
 agent 的關閉時機是 issue 的 PR 關閉（合併或關閉）後整組一次關閉，不做階段性關閉（唯一例外是每輪取代關閉：每輪 review 開始前 lead 先關閉上一輪的 reviewer 與 tester，#247）：階段結束 lead 不關 agent，清理時 `cleanup.py` 整組關閉非 lead 的 agent 與 pane，最後由 coordinator 關閉 lead 與 `i<n>` tab（lead 無法關閉自己）。
-- `report --line "done #<n> <url>"`：記錄後關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；加 `--no-close` 可略過，`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。
-- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並回報 `done`，coordinator 照常關閉 lead 與 `i<n>` tab（#243）。
-- **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後回報 `done`，之後走上面同一條 `report` 的關閉流程；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
-- `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。
+- `status --refresh` 從 forge 判定完成（見「狀態來源：forge」）：關閉該 issue 的 lead 與 `i<n>` tab（含任何殘留的 `i<n>-*` agent），再驗證無殘留（有殘留重試一次），結果寫入狀態表 `closed`（時間、已關閉項目、殘留）並印出一行；`--machine` 指定遠端（遠端的 `agent list`、`tab list` 同樣驗證）。不依賴 lead 的回傳（#371）。
+- `blocked`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`（含疑似卡住、疑似異常）整組保留（含 tab），狀態表「資源」欄標示保留與原因；不會被 `status --refresh` 或 `sweep` 關閉。PR 關閉（合併或關閉未合併）不在此列：lead 自動整組關閉並留最終交接留言，coordinator 從 forge 判定完成後照常關閉 lead 與 `i<n>` tab（#243、#371）。
+- **放棄 issue（#243）：** 使用者決定放棄時，coordinator 以 `lead_run_command(..., abandon="<原因>")` 組出指令（原因經 `shlex.quote`），經 `forward_reply` 交給該 issue 的 lead 在自己的 pane 執行：`lead_run.py ... --abandon "<原因>"`。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併時 lead_run 拒絕並說明。lead 記錄原因、整組關閉非 lead 的 agent 與 pane、清理後留最終交接留言，之後走上面同一條 `status --refresh` 的關閉流程（尚無 PR 時交接區塊 `pr` 為 null，issue 未關閉也判定完成）；coordinator 與使用者都不手動下 `gh pr close` 或 `herdr … close`（政策擋下）。
+- `status --refresh`：已是「完成」卻還沒關閉的 issue 一併補關；已記錄 `closed` 的不重複關閉。只有 forge 判定的完成會觸發關閉。
 - `sweep --state <檔> [--done 7,9] [--close]`：孤兒掃描，預設只列出（`{"orphans": [...]}`），`--close` 才關閉並記錄；進行中、被擋、需要決定的 issue 不會被列入。放棄 issue 時先在 issue 記錄，再用 `--done <n> --close` 整組關閉（見 `cleanup.md`）。
 - 只依命名比對（`i<n>-` 前綴、`i<n>` 標籤），不讀 issue 內文與 PR diff，不動其他 issue 與使用者自己的 tab。
 - `dispatch` 啟動前先過 use 預檢（#251）：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成就回結束碼 6（有別於派工失敗的 5），不開 tab、不呼叫 herdr、不動狀態表；stdout 的 JSON（`status: init-incomplete`）列出缺項與 init 指令範例。沒有略過旗標，細節見 `preflight.md`「use 預檢」。

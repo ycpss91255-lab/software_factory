@@ -137,12 +137,12 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertIn(("label", "ready-for-human"), io.log)
         self.assertTrue(res["report"].startswith("ready-for-human"))
 
-    def test_failing_comment_does_not_stop_label_and_notify(self):
+    def test_failing_comment_does_not_stop_label(self):
         io = FakeIO([decision("seam_change")], fail={"comment"})
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "needs-decision")
         self.assertIn(("label", "needs-info"), io.log)
-        self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
         self.assertIn("comment", res["incomplete"])
 
 
@@ -167,7 +167,7 @@ class RunIssueSafeTest(unittest.TestCase):
         self.assertEqual(len(io.comments), 1)
         self.assertIn("RuntimeError", io.comments[0])
         self.assertIn(("label", "needs-coordinator"), io.log)   # 工具缺陷由 coordinator 分流（#367）
-        self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
 
     def test_exception_message_with_pii_is_not_posted(self):
         io = FakeIO([RuntimeError("讀不到 " + HOME_PATH + "/x")])
@@ -180,7 +180,7 @@ class RunIssueSafeTest(unittest.TestCase):
         io = FakeIO([RuntimeError("boom")], fail={"comment", "add_label", "notify", "issue_url"})
         res, err = self.go(io)
         self.assertEqual(res["status"], "blocked")
-        self.assertEqual(sorted(res["incomplete"]), ["comment", "issue_url", "label", "notify"])
+        self.assertEqual(sorted(res["incomplete"]), ["comment", "issue_url", "label"])
 
     def test_passthrough_exceptions_are_reraised(self):
         class Wait(Exception):

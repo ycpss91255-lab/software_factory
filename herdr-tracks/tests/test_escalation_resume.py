@@ -396,7 +396,8 @@ class RecordDecisionTest(unittest.TestCase):
 
 
 class NotifyDiagnosticTest(unittest.TestCase):
-    """incomplete 列出 notify 時要留得下原因（#296 調查）：記錄步驟失敗的原因（已遮蔽）寫到標準錯誤，結果照常回傳。"""
+    """incomplete 列出步驟時要留得下原因（#296 調查）：記錄步驟失敗的原因（已遮蔽）寫到標準錯誤，結果照常回傳。
+    #371 起 lead 不再 notify，改以加標籤失敗驗證同一個機制。"""
 
     class IO:
         def __init__(self, err):
@@ -409,22 +410,19 @@ class NotifyDiagnosticTest(unittest.TestCase):
             return "https://example.test/c/1"
 
         def add_label(self, issue, label):
-            pass
-
-        def notify(self, line):
             raise self.err
 
-    def test_notify_failure_reason_goes_to_stderr_redacted(self):
+    def test_record_step_failure_reason_goes_to_stderr_redacted(self):
         import lead as lead_mod
         from contextlib import redirect_stderr
         tok = "ghp_" + "A" * 36
-        err = RuntimeError('herdr agent prompt 失敗：{"error":{"code":"agent_not_found"}} ' + tok)
+        err = RuntimeError('gh issue edit 失敗：{"error":{"code":"agent_not_found"}} ' + tok)
         buf = io.StringIO()
         with redirect_stderr(buf):
             res = lead_mod._escalate(7, self.IO(err), {"kind": "unrecoverable", "question": "builder 無法完成：x"})
-        self.assertEqual(res["incomplete"], ["notify"])
+        self.assertEqual(res["incomplete"], ["label"])
         text = buf.getvalue()
-        self.assertIn("notify", text)
+        self.assertIn("label", text)
         self.assertIn("agent_not_found", text)
         self.assertNotIn(tok, text)
 

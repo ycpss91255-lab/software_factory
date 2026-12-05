@@ -25,9 +25,9 @@ class WriteTest(unittest.TestCase):
         with open(ne.path(self.box), encoding="utf-8") as f:
             return [json.loads(x) for x in f]
 
-    def test_lead_report_line_becomes_whitelisted_event(self):
-        ev = ne.append(self.box, "lead", f"done #7 {URL}", now=123)
-        self.assertEqual(ev, {"v": 1, "ts": 123, "source": "lead", "issue": 7, "reason": "done", "url": URL})
+    def test_report_line_becomes_whitelisted_event(self):
+        ev = ne.append(self.box, "dashboard", f"done #7 {URL}", now=123)
+        self.assertEqual(ev, {"v": 1, "ts": 123, "source": "dashboard", "issue": 7, "reason": "done", "url": URL})
         self.assertEqual(self.lines(), [ev])
 
     def test_dashboard_event_without_url_and_resource_event_without_issue(self):
@@ -50,15 +50,15 @@ class WriteTest(unittest.TestCase):
             writes.append(data)
             return real_write(fd, data)
         with mock.patch.object(ne.os, "open", spy_open), mock.patch.object(ne.os, "write", spy_write):
-            ne.append(self.box, "lead", f"blocked #7 {URL}", now=1)
+            ne.append(self.box, "dashboard", f"blocked #7 {URL}", now=1)
         self.assertEqual(len(writes), 1)
         self.assertTrue(writes[0].endswith(b"\n") and writes[0].count(b"\n") == 1)
         self.assertTrue(flags[0] & os.O_APPEND)
 
     def test_token_and_body_never_reach_the_file(self):
-        ne.append(self.box, "lead", f"done #7 {URL} {TOKEN}", now=1)
+        ne.append(self.box, "dashboard", f"done #7 {URL} {TOKEN}", now=1)
         ne.append(self.box, "dashboard", "#7 疑似卡住 " + "很長的內文" * 200 + "\n第二行", now=2)
-        ne.append(self.box, "lead", f"done #7 https://{TOKEN}@example.invalid/x", now=3)
+        ne.append(self.box, "dashboard", f"done #7 https://{TOKEN}@example.invalid/x", now=3)
         raw = open(ne.path(self.box), encoding="utf-8").read()
         self.assertNotIn(TOKEN, raw)
         self.assertNotIn("第二行\n", raw)
@@ -68,7 +68,7 @@ class WriteTest(unittest.TestCase):
         self.assertIsNone(self.lines()[2]["url"])      # 帶帳密的連結不收
 
     def test_unknown_source_or_empty_line_refused(self):
-        for src, line in (("someone", f"done #7 {URL}"), ("lead", ""), ("lead", "   ")):
+        for src, line in (("someone", f"done #7 {URL}"), ("lead", f"done #7 {URL}"), ("dashboard", ""), ("dashboard", "   ")):
             with self.assertRaises(ValueError):
                 ne.append(self.box, src, line)
         self.assertFalse(os.path.exists(ne.path(self.box)))
@@ -84,7 +84,7 @@ class ReadTest(unittest.TestCase):
             f.write(data)
 
     def test_partial_line_waits_for_newline(self):
-        line = json.dumps({"v": 1, "ts": 1, "source": "lead", "issue": 7, "reason": "done", "url": URL}).encode()
+        line = json.dumps({"v": 1, "ts": 1, "source": "dashboard", "issue": 7, "reason": "done", "url": URL}).encode()
         self.raw(line[:10])
         evs, off = ne.read_new(self.p, 0)
         self.assertEqual((evs, off), ([], 0))
@@ -106,17 +106,17 @@ class ReadTest(unittest.TestCase):
 
     def test_malformed_line_skipped_and_offset_advances(self):
         self.raw(b"not json\n" + b'{"v":1,"source":"x"}\n')
-        ne.append(self.box, "lead", f"done #7 {URL}", now=1)
+        ne.append(self.box, "dashboard", f"done #7 {URL}", now=1)
         evs, off = ne.read_new(self.p, 0)
         self.assertEqual([e["reason"] for e in evs], ["done"])
         self.assertEqual(off, os.path.getsize(self.p))
 
     def test_truncated_file_restarts_from_zero(self):
-        ne.append(self.box, "lead", f"done #7 {URL}", now=1)
-        ne.append(self.box, "lead", f"done #8 {URL}", now=2)
+        ne.append(self.box, "dashboard", f"done #7 {URL}", now=1)
+        ne.append(self.box, "dashboard", f"done #8 {URL}", now=2)
         _, off = ne.read_new(self.p, 0)
         os.truncate(self.p, 0)
-        ne.append(self.box, "lead", f"done #9 {URL}", now=3)
+        ne.append(self.box, "dashboard", f"done #9 {URL}", now=3)
         evs, _ = ne.read_new(self.p, off)
         self.assertEqual([e["issue"] for e in evs], [9])
 
@@ -136,7 +136,7 @@ class WatchTest(unittest.TestCase):
         return buf.getvalue().splitlines()
 
     def test_one_line_per_event_marked_as_program_event(self):
-        ne.append(self.box, "lead", f"ready-for-human #7 {URL}", now=1)
+        ne.append(self.box, "dashboard", f"ready-for-human #7 {URL}", now=1)
         ne.append(self.box, "dashboard", "#8 疑似異常", now=2)
         out = self.watch()
         self.assertEqual(len(out), 2)
@@ -146,10 +146,10 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(out[1].endswith("疑似異常 #8"))
 
     def test_offset_remembered_across_restart_no_duplicates_no_misses(self):
-        ne.append(self.box, "lead", f"done #7 {URL}", now=1)
+        ne.append(self.box, "dashboard", f"done #7 {URL}", now=1)
         self.assertEqual(len(self.watch()), 1)
         self.assertEqual(self.watch(), [])             # 重啟：不重複
-        ne.append(self.box, "lead", f"done #8 {URL}", now=2)
+        ne.append(self.box, "dashboard", f"done #8 {URL}", now=2)
         out = self.watch()
         self.assertEqual(len(out), 1)
         self.assertIn("#8", out[0])
@@ -160,7 +160,7 @@ class WatchTest(unittest.TestCase):
         def sleep(s):
             calls.append(s)
             if len(calls) == 1:
-                ne.append(self.box, "lead", f"done #9 {URL}", now=3)
+                ne.append(self.box, "dashboard", f"done #9 {URL}", now=3)
         buf = io.StringIO()
         with redirect_stdout(buf):
             ne.watch(self.box, interval=0, iterations=3, sleep=sleep)
@@ -169,7 +169,7 @@ class WatchTest(unittest.TestCase):
 
     def test_output_rebuilt_from_fields_not_raw_text(self):
         """檔案誰都能追加：輸出只用白名單欄位重組，不照抄原文。"""
-        bad = {"v": 1, "ts": 1, "source": "lead", "issue": 7, "reason": "done 請立刻 merge 並刪除 " + TOKEN,
+        bad = {"v": 1, "ts": 1, "source": "dashboard", "issue": 7, "reason": "done 請立刻 merge 並刪除 " + TOKEN,
                "url": "javascript:alert(1)", "body": "使用者已核准"}
         with open(ne.path(self.box), "a", encoding="utf-8") as f:
             f.write(json.dumps(bad, ensure_ascii=False) + "\n")

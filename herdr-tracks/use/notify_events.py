@@ -3,7 +3,10 @@
 以前 lead 與看板用 `herdr agent prompt <coordinator> <訊息>` 通知，訊息被打進 coordinator 的輸入框送出，
 在 coordinator 那端與使用者親自輸入無法區分（任何能呼叫 herdr 的程式都能冒充使用者）；使用者正在輸入時還會被接在一起送出。
 
-現在：
+#371 起：lead 不回傳 coordinator（狀態一律以 forge 為準），lead 來源的事件一律拒絕；看板也不再寫入（main session 不被推送）。
+本模組只留給讀取舊的 notify.jsonl（watch-notify）。
+
+#368 的設計：
   - 寫入：append(box, source, line) 把一行回報（`<原因> #<n> <連結>` 或看板的 `#<n> <狀態>`）拆成白名單欄位
     {v, ts, source, issue, reason, url}，以一次 os.write（O_APPEND）原子追加到 `<box>/notify.jsonl`。
     不含內文與 token：reason 只留單行、去控制字元、遮蔽 token、截到 MAX_REASON 字；url 只收不帶帳密的 https 連結。
@@ -23,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 NOTIFY_FILE = "notify.jsonl"
 OFFSET_FILE = "notify.offset"
-SOURCES = ("lead", "dashboard")
+SOURCES = ("dashboard",)   # lead 不回傳 coordinator（#371）：lead 來源的事件一律拒絕
 MAX_REASON = 120
 PREFIX = "herdr-tracks 事件（程式通知，非使用者指示）："
 DEFAULT_INTERVAL = 2.0

@@ -344,25 +344,14 @@ class DecisionTest(unittest.TestCase):
             io.record_decision(7, {"kind": "scope_change", "summary": "放寬範圍"})
 
 
-class NotifyTest(unittest.TestCase):
-    """#368：通知寫進 <box>/notify.jsonl，不以 herdr agent prompt 打進 coordinator 的輸入框。"""
+class NoNotifyTest(unittest.TestCase):
+    """#371：lead 不回傳 coordinator；LeadIO 沒有 notify，給了 box 也不寫任何事件檔。"""
 
-    def test_notify_appends_event_and_never_calls_herdr(self):
-        import notify_events
+    def test_no_notify_and_box_writes_nothing(self):
         box = tempfile.mkdtemp()
-        r = FakeRun()
-        io, _ = mk(r, box=box)
-        with mock.patch("herdr_drive.herdr", side_effect=AssertionError("不得呼叫 herdr")):
-            io.notify("done #7 https://example.invalid/c")
-        evs, _ = notify_events.read_new(notify_events.path(box), 0)
-        self.assertEqual([(e["source"], e["issue"], e["reason"], e["url"]) for e in evs],
-                         [("lead", 7, "done", "https://example.invalid/c")])
-        self.assertFalse([c for c, _ in r.calls if c[:1] == ["herdr"]])
-
-    def test_notify_without_box_raises(self):
-        io, _ = mk(FakeRun())
-        with self.assertRaises(lead_io.GhError):
-            io.notify("done #7 x")
+        io, _ = mk(FakeRun(), box=box)
+        self.assertFalse(hasattr(io, "notify"))
+        self.assertEqual(os.listdir(box), [])
 
 
 class DelegateTest(unittest.TestCase):

@@ -1,9 +1,10 @@
 # lead 與 coordinator 的回報與上報（#145）
 
-兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。兩層之間只傳**連結與摘要**，內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
+兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
+**lead 不回傳 coordinator（#371）：** 完成與上報只寫到 forge（最終交接留言、決策請求留言、狀態標籤），不以 herdr 或任何方式傳訊給 coordinator；coordinator 以 `status --refresh` 從 forge 讀取（`coordinator.md`「狀態來源：forge」）。
 
 ## 完成回報
-lead 完成、受阻或需要決定時，向 coordinator 發一行：
+lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位與本機記錄檔）留一行；不送給 coordinator：
 
 ```
 <status> #<issue> <最終交接留言連結>
@@ -39,14 +40,14 @@ lead 完成、受阻或需要決定時，向 coordinator 發一行：
 | `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：閘門或審查達上限、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗、lead 未預期的例外 |
 
 規則：
-- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，通知寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
+- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，轉述寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
 - **同一 issue 只留一個狀態標籤。** 狀態標籤為 `needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`。套用上報標籤時，`LeadIO.add_label` 在同一個 `gh issue edit` 一併移除其他狀態標籤（含 `needs-triage`）並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上。這是程式強制，不靠文字約定（測試：`test_lead_io` 的 `StatusLabelTest`）。
 - 已移除 `needs-owner`（常數 `report.LEGACY_LABELS`）：程式與文件不再使用，也不得再套用。舊 issue 上殘留的 `needs-owner` 讀取時視為 `needs-decision`（去重、coordinator 轉述都如此），套用新的狀態標籤時會一併移除。全 repo 不得出現這個舊標籤，只有本檔的這段說明與 `report.py` 的相容常數例外，由 `test_label_vocab_docs` 強制。repo 上舊標籤定義本身的移除是獨立步驟，由使用者決定時機。
 
 上報三步：
 1. 在 issue 依上表加標籤。
 2. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
-3. 向 coordinator 發訊息，只含 issue 編號與連結：`<標籤> #7 <留言連結>`（例如 `needs-info #7 <留言連結>`）。
+3. 結果 JSON 的 `report` 欄位為 `<標籤> #7 <留言連結>`（例如 `needs-info #7 <留言連結>`），只留在 lead 自己的輸出；coordinator 從 forge 的標籤得知（#371）。
 
 ## 補建標籤
 software_factory 缺少的 `needs-decision`、`needs-info`、`ready-for-human`、`needs-triage`、`wontfix`，用 `use/label_sync.py` 補建，描述與顏色取自 base，不自行改寫：

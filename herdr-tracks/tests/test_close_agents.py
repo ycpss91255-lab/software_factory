@@ -1,4 +1,4 @@
-"""完成即關閉相關 agent 與 tab（#188、#233）：done 後關閉 lead 與 tab、驗證無殘留、孤兒掃描；階段結束不關閉（#233）。全部以假 herdr 測試。"""
+"""完成即關閉相關 agent 與 tab（#188、#233）：forge 判定 done 後關閉 lead 與 tab（#371）、驗證無殘留、孤兒掃描；階段結束不關閉（#233）。全部以假 herdr 測試。"""
 import io
 import json
 import os
@@ -117,7 +117,17 @@ class CloseVerifiedTest(unittest.TestCase):
         self.assertTrue(res["residual"])
 
 
-class ReportClosesOnDoneTest(unittest.TestCase):
+def forge_of(kinds):
+    """假 forge（#371）：issue -> 判讀結果的 kind；沒列出的 issue 沒有結論。"""
+    def f(n):
+        k = kinds.get(n)
+        return {"kind": k, "handoff_url": URL if k else None, "pr": 12 if k == "done" else None, "pr_state": None}
+    return f
+
+
+class ForgeDoneClosesTest(unittest.TestCase):
+    """done 後整組關閉只依 forge 判定（#188、#371）：status --refresh 從 forge 讀到完成才關閉 lead 與 tab。"""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.state = os.path.join(self.tmp, "s.json")
@@ -125,9 +135,12 @@ class ReportClosesOnDoneTest(unittest.TestCase):
         t.dispatched(7, 1)
         t.save(self.state)
 
+    def refresh(self, h, kinds, now=50):
+        return cli(["status", "--state", self.state, "--refresh"], run=h, now=now, forge=forge_of(kinds))
+
     def test_done_closes_lead_and_tab_and_records(self):
         h = StatefulHerdr(*world())
-        rc, out = cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], run=h, now=50)
+        rc, out = self.refresh(h, {7: "done"})
         self.assertEqual(rc, 0)
         self.assertIn("#7 完成", out)
         self.assertEqual([a["name"] for a in h.agents], ["i8-claude-lead"])
@@ -137,30 +150,26 @@ class ReportClosesOnDoneTest(unittest.TestCase):
         self.assertTrue(row["closed"]["items"])
         self.assertIn("已關閉", out)
 
-    def test_blocked_and_needs_decision_keep_lead(self):
-        for line in (f"blocked #7 {URL}", f"needs-decision #7 {URL}", f"ready-for-human #7 {URL}"):
+    def test_escalations_keep_lead(self):
+        for kind in ("needs-decision", "needs-coordinator", "ready-for-human"):
+            self.setUp()
             h = StatefulHerdr(*world())
-            cli(["report", "--state", self.state, "--line", line], run=h, now=50)
-            self.assertEqual(h.closes(), [], line)
-            self.assertEqual(len(h.agents), 3, line)
-
-    def test_no_close_flag(self):
-        h = StatefulHerdr(*world())
-        cli(["report", "--state", self.state, "--line", f"done #7 {URL}", "--no-close"], run=h, now=50)
-        self.assertEqual(h.closes(), [])
+            self.refresh(h, {7: kind})
+            self.assertEqual(h.closes(), [], kind)
+            self.assertEqual(len(h.agents), 3, kind)
 
     def test_residual_is_recorded_and_printed(self):
         h = StatefulHerdr(*world(), never={"t7"})
-        rc, out = cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], run=h, now=50)
+        rc, out = self.refresh(h, {7: "done"})
         row = coordinator.StatusTable.load(self.state).rows[7]
         self.assertTrue(row["closed"]["residual"])
         self.assertIn("殘留", out)
 
     def test_not_closed_twice(self):
         h = StatefulHerdr(*world())
-        cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], run=h, now=50)
+        self.refresh(h, {7: "done"})
         n_calls = len(h.calls)
-        cli(["report", "--state", self.state, "--line", f"done #7 {URL}"], run=h, now=60)
+        self.refresh(h, {7: "done"}, now=60)
         self.assertEqual(len(h.calls), n_calls)
 
 
@@ -172,7 +181,7 @@ class StatusRefreshClosesDoneTest(unittest.TestCase):
     def test_done_row_not_yet_closed_is_closed_on_refresh(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
-        t.on_report(f"done #7 {URL}", 2)
+        t.on_forge(7, forge_of({7: "done"})(7), 2)
         t.pop_notification()
         t.save(self.state)
         h = StatefulHerdr(*world())
@@ -195,7 +204,7 @@ class SweepTest(unittest.TestCase):
         self.state = os.path.join(self.tmp, "s.json")
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
-        t.on_report(f"done #7 {URL}", 2)
+        t.on_forge(7, forge_of({7: "done"})(7), 2)
         t.dispatched(8, 3)
         t.save(self.state)
 
