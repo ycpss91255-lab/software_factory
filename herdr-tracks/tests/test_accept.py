@@ -93,6 +93,38 @@ class CheckoutTests(unittest.TestCase):
 
 
 class ResultTests(unittest.TestCase):
+    def assert_successful_scan(self, argv, checkout, expected_range, subject="驗收測試"):
+        scanned = []
+
+        def run_command(cmd):
+            command = tuple(cmd)
+            if command in checkout:
+                output = checkout[command]
+            elif command[:2] == ("git", "log"):
+                self.assertEqual(command[3:], (expected_range, "--"))
+                scanned.append(command[2])
+                output = subject if command[2] == "--format=%B" else "1+example@users.noreply.github.com"
+            else:
+                self.assertTrue(command[0] == sys.executable or command[:2] == ("git", "ls-files"))
+                output = ""
+            return subprocess.CompletedProcess(cmd, 0, output)
+
+        status, output = accept(argv, run_command)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.splitlines()[-1], "驗收通過")
+        self.assertCountEqual(scanned, ["--format=%ae", "--format=%B"])
+
+    def test_pr_base_branch_sets_both_commit_ranges(self):
+        self.assert_successful_scan(["--pr", "7"], {
+            GIT_DIRS: LINKED_DIRS,
+            ("git", "status", "--porcelain"): "",
+            PR_VIEW: json.dumps({"headRefOid": "a" * 40, "baseRefName": "main"}),
+            PR_FETCH: "",
+            FETCH_HEAD: "a" * 40,
+            ("git", "switch", "--detach", "a" * 40): "",
+            ("git", "rev-parse", "--verify", "HEAD"): "a" * 40,
+        }, "refs/remotes/origin/main..HEAD")
+
     def test_summary_requires_every_check_to_pass(self):
         checks = {
             (sys.executable, "-I", "-m", "unittest", "discover", "-s", "herdr-tracks/tests"): (0, ""),
