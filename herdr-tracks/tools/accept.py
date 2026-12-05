@@ -82,7 +82,9 @@ def checkout(args, run):
 
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", target):
         raise ValueError("目標提交格式錯誤")
-    require(run, ["git", "switch", "--detach", target], "無法檢出目標提交")
+    switched = run(["git", "switch", "--detach", target])
+    if switched.returncode:
+        raise ValueError(f"無法檢出目標提交（git 退出碼 {switched.returncode}）")
     head = require(run, ["git", "rev-parse", "--verify", "HEAD"], "無法讀取 HEAD")
     if head != target:
         raise ValueError("HEAD 與目標提交不符")
