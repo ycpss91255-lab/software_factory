@@ -7,6 +7,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
+GIT_DIRS = ("git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+LINKED_DIRS = "/repo/.git/worktrees/topic\n/repo/.git\n"
+
 
 def accept(argv, run):
     try:
@@ -21,6 +24,15 @@ def accept(argv, run):
 
 
 class CheckoutTests(unittest.TestCase):
+    def test_primary_worktree_is_rejected_before_checkout(self):
+        def run_command(cmd):
+            self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
+            return subprocess.CompletedProcess(cmd, 0, "/repo/.git\n/repo/.git\n")
+
+        status, output = accept(["--branch", "topic"], run_command)
+        self.assertEqual(status, 1)
+        self.assertIn("主工作樹", output)
+
     def test_head_mismatch_stops_before_checks(self):
         resolve = ["git", "rev-parse", "--verify", "refs/heads/topic^{commit}"]
         checkout = ["git", "switch", "--detach", "a" * 40]
@@ -29,7 +41,8 @@ class CheckoutTests(unittest.TestCase):
         def run_command(cmd):
             if cmd[0] == sys.executable or cmd[:2] in (["git", "log"], ["git", "ls-files"]):
                 self.fail("HEAD 不符時不得執行驗收檢查")
-            outputs = {tuple(resolve): "a" * 40, tuple(checkout): "", tuple(head): "b" * 40}
+            outputs = {GIT_DIRS: LINKED_DIRS, tuple(resolve): "a" * 40,
+                       tuple(checkout): "", tuple(head): "b" * 40}
             return subprocess.CompletedProcess(cmd, 0, outputs.get(tuple(cmd), ""))
 
         status, output = accept(["--branch", "topic"], run_command)
@@ -51,6 +64,7 @@ class ResultTests(unittest.TestCase):
             ("git", "log", "--format=%B", "origin/agent..HEAD", "--"): (0, "驗收測試\n"),
         }
         checkout = {
+            GIT_DIRS: (0, LINKED_DIRS),
             ("git", "status", "--porcelain"): (0, ""),
             ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): (0, "a" * 40),
             ("git", "switch", "--detach", "a" * 40): (0, ""),
