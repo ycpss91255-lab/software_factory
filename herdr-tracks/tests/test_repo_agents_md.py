@@ -1,6 +1,7 @@
 """SF 本身的 AGENTS.md 結構檢查（#339）：repo 根目錄有非空的一般檔案 AGENTS.md（不超過 120 行），
 每條原則（以「- 」開頭的清單項目）都附來源 issue 編號，CLAUDE.md 是指向 AGENTS.md 的相對符號連結。
-只檢查結構，抓不到原則內容是否完整。"""
+#378 另要求三項已決議原則各自出現在同一條清單項目並附指定來源（required_problems）。
+抓不到原則內容是否正確。"""
 import os
 import re
 import shutil
@@ -10,6 +11,14 @@ import unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 MAX_LINES = 120
 SOURCE = re.compile(r"#\d+")
+# #378：（名稱, 原則關鍵字, 同一條清單項目必須含的來源字串）
+REQUIRED = (
+    ("紅綠分開 commit", "紅綠分開 commit", ("#226", "取代 #82 規則 4")),
+    ("src 追整合分支", "`src` 追進行中的整合分支", ("#46",)),
+    ("閘門範圍", "閘門範圍", ("#48",)),
+    ("CODEOWNERS 鎖定", "以 CODEOWNERS", ("實際對本 repo 生效的 hook", "#48")),
+)
+RULES_MD = os.path.join(REPO, "herdr-tracks", "skills", "tdd-workflow", "references", "rules.md")
 
 
 def problems(root):
@@ -39,9 +48,72 @@ def problems(root):
     return out
 
 
+def required_problems(root):
+    """#378：REQUIRED 的每一項要有一條含關鍵字的清單項目，且同一行含全部來源；回傳缺漏清單。"""
+    try:
+        with open(os.path.join(root, "AGENTS.md"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ["AGENTS.md 無法讀取"]
+    bullets = [ln for ln in lines if ln.lstrip().startswith("- ")]
+    out = []
+    for name, key, sources in REQUIRED:
+        hits = [ln for ln in bullets if key in ln]
+        if not hits:
+            out.append(f"AGENTS.md 缺少原則：{name}")
+        elif not any(all(src in ln for src in sources) for ln in hits):
+            out.append(f"AGENTS.md 的原則「{name}」缺來源：{'、'.join(sources)}")
+    return out
+
+
 class RepoAgentsMdTest(unittest.TestCase):
     def test_repo_agents_md_structure(self):
         self.assertEqual(problems(REPO), [])
+
+    def test_repo_agents_md_required_items(self):
+        self.assertEqual(required_problems(REPO), [])
+
+
+class RequiredBypassTest(unittest.TestCase):
+    ITEMS = (
+        "- 紅綠分開 commit：先紅後綠，取代 #82 規則 4（#226）\n",
+        "- `src` 追進行中的整合分支：目前為 `agent`（#46）\n",
+        "- 閘門範圍：`.github/` 屬閘門（#48）\n",
+        "- 以 CODEOWNERS 鎖定實際對本 repo 生效的 hook 設定（#48）\n",
+    )
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="agents-md-req-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def check(self, items):
+        with open(os.path.join(self.root, "AGENTS.md"), "w", encoding="utf-8") as f:
+            f.write("# 原則\n\n" + "".join(items))
+        return required_problems(self.root)
+
+    def test_all_items_with_sources_pass(self):
+        self.assertEqual(self.check(self.ITEMS), [])
+
+    def test_bypass_missing_item_fails(self):
+        for i, (name, _, _) in enumerate(REQUIRED):
+            items = [x for j, x in enumerate(self.ITEMS) if j != i]
+            self.assertEqual(self.check(items), [f"AGENTS.md 缺少原則：{name}"])
+
+    def test_bypass_missing_source_fails(self):
+        for i, (name, _, sources) in enumerate(REQUIRED):
+            for src in sources:
+                items = list(self.ITEMS)
+                items[i] = items[i].replace(src, "")
+                probs = self.check(items)
+                self.assertEqual(len(probs), 1, probs)
+                self.assertIn(f"「{name}」缺來源", probs[0])
+
+    def test_bypass_item_outside_bullet_fails(self):
+        items = [x[2:] for x in self.ITEMS]
+        self.assertEqual(len(self.check(items)), len(REQUIRED))
+
+    def test_missing_file_fails(self):
+        self.assertEqual(required_problems(self.root), ["AGENTS.md 無法讀取"])
 
 
 class BypassTest(unittest.TestCase):
@@ -89,6 +161,16 @@ class BypassTest(unittest.TestCase):
             f.write(self.GOOD)
         os.symlink("real.md", os.path.join(self.root, "AGENTS.md"))
         self.assertEqual(problems(self.root), ["AGENTS.md 不存在或不是一般檔案"])
+
+
+class RulesMdRedGreenTest(unittest.TestCase):
+    """#378：rules.md 與 AGENTS.md 一致，紅綠分開 commit 是已決議規則（#226），取代 #82 規則 4。"""
+
+    def test_rules_md_states_decided_rule(self):
+        with open(RULES_MD, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("是否正式列為例外由 org 規劃決定", text)
+        self.assertTrue(any("#226" in ln and "取代 #82 規則 4" in ln for ln in text.splitlines()))
 
 
 if __name__ == "__main__":
