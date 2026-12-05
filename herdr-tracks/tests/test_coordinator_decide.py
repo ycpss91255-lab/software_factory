@@ -39,11 +39,11 @@ class FakeIO:
 
 class CoordinatorCommentTest(unittest.TestCase):
     def test_title_role_basis_and_marker(self):
-        body = decisions.coordinator_comment("scope_change", "依 AGENTS.md 的範圍規則", "接受 PR 少做第三項", "2026-12-05")
+        body = decisions.coordinator_comment("return", "依 AGENTS.md 的範圍規則", "退回補測試", "2026-12-05")
         self.assertTrue(body.startswith("coordinator 決定（2026-12-05）"))
-        self.assertIn("決定：接受 PR 少做第三項", body)
+        self.assertIn("決定：退回補測試", body)
         self.assertIn("依據：依 AGENTS.md 的範圍規則", body)
-        self.assertIn("類型：scope_change", body)
+        self.assertIn("類型：return", body)
         self.assertRegex(body, r"\[decision:coordinator-[0-9a-f]{10}\]")
         self.assertNotIn("owner", body)
 
@@ -60,8 +60,21 @@ class CoordinatorCommentTest(unittest.TestCase):
                     decisions.coordinator_comment(kind, "依 contract", "合併", "2026-12-05")
 
     def test_coordinator_authority(self):
-        self.assertTrue(decisions.can_decide("coordinator", "scope_change"))
-        self.assertFalse(decisions.can_decide("coordinator", "destructive"))
+        """沿用既有權限表（#121：seam 變更由 admin 同意）：coordinator 只能 approve、reject、return。"""
+        for kind in ("approve", "reject", "return"):
+            self.assertTrue(decisions.can_decide("coordinator", kind), kind)
+        for kind in ("skip", "scope_change", "seam_change", "destructive", "merge"):
+            self.assertFalse(decisions.can_decide("coordinator", kind), kind)
+
+    def test_bypass_decide_by_coordinator_with_owner_only_kind_is_refused(self):
+        for kind in ("skip", "scope_change", "seam_change", "destructive", "merge"):
+            with self.subTest(kind=kind):
+                io = FakeIO()
+                with self.assertRaises(ValueError):
+                    coordinator.decide(io, "issue", 7, kind, "依 contract", "接受 PR 少做第三項", date="2026-12-05")
+                self.assertEqual(io.posted, [])
+                coordinator.decide(io, "issue", 7, kind, "使用者在對話中同意", "接受 PR 少做第三項", date="2026-12-05", by="owner")
+                self.assertTrue(io.posted[0][2].startswith("owner 決定（"))
 
     def test_marker_matches_the_forwarded_decision(self):
         """decide 與 --decision 轉給 lead 的同一段文字用同一個標記，lead 不會重貼。"""
