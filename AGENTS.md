@@ -22,7 +22,8 @@
 
 ## TDD 與測試
 
-- 改到行為的 PR 必須附 Red evidence（測試指令與修正前的失敗輸出）才合併；只改文件或註解的 PR 不需要（#82、#9）。
+- 改到行為的 PR 必須有紅燈證據（測試指令與修正前的失敗輸出）才合併，記錄方式見下條；只改文件或註解的 PR 不需要（#82、#9）。
+- 紅綠分開 commit：每個行為先 commit 會失敗的測試（`test(<scope>): red — …`），再 commit 讓它通過的最小實作（`feat|fix(<scope>): …`，本文附 `Red: <紅 SHA>`）；證據寫在各 commit 訊息本文，PR 描述只放 commit 對照表。此條取代 #82 規則 4（測試與實作同一 commit、PR 附 Red evidence）（#226、`herdr-tracks/skills/tdd-workflow/references/rules.md`）。
 - 紅燈必須實際執行，並確認是因預期行為缺失而失敗；環境故障、編譯錯誤或工具問題不能當成紅燈證據（#9）。
 - 垂直切片：一次一個測試對應一個實作，紅→綠反覆循環，不先寫完所有測試再寫實作；紅燈時只寫剛好讓測試通過的程式碼，綠燈後才重構（#9）。
 - 測試描述行為，只經由公開介面驗證；重構與行為變更分開提交（#9）。
@@ -39,7 +40,8 @@
 - `hotfix/*` → `main` 不需人類核准，但須通過 hotfix 專屬護欄，合入後 `main` 要合回進行中的 milestone branch（#46）。
 - Milestone 標題為 `vX.Y.0` 或 `vX.0.0`，分支為 `milestone/<標題>`；Z 版只能由 hotfix 產生，行為改變的修補屬於 Y（#46）。
 - 閘門本身（CI、hook、測試設定、CODEOWNERS）歸人類所有，agent 不自行修改（#46）。
-- 以 CODEOWNERS 把 `.github/`、`.claude/`、hook 腳本目錄、測試與 CI 設定、`CODEOWNERS` 本身指定為人類擁有，改到這些路徑的 PR 須人類核准（#48）。
+- 以 CODEOWNERS 把 `.github/`、`.claude/`、實際對本 repo 生效的 hook 設定（不含 `herdr-tracks/hooks/` 等產品程式）、測試與 CI 設定、`CODEOWNERS` 本身指定為人類擁有，改到這些路徑的 PR 須人類核准（#48）。
+- 閘門範圍（本 repo）：SF 自身的 `.github/`、`.claude/`、實際對本 repo 生效的 hook 設定、CI 與測試設定、`CODEOWNERS` 屬閘門，修改須人類核准；`herdr-tracks/` 底下的 `hooks/`、`gates/` 等是產品程式，由 agent 依一般流程審查並自行合併；套用到其他 repo 時，該 repo 實際生效的 hook 與設定屬閘門（#48 owner 決定，2026-12-05）。
 - 上述人類核准與 CODEOWNERS 鎖定，要在 agent 改用獨立 GitHub 身分後才實際生效；在那之前仍照原則執行（#46）。
 
 ## AI 協作標記
@@ -52,6 +54,7 @@
 
 - 佈局為 `<name>_ws/src/` 加 `<name>_ws/.worktree/<branch>/`；目錄名預設 `.worktree`，在腳本與設定中是單一可覆寫的值（#25、#26）。
 - agent 一律從 `<name>_ws/src` 啟動；不在此位置啟動時要提醒使用者（#25）。
+- `src` 追進行中的整合分支：目前是預設分支 `agent`，#46 實作後改追進行中的 milestone branch，沒有進行中的 milestone branch 時暫指向 `main`；此條依 #46，取代較早 #25 的「src 恆為最新 main」（#46）。
 - 不在 `src` 直接修改或 commit；所有分支／PR 的修改都在 `.worktree/` 底下進行，也不在 `<name>_ws/` 之外建立 worktree（#25、#26）。
 - worktree 一律以分支名命名，分支名的 `/` 轉為 `-`，不使用 PR 號；轉換後目錄名衝突時報錯，不自動處理（#25、#26）。
 - 分支合併後刪除對應 worktree；有未提交或未推送的內容時不刪（#25）。

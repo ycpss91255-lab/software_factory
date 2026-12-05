@@ -7,7 +7,7 @@ coordinator 的狀態表、status --refresh、看板與整組關閉都經這裡�
   kind：done（信任帳號的最終交接留言 phase=report、status=ok，且 issue 已關閉、對應 PR 已合併或關閉、或沒有 PR），
   上報標籤（report.ESCALATION_LABELS，舊標籤轉成 needs-decision），或 None（forge 上沒有結論）。
   只採信 trusted 帳號（lead）留下的交接區塊：別人貼的「完成」留言不能讓 coordinator 關閉 issue team。
-- GitHubForge：以注入的帳號限定 gh(*args)->str（lead_io.LeadIO.gh）讀取；_read 只放行 issue view、pr view，
+- GitHubForge：以注入的帳號限定 gh(*args)->str（lead_io.LeadIO.gh）讀取；_read 只放行 issue view、pr view、issue list（#377 lookup），
   其餘一律丟 ForgeWriteRefused（唯讀）。
 - reader(cfg)：依 [forge] type 選實作；gitlab 尚未實作（NotImplementedError），新增 forge 只要在這裡加一個類別。
 """
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handoff  # noqa: E402
 import report  # noqa: E402
 
-READ_VERBS = (("issue", "view"), ("pr", "view"))
+READ_VERBS = (("issue", "view"), ("pr", "view"), ("issue", "list"))
 FINISHED_PR = ("MERGED", "CLOSED")
 
 
@@ -83,6 +83,15 @@ class GitHubForge:
         data = json.loads(out or "{}")
         if not isinstance(data, dict):
             raise ValueError(f"issue #{issue} 的 forge 輸出不是物件")
+        return data
+
+    def issues(self, limit=1000):
+        """所有 issue（含已關閉）的編號、狀態、標題、內文與留言（#377：decisions.py lookup 查已決議內容）；只讀。"""
+        out = self._read("issue", "list", "-R", self.repo, "--state", "all", "--limit", str(limit),
+                         "--json", "number,state,title,body,comments")
+        data = json.loads(out or "[]")
+        if not isinstance(data, list):
+            raise ValueError("issue list 的 forge 輸出不是陣列")
         return data
 
     def pr_state(self, pr):

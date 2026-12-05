@@ -549,8 +549,8 @@ class Runner:
         if not found:
             return ""
         items = "\n".join("- " + body.replace("\n", "\n  ") for _, _, body in found)
-        return ("【已記錄的決定（lead 依使用者決定記錄於 issue，依時間由舊到新）】\n"
-                "先前的上報已由使用者決定；依下列決定繼續，不再就同一件事回報 blocked_real：\n" + items)
+        return ("【已記錄的決定（owner 或 coordinator 的決定，記錄於 issue，依時間由舊到新）】\n"
+                "先前的上報已有決定；依下列決定繼續，不再就同一件事回報 blocked_real：\n" + items)
 
     def _review_context(self, found, snap, keep=5, limit=1500):
         """有信任決定時附給 reviewer 與 tester 的內容（#358）：決定全文與 PR 最新幾則留言，讓 reviewer 判斷只改 PR 說明的修正。
@@ -1205,10 +1205,23 @@ def apply_lint_exempt(io, issue, since):
     return None
 
 
-def apply_decision(io, issue, text):
-    """--decision（#296）：記錄使用者的決定（同一決定不重複）；失敗或內容被拒回傳錯誤訊息，成功回 None。"""
+def apply_decision(io, issue, text, by="coordinator"):
+    """--decision（#296）：記錄 coordinator 轉述的決定；標題與標記寫實際決定者（#377）：預設 coordinator，
+    只有明確 --decided-by owner 才記成 owner 決定。lead 帳號已留過同一個標記（含 coordinator.py decide 記下的）就不重貼。
+    失敗或內容被拒回傳錯誤訊息，成功回 None。"""
     try:
-        io.record_owner_decision(issue, text)
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("--decision 需要決定內容")
+        if by not in decisions.DECIDERS:
+            raise ValueError(f"--decided-by 只能是 {'、'.join(decisions.DECIDERS)}：{by!r}")
+        errs = report._scan(text)
+        if errs:
+            raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+        mark = decisions.marker(decisions.decision_id(by, text))
+        if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in io.issue_comment_records(issue)):
+            return None
+        io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
     except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None
@@ -1300,6 +1313,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--decision", metavar="TEXT", default=None,
                     help="上報後使用者的決定（由 coordinator 轉述，#296）：記錄成 issue 決策留言（同一決定不重複），"
                          "重跑時由程式移除上報標籤，並把決定納入 builder 任務而重新派工；沒有新決定的重跑維持上報")
+    ap.add_argument("--decided-by", choices=tuple(decisions.DECIDERS), default="coordinator",
+                    help="--decision 的實際決定者（#377）：預設 coordinator；只有使用者親自決定時才給 owner")
     ap.add_argument("--no-behavior", action="store_true", help="只改文件、沒有行為變更：略過 Test seams 檢查")
     ap.add_argument("--skip-issue-lint", nargs="?", const="", default=None, metavar="REASON",
                     help="明確略過 issue 格式檢查（body_lint issue）；REASON 會留言記錄在 issue（同一原因不重複），沒給用預設原因。Test seams 檢查不受影響（既有 issue 的豁免才同時免 Test seams，由 init 設定的 issue_lint_since 決定）")
@@ -1389,6 +1404,7 @@ def main(argv=None, run=None, home=None):
             out["abandon"] = a.abandon
         if a.decision is not None:
             out["decision"] = a.decision
+            out["decided_by"] = a.decided_by
         print(json.dumps(out, ensure_ascii=False))
         return 0
     runner.bind(io)
@@ -1408,7 +1424,7 @@ def main(argv=None, run=None, home=None):
             print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
             return 1
     if a.decision is not None:
-        err = apply_decision(io, a.issue, a.decision)
+        err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
             print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
             return 1

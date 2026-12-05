@@ -4,8 +4,11 @@
 
 用法：decisions.py audit --comments-file <留言 JSON 陣列檔>   完整結束碼 0，否則 1（輸出 JSON）
 留言檔由呼叫者以 gh api 取得（每則留言內文一個字串，由舊到新）。
+      decisions.py lookup <關鍵字>… [--refs <目錄>] (--config <設定檔> | --issues-file <issue 快照 JSON>)
+      問使用者前先查已決議內容（#377）：skill references/、已關閉 issue 的標題與內文、所有 issue 的決策留言；輸出 JSON。
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -20,6 +23,8 @@ KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "
 AUTHORITY = {
     "admin": set(KINDS),
     "supervisor": {"approve", "reject", "return"},
+    # coordinator（#377）：與 supervisor 相同，只能單次批准、拒絕、退回；跳過、範圍與 seam 變更（#121）、破壞性操作、合併由 owner 決定
+    "coordinator": {"approve", "reject", "return"},
     "builder": set(), "tester": set(), "reviewer": set(), "researcher": set(),
 }
 _TITLE_WHO = {"admin": "owner"}
@@ -80,6 +85,56 @@ def resume_due(records, trusted):
     return found[-1][0] > last_esc
 
 
+COORDINATOR_PREFIX = "coordinator-"   # coordinator 決定的標記 id 前綴（#377）
+OWNER_PREFIX = "owner-"               # owner（使用者）決定的標記 id 前綴（#296、#377）
+DECIDERS = {"owner": ("admin", OWNER_PREFIX), "coordinator": ("coordinator", COORDINATOR_PREFIX)}
+
+
+def decision_id(by, text):
+    """owner／coordinator 決定的標記 id：前綴標明實際決定者，後接決定文字的雜湊。
+    decide 與 --decision 轉給 lead 的同一段文字、同一個決定者得到同一個標記，lead 不重貼。"""
+    if by not in DECIDERS:
+        raise ValueError(f"決定者只能是 {'、'.join(DECIDERS)}：{by!r}")
+    return DECIDERS[by][1] + hashlib.sha256(str(text).strip().encode("utf-8")).hexdigest()[:10]
+
+
+def coordinator_id(text):
+    return decision_id("coordinator", text)
+
+
+def decision_comment(by, kind, basis, text, date, reason=""):
+    """coordinator.py decide 的決策留言（#377）：標題「<owner|coordinator> 決定（日期）」寫實際決定者，
+    必須有依據，kind 須在決定者的權限內（owner 等同 admin）。"""
+    text, basis = str(text or "").strip(), str(basis or "").strip()
+    if not basis:
+        raise ValueError("決定必須寫依據（--basis）")
+    did = decision_id(by, text)
+    errs = check_decision({"id": did, "kind": kind, "by": DECIDERS[by][0], "summary": text})
+    if errs:
+        raise ValueError("；".join(errs))
+    lines = [f"{by} 決定（{date}）", "", f"決定：{text}", f"類型：{kind}"]
+    if reason:
+        lines.append(f"理由：{reason}")
+    lines.append(f"依據：{basis}")
+    if by == "owner":
+        lines.append("記錄：coordinator 依使用者在對話中的決定記錄")
+    lines += ["", marker(did)]
+    return "\n".join(lines) + "\n"
+
+
+def coordinator_comment(kind, basis, text, date, reason=""):
+    return decision_comment("coordinator", kind, basis, text, date, reason)
+
+
+def forwarded_comment(by, text, date):
+    """lead_run.py --decision（#296、#377）：coordinator 轉給 lead 的決定；標題與標記寫實際決定者（預設 coordinator）。"""
+    text = str(text or "").strip()
+    src = "使用者" if by == "owner" else "coordinator"
+    return (f"{by} 決定（{date}）\n\n決定：{text}\n\n"
+            f"記錄：lead 依 coordinator 轉述的{src}決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
+            f"{marker(decision_id(by, text))}\n")
+
+
 def format_comment(d, date, basis="", reason=""):
     """決策留言：標題依 #16（「owner 決定（日期）」），內容寫決定、理由、依據，並帶可稽核的標記。"""
     errs = check_decision(d)
@@ -93,6 +148,83 @@ def format_comment(d, date, basis="", reason=""):
         lines.append(f"依據：{basis}")
     lines += ["", marker(d["id"])]
     return "\n".join(lines) + "\n"
+
+
+REFS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "tdd-workflow", "references")
+_DECISION_TITLE = re.compile(r"^\S+ (決定|依 owner 回覆執行)（")
+
+
+def _is_decision_comment(body):
+    body = str(body or "")
+    return bool(_MARKER_RE.search(body) or _DECISION_TITLE.match(body.lstrip()))
+
+
+def lookup(keywords, refs_dir, issues):
+    """問使用者之前先查已決議內容（#377）。keywords 不分大小寫比對子字串；搜尋：
+    refs_dir 下的 *.md（逐行，位置 references/<檔名>:<行>）、已關閉 issue 的標題與內文（#<n> 標題、#<n>:<行>）、
+    所有 issue 的決策留言（含 [decision:…] 標記或「<角色> 決定（」標題，位置為留言網址）。
+    回傳 {keywords, sources{references, issues}, hits[{where, keyword, text}]}；關鍵字全空丟 ValueError。"""
+    kws = [str(k).strip() for k in keywords or () if str(k or "").strip()]
+    if not kws:
+        raise ValueError("lookup 需要至少一個關鍵字")
+    low = [k.lower() for k in kws]
+    hits = []
+
+    def scan(where, text):
+        t = str(text or "")
+        for k, kl in zip(kws, low):
+            if kl in t.lower():
+                hits.append({"where": where, "keyword": k, "text": t.strip()[:200]})
+                return
+
+    refs = sorted(f for f in os.listdir(refs_dir) if f.endswith(".md")) if os.path.isdir(refs_dir) else []
+    for f in refs:
+        with open(os.path.join(refs_dir, f), encoding="utf-8") as fh:
+            for i, line in enumerate(fh, 1):
+                scan(f"references/{f}:{i}", line)
+    issues = [x for x in issues or () if isinstance(x, dict)]
+    for x in issues:
+        n = x.get("number")
+        if str(x.get("state") or "").upper() == "CLOSED":
+            scan(f"#{n} 標題", x.get("title"))
+            for i, line in enumerate(str(x.get("body") or "").splitlines(), 1):
+                scan(f"#{n}:{i}", line)
+        for c in x.get("comments") or ():
+            if isinstance(c, dict) and _is_decision_comment(c.get("body")):
+                scan(c.get("url") or f"#{n} 留言", c.get("body"))
+    return {"keywords": kws, "sources": {"references": len(refs), "issues": len(issues)}, "hits": hits}
+
+
+def check_lookup(question, result):
+    """relay_to_user 用（#377）：問題必須附 lookup 結果，且查過 references 與 issue、至少一個關鍵字出現在問題裡。回傳錯誤清單。"""
+    if not str(question or "").strip():
+        return ["缺少要問使用者的問題"]
+    if not isinstance(result, dict):
+        return ["缺少 lookup 結果（先跑 decisions.py lookup <關鍵字>）"]
+    kws = [str(k).strip() for k in result.get("keywords") or () if str(k or "").strip()]
+    src = result.get("sources") if isinstance(result.get("sources"), dict) else {}
+    errs = []
+    if not kws:
+        errs.append("lookup 結果沒有關鍵字（「已查」不能是空的）")
+    if not isinstance(src.get("references"), int) or src["references"] <= 0:
+        errs.append("lookup 沒有搜尋 skill references/")
+    if not isinstance(src.get("issues"), int) or src["issues"] <= 0:
+        errs.append("lookup 沒有搜尋 issue（已關閉 issue 與決策留言）")
+    if not isinstance(result.get("hits"), list):
+        errs.append("lookup 結果缺 hits")
+    if kws and not any(k.lower() in str(question).lower() for k in kws):
+        errs.append("lookup 的關鍵字都沒有出現在問題裡：查的不是這個問題")
+    return errs
+
+
+def checked_line(result, limit=5):
+    """「已查：…」一行：關鍵字與命中位置（最多 limit 處），沒有命中寫「無命中」。"""
+    kws = "、".join(str(k).strip() for k in result["keywords"] if str(k).strip())
+    hits = result.get("hits") or []
+    if not hits:
+        return f"已查：{kws}（references 與 issue），無命中"
+    where = "、".join(h["where"] for h in hits[:limit]) + ("…" if len(hits) > limit else "")
+    return f"已查：{kws}，命中 {len(hits)} 處：{where}"
 
 
 def audit(blocks, comments):
@@ -131,7 +263,29 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("audit")
     a.add_argument("--comments-file", required=True)
+    lk = sub.add_parser("lookup", help="問使用者前先查已決議內容（#377）")
+    lk.add_argument("keywords", nargs="+")
+    lk.add_argument("--refs", default=REFS_DIR, help="skill references 目錄（預設本 skill 的 references/）")
+    src = lk.add_mutually_exclusive_group(required=True)
+    src.add_argument("--config", help="經 forge_state 以 lead 帳號唯讀列出 issue")
+    src.add_argument("--issues-file", help="issue 快照 JSON（gh issue list --json number,state,title,body,comments 的形狀）")
     args = ap.parse_args(argv)
+    if args.cmd == "lookup":
+        if args.issues_file:
+            with open(args.issues_file, encoding="utf-8") as f:
+                issues = json.load(f)
+        else:
+            import tomllib
+            import forge_state
+            with open(args.config, "rb") as f:
+                issues = forge_state.reader(tomllib.load(f)).issues()
+        try:
+            r = lookup(args.keywords, args.refs, issues)
+        except ValueError as e:
+            print(json.dumps({"error": str(e)}, ensure_ascii=False))
+            return 1
+        print(json.dumps(r, ensure_ascii=False))
+        return 0
     comments = json.load(open(args.comments_file, encoding="utf-8"))
     r = audit(blocks_from(comments), comments)
     print(json.dumps(r, ensure_ascii=False))
