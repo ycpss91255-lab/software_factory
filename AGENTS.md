@@ -40,7 +40,7 @@
 - `hotfix/*` → `main` 不需人類核准，但須通過 hotfix 專屬護欄，合入後 `main` 要合回進行中的 milestone branch（#46）。
 - Milestone 標題為 `vX.Y.0` 或 `vX.0.0`，分支為 `milestone/<標題>`；Z 版只能由 hotfix 產生，行為改變的修補屬於 Y（#46）。
 - 閘門本身（CI、hook、測試設定、CODEOWNERS）歸人類所有，agent 不自行修改（#46）。
-- 以 CODEOWNERS 把 `.github/`、`.claude/`、hook 腳本目錄、測試與 CI 設定、`CODEOWNERS` 本身指定為人類擁有，改到這些路徑的 PR 須人類核准（#48）。
+- 以 CODEOWNERS 把 `.github/`、`.claude/`、實際對本 repo 生效的 hook 設定（不含 `herdr-tracks/hooks/` 等產品程式）、測試與 CI 設定、`CODEOWNERS` 本身指定為人類擁有，改到這些路徑的 PR 須人類核准（#48）。
 - 閘門範圍（本 repo）：SF 自身的 `.github/`、`.claude/`、實際對本 repo 生效的 hook 設定、CI 與測試設定、`CODEOWNERS` 屬閘門，修改須人類核准；`herdr-tracks/` 底下的 `hooks/`、`gates/` 等是產品程式，由 agent 依一般流程審查並自行合併；套用到其他 repo 時，該 repo 實際生效的 hook 與設定屬閘門（#48 owner 決定，2026-12-05）。
 - 上述人類核准與 CODEOWNERS 鎖定，要在 agent 改用獨立 GitHub 身分後才實際生效；在那之前仍照原則執行（#46）。
 
