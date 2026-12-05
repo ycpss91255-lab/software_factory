@@ -213,5 +213,39 @@ class ReviewTaskBindsHeadTest(unittest.TestCase):
             self.assertEqual(check_comment(c), [])
 
 
+
+class RunIssueCountsWhatTheRunnerCountsTest(unittest.TestCase):
+    """run_issue 的失敗計數跟著 io.fix_rounds 的實際增量走：Runner 沒有累加（同一輪結果再退回）就不算一次失敗。"""
+
+    def make_io(self, results, counted):
+        from test_lead import FakeIO as LeadFakeIO
+
+        class IO(LeadFakeIO):
+            n = 0
+
+            def fix(self, issue, feedback):
+                super().fix(issue, feedback)
+                if counted:
+                    IO.n += 1
+
+            def fix_rounds(self, issue):
+                return IO.n
+        return IO(results)
+
+    def test_a_return_the_runner_did_not_count_does_not_use_up_the_limit(self):
+        bad = {"gates_ok": True, "review": "return", "feedback": "同一輪的結果"}
+        io = self.make_io([bad, bad, bad, {"gates_ok": True, "review": "pass"}], counted=False)
+        res = lead.run_issue(7, io, max_failures=2)
+        self.assertEqual(res["status"], "done")
+        self.assertIn("merge", io.log)
+
+    def test_counted_returns_still_hit_the_limit(self):
+        bad = {"gates_ok": True, "review": "return", "feedback": "新一輪的結果"}
+        io = self.make_io([bad, bad, bad, {"gates_ok": True, "review": "pass"}], counted=True)
+        res = lead.run_issue(7, io, max_failures=2)
+        self.assertEqual(res["status"], "blocked")
+        self.assertNotIn("merge", io.log)
+
+
 if __name__ == "__main__":
     unittest.main()
