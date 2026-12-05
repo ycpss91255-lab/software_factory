@@ -4,9 +4,9 @@
 #       worktree-prune.sh <name_ws> --branch <分支> [--closed-unmerged] [--dry-run]
 #       worktree-prune.sh <name_ws> --issue <編號> [--dry-run]
 # 判斷依據：git branch --merged <預設分支>（只用 merge commit 合併，見 #8）；預設分支由 WT_BASE 或 origin/HEAD 決定，不寫死 main（#185）
-#   本機預設分支常未 pull（#372）：已併入 origin/<預設分支> 也算已併入（本工具不 fetch；cleanup.py 判定前先 fetch）
+#   只看本機預設分支、不 fetch；本機未 pull 時會判未併入（#372：cleanup.py 確認 forge 合併後先以 --ff-only 快轉本機預設分支）
 # 安全條件：有未提交變更或未推送提交的 worktree 不刪，輸出警告。
-# --closed-unmerged：PR 關閉但未合併時的手動清理（會用 branch -D，仍遵守上面的安全條件；另一個 -D 情形是只併入 origin/<預設分支>，#372）。
+# --closed-unmerged：PR 關閉但未合併時的手動清理（唯一會用 branch -D 的情形，仍遵守上面的安全條件）。
 # 佈局（#238）：<name_ws>/worktree/<issue>/<slug>/（新）；過渡期也處理舊的 <name_ws>/.worktree/<分支>（舊根目錄名可用 WT_DIR_NAME 覆寫）。
 #   --issue <編號>：同 issue 整個資料夾一次清理（含舊佈局中分支屬於該 issue 的 worktree）；未併入、有未提交或未推送的照樣保留。
 #   --issue 也會處理該資料夾下 detached 的樹（例如 tester 的驗證樹；沒有分支可刪，仍守未提交與未推送條件）。舊結構的輸出行加註「舊結構」。
@@ -63,13 +63,7 @@ if [ "$ISSUE_SET" = 1 ]; then
 fi
 
 MERGED=$(git -C "$SRC" branch --merged "$BASE" --format='%(refname:short)')
-# 已併入遠端追蹤分支 origin/<預設分支> 的分支（#372）；沒有該 ref 時為空
-MERGED_ORIGIN=""
-if git -C "$SRC" rev-parse --verify -q "refs/remotes/origin/$BASE" >/dev/null; then
-  MERGED_ORIGIN=$(git -C "$SRC" branch --merged "refs/remotes/origin/$BASE" --format='%(refname:short)')
-fi
-is_merged_origin() { [ -n "$MERGED_ORIGIN" ] && printf '%s\n' "$MERGED_ORIGIN" | grep -Fxq -- "$1"; }
-is_merged() { printf '%s\n' "$MERGED" | grep -Fxq -- "$1" || is_merged_origin "$1"; }
+is_merged() { printf '%s\n' "$MERGED" | grep -Fxq -- "$1"; }
 
 # 該 worktree 是否被 git worktree lock 鎖定；有的話輸出原因（可為空字串）並回傳 0
 locked_reason() {
@@ -188,10 +182,7 @@ while IFS=$'\t' read -r path branch; do
   if [ "$DETACHED" = 1 ]; then
     :   # 沒有分支可刪
   elif is_merged "$branch"; then
-    # 只併入 origin/<預設分支> 時，branch -d 對過期的本機 HEAD／upstream 會拒絕；已確認併入遠端且無未推送提交，改以 -D 刪除（#372）
-    tmo git -C "$SRC" branch -d "$branch" >/dev/null 2>&1 \
-      || { is_merged_origin "$branch" && tmo git -C "$SRC" branch -D "$branch" >/dev/null; } \
-      || echo "警告：刪除本機分支 $branch 失敗" >&2
+    tmo git -C "$SRC" branch -d "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
   else
     tmo git -C "$SRC" branch -D "$branch" >/dev/null || echo "警告：刪除本機分支 $branch 失敗" >&2
   fi

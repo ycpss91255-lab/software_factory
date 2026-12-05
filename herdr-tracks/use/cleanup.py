@@ -172,9 +172,11 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
 _CRED = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 
 
-def merge_problems(ws, branch, pr, run):
+def merge_problems(ws, branch, pr, run, fast_forward=True):
     """PR 已合併時的放行條件（#372）：先 fetch PR 的目標分支，再以 forge 的合併 commit 為準，不信任本機可能過期的 ref。
     合併 commit 必須在 fetch 後的 origin/<base> 上，本機分支 tip（有的話）必須包含在合併 commit 內。
+    確認後把 src 的本機 base 以 --ff-only 快轉到 origin/<base>（src 須在 base 且無未提交變更；src 本來就追最新整合分支，#25、#46），
+    worktree-prune.sh 才能以本機 base 判定已併入並用 branch -d 刪除（不用 -D）。fast_forward=False（dry-run）只檢查可否快轉，不動 src。
     回傳不符合的原因清單（空 = 放行）；任何一步失敗都不猜，視為不符合。run(cmd) -> (rc, 輸出)。"""
     src = f"{ws}/src"
     base = pr.get("baseRefName") or ""
@@ -194,6 +196,19 @@ def merge_problems(ws, branch, pr, run):
         rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", tip.strip(), oid])
         if rc != 0:
             return [f"本機分支 {branch} 有不在 PR 合併 commit 內的提交"]
+    rc, head = run(["git", "-C", src, "symbolic-ref", "-q", "--short", "HEAD"])
+    head = head.strip() if rc == 0 else ""
+    if head != base:
+        return [f"src 不在 {base}（目前為 {head or '分離 HEAD'}），無法快轉本機 {base}"]
+    rc, st = run(["git", "-C", src, "status", "--porcelain", "--untracked-files=no"])
+    if rc != 0 or st.strip():
+        return [f"src 有未提交變更（或無法檢查），無法快轉本機 {base}"]
+    if not fast_forward:
+        rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", f"refs/heads/{base}", remote_ref])
+        return [] if rc == 0 else [f"本機 {base} 無法快轉到 origin/{base}（已分岔）"]
+    rc, out = run(["git", "-C", src, "merge", "--ff-only", "-q", remote_ref])
+    if rc != 0:
+        return [f"本機 {base} 無法快轉到 origin/{base}（{out.strip()[:120]}）"]
     return []
 
 
@@ -418,7 +433,7 @@ def main(argv=None):
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE")
                 if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
-    merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env))   # 先 fetch 再判定（#372）
+    merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)   # 先 fetch 再判定（#372）
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
     agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []

@@ -39,8 +39,8 @@ scripts/worktree-prune.sh <name_ws> --branch <分支> --closed-unmerged   # PR �
 - 安全條件：有未提交變更或未推送提交（本機有、任何遠端都沒有的提交）時不刪，輸出警告；`--issue` 對未併入的 worktree 也只警告保留
 - 整組清理後，空的 `worktree/<issue>/` 以 `rmdir` 移除（只移除空資料夾，不遞迴刪除、不用 `rm -rf`；移除後驗證路徑已不存在，輸出「已移除空資料夾：…」）
 - `--dry-run` 只列出將被刪除的項目，不改動任何內容
-- `--closed-unmerged` 會用 `git branch -D`，必須搭配 `--branch` 明確指定（不能搭配 `--issue`），且仍遵守上述安全條件；另一個 `-D` 情形是分支只併入 `origin/<預設分支>`（本機預設分支未 pull），`branch -d` 因此拒絕時才改用 `-D`（#372）
-- 已併入本機預設分支或 `origin/<預設分支>` 都算已併入；本工具不 fetch，要以最新遠端判定請先 `git fetch`（`cleanup.py` 會先 fetch，#372）
+- `--closed-unmerged` 是唯一會用 `git branch -D` 的情形，必須搭配 `--branch` 明確指定（不能搭配 `--issue`），且仍遵守上述安全條件
+- 已併入只看本機預設分支，本工具不 fetch；本機未 pull 時會判未併入並保留（`cleanup.py` 確認合併後會先 `git merge --ff-only` 快轉，#372）
 - 過渡期：同時處理新的 `<name_ws>/worktree/` 與舊的 `<name_ws>/.worktree/<分支>`（舊根目錄名可用 `WT_DIR_NAME` 覆寫，只影響舊結構）；`--issue <n>` 也會處理分支屬於該 issue 的舊 worktree。從不動 `src` 與預設分支
 - 觸發時機（`post-merge` hook、`gh pr merge` 後同步 src）由 #37、#38 負責
 

@@ -15,11 +15,11 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 
 ## 安全
 1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕；唯一例外見下方「PR 已關閉未合併（`--closed-unmerged`，#217）」。
-   已合併時刪 worktree 前先 `git fetch origin <PR 目標分支>`（行程內 credential helper），並以 forge 的合併 commit 為準：合併 commit 須在 `origin/<base>` 上、本機分支 tip 須含在合併 commit 內；fetch 失敗或對不上就不刪 worktree 與分支、不移除信任記錄，記為失敗並附原因，其餘項目照常（#372）。`worktree-prune.sh` 本身不 fetch，已併入本機預設分支或 `origin/<預設分支>` 都算已併入。
+   已合併時刪 worktree 前先 `git fetch origin <PR 目標分支>`（行程內 credential helper），並以 forge 的合併 commit 為準：合併 commit 須在 `origin/<base>` 上、本機分支 tip 須含在合併 commit 內；確認後以 `git merge --ff-only origin/<base>` 快轉 src 的本機 base（src 須在 base 且無未提交變更；dry-run 只檢查可否快轉），`worktree-prune.sh` 再以本機 base 判定並用 `branch -d` 刪除。fetch 失敗、對不上、src 不在 base、有未提交變更或無法快轉，就不刪 worktree 與分支、不移除信任記錄，記為失敗並附原因，其餘項目照常（#372）。`worktree-prune.sh` 本身不 fetch。
 2. 只動屬於該 issue 的資源，不動其他 issue 或使用者自己開的 tab 與 agent。
 3. 預設只 dry-run（唯讀預覽，worktree 只跑 `--dry-run`）；加 `--execute` 才動手。
 4. 單項失敗不中止其餘項目；失敗項會列在留言的「未清理」並使結束碼為 1。
-5. 不使用 `rm`；沒有 `branch -D`（`--closed-unmerged`，以及只併入 `origin/<預設分支>` 使 `branch -d` 因本機 ref 過期而拒絕時除外，#372）；`git worktree remove --force` 只在一般移除失敗、且已確認無未提交與未推送內容時才重試。
+5. 不使用 `rm`；沒有 `branch -D`（`--closed-unmerged` 的情形除外）；`git worktree remove --force` 只在一般移除失敗、且已確認無未提交與未推送內容時才重試。
 6. 每個外部指令都有逾時（`worktree-prune.sh` 的每個 git 步驟預設 60 秒，由 `WT_TIMEOUT` 調整；外層另有總時限），不讀 stdin、git 不跳互動提示；逾時結束碼 124，記為失敗並繼續。順序固定：關 pane 與 agent → 刪 worktree → 刪本機分支 → prune。卡點與處理見 `boundaries.md`。
 
 ## 用法
@@ -40,7 +40,7 @@ PR 關閉但未合併（例如決定改用乾淨分支重做）時，worktree �
 - 本機分支 tip 已在遠端：`git ls-remote --heads origin <分支>` 的 tip 等於本機 tip（查不到遠端、遠端沒有同名分支或 tip 不同，都視為不符，不猜）
 - worktree 沒有未提交內容（`git status --porcelain` 為空）
 
-任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（會用 `branch -D`，prune 自己仍檢查未提交與未推送），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
+任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（唯一用 `branch -D` 的情形，prune 自己仍檢查未提交與未推送），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
 
 ```bash
 python3 -I use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged            # 先 dry-run
