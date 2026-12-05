@@ -40,6 +40,11 @@ class StartArgsTest(unittest.TestCase):
         self.assertTrue(settings_off(hd.start_args("claude", "n")))
         self.assertTrue(settings_off(hd.start_args("claude", "n", model="opus", effort="high", add_dirs=["/g"])))
 
+    def test_remote_uses_env_only(self):
+        """遠端（Windows PowerShell）不帶 inline JSON：引號被吃掉時 claude 會因 Invalid JSON 直接結束；改靠 $env:。"""
+        with mock.patch.object(hd, "MACHINE", "win"):
+            self.assertNotIn("--settings", hd.start_args("claude", "n"))
+
     def test_other_kinds_unchanged(self):
         self.assertFalse(settings_off(hd.start_args("codex", "n")))
         self.assertFalse(settings_off(hd.start_args("agy", "n")))
@@ -100,6 +105,22 @@ class LaunchPathsTest(unittest.TestCase):
         start = next(c for c in self._dispatch("claude") if c[:2] == ["agent", "start"])
         self.assertIn("--", start)
         self.assertTrue(settings_off(start[start.index("--") + 1:]), start)
+
+    def test_coordinator_dispatch_remote_has_no_inline_json(self):
+        calls = []
+
+        def run(argv):
+            calls.append(list(argv))
+            j = " ".join(argv)
+            if "tab list" in j:
+                return 0, '{"result":{"tabs":[]}}'
+            if "tab create" in j:
+                return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
+            return 0, "{}"
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, run, cwd="C:/w", machine="win", box=box)
+        start = next(c for c in calls if c[2:4] == ["agent", "start"])
+        self.assertNotIn("--settings", start)
 
     def test_coordinator_dispatch_other_kind_has_no_claude_settings(self):
         start = next(c for c in self._dispatch("codex") if c[:2] == ["agent", "start"])
