@@ -10,7 +10,9 @@ import unittest
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
+import lead_run  # noqa: E402
 import policy  # noqa: E402
+import test_lead_run  # noqa: E402
 
 # Pilot 7（#157）codex builder pane 的實際畫面（家目錄前綴換成 /ws）
 PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result.json (+8 -0)
@@ -33,7 +35,7 @@ PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result
   Press enter to confirm or esc to cancel
 """
 PILOT7_PATH = "/ws/.box/i157-codex-builder.877481fe47d51fc9.result.json"
-CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws"}
+CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws", "agent": "i157-codex-builder"}
 CWD = CTX["worktree"]
 
 EDIT_SCREEN = """  Would you like to make the following edits?
@@ -163,6 +165,12 @@ class DecideEditTest(unittest.TestCase):
         for p in ("/ws/.box/approvals-157.jsonl", "/ws/.box/lead-157.json", "/ws/.box/i157-codex-builder.task.md"):
             self.assertEqual(self.d([p])[0], "reject", p)
 
+    def test_only_own_result_file_allowed(self):
+        # 結果檔只放行發出提示的 agent 自己的（<agent>.*.result.json）；改別人的結果檔（例如偽造 review）一律拒絕
+        self.assertEqual(self.d(["/ws/.box/i157-codex-reviewer.877481fe47d51fc9.result.json"])[0], "reject")
+        no_agent = {k: v for k, v in CTX.items() if k != "agent"}
+        self.assertEqual(self.d([PILOT7_PATH], ctx=no_agent)[0], "reject")
+
     def test_read_only_role_rejected(self):
         self.assertEqual(self.d(["/ws/.worktree/fix-157-x/a.py"], role="reviewer")[0], "reject")
 
@@ -223,6 +231,38 @@ class ConsistencyTest(unittest.TestCase):
         self.assertEqual(hd.classify_block(PILOT7_SCREEN)["reason"], "approval_prompt")
         self.assertEqual(hd.classify_block(CODEX_CMD_SCREEN)["reason"], "approval_prompt")
         self.assertIn("approvals.py", hd.classify_block(PILOT7_SCREEN)["hint"])
+
+
+class LeadRunConsistencyTest(unittest.TestCase):
+    """lead_run 只在 approvals 認得的畫面給 approve_cmd；認不得的 blocked 改給歸類補法，不再陷入結束碼 4 的循環。"""
+
+    LOGIN = "Please sign in to continue. Run `login` to authenticate."
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def waiting(self, screen, reason="unknown", hint="補法提示"):
+        r, drive, _ = test_lead_run.make(self.tmp)
+        os.makedirs(r.wt_path, exist_ok=True)
+        drive.on("builder", (3, {"status": "blocked", "reason": reason, "hint": hint, "screen": screen}))
+        with self.assertRaises(lead_run.Waiting) as cm:
+            r._builder()
+        return cm.exception
+
+    def test_pilot7_screen_gets_approve_cmd(self):
+        self.assertIn("approvals.py handle", self.waiting(PILOT7_SCREEN, "approval_prompt").approve_cmd)
+
+    def test_unrecognized_screen_has_no_approve_cmd_and_carries_hint(self):
+        for scr in ("s", self.LOGIN, ""):
+            w = self.waiting(scr, hint="先登入")
+            self.assertIsNone(w.approve_cmd, scr)
+            self.assertIn("先登入", w.detail)
+
+    def test_approve_cmd_only_for_screens_approvals_recognizes(self):
+        for scr in ConsistencyTest.SCREENS + (edit("/ws/.box/a.md"), edit(""), "s", self.LOGIN):
+            w = self.waiting(scr)
+            self.assertEqual(w.approve_cmd is not None, approvals.parse_prompt(scr) is not None, scr)
 
 
 if __name__ == "__main__":
