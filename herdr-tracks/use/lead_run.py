@@ -389,7 +389,11 @@ class Runner:
             return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）。
             # 例外：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester 再啟動全新的（#247，round_restart.start_round）
         if rc == 3:
-            raise Waiting("blocked", data.get("screen", ""), self.approve_cmd(name, kind, role))
+            scr = data.get("screen", "")
+            # approve_cmd 只給 approvals 認得的畫面（同一個 parse_prompt，#346）；認不得的附歸類補法，避免結束碼 4 的循環
+            if approvals.parse_prompt(scr) is not None:
+                raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
+            raise Waiting("blocked", f"{data.get('reason', 'unknown')}：{data.get('hint', '')}\n{scr}")
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")

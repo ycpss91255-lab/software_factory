@@ -8,7 +8,7 @@
     只有固定的重大清單（uncovered.MAJOR）→ 不按任何鍵、上報
   - codex 檔案編輯提示（Would you like to make the following edits?，#346）：Destination 的每個寫入路徑解析成實際位置
     （含 `..` 與符號連結）後全部位於本 issue 的 worktree 或 <box> → 送 y（選 1，不選 don't ask again）；任一路徑在外、
-    無法解析、屬於 <box> 控制檔（結果檔除外）或角色不可寫 → esc 並給替代做法
+    無法解析、屬於 <box> 控制檔（只有該 agent 自己的結果檔除外）或角色不可寫 → esc 並給替代做法
   - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
@@ -25,6 +25,7 @@
 import argparse
 import datetime
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -47,8 +48,8 @@ TARGET_MAX = 120
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
 
-# codex 檔案編輯提示（#346）：<box> 的結果檔是 herdr_drive 要求 agent 寫的，其餘控制檔只由工具寫入
-_EDIT_CONTROL = tuple(g for g in uncovered.CONTROL_GLOBS if g != "*.result.json")
+# codex 檔案編輯提示（#346）：<box> 的控制檔只由工具寫入；唯一例外是發出提示的 agent 自己的結果檔
+# （<agent>.*.result.json，herdr_drive 要求 agent 寫），別的 agent 的結果檔一律拒絕
 _EDIT_ALT = "改在本 issue 的 worktree 內修改，暫存與結果寫到 <ws>/.box；確實需要就在回報指出政策檔要補哪一條規則"
 
 
@@ -70,8 +71,11 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
-        if box and policy._under(real, box) and (real == box or any(
-                fnmatch.fnmatch(seg, g) for seg in os.path.relpath(real, box).split(os.sep) for g in _EDIT_CONTROL)):
+        rel = os.path.relpath(real, box) if box and policy._under(real, box) else None
+        own = ctx.get("agent") and rel and fnmatch.fnmatchcase(rel, f"{glob.escape(ctx['agent'])}.*.result.json") \
+            and os.sep not in rel
+        if rel is not None and not own and (real == box or any(
+                fnmatch.fnmatch(seg, g) for seg in rel.split(os.sep) for g in uncovered.CONTROL_GLOBS)):
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
         v, why = policy.decide_path(pol, real, "write", ctx)
         if v != "allow":
@@ -172,7 +176,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     prompt = parse_prompt(_read_screen(herdr, pane))
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    verdict, why, cls, rule = classify_prompt(pol, role, prompt, ctx, cwd)
+    verdict, why, cls, rule = classify_prompt(pol, role, prompt, dict(ctx, agent=agent), cwd)
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
