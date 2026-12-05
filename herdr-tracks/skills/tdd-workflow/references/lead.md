@@ -37,12 +37,12 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 
 ## 每輪重啟（#247）
 reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 agent**（新 session，不帶上一輪對話，避免被上一輪判斷錨定）；包含退回修正後的下一輪。builder 沿用同一個 agent 與 session（續跑，保留實作 context）。這由 `lead_run.py` 的程式強制（`use/round_restart.py`），沒有續用上一輪 reviewer 或 tester 的路徑，不靠文字約定。
-- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartFailed`，`verify` 回傳阻礙，`lead.judge` 以 `unrecoverable` 上報，issue 加 `ready-for-human`，issue team 保留。上報訊息只寫角色與 pane（不含 CLI 名稱，交接區塊不得有 agent 名稱，#24）；完整名稱只在狀態檔與每輪留言的敘述。
+- **重啟檢查（`round_restart.start_round`）：** `Runner.verify` 在每輪閘門通過後、派工前呼叫。依序：① 檢查 issue 上的輪次標記沒有倒退或重複；② 對 tester、reviewer-spec、reviewer-standards 各自先呼叫 `team_layout.retire_slot` 關閉舊 pane，再依 `herdr agent list` 以 pane id 關掉該角色殘留的 agent（失敗重試一次），驗證 agent 與 pane 都不在；③ 寫入本輪記錄；④ 之後 `herdr_drive` 以 `ensure_slot` 在同一位置啟動新 agent（位置表順序不變，見 `team-layout.md`）。**派工前**：該角色所有還活著的 agent 一律先關閉（不判斷它新舊，所以舊 agent 不可能被沿用）；agent 名稱沿用先前任何一輪的記錄就拒絕派工；herdr 呼叫失敗（無法確認舊 agent 已關）一律不派工；仍關不掉就丟 `RestartFailed`，`verify` 回傳阻礙，`lead.judge` 以 `coordinator_decision` 上報，issue 加 `needs-coordinator`（#367），issue team 保留。上報訊息只寫角色與 pane（不含 CLI 名稱，交接區塊不得有 agent 名稱，#24）；完整名稱只在狀態檔與每輪留言的敘述。
 - **同時派出（#317）：** 每輪的 tester、reviewer-spec、reviewer-standards 同時派出：`Runner.verify` 先以 `herdr_drive --poll-s 0` 逐一交派（只交派不等；交派依序以免同時改 issue team 版面），三位都在跑之後才逐一以完整輪詢等結果。某一位仍在跑（結束碼 4 等待中）時其他位已在工作，重跑只繼續等待，不重複交派。
 - **名稱與識別：** 第 1 輪沿用 `i<n>-<agent>-review-spec`、`-review-standards`、`-tester`；第 2 輪起加 `-r<輪次>`（例如 `i7-claude-review-spec-r2`）。識別是 `spec-r2`、`standards-r2`、`tester-r2`（不含 agent 或模型名稱，#24），寫入審查任務、狀態檔與 issue 留言。**派工後** `confirm_fresh` 再確認新 agent 的 session 不同於先前任何一輪，且（herdr 有提供啟動時間時）不早於本輪開始；不符就不採用這一輪的結果並上報（herdr 目前沒有啟動時間欄位，所以主要靠 session 與本輪開始時間記錄）。
 - **狀態檔：** `<box>/lead-<n>.state.json` 的 `rounds` 記每輪的開始時間、各面向的識別、名稱、pane、session，以及被取代的上一輪 agent 與關閉結果；與 `fix_rounds` 合併寫入，互不覆蓋。重跑（結束碼 4 處理後以相同指令重跑）時輪次不變：本輪已重啟過就**不再動任何 agent**，不會關掉正在工作的 reviewer。
 - **交接留言：** 每輪開始時 lead 在 issue 留一則留言（交接區塊 `phase=review`、`role=supervisor`，內文列出新 agent 的識別與名稱、被取代的舊 agent 與關閉結果，結尾機器標記 `<!-- herdr-tracks:review-round:<輪次> pr=<PR> spec=spec-r<輪次> … -->`，綁定 PR；同一輪不重貼）。輪次以 GitHub 為準（#210）：狀態檔遺失時，同一個 PR 的標記已到第 N 輪，這一輪就不低於 N（不會因為狀態檔不見而倒退被擋）；換 PR 重做（`--ignore-pr`）時舊 PR 的標記不算。驗證（輪次與 agent 識別不得與上一輪相同）：標記的識別必須與輪次相符、輪次不得倒退或重複，狀態檔相鄰兩輪同一面向的名稱、識別、session 不得相同（`round_restart.marker_problems`、`sequence_problems`）；違反就不派工並上報。
-- **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`，閘門或審查連續失敗超過上限仍照上方「上報」以 `unrecoverable`（`ready-for-human`）上報。
+- **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`，閘門或審查連續失敗超過上限仍照上方「上報」以 `coordinator_decision`（`needs-coordinator`，#367）上報。
 - **整組關閉的關係：** 每輪取代關閉是 `cleanup.md`「完成即關閉、整組一次關閉」（#233）唯一的例外；PR 關閉後的整組關閉仍關閉最後一輪的 agent 與 builder，並一起刪位置表。
 
 ## 審查結果綁定 patch-id（#307）
@@ -77,7 +77,7 @@ coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, l
 
 `launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
-> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human 並留決策請求）；完成時留最終交接留言並回報一行狀態。
+> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言並回報一行狀態。
 
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
@@ -86,21 +86,22 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`。**合併不等使用者（#305）：** `lead.judge` 在閘門通過且審查 `pass` 時直接回傳 merge，`run_issue` 呼叫 `LeadIO.merge`（`gh pr merge <PR> --merge`）；`lead_run.py` 沒有另外的合併旗標，也沒有等待人核准的步驟。人只核准 milestone → main（#46），閘門（CI、hook、測試設定）歸人所有。
 3. 未通過 → 把回饋交給 builder 修正再驗；連續失敗超過上限（預設 3 次）就上報，不無限重試
 
-## 上報（只有三種，見 `escalation.md`）
+## 上報（只有四種，見 `escalation.md`）
 非重大的事不上報（#305）：核准提示中政策未涵蓋的指令由程式分類，本機可還原者自動放行並記錄、違反 contract 或非重大者拒絕（送 `esc`，agent 自行改做法），只有固定的重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報；清單見 `boundaries.md`「未涵蓋指令的程式分類」。
 
 | 情況 | kind |
 |---|---|
 | 需要使用者決定：範圍、seam、跳過、不可逆操作（lead 無權，#124） | `needs_decision` |
-| 無法恢復的阻礙：權限不足、環境損壞、閘門連續失敗 | `unrecoverable` |
+| 真正需要人處理的阻礙：重大清單、權限不足、登入、人工測試 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
+| lead_run 內建停止點：閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
 
-上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
+上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
 **上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者的決定經 coordinator 轉述給 lead：
 - coordinator 以 `lead_run_command(..., decision=...)` 組好指令轉給 lead（決定原文已加引號），lead 照原樣執行；也就是原本的 `lead_run.py` 指令加上 `--decision "<決定>"`。程式在 issue 留「owner 決定」留言，附標記 `[decision:owner-<hash>]`；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
 - 決定的判定只認 lead 與 admin 帳號留下、含 `[decision:<id>]` 標記的留言（`decisions.trusted_decisions`）。builder、reviewer、tester 或其他人留下的標記不算，沒有標記的一般留言也不算。
-- 重跑時，若最新的決定比最新的上報留言還新（`decisions.resume_due`），`Runner.resume_state` 先移除上報標籤（`needs-decision`、`needs-info`、`ready-for-human` 與舊標籤），由程式執行。
+- 重跑時，若最新的決定比最新的上報留言還新（`decisions.resume_due`），`Runner.resume_state` 先移除上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator` 與舊標籤），由程式執行。
 - 所有決定依時間附在 builder 任務文字中。task hash 因此改變，`herdr_drive` 會重新交派，不再沿用快取的 blocked 結果。沒有新決定的重跑任務文字不變，照舊沿用結果並維持上報（冪等）。
 - 決定之後再上報同一個問題時，會留新的上報留言並重新加標籤。上報去重 `LeadIO.has_comment` 只算最新信任決定之後的上報，所有上報路徑都適用。builder 受阻時，問題文字另外帶上決定 id。之後沒有新決定的重跑不會再移除標籤。
 - 不要手動刪 `<box>` 的結果檔或狀態檔，也不要手動移除標籤。
@@ -118,7 +119,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
 - 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
 - 合併綁定驗收對象（#313）：`verify` 在閘門與審查前記下 repo、PR 編號、base、完整 head SHA（base 須為設定的 base、head 分支須為本 issue 的分支），合併時全部比對並帶 `--match-head-commit <sha>`；缺綁定一律拒絕。任一不符（驗收後新 commit、改 base、同分支名的另一個 PR、排隊中被 push）丟 `StaleVerificationError`，lead 回到驗收（計入失敗上限）；合併後的 head 不是驗收版本則上報。milestone → `main` 須人類核准，不由 agent 合併。預檢 `check_merge_policy` 另檢查目標分支 ruleset 要求 merge queue（MERGE）且 pull_request 只允許 merge。
-- label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
+- label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
 - 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。
 - `verify`、`fix`、`cleanup` 由 `lead_run.py` 的 `Runner` 實作並注入（`Runner.bind(io)`）；`lead_io.gh()` 是唯讀查詢的公開入口，PR 快照經它取得。合併或清理失敗（`GhError`）一律上報為 `unrecoverable`，不中斷。
 - Test seams：`lead.load_seams(issue, io)` 經 `io.issue_body` 讀 issue 內文並解析「## Test seams」，不再由呼叫端手動帶入。
@@ -156,7 +157,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
 - 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
 - 留言、加 label、通知三步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤，例如通知事件寫不進 `<box>/notify.jsonl`（#368：通知不再經 `herdr agent prompt`，見 `coordinator.md`「通知通道」）。
-- `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `ready-for-human` 並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
+- `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-coordinator`（工具缺陷由 coordinator 分流，#367）並通知 coordinator；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
 
 ## 核准提示（#205）

@@ -345,7 +345,7 @@ class Runner:
         self.wt_path = wtlayout.locate(ws, self.branch, issue)   # <ws>/worktree/<issue>/<slug>；過渡期舊位置已存在就沿用（#238）
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
         self.settings = resolved.get("agent_settings") or {}
-        self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None}
+        self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")   # 核准稽核紀錄（#205）
         self.closed_unmerged, self.agents_closed = False, False   # 整組關閉的模式（#243）：PR 已關閉未合併或放棄 issue
 
@@ -653,7 +653,8 @@ class Runner:
             ids = self.ctx.get("decision_ids") or []
             # 依決定重新派工後仍受阻：問題文字帶決定 id，上報去重（#218）才會留新的上報留言，而不是沿用決定之前的那則
             pre = f"builder 依決定 {'、'.join(ids)} 重新派工後仍無法完成：" if ids else "builder 無法完成："
-            self.ctx["blocker"] = pre + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+            # builder 自己回報的阻礙可能是登入或外部權限：交給人（#367）
+            self._hold(pre + ("；".join(r["blockers"]) or r["summary"] or r["status"]), "unrecoverable")
             return
         self.ctx["built"] = True
         pr = pr_number(r["pr"])
@@ -682,10 +683,27 @@ class Runner:
         """PR gate 的受信任留言作者（#316）：設定檔 [forge.accounts] 的所有帳號；其他人的交接區塊不算數。"""
         return sorted({a for a in self.acct.values() if isinstance(a, str) and a.strip()})
 
+    @staticmethod
+    def _stop(text, reason):
+        """停止點（#367）：每個 blocker 都要指定上報原因（report.STOP_REASONS）。內建停止點（驅動失敗、重啟失敗、
+        head 未變、交接留言補不齊…）用 coordinator_decision（needs-coordinator），只有可能需要人的才用 unrecoverable。
+        test_needs_coordinator 掃描本檔：沒有原因的 blocker 字面值、在 _hold 以外指定 ctx["blocker"] 都會失敗。"""
+        if reason not in report.STOP_REASONS:
+            raise ValueError(f"停止點的原因不合法：{reason!r}（可用：{', '.join(report.STOP_REASONS)}）")
+        return {"blocker": text, "reason": reason}
+
+    def _hold(self, text, reason):
+        """把停止點記在 ctx，下一次 verify 回傳（原因一併保留）。"""
+        self._stop(text, reason)
+        self.ctx["blocker"], self.ctx["blocker_reason"] = text, reason
+
+    def _held(self):
+        return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
-                return {"blocker": self.ctx["blocker"]}
+                return self._held()
             if not self.no_behavior and not self.exempt():
                 research = self._is_research(issue)   # research 類不改行為：Test seams 免填（#228 追加）
                 text = self.issue_text(issue)
@@ -705,18 +723,18 @@ class Runner:
             if not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
-                    return {"blocker": self.ctx["blocker"]}
+                    return self._held()
             if self._resume_fix():   # 上一輪的退回已交給 builder 但還沒修完（重跑）：先等它修完，不重審也不重建（#355）
-                return {"blocker": self.ctx["blocker"]}
+                return self._held()
             if self.ctx["pending_feedback"]:
                 fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
-                return {"blocker": "builder 沒有回報可辨識的 PR"}
+                return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
             try:
                 binding, bad = self._binding()   # 先記下驗收對象再跑閘門與審查（#313）：合併時逐項比對
             except lead_io.GhError as e:
-                return {"blocker": f"讀取驗收對象失敗：{e}"}
+                return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")   # gh 失敗可能是權限或登入
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
             snap = self.snapshot(self.ctx["pr"])
@@ -728,11 +746,11 @@ class Runner:
                     key = self._handoff_fail_key(snap, binding)
                     seen = self.ctx.setdefault("handoff_seen", set())
                     if key in seen:   # 本行程已依同一則不合格留言退回過，閘門仍不合格：停下上報，不再退回、不無限重跑（#364）
-                        return {"blocker": f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）"}
+                        return self._stop(f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）", "coordinator_decision")
                     targets, unknown = self._handoff_targets(snap)
                     if unknown:   # 判定不出是哪一位 reviewer 寫的：上報，不退給 builder（#364）
-                        return {"blocker": "交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
-                                           + "；".join(unknown)}
+                        return self._stop("交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
+                                          + "；".join(unknown), "coordinator_decision")
                     seen.add(key)
                     self.ctx["gate_key"] = key
                     self.ctx["gate_redo"] = [dict(t, head=self._snap_head(snap, binding)) for t in targets]
@@ -774,10 +792,10 @@ class Runner:
                                          decision=self.ctx.get("decision"))
             self.ctx["verdict_round"] = rnd
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
-        except DriveFailed as e:
-            return {"blocker": f"驅動 agent 失敗：{e}"}
-        except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
-            return {"blocker": f"每輪重啟失敗：{e}"}
+        except DriveFailed as e:   # 工具缺陷：coordinator 依 contract 決定（needs-coordinator，#367）
+            return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
+        except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 coordinator_decision（needs-coordinator，#367）
+            return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
     @staticmethod
     def _snap_head(snap, binding=None):
@@ -864,8 +882,9 @@ class Runner:
         if not isinstance(v, dict):
             return None
         if last in self.ctx.setdefault("refixed", set()):
-            return {"blocker": f"builder 已依第 {last} 輪的回饋修正並回報完成，但 PR #{self.ctx['pr']} 的 head 仍是 {head[:12]}"
-                               f"（內容沒有改變）；第 {last} 輪的結果只對這個 head 有效，不重開審查、不再累加失敗次數"}
+            return self._stop(f"builder 已依第 {last} 輪的回饋修正並回報完成，但 PR #{self.ctx['pr']} 的 head 仍是 {head[:12]}"
+                              f"（內容沒有改變）；第 {last} 輪的結果只對這個 head 有效，不重開審查、不再累加失敗次數",
+                              "coordinator_decision")
         self.ctx["verdict_round"] = last
         return self._reused_result(v, binding)
 
@@ -1081,14 +1100,14 @@ class Runner:
                     else:
                         self._redo_handoff(t)
             except DriveFailed as e:
-                self.ctx["blocker"] = f"驅動補交接留言的 agent 失敗：{e}"
+                self._hold(f"驅動補交接留言的 agent 失敗：{e}", "coordinator_decision")
             return
         if vr:
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
         try:
             self._fix_builder(vr, feedback)
         except DriveFailed as e:
-            self.ctx["blocker"] = f"驅動 builder 失敗：{e}"
+            self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
 
     def begin_close(self, outcome, pr):
         """整組關閉開始（#243）：outcome 為 closed／abandoned 時之後的清理都帶 --closed-unmerged（PR 可能是 0＝尚無 PR）。"""

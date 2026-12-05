@@ -257,7 +257,7 @@ class RestartFailureTest(unittest.TestCase):
         self.assertEqual(s.drive.calls[n:], [])
         self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 0)
 
-    def test_the_failure_is_escalated_as_ready_for_human(self):
+    def test_the_failure_is_escalated_as_needs_coordinator(self):
         s = Setup()
         s.r.verify(7)
         s.r.fix(7, "x")
@@ -265,7 +265,7 @@ class RestartFailureTest(unittest.TestCase):
         res = s.r.verify(7)
         act = lead.judge(res, s.r.fix_rounds())
         self.assertEqual(act["action"], "escalate")
-        self.assertEqual(report.label_for(act["escalation"]), "ready-for-human")
+        self.assertEqual(report.label_for(act["escalation"]), "needs-coordinator")
 
     def test_a_transient_close_failure_is_retried_and_the_round_goes_on(self):
         s = Setup()
@@ -285,7 +285,7 @@ class RestartFailureTest(unittest.TestCase):
 
 
 class EscalationTest(unittest.TestCase):
-    """關不掉舊 agent 的上報要走完整的 lead.run_issue：交接區塊合格（不含 CLI 名稱）、原因沒有被換成泛用訊息、加 ready-for-human。"""
+    """關不掉舊 agent 的上報要走完整的 lead.run_issue：交接區塊合格（不含 CLI 名稱）、原因沒有被換成泛用訊息、加 needs-coordinator（#367）。"""
 
     def test_restart_failure_is_escalated_with_a_valid_block_and_the_real_reason(self):
         s = Setup()
@@ -310,7 +310,7 @@ class EscalationTest(unittest.TestCase):
         io = IO([])
         res = lead.run_issue(7, io, max_failures=3)
         self.assertEqual(res["status"], "blocked")
-        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertIn(("label", "needs-coordinator"), io.log)
         body = io.comments[-1]
         from handoff import check_comment, parse
         self.assertEqual(check_comment(body), [])

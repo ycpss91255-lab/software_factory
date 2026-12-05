@@ -54,12 +54,12 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/boundaries.md`：操作邊界——agent 可做與禁止做的路徑與指令（政策檔 `policy.default.toml`）、worktree 刪除為何會卡住與處理
 - `references/team-layout.md`：issue team 版面（#271）——一個 issue 的所有 agent 在同一個 `i<n>` tab，左 lead 佔滿高度、右側由上到下 researcher／builder／tester／reviewer-spec／reviewer-standards，由 `use/team_layout.py` 建立、重啟補回原位，agent 不得自己 split；含 herdr 實測與限制
 - `references/lead.md`：issue lead——herdr 長駐 agent，全權負責單一 issue、完成主動回報、只在三種情況上報
-- 每輪重啟（#247）：reviewer（Spec、Standards）與 tester 每一輪 review 都是全新 agent（lead 先關舊的、再於同一位置啟動，新 session），builder 沿用；由 `lead_run` 的 `round_restart` 程式強制（沒有續用路徑；關不掉就上報 `ready-for-human`），輪次與 agent 識別寫入狀態檔與交接留言；見 `references/lead.md`、`references/team-layout.md`
-- 完成即關閉、整組一次關閉（#188、#233、#243）：階段結束不關 agent（唯一例外：每輪取代關閉，#247），PR 合併或關閉未合併後由 lead 自動整組關閉 issue team——先關 builder、tester、reviewer、researcher 的 agent 與 pane，再（docker 掛鉤，#248）清 worktree、信任與位置表，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；只有 blocked、needs-decision、needs-info、ready-for-human 整組保留；放棄 issue 用 `lead_run.py --abandon "<原因>"`（只限 PR 已關閉未合併或尚無 PR），agent 不得自行 `gh pr close` 或 `herdr tab／pane close`；見 `references/cleanup.md`、`references/lead.md`、`references/coordinator.md`
+- 每輪重啟（#247）：reviewer（Spec、Standards）與 tester 每一輪 review 都是全新 agent（lead 先關舊的、再於同一位置啟動，新 session），builder 沿用；由 `lead_run` 的 `round_restart` 程式強制（沒有續用路徑；關不掉就上報 `needs-coordinator`，#367），輪次與 agent 識別寫入狀態檔與交接留言；見 `references/lead.md`、`references/team-layout.md`
+- 完成即關閉、整組一次關閉（#188、#233、#243）：階段結束不關 agent（唯一例外：每輪取代關閉，#247），PR 合併或關閉未合併後由 lead 自動整組關閉 issue team——先關 builder、tester、reviewer、researcher 的 agent 與 pane，再（docker 掛鉤，#248）清 worktree、信任與位置表，`done` 後 coordinator 關閉 lead 與 `i<n>` tab、驗證無殘留；只有 blocked、needs-decision、needs-info、ready-for-human、needs-coordinator 整組保留；放棄 issue 用 `lead_run.py --abandon "<原因>"`（只限 PR 已關閉未合併或尚無 PR），agent 不得自行 `gh pr close` 或 `herdr tab／pane close`；見 `references/cleanup.md`、`references/lead.md`、`references/coordinator.md`
 - `references/handoff.md`：階段交接留言的格式與時機
 - `references/decisions.md`：決策記錄（需要使用者決定時的選項、影響與建議）
 - `references/comments.md`：issue／PR 留言的格式規則
-- `references/escalation.md`：上報原因與標籤對照（needs-decision、needs-info、ready-for-human）
+- `references/escalation.md`：上報原因與標籤對照（needs-decision、needs-info、ready-for-human、needs-coordinator）
 - `references/gates.md`：PR 與 issue 的格式檢查（body_lint、commit_lint、pr_gates）
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
 - `references/enforcement-map.md`：硬性規則對照表（每條規則由哪個 hook、政策、閘門把關與繞過測試名稱，以及仍只有文字的規則清單；`tests/test_enforcement_map.py` 檢查）

@@ -115,10 +115,10 @@ class JudgeTest(unittest.TestCase):
     def test_review_return_even_if_gates_ok(self):
         self.assertEqual(lead.judge({"gates_ok": True, "review": "return", "feedback": "x"}, 0)["action"], "return")
 
-    def test_failures_over_limit_escalate_unrecoverable(self):
+    def test_failures_over_limit_escalate_to_the_coordinator(self):
         a = lead.judge(BAD, 3, max_failures=3)
         self.assertEqual(a["action"], "escalate")
-        self.assertEqual(a["escalation"]["kind"], "unrecoverable")
+        self.assertEqual(a["escalation"]["kind"], "coordinator_decision")
 
     def test_scope_change_escalates(self):
         d = {"kind": "scope_change", "question": "要放寬範圍嗎？",
@@ -180,7 +180,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(io.log.count("verify"), 3)
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "fix"].__len__(), 2)
-        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertIn(("label", "needs-coordinator"), io.log)
         self.assertNotIn("merge", io.log)
 
     def test_escalate_needs_decision(self):

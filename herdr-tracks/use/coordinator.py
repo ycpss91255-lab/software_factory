@@ -21,10 +21,15 @@ import sandbox  # noqa: E402
 import use_check  # noqa: E402
 
 RELAY_ASK = {"needs-decision": "決定", "needs-info": "補充資訊", "ready-for-human": "處理"}
+# needs-coordinator（#367）：lead_run 內建停止點，由 coordinator 依 contract 決定，不轉成請使用者處理
+COORDINATOR_ASK = "需要 coordinator 依 contract 決定"
 STATE_BY_STATUS = {"done": "完成", "blocked": "被擋", "needs-decision": "需要決定"}
+NEEDS_COORDINATOR = "需 coordinator 決定"
+NEEDS_HUMAN = "需要人處理"
+STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEEDS_HUMAN}   # 其餘上報標籤為「需要決定」
 STUCK_APPROVAL = "疑似卡住（核准提示）"   # 畫面停在核准提示超過時限（#309）
-NOTIFY_STATES = ("完成", "被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")
-KEEP_STATES = ("被擋", "需要決定", "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
+NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
+KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
 LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
@@ -79,12 +84,32 @@ def forward_reply(n, text, run, machine=None):
 
 
 def relay_to_user(line):
-    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。"""
+    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。
+    needs-coordinator（#367）不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+    label, n, url = parse_escalation(line)
+    if label == "needs-coordinator":
+        return f"issue #{n} {COORDINATOR_ASK}，請見 {url}"
+    return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
+
+
+def line_issue(line):
+    """最終回報行（report 格式）或上報行（`<上報標籤> #<n> <url>`，#367）的 issue 編號；兩者都不是回傳 None。"""
+    r = report.parse_report(line)
+    if r:
+        return r["issue"]
+    try:
+        return parse_escalation(line)[1]
+    except ValueError:
+        return None
+
+
+def parse_escalation(line):
+    """`<上報標籤> #<n> <url>` → (標籤（舊標籤轉成 needs-decision）, n, url)；不合法丟 ValueError。"""
     parts = (line or "").split()
     label = report.canonical_label(parts[0]) if parts else ""
     if len(parts) != 3 or label not in report.ESCALATION_LABELS or not parts[1].startswith("#") or not parts[1][1:].isdigit():
         raise ValueError(f"不是合法的上報訊息：{line!r}")
-    return f"issue {parts[1]} 需要你{RELAY_ASK[label]}，請見 {parts[2]}"
+    return label, int(parts[1][1:]), parts[2]
 
 
 class StatusTable:
@@ -115,9 +140,18 @@ class StatusTable:
             raise ValueError(f"不是合法的回報：{line!r}")
         self._set(r["issue"], STATE_BY_STATUS[r["status"]], now, r["handoff_url"])
 
+    def on_line(self, line, now):
+        """回報檔或 lead 畫面上的一行：最終回報走 on_report，上報行走 on_escalation（#367）。"""
+        return self.on_report(line, now) if report.parse_report(line) else self.on_escalation(line, now)
+
+    def on_escalation(self, line, now):
+        """lead 的上報行（`<上報標籤> #<n> <url>`）：needs-coordinator 與 ready-for-human 各有自己的狀態（#367），其餘為需要決定。"""
+        label, n, url = parse_escalation(line)
+        self._set(n, STATE_BY_LABEL.get(label, "需要決定"), now, url)
+
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
-        if row and row["state"] in ("完成", "需要決定") and agent_status != "blocked":
+        if row and row["state"] in ("完成", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN) and agent_status != "blocked":
             return  # 已有明確回報，不被 herdr 狀態覆蓋
         state = STATE_BY_AGENT.get(agent_status, "進行中")
         if row and row["state"] == "進行中" and state == "進行中" and agent_status != "working":
@@ -236,8 +270,7 @@ def final_report(n, run, machine=None, lines=80):
         return None
     import herdr_drive
     for raw in reversed(herdr_drive.strip_input_box(out).splitlines()):   # 輸入框內未送出的文字不是回報（#356）
-        r = report.parse_report(raw)
-        if r and r["issue"] == n:
+        if line_issue(raw.strip()) == n:   # 上報行也算（#367）
             return raw.strip()
     return None
 
@@ -247,8 +280,7 @@ def read_report_file(path, n):
     try:
         with open(path, encoding="utf-8") as f:
             for raw in reversed(f.read().splitlines()):
-                r = report.parse_report(raw)
-                if r and r["issue"] == n:
+                if line_issue(raw.strip()) == n:   # lead_run 上報時寫的是上報行（#367）
                     return raw.strip()
     except (OSError, UnicodeDecodeError):
         return None
@@ -264,7 +296,7 @@ def refresh(n, run, machine, table, now, report_file=None):
         return "skipped"
     line = read_report_file(report_file, n) if report_file else None
     if line:
-        table.on_report(line, now)
+        table.on_line(line, now)
         return "reported"
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
@@ -279,7 +311,7 @@ def refresh(n, run, machine, table, now, report_file=None):
         return "alive"
     line = final_report(n, run, machine)   # 閒置、done 或已不在：以 lead 最後印出的回報行為準
     if line:
-        table.on_report(line, now)
+        table.on_line(line, now)
         return "reported"
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
@@ -633,7 +665,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     w.add_argument("--issue", type=int, required=True)
     w.add_argument("--timeout-ms", type=int, default=600000)
     w.add_argument("--machine")
-    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human）")
+    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human／needs-coordinator）")
     r.add_argument("--line", required=True)
     r.add_argument("--machine", help="lead 所在的機器（完成後關閉 lead 與 tab 用）")
     r.add_argument("--no-close", action="store_true", help="done 後不關閉 lead 與 tab（預設會關閉，#188）")
@@ -755,7 +787,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         try:
             if parts and report.canonical_label(parts[0]) in report.ESCALATION_LABELS:
                 text = relay_to_user(a.line)
-                t.on_report(f"needs-decision {parts[1]} {parts[2]}", ts)
+                t.on_escalation(a.line, ts)
                 t.pop_notification()
                 t.save(a.state)
                 print(text)
@@ -800,7 +832,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             status = None
         final = read_report_file(report_file_for(a.state, a.issue), a.issue)
         if final:   # lead 已寫下最終回報：以回報為準，不論 herdr 的 agent 狀態（#206）
-            t.on_report(final, ts)
+            t.on_line(final, ts)
         elif status:
             t.on_agent_status(a.issue, status, ts)
         else:   # wait 失敗（agent 已結束或不存在）：改讀 lead 的實際狀態與最終回報（#187）

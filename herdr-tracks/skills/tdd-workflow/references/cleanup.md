@@ -64,7 +64,7 @@ issue 完成後，與它相關的 herdr agent、pane、tab 全部關閉，不留
 
 ### 每輪取代關閉（整組一次關閉的唯一例外，#247）
 每一輪 review（含退回修正後的下一輪）開始前，lead 先關閉上一輪的 tester、reviewer-spec、reviewer-standards 的 agent 與 pane，再以 `ensure_slot` 在同一位置啟動全新 agent；builder 不關、沿用同一個 agent。這是**階段性關閉的唯一例外**，仍然「不做階段性關閉」builder 與其他階段：
-- 先關閉並驗證：`round_restart.start_round` 關閉後讀 `herdr agent list` 與 pane 清單驗證舊 agent 不在；關不掉重試一次，仍失敗就不派工、上報 `ready-for-human`，issue team 保留（不整組關閉）。
+- 先關閉並驗證：`round_restart.start_round` 關閉後讀 `herdr agent list` 與 pane 清單驗證舊 agent 不在；關不掉重試一次，仍失敗就不派工、上報 `needs-coordinator`（#367），issue team 保留（不整組關閉）。
 - 記錄：每輪留言記錄輪次、agent 名稱、關閉結果（`closed`），狀態檔 `<box>/lead-<n>.state.json` 的 `rounds.<輪次>.retired` 同步記錄。
 - 與整組關閉的關係：PR 關閉後整組一次關閉時，被取代的舊輪次 agent 早已關閉，只關閉最後一輪的 agent；名稱帶 `-r<輪次>` 仍符合 `i<n>-` 前綴，`cleanup.py`、sweep 與殘留驗證不需要改。細節與命名見 `lead.md` 的「每輪重啟（#247）」與 `team-layout.md`。
 
@@ -87,7 +87,7 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 ### 失敗處理與例外（#243）
 - **PR 關閉未合併不再停在 blocked：** lead 偵測到 PR 已關閉未合併（續跑偵測，或合併途中被移出 merge queue）就走上面同一條路徑整組關閉，並在 issue 留最終交接留言記錄原因與結果；不編輯既有留言。
 - **任一步失敗就停在該步：** 殘留的 agent、掛鉤失敗、清理被安全條件拒絕（未推送的提交、未提交的內容）或有失敗項目時，lead 不回報 done，記錄在上報留言（名稱與原因）並加 `ready-for-human`（標籤詞彙見 `escalation.md`），issue team 保留；排除後重跑同一個指令，從頭冪等重試（已關閉的 agent、已刪的 worktree 都是空操作，已貼的留言不重複）。PR 合併後的收尾維持 #210：每步失敗只記錄並繼續、仍回報 done，留言列出未完成項。
-- **保留（issue team 不關閉）：** blocked（無法恢復的阻礙）、needs-decision、needs-info、ready-for-human 這幾種情況整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent。
+- **保留（issue team 不關閉）：** blocked（無法恢復的阻礙）、needs-decision、needs-info、ready-for-human、needs-coordinator 這幾種情況整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent。
 - **放棄 issue：** `lead_run.py ... --abandon "<原因>"` 單一指令（`coordinator.lead_run_command(..., abandon=<原因>)` 可組出指令）。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併就拒絕（結束碼 1、說明原因，什麼都不動）。流程：在 issue 留一則記錄（帶 `<!-- herdr-tracks:abandon:<原因雜湊> -->`，同一原因不重複），再走與上面完全相同的 `close_team`（尚無 PR 時 `cleanup.py --pr 0 --closed-unmerged`；本機分支 tip 若不在遠端會被拒絕，先推送或確認不需要）。完成回報 `done`，由 coordinator 關閉 lead 與 tab。命名不符的 tab（例如 `i70`、使用者自己的 tab）一律不動。
 - `cleanup.py` 單獨使用時仍可手動執行（預設 `--phase all`，等同過去的一次做完），但自動收尾與放棄都經 lead；掛鉤點只在 lead 的路徑上執行。
 

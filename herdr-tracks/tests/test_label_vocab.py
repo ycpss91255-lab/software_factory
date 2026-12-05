@@ -32,7 +32,7 @@ class MappingTest(unittest.TestCase):
 
     def test_table_is_the_single_source_of_the_vocabulary(self):
         self.assertEqual(set(report.REASON_LABELS.values()), set(report.ESCALATION_LABELS))
-        self.assertEqual(report.ESCALATION_LABELS, ("needs-decision", "needs-info", "ready-for-human"))
+        self.assertEqual(report.ESCALATION_LABELS, ("needs-decision", "needs-info", "ready-for-human", "needs-coordinator"))
 
     def test_status_labels_include_triage_and_the_legacy_label(self):
         self.assertEqual(set(report.STATUS_LABELS), {"needs-triage", *report.ESCALATION_LABELS, LEGACY})
@@ -59,10 +59,10 @@ class MappingTest(unittest.TestCase):
 
 
 class LeadAppliesTest(unittest.TestCase):
-    def test_gate_failure_is_ready_for_human(self):
+    def test_gate_failure_over_the_limit_is_needs_coordinator(self):
         io = FakeIO([BAD])
         lead.run_issue(7, io, max_failures=0)
-        self.assertEqual(labels(io), ["ready-for-human"])
+        self.assertEqual(labels(io), ["needs-coordinator"])
 
     def test_seam_gap_is_needs_info(self):
         io = FakeIO([{**OK, "decision": SEAM}])
