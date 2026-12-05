@@ -208,7 +208,7 @@ def check_lookup(question, result):
         errs.append("lookup 結果沒有關鍵字（「已查」不能是空的）")
     if not isinstance(src.get("references"), int) or src["references"] <= 0:
         errs.append("lookup 沒有搜尋 skill references/")
-    if not isinstance(src.get("issues"), int):
+    if not isinstance(src.get("issues"), int) or src["issues"] <= 0:
         errs.append("lookup 沒有搜尋 issue（已關閉 issue 與決策留言）")
     if not isinstance(result.get("hits"), list):
         errs.append("lookup 結果缺 hits")
