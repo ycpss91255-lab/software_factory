@@ -79,6 +79,18 @@ class CheckoutTests(unittest.TestCase):
                     PR_VIEW: (0, payload),
                 }, f"PR 資訊無法用於驗收：{detail}")
 
+    def test_invalid_target_oid_stops_before_git_mutation(self):
+        for argv, target_command, payload in (
+            (["--pr", "7"], PR_VIEW, json.dumps({"headRefOid": "abcd", "baseRefName": "main"})),
+            (["--branch", "topic"], ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"), "abcd"),
+        ):
+            with self.subTest(argv=argv):
+                self.assert_stops(argv, {
+                    GIT_DIRS: (0, LINKED_DIRS),
+                    ("git", "status", "--porcelain"): (0, ""),
+                    target_command: (0, payload),
+                }, "目標提交格式錯誤")
+
     def test_primary_worktree_is_rejected_before_checkout(self):
         def run_command(cmd):
             self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
