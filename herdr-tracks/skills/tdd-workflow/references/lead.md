@@ -57,8 +57,8 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
 1. 以 `use/team_layout.py`（`ensure_slot(tab, "lead")`）建立 `i<n>` tab，取得 lead 的根 pane；整個 issue team 的版面由它決定，見 `references/team-layout.md`，agent 不得自己 `herdr pane split`／`tab create`（政策擋下）
 2. `herdr pane run` 以 lead 專屬帳號設定 `GH_TOKEN`（`gh auth token --user <lead>`；不用 `gh auth switch`，token 不落地）
-3. `herdr agent start i<n>-claude-lead --kind claude`（可帶 model／effort）
-4. `herdr agent prompt` 送出 prompt 範本
+3. `herdr agent start i<n>-claude-lead --kind claude`（可帶 model／effort；一律關閉提示建議，見 `agents.md`）
+4. 先清空輸入框，再 `herdr agent prompt` 送出 prompt 範本（`herdr_drive.prompt_calls`）
 
 `launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
