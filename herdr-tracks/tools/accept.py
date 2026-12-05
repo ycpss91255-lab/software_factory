@@ -54,7 +54,8 @@ def checkout(args, run):
     if Path(dirs[0]).resolve() == Path(dirs[1]).resolve():
         raise ValueError("不得在主工作樹執行驗收")
 
-    require(run, ["git", "status", "--porcelain"], "無法確認工作樹狀態")
+    if require(run, ["git", "status", "--porcelain"], "無法確認工作樹狀態"):
+        raise ValueError("工作樹含有未提交或未追蹤檔案")
 
     if args.pr is None:
         target = require(
