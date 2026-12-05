@@ -16,7 +16,9 @@ REQUIRED = (
     ("紅綠分開 commit", "紅綠分開 commit", ("#226", "取代 #82 規則 4")),
     ("src 追整合分支", "`src` 追進行中的整合分支", ("#46",)),
     ("閘門範圍", "閘門範圍", ("#48",)),
+    ("CODEOWNERS 鎖定", "以 CODEOWNERS", ("實際對本 repo 生效的 hook", "#48")),
 )
+RULES_MD = os.path.join(REPO, "herdr-tracks", "skills", "tdd-workflow", "references", "rules.md")
 
 
 def problems(root):
@@ -77,6 +79,7 @@ class RequiredBypassTest(unittest.TestCase):
         "- 紅綠分開 commit：先紅後綠，取代 #82 規則 4（#226）\n",
         "- `src` 追進行中的整合分支：目前為 `agent`（#46）\n",
         "- 閘門範圍：`.github/` 屬閘門（#48）\n",
+        "- 以 CODEOWNERS 鎖定實際對本 repo 生效的 hook 設定（#48）\n",
     )
 
     def setUp(self):
@@ -158,6 +161,16 @@ class BypassTest(unittest.TestCase):
             f.write(self.GOOD)
         os.symlink("real.md", os.path.join(self.root, "AGENTS.md"))
         self.assertEqual(problems(self.root), ["AGENTS.md 不存在或不是一般檔案"])
+
+
+class RulesMdRedGreenTest(unittest.TestCase):
+    """#378：rules.md 與 AGENTS.md 一致，紅綠分開 commit 是已決議規則（#226），取代 #82 規則 4。"""
+
+    def test_rules_md_states_decided_rule(self):
+        with open(RULES_MD, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("是否正式列為例外由 org 規劃決定", text)
+        self.assertTrue(any("#226" in ln and "取代 #82 規則 4" in ln for ln in text.splitlines()))
 
 
 if __name__ == "__main__":
