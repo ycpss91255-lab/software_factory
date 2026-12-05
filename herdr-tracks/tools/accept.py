@@ -76,7 +76,9 @@ def checkout(args, run):
         target = metadata["headRefOid"]
         base = f"origin/{metadata['baseRefName']}"
         require(run, ["git", "fetch", "origin", f"refs/pull/{args.pr}/head"], "無法取得 PR 提交")
-        require(run, ["git", "rev-parse", "--verify", "FETCH_HEAD"], "無法解析 PR 提交")
+        fetched = require(run, ["git", "rev-parse", "--verify", "FETCH_HEAD"], "無法解析 PR 提交")
+        if fetched != target:
+            raise ValueError("PR 提交已變更，請重新驗收")
 
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", target):
         raise ValueError("目標提交格式錯誤")
