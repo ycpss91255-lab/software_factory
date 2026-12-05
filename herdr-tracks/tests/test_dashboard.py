@@ -1,5 +1,5 @@
 """coordinator 長時間運行的看板（#324）：只讀彙整狀態表、階段與輪次、卡住判定、agent 狀態、資源與可展開數；
-狀態變化以 herdr agent prompt 與桌面通知各送一次（同一事件不重複）；效能指標只追加到 <box>/metrics.jsonl。
+狀態變化寫進 <box>/notify.jsonl 並送桌面通知各一次（同一事件不重複；#368 起不再 agent prompt 給 coordinator）；效能指標只追加到 <box>/metrics.jsonl。
 以假狀態檔、假 herdr、假資源測試；抓不到終端機實際排版。"""
 import io
 import json
@@ -67,7 +67,6 @@ class Base(unittest.TestCase):
         self.metrics = os.path.join(self.box, "metrics.jsonl")
 
     def tick(self, h, now, **kw):
-        kw.setdefault("coordinator", COORD)
         kw.setdefault("desktop", False)
         kw.setdefault("which", lambda name: None)   # 測試不真的呼叫 notify-send
         kw.setdefault("providers", {})
@@ -83,6 +82,13 @@ class Base(unittest.TestCase):
             f.write("{}")
         os.utime(p, (mtime, mtime))
         return p
+
+    def notified(self):
+        """寫進事件通道（#368）的看板通知：(issue, reason)。"""
+        import notify_events
+        evs, _ = notify_events.read_new(notify_events.path(self.box), 0)
+        self.assertTrue(all(e["source"] == "dashboard" for e in evs))
+        return [(e["issue"], e["reason"]) for e in evs]
 
     def metric_lines(self):
         if not os.path.exists(self.metrics):
@@ -103,18 +109,19 @@ class NotifyOnceTest(Base):
         self.assertEqual(h.prompts(), [])
         self.assertEqual(h.desktops(), [])
 
-    def test_lead_gone_is_notified_once_by_prompt_and_desktop(self):
+    def test_lead_gone_is_notified_once_by_event_and_desktop(self):
         h = FakeHerdr()
         self.tick(h, 1100, desktop=True)
         h.agents = {}
         _, events = self.tick(h, 1200, desktop=True)
         self.assertEqual(events, ["#7 疑似異常"])
-        self.assertEqual(h.prompts(), [["agent", "prompt", COORD, "#7 疑似異常"]])
+        self.assertEqual(self.notified(), [(7, "疑似異常")])
+        self.assertEqual(h.prompts(), [])
         self.assertEqual(len(h.desktops()), 1)
         for now in (1300, 1400, 1500):                 # 同一事件連續刷新：不重複
             _, events = self.tick(h, now, desktop=True)
             self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
         self.assertEqual(len(h.desktops()), 1)
 
     def test_restart_with_existing_states_does_not_renotify(self):
@@ -128,12 +135,12 @@ class NotifyOnceTest(Base):
         self.tick(h, 1100)
         h.agents = {}
         self.tick(h, 1200)
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
         with open(self.dstate, "w", encoding="utf-8") as f:
             f.write("{not json")
         text, events = self.tick(h, 1300)
         self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
         self.assertIn("#7", text)
 
     def test_corrupt_status_file_does_not_crash_or_renotify(self):
@@ -151,7 +158,7 @@ class NotifyOnceTest(Base):
             f.write(good)
         _, events = self.tick(h, 1400)                 # 修好後同一事件：不重複
         self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
 
     def test_notification_failure_does_not_crash_and_is_not_retried(self):
         h = FakeHerdr()
@@ -164,20 +171,20 @@ class NotifyOnceTest(Base):
         for now in (1300, 1400):
             _, events = self.tick(h, now, desktop=True)
             self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)          # 送過一次（失敗也算），不每輪重試
+        self.assertEqual(len(self.notified()), 1)          # 送過一次（失敗也算），不每輪重試
 
     def test_herdr_outage_between_ticks_does_not_rearm_stuck(self):
         h = FakeHerdr(agents={"i7-claude-lead": "idle"}, screens={"i7-claude-lead": "waiting\n"})
         lim = {"lead": 100, "builder": 100, "tester": 100, "review": 100, "default": 100}
         self.tick(h, 1100, lim=lim)
         self.tick(h, 1300, lim=lim)
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
         h.down = True
         self.tick(h, 1400, lim=lim)                    # 讀不到：狀態檔仍寫進行中，但不能因此重設去重
         h.down = False
         _, events = self.tick(h, 1500, lim=lim)
         self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
 
     def test_herdr_outage_between_ticks_does_not_rearm_lead_gone(self):
         h = FakeHerdr()
@@ -190,7 +197,7 @@ class NotifyOnceTest(Base):
         h.down = False
         _, events = self.tick(h, 1400)
         self.assertEqual(events, [])
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
 
     def test_back_to_progress_then_stuck_again_notifies_again(self):
         d = D()
@@ -201,12 +208,13 @@ class NotifyOnceTest(Base):
         self.assertEqual(d.new_events(st, [{"issue": 7, "state": "進行中", "handoff_url": None}]), [])
         self.assertEqual(d.new_events(st, rows), ["#7 疑似卡住"])
 
-    def test_no_coordinator_name_sends_no_prompt(self):
+    def test_events_written_without_coordinator_name_and_never_prompted(self):
         h = FakeHerdr()
-        self.tick(h, 1100, coordinator=None)
+        self.tick(h, 1100)
         h.agents = {}
-        _, events = self.tick(h, 1200, coordinator=None)
+        _, events = self.tick(h, 1200)
         self.assertEqual(events, ["#7 疑似異常"])
+        self.assertEqual(self.notified(), [(7, "疑似異常")])
         self.assertEqual(h.prompts(), [])
 
     def test_desktop_falls_back_to_notify_send_and_swallows_errors(self):
@@ -238,23 +246,20 @@ class ReadOnlyTest(Base):
         with open(self.state, "rb") as f:
             self.assertEqual(f.read(), before)
         for c in h.calls:
-            core = tuple(c[:2])
-            if core == ("agent", "prompt"):
-                self.assertEqual(c[2], COORD)
-            else:
-                self.assertIn(core, self.ALLOWED, c)
+            self.assertIn(tuple(c[:2]), self.ALLOWED, c)
 
     def test_guard_refuses_writes_and_prompts_to_others(self):
         d = D()
         h = FakeHerdr()
-        g = d.guard(h, COORD)
+        g = d.guard(h)
         for bad in (["pane", "send-text", "p1", "y"], ["pane", "send-keys", "p1", "Enter"], ["tab", "close", "t7"],
                     ["pane", "close", "p1"], ["agent", "prompt", "i7-claude-lead", "hi"],
-                    ["--machine", "M", "agent", "prompt", COORD, "hi"], ["agent", "start", "x"]):
+                    ["--machine", "M", "agent", "prompt", COORD, "hi"], ["agent", "start", "x"],
+                    ["agent", "prompt", COORD, "#7 完成"]):   # #368：連 coordinator 也不送（通知改走 notify.jsonl）
             with self.assertRaises(d.ReadOnlyViolation):
                 g(bad)
         self.assertEqual(h.calls, [])
-        g(["agent", "prompt", COORD, "#7 完成"])
+        g(["notification", "show", "herdr-tracks", "--body", "#7 完成"])
         g(["--machine", "M", "pane", "read", "p1", "--source", "visible"])
         self.assertEqual(len(h.calls), 2)
 
@@ -418,7 +423,7 @@ class BoardTest(Base):
         for now in range(1700, 2300, 100):
             got += self.tick(h, now, providers=prov)[1]
         self.assertEqual(got, ["資源 gpu1 recovered"])
-        self.assertEqual(len(h.prompts()), 2)
+        self.assertEqual(len(self.notified()), 2)
 
     def test_resource_transitions_are_not_replayed_after_lost_dashboard_state(self):
         h = FakeHerdr()
@@ -433,7 +438,7 @@ class BoardTest(Base):
         for now in range(1500, 2000, 100):
             got += self.tick(h, now, providers=prov)[1]
         self.assertEqual(got, [])                        # 重建基準：不重送已送過的資源事件
-        self.assertEqual(len(h.prompts()), 1)
+        self.assertEqual(len(self.notified()), 1)
 
     def test_dispatched_at_is_kept(self):
         t = coordinator.StatusTable()

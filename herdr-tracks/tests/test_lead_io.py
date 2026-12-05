@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import lead_io  # noqa: E402
@@ -343,14 +345,22 @@ class DecisionTest(unittest.TestCase):
 
 
 class NotifyTest(unittest.TestCase):
-    def test_notify_prompts_coordinator_via_herdr(self):
-        calls = []
-        io, _ = mk(FakeRun(), herdr=lambda *a: calls.append(a) or {}, coordinator="main-claude")
-        io.notify("done #7 https://example.invalid/c")
-        self.assertEqual(calls, [("agent", "prompt", "main-claude", "done #7 https://example.invalid/c")])
+    """#368：通知寫進 <box>/notify.jsonl，不以 herdr agent prompt 打進 coordinator 的輸入框。"""
 
-    def test_notify_without_coordinator_raises(self):
-        io, _ = mk(FakeRun(), herdr=lambda *a: {})
+    def test_notify_appends_event_and_never_calls_herdr(self):
+        import notify_events
+        box = tempfile.mkdtemp()
+        r = FakeRun()
+        io, _ = mk(r, box=box)
+        with mock.patch("herdr_drive.herdr", side_effect=AssertionError("不得呼叫 herdr")):
+            io.notify("done #7 https://example.invalid/c")
+        evs, _ = notify_events.read_new(notify_events.path(box), 0)
+        self.assertEqual([(e["source"], e["issue"], e["reason"], e["url"]) for e in evs],
+                         [("lead", 7, "done", "https://example.invalid/c")])
+        self.assertFalse([c for c, _ in r.calls if c[:1] == ["herdr"]])
+
+    def test_notify_without_box_raises(self):
+        io, _ = mk(FakeRun())
         with self.assertRaises(lead_io.GhError):
             io.notify("done #7 x")
 

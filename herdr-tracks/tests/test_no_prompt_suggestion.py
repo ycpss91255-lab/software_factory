@@ -291,10 +291,10 @@ class ClearInputTest(unittest.TestCase):
 
     def test_agent_prompt_only_via_helper(self):
         """繞過：自己組 `agent prompt` 呼叫（不經 prompt_agent、不先看畫面與清空輸入框）就失敗。
-        例外：lead_io.notify 與 dashboard.notify 送給 coordinator——那是使用者自己操作的 pane，清空會刪掉使用者打到一半的字。"""
+        沒有例外：給 coordinator 的通知已改走 <box>/notify.jsonl（#368），不再有任何檔案對 coordinator 組 agent prompt。"""
         rx = re.compile(r"""["']agent["']\s*,\s*["']prompt["']\s*,""")
         found = {fn for fn, p in _paths.code_files() if rx.search(open(p, encoding="utf-8").read())}
-        self.assertEqual(found, {"herdr_drive.py", "lead_io.py", "dashboard.py"})
+        self.assertEqual(found, {"herdr_drive.py"})
         src = open(os.path.join(os.path.dirname(hd.__file__), "herdr_drive.py"), encoding="utf-8").read()
         self.assertEqual(len(rx.findall(src)), 1, "herdr_drive 只能在 prompt_agent 組 agent prompt")
 
