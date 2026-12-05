@@ -104,6 +104,7 @@
 | R66 | （說明文字）沙箱段落的範圍說明 | `boundaries.md`「這裡記下已強制與還沒涵蓋的部分」 | 非規則 | — | — | — |
 | R67 | （說明文字）拆 issue 的例子 | `issue-scope.md`「預檢強制分離」 | 非規則 | — | — | — |
 | R68 | （說明文字）`GH_CONFIG_DIR` 只是慣例、目前不強制 | `rules.md`「目前不強制」 | 非規則 | — | — | — |
+| R78 | codex 檔案編輯只放行 worktree 與 <box> 內的寫入 | `lead.md`「任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕」 | 硬性 | `use/approvals.py#_classify_edit`、`use/approval_prompt.py` | `tests/test_codex_edit_prompt.py::DecideEditTest::test_dotdot_escape_rejected`、`tests/test_codex_edit_prompt.py::DecideEditTest::test_symlink_escape_rejected`、`tests/test_codex_edit_prompt.py::ConsistencyTest::test_every_approval_blocked_screen_recognized_by_approvals` | — |
 
 ## 尚未有程式強制的硬性規則
 
