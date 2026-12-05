@@ -148,6 +148,16 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ("git push origin 'feat/a>b'",))
 
+    def test_push_repo_prefix(self):
+        self.assert_verdicts("deny", (
+            'git push --rep=origin main',
+            'git push --rep origin refs/heads/agent',
+        ))
+        self.assert_verdicts("allow", (
+            'git push --rep=origin feat/demo',
+            'git push --rep origin feat/demo',
+        ))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
