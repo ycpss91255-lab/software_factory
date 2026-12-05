@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse 的 Git 與 GitHub 保護範本。"""
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,55 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 from policy import _canon_tokens, _split
+
+GIT_VALUE_OPTIONS = {
+    "-c", "-C", "--git-dir", "--work-tree", "--namespace",
+    "--config-env", "--super-prefix", "--attr-source",
+}
+PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+
+
+def _git_args(args):
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] in GIT_VALUE_OPTIONS else 1:]
+    return args
+
+
+def _check_push(args):
+    positional = []
+    explicit_remote = False
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            positional.extend(options)
+            break
+        flag, equals, _ = arg.partition("=")
+        if flag in PUSH_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            explicit_remote |= flag == "--repo"
+        elif flag in {"--force", "--force-with-lease", "--force-if-includes"} or (
+            flag.startswith("-") and not flag.startswith("--") and "f" in flag.split("o", 1)[0]
+        ):
+            return "deny", "禁止強制推送"
+        elif flag in {"--all", "--branches", "--mirror"}:
+            return "deny", "禁止可能包含主線的批次推送"
+        elif not arg.startswith("-"):
+            positional.append(arg)
+
+    refspecs = iter(positional if explicit_remote else positional[1:])
+    for refspec in refspecs:
+        if refspec == "tag":
+            next(refspecs, None)
+            continue
+        if refspec.startswith("+"):
+            return "deny", "禁止強制推送"
+        if refspec == ":":
+            return "deny", "禁止可能包含主線的批次推送"
+        destination = refspec.rsplit(":", 1)[-1].removeprefix("refs/heads/")
+        if any(fnmatchcase(branch, destination) for branch in ("agent", "main")):
+            return "deny", "禁止直接推送到主線"
+    return "allow", ""
 
 
 def decide(command):
@@ -18,6 +68,12 @@ def decide(command):
         if words[0] == "gh" and words[1:3] == ["pr", "merge"]:
             if any(word.partition("=")[0] == "--admin" for word in words[3:]):
                 return "deny", "禁止使用 --admin 合併 PR"
+        if os.path.basename(words[0]) == "git":
+            args = _git_args(words[1:])
+            if args[:1] == ["push"]:
+                verdict, reason = _check_push(args[1:])
+                if verdict == "deny":
+                    return verdict, reason
     return "allow", ""
 
 
