@@ -55,12 +55,13 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir, phase="all"):
+         isdir=os.path.isdir, phase="all", merge_problems=()):
     """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。
     closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。
     放棄 issue（#243）：尚無 PR（pr_state 為 NONE）同樣要明確加旗標並符合相同條件。
     phase（#243）：agents 只含 tab／pane 的關閉，rest 只含其餘項目（worktree、信任、位置表…），all 為全部；
-    lead 在兩階段之間插入掛鉤（例如 docker 資源清理），所以順序是 agents → 掛鉤 → rest。"""
+    lead 在兩階段之間插入掛鉤（例如 docker 資源清理），所以順序是 agents → 掛鉤 → rest。
+    merge_problems（#372）：PR 已合併時 merge_problems() 的結果；非空就不刪 worktree 與分支（記為失敗並附原因），也不移除信任記錄，其餘照常。"""
     closing = False
     if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
@@ -105,8 +106,14 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         wt_cmd = ["bash", prune, ws, "--issue", str(issue)]
     else:                                                   # 關閉未合併只動這一個分支；分支不依慣例命名時也只能以分支找
         wt_cmd = ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])
-    items.append({"kind": "worktree", "id": branch, "name": branch, "command": wt_cmd})
-    if trust_script:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
+    blocked = "；".join(merge_problems) if not closing and merge_problems else ""
+    if blocked:
+        items.append({"kind": "worktree", "id": branch, "name": branch, "command": None, "blocked": f"不刪除：{blocked}"})
+        if trust_script:
+            skipped.append({"what": f"資料夾信任記錄（{branch}）", "reason": "worktree 未刪除，保留信任記錄"})
+    else:
+        items.append({"kind": "worktree", "id": branch, "name": branch, "command": wt_cmd})
+    if trust_script and not blocked:   # 移除該 worktree 的信任記錄（#168）；dry-run 不執行，失敗不中止其餘
         paths = []
         try:
             paths.append(wtlayout.new_path(ws, branch, issue))
@@ -160,6 +167,50 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     else:
         skipped = tab_skipped + skipped
     return {"allowed": True, "reason": "", "items": items, "skipped": skipped}
+
+
+# fetch 用的行程內 credential helper（同 push_branch.py）：token 只經環境變數 GH_TOKEN，不寫檔、不出現在參數、不改全域設定
+_CRED = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+
+
+def merge_problems(ws, branch, pr, run, fast_forward=True):
+    """PR 已合併時的放行條件（#372）：先 fetch PR 的目標分支，再以 forge 的合併 commit 為準，不信任本機可能過期的 ref。
+    合併 commit 必須在 fetch 後的 origin/<base> 上，本機分支 tip（有的話）必須包含在合併 commit 內。
+    確認後把 src 的本機 base 以 --ff-only 快轉到 origin/<base>（src 須在 base 且無未提交變更；src 本來就追最新整合分支，#25、#46），
+    worktree-prune.sh 才能以本機 base 判定已併入並用 branch -d 刪除（不用 -D）。fast_forward=False（dry-run）只檢查可否快轉，不動 src。
+    回傳不符合的原因清單（空 = 放行）；任何一步失敗都不猜，視為不符合。run(cmd) -> (rc, 輸出)。"""
+    src = f"{ws}/src"
+    base = pr.get("baseRefName") or ""
+    oid = (pr.get("mergeCommit") or {}).get("oid") or ""
+    if not base or not oid:
+        return ["查不到 PR 的目標分支或合併 commit，無法確認已併入"]
+    remote_ref = f"refs/remotes/origin/{base}"
+    rc, out = run(["git", "-C", src, "-c", "credential.helper=", "-c", f"credential.helper={_CRED}",
+                   "fetch", "-q", "origin", f"+refs/heads/{base}:{remote_ref}"])
+    if rc != 0:
+        return [f"git fetch origin {base} 失敗（{out.strip()[:120]}），本機的遠端 ref 可能過期，無法確認已併入"]
+    rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", oid, remote_ref])
+    if rc != 0:
+        return [f"PR 的合併 commit {oid[:12]} 不在 fetch 後的 origin/{base} 上"]
+    rc, tip = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
+    if rc == 0 and tip.strip():
+        rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", tip.strip(), oid])
+        if rc != 0:
+            return [f"本機分支 {branch} 有不在 PR 合併 commit 內的提交"]
+    rc, head = run(["git", "-C", src, "symbolic-ref", "-q", "--short", "HEAD"])
+    head = head.strip() if rc == 0 else ""
+    if head != base:
+        return [f"src 不在 {base}（目前為 {head or '分離 HEAD'}），無法快轉本機 {base}"]
+    rc, st = run(["git", "-C", src, "status", "--porcelain", "--untracked-files=no"])
+    if rc != 0 or st.strip():
+        return [f"src 有未提交變更（或無法檢查），無法快轉本機 {base}"]
+    if not fast_forward:
+        rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", f"refs/heads/{base}", remote_ref])
+        return [] if rc == 0 else [f"本機 {base} 無法快轉到 origin/{base}（已分岔）"]
+    rc, out = run(["git", "-C", src, "merge", "--ff-only", "-q", remote_ref])
+    if rc != 0:
+        return [f"本機 {base} 無法快轉到 origin/{base}（{out.strip()[:120]}）"]
+    return []
 
 
 def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False):
@@ -226,6 +277,9 @@ def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
     results = []
     for it in p["items"]:
         base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
+        if it.get("blocked"):   # 判定前置條件不符（#372）：不執行，記為失敗並附原因
+            results.append({**base, "status": "failed", "output": it["blocked"]})
+            continue
         if it["kind"] == "layout":   # issue team 的位置表（#271）隨整組關閉刪除
             if dry_run:
                 results.append({**base, "status": "dry-run"})
@@ -381,7 +435,7 @@ def main(argv=None):
         return 2
     env = {"GH_TOKEN": tok}
     if a.pr:
-        rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid"], env=env, stdout_only=True)
+        rc, out = _run(["gh", "pr", "view", str(a.pr), "-R", a.repo, "--json", "state,headRefOid,baseRefName,mergeCommit"], env=env, stdout_only=True)
         pr = json.loads(out) if rc == 0 else {"state": "UNKNOWN", "headRefOid": ""}
     else:
         pr = {"state": "NONE", "headRefOid": ""}
@@ -389,10 +443,13 @@ def main(argv=None):
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE")
                 if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
+    merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)   # 先 fetch 再判定（#372）
+                       if pr["state"] == "MERGED" and a.phase != "agents" else ())
     agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
-             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase)
+             a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase,
+             merge_problems=merged_problems)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
