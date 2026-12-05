@@ -26,3 +26,20 @@ class ProtectTests(unittest.TestCase):
             '/usr/bin/gh pr merge --admin=true',
         ))
         self.assert_verdicts("allow", ('gh pr merge --merge', 'gh pr create'))
+
+    def test_push(self):
+        self.assert_verdicts("deny", (
+            'git push origin agent', 'git push origin main',
+            'git push origin HEAD:refs/heads/agent',
+            'git push --repo=origin --delete main',
+            'git push origin --all', 'git push origin --mirror',
+            'git push origin --force feat/demo',
+            'git push -uf origin feat/demo',
+            'git push origin --force-with-lease=feat/demo',
+            'git push origin +HEAD:feat/demo',
+        ))
+        self.assert_verdicts("allow", (
+            'git push -u origin feat/demo',
+            'git push origin main:refs/heads/feat/demo',
+            'git push origin refs/tags/main',
+        ))
