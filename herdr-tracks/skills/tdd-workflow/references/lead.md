@@ -31,7 +31,7 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 0 | done | 結束 |
 | 2 | blocked（已上報） | stdout 第二行若有 `<標籤> #<n> <留言連結>`，以 SendMessage 原樣送給 coordinator session（見「上報」）；結束 |
 | 3 | needs-decision（已上報） | 同上；結束，等決定 |
-| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；處理後以相同指令重跑。approvals 認不得的畫面（信任、登入…）不會是結束碼 4：lead_run 直接以 needs-coordinator 上報（#380） |
+| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
@@ -96,7 +96,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
 | lead_run 內建停止點：閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
 
-上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，沒寫為 `coordinator`），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
+上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，派工時必填），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
 **上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者或 coordinator 的決定經 coordinator 轉述給 lead：
 - coordinator 以 `lead_run_command(..., decision=...)` 組好指令轉給 lead（決定原文已加引號），lead 照原樣執行；也就是原本的 `lead_run.py` 指令加上 `--decision "<決定>"`。程式在 issue 留決策留言，標明實際決定者（#377）：預設「coordinator 決定」、標記 `[decision:coordinator-<hash>]`；只有加 `--decided-by owner`（使用者親自決定）才是「owner 決定」、`[decision:owner-<hash>]`。owner 與 coordinator 的決定都會讓同一個 head 重開審查（`round_restart.decision_key`），lead 自己記錄的決定不會；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
@@ -175,5 +175,5 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - **lead_run 的上報：** `lead._escalate` 先寫決策請求留言，以留言連結組出這一行；`lead_run.py` 印在結果 JSON 之後。沒有留言連結（留言失敗）就不印，coordinator 仍可從 forge 的標籤得知。
 - **其他訊息：** `python3 -I herdr-tracks/use/session_message.py --config <設定檔> --issue <自己的 issue> --type <類型> --to <收件者> --text "<內容>"`：以 lead 帳號在 issue 留言記錄內容（上報類型同時套用該狀態標籤），stdout 第一行是 JSON（`to`、`message`），第二行是要送的訊息；內容已在 issue 上時改用 `--comment-url <留言連結>`。收件者只能是 coordinator 或其他 issue 的 lead；不合格就結束碼 1，不留言。
 - **送出：** lead_run 與 session_message.py 都不能呼叫 SendMessage；lead 以 SendMessage 把那一行原樣送給收件者，不加任何其他內容。不得以 herdr（`agent prompt`、`pane send-text` 等）傳訊給 coordinator 或其他 lead（政策擋）。
-- **下層不傳訊：** builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔）：`herdr_drive.py` 啟動的 claude 帶 `--disallowedTools SendMessage`，政策擋下層角色執行 `session_message.py` 與對他人 agent 的 herdr 傳訊，任務文字寫明。下層停在需要人的畫面（approvals 認不得：信任、登入、工作目錄外讀取…）時，lead_run 以 `coordinator_decision`（`needs-coordinator`）上報（`WorkerNeedsHuman`），不請使用者操作下層 pane。
+- **下層不傳訊：** builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔）：`herdr_drive.py` 啟動的 claude 帶 `--disallowedTools SendMessage`，政策擋下層角色執行 `session_message.py` 與對他人 agent 的 herdr 傳訊，任務文字寫明。下層停在 approvals 認不得的畫面時：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）立即、其他畫面同一畫面（只差行尾空白視為相同）跨輪詢持續 `UNRECOGNISED_GRACE_S` 秒後，lead_run 以 `coordinator_decision`（`needs-coordinator`）上報（`WorkerNeedsHuman`；記錄在狀態檔 `blocked_screens`），之前回結束碼 4；不請使用者操作下層 pane。
 
