@@ -74,7 +74,7 @@ def checkout(args, run):
         ):
             raise ValueError("PR 資訊缺少目標提交或基底分支")
         target = metadata["headRefOid"]
-        base = f"origin/{metadata['baseRefName']}"
+        base = f"refs/remotes/origin/{metadata['baseRefName']}"
         require(run, ["git", "fetch", "origin", f"refs/pull/{args.pr}/head"], "無法取得 PR 提交")
         fetched = require(run, ["git", "rev-parse", "--verify", "FETCH_HEAD"], "無法解析 PR 提交")
         if fetched != target:
