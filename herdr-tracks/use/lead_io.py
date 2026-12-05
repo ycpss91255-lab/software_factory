@@ -111,14 +111,14 @@ def _is_escalation(body, task_hash):
 
 class LeadIO:
     def __init__(self, repo, gh_user, run=None, sleep=None, clock=None, merge_timeout=900, poll_s=10,
-                 verifier=None, fixer=None, cleaner=None, herdr=None, coordinator=None, tmpdir=None):
+                 verifier=None, fixer=None, cleaner=None, box=None, tmpdir=None):
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
         self._sleep = sleep or time.sleep
         self._clock = clock or time.monotonic
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
-        self._herdr, self.coordinator = herdr, coordinator
+        self.box = box   # 通知事件寫在 <box>/notify.jsonl（#368）
         self._tmpdir = tmpdir
         self._env = None
         # 同一次工作（#216）：設了 branch 就只認 head 分支名等於它的 PR；ignore_prs 是已明確放棄的舊 PR 編號。
@@ -440,13 +440,12 @@ class LeadIO:
 
     # ---- 通知 ----
     def notify(self, line):
-        if not self.coordinator:
-            raise GhError("未設定 coordinator agent 名稱，無法通知")
-        h = self._herdr
-        if h is None:
-            import herdr_drive
-            h = herdr_drive.herdr
-        return h("agent", "prompt", self.coordinator, line)
+        """通知 coordinator（#368）：事件追加到 <box>/notify.jsonl，由 coordinator 的 watch-notify 讀取；
+        不以 herdr agent prompt 打進 coordinator 的輸入框（會與使用者輸入無法區分）。"""
+        if not self.box:
+            raise GhError("未設定 box，無法寫入通知事件")
+        import notify_events
+        return notify_events.append(self.box, "lead", line)
 
     # ---- 委派給 workflow 的動作 ----
     def verify(self, issue):

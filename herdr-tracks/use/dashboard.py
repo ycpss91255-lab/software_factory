@@ -4,13 +4,13 @@
 PR／合併（由 lead 的回報檔與 box 內的狀態檔推得，不用 gh）、各角色 agent 狀態、資源與建議平行數（#80）、可展開數（#317）。
 
 只讀：
-  - herdr 只經 guard 呼叫 agent list、agent read、pane read；通知另外只允許本機的 `agent prompt <coordinator>`
-    與 `notification show`；其他呼叫（關閉、送字、啟動）一律丟 ReadOnlyViolation，不會送出。
+  - herdr 只經 guard 呼叫 agent list、agent read、pane read；通知另外只允許本機的 `notification show`；
+    其他呼叫（關閉、送字、啟動、agent prompt，連給 coordinator 也不行，#368）一律丟 ReadOnlyViolation，不會送出。
   - 不寫回 coordinator 的狀態表（每輪重新讀取，只在記憶體內推導）；不關閉任何 agent 或 tab。
-  - 自己的資料只寫 `<box>/dashboard.json`（通知去重、卡住基準）與 `<box>/metrics.jsonl`（只追加）。
+  - 自己的資料只寫 `<box>/dashboard.json`（通知去重、卡住基準）、`<box>/metrics.jsonl` 與 `<box>/notify.jsonl`（只追加）。
 通知：只通知沒有別人會回報的事件（owner 決定）：疑似卡住、疑似卡住（核准提示）、疑似異常，以及資源轉換
 （resources.transitions：unreachable、overloaded、recovered）；完成、被擋、需要決定由 lead 通知，只顯示不重送。
-以 `herdr agent prompt <coordinator>` 與桌面通知各送一次；
+事件追加到 `<box>/notify.jsonl`（coordinator 以 watch-notify 讀取，不經輸入框，#368）並送桌面通知各一次；
 同一事件不重複（送出失敗也算送過，不每輪重試）。看板第一次啟動、或 dashboard.json 遺失或損毀時只建立基準、不補發。
 效能指標：每個交接結果檔（`<box>/i<n>-*.result.json`，agent 階段結束時寫）追加一筆 stage，完成時追加一筆 total；
 以檔名與修改時間的雜湊去重，去重鍵也從 metrics.jsonl 本身讀回，dashboard.json 遺失也不重複追加。
@@ -39,7 +39,7 @@ DEFAULT_INTERVAL = 30
 RESOURCE_INTERVAL = 60      # 資源取樣間隔預設 60 秒：resources.transitions 連續 3 次取樣才換狀態 → 約 3 分鐘內通知
 ADAPTER_TIMEOUT = 10
 READ_ONLY = {("agent", "list"), ("agent", "read"), ("pane", "read")}
-# 看板只通知沒有別人會回報的事件（owner 決定，PR #337）：完成、被擋、需要決定由 lead 以 agent prompt 通知 coordinator
+# 看板只通知沒有別人會回報的事件（owner 決定，PR #337）：完成、被擋、需要決定由 lead 寫通知事件給 coordinator（#368）
 DASH_NOTIFY = ("疑似卡住", coordinator.STUCK_APPROVAL, "疑似異常")
 PHASE_ORDER = {"default": 0, "lead": 0, "builder": 1, "tester": 2, "review": 2}
 CLEAR = "\x1b[H\x1b[2J"
@@ -50,8 +50,8 @@ class ReadOnlyViolation(Exception):
     """看板只讀：guard 擋下的 herdr 呼叫。"""
 
 
-def guard(run, coordinator_name=None):
-    """包住 run(argv)：只放行讀取類呼叫；`agent prompt` 只能送給本機的 coordinator，`notification show` 只在本機。"""
+def guard(run):
+    """包住 run(argv)：只放行讀取類呼叫與本機的 `notification show`；不送任何 `agent prompt`（#368）。"""
     def g(argv):
         argv = list(argv)
         remote = argv[:1] == ["--machine"]
@@ -59,8 +59,6 @@ def guard(run, coordinator_name=None):
         verb = tuple(core[:2])
         ok = verb in READ_ONLY
         if not remote and verb == ("notification", "show"):
-            ok = True
-        if not remote and verb == ("agent", "prompt") and coordinator_name and len(core) >= 3 and core[2] == coordinator_name:
             ok = True
         if not ok:
             raise ReadOnlyViolation(f"看板只讀，拒絕 herdr {' '.join(core[:2])}")
@@ -143,13 +141,14 @@ def desktop_notify(msg, run, which=shutil.which, spawn=subprocess.run):
     return False
 
 
-def notify(events, run, coordinator_name=None, desktop=True, which=shutil.which):
+def notify(events, run, box, desktop=True, which=shutil.which):
+    """每個事件追加到 <box>/notify.jsonl（#368，coordinator 以 watch-notify 讀取）並送桌面通知；失敗都算送過，不重試。"""
+    import notify_events
     for m in events:
-        if coordinator_name:
-            try:
-                run(["agent", "prompt", coordinator_name, m])
-            except Exception:  # noqa: BLE001  herdr 不可用：送過就算，不重試
-                pass
+        try:
+            notify_events.append(box, "dashboard", m)
+        except (OSError, ValueError):
+            pass
         if desktop:
             desktop_notify(m, run, which)
 
@@ -450,11 +449,11 @@ def render(rows, now, resources, expand, herdr_ok, events, warnings=(), interval
     return "\n".join(lines) + "\n"
 
 
-def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None, lim=None, desktop=True,
+def tick(state_path, run, now, box=None, ws=None, machine=None, lim=None, desktop=True,
          which=shutil.which, providers=None, git=None, interval=None, cfg=None):
     """刷新一次：回傳 (看板文字, 這次送出的通知)。不寫回狀態表、不關閉任何東西。"""
     import coordinator as co
-    g = guard(run, coordinator)
+    g = guard(run)
     box = box_for(state_path, box, ws)
     dpath, mpath = os.path.join(box, "dashboard.json"), os.path.join(box, "metrics.jsonl")
     st = load_dstate(dpath)
@@ -500,7 +499,7 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, coordinator=None
         sample = None
     first = not st.get("baselined")
     events = new_events(st, rows) + resource_events(st, sample, cfg, first)
-    notify(events, g, coordinator, desktop, which)
+    notify(events, g, box, desktop, which)
     warnings = []
     try:
         append_metrics(mpath, metric_records(rows, box, state_path, seen_metric_keys(mpath)))
@@ -526,7 +525,8 @@ def add_args(p):
     p.add_argument("--ws", help="工作區根：推 box（<ws>/.box）與 worktree 最後 commit")
     p.add_argument("--box", help="box 位置（預設 <ws>/.box；沒有 --ws 時為狀態表所在資料夾）")
     p.add_argument("--machine", help="lead 所在的機器（讀取用；通知一律送本機）")
-    p.add_argument("--coordinator", help="本 coordinator 的 agent 名稱；狀態變化以 herdr agent prompt 通知它")
+    p.add_argument("--coordinator", help="已不使用（#368）：通知一律寫進 <box>/notify.jsonl，由 coordinator.py watch-notify 讀取；"
+                                         "保留旗標只為相容既有指令")
     p.add_argument("--interval", type=int, default=DEFAULT_INTERVAL, help="刷新間隔秒數（預設 30）")
     p.add_argument("--once", action="store_true", help="只刷新一次就結束")
     p.add_argument("--iterations", type=int, help="刷新幾次後結束（預設不結束）")
@@ -565,7 +565,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep):
     try:
         while total is None or i < total:
             try:
-                text, _ = tick(a.state, run, clock(), box=a.box, ws=a.ws, machine=a.machine, coordinator=a.coordinator,
+                text, _ = tick(a.state, run, clock(), box=a.box, ws=a.ws, machine=a.machine,
                                lim=lim, desktop=not a.no_desktop, providers=providers, git=git, interval=a.interval, cfg=cfg)
             except Exception as e:  # noqa: BLE001  一輪失敗不中斷看板
                 text = f"看板刷新失敗（{type(e).__name__}），{a.interval} 秒後重試\n"
