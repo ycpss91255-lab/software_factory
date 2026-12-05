@@ -99,5 +99,55 @@ class StaleRefIntegrationTest(unittest.TestCase):
             self.assertEqual(branches.strip(), "")
 
 
+class MainWiringTest(unittest.TestCase):
+    """main() 層級：PR 已合併時 fetch 一定在 worktree-prune 之前；fetch 失敗就不呼叫 prune、結束碼 1。"""
+
+    def run_main(self, fetch_rc):
+        calls = []
+
+        def fake(cmd, env=None, timeout=120, stdout_only=False):
+            calls.append(list(cmd))
+            if cmd[0] == "herdr":
+                key = "agents" if cmd[1] == "agent" else "tabs"
+                return 0, '{"result": {"%s": []}}' % key
+            if cmd[:3] == ["gh", "auth", "token"]:
+                return 0, "tok"
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return 0, '{"state": "MERGED", "headRefOid": "abc", "baseRefName": "agent", "mergeCommit": {"oid": "%s"}}' % ("m" * 40)
+            if cmd[:3] == ["gh", "issue", "view"]:
+                return 0, '{"state": "OPEN"}'
+            if "fetch" in cmd:
+                return fetch_rc, "" if fetch_rc == 0 else "fatal: unable to access"
+            if cmd[0] == "git":
+                return 0, "t" * 40 if "rev-parse" in cmd else ""
+            return 0, "已刪除：x"
+        saved = cleanup._run, cleanup._json_run, cleanup._step_run
+        cleanup._run = fake
+        cleanup._json_run = lambda cmd, env=None, timeout=120: fake(cmd)
+        cleanup._step_run = lambda cmd: fake(cmd)
+        try:
+            with tempfile.TemporaryDirectory() as tmp, open(os.devnull, "w") as null:
+                old, sys.stdout = sys.stdout, null
+                try:
+                    rc = cleanup.main(["--issue", "7", "--pr", "12", "--repo", "o/r", "--gh-user", "adm", "--ws", os.path.join(tmp, "d_ws"),
+                                       "--branch", "feat/7-demo", "--prune", "<prune>", "--execute"])
+                finally:
+                    sys.stdout = old
+        finally:
+            cleanup._run, cleanup._json_run, cleanup._step_run = saved
+        return rc, calls
+
+    def test_fetch_runs_before_prune(self):
+        rc, calls = self.run_main(0)
+        fetch = next(i for i, c in enumerate(calls) if "fetch" in c)
+        prune = next(i for i, c in enumerate(calls) if c[:2] == ["bash", "<prune>"])
+        self.assertLess(fetch, prune)
+
+    def test_fetch_failure_skips_prune_and_fails(self):   # 繞過測試：fetch 失敗不刪除
+        rc, calls = self.run_main(128)
+        self.assertEqual(rc, 1)
+        self.assertFalse([c for c in calls if c[:1] == ["bash"]])
+
+
 if __name__ == "__main__":
     unittest.main()
