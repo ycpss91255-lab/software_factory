@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -211,7 +212,15 @@ def _worktree_gone(out, exists):
     return still
 
 
-def execute(p, run, dry_run=True, remove=os.remove, exists=os.path.exists):
+def remove_entry(path):
+    """刪除 .box 的一個 i<n>-* 項目（#373）：符號連結只刪連結本身（不跟隨），目錄整個刪除（rmtree 不跟隨內部連結），其餘為檔案。"""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
+
+
+def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
     """執行計畫。dry-run 只對 worktree 跑預覽（--dry-run，唯讀）；其餘項目一律不動。單項失敗繼續。
     run(cmd) -> (returncode, 輸出)。"""
     results = []
@@ -231,12 +240,13 @@ def execute(p, run, dry_run=True, remove=os.remove, exists=os.path.exists):
             if dry_run:
                 results.append({**base, "status": "dry-run", "output": "、".join(os.path.basename(x) for x in it["paths"])})
                 continue
-            try:
-                for path in it["paths"]:
+            errors = []
+            for path in it["paths"]:   # 單一項目失敗不中止其餘（#373）
+                try:
                     remove(path)
-                results.append({**base, "status": "done"})
-            except OSError as e:
-                results.append({**base, "status": "failed", "output": str(e)})
+                except OSError as e:
+                    errors.append(f"{os.path.basename(path)}：{e.strerror or e}")
+            results.append({**base, "status": "failed" if errors else "done", "output": "；".join(errors)})
             continue
         if dry_run:
             if it["kind"] == "worktree":
