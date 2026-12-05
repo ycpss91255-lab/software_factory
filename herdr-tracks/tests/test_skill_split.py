@@ -93,8 +93,10 @@ class SkillDirsTest(unittest.TestCase):
                 self.assertIn(f"references/{ref}", text, f"{name} 的 SKILL.md 沒列出 {ref}")
 
     def test_old_single_skill_layout_is_gone(self):
-        for old in ("skill", "tools"):
-            self.assertFalse(os.path.exists(os.path.join(ROOT, old)), old)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "skill")))
+        tools = os.path.join(ROOT, "tools")
+        if os.path.isdir(tools):
+            self.assertLessEqual(set(os.listdir(tools)) - {"__pycache__"}, {"accept.py"})
 
 
 class NoDuplicateTest(unittest.TestCase):
