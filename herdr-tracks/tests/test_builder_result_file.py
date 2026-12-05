@@ -17,7 +17,7 @@ import uncovered  # noqa: E402
 
 AGENT = "i158-codex-builder"
 HASH = "6329483728cc5901"
-OWN = f"/ws/.box/{AGENT}.{HASH}.result.json"
+OWN = f"/ws/.box/out/{AGENT}/{AGENT}.{HASH}.result.json"   # #351：結果檔在自己的輸出子目錄
 CWD = "/ws/worktree/158/accept-script-r3"
 CTX = {"worktree": CWD, "box": "/ws/.box", "ws": "/ws", "agent": AGENT, "result_hash": HASH}
 # Pilot 7 實際被拒絕的指令（家目錄前綴換成 /ws）
@@ -77,7 +77,8 @@ class OwnResultCommandTest(unittest.TestCase):
         state = os.path.join(box, f"{AGENT}.state.json")
         with open(state, "w") as f:
             f.write("{}")
-        own = os.path.join(box, f"{AGENT}.{HASH}.result.json")
+        own = uncovered.result_file(box, AGENT, HASH)
+        os.makedirs(os.path.dirname(own))
         os.symlink(state, own)
         ctx = dict(CTX, worktree=wt, box=box, ws=root)
         self.assert_control(f"cp r.json {own}", ctx=ctx, cwd=wt)
@@ -99,7 +100,8 @@ class OwnResultHardLinkTest(unittest.TestCase):
         self.state = os.path.join(self.box, f"{AGENT}.state.json")
         with open(self.state, "w") as f:
             f.write("{}")
-        self.own = os.path.join(self.box, f"{AGENT}.{HASH}.result.json")
+        self.own = uncovered.result_file(self.box, AGENT, HASH)
+        os.makedirs(os.path.dirname(self.own))
         self.ctx = dict(CTX, worktree=self.wt, box=self.box, ws=root)
 
     def test_own_name_hard_linked_to_control_rejected(self):
@@ -164,7 +166,7 @@ class HandleReadsRoundHashTest(unittest.TestCase):
         os.makedirs(self.box)
         os.makedirs(self.wt)
         self.ctx = {"worktree": self.wt, "box": self.box, "ws": self.root}
-        self.own = os.path.join(self.box, f"{AGENT}.{HASH}.result.json")
+        self.own = uncovered.result_file(self.box, AGENT, HASH)
         self.screen = f"Would you like to run the following command?\n\n  $ cp __pycache__/r.json {self.own}\n\n› 1. Yes, proceed (y)\n"
 
     def handle(self):
@@ -196,16 +198,17 @@ class LaunchAndTaskTextTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def test_builder_add_dir_includes_actual_box(self):
-        # 結果檔寫在 --box（可能不是 <ws>/.box）：builder 啟動時必須預先授權實際的 <box>
+    def test_builder_add_dir_is_own_out_dir_not_box(self):
+        # #351：結果檔在 <box>/out/<agent>/，builder 只取得自己的輸出子目錄，<box> 本身不可寫
         r, drive, _ = test_lead_run.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)
         drive.on("builder", test_lead_run.ok(test_lead_run.GOOD_BUILD))
         r._builder()
         argv = drive.calls[0]
         dirs = [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"]
-        self.assertIn(r.box, dirs)
-        self.assertIn(os.path.join(r.ws, ".box"), dirs)   # commit_tdd.py 只認 <ws>/.box
+        self.assertIn(uncovered.out_dir(r.box, r.builder_name()), dirs)
+        self.assertNotIn(r.box, dirs)
+        self.assertNotIn(os.path.join(r.ws, ".box"), dirs)
         self.assertEqual(len(dirs), len(set(dirs)))
 
     def test_builder_add_dir_no_duplicate_when_box_is_default(self):
@@ -226,7 +229,7 @@ class LaunchAndTaskTextTest(unittest.TestCase):
     def test_task_rules_name_result_file_rule(self):
         r, _, _ = test_lead_run.make(self.tmp)
         t = r._rules()
-        self.assertIn("<agent>.<hash>.result.json", t)
+        self.assertIn("<box>/out/<agent>/<agent>.<hash>.result.json", t)
         self.assertIn("不得先寫到 worktree", t)
 
 

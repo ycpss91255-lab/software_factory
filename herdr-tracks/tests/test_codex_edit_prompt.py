@@ -14,8 +14,8 @@ import lead_run  # noqa: E402
 import policy  # noqa: E402
 import test_lead_run  # noqa: E402
 
-# Pilot 7（#157）codex builder pane 的實際畫面（家目錄前綴換成 /ws）
-PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result.json (+8 -0)
+# Pilot 7（#157）codex builder pane 的實際畫面（家目錄前綴換成 /ws；結果檔路徑換成 #351 的 <box>/out/<agent>/）
+PILOT7_SCREEN = """• Added /ws/.box/out/i157-codex-builder/i157-codex-builder.877481fe47d51fc9.result.json (+8 -0)
     1 +{
     2 +  "status": "stalled",
     + Show details
@@ -25,7 +25,7 @@ PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result
 
   Description: Apply proposed file edits
   Destination:
-  /ws/.box/i157-codex-builder.877481fe47d51fc9.result.json
+  /ws/.box/out/i157-codex-builder/i157-codex-builder.877481fe47d51fc9.result.json
 
 
 › 1. Yes, proceed (y)
@@ -34,7 +34,7 @@ PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result
 
   Press enter to confirm or esc to cancel
 """
-PILOT7_PATH = "/ws/.box/i157-codex-builder.877481fe47d51fc9.result.json"
+PILOT7_PATH = "/ws/.box/out/i157-codex-builder/i157-codex-builder.877481fe47d51fc9.result.json"
 # result_hash：這一輪的任務 hash（approvals.handle 從 <box>/<agent>.state.json 讀，#348）
 CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws", "agent": "i157-codex-builder",
        "result_hash": "877481fe47d51fc9"}
