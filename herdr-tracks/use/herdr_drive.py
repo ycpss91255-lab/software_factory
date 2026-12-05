@@ -269,6 +269,13 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
 
 
+def submit_message(task_ref, schema_ref, result_ref, extra=""):
+    """交派訊息：結果檔只有一個合法寫法——直接寫到 result_ref（#348；政策只放行自己這一輪的結果檔）。"""
+    return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
+            f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
+            f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
+
+
 def issue_from_tab(label):
     """tab 標籤 i<n> -> n；不是這個格式回傳 None。"""
     m = re.fullmatch(r"i(\d+)", label) if isinstance(label, str) else None
@@ -435,8 +442,7 @@ def main():
             ssh_run(f"if not exist {rb} mkdir {rb}")  # 遠端預設 shell 為 cmd
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
-        msg = (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}，"
-               f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
+        msg = submit_message(task_ref, schema_ref, result_ref, extra)
         # --wait 會先確認 agent 開始動作，避免剛送出時仍是 idle 被誤判為「完成但沒結果」
         r = herdr("agent", "prompt", a.name, msg, "--wait", "--timeout", "600000", check=False)
         if "agent_prompt_stalled" in json.dumps(r):

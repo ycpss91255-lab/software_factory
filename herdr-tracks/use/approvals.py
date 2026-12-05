@@ -8,7 +8,7 @@
     只有固定的重大清單（uncovered.MAJOR）→ 不按任何鍵、上報
   - codex 檔案編輯提示（Would you like to make the following edits?，#346）：Destination 的每個寫入路徑解析成實際位置
     （含 `..` 與符號連結）後全部位於本 issue 的 worktree 或 <box> → 送 y（選 1，不選 don't ask again）；任一路徑在外、
-    無法解析、屬於 <box> 控制檔（只有該 agent 自己的結果檔除外）或角色不可寫 → esc 並給替代做法
+    無法解析、屬於 <box> 控制檔（只有該 agent 自己這一輪的結果檔除外，#348）或角色不可寫 → esc 並給替代做法
   - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
@@ -24,8 +24,6 @@
 """
 import argparse
 import datetime
-import fnmatch
-import glob
 import json
 import os
 import re
@@ -48,8 +46,9 @@ TARGET_MAX = 120
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
 
-# codex 檔案編輯提示（#346）：<box> 的控制檔只由工具寫入；唯一例外是發出提示的 agent 自己的結果檔
-# （<agent>.*.result.json，herdr_drive 要求 agent 寫），別的 agent 的結果檔一律拒絕
+# codex 檔案編輯提示（#346）：<box> 的控制檔只由工具寫入；唯一例外是發出提示的 agent 自己這一輪的結果檔
+# （<agent>.<hash>.result.json，herdr_drive 要求 agent 寫；判定在 uncovered.control_file，與指令共用，#348），
+# 別的 agent 或其他輪次的結果檔一律拒絕
 _EDIT_ALT = "改在本 issue 的 worktree 內修改，暫存與結果寫到 <ws>/.box；確實需要就在回報指出政策檔要補哪一條規則"
 
 
@@ -61,7 +60,6 @@ def _classify_edit(pol, role, paths, ctx, cwd):
         return "reject", f"解析不出檔案編輯提示的寫入路徑（#346）：{_EDIT_ALT}", "contract", "unverifiable"
     if role not in uncovered._write_roles(pol):
         return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
-    box = policy._real(ctx["box"]) if ctx.get("box") else None
     for raw in paths:
         if re.search(r"[$`*?\[\]{}]", raw) or (raw.startswith("~") and not raw.startswith("~/")):
             return "reject", f"寫入路徑看不出實際位置（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
@@ -71,11 +69,7 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
-        rel = os.path.relpath(real, box) if box and policy._under(real, box) else None
-        own = ctx.get("agent") and rel and fnmatch.fnmatchcase(rel, f"{glob.escape(ctx['agent'])}.*.result.json") \
-            and os.sep not in rel
-        if rel is not None and not own and (real == box or any(
-                fnmatch.fnmatch(seg, g) for seg in rel.split(os.sep) for g in uncovered.CONTROL_GLOBS)):
+        if uncovered.control_file(ctx, real):   # 與指令共用同一個判定，只放行自己這一輪的結果檔（#348）
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
         v, why = policy.decide_path(pol, real, "write", ctx)
         if v != "allow":
@@ -176,7 +170,11 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     prompt = parse_prompt(_read_screen(herdr, pane))
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    verdict, why, cls, rule = classify_prompt(pol, role, prompt, dict(ctx, agent=agent), cwd)
+    # 自己的結果檔例外只限這一輪：hash 取自工具寫的 <box>/<agent>.state.json（#348）
+    rctx = dict(ctx, agent=agent)
+    if "result_hash" not in rctx:
+        rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
+    verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
