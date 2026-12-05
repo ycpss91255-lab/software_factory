@@ -78,6 +78,13 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ('printf "%s" "$(printf %s \'(hello)\')"',))
 
+    def test_shell_groups(self):
+        self.assert_verdicts("deny", (
+            "(printf hello)", "{ printf hello; }",
+            "cat <(printf hello)", "cat >(printf hello)",
+        ))
+        self.assert_verdicts("allow", ("printf '%s' '(hello) {hello}'",))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
