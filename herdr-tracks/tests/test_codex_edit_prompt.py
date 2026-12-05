@@ -35,7 +35,9 @@ PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result
   Press enter to confirm or esc to cancel
 """
 PILOT7_PATH = "/ws/.box/i157-codex-builder.877481fe47d51fc9.result.json"
-CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws", "agent": "i157-codex-builder"}
+# result_hash：這一輪的任務 hash（approvals.handle 從 <box>/<agent>.state.json 讀，#348）
+CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws", "agent": "i157-codex-builder",
+       "result_hash": "877481fe47d51fc9"}
 CWD = CTX["worktree"]
 
 EDIT_SCREEN = """  Would you like to make the following edits?
@@ -166,7 +168,7 @@ class DecideEditTest(unittest.TestCase):
             self.assertEqual(self.d([p])[0], "reject", p)
 
     def test_only_own_result_file_allowed(self):
-        # 結果檔只放行發出提示的 agent 自己的（<agent>.*.result.json）；改別人的結果檔（例如偽造 review）一律拒絕
+        # 結果檔只放行發出提示的 agent 自己這一輪的（<agent>.<hash>.result.json，#348）；改別人的結果檔（例如偽造 review）一律拒絕
         self.assertEqual(self.d(["/ws/.box/i157-codex-reviewer.877481fe47d51fc9.result.json"])[0], "reject")
         no_agent = {k: v for k, v in CTX.items() if k != "agent"}
         self.assertEqual(self.d([PILOT7_PATH], ctx=no_agent)[0], "reject")

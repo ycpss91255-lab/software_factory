@@ -19,6 +19,7 @@ ctx 同 policy（worktree、box、ws、skill、config_dir…），另可帶 repo
 """
 import fnmatch
 import glob
+import json
 import os
 import re
 import shlex
@@ -86,6 +87,48 @@ _DATA = {"<<", "<<-", "<<<"}
 CONTROL_GLOBS = ("approvals-*.jsonl", "lead-*", "*.state.json", "*.result.json", "*.task.md", "*.schema.json",
                  "team-*.layout.*", "cleanup-*", "sandbox-image")
 _RANK = {"allow": 0, "auto": 1, "escalate": 2, "deny": 3}
+_HASH = re.compile(r"[0-9a-f]{16}")
+
+
+def round_hash(box, agent):
+    """這一輪的任務 hash：讀工具寫的 <box>/<agent>.state.json（控制檔，agent 不能改）；讀不到或格式不對回傳 None。"""
+    if not (box and isinstance(agent, str) and agent) or "/" in agent or os.sep in agent:
+        return None
+    try:
+        with open(os.path.join(box, f"{agent}.state.json"), encoding="utf-8") as f:
+            h = json.load(f).get("hash")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return h if isinstance(h, str) and _HASH.fullmatch(h) else None
+
+
+def own_result(ctx, real):
+    """real（已 realpath）是否正是發出提示的 agent 這一輪的結果檔 <box>/<agent>.<hash>.result.json（#346、#348）。
+    agent 與 hash 都要由呼叫端（approvals.handle）帶入 ctx；缺任一項就沒有例外。"""
+    agent, h = ctx.get("agent"), ctx.get("result_hash")
+    if not (ctx.get("box") and isinstance(agent, str) and agent and "/" not in agent
+            and os.sep not in agent and isinstance(h, str) and _HASH.fullmatch(h)):
+        return False
+    if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json"):
+        return False
+    try:   # 硬連結繞過（realpath 看不穿）：已存在且連結數大於 1 就不給例外，退回控制檔判定（#348）
+        return os.stat(real).st_nlink <= 1
+    except OSError:
+        return True   # 還不存在：新建
+
+
+def control_file(ctx, real):
+    """real（已 realpath）是否為 <box> 本身或其控制檔；自己這一輪的結果檔除外。編輯提示與指令共用（#348）。"""
+    if not ctx.get("box"):
+        return False
+    box = policy._real(ctx["box"])
+    if not policy._under(real, box):
+        return False
+    if real == box:
+        return True
+    if own_result(ctx, real):
+        return False
+    return any(fnmatch.fnmatch(seg, g) for seg in os.path.relpath(real, box).split(os.sep) for g in CONTROL_GLOBS)
 
 
 def _res(verdict, rule, reason=""):
@@ -158,7 +201,6 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
     deny_w = _roots(pol, ctx, ("deny_write",))
     wroots = _roots(pol, ctx, ("write",))
     rroots = wroots + _roots(pol, ctx, ("read",))
-    box = policy._real(ctx["box"]) if ctx.get("box") else None
     if writes and role not in _write_roles(pol):
         return _contract("role", f"角色 {role} 不可寫檔：{writes[0][:80]}")
     worst = None
@@ -174,9 +216,7 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
                     return _contract("deny_path", f"{a[:80]} 屬於禁止存取的位置")
                 if mode == "write" and _in(p, deny_w):
                     return _contract("deny_path", f"{a[:80]} 禁止直接寫入（請在本 issue 的 worktree 修改並走 PR）")
-                if mode == "write" and box and policy._under(p, box) and (
-                        p == box or any(fnmatch.fnmatch(seg, g) for seg in os.path.relpath(p, box).split(os.sep)
-                                        for g in CONTROL_GLOBS)):
+                if mode == "write" and control_file(ctx, p):
                     return _contract("control_file", f"{a[:80]} 是 <box> 的控制檔，只由工具寫入（核准紀錄只能追加）")
                 if mode == "write" and not _in(p, wroots):
                     worst = _major("outside_workspace", f"寫入 {a[:80]}：不在本 issue 的 worktree 或 <box>")
@@ -383,6 +423,9 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         return _major("unverifiable", "建立符號連結（路徑檢查看不到之後才建立的連結）")
     if prog == "cp" and any(t in ("-s", "--symbolic-link") for t in toks[1:]):
         return _major("unverifiable", "cp -s 建立符號連結")
+    if prog == "ln" or (prog == "cp" and any(t in ("-l", "--link") or re.fullmatch(r"-[A-Za-z]*l[A-Za-z]*", t)
+                                             for t in toks[1:])):
+        writes = writes + reads   # 硬連結：之後寫新名字就是寫來源（#348），來源也照寫入目標檢查
     return _check_paths(pol, role, ctx, reads, writes, cwd) or _res(
         "auto", "local", f"自動放行（#305）：{prog} 只影響本 issue 的 worktree 或 <box>，可還原、無對外寫入")
 
