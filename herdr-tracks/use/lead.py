@@ -176,8 +176,11 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
         if act["action"] == "return":
+            before = _hook(io, "fix_rounds", None, issue)
             io.fix(issue, act["feedback"])
-            failures += 1
+            after = _hook(io, "fix_rounds", None, issue)
+            # 依 io 實際累加的輪數計（#355）：同一輪結果再退回時 Runner 不累加，這裡也不算；沒有掛鉤時照舊每次加 1
+            failures += max(0, int(after) - int(before)) if before is not None and after is not None else 1
             continue
         if act["action"] != "merge":
             break
