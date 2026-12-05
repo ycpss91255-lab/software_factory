@@ -718,7 +718,15 @@ class Runner:
             snap = self.snapshot(self.ctx["pr"])
             gates = pr_gates.evaluate(snap, {"trusted_authors": self.handoff_authors()})
             if pr_gates.exit_code(gates) != 0:
-                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
+                failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
+                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
+                if all(g["name"] == "handoff_schema" for g in failed):
+                    key = self._handoff_fail_key(snap, binding)
+                    seen = self.ctx.setdefault("handoff_seen", set())
+                    if key in seen:   # 本行程已依同一則不合格留言退回過，閘門仍不合格：停下上報，不再退回、不無限重跑（#364）
+                        return {"blocker": f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）"}
+                    seen.add(key)
+                    self.ctx["gate_key"] = key
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
@@ -761,6 +769,14 @@ class Runner:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
             return {"blocker": f"每輪重啟失敗：{e}"}
+
+    def _handoff_fail_key(self, snap, binding=None):
+        """只因交接區塊不合格而退回時的計數鍵（#364）：head 加上不合格區塊（作者與原文）的 hash；同一則留言在同一個 head 上鍵相同。"""
+        commits = snap.get("commits") or []
+        head = (binding or {}).get("head_sha") or (commits[-1].get("sha") if commits else "") or ""
+        fails = pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors()))
+        ids = sorted(f"{(f['author'] or '').strip().lower()}\n{f['raw']}" for f in fails)
+        return f"{head}:" + hashlib.sha256("\n\n".join(ids).encode("utf-8")).hexdigest()[:16]
 
     # ---- 審查結果綁定 patch-id（#307）----
     def patch_id(self):
@@ -985,10 +1001,17 @@ class Runner:
 
     def fix(self, issue, feedback):
         """退回修正。失敗次數（fix_rounds）每一輪審查結果只計一次（#355）：同一輪的結果再退回（沒有新 commit 的重跑）不累加；
-        閘門或證據不齊的退回沒有輪次，照舊每次計一次。"""
+        閘門或證據不齊的退回沒有輪次，照舊每次計一次；只因交接區塊不合格的退回，同一個 head 上同一則留言只計一次（#364）。"""
         vr = self.ctx.pop("verdict_round", None)
-        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), vr) if vr else {}
-        if not isinstance(rec.get("fix"), dict):
+        gk = self.ctx.pop("gate_key", None)
+        state = round_restart.read_state(self.box, self.n)
+        rec = round_restart.round_record(state, vr) if vr else {}
+        if gk:   # 同一個 head 上同一則不合格交接留言只計一次（#364）：計過的鍵記在狀態檔，重跑不再累加
+            counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []
+            if gk not in counted:
+                round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
+                self._save_rounds(self.fix_rounds() + 1)
+        elif not isinstance(rec.get("fix"), dict):
             self._save_rounds(self.fix_rounds() + 1)
         if vr:
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
