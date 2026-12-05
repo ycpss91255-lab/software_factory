@@ -29,9 +29,9 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
 | 0 | done | 結束 |
-| 2 | blocked（已上報） | 結束，等 owner 處理 |
-| 3 | needs-decision（已上報） | 結束，等 owner 決定 |
-| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；信任資料夾的提示不代按，回報使用者（#160）；處理後以相同指令重跑 |
+| 2 | blocked（已上報） | stdout 第二行若有 `<標籤> #<n> <留言連結>`，以 SendMessage 原樣送給 coordinator session（見「上報」）；結束 |
+| 3 | needs-decision（已上報） | 同上；結束，等決定 |
+| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；處理後以相同指令重跑。approvals 認不得的畫面（信任、登入…）不會是結束碼 4：lead_run 直接以 needs-coordinator 上報（#380） |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
@@ -77,7 +77,7 @@ coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, l
 
 `launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
 
-> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言並回報一行狀態。
+> 你是 issue #<n> 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言。lead_run 上報時 stdout 第二行是固定格式 `<標籤> #<n> <留言連結>`：以 SendMessage 原樣送給 coordinator session `<名稱>`，不加其他內容；done 不送；不得以 herdr 傳訊給 coordinator 或其他 lead。
 
 lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、reviewer 共用，見 #142）。workflow 只是薄層；builder、tester、reviewer、researcher 也都是 herdr agent。
 
@@ -96,7 +96,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
 | lead_run 內建停止點：閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
 
-上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
+上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，沒寫為 `coordinator`），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
 **上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者或 coordinator 的決定經 coordinator 轉述給 lead：
 - coordinator 以 `lead_run_command(..., decision=...)` 組好指令轉給 lead（決定原文已加引號），lead 照原樣執行；也就是原本的 `lead_run.py` 指令加上 `--decision "<決定>"`。程式在 issue 留決策留言，標明實際決定者（#377）：預設「coordinator 決定」、標記 `[decision:coordinator-<hash>]`；只有加 `--decided-by owner`（使用者親自決定）才是「owner 決定」、`[decision:owner-<hash>]`。owner 與 coordinator 的決定都會讓同一個 head 重開審查（`round_restart.decision_key`），lead 自己記錄的決定不會；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
@@ -110,7 +110,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 - 交接區塊的 `task_hash` 為 `esc-<上報類別與問題的 hash>`；issue 已有 `status=blocked` 且 `task_hash` 相同的上報留言，就不再貼留言
 - issue 已有該原因對應的標籤（舊標籤視為 `needs-decision`）就不再呼叫加標籤
-- 向 coordinator 的通知照常發送（coordinator 要知道這次仍是 blocked）
+- session message 照常輸出（沿用既有上報留言的連結，`LeadIO.escalation_comment_url`），coordinator 要知道這次仍是 blocked
 - 阻礙內容不同（類別或問題不同）仍貼新留言；查詢失敗時退回保守行為（照舊貼留言與加標籤），不中斷上報
 - 去重由 `LeadIO.has_comment`、`LeadIO.has_label` 提供；io 沒有這兩個查詢時維持舊行為
 
@@ -141,7 +141,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 信任分權（#180）：lead 只能對自己建立的 worktree 寫入與移除信任記錄（`worktree-add.sh`、`cleanup.py` 以 `--role lead` 呼叫）；`src` 與工作區根由 owner 的 init 信任。`lead_run.py` 啟動前檢查 `src` 已信任，沒信任就回報 `blocked`（`reason=trust_folder`，結束碼 2）並指向補法，lead 不得自行寫入、也不代按信任提示。
 
 ## 最終回報狀態檔（#206）
-`lead_run.py` 結束（done、blocked、needs-decision）時，stdout 只有一行結果 JSON，回報行在 `report` 欄位；不寫回報檔（#371：狀態以 forge 為準，見 `coordinator.md`「狀態來源：forge」；`--report-file` 只剩警告）。`--coordinator` 已不使用，給了只警告。
+`lead_run.py` 結束（done、blocked、needs-decision）時，stdout 第一行是結果 JSON，回報行在 `report` 欄位；上報且決策請求留言已在 issue 上時，第二行是 session message（`<標籤> #<n> <留言連結>`，#380），done 沒有第二行；不寫回報檔（#371：狀態以 forge 為準，見 `coordinator.md`「狀態來源：forge」；`--report-file` 只剩警告）。`--coordinator` 已不使用，給了只警告。
 
 ## 完成即關閉（#188、#233）
 - 階段（builder、reviewer 的 Spec 與 Standards、tester）結果收齊後只寫交接，**不關 agent**；整組在 PR 合併或關閉後由收尾一次關閉，不做階段性關閉。唯一例外是**每輪取代關閉**（#247）：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester（記錄輪次、agent 名稱、關閉結果）再啟動全新的；builder 不受影響。
@@ -156,15 +156,24 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
 - 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
-- 留言、加 label 兩步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤。沒有通知步驟：lead 不回傳 coordinator（#371，程式強制，見 `coordinator.md`「狀態來源：forge」），不寫 `<box>/notify.jsonl`、不 `herdr agent prompt` 給 coordinator（政策擋）。
+- 留言、加 label 兩步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤。沒有通知步驟：lead 不回傳 coordinator（#371，程式強制，見 `coordinator.md`「狀態來源：forge」），不寫 `<box>/notify.jsonl`、不 `herdr agent prompt` 給 coordinator（政策擋）。上報只多一行 session message 給 lead 原樣轉送（#380），完成不送。
 - `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-coordinator`（工具缺陷由 coordinator 從 forge 讀到後分流，#367、#371）；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
 
 ## 核准提示（#205）
 
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
-- **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3（重大清單、信任資料夾）依「上報」處理，需要使用者決定。
+- **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3 依「上報」處理：重大清單交給人（`ready-for-human`）；信任資料夾等下層 pane 需要人介入的提示屬規則或工具缺陷，以 `needs-coordinator` 上報（`session_message.py --type needs-coordinator`），不請使用者操作下層 pane（#380）。
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。
 - 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
+
+## session message（#380）
+使用者只與 coordinator 和各 issue 的 lead 互動；lead 之間與 lead → coordinator 一律以 Claude Code 的 session message 傳送（SendMessage，收件者是 `claude -n` 設定的 session 名稱；接收端標示為 agent 訊息，與使用者輸入分得開）。lead 與 coordinator 暫定限 claude。
+- **session message 固定格式（#380，程式強制）：** 一行 `<類型> #<issue> <留言連結>`，類型為 `needs-coordinator`、`needs-decision`、`needs-info`、`ready-for-human`（上報，只送 coordinator）或 `cross-issue`（跨 issue，送 coordinator 或其他 issue 的 lead `i<m>-claude-lead`）。內容一律先記錄在 issue，訊息只帶連結；done 不送。組裝與檢查只有一處：`report.format_session_message`（缺連結、不是該 issue 的留言連結、done 都拒絕）。
+- **lead_run 的上報：** `lead._escalate` 先寫決策請求留言，以留言連結組出這一行；`lead_run.py` 印在結果 JSON 之後。沒有留言連結（留言失敗）就不印，coordinator 仍可從 forge 的標籤得知。
+- **其他訊息：** `python3 -I herdr-tracks/use/session_message.py --config <設定檔> --issue <自己的 issue> --type <類型> --to <收件者> --text "<內容>"`：以 lead 帳號在 issue 留言記錄內容（上報類型同時套用該狀態標籤），stdout 第一行是 JSON（`to`、`message`），第二行是要送的訊息；內容已在 issue 上時改用 `--comment-url <留言連結>`。收件者只能是 coordinator 或其他 issue 的 lead；不合格就結束碼 1，不留言。
+- **送出：** lead_run 與 session_message.py 都不能呼叫 SendMessage；lead 以 SendMessage 把那一行原樣送給收件者，不加任何其他內容。不得以 herdr（`agent prompt`、`pane send-text` 等）傳訊給 coordinator 或其他 lead（政策擋）。
+- **下層不傳訊：** builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔）：`herdr_drive.py` 啟動的 claude 帶 `--disallowedTools SendMessage`，政策擋下層角色執行 `session_message.py` 與對他人 agent 的 herdr 傳訊，任務文字寫明。下層停在需要人的畫面（approvals 認不得：信任、登入、工作目錄外讀取…）時，lead_run 以 `coordinator_decision`（`needs-coordinator`）上報（`WorkerNeedsHuman`），不請使用者操作下層 pane。
+

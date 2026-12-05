@@ -783,6 +783,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             gh_user = resolved["accounts"].get("lead")
             if not gh_user:
                 raise ValueError("設定缺少 lead 帳號")
+            coord = resolved["coordinator"]   # lead 的 session message 收件者（#380）：[coordinator] name，沒寫為 coordinator
             sandbox.load_config(cfg)      # [sandbox] 有誤就是設定錯誤（#280）
         except (OSError, ValueError) as e:
             _emit({"error": f"設定檔有誤：{e}"})
@@ -814,7 +815,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
-            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd, box=_team_box(a))
+            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd, box=_team_box(a), coordinator=coord)
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
             reason, hint = classify_failure(str(e))
             try:   # 先讀 pane 再關閉（#177）；讀不到就保留通用原因

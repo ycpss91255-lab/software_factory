@@ -3,6 +3,7 @@
 支援的 agent：claude、codex、agy。預設值與現行流程一致：
 codex 實作、claude 監督與 review／issue 審核、agy 研究。
 """
+import re
 
 AGENTS = ("claude", "codex", "agy")
 
@@ -40,14 +41,65 @@ def canonical_agent(role, agent):
 
 
 def load_roles(cfg):
-    """合併設定檔的 [roles] 與預設值（agent 名稱正規化）；不支援的角色或 agent 丟 ValueError。"""
+    """合併設定檔的 [roles] 與預設值（agent 名稱正規化）；不支援的角色或 agent 丟 ValueError。
+    lead（[roles] supervise）與 coordinator（[coordinator] cli）限 claude（#380），不符也丟 ValueError。"""
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
         if role not in DEFAULT_ROLES:
             raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(DEFAULT_ROLES)}")
         roles[role] = canonical_agent(role, agent)
+    check_session_cli(cfg, roles)
     return roles
+
+
+# ---- lead 與 coordinator 限 claude（#380，暫定）：兩者以 Claude Code 的 session message 溝通（-n 命名、SendMessage 傳送），
+# 接收端會標示為 agent 訊息、與使用者輸入分得開；其他 CLI 沒有這個機制。日後支援其他 CLI 再放寬 ----
+SESSION_CLI = "claude"
+COORDINATOR_KEYS = ("name", "cli")
+_SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_ISSUE_AGENT = re.compile(r"^i\d+(?:$|[^A-Za-z])")   # i<n>、i<n>-… 是 issue team 的名稱（政策視為該 issue 自己的 agent）
+
+
+def _coordinator_table(cfg):
+    t = (cfg or {}).get("coordinator")
+    if t is None:
+        return {}
+    if not isinstance(t, dict):
+        raise ValueError("[coordinator] 必須是表格（name、cli）")
+    bad = [k for k in t if k not in COORDINATOR_KEYS]
+    if bad:
+        raise ValueError(f"[coordinator] 有未知的鍵 {', '.join(map(repr, bad))}；可用：{', '.join(COORDINATOR_KEYS)}")
+    return t
+
+
+def check_session_cli(cfg, roles=None):
+    """lead（[roles] supervise）與 coordinator（[coordinator] cli，沒寫視為 claude）不是 claude 就丟 ValueError 並說明原因。"""
+    lead_cli = (roles or {}).get("supervise", DEFAULT_ROLES["supervise"])
+    why = ("lead 與 coordinator 以 Claude Code 的 session message 溝通（接收端標示為 agent 訊息，與使用者輸入分得開），"
+           "目前只有 claude 支援（#380，暫定；日後支援其他 CLI 再放寬）")
+    if lead_cli != SESSION_CLI:
+        raise ValueError(f"lead 的 CLI（[roles] supervise）必須是 {SESSION_CLI}，目前是 {lead_cli!r}：{why}")
+    cli = _coordinator_table(cfg).get("cli", SESSION_CLI)
+    if canonical_agent("coordinator", cli) != SESSION_CLI:
+        raise ValueError(f"coordinator 的 CLI（[coordinator] cli）必須是 {SESSION_CLI}，目前是 {cli!r}：{why}")
+
+
+def validate_session_name(name):
+    """session 名稱（claude -n）：英數開頭的英數與 . _ -，最多 64 字；不得是 i<n> 開頭（那是 issue team 的名稱）。不合法丟 ValueError。"""
+    if not isinstance(name, str) or not _SESSION_NAME.match(name):
+        raise ValueError(f"[coordinator] name 不合法：{name!r}（英數開頭，只能有英數與 . _ -，最多 64 字）")
+    if _ISSUE_AGENT.match(name):
+        raise ValueError(f"[coordinator] name 不得以 i<編號> 開頭：{name!r} 會被視為 issue team 的 agent")
+    return name
+
+
+DEFAULT_COORDINATOR = "coordinator"
+
+
+def coordinator_session(cfg):
+    """[coordinator] name（coordinator 以 claude -n <name> 啟動的 session 名稱，#380）；沒寫用 DEFAULT_COORDINATOR，不合法丟 ValueError。"""
+    return validate_session_name(_coordinator_table(cfg).get("name", DEFAULT_COORDINATOR))
 
 
 def check_vendor(cfg):
@@ -224,6 +276,7 @@ def resolve_all(cfg):
     from herdr_drive import start_args
     return {
         "roles": load_roles(cfg),
+        "coordinator": coordinator_session(cfg),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "vendor_violations": [list(v) for v in check_vendor(cfg)],

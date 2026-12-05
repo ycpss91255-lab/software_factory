@@ -109,6 +109,48 @@ def parse_report(line):
     return r if not validate_report(r) else None
 
 
+# session message（#380）：lead 以 Claude Code 的 SendMessage 傳給 coordinator 或其他 issue 的 lead 的固定格式一行。
+# 內容一律先記錄在 issue，訊息只帶「類型、issue、留言連結」；done 不送（coordinator 需要時查 forge）。
+CROSS_ISSUE = "cross-issue"
+MESSAGE_TYPES = (*ESCALATION_LABELS, CROSS_ISSUE)
+_COMMENT_URL = re.compile(r"^https?://[^\s#]+/issues/(\d+)#(?:issuecomment-\d+|note_\d+)$")
+
+
+def comment_issue(url):
+    """issue 留言連結（GitHub 的 #issuecomment-<id>、GitLab 的 #note_<id>）→ issue 編號；不是留言連結回 None。"""
+    m = _COMMENT_URL.match(url or "") if isinstance(url, str) else None
+    return int(m.group(1)) if m else None
+
+
+def format_session_message(kind, issue, url):
+    """固定格式一行 `<類型> #<issue> <留言連結>`（#380）。類型只能是上報標籤或 cross-issue（done、blocked 不送）；
+    連結必須是該 issue 的留言連結（不是 issue 本身）。不合法丟 ValueError。"""
+    if kind not in MESSAGE_TYPES:
+        raise ValueError(f"訊息類型不合法：{kind!r}（可用：{', '.join(MESSAGE_TYPES)}；done 不送）")
+    if not _is_int(issue) or issue <= 0:
+        raise ValueError(f"issue 必須是正整數：{issue!r}")
+    if not url:
+        raise ValueError("缺少留言連結：內容要先記錄在 issue，訊息只帶連結")
+    n = comment_issue(url)
+    if n is None:
+        raise ValueError(f"不是 issue 留言連結：{url!r}（需要 …/issues/<n>#issuecomment-<id>）")
+    if n != issue:
+        raise ValueError(f"留言連結屬於 #{n}，不是 #{issue}")
+    return f"{kind} #{issue} {url}"
+
+
+def parse_session_message(line):
+    """coordinator／lead 收到的 session message → (類型, issue, 留言連結)；整行不符固定格式回 None（不視為上報）。"""
+    m = _LINE.match(line.strip()) if isinstance(line, str) else None
+    if not m:
+        return None
+    try:
+        format_session_message(m.group(1), int(m.group(2)), m.group(3))
+    except ValueError:
+        return None
+    return m.group(1), int(m.group(2)), m.group(3)
+
+
 def validate_escalation(e):
     if not isinstance(e, dict):
         return ["上報必須是物件"]

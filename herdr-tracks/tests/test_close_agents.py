@@ -273,7 +273,7 @@ class PhaseEndKeepsAgentTest(unittest.TestCase):
         d = tlr.FakeDrive()
         d.on("builder", (3, {"status": "blocked", "screen": "trust"}))
         r, _, cmds = tlr.make(self.tmp, drive=d)
-        with self.assertRaises(tlr.lead_run.Waiting):
+        with self.assertRaises(tlr.lead_run.WorkerNeedsHuman):   # 認不得的畫面以 needs-coordinator 上報（#380）
             r._builder()
         self.assertEqual(self.closes(cmds), [])
 

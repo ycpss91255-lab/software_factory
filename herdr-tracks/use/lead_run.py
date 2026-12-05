@@ -122,6 +122,11 @@ class DriveFailed(RuntimeError):
     pass
 
 
+class WorkerNeedsHuman(DriveFailed):
+    """下層 agent（builder、tester、reviewer、researcher）停在需要人的畫面（信任、登入、工作目錄外讀取…，#380）：
+    使用者只與 coordinator 和 lead 互動，不操作下層 pane；這是規則或工具缺陷，verify 以 coordinator_decision 上報（needs-coordinator）。"""
+
+
 RestartFailed = round_restart.RestartFailed   # 每輪重啟失敗（#247）：舊 agent 關不掉或偵測到沿用，不派工
 
 
@@ -134,8 +139,21 @@ def exit_code(status):
 
 
 def emit_result(res):
-    """輸出結果 JSON（stdout 只有這一行 JSON，回報行在其 report 欄位）。不寫回報檔（#371：狀態以 forge 為準，沒有讀者）。"""
+    """輸出結果 JSON（第一行，回報行在其 report 欄位）。不寫回報檔（#371：狀態以 forge 為準，沒有讀者）。
+    上報（決策請求留言已在 issue 上）時第二行是 session message 的固定格式 `<標籤> #<n> <留言連結>`（#380），
+    由 lead 以 SendMessage 原樣送給 coordinator；done 不輸出。"""
     print(json.dumps(res, ensure_ascii=False))
+    line = session_line(res)
+    if line:
+        print(line)
+
+
+def session_line(res):
+    """結果 → 要送給 coordinator 的一行（#380）；done、沒有上報留言連結或格式不符回 None。"""
+    msg = res.get("session_message") if isinstance(res, dict) and res.get("status") != "done" else None
+    if not msg:
+        return None
+    return msg if report.parse_session_message(msg) else None
 
 
 def evidence_gaps(ev):
@@ -386,10 +404,11 @@ class Runner:
             # 例外：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester 再啟動全新的（#247，round_restart.start_round）
         if rc == 3:
             scr = data.get("screen", "")
-            # approve_cmd 只給 approvals 認得的畫面（同一個 parse_prompt，#346）；認不得的附歸類補法，避免結束碼 4 的循環
+            # approve_cmd 只給 approvals 認得的畫面（同一個 parse_prompt，#346）；認不得的（信任、登入…）不交給使用者，以 needs-coordinator 上報（#380）
             if approvals.parse_prompt(scr) is not None:
                 raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
-            raise Waiting("blocked", f"{data.get('reason', 'unknown')}：{data.get('hint', '')}\n{scr}")
+            raise WorkerNeedsHuman(f"{name} 停在需要人介入的畫面（{data.get('reason', 'unknown')}）；下層需要人介入屬規則或工具缺陷，"
+                                   f"不請使用者操作下層 pane（#380）。補法：{data.get('hint', '')}\n{scr[-800:]}")
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
@@ -452,6 +471,7 @@ class Runner:
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
+- 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
 - 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
 
     def _evidence(self):
