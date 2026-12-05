@@ -6,7 +6,7 @@
 - 同一個任務已交派但尚未完成 → 只繼續等待，不重新交派
 
 結束碼：0 = ok（stdout 為 {"status":"ok","result":{...}}）
-        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|outside_cwd|login_required|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
+        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|approval_prompt|outside_cwd|login_required|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
         5 = running（--poll-s 時間到但 agent 還在做；以相同參數重跑即可接續等待，不會重複交派）
         4 = failed（stdout 為 {"status":"failed","error":"..."}）
 """
@@ -22,6 +22,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+from approval_prompt import parse_prompt  # noqa: E402  與 approvals.py 共用同一個核准提示辨識（#346）
 import team_layout  # noqa: E402
 
 BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
@@ -113,6 +114,8 @@ BLOCK_RULES = [
      re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
      "該 CLI 尚未登入或授權：由使用者在該機器上完成登入後，以相同參數重跑"),
 ]
+APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
+                 "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
 
 
@@ -123,6 +126,12 @@ def redact(text):
 
 def classify_block(text):
     """依 pane 內容歸類被擋的原因，回傳 {"reason", "hint"}；不認得就是 unknown（附通用補法）。"""
+    # 先用 approvals.py 的同一個辨識函式（#346）：它認得的核准提示一律歸為 approvals 處理得了的原因，兩邊不再判斷不一致
+    p = parse_prompt(text)
+    if p and p["type"] in ("command", "edit"):
+        return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
+    if p and p["type"] == "read_outside":
+        return {"reason": "outside_cwd", "hint": dict((r, h) for r, _, h in BLOCK_RULES)["outside_cwd"]}
     for reason, rx, hint in BLOCK_RULES:
         if text and rx.search(text):
             return {"reason": reason, "hint": hint}
