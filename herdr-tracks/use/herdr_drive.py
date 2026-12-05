@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 from approval_prompt import parse_prompt  # noqa: E402  與 approvals.py 共用同一個核准提示辨識（#346）
 import team_layout  # noqa: E402
+import uncovered  # noqa: E402  結果檔與輸出子目錄的位置（#351），與政策判定共用
 
 BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
 
@@ -241,6 +242,26 @@ def settings_args(kind, model=None, effort=None):
 ADD_DIR_FLAG = {"claude": "--add-dir", "codex": "--add-dir"}
 
 
+def check_add_dirs(box, name, add_dirs):
+    """可寫目錄的範圍檢查（#351）：codex 的 --add-dir 在沙箱內可寫且不跳提示，所以 <box> 本身、<box> 的上層、
+    <box> 內除了自己的輸出子目錄 <box>/out/<name> 以外的位置一律拒絕（ValueError）。以實際路徑判定：
+    子目錄或 out 是符號連結（指回 <box> 或其他位置）也拒絕。box 未給就不檢查。"""
+    if not box or not isinstance(add_dirs, (list, tuple)):
+        return
+    rbox = os.path.realpath(box)
+    abox = os.path.abspath(box)
+    own = os.path.join(rbox, uncovered.OUT_DIR, name)
+    for d in add_dirs:
+        if not d:
+            continue
+        real, lex = os.path.realpath(d), os.path.abspath(d)
+        if real == rbox or (rbox + os.sep).startswith(real.rstrip(os.sep) + os.sep):
+            raise ValueError(f"--add-dir {d} 會讓整個 <box>（控制檔所在）可寫；只能授權自己的輸出子目錄 {own}（#351）")
+        inside = any((x + os.sep).startswith(b + os.sep) for x in (real, lex) for b in (rbox, abox))
+        if inside and (real != own or lex not in (os.path.join(abox, uncovered.OUT_DIR, name), own)):
+            raise ValueError(f"--add-dir {d} 不是自己的輸出子目錄 {own}（或經符號連結指到別處），<box> 內不得授權其他位置（#351）")
+
+
 def approval_args(kind, add_dirs=None):
     """預先授權的額外可寫目錄（例如 worktree 的共用 .git 目錄，讓 builder 的 commit 不必逐次核准）。
     只加 --add-dir，不加任何略過核准或沙箱的旗標；沒有對應旗標的 agent 不產生參數。"""
@@ -254,10 +275,10 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
-def start_args(kind, name, model=None, effort=None, add_dirs=None):
+def start_args(kind, name, model=None, effort=None, add_dirs=None, box=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
-    model／effort／add_dirs 未指定時與原行為完全相同。"""
+    model／effort／add_dirs 未指定時與原行為完全相同。給了 box 就檢查可寫目錄不含 <box> 或其控制檔（#351）。"""
     if kind == "claude":
         base = ["--permission-mode", "auto", "-n", name]
     elif kind == "codex":
@@ -266,7 +287,29 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
         base = []
     else:
         raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
+    if kind in ADD_DIR_FLAG:
+        check_add_dirs(box, name, add_dirs)
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
+
+
+def launch_record_path(box, name):
+    """agent 啟動參數的記錄 <box>/<name>.launch.json（控制檔，#351）：換輪時比對，不符就重啟。"""
+    return os.path.join(box, f"{name}.launch.json")
+
+
+def read_launch_record(box, name):
+    try:
+        with open(launch_record_path(box, name), encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def write_launch_record(box, name, kind, args):
+    os.makedirs(box, exist_ok=True)
+    with open(launch_record_path(box, name), "w", encoding="utf-8") as f:
+        json.dump({"kind": kind, "args": list(args)}, f, ensure_ascii=False)
 
 
 def submit_message(task_ref, schema_ref, result_ref, extra=""):
@@ -316,9 +359,38 @@ def _identity(a):
     return (n, e) if n and e else None
 
 
-def ensure_agent(a):
+class StaleAgent(RuntimeError):
+    """啟動參數不符的舊 agent 無法重啟（#351）：不交派，driver 回報 failed。"""
+
+
+def _retire_stale(a, box):
+    """換輪重啟（#351）：關掉啟動參數不符的舊 agent，確認已不存在；只在 issue team 版面（--tab）做，其他情況丟 RuntimeError。"""
+    if not a.tab:
+        raise StaleAgent(f"agent {a.name} 的啟動參數與現行要求不符（例如仍可寫整個 <box>），但不在 issue team 版面，"
+                           f"無法自動重啟；請關閉該 agent 後重跑（#351）")
+    role = _opt(a, "role") or team_layout.role_of_agent(a.name)
+    if not role:
+        raise StaleAgent(f"無法由 agent 名稱 {a.name!r} 判斷版面角色，無法重啟啟動參數不符的舊 agent（#351）")
+    try:
+        team_layout.retire_slot(a.tab, role, box or BOX_DEFAULT, workspace=a.workspace, machine=MACHINE)
+    except team_layout.TeamLayoutError:
+        pass   # 下面以 agent_status 確認
     if agent_status(a.name) is not None:
-        return
+        raise StaleAgent(f"agent {a.name} 的啟動參數與現行要求不符，重啟時關不掉舊的；不交派，請人工關閉後重跑（#351）")
+
+
+def ensure_agent(a, fresh=False):
+    """確保 agent 存在。fresh（要交派新任務，也就是換輪）時，已存在的 agent 若啟動參數記錄與現行要求不符或沒有記錄，
+    先重啟（#351）；同一個任務的續等不動 agent。"""
+    box = _opt(a, "box")   # main 一律帶字串（預設 BOX_DEFAULT）；沒有 box 就不檢查、不記錄
+    args = start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), box=box)
+    if agent_status(a.name) is not None:
+        if not fresh:
+            return
+        rec = read_launch_record(box, a.name) if box else None
+        if rec and rec.get("kind") == a.kind and rec.get("args") == args:
+            return
+        _retire_stale(a, box)
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
     if a.use_pane:
@@ -328,7 +400,7 @@ def ensure_agent(a):
         role = _opt(a, "role") or team_layout.role_of_agent(a.name)
         if not role:
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
-        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or BOX_DEFAULT, workspace=a.workspace,
+        pane = team_layout.ensure_slot(a.tab, role, box or BOX_DEFAULT, workspace=a.workspace,
                                        machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))["pane_id"]
     else:
         target, direction = pick_pane(a.split_in)
@@ -338,8 +410,9 @@ def ensure_agent(a):
                                          issue=issue_from_tab(getattr(a, "tab", None))))
     time.sleep(3)
     try:
-        herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None)))
+        herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000", "--", *args)
+        if box:
+            write_launch_record(box, a.name, a.kind, args)
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
@@ -401,7 +474,9 @@ def main():
     task = open(a.task_file, encoding="utf-8").read()
     schema = json.load(open(a.schema_file, encoding="utf-8"))
     h = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
-    result_path = os.path.join(a.box, f"{a.name}.{h}.result.json")
+    result_path = uncovered.result_file(a.box, a.name, h)   # 自己的輸出子目錄（#351）
+    legacy_path = os.path.join(a.box, f"{a.name}.{h}.result.json")   # 舊位置：只讀相容一個版本
+    os.makedirs(os.path.dirname(result_path), exist_ok=True)
     state_path = os.path.join(a.box, f"{a.name}.state.json")
     state = json.load(open(state_path)) if os.path.exists(state_path) else {}
 
@@ -412,10 +487,11 @@ def main():
     def check_result():
         if MACHINE:
             scp_get(os.path.basename(result_path), result_path)
-        if not os.path.exists(result_path):
+        path = result_path if os.path.exists(result_path) or not os.path.exists(legacy_path) else legacy_path
+        if not os.path.exists(path):
             return None, "結果檔不存在"
         try:
-            data = json.load(open(result_path, encoding="utf-8"))
+            data = json.load(open(path, encoding="utf-8"))
         except json.JSONDecodeError as e:
             return None, f"不是合法 JSON：{e}"
         errs = validate(data, schema)
@@ -427,9 +503,11 @@ def main():
         emit({"status": "ok", "result": data, "cached": True}, 0)
 
     try:
-        ensure_agent(a)
+        ensure_agent(a, fresh=state.get("hash") != h)   # 新任務（換輪）才檢查舊 agent 的啟動參數（#351）
     except StartBlocked as b:
         emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
+    except (StaleAgent, ValueError) as e:   # 可寫範圍不合（#351）或舊 agent 重啟失敗：不交派
+        emit({"status": "failed", "error": str(e)}, 4)
 
     rbase = f"{a.remote_home}/{a.remote_box}" if MACHINE else None
     task_ref = f"{rbase}/{os.path.basename(a.task_file)}" if MACHINE else a.task_file
@@ -449,8 +527,9 @@ def main():
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
     if state.get("hash") != h:  # 新任務才交派
-        if os.path.exists(result_path):
-            os.remove(result_path)
+        for p in (result_path, legacy_path):
+            if os.path.exists(p):
+                os.remove(p)
         submit()
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))

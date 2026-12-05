@@ -20,11 +20,16 @@ import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 
 TOOLS = os.path.join(HERE, "..", "use")
+BOX = tempfile.mkdtemp(prefix="tlw-box-")   # 啟動參數記錄（#351）寫在 <box>：用可寫的暫存目錄
+
+
+def tearDownModule():
+    __import__("shutil").rmtree(BOX, ignore_errors=True)
 
 
 def drive_args(**kw):
     a = types.SimpleNamespace(name="i7-codex-builder", kind="codex", use_pane=None, tab="i7", split_in=None, gh_user="u",
-                              cwd="/w", workspace="w1", model=None, effort=None, box="/box", research=False)
+                              cwd="/w", workspace="w1", model=None, effort=None, box=BOX, research=False)
     for k, v in kw.items():
         setattr(a, k, v)
     return a
@@ -46,7 +51,7 @@ class DriveUsesTeamLayoutTest(unittest.TestCase):
         ens.assert_called_once()
         args, kw = ens.call_args
         self.assertEqual(args[:2], ("i7", "builder"))
-        self.assertEqual(kw["box"] if "box" in kw else args[2], "/box")
+        self.assertEqual(kw["box"] if "box" in kw else args[2], BOX)
         self.assertEqual(kw.get("workspace"), "w1")
         self.assertEqual(kw.get("cwd"), "/w")
         self.assertFalse([c for c in calls if c[:2] == ("pane", "split")])

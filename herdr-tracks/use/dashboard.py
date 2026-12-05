@@ -188,9 +188,9 @@ def lead_rounds(box, n):
 
 
 def result_files(box, n):
-    """`<box>/i<n>-*.result.json`：[(檔名, 修改時間, mtime_ns)]，依時間排序；不讀內容。"""
+    """交接結果檔（`stuck.result_paths`：`<box>/out/i<n>-*/` 與舊位置 `<box>/`）：[(檔名, 修改時間, mtime_ns)]，依時間排序；不讀內容。"""
     out = []
-    for p in glob.glob(os.path.join(box, f"i{n}-*.result.json")) if box else []:
+    for p in stuck.result_paths(box, n):
         try:
             s = os.stat(p)
         except OSError:

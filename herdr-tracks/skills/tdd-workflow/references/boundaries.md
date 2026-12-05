@@ -78,10 +78,10 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 - builder 不直接 `git commit`（政策 deny）：多行 `-m` 在核准畫面會被截斷，approvals 看不到完整指令。一律：
   1. `git add <paths>` 暫存要提交的內容；
-  2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
-  3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
+  2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進自己的輸出子目錄 `<ws>/.box/out/<builder>/<檔名>`（範本 `templates/commit-*.txt`，#351）；
+  3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/out/<builder>/<檔名>`（任務文字已帶入實際路徑）。
 - `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分固定為 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
-- builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
+- builder 啟動時預先授權 `<ws>/src/.git` 與自己的輸出子目錄 `<ws>/.box/out/<builder>`（`--add-dir`），commit 與寫訊息檔不必逐次核准；`<ws>/.box` 本身（控制檔所在）不授權（#351）。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
 - **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本；`.box` 只放訊息檔與記錄）。一個 commit 一次 `git add` 加一次 `commit_tdd.py`。
 - lead、tester 等其他可寫角色仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者無法判定，拒絕（`unverifiable`，送 `esc`）。
@@ -186,7 +186,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 - 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
 - 每次判定**追加**一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`（`<box>` 預設 `<ws>/.box`）：時間、角色、類型、動作、判定（`allow`／`auto`／`deny`／`uncovered`）、分類（`policy`／`auto`／`contract`／`major`）與規則 id、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落，含一行「自動判定：自動放行 a、拒絕 b、上報 c（各規則次數）」（只寫角色，不寫 agent 名稱）。這個檔是 `<box>` 的控制檔，agent 寫入、覆寫、移除一律拒絕（`control_file`）。
-- **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（codex、claude 都支援），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
+- **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git` 與自己的輸出子目錄 `<box>/out/<builder>`（codex、claude 都支援），讓 worktree 內的 commit 不必逐次核准；`<box>` 本身與控制檔所在的目錄不授權（#351）；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
 - 這是以指令文字判斷的輔助防線（見上），不能取代伺服器端保護與沙箱（#154）。
 
 ## 未涵蓋指令的程式分類（#305）
@@ -206,7 +206,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | `policy` | 政策檔的 deny 規則 |
 | `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔 |
 | `deny_path` | 寫入 `<ws>/src`、`<ws>/.herdr-tracks`，或讀寫金鑰與 CLI 設定 |
-| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348） |
+| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`*.launch.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/out/<agent>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、其他子目錄、舊位置 `<box>/<agent>.<hash>.result.json`，或以符號連結、硬連結指向控制檔一律拒絕（#348、#351）。`<box>/out` 本身、`out/<agent>` 本身與別人的 `out/<其他 agent>/` 也是控制檔，只有自己子目錄內的檔案可寫（#351） |
 | `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
 
 **未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 加 `commit_tdd.py`（builder，#303）或 `git commit`（其他可寫角色）、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。
