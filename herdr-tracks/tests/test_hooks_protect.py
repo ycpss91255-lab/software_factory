@@ -140,6 +140,14 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ('git push origin --atomic feat/demo',))
 
+    def test_push_redirection(self):
+        protected = "git push origin main"
+        self.assert_verdicts("deny", (
+            f"{protected}>/dev/null", f"{protected}>>/dev/null",
+            f"{protected}2>/dev/null", f"{protected}</dev/null",
+        ))
+        self.assert_verdicts("allow", ("git push origin 'feat/a>b'",))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
