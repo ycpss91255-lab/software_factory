@@ -11,7 +11,7 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 | herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的非 lead agent，整組關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則、#233 |
 | 資料夾信任記錄 | 加 `--trust-script <trust.py>` 時，worktree 刪除之後呼叫 `trust.py --path <ws>/worktree/<issue>/<slug> --remove --apply`（舊位置存在時另移除舊路徑的記錄，過渡期）：只移除該 worktree 精確路徑的記錄（寫前備份），不動上層與其他路徑；失敗不中止其餘清理 | #168 |
 | 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的）；以 `--remote-worktree` 指定時，用 `rmdir /s /q` 刪遠端 `worktree\<issue>\<slug>` 的 worktree（刪後以非遞迴 `rmdir` 盡力移除空的 issue 資料夾，同 issue 還有別的 worktree 時保留、不算失敗；過渡期也接受舊的 `.worktree` 底下；其他路徑一律拒絕，絕不動 `src`） | #86、#151 |
-| driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的檔案；未關閉就保留並記為未清理 | `herdr_drive.py` |
+| driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的 `<box>/i<n>-*`（含目錄；符號連結只刪連結本身、不跟隨，單項失敗不中止其餘，#373）；未關閉就保留並記為未清理 | `herdr_drive.py` |
 
 ## 安全
 1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕；唯一例外見下方「PR 已關閉未合併（`--closed-unmerged`，#217）」。

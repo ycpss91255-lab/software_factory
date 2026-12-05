@@ -15,7 +15,8 @@ import os
 import sys
 import tempfile
 
-import policy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄（同 #340；#373）
+import policy  # noqa: E402
 
 try:
     import tomllib
