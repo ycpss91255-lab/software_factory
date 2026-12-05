@@ -149,8 +149,10 @@ def _substitutions(command, start=0, end=None, depth=0):
         if quote is None:
             if char in "'\"":
                 quote = char
-            elif end is not None and char in "()":
-                raise ValueError("命令替換含不支援的 Shell 群組語法")
+            elif char in "(){}" and (
+                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
+            ):
+                raise ValueError("含不支援的 Shell 群組語法")
         elif char == quote:
             quote = None
         outer.append(char)
