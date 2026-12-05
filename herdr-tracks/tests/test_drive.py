@@ -73,7 +73,7 @@ class MachineTest(unittest.TestCase):
 
 class KindTest(unittest.TestCase):
     def test_start_args_claude_keeps_current_behaviour(self):
-        self.assertEqual(hd.start_args("claude", "n1"), ["--permission-mode", "auto", "-n", "n1"])
+        self.assertEqual(hd.start_args("claude", "n1"), ["--permission-mode", "auto", "-n", "n1", *hd.NO_SUGGEST_ARGS])
 
     def test_start_args_codex_on_request(self):
         self.assertEqual(hd.start_args("codex", "n1"), ["-s", "workspace-write", "-a", "on-request"])

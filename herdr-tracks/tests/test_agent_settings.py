@@ -38,12 +38,12 @@ class SettingsArgsTest(unittest.TestCase):
         self.assertIn("turbo", str(cm.exception))
 
     def test_start_args_unchanged_when_unset(self):
-        self.assertEqual(hd.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n"])
+        self.assertEqual(hd.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *hd.NO_SUGGEST_ARGS])
         self.assertEqual(hd.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request"])
 
     def test_start_args_appends_settings(self):
         self.assertEqual(hd.start_args("claude", "n", model="opus", effort="high"),
-                         ["--permission-mode", "auto", "-n", "n", "--model", "opus", "--effort", "high"])
+                         ["--permission-mode", "auto", "-n", "n", *hd.NO_SUGGEST_ARGS, "--model", "opus", "--effort", "high"])
 
 
 class EnsureAgentTest(unittest.TestCase):

@@ -6,7 +6,7 @@
 - 同一個任務已交派但尚未完成 → 只繼續等待，不重新交派
 
 結束碼：0 = ok（stdout 為 {"status":"ok","result":{...}}）
-        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|approval_prompt|outside_cwd|login_required|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
+        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|approval_prompt|outside_cwd|login_required|input_not_cleared|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
         5 = running（--poll-s 時間到但 agent 還在做；以相同參數重跑即可接續等待，不會重複交派）
         4 = failed（stdout 為 {"status":"failed","error":"..."}）
 """
@@ -114,6 +114,7 @@ BLOCK_RULES = [
      re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
      "該 CLI 尚未登入或授權：由使用者在該機器上完成登入後，以相同參數重跑"),
 ]
+INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：請在 pane 內清空輸入框後以相同參數重跑"
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
@@ -127,6 +128,7 @@ def redact(text):
 def classify_block(text):
     """依 pane 內容歸類被擋的原因，回傳 {"reason", "hint"}；不認得就是 unknown（附通用補法）。"""
     # 先用 approvals.py 的同一個辨識函式（#346）：它認得的核准提示一律歸為 approvals 處理得了的原因，兩邊不再判斷不一致
+    text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
@@ -254,12 +256,97 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
+# claude 的提示建議（#356）：輸入框會出現自動預測的文字，看起來像 coordinator 的指示。所有 claude 啟動路徑一律關閉：
+# --settings（herdr agent start 會替每個參數加殼層引號）＋ pane 環境變數 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION（pane_init_cmd），
+# 兩者並用，任一被忽略仍有效。遠端（Windows PowerShell）只用環境變數：舊版 PowerShell 傳給外部程式時會吃掉 JSON 內的
+# 雙引號，而 claude 收到不合法的 --settings 會直接結束（實測 `Error: Invalid JSON provided to --settings`）。
+NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
+NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
+# 送訊息前清空輸入框的按鍵（#356）：claude 實測 ctrl+u 清掉輸入框內容（ctrl+c 第二次會離開、esc 兩次會開 rewind，不用）；
+# codex／agy 未實測，不送任何按鍵
+CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
+
+
+_RULE = re.compile(r"^\s*─{20,}\s*$")
+_INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
+INPUT_MAX_LINES = 40
+CLEAR_MAX = 30          # 每行實測要兩次 ctrl+u（清內容、刪換行）；超過上限仍清不掉就不送
+CLEAR_PAUSE_S = 0.5     # 按鍵後等畫面更新再讀
+
+
+def _input_spans(lines):
+    """claude 輸入框的位置 [(上橫線, 下橫線)]：上下兩條橫線之間、第一行以 ❯ 開頭（核准提示的 ❯ 1. 選項除外）。"""
+    spans, i = [], 0
+    while i < len(lines):
+        if _RULE.match(lines[i]) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+            end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
+            if end is not None:
+                spans.append((i, end))
+                i = end + 1
+                continue
+        i += 1
+    return spans
+
+
+def input_box(text):
+    """畫面上最後一個 claude 輸入框內的非空白文字行（去掉 ❯）；沒有輸入框回傳 None，空輸入框回傳 []。"""
+    lines = (text or "").split("\n")
+    spans = _input_spans(lines)
+    if not spans:
+        return None
+    top, end = spans[-1]
+    body = lines[top + 1:end]
+    body[0] = _INPUT.sub("", body[0], count=1)
+    return [x.strip() for x in body if x.strip()]
+
+
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
+    """對 agent 送訊息（#356），這是唯一組 agent prompt 的地方。call(argv) 執行一個 herdr 呼叫，read() 回傳 agent 畫面文字。
+    claude：先讀畫面——有核准提示（approval_prompt.parse_prompt）就不按鍵也不送，回傳 {"waiting": "approval_prompt"}；
+    輸入框有字就重複 ctrl+u、每次重讀，直到輸入框空了才送；CLEAR_MAX 次仍清不掉回傳 {"waiting": "input_not_cleared"}，
+    不把殘留或預測的文字一併送出。沒有輸入框（例如畫面讀不到）就不按鍵直接送。codex／agy 未實測，不讀畫面、不按鍵。
+    送出時回傳 {"result": agent prompt 的結果}。"""
+    key = CLEAR_INPUT_KEY.get(kind)
+    if key:
+        sleep = sleep or time.sleep
+        n = 0
+        while True:
+            scr = read() or ""
+            if parse_prompt(strip_input_box(scr)):
+                return {"waiting": "approval_prompt"}
+            if not input_box(scr):
+                break
+            if n >= CLEAR_MAX:
+                return {"waiting": "input_not_cleared"}
+            call(["agent", "send-keys", target, key])
+            n += 1
+            sleep(CLEAR_PAUSE_S)
+    return {"result": call(["agent", "prompt", target, text, *opts])}
+
+
+def read_text(r):
+    """herdr(...) 的回傳（dict）→ 畫面文字。"""
+    return (r.get("raw") or (r.get("result") or {}).get("text", "")) if isinstance(r, dict) else ""
+
+
+def strip_input_box(text):
+    """去掉 claude 輸入框（上下兩條橫線之間、以 ❯ 開頭）內未送出的文字（#356）：讀畫面判斷狀態或找回報時不得把
+    提示建議或殘留輸入當成指示。核准提示（❯ 1. Yes 這類選項）不是輸入框，保留。codex／agy 的輸入框未實測，不處理。"""
+    if not text:
+        return text or ""
+    lines = text.split("\n")
+    drop = set()
+    for top, end in _input_spans(lines):
+        drop.update(range(top + 1, end))
+    return "\n".join(x for k, x in enumerate(lines) if k not in drop)
+
+
 def start_args(kind, name, model=None, effort=None, add_dirs=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
     model／effort／add_dirs 未指定時與原行為完全相同。"""
     if kind == "claude":
-        base = ["--permission-mode", "auto", "-n", name]
+        base = ["--permission-mode", "auto", "-n", name, *([] if MACHINE else NO_SUGGEST_ARGS)]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request"]
     elif kind == "agy":
@@ -300,9 +387,9 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     if remote:   # HERDR_TRACKS_ISSUE：policy 判定 herdr 指令範圍用的自己的 issue（#254）
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
-                f"$env:HERDR_TRACKS_AGENT=1; {iss}{ident}cd {cwd}")
+                f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1{iss}{ident}; cd {cwd}"
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}"
 
 
 def _opt(a, key):
@@ -444,7 +531,15 @@ def main():
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
         # --wait 會先確認 agent 開始動作，避免剛送出時仍是 idle 被誤判為「完成但沒結果」
-        r = herdr("agent", "prompt", a.name, msg, "--wait", "--timeout", "600000", check=False)
+        sent = prompt_agent(lambda argv: herdr(*argv, check=False),
+                            lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
+                            a.name, msg, "--wait", "--timeout", "600000", kind=a.kind)
+        if "waiting" in sent:   # 核准提示在畫面上或輸入框清不掉：什麼都不送，回報 blocked，處理後重跑會重新交派（#356）
+            scr = redact(screen(a.name))
+            c = classify_block(scr) if sent["waiting"] == "approval_prompt" else {
+                "reason": "input_not_cleared", "hint": INPUT_HINT}
+            emit({"status": "blocked", **c, "screen": scr}, 3)
+        r = sent["result"]
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 

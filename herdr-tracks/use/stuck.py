@@ -136,7 +136,7 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
                 continue
             if rc != 0:
                 continue
-            text = herdr_drive.redact(text or "")
+            text = herdr_drive.redact(herdr_drive.strip_input_box(text or ""))   # 輸入框內的預測文字不算進度（#356）
             agents[name] = {"role": role_of(name), "hash": screen_hash(text, lines),
                             "approval": approvals.parse_prompt(text) is not None}
     return {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}

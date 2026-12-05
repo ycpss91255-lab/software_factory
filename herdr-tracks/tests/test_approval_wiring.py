@@ -32,7 +32,7 @@ class StartArgsTest(unittest.TestCase):
 
     def test_default_unchanged(self):
         self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request"])
-        self.assertEqual(herdr_drive.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n"])
+        self.assertEqual(herdr_drive.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *herdr_drive.NO_SUGGEST_ARGS])
 
     def test_never_adds_bypass_flags(self):
         for kind in ("claude", "codex", "agy"):

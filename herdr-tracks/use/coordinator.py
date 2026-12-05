@@ -43,8 +43,22 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import team_layout
     pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                    machine=machine, cwd=cwd, run=run)["pane_id"]
-    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000"]))
-    run(_h(machine, ["agent", "prompt", lead_name(n), f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"]))
+    # 關閉提示建議（#356）；遠端不帶（PowerShell 可能吃掉 JSON 引號，claude 會直接結束），見 herdr_drive.NO_SUGGEST_ARGS
+    extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
+    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。", run, machine, kind)
+    if "waiting" in sent:
+        raise RuntimeError(f"herdr agent prompt {lead_name(n)} 未送出：agent_blocked（{sent['waiting']}，#356）")
+
+
+def _prompt_lead(n, text, run, machine=None, kind="claude"):
+    """經 herdr_drive.prompt_agent 送給 lead（#356）：先讀畫面，有核准提示不送，輸入框有字先清空。"""
+    import herdr_drive
+
+    def read():
+        rc, out = run(_h(machine, ["agent", "read", lead_name(n), "--source", "visible"]))
+        return out if rc == 0 else ""
+    return herdr_drive.prompt_agent(lambda argv: run(_h(machine, argv)), read, lead_name(n), text, kind=kind)
 
 
 def watch(n, run, machine=None, timeout_ms=600000):
@@ -54,7 +68,8 @@ def watch(n, run, machine=None, timeout_ms=600000):
 def forward_reply(n, text, run, machine=None):
     """使用者的決定原文轉給 lead；記錄決策留言由 lead 負責（#124）。
     上報後的決定（#296）：text 用 lead_run_command(..., decision=<原文>) 組出的指令，lead 照原樣執行即可接續。"""
-    return run(_h(machine, ["agent", "prompt", lead_name(n), text]))
+    sent = _prompt_lead(n, text, run, machine)
+    return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
 def relay_to_user(line):
@@ -213,7 +228,8 @@ def final_report(n, run, machine=None, lines=80):
         return None
     if rc != 0 or not out:
         return None
-    for raw in reversed(out.splitlines()):
+    import herdr_drive
+    for raw in reversed(herdr_drive.strip_input_box(out).splitlines()):   # 輸入框內未送出的文字不是回報（#356）
         r = report.parse_report(raw)
         if r and r["issue"] == n:
             return raw.strip()
@@ -440,7 +456,7 @@ def read_issue_screens(n, run, machine=None, lines=80):
         except Exception:  # noqa: BLE001
             continue
         if rc == 0 and out:
-            texts.append(herdr_drive.redact(out))
+            texts.append(herdr_drive.redact(herdr_drive.strip_input_box(out)))   # 忽略輸入框（#356）
     return "\n".join(texts)
 
 

@@ -130,8 +130,9 @@ class Relay(unittest.TestCase):
     def test_user_reply_forwarded_to_lead(self):
         h = FakeHerdr()
         coordinator.forward_reply(7, "選 B", h)
-        self.assertEqual(h.calls[0][:3], ["agent", "prompt", "i7-claude-lead"])
-        self.assertIn("選 B", h.calls[0][3])
+        self.assertEqual(h.calls[0][:3], ["agent", "read", "i7-claude-lead"])   # 先讀畫面（#356）；沒有輸入框就不按鍵
+        self.assertEqual(h.calls[1][:3], ["agent", "prompt", "i7-claude-lead"])
+        self.assertIn("選 B", h.calls[1][3])
 
 
 class NoRead(unittest.TestCase):

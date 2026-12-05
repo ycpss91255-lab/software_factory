@@ -80,7 +80,12 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     sleep(3)
     herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
           "--", *herdr_drive.start_args("claude", name, model, effort))
-    herdr("agent", "prompt", name, prompt(issue, config_path, cmd))
+    # 先讀畫面、清空輸入框；核准提示在畫面上就不送（#356），比照 herdr 的 agent_blocked 以例外回報給 coordinator
+    sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
+                                    lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
+                                    name, prompt(issue, config_path, cmd))
+    if "waiting" in sent:
+        raise RuntimeError(f"herdr agent prompt {name} 未送出：agent_blocked（{sent['waiting']}，#356）")
     return name
 
 
