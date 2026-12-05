@@ -257,7 +257,8 @@ def approval_args(kind, add_dirs=None):
 
 # claude 的提示建議（#356）：輸入框會出現自動預測的文字，看起來像 coordinator 的指示。所有 claude 啟動路徑一律關閉：
 # --settings（herdr agent start 會替每個參數加殼層引號）＋ pane 環境變數 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION（pane_init_cmd），
-# 兩者並用，任一被忽略仍有效。
+# 兩者並用，任一被忽略仍有效。遠端（Windows PowerShell）只用環境變數：舊版 PowerShell 傳給外部程式時會吃掉 JSON 內的
+# 雙引號，而 claude 收到不合法的 --settings 會直接結束（實測 `Error: Invalid JSON provided to --settings`）。
 NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
 NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
 # 送訊息前清空輸入框的按鍵（#356）：claude 實測 ctrl+u 清掉輸入框內容（ctrl+c 第二次會離開、esc 兩次會開 rewind，不用）；
@@ -305,7 +306,7 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None):
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
     model／effort／add_dirs 未指定時與原行為完全相同。"""
     if kind == "claude":
-        base = ["--permission-mode", "auto", "-n", name, *NO_SUGGEST_ARGS]
+        base = ["--permission-mode", "auto", "-n", name, *([] if MACHINE else NO_SUGGEST_ARGS)]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request"]
     elif kind == "agy":

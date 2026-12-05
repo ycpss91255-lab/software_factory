@@ -43,7 +43,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import team_layout
     pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                    machine=machine, cwd=cwd, run=run)["pane_id"]
-    extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" else []   # 關閉提示建議（#356）
+    # 關閉提示建議（#356）；遠端不帶（PowerShell 可能吃掉 JSON 引號，claude 會直接結束），見 herdr_drive.NO_SUGGEST_ARGS
+    extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
     run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
     for argv in herdr_drive.prompt_calls(lead_name(n), f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。", kind=kind):
         run(_h(machine, argv))
