@@ -85,6 +85,19 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ("printf '%s' '(hello) {hello}'",))
 
+    def test_additional_wrappers(self):
+        protected = "git push origin main"
+        self.assert_verdicts("deny", (
+            f'exec {protected}', f'eval "{protected}"',
+            f'timeout 30 {protected}', f'nice {protected}',
+            f'stdbuf -o0 {protected}', f'zsh -c "{protected}"',
+            f'dash -c "{protected}"',
+        ))
+        self.assert_verdicts("allow", (
+            'exec printf hello', 'eval "printf hello"',
+            'timeout 30 printf hello', 'dash -c "printf hello"',
+        ))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
