@@ -189,5 +189,22 @@ class Pilot158ShapeTest(unittest.TestCase):
         self.assertIn("i7-claude-review-spec-r3", p.s.drive.started)
 
 
+class OnlyOwnerDecisionsReopenTest(unittest.TestCase):
+    """只有 --decision 記下的 owner 決定（[decision:owner-<hash>]）算新決定；lead 自己記錄的決定（合併前的 approve 等）不重開審查。"""
+
+    def test_decision_key_ignores_lead_decisions(self):
+        self.assertIsNone(rr.decision_key([(0, "i7-approve-abc123", "lead 決定：通過")]))
+        owner = [(1, "owner-1", "只改 PR 對照表")]
+        self.assertEqual(rr.decision_key([(0, "i7-approve-abc123", "lead 決定：通過")] + owner), rr.decision_key(owner))
+
+    def test_a_lead_decision_does_not_reopen_the_round(self):
+        p = seeded(shape_b_headed(), [decision_record("通過", "i7-approve-abc123")])
+        p.s.drive.on("builder", ok(GOOD_BUILD))
+        p.s.drive.on("review-spec", ok(SPEC_FAIL2))
+        self.assertEqual(p.new_runner().verify(7)["review"], "return")
+        self.assertNotIn("i7-claude-review-spec-r2", p.s.drive.started)
+        self.assertEqual(sorted(p.rounds()), ["1"])
+
+
 if __name__ == "__main__":
     unittest.main()
