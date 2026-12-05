@@ -84,10 +84,13 @@ class RedoTest(unittest.TestCase):
         self.assertEqual(names(r.drive), ["i7-claude-tester-r3x"])
 
     def test_redo_task_is_stable_so_a_rerun_resumes_the_same_task(self):
-        r1, _ = self.run_once(g.snap(g.cmt(g.TESTER)))
-        r2, _ = self.run_once(g.snap(g.cmt(g.TESTER)))
-        self.assertEqual(r1.drive.tasks["i7-claude-tester-r3"][-1].replace(r1.box, ""),
-                         r2.drive.tasks["i7-claude-tester-r3"][-1].replace(r2.box, ""))
+        runs, tasks = g.Runs(), []
+        for _ in range(2):   # 兩次重跑：全新的 Runner、同一個狀態檔
+            r = runs.runner(g.snap(g.cmt(g.TESTER)))
+            r.fix(7, r.verify(7)["feedback"])
+            tasks.append(r.drive.tasks["i7-claude-tester-r3"][-1])
+        self.assertEqual(tasks[0], tasks[1])
+        self.assertEqual(r.fix_rounds(), 1)
 
 
 if __name__ == "__main__":

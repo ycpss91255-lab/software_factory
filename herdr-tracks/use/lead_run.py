@@ -104,6 +104,10 @@ REQUIRED_CHECKS = {
 }
 
 
+_IDENTITY = re.compile(r"\b(spec|standards|tester)-r(\d+)\b")   # 留言內文的本輪識別（#364）
+_BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
+
+
 class Waiting(Exception):
     """驅動中的 agent 需要處理（blocked）或還在工作（running）；lead 處理後重跑同一個指令即可接續。"""
 
@@ -725,8 +729,13 @@ class Runner:
                     seen = self.ctx.setdefault("handoff_seen", set())
                     if key in seen:   # 本行程已依同一則不合格留言退回過，閘門仍不合格：停下上報，不再退回、不無限重跑（#364）
                         return {"blocker": f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）"}
+                    targets, unknown = self._handoff_targets(snap)
+                    if unknown:   # 判定不出是哪一位 reviewer 寫的：上報，不退給 builder（#364）
+                        return {"blocker": "交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
+                                           + "；".join(unknown)}
                     seen.add(key)
                     self.ctx["gate_key"] = key
+                    self.ctx["gate_redo"] = [dict(t, head=self._snap_head(snap, binding)) for t in targets]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
@@ -770,13 +779,63 @@ class Runner:
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
             return {"blocker": f"每輪重啟失敗：{e}"}
 
+    @staticmethod
+    def _snap_head(snap, binding=None):
+        commits = snap.get("commits") or []
+        return (binding or {}).get("head_sha") or (commits[-1].get("sha") if commits else "") or ""
+
     def _handoff_fail_key(self, snap, binding=None):
         """只因交接區塊不合格而退回時的計數鍵（#364）：head 加上不合格區塊（作者與原文）的 hash；同一則留言在同一個 head 上鍵相同。"""
-        commits = snap.get("commits") or []
-        head = (binding or {}).get("head_sha") or (commits[-1].get("sha") if commits else "") or ""
+        head = self._snap_head(snap, binding)
         fails = pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors()))
         ids = sorted(f"{(f['author'] or '').strip().lower()}\n{f['raw']}" for f in fails)
         return f"{head}:" + hashlib.sha256("\n\n".join(ids).encode("utf-8")).hexdigest()[:16]
+
+    def _handoff_targets(self, snap):
+        """不合格交接留言要退回的對象（#364）：回傳 (targets, 判定不出的說明)。builder 的區塊照舊退給 builder（axis 為 None）；
+        tester／reviewer 依留言內文與角色一致的識別（如 tester-r3、spec-r2）找該輪 agent；tester 沒有識別用最近一輪；
+        reviewer 沒有識別（或角色不明）判定不出是哪一位。"""
+        last, _ = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        rnd_now = last or self.ctx.get("round") or 1
+        targets, unknown = [], []
+        for f in pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors())):
+            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards") if f["role"] == "reviewer" else ()
+            m = next((x for x in _IDENTITY.finditer(_BLOCK_RE.sub("", f["body"] or "")) if x.group(1) in axes), None)
+            if f["role"] == "builder":
+                t = {"axis": None, "round": None}
+            elif m:   # 識別須與區塊角色一致：內文順帶提到其他角色的識別不算
+                t = {"axis": m.group(1), "round": int(m.group(2))}
+            elif f["role"] == "tester":
+                t = {"axis": "tester", "round": rnd_now}
+            else:
+                unknown.append(f"{f['author'] or '?'} 的 {f['role'] or '未知角色'} 區塊")
+                continue
+            t["errors"] = f["errors"]
+            if t not in targets:
+                targets.append(t)
+        return targets, unknown
+
+    def redo_handoff_task(self, axis, rnd, errors, head=""):
+        """請寫出不合格交接留言的 reviewer／tester 補一則合格留言的任務（#364）：不重做審查，只補交接；文字固定，重跑接到同一個任務。"""
+        tester = axis == "tester"
+        ident = round_restart.identity(axis, rnd)
+        acct = self.acct.get("tester") if tester else self.acct.get("reviewer")
+        task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
+                f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
+                f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
+                "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
+                "結尾區塊照下面骨架填寫。結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
+        return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
+                                  head, ident)
+
+    def _redo_handoff(self, t):
+        axis, rnd = t["axis"], t["round"]
+        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
+        name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
+        tester = axis == "tester"
+        self._step(name or self.reviewer_name(axis, rnd), self.roles["review"],
+                   self.acct.get("tester") if tester else self.acct.get("reviewer"), "tester" if tester else "review",
+                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
     def patch_id(self):
@@ -1013,6 +1072,17 @@ class Runner:
                 self._save_rounds(self.fix_rounds() + 1)
         elif not isinstance(rec.get("fix"), dict):
             self._save_rounds(self.fix_rounds() + 1)
+        redo = self.ctx.pop("gate_redo", None)
+        if redo:   # 只因交接區塊不合格：退回寫出該留言的角色補一則合格留言，不重做審查、不記輪次（#364）
+            try:
+                for t in redo:
+                    if t["axis"] is None:
+                        self._builder(feedback)
+                    else:
+                        self._redo_handoff(t)
+            except DriveFailed as e:
+                self.ctx["blocker"] = f"驅動補交接留言的 agent 失敗：{e}"
+            return
         if vr:
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
         try:
