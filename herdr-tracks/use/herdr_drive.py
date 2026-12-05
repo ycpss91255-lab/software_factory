@@ -374,7 +374,11 @@ def _retire_stale(a, box):
     try:
         team_layout.retire_slot(a.tab, role, box or BOX_DEFAULT, workspace=a.workspace, machine=MACHINE)
     except team_layout.TeamLayoutError:
-        pass   # 下面以 agent_status 確認
+        pass   # 下面依 agent list 的 pane id 再關一次並確認
+    if agent_status(a.name) is not None:   # 位置表沒有這個 slot：依 pane id 關閉（同 round_restart._purge）
+        agents = (herdr("agent", "list", check=False).get("result") or {}).get("agents") or []
+        for pane in [x.get("pane_id") for x in agents if x.get("name") == a.name and x.get("pane_id")]:
+            herdr("pane", "close", pane, check=False)
     if agent_status(a.name) is not None:
         raise StaleAgent(f"agent {a.name} 的啟動參數與現行要求不符，重啟時關不掉舊的；不交派，請人工關閉後重跑（#351）")
 

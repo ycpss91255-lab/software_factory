@@ -362,6 +362,7 @@ class Runner:
         with open(schema_f, "w", encoding="utf-8") as f:
             json.dump(schema, f, ensure_ascii=False)
         cwd = self.wt_path if role == "coding" else self.cwd
+        os.makedirs(self.out_dir(name), exist_ok=True)   # 任務文字指定的記錄目錄（#351）
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
                 "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s)]
@@ -438,12 +439,13 @@ class Runner:
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
     # ---- 任務文字 ----
-    def _rules(self):
+    def _rules(self, agent=None):
+        """共同規則；agent＝收到這份任務的 agent（預設 builder），記錄目錄是它自己的輸出子目錄（#351）。"""
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
         push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
-        box = self.out_dir(self.builder_name())   # 自己的輸出子目錄（#351）：<ws>/.box 本身不可寫
-        msg = os.path.join(box, f"i{self.n}-commit-msg.txt")
+        box = self.out_dir(agent or self.builder_name())   # 自己的輸出子目錄（#351）：<ws>/.box 本身不可寫
+        msg = os.path.join(self.out_dir(self.builder_name()), f"i{self.n}-commit-msg.txt")
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
@@ -557,7 +559,7 @@ class Runner:
 
     def review_task(self, axis, pr):
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
-        common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
+        common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
