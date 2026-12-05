@@ -59,6 +59,8 @@ def _check_push(args):
             positional.extend(options)
             break
         flag, equals, _ = arg.partition("=")
+        if flag == "--rep":
+            flag = "--repo"
         if flag in PUSH_VALUE_OPTIONS:
             if not equals:
                 next(options, None)
