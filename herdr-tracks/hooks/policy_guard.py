@@ -16,6 +16,8 @@ GIT_VALUE_OPTIONS = {
     "--config-env", "--super-prefix", "--attr-source",
 }
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
+PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
 WRAPPER_OPTIONS = {
     "command": set(),
     "exec": {"-a"},
@@ -60,11 +62,15 @@ def _check_push(args):
             if not equals:
                 next(options, None)
             explicit_remote |= flag == "--repo"
-        elif flag in {"--force", "--force-with-lease", "--force-if-includes"} or (
+        elif (flag.startswith("--") and any(
+            option.startswith(flag) for option in PUSH_FORCE_OPTIONS
+        )) or (
             flag.startswith("-") and not flag.startswith("--") and "f" in flag.split("o", 1)[0]
         ):
             return "deny", "禁止強制推送"
-        elif flag in {"--all", "--branches", "--mirror"}:
+        elif flag.startswith("--") and any(
+            option.startswith(flag) for option in PUSH_BATCH_OPTIONS
+        ):
             return "deny", "禁止可能包含主線的批次推送"
         elif not arg.startswith("-"):
             positional.append(arg)
