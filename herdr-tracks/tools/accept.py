@@ -62,15 +62,19 @@ def checkout(args, run):
         )
         base = "origin/agent"
     else:
-        metadata = json.loads(require(
+        payload = require(
             run, ["gh", "pr", "view", str(args.pr), "--json", "headRefOid,baseRefName"],  # GH_TOKEN
             "無法讀取 PR",
-        ))
+        )
+        try:
+            metadata = json.loads(payload)
+        except json.JSONDecodeError:
+            raise ValueError("PR 資訊無法用於驗收：JSON 格式錯誤") from None
         if not isinstance(metadata, dict) or not all(
             isinstance(metadata.get(key), str) and metadata[key]
             for key in ("headRefOid", "baseRefName")
         ):
-            raise ValueError("PR 資訊缺少目標提交或基底分支")
+            raise ValueError("PR 資訊無法用於驗收：缺少有效的目標提交或基底分支")
         target = metadata["headRefOid"]
         base = f"refs/remotes/origin/{metadata['baseRefName']}"
         require(run, ["git", "fetch", "origin", f"refs/pull/{args.pr}/head"], "無法取得 PR 提交")
@@ -130,9 +134,6 @@ def main(argv=None, *, run=run_command):
         parser.error("基底 ref 不得以連字號開頭")
     try:
         base = checkout(args, run)
-    except json.JSONDecodeError:
-        print("驗收不通過：無法解析 PR 資訊")
-        return 1
     except (ValueError, OSError) as exc:
         print(f"驗收不通過：{exc}" if isinstance(exc, ValueError) else "驗收不通過：無法執行檢出指令")
         return 1
