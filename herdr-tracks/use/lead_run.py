@@ -14,6 +14,7 @@
         6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -101,6 +102,10 @@ REQUIRED_CHECKS = {
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
     "tester": (),
 }
+
+
+_IDENTITY = re.compile(r"\b(spec|standards|tester)-r(\d+)\b")   # 留言內文的本輪識別（#364）
+_BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
 
 
 class Waiting(Exception):
@@ -558,6 +563,19 @@ class Runner:
             lines += [f"- {c.get('author') or '?'}：" + str(c["body"]).strip()[:limit].replace("\n", "\n  ") for c in notes]
         return "\n".join(lines)
 
+    def _with_handoff(self, task, phase, role, pr, head="", identity=None):
+        """任務文字結尾附交接區塊骨架（#364）：欄位與本任務 task_hash 的實際值寫死，識別只寫在留言內文。
+        task_hash 由骨架之前的任務文字算出（固定值），同一份任務重組結果相同，herdr_drive 依任務 hash 續跑不受影響。"""
+        th = hashlib.sha256(task.encode("utf-8")).hexdigest()[:16]
+        who = f"本輪識別 {identity} 寫在留言內文（例如標題），不寫進區塊；" if identity else ""
+        sha = "head_sha 填本任務指定的審查對象；" if head else "head_sha 填 push 後的 HEAD SHA（7 到 40 位十六進位）；"
+        return (f"{task}\n\n【交接 JSON 區塊（照抄骨架，只改值）】\n"
+                f"交接留言結尾的 JSON 區塊只能有下列 {len(handoff.KEYS)} 個欄位（{'、'.join(handoff.KEYS)}），不得新增或刪除欄位；"
+                f"多一個欄位（如 id、axis）或少一個（如 task_hash），PR 閘門 handoff_schema 一律判定不合格。{who}"
+                f"task_hash 固定填本任務的值 {th}，不要改；{sha}"
+                f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
+                + handoff.skeleton(phase, role, self.n, pr, head, th))
+
     def build_task(self, feedback=None):
         found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
         self.ctx["decision_ids"] = [d for _, d, _ in found]
@@ -570,7 +588,8 @@ class Runner:
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        return "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def review_task(self, axis, pr):
         acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
@@ -578,7 +597,7 @@ class Runner:
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
-                  f"交接留言引用上面的識別，不要寫 agent 或模型名稱。"
+                  f"交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。"
                   "findings 中 severity 為 blocker 或 major 的每一項都要附 repro：實際跑過、能重現問題的 command、output（輸出摘要，個資用佔位）、"
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
@@ -589,19 +608,23 @@ class Runner:
         if self.ctx.get("review_context"):
             common += self.ctx["review_context"] + "\n"
         if axis == "spec":
-            return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                             "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
-                             "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
-                             "output（輸出摘要），缺則不算通過）、"
-                             "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
-        if axis == "standards":
-            return common + ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
-                             "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
-                             "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
-                             f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
-                             "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
-        return common + (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
-                         "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+            duty = ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
+                    "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
+                    "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
+                    "output（輸出摘要），缺則不算通過）、"
+                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
+        elif axis == "standards":
+            duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
+                    "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
+                    "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
+                    f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
+                    "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+        else:
+            duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+        tester = axis == "tester"
+        return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
+                                  self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
 
     # ---- worktree ----
     def ensure_worktree(self):
@@ -699,7 +722,20 @@ class Runner:
             snap = self.snapshot(self.ctx["pr"])
             gates = pr_gates.evaluate(snap, {"trusted_authors": self.handoff_authors()})
             if pr_gates.exit_code(gates) != 0:
-                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in gates if g["level"] == "gate" and g["status"] == "fail"]
+                failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
+                bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
+                if all(g["name"] == "handoff_schema" for g in failed):
+                    key = self._handoff_fail_key(snap, binding)
+                    seen = self.ctx.setdefault("handoff_seen", set())
+                    if key in seen:   # 本行程已依同一則不合格留言退回過，閘門仍不合格：停下上報，不再退回、不無限重跑（#364）
+                        return {"blocker": f"已退回補交接留言，但同一個 head 上同一則交接留言仍不合格（{bad[0]}）"}
+                    targets, unknown = self._handoff_targets(snap)
+                    if unknown:   # 判定不出是哪一位 reviewer 寫的：上報，不退給 builder（#364）
+                        return {"blocker": "交接區塊不合格，但判定不出寫出留言的角色（內文沒有 spec-r<n>／standards-r<n>／tester-r<n> 識別）："
+                                           + "；".join(unknown)}
+                    seen.add(key)
+                    self.ctx["gate_key"] = key
+                    self.ctx["gate_redo"] = [dict(t, head=self._snap_head(snap, binding)) for t in targets]
                 return {"gates_ok": False, "review": "return", "feedback": "\n".join(f"{i}. {x}" for i, x in enumerate(bad, 1))}
             self.ctx["round"] += 1
             self.ctx["verdict_round"] = None
@@ -742,6 +778,64 @@ class Runner:
             return {"blocker": f"驅動 agent 失敗：{e}"}
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 unrecoverable（ready-for-human）
             return {"blocker": f"每輪重啟失敗：{e}"}
+
+    @staticmethod
+    def _snap_head(snap, binding=None):
+        commits = snap.get("commits") or []
+        return (binding or {}).get("head_sha") or (commits[-1].get("sha") if commits else "") or ""
+
+    def _handoff_fail_key(self, snap, binding=None):
+        """只因交接區塊不合格而退回時的計數鍵（#364）：head 加上不合格區塊（作者與原文）的 hash；同一則留言在同一個 head 上鍵相同。"""
+        head = self._snap_head(snap, binding)
+        fails = pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors()))
+        ids = sorted(f"{(f['author'] or '').strip().lower()}\n{f['raw']}" for f in fails)
+        return f"{head}:" + hashlib.sha256("\n\n".join(ids).encode("utf-8")).hexdigest()[:16]
+
+    def _handoff_targets(self, snap):
+        """不合格交接留言要退回的對象（#364）：回傳 (targets, 判定不出的說明)。builder 的區塊照舊退給 builder（axis 為 None）；
+        tester／reviewer 依留言內文與角色一致的識別（如 tester-r3、spec-r2）找該輪 agent；tester 沒有識別用最近一輪；
+        reviewer 沒有識別（或角色不明）判定不出是哪一位。"""
+        last, _ = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        rnd_now = last or self.ctx.get("round") or 1
+        targets, unknown = [], []
+        for f in pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors())):
+            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards") if f["role"] == "reviewer" else ()
+            m = next((x for x in _IDENTITY.finditer(_BLOCK_RE.sub("", f["body"] or "")) if x.group(1) in axes), None)
+            if f["role"] == "builder":
+                t = {"axis": None, "round": None}
+            elif m:   # 識別須與區塊角色一致：內文順帶提到其他角色的識別不算
+                t = {"axis": m.group(1), "round": int(m.group(2))}
+            elif f["role"] == "tester":
+                t = {"axis": "tester", "round": rnd_now}
+            else:
+                unknown.append(f"{f['author'] or '?'} 的 {f['role'] or '未知角色'} 區塊")
+                continue
+            t["errors"] = f["errors"]
+            if t not in targets:
+                targets.append(t)
+        return targets, unknown
+
+    def redo_handoff_task(self, axis, rnd, errors, head=""):
+        """請寫出不合格交接留言的 reviewer／tester 補一則合格留言的任務（#364）：不重做審查，只補交接；文字固定，重跑接到同一個任務。"""
+        tester = axis == "tester"
+        ident = round_restart.identity(axis, rnd)
+        acct = self.acct.get("tester") if tester else self.acct.get("reviewer")
+        task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
+                f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
+                f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
+                "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
+                "結尾區塊照下面骨架填寫。結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
+        return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
+                                  head, ident)
+
+    def _redo_handoff(self, t):
+        axis, rnd = t["axis"], t["round"]
+        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
+        name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
+        tester = axis == "tester"
+        self._step(name or self.reviewer_name(axis, rnd), self.roles["review"],
+                   self.acct.get("tester") if tester else self.acct.get("reviewer"), "tester" if tester else "review",
+                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
     def patch_id(self):
@@ -966,11 +1060,29 @@ class Runner:
 
     def fix(self, issue, feedback):
         """退回修正。失敗次數（fix_rounds）每一輪審查結果只計一次（#355）：同一輪的結果再退回（沒有新 commit 的重跑）不累加；
-        閘門或證據不齊的退回沒有輪次，照舊每次計一次。"""
+        閘門或證據不齊的退回沒有輪次，照舊每次計一次；只因交接區塊不合格的退回，同一個 head 上同一則留言只計一次（#364）。"""
         vr = self.ctx.pop("verdict_round", None)
-        rec = round_restart.round_record(round_restart.read_state(self.box, self.n), vr) if vr else {}
-        if not isinstance(rec.get("fix"), dict):
+        gk = self.ctx.pop("gate_key", None)
+        state = round_restart.read_state(self.box, self.n)
+        rec = round_restart.round_record(state, vr) if vr else {}
+        if gk:   # 同一個 head 上同一則不合格交接留言只計一次（#364）：計過的鍵記在狀態檔，重跑不再累加
+            counted = state.get("handoff_failures") if isinstance(state.get("handoff_failures"), list) else []
+            if gk not in counted:
+                round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
+                self._save_rounds(self.fix_rounds() + 1)
+        elif not isinstance(rec.get("fix"), dict):
             self._save_rounds(self.fix_rounds() + 1)
+        redo = self.ctx.pop("gate_redo", None)
+        if redo:   # 只因交接區塊不合格：退回寫出該留言的角色補一則合格留言，不重做審查、不記輪次（#364）
+            try:
+                for t in redo:
+                    if t["axis"] is None:
+                        self._builder(feedback)
+                    else:
+                        self._redo_handoff(t)
+            except DriveFailed as e:
+                self.ctx["blocker"] = f"驅動補交接留言的 agent 失敗：{e}"
+            return
         if vr:
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
         try:

@@ -200,19 +200,41 @@ def gate_privacy(pr):
                 ("命中：" + "、".join(hits)) if hits else "沒有個資")
 
 
-def gate_handoff(pr, cfg):
-    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。
-    留言不能編輯，所以每個作者與角色只判定最新一個區塊（較新的合格區塊取代較舊的不合格區塊）；
-    cfg["trusted_authors"] 有值時，清單外帳號（不分大小寫）的區塊一律忽略，既不擋也不算數。"""
+def _latest_handoffs(pr, cfg):
+    """受信任作者每個作者與角色最新的交接區塊：[(作者, 區塊原文, 所在留言內文)]，依出現順序。"""
     trusted = cfg.get("trusted_authors")
     trusted = None if trusted is None else {str(a).strip().lower() for a in trusted}
-    items = []
+    items, bodies = [], {}
     for c in pr.get("comments", []):
         author = c.get("author")
         if trusted is not None and (author or "").strip().lower() not in trusted:
             continue
-        items += [(author, raw) for raw in handoff.blocks(c.get("body", ""))]
-    blocks = [raw for _, raw in handoff.latest_per_author_role(items)]
+        for raw in handoff.blocks(c.get("body", "")):
+            items.append((author, raw))
+            bodies[(author, raw)] = c.get("body", "")
+    return [(a, raw, bodies[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
+
+
+def handoff_failures(pr, cfg):
+    """不合格的最新交接區塊（#364）：[{author, role, raw, body, errors}]；lead 依此計數與退回寫出留言的角色。"""
+    out = []
+    for author, raw, body in _latest_handoffs(pr, cfg):
+        errs = handoff.check_raw(raw)
+        if errs:
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = None
+            role = data.get("role") if isinstance(data, dict) and isinstance(data.get("role"), str) else None
+            out.append({"author": author, "role": role, "raw": raw, "body": body, "errors": errs})
+    return out
+
+
+def gate_handoff(pr, cfg):
+    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。
+    留言不能編輯，所以每個作者與角色只判定最新一個區塊（較新的合格區塊取代較舊的不合格區塊）；
+    cfg["trusted_authors"] 有值時，清單外帳號（不分大小寫）的區塊一律忽略，既不擋也不算數。"""
+    blocks = [raw for _, raw, _ in _latest_handoffs(pr, cfg)]
     if not blocks:
         if cfg["require_handoff"]:
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
