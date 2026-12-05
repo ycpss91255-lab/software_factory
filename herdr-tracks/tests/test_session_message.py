@@ -340,6 +340,12 @@ class LeadPromptTest(unittest.TestCase):
                 self.assertIn("不得以 herdr", text)
                 self.assertNotIn("上報給使用者", text)
 
+    def test_approvals_exit_3_keeps_major_list_for_humans(self):
+        text = lead.prompt(7, "/c.toml", cmd="python3 -I x", coordinator="main")
+        self.assertIn("重大清單", text)
+        self.assertIn("ready-for-human", text)
+        self.assertIn("needs-coordinator", text)
+
 
 class WorkerTest(unittest.TestCase):
     def test_worker_claude_cannot_send_message(self):
