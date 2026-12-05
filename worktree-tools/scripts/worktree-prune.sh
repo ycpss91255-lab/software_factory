@@ -4,6 +4,7 @@
 #       worktree-prune.sh <name_ws> --branch <分支> [--closed-unmerged] [--dry-run]
 #       worktree-prune.sh <name_ws> --issue <編號> [--dry-run]
 # 判斷依據：git branch --merged <預設分支>（只用 merge commit 合併，見 #8）；預設分支由 WT_BASE 或 origin/HEAD 決定，不寫死 main（#185）
+#   只看本機預設分支、不 fetch；本機未 pull 時會判未併入（#372：cleanup.py 確認 forge 合併後先以 --ff-only 快轉本機預設分支）
 # 安全條件：有未提交變更或未推送提交的 worktree 不刪，輸出警告。
 # --closed-unmerged：PR 關閉但未合併時的手動清理（唯一會用 branch -D 的情形，仍遵守上面的安全條件）。
 # 佈局（#238）：<name_ws>/worktree/<issue>/<slug>/（新）；過渡期也處理舊的 <name_ws>/.worktree/<分支>（舊根目錄名可用 WT_DIR_NAME 覆寫）。

@@ -134,9 +134,14 @@ class FakeEnv:
         if cmd[:3] == ["gh", "auth", "token"]:
             return 0, "tok"
         if cmd[:3] == ["gh", "pr", "view"]:
-            return 0, json.dumps({"state": self.pr_state, "headRefOid": "abc"})
+            return 0, json.dumps({"state": self.pr_state, "headRefOid": "abc", "baseRefName": "agent",
+                                  "mergeCommit": {"oid": "m" * 40} if self.pr_state == "MERGED" else None})
         if cmd[:3] == ["gh", "issue", "view"]:
             return 0, json.dumps({"state": "OPEN"})
+        if cmd[0] == "git" and any(x in cmd for x in ("fetch", "merge-base", "merge")):   # 已合併的判定與快轉（#372）
+            return 0, ""
+        if cmd[0] == "git" and "symbolic-ref" in cmd:
+            return 0, "agent"
         if cmd[0] == "git":
             return FakeGit()(cmd)
         if cmd[0] == "bash":
@@ -203,6 +208,18 @@ class MainFlowTest(unittest.TestCase):
         self.assertIn("i7-codex-builder", text)    # 先前階段關閉的 agent 仍記在同一則清理留言
         self.assertIn("位置表", text)
         self.assertFalse([c for c in env.calls if c[:3] == ["gh", "pr", "view"]], "尚無 PR 不查 PR")
+
+    def test_merged_rest_phase_fetches_fast_forwards_then_prunes(self):   # 已合併的 worktree 路徑（#372）
+        env = FakeEnv(self.tmp, pr_state="MERGED")
+        rc, _ = env.main("--phase", "rest")
+        self.assertEqual(rc, 0)
+        idx = lambda pred: next(i for i, c in enumerate(env.calls) if pred(c))   # noqa: E731
+        fetch = idx(lambda c: c[0] == "git" and "fetch" in c)
+        ff = idx(lambda c: c[0] == "git" and "--ff-only" in c)
+        prune = idx(lambda c: c[0] == "bash")
+        self.assertLess(fetch, ff)
+        self.assertLess(ff, prune)
+        self.assertEqual(env.calls[prune], ["bash", PRUNE, env.ws, "--issue", "7"])
 
     def test_no_pr_without_flag_is_refused_and_nothing_closed(self):
         env = FakeEnv(self.tmp, pr_state="NONE")

@@ -15,6 +15,7 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 
 ## 安全
 1. PR 必須已合併（以 `gh pr view` 查證），否則整份計畫拒絕；唯一例外見下方「PR 已關閉未合併（`--closed-unmerged`，#217）」。
+   已合併時刪 worktree 前先 `git fetch origin <PR 目標分支>`（行程內 credential helper），並以 forge 的合併 commit 為準：合併 commit 須在 `origin/<base>` 上、本機分支 tip 須含在合併 commit 內；確認後以 `git merge --ff-only origin/<base>` 快轉 src 的本機 base（src 須在 base 且無未提交變更；dry-run 只檢查可否快轉），`worktree-prune.sh` 再以本機 base 判定並用 `branch -d` 刪除。fetch 失敗、對不上、src 不在 base、有未提交變更或無法快轉，就不刪 worktree 與分支、不移除信任記錄，記為失敗並附原因，其餘項目照常（#372）。`worktree-prune.sh` 本身不 fetch。
 2. 只動屬於該 issue 的資源，不動其他 issue 或使用者自己開的 tab 與 agent。
 3. 預設只 dry-run（唯讀預覽，worktree 只跑 `--dry-run`）；加 `--execute` 才動手。
 4. 單項失敗不中止其餘項目；失敗項會列在留言的「未清理」並使結束碼為 1。
