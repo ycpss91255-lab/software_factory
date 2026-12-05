@@ -47,6 +47,25 @@ class ProtectTests(unittest.TestCase):
             'git push origin HEAD:tags/main',
         ))
 
+    def test_wrapped_push(self):
+        protected = "git push origin main"
+        self.assert_verdicts("deny", (
+            f"command {protected}",
+            f"sudo {protected}",
+            f"sudo -n -- command {protected}",
+            f"xargs {protected}",
+            f"bash -c '{protected}'",
+            f"sh -c '{protected}'",
+            f'printf "%s" "$({protected})"',
+            f'printf "%s" "`{protected}`"',
+        ))
+        self.assert_verdicts("allow", (
+            "command git push origin feat/demo",
+            "bash -c 'git push origin feat/demo'",
+            f"printf '%s' '$({protected})'",
+            f"printf '%s' '`{protected}`'",
+        ))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
