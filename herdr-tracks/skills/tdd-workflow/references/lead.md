@@ -52,6 +52,14 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **比對：** 閘門通過、重啟檢查之前先比對：rnd 之前最近一輪有結果的記錄，同一個 PR 且 patch-id 相同就沿用該輪結果（含退回的回饋），本輪記錄 `reused_from`，不關閉、不啟動任何 reviewer 或 tester，並在 issue 留沿用的交接留言（`phase=review`、`role=supervisor`，說明沿用哪一輪與 patch-id，機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`；不是 `review-round` 標記，這一輪沒有啟動 agent）。只看最近一輪：內容改過又改回原樣仍要重審。
 - **不沿用：** patch-id 不同、PR 不同、算不出來（worktree 不在、不是 git repo、找不到基底、diff 為空）一律走每輪重啟；狀態檔遺失時沒有可比對的記錄，也走重啟。重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。沿用之後的下一輪重啟，被取代的 agent 記為實際執行的那一輪。沿用的退回仍計入 `fix_rounds` 上限。
 
+## 審查結果綁定 head（#355）
+輪次由狀態檔決定，不靠 lead_run 行程內的計數（重跑是新的行程）。由 lead 程式判定（`Runner._pick_round`、`round_restart.last_round`／`same_target`／`mark_fix`）。
+- **記錄：** 每輪開始時把審查對象（PR、`head`、`patch_id`）寫入該輪記錄；審查任務文字帶 head 與 patch-id，herdr_drive 的任務 hash 隨之改變，舊結果檔不會被回傳；輪次與沿用的交接區塊 `head_sha` 填該 head。
+- **開新一輪：** 最近一輪的 PR、head、patch-id 任一與目前不同（含沒有 `head` 的舊記錄）就開新一輪（最近一輪 + 1），舊結果一律視為過期。
+- **同一個 head 重跑：** 對象相同且已有結果，回傳該輪結果但不開新一輪、不再計失敗；builder 在同一行程已依該輪回饋回報修完卻沒有新 commit，上報 blocker，不空轉。
+- **失敗次數：** `fix_rounds` 每輪審查結果只計一次（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。
+- **重跑接續：** 該輪的修正已交給 builder 但未完成（`fix.done` 為假），重跑時先以同一份回饋接續 builder，不重建、不重審；狀態檔已有同一個 PR 的審查輪次時續跑從驗收接。
+
 ## 啟動（全部用 herdr）
 一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
