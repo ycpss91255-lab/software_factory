@@ -296,8 +296,19 @@ def fetch_snapshot(io, repo, pr):
 
 
 def _default_drive(argv):
+    """回傳 (結束碼, stdout 最後一行, stderr)；stderr 在輸出不是 JSON 時附進上報（#361）。"""
     p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return p.returncode, p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""
+    return p.returncode, p.stdout.strip().splitlines()[-1] if p.stdout.strip() else "", p.stderr or ""
+
+
+STDERR_TAIL_LINES = 8
+_SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY))(\s*[=:]\s*)\S+")
+
+
+def stderr_tail(err, n=STDERR_TAIL_LINES):
+    """stderr 最後 n 行，遮蔽 token 與 TOKEN=… 類的值。"""
+    lines = [ln for ln in (err or "").strip().splitlines() if ln.strip()][-n:]
+    return _SECRET_KV.sub(r"\1\2<REDACTED>", herdr_drive.redact("\n".join(lines)))
 
 
 def _default_sh(argv, timeout=300):
@@ -383,11 +394,7 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        rc, out = self.drive(argv)
-        try:
-            data = json.loads(out)
-        except ValueError:
-            raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）")
+        rc, data = self.parse_drive(*self.drive(argv))
         if rc == 0:
             return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）。
             # 例外：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester 再啟動全新的（#247，round_restart.start_round）
@@ -400,6 +407,15 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    @staticmethod
+    def parse_drive(rc, out, err=""):
+        """herdr_drive 的輸出轉成 (rc, data)；不是 JSON 就附 stderr 尾端（已遮蔽）上報（#361）。drive 可只回 (rc, out)。"""
+        try:
+            return rc, json.loads(out)
+        except ValueError:
+            tail = stderr_tail(err)
+            raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）" + (f"；stderr 尾端：\n{tail}" if tail else ""))
 
     def builder_identity(self):
         """builder 帳號的 (名稱, noreply 信箱)；io 查得到帳號 id 就用 <id>+<login>@…，查不到退回 <login>@…（不含任何真實個資）。"""

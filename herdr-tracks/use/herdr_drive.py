@@ -16,6 +16,7 @@ import json
 import os
 import shlex
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -369,10 +370,13 @@ def issue_from_tab(label):
     return int(m.group(1)) if m else None
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None):
     """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
     git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分（#222）；builder 經 commit_tdd.py 提交，腳本固定使用這組 noreply 身分（#303）。
-    遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。"""
+    遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。
+    marker：末尾印出的就緒標記（#361）；指令文字裡標記被拆成兩段，回顯的指令本身不會符合，只有真的執行後才出現。"""
+    if marker is not None and not re.fullmatch(r"[A-Za-z0-9_]+", marker):
+        raise ValueError(f"marker 只能是英數與底線：{marker!r}")
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
         raise ValueError(f"issue 必須是數字：{issue!r}")
     ident = ""
@@ -387,9 +391,31 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None):
     if remote:   # HERDR_TRACKS_ISSUE：policy 判定 herdr 指令範圍用的自己的 issue（#254）
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
-                f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}')
+                f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}"
+    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+
+
+def _mark(marker, remote):
+    """把標記拆成兩段印出（fish／bash 用 printf，PowerShell 用字串相加），回顯的指令文字不含完整標記。"""
+    if not marker:
+        return ""
+    head, tail = marker[:len(marker) // 2], marker[len(marker) // 2:]
+    return f"; echo ('{head}'+'{tail}')" if remote else f"; printf '%s%s\\n' {head} {tail}"
+
+
+READY_PREFIX = "HTRDY_"
+SHELL_PROMPT_TIMEOUT_MS = 30000   # 送初始化指令前等 shell 畫出提示字元（逾時仍續行，以標記為準）
+SHELL_READY_TIMEOUT_MS = 90000    # 初始化指令的標記出現期限；高負載時 shell 可能要數十秒才就緒
+
+
+class ShellNotReady(RuntimeError):
+    """pane 的 shell 在期限內沒有執行初始化指令（#361）。"""
+
+
+def ready_marker():
+    """每次啟動用新的唯一標記，重用的 pane 上舊標記不會誤判。"""
+    return READY_PREFIX + secrets.token_hex(6)
 
 
 def _opt(a, key):
@@ -421,9 +447,19 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
+    # shell 就緒才啟動（#361）：固定 sleep 在高負載下不夠，claude 指令會黏到還沒執行的初始化指令同一行
+    herdr("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible",
+          "--timeout", str(SHELL_PROMPT_TIMEOUT_MS), check=False)
+    marker = ready_marker()
     herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
-                                         issue=issue_from_tab(getattr(a, "tab", None))))
-    time.sleep(3)
+                                         issue=issue_from_tab(getattr(a, "tab", None)), marker=marker))
+    got = herdr("pane", "wait-output", pane, "--match", marker, "--source", "visible",
+                "--timeout", str(SHELL_READY_TIMEOUT_MS), check=False)
+    if isinstance(got, dict) and "error" in got:
+        if not a.use_pane:   # 自己建立（或版面配置）的 pane 才關；呼叫端指定的 pane 不動
+            herdr("pane", "close", pane, check=False)
+        raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
+                            f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'' if a.use_pane else '，已關閉該 pane'}")
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
               "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None)))
@@ -517,6 +553,8 @@ def main():
         ensure_agent(a)
     except StartBlocked as b:
         emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
+    except ShellNotReady as e:
+        emit({"status": "failed", "error": str(e)}, 4)
 
     rbase = f"{a.remote_home}/{a.remote_box}" if MACHINE else None
     task_ref = f"{rbase}/{os.path.basename(a.task_file)}" if MACHINE else a.task_file

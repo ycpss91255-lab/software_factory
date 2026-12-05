@@ -131,8 +131,9 @@ class ShellReadyTest(unittest.TestCase):
     def test_main_emits_json_failure_on_shell_not_ready(self):
         with tempfile.TemporaryDirectory() as d:
             task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
-            open(task, "w").write("t")
-            open(schema, "w").write("{}")
+            for f, body in ((task, "t"), (schema, "{}")):
+                with open(f, "w") as fh:
+                    fh.write(body)
             argv = ["x", "--name", "n", "--task-file", task, "--schema-file", schema,
                     "--use-pane", "p", "--gh-user", "u", "--cwd", d, "--box", os.path.join(d, "box")]
             out = io.StringIO()
