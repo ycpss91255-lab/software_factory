@@ -92,7 +92,7 @@ def checkout(args, run):
     head = require(run, ["git", "rev-parse", "--verify", "HEAD"], "無法讀取 HEAD")
     if head != target:
         raise ValueError("HEAD 與目標提交不符")
-    return args.base or base
+    return base
 
 
 def run_checks(run, base):
@@ -132,8 +132,6 @@ def main(argv=None, *, run=run_command):
     args = parser.parse_args(argv)
     if args.pr is not None and args.pr <= 0:
         parser.error("PR 編號須為正整數")
-    if args.base and args.base.startswith("-"):
-        parser.error("基底 ref 不得以連字號開頭")
     try:
         base = checkout(args, run)
     except (ValueError, OSError) as exc:

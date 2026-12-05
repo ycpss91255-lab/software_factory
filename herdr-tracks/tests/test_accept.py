@@ -160,6 +160,25 @@ class ResultTests(unittest.TestCase):
             ("git", "rev-parse", "--verify", "HEAD"): "a" * 40,
         }, "origin/agent..HEAD", f"測試樣本 {sample}")
 
+    def test_override_controls_scan_range(self):
+        with self.subTest(base="release"):
+            self.assert_successful_scan(["--branch", "topic", "--base", "release"], {
+                GIT_DIRS: LINKED_DIRS,
+                ("git", "status", "--porcelain"): "",
+                ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): "a" * 40,
+                ("git", "switch", "--detach", "a" * 40): "",
+                ("git", "rev-parse", "--verify", "HEAD"): "a" * 40,
+            }, "release..HEAD")
+
+        with self.subTest(base="選項形式"):
+            def run_command(cmd):
+                self.fail(f"選項形式的基底不應觸發指令：{cmd[0]}")
+
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as exit_status:
+                accept(["--branch", "topic", "--base=--output=ignored"], run_command)
+            self.assertEqual(exit_status.exception.code, 2)
+            self.assertIn("基底 ref 不得以連字號開頭", error.getvalue())
+
     def test_summary_requires_every_check_to_pass(self):
         checks = {
             (sys.executable, "-I", "-m", "unittest", "discover", "-s", "herdr-tracks/tests"): (0, ""),
