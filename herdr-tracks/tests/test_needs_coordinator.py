@@ -17,6 +17,7 @@ import coordinator  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import report  # noqa: E402
+import test_dashboard  # noqa: E402
 import uncovered  # noqa: E402
 from test_lead import BAD, FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_io import FakeRun, REPO, mk  # noqa: E402
@@ -264,6 +265,34 @@ class CoordinatorStateTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("需要 coordinator 依 contract 決定", buf.getvalue())
         self.assertIn("coordinator", coordinator.StatusTable.load(state).rows[7]["state"])
+
+
+class DashboardShowsBothTest(test_dashboard.Base):
+    """lead_run 寫的回報檔是上報行時，看板（coordinator.refresh）也分開顯示兩種狀態，不被 herdr 狀態蓋成進行中。"""
+
+    def board(self, line):
+        h = test_dashboard.FakeHerdr()
+        self.tick(h, 1100)
+        self.report(line)
+        text, _ = self.tick(h, 1200)
+        return text
+
+    def test_needs_coordinator_line_in_the_report_file_is_shown(self):
+        self.assertIn(coordinator.NEEDS_COORDINATOR, self.board(f"{COORD} #7 {test_dashboard.URL}"))
+
+    def test_ready_for_human_line_in_the_report_file_is_shown(self):
+        text = self.board(f"{HUMAN} #7 {test_dashboard.URL}")
+        self.assertIn(coordinator.NEEDS_HUMAN, text)
+        self.assertNotIn(coordinator.NEEDS_COORDINATOR, text)
+
+    def test_refresh_reads_an_escalation_line_from_the_report_file(self):
+        path = coordinator.report_file_for(self.state, 7)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{COORD} #7 {URL}\n")
+        t = coordinator.StatusTable()
+        t.dispatched(7, 1)
+        self.assertEqual(coordinator.refresh(7, test_dashboard.FakeHerdr(), None, t, 2, report_file=path), "reported")
+        self.assertEqual(t.rows[7]["state"], coordinator.NEEDS_COORDINATOR)
 
 
 if __name__ == "__main__":
