@@ -34,7 +34,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 每個行為先 commit 會失敗的測試（`test(<scope>): red — ...`），再 commit 讓它通過的最小實作（`feat/fix(<scope>): ...`）。
 - 證據寫在各 commit 的訊息本文，PR 描述只放 commit 對照表（#226）。
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
-- 這個例外已記錄在 #82 留言，是否正式列為例外由 org 規劃決定。
+- 這已是決議規則（#226）：紅綠分開 commit 取代 #82 規則 4，與 repo 根目錄 `AGENTS.md` 一致。
 
 ### 三種 commit：RED、GREEN、REFACTOR（#120）
 
