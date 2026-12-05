@@ -71,6 +71,13 @@ class ProtectTests(unittest.TestCase):
             f"printf '%s' '`{protected}`'",
         ))
 
+    def test_unsupported_substitution(self):
+        self.assert_verdicts("deny", (
+            'printf "%s" "$( (printf %s hello) )"',
+            'printf "%s" "`(printf %s hello)`"',
+        ))
+        self.assert_verdicts("allow", ('printf "%s" "$(printf %s \'(hello)\')"',))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
