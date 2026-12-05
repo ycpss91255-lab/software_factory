@@ -77,13 +77,15 @@ def checkout(args, run):
             raise ValueError("PR 資訊無法用於驗收：缺少有效的目標提交或基底分支")
         target = metadata["headRefOid"]
         base = f"refs/remotes/origin/{metadata['baseRefName']}"
+
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", target):
+        raise ValueError("目標提交格式錯誤")
+    if args.pr is not None:
         require(run, ["git", "fetch", "origin", f"refs/pull/{args.pr}/head"], "無法取得 PR 提交")
         fetched = require(run, ["git", "rev-parse", "--verify", "FETCH_HEAD"], "無法解析 PR 提交")
         if fetched != target:
             raise ValueError("PR 提交已變更，請重新驗收")
 
-    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", target):
-        raise ValueError("目標提交格式錯誤")
     switched = run(["git", "switch", "--detach", target])
     if switched.returncode:
         raise ValueError(f"無法檢出目標提交（git 退出碼 {switched.returncode}）")
