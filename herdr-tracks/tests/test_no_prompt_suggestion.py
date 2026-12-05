@@ -146,12 +146,15 @@ CLAUDE_SCREEN = """\
 
 APPROVAL_SCREEN = """\
 ────────────────────────────────────────────────────────────
- Bash command
-   git status
- Do you want to proceed?
- ❯ 1. Yes
-   2. Yes, and don't ask again
-   3. No
+ Read file
+
+   Read(/etc/hostname)
+
+ Allow this read outside the working directories?
+ ❯ 1. Yes, allow reading from this directory (always)
+   2. No, and don't ask again
+   3. No, ask again next time
+   4. Yes, but ask again next time
 ────────────────────────────────────────────────────────────
 """
 
