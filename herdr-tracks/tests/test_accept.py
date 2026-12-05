@@ -24,6 +24,29 @@ def accept(argv, run):
 
 
 class CheckoutTests(unittest.TestCase):
+    def assert_stops(self, argv, outcomes, reason):
+        commands = []
+
+        def run_command(cmd):
+            command = tuple(cmd)
+            self.assertIn(command, outcomes, "出錯後不應執行後續指令")
+            commands.append(command)
+            code, output = outcomes[command]
+            return subprocess.CompletedProcess(cmd, code, output)
+
+        status, output = accept(argv, run_command)
+        self.assertEqual(status, 1)
+        self.assertIn(reason, output)
+        self.assertEqual(commands, list(outcomes))
+
+    def test_switch_failure_stops_before_head_check(self):
+        self.assert_stops(["--branch", "topic"], {
+            GIT_DIRS: (0, LINKED_DIRS),
+            ("git", "status", "--porcelain"): (0, ""),
+            ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): (0, "a" * 40),
+            ("git", "switch", "--detach", "a" * 40): (128, ""),
+        }, "無法檢出目標提交（git 退出碼 128）")
+
     def test_primary_worktree_is_rejected_before_checkout(self):
         def run_command(cmd):
             self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
