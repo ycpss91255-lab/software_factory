@@ -5,16 +5,25 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
-from policy import _canon_tokens, _split
+from policy import _canon_tokens, _mask_data, _split
 
 GIT_VALUE_OPTIONS = {
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
     "--config-env", "--super-prefix", "--attr-source",
 }
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+WRAPPER_OPTIONS = {
+    "command": set(),
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
+             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
+    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
+              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
+}
+MAX_SHELL_DEPTH = 12
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
     "--cache", "--hostname", "-p", "--preview",
@@ -95,12 +104,87 @@ def _check_api(args):
     return "allow", ""
 
 
-def decide(command):
-    """回傳 (allow 或 deny, 不含指令內容的理由)。"""
-    for segment in _split(command):
-        words = _canon_tokens(segment)
+def _unwrap(words):
+    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
+        wrapper = os.path.basename(words[0])
+        i = 1
+        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+            flag = words[i]
+            i += 1
+            if flag == "--":
+                break
+            if wrapper == "command" and flag in {"-v", "-V"}:
+                return []
+            if flag in WRAPPER_OPTIONS[wrapper]:
+                i += 1
+        words = _canon_tokens(shlex.join(words[i:]))
+    return words
+
+
+def _substitutions(command, start=0, end=None, depth=0):
+    """分離會執行的命令替換，保留外層指令的引號及其他文字。"""
+    if depth > MAX_SHELL_DEPTH:
+        raise ValueError("命令替換層數超過檢查上限")
+    quote = None
+    groups = 0
+    outer, nested = [], []
+    i = start
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            outer.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote is None and char == end and not groups:
+            return "".join(outer), nested, i + 1
+        if quote != "'" and (char == "`" or command.startswith("$(", i)):
+            closer = "`" if char == "`" else ")"
+            offset = 1 if char == "`" else 2
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1)
+            nested.extend(children)
+            nested.append(body)
+            outer.append("__substitution__")
+            continue
+        if quote is None:
+            if char in "'\"":
+                quote = char
+            elif end == ")" and char == "(":
+                groups += 1
+            elif end == ")" and char == ")":
+                groups -= 1
+        elif char == quote:
+            quote = None
+        outer.append(char)
+        i += 1
+    if end is not None:
+        raise ValueError("無法解析命令替換")
+    return "".join(outer), nested, i
+
+
+def _decide(command, depth):
+    if depth > MAX_SHELL_DEPTH:
+        return "deny", "Shell 指令巢狀層數超過檢查上限"
+    try:
+        outer, nested, _ = _substitutions(_mask_data(command))
+    except ValueError as error:
+        return "deny", str(error)
+    for body in nested:
+        verdict, reason = _decide(body, depth + 1)
+        if verdict == "deny":
+            return verdict, reason
+    for segment in _split(outer):
+        words = _unwrap(_canon_tokens(segment))
         if not words:
             continue
+        if os.path.basename(words[0]) in {"bash", "sh"}:
+            for i, option in enumerate(words[1:], start=1):
+                if option == "--" or not option.startswith("-"):
+                    break
+                if not option.startswith("--") and "c" in option[1:] and i + 1 < len(words):
+                    verdict, reason = _decide(words[i + 1], depth + 1)
+                    if verdict == "deny":
+                        return verdict, reason
+                    break
         if words[0] == "gh" and words[1:3] == ["pr", "merge"]:
             if any(word.partition("=")[0] == "--admin" for word in words[3:]):
                 return "deny", "禁止使用 --admin 合併 PR"
@@ -115,6 +199,11 @@ def decide(command):
                 if verdict == "deny":
                     return verdict, reason
     return "allow", ""
+
+
+def decide(command):
+    """回傳 (allow 或 deny, 不含指令內容的理由)。"""
+    return _decide(command, 0)
 
 
 def main():
