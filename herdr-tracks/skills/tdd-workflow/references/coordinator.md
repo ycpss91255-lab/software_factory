@@ -30,7 +30,7 @@
 ## 狀態來源：forge（#371）
 - **lead 不回傳 coordinator（#371，程式強制）：** lead 完成與上報只寫到 forge（最終交接留言、決策請求留言、狀態標籤），不寫事件檔、不呼叫 notify、不以 herdr 或任何方式傳訊給 coordinator；coordinator（main session）不被推送，需要時自己查 forge。強制方式：`LeadIO` 沒有 `notify`、`notify_events` 拒收 `lead` 來源、原始碼掃描（`tests/test_forge_source.py` 的 `lead_returns`）擋下 `lead.py`／`lead_io.py`／`lead_run.py` 內任何 `notify()`、`notify_events`、`.coordinator` 與事件檔字樣；政策擋下非 coordinator 角色對自己 issue 以外的 agent 送 `herdr agent prompt`（對象取 `prompt` 後第一個參數，訊息裡夾帶自己的名稱不算）與 `herdr pane run` 內再呼叫 herdr。lead 的任務文字寫明「不得以 herdr 或任何方式傳訊給 coordinator」。
 - **不經輸入框（#368，程式強制）：** 任何程式都不對 coordinator 名稱組 `agent prompt`；原始碼掃描擋下（名稱經變數轉手也追得到）。
-- **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
+- **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；另有 `issue list`（`decisions.py lookup` 查已決議內容，#377）；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
   - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
@@ -39,7 +39,7 @@
 - **沒有事件通道：** #368 的 `notify.jsonl` 與 `watch-notify` 已移除（#371）：lead 與看板都不推送，coordinator 不需要以 Monitor 監看。
 
 ## 上報轉述
-forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時以 `relay_to_user("<標籤> #<n> <交接連結>")` 轉成一句請求（只含編號與連結，不重述內容）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
+forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時，先以 `decisions.py lookup <關鍵字>…` 查已決議內容，再以 `relay_to_user("<標籤> #<n> <交接連結>", question=..., lookup=...)`（或 `coordinator.py relay --line … --question … --lookup-file …`）轉成一句請求，附「已查：…」；缺 lookup 結果或關鍵字不在問題裡會被拒絕（#377，見 `decisions.md`）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，以 `coordinator.py decide` 記錄到 issue（coordinator 決定），同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者（同樣要附 lookup）。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。使用者在對話中決定後，coordinator 先以 `decide --by owner` 記錄到 issue（#377）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead，使用者親自決定的加 `decided_by="owner"`，否則記成 coordinator 決定；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
 
 ## 禁止
 coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層確保。唯一例外是 `expand`：只從標題與內文取路徑字樣預估改動檔案（字面比對，不解讀內容，#317）。
@@ -71,7 +71,7 @@ python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設�
 - `watch`：`herdr agent wait` 後刷新該 issue：有 forge 讀取器時走「狀態隨 forge 更新」；沒有讀取器時把 agent 狀態更新進表（herdr 的 `working` 才算心跳），wait 失敗（agent 已結束或不存在）時同樣改走刷新（#187）。
 - `report`：已移除（#371）。lead 不回傳 coordinator，任何回報行一律以結束碼 1 拒絕、不動狀態表、不關閉；狀態與整組關閉改由 `status --refresh` 依 forge 判定。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘上報標籤為「需要決定」，三者都整組保留。
 - `status`：印出狀態表；加 `--refresh` 時先對每個尚未完成的 issue 從 forge 刷新（見「狀態隨 forge 更新」），forge 判定完成的整組關閉；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次（印在該指令的輸出，不推送到別處）；`coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言與 PR 狀態），測試以掃描確保。
+- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次（印在該指令的輸出，不推送到別處）；`coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言、PR 狀態與 lookup 用的 issue 清單；`decide` 的決策留言經 `LeadIO` 寫入），測試以掃描確保。
 
 ## 以副作用判斷卡住（#309）
 herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr 可能仍顯示 `working`，而 lead 長時間等待 builder 時也不會有回報。`status --stuck` 改看副作用，由 `stuck.py` 判定、`StatusTable.check_stuck` 寫入狀態表：

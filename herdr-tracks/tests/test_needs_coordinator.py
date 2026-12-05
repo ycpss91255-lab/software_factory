@@ -85,7 +85,8 @@ class NotifyTextTest(unittest.TestCase):
         self.assertIn(URL, text)
 
     def test_ready_for_human_relay_is_unchanged(self):
-        self.assertIn("需要你處理", coordinator.relay_to_user(f"{HUMAN} #7 {URL}"))
+        lookup = {"keywords": ["權限"], "sources": {"references": 3, "issues": 5}, "hits": []}   # #377：須附 lookup 結果
+        self.assertIn("需要你處理", coordinator.relay_to_user(f"{HUMAN} #7 {URL}", question="需要 repo 權限", lookup=lookup))
 
     def test_handoff_next_step_does_not_ask_a_human(self):
         io = LeadFakeIO([])

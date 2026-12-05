@@ -370,13 +370,18 @@ class RecordDecisionTest(unittest.TestCase):
         self.assertEqual(self.posted(run), [])
 
     def test_apply_decision_reports_errors(self):
-        class Bad:
-            def record_owner_decision(self, issue, text):
-                raise lead_io.GhError("gh 失敗")
+        class Ok:   # #377 起 apply_decision 自己組留言（標明實際決定者），不再呼叫 record_owner_decision
+            gh_user = "lead-acct"
 
-        class Ok:
-            def record_owner_decision(self, issue, text):
-                return True
+            def issue_comment_records(self, issue):
+                return []
+
+            def comment(self, issue, body):
+                return "u"
+
+        class Bad(Ok):
+            def comment(self, issue, body):
+                raise lead_io.GhError("gh 失敗")
         self.assertIn("gh 失敗", lead_run.apply_decision(Bad(), 7, "允許"))
         self.assertIsNone(lead_run.apply_decision(Ok(), 7, "允許"))
 

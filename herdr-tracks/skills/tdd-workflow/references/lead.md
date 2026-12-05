@@ -98,8 +98,8 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）、向 coordinator 發 `<標籤> #<n> <連結>`。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
-**上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者的決定經 coordinator 轉述給 lead：
-- coordinator 以 `lead_run_command(..., decision=...)` 組好指令轉給 lead（決定原文已加引號），lead 照原樣執行；也就是原本的 `lead_run.py` 指令加上 `--decision "<決定>"`。程式在 issue 留「owner 決定」留言，附標記 `[decision:owner-<hash>]`；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
+**上報後接續（#296）：** builder 回報 `blocked_real` 等上報後，使用者或 coordinator 的決定經 coordinator 轉述給 lead：
+- coordinator 以 `lead_run_command(..., decision=...)` 組好指令轉給 lead（決定原文已加引號），lead 照原樣執行；也就是原本的 `lead_run.py` 指令加上 `--decision "<決定>"`。程式在 issue 留決策留言，標明實際決定者（#377）：預設「coordinator 決定」、標記 `[decision:coordinator-<hash>]`；只有加 `--decided-by owner`（使用者親自決定）才是「owner 決定」、`[decision:owner-<hash>]`。owner 與 coordinator 的決定都會讓同一個 head 重開審查（`round_restart.decision_key`），lead 自己記錄的決定不會；lead 帳號已留過同一個標記就不重貼，空白或含個資的內容會被拒絕（結束碼 1）。
 - 決定的判定只認 lead 與 admin 帳號留下、含 `[decision:<id>]` 標記的留言（`decisions.trusted_decisions`）。builder、reviewer、tester 或其他人留下的標記不算，沒有標記的一般留言也不算。
 - 重跑時，若最新的決定比最新的上報留言還新（`decisions.resume_due`），`Runner.resume_state` 先移除上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator` 與舊標籤），由程式執行。
 - 所有決定依時間附在 builder 任務文字中。task hash 因此改變，`herdr_drive` 會重新交派，不再沿用快取的 blocked 結果。沒有新決定的重跑任務文字不變，照舊沿用結果並維持上報（冪等）。

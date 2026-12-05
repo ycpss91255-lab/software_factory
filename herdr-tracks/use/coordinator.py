@@ -86,13 +86,20 @@ def forward_reply(n, text, run, machine=None):
     return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
-def relay_to_user(line):
-    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。
-    needs-coordinator（#367）不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+def relay_to_user(line, question=None, lookup=None):
+    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成給使用者的請求；舊標籤視為 needs-decision。
+    問使用者之前必須先查已決議內容（#377）：question 是要問的事，lookup 是 decisions.lookup 的結果；
+    缺任一項、「已查」是空的、或關鍵字都不在問題裡就丟 ValueError（不送出）。請求附「已查：…」一行。
+    needs-coordinator（#367）沒有 question 時不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+    import decisions
     label, n, url = parse_escalation(line)
-    if label == "needs-coordinator":
+    if label == "needs-coordinator" and question is None:
         return f"issue #{n} {COORDINATOR_ASK}，請見 {url}"
-    return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
+    errs = decisions.check_lookup(question, lookup)
+    if errs:
+        raise ValueError("轉給使用者前須先查已決議內容（decisions.py lookup）：" + "；".join(errs))
+    ask = RELAY_ASK.get(label, "決定")
+    return f"issue #{n} 需要你{ask}：{str(question).strip()}，請見 {url}\n{decisions.checked_line(lookup)}"
 
 
 def parse_escalation(line):
@@ -329,11 +336,12 @@ def warn_missing_config(rows, cfg_path=None):
 
 
 def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, no_behavior=False,
-                     skip_issue_lint=None, abandon=None, decision=None):
+                     skip_issue_lint=None, abandon=None, decision=None, decided_by="coordinator"):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。
     不帶 --coordinator、--report-file（#371）：lead 不回傳 coordinator，狀態以 forge 為準。
     abandon（#243）：放棄這個 issue 的原因；有值就加 --abandon（只允許 PR 已關閉未合併或尚無 PR）。
-    decision（#296）：上報後使用者的決定原文；有值就加 --decision，由 lead_run 記錄、移除上報標籤並重新派工。"""
+    decision（#296）：上報後的決定原文；有值就加 --decision，由 lead_run 記錄、移除上報標籤並重新派工。
+    decided_by（#377）：實際決定者；預設 coordinator（不加旗標），只有使用者親自決定時給 "owner"（加 --decided-by owner）。"""
     q = shlex.quote
     # 只傳設定檔路徑（#174）：worktree-add.sh 靠 HERDR_TRACKS_CONFIG 決定是否自動信任；不傳任何 token
     parts = ["HERDR_TRACKS_CONFIG=" + q(config), "python3", "-I", q(os.path.join(HERE, "lead_run.py")), "--config", q(config), "--issue", str(issue),
@@ -351,7 +359,27 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
         parts += ["--abandon", q(abandon)]
     if decision is not None:
         parts += ["--decision", q(decision)]
+        if decided_by not in ("coordinator", "owner"):
+            raise ValueError(f"decided_by 只能是 coordinator 或 owner：{decided_by!r}")
+        if decided_by == "owner":
+            parts += ["--decided-by", "owner"]
     return " ".join(parts)
+
+
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator"):
+    """coordinator.py decide（#377）：把決定記錄到相關 issue 或 PR（target 為 issue 或 pr），標題與標記寫實際決定者
+    （預設 coordinator；使用者在對話中親自決定的才給 owner）。io 提供 comment／pr_comment（lead 帳號的 LeadIO）。
+    缺依據、決定者無權、含個資丟 ValueError，不留言。回傳留言網址。"""
+    import decisions
+    errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
+    if errs:
+        raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"))
+    if target == "pr":
+        return io.pr_comment(n, body)
+    if target != "issue":
+        raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
+    return io.comment(n, body)
 
 
 # ---- 派工失敗（#169）：分類原因、關閉本次開的 tab 與 pane ----
@@ -620,7 +648,29 @@ def run_expand(a, run, launcher, ts, gh, resources):
     return 1 if summary["failed"] else 0
 
 
-def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None):
+def run_decide(a, io=None):
+    """decide 子指令：以 lead 帳號（coordinator 讀寫 forge 用的帳號）留決策留言；io 測試時注入。"""
+    try:
+        if io is None:
+            import tomllib
+            import lead_io
+            import roles
+            with open(a.config, "rb") as f:
+                cfg = tomllib.load(f)
+            lead = roles.resolve_accounts(cfg).get("lead")
+            if not lead or not (cfg.get("forge") or {}).get("repo"):
+                raise ValueError("設定缺少 forge.repo 或 lead 帳號")
+            io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
+        target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
+        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by)
+    except Exception as e:  # noqa: BLE001  設定、權限、內容或 gh 失敗：不留言、回報原因
+        _emit({"error": f"decide 失敗：{str(e)[:300]}"})
+        return 1
+    _emit({"decided": n, "target": target, "by": a.by, "url": url})
+    return 0
+
+
+def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None):
     """forge：注入的 forge(n)->dict（測試用）；沒給就依 --config 或派工時記下的設定檔建立（forge_state.reader）。"""
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -672,11 +722,38 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     st.add_argument("--stuck", action="store_true", help="以副作用判斷卡住（#309）：唯讀讀 i<n>- agent 的畫面、worktree 最後 commit、交接結果檔")
     st.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC",
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
+    rl = sub.add_parser("relay", help="上報轉給使用者：須附 decisions.py lookup 結果（#377）")
+    rl.add_argument("--line", required=True, help="`<上報標籤> #<n> <url>`")
+    rl.add_argument("--question", help="要問使用者的事（needs-coordinator 沒給就只寫成 coordinator 依 contract 決定）")
+    rl.add_argument("--lookup-file", help="decisions.py lookup 的輸出 JSON")
+    dc = sub.add_parser("decide", help="把 owner 或 coordinator 的決定記錄到 issue／PR（#377）")
+    dc.add_argument("--config", required=True)
+    tgt = dc.add_mutually_exclusive_group(required=True)
+    tgt.add_argument("--issue", type=int)
+    tgt.add_argument("--pr", type=int)
+    dc.add_argument("--kind", required=True, help="決定類型（decisions.KINDS）")
+    dc.add_argument("--basis", required=True, help="依據（規則、issue、contract 位置）")
+    dc.add_argument("--by", choices=("coordinator", "owner"), default="coordinator",
+                    help="實際決定者；預設 coordinator，使用者在對話中親自決定的才給 owner")
+    dc.add_argument("text", help="決定")
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
     if a.cmd == "dashboard":
         return dashboard.main(a, run=run, now=now, git=git, forge=forge)
+    if a.cmd == "decide":
+        return run_decide(a, decide_io)
+    if a.cmd == "relay":
+        try:
+            lk = None
+            if a.lookup_file:
+                with open(a.lookup_file, encoding="utf-8") as f:
+                    lk = json.load(f)
+            print(relay_to_user(a.line, a.question, lk))
+        except (OSError, ValueError) as e:
+            _emit({"error": str(e)[:300]})
+            return 1
+        return 0
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
