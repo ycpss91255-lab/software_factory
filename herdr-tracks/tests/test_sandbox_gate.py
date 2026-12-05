@@ -110,22 +110,18 @@ class LeadRunTest(Env):
                     self.assertEqual(report.parse_report(line)["status"], "blocked")
                     self.assertEqual(report.parse_report(line)["issue"], 7)
                     report_file = os.path.join(self.ws, ".box", "lead-7.report")
-                    if "--dry-run" in extra:                   # dry-run 與其他預檢一樣不寫任何檔案（回報行仍在 stdout 的 report 欄位）
-                        self.assertFalse(os.path.exists(report_file))
-                    else:
-                        with open(report_file, encoding="utf-8") as f:
-                            self.assertEqual(f.read().strip(), line)
+                    self.assertFalse(os.path.exists(report_file))   # 回報行只在 stdout 的 report 欄位，不寫檔（#371：沒有讀者）
                     self.started.assert_not_called()
                     self.io.assert_not_called()
                     self.trust.assert_not_called()
 
-    def test_report_file_path_can_be_overridden_for_the_coordinator(self):
+    def test_legacy_report_file_flag_writes_nothing_and_warns(self):
         self.use(FakeDocker(reachable=False))
         path = os.path.join(self.tmp, "reports", "lead-7.report")
-        rc, out, _ = self.run_main("--report-file", path)
+        rc, out, err = self.run_main("--report-file", path)
         self.assertEqual(rc, 7)
-        with open(path, encoding="utf-8") as f:
-            self.assertTrue(f.read().startswith("blocked #7 https://"))
+        self.assertFalse(os.path.exists(path))   # #371：沒有讀者，不再寫回報檔
+        self.assertIn("--report-file 已不使用", err)
 
     def test_the_gate_runs_after_use_check_so_incomplete_init_still_exits_6(self):
         shutil.rmtree(os.path.join(self.ws, ".herdr-tracks"))

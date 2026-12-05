@@ -464,5 +464,34 @@ class MissingConfigWarningTest(unittest.TestCase):
 
 
 
+
+class DeadChannelRemovedTest(unittest.TestCase):
+    """沒有寫入者也沒有讀者的通道整個移除（#371）：notify_events、watch-notify、lead-<n>.report。"""
+
+    def test_notify_events_module_is_gone(self):
+        import importlib.util
+        self.assertIsNone(importlib.util.find_spec("notify_events"))
+
+    def test_watch_notify_subcommand_is_gone(self):
+        with redirect_stderr(_io.StringIO()), self.assertRaises(SystemExit):
+            coordinator.main(["watch-notify", "--ws", tempfile.mkdtemp(), "--iterations", "1"])
+
+    def test_lead_run_writes_no_report_file(self):
+        import inspect
+        import lead_run
+        self.assertFalse(hasattr(lead_run, "write_report"))
+        self.assertFalse(hasattr(lead_run, "report_path"))
+        self.assertEqual(list(inspect.signature(lead_run.emit_result).parameters), ["res"])
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                with redirect_stdout(_io.StringIO()):
+                    lead_run.emit_result({"status": "done", "report": f"done #7 {URL}1"})
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(os.listdir(d), [])
+
+
 if __name__ == "__main__":
     unittest.main()
