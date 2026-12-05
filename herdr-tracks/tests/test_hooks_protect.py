@@ -113,6 +113,15 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ('printf "%s" "$value"',))
 
+    def test_api_urls(self):
+        self.assert_verdicts("deny", (
+            'gh api https://api.example.invalid/repos/demo/repo/rulesets',
+            'gh api https://git.example.invalid/api/v3/repos/demo/repo/settings',
+        ))
+        self.assert_verdicts("allow", (
+            'gh api https://api.example.invalid/repos/demo/repo/pulls',
+        ))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
