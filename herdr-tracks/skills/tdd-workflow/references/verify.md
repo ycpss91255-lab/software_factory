@@ -2,7 +2,7 @@
 
 ## 一鍵驗收
 
-從乾淨的驗收 worktree 根目錄執行。腳本會檢出目標提交並留下 detached HEAD。預設比較基底為本機的 `origin/agent`，PR 則使用其基底分支對應的 `origin` ref。驗收前請更新基底 ref，或以 `--base <ref>` 指定比較基底。
+從乾淨的 linked worktree 根目錄執行。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。預設比較基底為本機的 `origin/agent`，PR 則使用 `refs/remotes/origin/<基底分支>`。驗收前請更新基底 ref，或以 `--base <ref>` 指定比較基底。
 
 ```sh
 python3 -I herdr-tracks/tools/accept.py --branch '<分支>'
