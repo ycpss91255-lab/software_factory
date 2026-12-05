@@ -132,6 +132,14 @@ class ProtectTests(unittest.TestCase):
             'gh pr -R=demo/repo view 1',
         ))
 
+    def test_push_option_prefixes(self):
+        self.assert_verdicts("deny", (
+            'git push origin --al', 'git push origin --mirr',
+            'git push origin --branc', 'git push origin --forc feat/demo',
+            'git push origin --force-w feat/demo',
+        ))
+        self.assert_verdicts("allow", ('git push origin --atomic feat/demo',))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
