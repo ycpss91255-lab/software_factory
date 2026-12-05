@@ -71,6 +71,8 @@ def _check_push(args):
 
     refspecs = iter(positional if explicit_remote else positional[1:])
     for refspec in refspecs:
+        if "$" in refspec or "__substitution__" in refspec:
+            return "deny", "無法解析推送目標的 Shell 展開"
         if refspec == "tag":
             next(refspecs, None)
             continue
@@ -187,6 +189,8 @@ def _decide(command, depth):
         words = _unwrap(words)
         if not words:
             continue
+        if "$" in words[0] or "__substitution__" in words[0]:
+            return "deny", "無法解析指令名稱的 Shell 展開"
         if words[0] == "eval":
             verdict, reason = _decide(" ".join(words[1:]), depth + 1)
             if verdict == "deny":
