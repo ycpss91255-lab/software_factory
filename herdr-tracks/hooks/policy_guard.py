@@ -30,6 +30,7 @@ WRAPPER_OPTIONS = {
               "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
 }
 MAX_SHELL_DEPTH = 12
+SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
 API_VALUE_OPTIONS = {
     "-H", "--header", "-q", "--jq", "-t", "--template",
     "--cache", "--hostname", "-p", "--preview",
@@ -180,7 +181,10 @@ def _decide(command, depth):
         if verdict == "deny":
             return verdict, reason
     for segment in _split(outer):
-        words = _unwrap(_canon_tokens(segment))
+        words = _canon_tokens(segment)
+        while words and words[0] in SHELL_PREFIXES:
+            words = _canon_tokens(shlex.join(words[1:]))
+        words = _unwrap(words)
         if not words:
             continue
         if words[0] == "eval":
