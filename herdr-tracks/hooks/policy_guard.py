@@ -173,6 +173,18 @@ def _substitutions(command, start=0, end=None, depth=0):
     return "".join(outer), nested, i
 
 
+def _pr_args(args):
+    while args:
+        option = args[0]
+        if option in {"-R", "--repo"}:
+            args = args[2:]
+        elif option.startswith(("-R", "--repo=")):
+            args = args[1:]
+        else:
+            break
+    return args
+
+
 def _decide(command, depth):
     if depth > MAX_SHELL_DEPTH:
         return "deny", "Shell 指令巢狀層數超過檢查上限"
@@ -206,8 +218,11 @@ def _decide(command, depth):
                     if verdict == "deny":
                         return verdict, reason
                     break
-        if words[0] == "gh" and words[1:3] == ["pr", "merge"]:
-            if any(word.partition("=")[0] == "--admin" for word in words[3:]):
+        if words[0] == "gh" and words[1:2] == ["pr"]:
+            args = _pr_args(words[2:])
+            if args[:1] == ["merge"] and any(
+                word.partition("=")[0] == "--admin" for word in args[1:]
+            ):
                 return "deny", "禁止使用 --admin 合併 PR"
         if words[0] == "gh" and words[1:2] == ["api"]:
             verdict, reason = _check_api(words[2:])
