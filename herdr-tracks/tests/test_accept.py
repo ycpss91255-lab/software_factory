@@ -66,6 +66,19 @@ class CheckoutTests(unittest.TestCase):
             FETCH_HEAD: (0, "b" * 40),
         }, "PR 提交已變更")
 
+    def test_invalid_pr_metadata_stops_before_fetch(self):
+        for payload, detail in (
+            ("非 JSON", "JSON 格式錯誤"),
+            ("[]", "缺少有效的目標提交或基底分支"),
+            (json.dumps({"headRefOid": "a" * 40}), "缺少有效的目標提交或基底分支"),
+        ):
+            with self.subTest(detail=detail):
+                self.assert_stops(["--pr", "7"], {
+                    GIT_DIRS: (0, LINKED_DIRS),
+                    ("git", "status", "--porcelain"): (0, ""),
+                    PR_VIEW: (0, payload),
+                }, f"PR 資訊無法用於驗收：{detail}")
+
     def test_primary_worktree_is_rejected_before_checkout(self):
         def run_command(cmd):
             self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
