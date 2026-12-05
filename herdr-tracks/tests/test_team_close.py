@@ -419,7 +419,7 @@ class AbandonCliTest(unittest.TestCase):
             sh_calls.append(list(argv))
             return 0, ""
         saved = lead_run.lead_io.LeadIO, lead_run._default_sh
-        lead_run.lead_io.LeadIO = lambda repo, user, coordinator=None: CapIO(repo, user, run=run, coordinator=coordinator)
+        lead_run.lead_io.LeadIO = lambda repo, user, box=None: CapIO(repo, user, run=run, box=box)
         lead_run._default_sh = sh
         out = _io.StringIO()
         try:

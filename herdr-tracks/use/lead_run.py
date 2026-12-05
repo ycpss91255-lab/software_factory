@@ -1292,7 +1292,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
     ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
-    ap.add_argument("--coordinator", help="完成或上報時通知的 coordinator agent 名稱；沒給就只印出")
+    ap.add_argument("--coordinator", help="有給才在完成或上報時通知 coordinator：事件寫進 <box>/notify.jsonl，"
+                                          "由 coordinator.py watch-notify 讀取（#368，不再 agent prompt）；沒給就只印出")
     ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
@@ -1372,7 +1373,7 @@ def main(argv=None, run=None, home=None):
         return 1
 
     box = a.box or herdr_drive.default_box(a.ws)
-    io = lead_io.LeadIO(repo, acct["lead"], coordinator=a.coordinator)
+    io = lead_io.LeadIO(repo, acct["lead"], box=box)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,

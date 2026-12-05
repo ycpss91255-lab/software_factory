@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+import notify_events  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
@@ -688,9 +689,19 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
+    wn = sub.add_parser("watch-notify", help="監看 <box>/notify.jsonl，每個新事件印一行（以背景工作或 Monitor 執行；#368）")
+    wbox = wn.add_mutually_exclusive_group(required=True)
+    wbox.add_argument("--ws", help="工作區根：box 為 <ws>/.box（與 lead_run 預設相同）")
+    wbox.add_argument("--box", help="直接指定 box（lead_run 給了 --box 時用同一個）")
+    wn.add_argument("--interval", type=float, default=notify_events.DEFAULT_INTERVAL, help="檢查間隔秒數（預設 2）")
+    wn.add_argument("--iterations", type=int, help="檢查幾次後結束（預設不結束）")
     a = ap.parse_args(argv)
     if a.cmd == "dashboard":
         return dashboard.main(a, run=run, now=now, git=git)
+    if a.cmd == "watch-notify":
+        if a.interval < 0 or (a.iterations is not None and a.iterations < 1):
+            ap.error("--interval 不得為負，--iterations 至少 1")
+        return notify_events.watch(_team_box(a), a.interval, a.iterations)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
