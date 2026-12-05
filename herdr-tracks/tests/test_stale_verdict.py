@@ -247,5 +247,28 @@ class RunIssueCountsWhatTheRunnerCountsTest(unittest.TestCase):
         self.assertNotIn("merge", io.log)
 
 
+
+class ResumeFromStateTest(unittest.TestCase):
+    """builder 的交接留在 PR 上、issue 上沒有：狀態檔已有同一個 PR 的審查輪次，就表示 builder 早已交付，
+    續跑從驗收接（不把首次建置的任務重新交派給修正中的 builder）。"""
+
+    def runner(self, rounds, number=12, state="OPEN"):
+        p = Pilot()
+        p.s.io.pr_state = lambda issue: {"number": number, "state": state, "headRefOid": HEAD_A}
+        rr.update_state(p.s.box, 7, fix_rounds=1, rounds=rounds)
+        return p.new_runner()
+
+    def test_a_reviewed_open_pr_resumes_at_verify(self):
+        r = self.runner({"1": {"restarted": True, "pr": 12, "head": HEAD_A, "verdict": {"review": "return"}}})
+        self.assertEqual(r.resume_state(7), {"stage": "verify"})
+        self.assertTrue(r.ctx["built"])
+        self.assertEqual(r.ctx["pr"], 12)
+
+    def test_rounds_of_another_pr_do_not_count(self):
+        r = self.runner({"1": {"restarted": True, "pr": 5, "verdict": {"review": "return"}}})
+        self.assertEqual(r.resume_state(7), {"stage": "start"})
+        self.assertFalse(r.ctx["built"])
+
+
 if __name__ == "__main__":
     unittest.main()
