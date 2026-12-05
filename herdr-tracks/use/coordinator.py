@@ -86,13 +86,20 @@ def forward_reply(n, text, run, machine=None):
     return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
-def relay_to_user(line):
-    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成一句給使用者的請求，只含編號與連結；舊標籤視為 needs-decision。
-    needs-coordinator（#367）不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+def relay_to_user(line, question=None, lookup=None):
+    """lead 上報訊息（`<上報標籤> #<n> <url>`）轉成給使用者的請求；舊標籤視為 needs-decision。
+    問使用者之前必須先查已決議內容（#377）：question 是要問的事，lookup 是 decisions.lookup 的結果；
+    缺任一項、「已查」是空的、或關鍵字都不在問題裡就丟 ValueError（不送出）。請求附「已查：…」一行。
+    needs-coordinator（#367）沒有 question 時不是給使用者的請求：寫成需要 coordinator 依 contract 決定。"""
+    import decisions
     label, n, url = parse_escalation(line)
-    if label == "needs-coordinator":
+    if label == "needs-coordinator" and question is None:
         return f"issue #{n} {COORDINATOR_ASK}，請見 {url}"
-    return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
+    errs = decisions.check_lookup(question, lookup)
+    if errs:
+        raise ValueError("轉給使用者前須先查已決議內容（decisions.py lookup）：" + "；".join(errs))
+    ask = RELAY_ASK.get(label, "決定")
+    return f"issue #{n} 需要你{ask}：{str(question).strip()}，請見 {url}\n{decisions.checked_line(lookup)}"
 
 
 def parse_escalation(line):
@@ -715,6 +722,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     st.add_argument("--stuck", action="store_true", help="以副作用判斷卡住（#309）：唯讀讀 i<n>- agent 的畫面、worktree 最後 commit、交接結果檔")
     st.add_argument("--stuck-after", action="append", default=[], metavar="ROLE=SEC",
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
+    rl = sub.add_parser("relay", help="上報轉給使用者：須附 decisions.py lookup 結果（#377）")
+    rl.add_argument("--line", required=True, help="`<上報標籤> #<n> <url>`")
+    rl.add_argument("--question", help="要問使用者的事（needs-coordinator 沒給就只寫成 coordinator 依 contract 決定）")
+    rl.add_argument("--lookup-file", help="decisions.py lookup 的輸出 JSON")
     dc = sub.add_parser("decide", help="把 owner 或 coordinator 的決定記錄到 issue／PR（#377）")
     dc.add_argument("--config", required=True)
     tgt = dc.add_mutually_exclusive_group(required=True)
@@ -732,6 +743,17 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         return dashboard.main(a, run=run, now=now, git=git, forge=forge)
     if a.cmd == "decide":
         return run_decide(a, decide_io)
+    if a.cmd == "relay":
+        try:
+            lk = None
+            if a.lookup_file:
+                with open(a.lookup_file, encoding="utf-8") as f:
+                    lk = json.load(f)
+            print(relay_to_user(a.line, a.question, lk))
+        except (OSError, ValueError) as e:
+            _emit({"error": str(e)[:300]})
+            return 1
+        return 0
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
