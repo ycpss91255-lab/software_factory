@@ -4,6 +4,7 @@ from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
@@ -14,6 +15,14 @@ GIT_VALUE_OPTIONS = {
     "--config-env", "--super-prefix", "--attr-source",
 }
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+API_VALUE_OPTIONS = {
+    "-H", "--header", "-q", "--jq", "-t", "--template",
+    "--cache", "--hostname", "-p", "--preview",
+}
+PROTECTED_API_PATH = re.compile(
+    r"^/?(?:repos/[^/]+/[^/]+|orgs/[^/]+)/"
+    r"(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
+)
 
 
 def _git_args(args):
@@ -59,6 +68,29 @@ def _check_push(args):
     return "allow", ""
 
 
+def _check_api(args):
+    options = iter(args)
+    for arg in options:
+        flag, equals, value = arg.partition("=")
+        if flag in API_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            continue
+        if flag in {"--field", "--raw-field", "--input"} or arg.startswith(("-f", "-F")):
+            return "deny", "gh api 只允許唯讀查詢"
+        if PROTECTED_API_PATH.match(arg.split("?", 1)[0]):
+            return "deny", "禁止存取 ruleset、分支保護或設定端點"
+        if flag in {"-X", "--method"}:
+            method = value if equals else next(options, "")
+        elif flag.startswith("-X"):
+            method = flag[2:]
+        else:
+            continue
+        if method.upper() in {"PATCH", "PUT", "DELETE", "POST"}:
+            return "deny", "gh api 只允許唯讀查詢"
+    return "allow", ""
+
+
 def decide(command):
     """回傳 (allow 或 deny, 不含指令內容的理由)。"""
     for segment in _split(command):
@@ -68,6 +100,10 @@ def decide(command):
         if words[0] == "gh" and words[1:3] == ["pr", "merge"]:
             if any(word.partition("=")[0] == "--admin" for word in words[3:]):
                 return "deny", "禁止使用 --admin 合併 PR"
+        if words[0] == "gh" and words[1:2] == ["api"]:
+            verdict, reason = _check_api(words[2:])
+            if verdict == "deny":
+                return verdict, reason
         if os.path.basename(words[0]) == "git":
             args = _git_args(words[1:])
             if args[:1] == ["push"]:
