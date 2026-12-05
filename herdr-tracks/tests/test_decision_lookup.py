@@ -1,0 +1,169 @@
+"""問使用者之前先查已決議內容（#377）：decisions.py lookup 搜尋 skill references/、已關閉 issue 與決策留言；
+relay_to_user 轉給使用者的問題必須附 lookup 結果（「已查：…」），沒有、空的、或與問題沒有關鍵字交集就拒絕。
+
+抓得到：漏搜 references 或已關閉 issue、缺 lookup 結果仍送出、空的「已查」、lookup 與問題無關鍵字交集。
+抓不到：語意相近但用詞不同的決議、查詢是否用對關鍵字。"""
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import coordinator  # noqa: E402
+import decisions  # noqa: E402
+import forge_state  # noqa: E402
+
+URL = "https://github.com/o/r/issues/7"
+
+
+def issue(n, state, body="", title="t", comments=()):
+    return {"number": n, "state": state, "title": title, "body": body,
+            "comments": [{"author": {"login": a}, "body": b, "url": f"https://github.com/o/r/issues/{n}#issuecomment-{i}"}
+                         for i, (a, b) in enumerate(comments, 1)]}
+
+
+ISSUES = [
+    issue(226, "CLOSED", "## 決議\n紅綠分開 commit，先 red 後 green\n", title="TDD 紀律"),
+    issue(300, "OPEN", "紅綠分開 commit 的討論還沒定案\n"),
+    issue(301, "OPEN", "其他", comments=[("lead-acct", "owner 決定（2026-12-01）\n\n決定：紅綠分開 commit\n\n[decision:owner-abc]\n"),
+                                       ("bld", "我覺得紅綠分開 commit 沒必要")]),
+]
+
+
+class LookupTest(unittest.TestCase):
+    def setUp(self):
+        self.refs = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.refs)
+        with open(os.path.join(self.refs, "rules.md"), "w", encoding="utf-8") as f:
+            f.write("# 規則\n\n- 紅綠分開 commit（#226）\n- 其他\n")
+        with open(os.path.join(self.refs, "notes.txt"), "w", encoding="utf-8") as f:
+            f.write("紅綠分開 commit\n")
+
+    def wheres(self, r):
+        return [h["where"] for h in r["hits"]]
+
+    def test_searches_references_closed_issues_and_decision_comments(self):
+        r = decisions.lookup(["紅綠分開"], self.refs, ISSUES)
+        w = self.wheres(r)
+        self.assertIn("references/rules.md:3", w)
+        self.assertIn("#226:2", w)
+        self.assertIn("https://github.com/o/r/issues/301#issuecomment-1", w)
+        self.assertEqual(r["sources"], {"references": 1, "issues": 3})
+
+    def test_open_issue_bodies_and_plain_comments_are_not_decisions(self):
+        w = self.wheres(decisions.lookup(["紅綠分開"], self.refs, ISSUES))
+        self.assertFalse([x for x in w if x.startswith("#300")])
+        self.assertNotIn("https://github.com/o/r/issues/301#issuecomment-2", w)
+
+    def test_dropping_a_source_loses_its_hit(self):
+        self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty)
+        self.assertNotIn("references/rules.md:3", self.wheres(decisions.lookup(["紅綠分開"], empty, ISSUES)))
+
+    def test_case_insensitive_and_closed_issue_title(self):
+        r = decisions.lookup(["tdd"], self.refs, ISSUES)
+        self.assertIn("#226 標題", self.wheres(r))
+
+    def test_blank_keywords_are_refused(self):
+        for kws in ([], [""], ["  "]):
+            with self.subTest(kws=kws):
+                with self.assertRaises(ValueError):
+                    decisions.lookup(kws, self.refs, ISSUES)
+
+    def test_cli_with_issues_file(self):
+        path = os.path.join(self.refs, "issues.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(ISSUES, f)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = decisions.main(["lookup", "紅綠分開", "--refs", self.refs, "--issues-file", path])
+        self.assertEqual(rc, 0)
+        self.assertIn("#226:2", self.wheres(json.loads(buf.getvalue())))
+
+    def test_cli_requires_an_issue_source(self):
+        with self.assertRaises(SystemExit):
+            decisions.main(["lookup", "紅綠分開", "--refs", self.refs])
+
+
+class ForgeIssuesTest(unittest.TestCase):
+    def test_issues_reads_all_issues_read_only(self):
+        calls = []
+
+        def gh(*args):
+            calls.append(list(args))
+            return json.dumps(ISSUES)
+        f = forge_state.GitHubForge("o/r", gh, {"lead-acct"})
+        self.assertEqual([i["number"] for i in f.issues()], [226, 300, 301])
+        self.assertEqual(calls[0][:2], ["issue", "list"])
+        self.assertEqual(calls[0][calls[0].index("-R") + 1], "o/r")
+        self.assertIn("comments", calls[0][calls[0].index("--json") + 1])
+        with self.assertRaises(forge_state.ForgeWriteRefused):
+            f._read("issue", "comment", "7")
+
+
+def looked(keywords=("紅綠分開",), hits=None):
+    return {"keywords": list(keywords), "sources": {"references": 3, "issues": 10},
+            "hits": hits if hits is not None else [{"where": "references/rules.md:3", "keyword": "紅綠分開", "text": "紅綠分開 commit"}]}
+
+
+class RelayLookupTest(unittest.TestCase):
+    Q = "紅綠分開 commit 是否可以合併成一個？"
+
+    def test_relay_carries_the_lookup_result(self):
+        msg = coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, lookup=looked())
+        self.assertIn("#7", msg)
+        self.assertIn(URL, msg)
+        self.assertIn("已查：", msg)
+        self.assertIn("references/rules.md:3", msg)
+
+    def test_zero_hits_still_relays(self):
+        msg = coordinator.relay_to_user(f"needs-info #7 {URL}", question=self.Q, lookup=looked(hits=[]))
+        self.assertIn("無命中", msg)
+
+    def test_bypass_missing_lookup_is_refused(self):
+        for kw in ({}, {"question": self.Q}, {"lookup": looked()}):
+            with self.subTest(kw=list(kw)):
+                with self.assertRaises(ValueError):
+                    coordinator.relay_to_user(f"needs-decision #7 {URL}", **kw)
+
+    def test_bypass_empty_lookup_is_refused(self):
+        for lk in ({}, looked(keywords=()), looked(keywords=("  ",)), {"keywords": ["紅綠分開"], "hits": []},
+                   dict(looked(), sources={"references": 0, "issues": 10}), dict(looked(), sources={"references": 3})):
+            with self.subTest(lk=lk):
+                with self.assertRaises(ValueError):
+                    coordinator.relay_to_user(f"ready-for-human #7 {URL}", question=self.Q, lookup=lk)
+
+    def test_bypass_lookup_unrelated_to_question_is_refused(self):
+        with self.assertRaises(ValueError):
+            coordinator.relay_to_user(f"needs-decision #7 {URL}", question=self.Q, lookup=looked(keywords=("docker",)))
+
+    def test_needs_coordinator_without_question_stays_internal(self):
+        self.assertIn(coordinator.COORDINATOR_ASK, coordinator.relay_to_user(f"needs-coordinator #7 {URL}"))
+        with self.assertRaises(ValueError):   # contract 決定不了、轉給使用者時同樣要附 lookup
+            coordinator.relay_to_user(f"needs-coordinator #7 {URL}", question=self.Q)
+
+    def test_cli_relay_refuses_without_matching_lookup(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "lookup.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(looked(keywords=("docker",)), f)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path])
+        self.assertEqual(rc, 1)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(looked(), f)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = coordinator.main(["relay", "--line", f"needs-decision #7 {URL}", "--question", self.Q, "--lookup-file", path])
+        self.assertEqual(rc, 0)
+        self.assertIn("已查：", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
