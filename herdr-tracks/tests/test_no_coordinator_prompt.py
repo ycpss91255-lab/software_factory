@@ -1,7 +1,7 @@
 """不以 agent prompt 通知 coordinator（#368）：訊息打進 coordinator 的輸入框，在 coordinator 那端與使用者親自輸入無法區分。
 
 強制方式：原始碼掃描（AST）——任何程式檔對 coordinator 名稱組 `agent prompt`（herdr argv 或 herdr_drive.prompt_agent 的對象）即失敗；
-名稱經變數轉手（含多層賦值、字串拼接、環境變數）也追得到。給 coordinator 的通知改走 <box>/notify.jsonl（notify_events）。
+名稱經變數轉手（含多層賦值、字串拼接、環境變數）也追得到。#371 起 lead 也不回傳 coordinator，狀態以 forge 為準（見 test_forge_source）。
 繞過測試：以變數組出 coordinator 名稱的 prompt 呼叫，預期被掃描擋下。
 抓不到：名稱完全不含 coordinator 字樣、也不經任何含此字樣的來源（例如寫死另一個 agent 名稱）；那類呼叫另由
 test_no_prompt_suggestion 的「agent prompt 只在 herdr_drive.prompt_agent」與 prompt_agent 的呼叫端清單限制。

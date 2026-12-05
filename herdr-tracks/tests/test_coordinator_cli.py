@@ -344,23 +344,3 @@ class DispatchClassifyTest(Env):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class WatchNotifyTest(Env):
-    """#368：coordinator.py watch-notify 監看（#371 起 lead 不寫事件，只剩讀舊檔） <box>/notify.jsonl，每個新事件印一行（背景工作或 Monitor 以通知呈現）。"""
-
-    def test_prints_new_events_once_and_resumes_from_offset(self):
-        import notify_events
-        box = os.path.join(self.tmp, ".box")
-        notify_events.append(box, "dashboard", "#7 疑似卡住", now=1)
-        argv = ["watch-notify", "--ws", self.tmp, "--interval", "0", "--iterations", "1"]
-        rc, out = cli(argv)
-        self.assertEqual(rc, 0)
-        lines = out.splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith(notify_events.PREFIX))
-        self.assertTrue(lines[0].endswith("疑似卡住 #7"))
-        self.assertEqual(cli(argv), (0, ""))           # 記得讀到哪：重跑不重複
-        notify_events.append(box, "dashboard", "#8 疑似異常", now=2)
-        rc, out = cli(["watch-notify", "--box", box, "--interval", "0", "--iterations", "1"])
-        self.assertEqual(out.splitlines()[0][len(notify_events.PREFIX):], "疑似異常 #8")

@@ -91,8 +91,7 @@ class Base(unittest.TestCase):
 
     def notified(self):
         """看板送出的通知：(issue, reason)；不寫 notify.jsonl（#371）。"""
-        import notify_events
-        self.assertFalse(os.path.exists(notify_events.path(self.box)))
+        self.assertFalse(os.path.exists(os.path.join(self.box, "notify.jsonl")))
         out = []
         for m in self.sent:
             head, _, rest = m.partition(" ")

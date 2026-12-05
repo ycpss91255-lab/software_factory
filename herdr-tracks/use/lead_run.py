@@ -133,30 +133,9 @@ def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3}[status]
 
 
-def report_path(box, issue):
-    """lead 最終回報行的本機記錄檔（#206）；coordinator 不再讀它，狀態以 forge 為準（#371）。"""
-    return os.path.join(box, f"lead-{issue}.report")
-
-
-def write_report(path, line):
-    """原子寫入一行回報（先寫暫存檔再 replace）；檔案只含回報行（狀態、issue、連結），不含 token 或內文。"""
-    d = os.path.dirname(os.path.abspath(path))
-    os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, f".{os.path.basename(path)}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(line.strip() + "\n")
-    os.replace(tmp, path)
-
-
-def emit_result(res, report_file=None):
-    """輸出結果 JSON（stdout 仍只有這一行 JSON，回報行在其 report 欄位）；有最終回報行（done／blocked／needs-decision）就另寫入狀態檔，等待中（waiting）不寫。"""
+def emit_result(res):
+    """輸出結果 JSON（stdout 只有這一行 JSON，回報行在其 report 欄位）。不寫回報檔（#371：狀態以 forge 為準，沒有讀者）。"""
     print(json.dumps(res, ensure_ascii=False))
-    line = res.get("report") if res.get("status") in ("done", "blocked", "needs-decision") else None
-    if line and report_file:
-        try:
-            write_report(report_file, line)
-        except OSError as e:   # 寫不出狀態檔不能讓 lead 的結果遺失：只提示，結果仍照常輸出
-            print(f"警告：無法寫入回報狀態檔：{e}", file=sys.stderr)
 
 
 def evidence_gaps(ev):
@@ -1239,7 +1218,7 @@ def run_abandon(runner, io, a, box):
         print(json.dumps({"error": f"--abandon 被拒絕：{e}"}, ensure_ascii=False))
         return 1
     res = lead.abandon_issue(a.issue, io, reason, pr, sha, reported)
-    emit_result(res, a.report_file or report_path(box, a.issue))
+    emit_result(res)
     return exit_code(res["status"])
 
 
@@ -1267,16 +1246,11 @@ def src_trust_block(resolved, ws, home):
 
 
 def sandbox_blocked(sbx, a, repo, cfg):
-    """沙箱預檢失敗（#280）：印出原因與修正方式，寫 blocked 回報行（--dry-run 不寫；本機記錄，coordinator 不讀；連結指向 issue 本身，這裡不碰 GitHub），
+    """沙箱預檢失敗（#280）：印出原因與修正方式，blocked 回報行只在輸出的 report 欄位（連結指向 issue 本身，這裡不碰 GitHub；不寫檔，#371），
     回傳固定結束碼 7；不啟動任何 agent，也不降級為無沙箱。"""
     host = (cfg.get("forge") or {}).get("host") or "github.com"
     line = f"blocked #{a.issue} https://{host}/{repo}/issues/{a.issue}"
     print(json.dumps(dict(sandbox.blocked_payload(sbx, a.issue), report=line), ensure_ascii=False))
-    if not a.dry_run:      # dry-run 與其他預檢一樣不寫任何檔案；回報行仍在輸出的 report 欄位
-        try:
-            write_report(a.report_file or report_path(a.box or herdr_drive.default_box(a.ws), a.issue), line)
-        except OSError as e:
-            print(f"警告：無法寫入回報檔：{type(e).__name__}", file=sys.stderr)
     return sandbox.SANDBOX_BLOCKED_EXIT
 
 
@@ -1296,7 +1270,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
                     help="已不使用（#371）：lead 不回傳 coordinator，完成與上報只寫到 forge；保留旗標只為相容舊指令（給了只警告）")
-    ap.add_argument("--report-file", help="最終回報行的狀態檔路徑（#206）；沒給就寫在 <box>/lead-<issue>.report")
+    ap.add_argument("--report-file", dest="ignored_report_file", metavar="PATH",
+                    help="已不使用（#371）：不再寫回報檔（狀態以 forge 為準）；保留旗標只為相容舊指令（給了只警告）")
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
                     help="明確放棄已關閉未合併的舊 PR（可重複）；會在 issue 留言記錄，之後續跑偵測與合併都不再看它（#216）")
     ap.add_argument("--abandon", metavar="REASON", default=None,
@@ -1311,6 +1286,10 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--max-failures", type=int, default=lead.MAX_FAILURES)
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)
+    if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再通知，只警告
+        print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準", file=sys.stderr)
+    if a.ignored_report_file is not None:   # 舊指令相容（#371）：不再寫回報檔，只警告
+        print("警告：--report-file 已不使用（#371）：不再寫回報檔，狀態以 forge 為準", file=sys.stderr)
 
     if not _SLUG.match(a.slug):
         print(json.dumps({"error": f"slug 只能是小寫英數與 -：{a.slug!r}"}, ensure_ascii=False))
@@ -1374,8 +1353,6 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
-    if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再通知，只警告
-        print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準", file=sys.stderr)
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
@@ -1425,7 +1402,7 @@ def main(argv=None, run=None, home=None):
             out["approve_cmd"] = w.approve_cmd
         print(json.dumps(out, ensure_ascii=False))
         return 4
-    emit_result(res, a.report_file or report_path(box, a.issue))
+    emit_result(res)
     return exit_code(res["status"])
 
 

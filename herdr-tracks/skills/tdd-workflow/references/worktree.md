@@ -84,7 +84,7 @@ PR 以 merge commit 合併後，由 lead 的狀態機（`lead.close_team`，見 
 
 ## 暫存位置（#211）
 
-driver、lead、coordinator 的暫存（`*.task.md`、`*.schema.json`、結果與狀態檔、`lead-<n>.report`、核准稽核檔）一律放 `<ws>/.box`（`herdr_drive.default_box(ws)`），`<ws>` 本身不是 git 工作樹，所以 `src` 與各 worktree 保持乾淨。`--box` 指到 git 工作樹內時 driver 會在 stderr 警告。舊版預設 `<ws>/src/.cache/agents` 會讓預檢報「src 有未提交變更」，並提示搬移；**工具不會自動刪除**舊資料夾，請確認沒有進行中的任務後自行搬到 `<ws>/.box`。
+driver、lead、coordinator 的暫存（`*.task.md`、`*.schema.json`、結果與狀態檔、核准稽核檔）一律放 `<ws>/.box`（`herdr_drive.default_box(ws)`），`<ws>` 本身不是 git 工作樹，所以 `src` 與各 worktree 保持乾淨。`--box` 指到 git 工作樹內時 driver 會在 stderr 警告。舊版預設 `<ws>/src/.cache/agents` 會讓預檢報「src 有未提交變更」，並提示搬移；**工具不會自動刪除**舊資料夾，請確認沒有進行中的任務後自行搬到 `<ws>/.box`。
 
 ## 遠端機器
 

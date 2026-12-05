@@ -4,7 +4,7 @@
 **lead 不回傳 coordinator（#371）：** 完成與上報只寫到 forge（最終交接留言、決策請求留言、狀態標籤），不以 herdr 或任何方式傳訊給 coordinator；coordinator 以 `status --refresh` 從 forge 讀取（`coordinator.md`「狀態來源：forge」）。
 
 ## 完成回報
-lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位與本機記錄檔）留一行；不送給 coordinator：
+lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位）留一行；不送給 coordinator：
 
 ```
 <status> #<issue> <最終交接留言連結>

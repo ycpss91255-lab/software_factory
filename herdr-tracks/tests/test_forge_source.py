@@ -22,7 +22,6 @@ import dashboard  # noqa: E402
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
-import notify_events  # noqa: E402
 import policy  # noqa: E402
 import report  # noqa: E402
 
@@ -301,16 +300,10 @@ class LeadNoReturnTest(unittest.TestCase):
             for log in (io.log, io2.log):
                 self.assertFalse([x for x in log if isinstance(x, tuple) and x[0] == "notify"], log)
             self.assertIn(("label", "needs-coordinator"), io2.log)
-            self.assertFalse(os.path.exists(notify_events.path(box)))
+            self.assertFalse(os.path.exists(os.path.join(box, "notify.jsonl")))
 
     def test_lead_io_has_no_notify(self):
         self.assertFalse(hasattr(lead_io.LeadIO, "notify"))
-
-    def test_lead_source_cannot_write_events(self):
-        with tempfile.TemporaryDirectory() as box:
-            with self.assertRaises(ValueError):
-                notify_events.append(box, "lead", f"done #7 {URL}1")
-            self.assertFalse(os.path.exists(notify_events.path(box)))
 
     def test_lead_prompts_forbid_messaging_the_coordinator(self):
         for text in (lead.prompt(7, "/c.toml"), lead.prompt(7, "/c.toml", cmd="python3 -I x")):
@@ -395,7 +388,7 @@ class DashboardForgeTest(unittest.TestCase):
             text, events = dashboard.tick(state, h, 300, box=box, desktop=False, providers={}, forge=forge_of("done"))
             self.assertIn("完成", text)
             self.assertIn("PR #12", text)
-            self.assertFalse(os.path.exists(notify_events.path(box)))
+            self.assertFalse(os.path.exists(os.path.join(box, "notify.jsonl")))
             self.assertEqual(coordinator.StatusTable.load(state).rows[7]["state"], "進行中")   # 看板不寫回狀態表
 
 

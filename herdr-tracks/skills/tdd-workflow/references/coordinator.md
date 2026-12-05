@@ -36,7 +36,7 @@
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
 - **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔（例如 #371 之前派工的舊狀態檔）時，`status --refresh`、`watch`、看板在標準錯誤列出這些 issue 並提示加 `--config`；建立失敗也只警告；兩者都不讀 forge、不判完成。最終交接留言的判斷與 lead_run 的續跑共用 `handoff.is_final`。
 - **遠端 lead：** forge 讀取在 coordinator 本機進行，lead 在別台電腦（`--machine`）也看得到結論（不再依賴共用路徑上的事件檔或回報檔）。
-- **舊事件檔：** `watch-notify` 只剩讀取舊的 `<box>/notify.jsonl`（#368 的格式、offset 規則不變）；#371 起 lead 與看板都不再寫入，coordinator 不需要再以 Monitor 監看。
+- **沒有事件通道：** #368 的 `notify.jsonl` 與 `watch-notify` 已移除（#371）：lead 與看板都不推送，coordinator 不需要以 Monitor 監看。
 
 ## 上報轉述
 forge 上的上報標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應見 `escalation.md`；舊標籤視為 `needs-decision`）由 `status --refresh` 讀出；要轉給使用者時以 `relay_to_user("<標籤> #<n> <交接連結>")` 轉成一句請求（只含編號與連結，不重述內容）。`needs-coordinator`（#367）轉成「需要 coordinator 依 contract 決定」，不是給使用者的請求：coordinator 讀上報留言，依目標 repo 的 `AGENTS.md` 自行決定，同樣以 `lead_run_command(..., decision=...)` 轉給 lead；只有 contract 決定不了的才轉給使用者。使用者回覆後以 `forward_reply` 轉給 lead（#124、#145）。上報後的決定（#296）要以 `lead_run_command(..., decision="<原文>")` 組出指令再轉給 lead；原文經 `shlex.quote`，與 `--abandon` 的做法相同。lead 照原樣執行即可：`lead_run.py` 會記錄決策留言、由程式移除上報標籤，並依決定重新派工。coordinator 與 lead 都不手動移除標籤。
@@ -59,7 +59,6 @@ python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>
 python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
 python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
 python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
-python3 -I use/coordinator.py watch-notify (--ws <ws> | --box <box>) [--interval 2] [--iterations <n>]
 python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
@@ -99,7 +98,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 `dispatch` 組出的 lead 指令以 `HERDR_TRACKS_CONFIG=<設定檔>` 開頭並同時帶 `--config`，讓 lead 建立 worktree 時能依 `[trust] auto_worktrees` 自動信任。只傳設定檔路徑，不傳 token；前綴為 POSIX shell 語法。
 
 ## 狀態隨 forge 更新（#187、#371）
-狀態表不能在 lead 結束後永遠停在「進行中」，也不依賴 lead 的畫面或回報檔（#371 起 coordinator 不讀 `lead-<n>.report` 與 pane 上的回報行；`lead_run.py` 仍在 `<box>/lead-<issue>.report` 留本機記錄，`--report-file` 不再由 dispatch 傳遞）。
+狀態表不能在 lead 結束後永遠停在「進行中」，也不依賴 lead 的畫面或回報檔（#371 起 coordinator 不讀 pane 上的回報行；`lead_run.py` 也不再寫 `lead-<n>.report`，`--report-file` 只剩警告）。
 
 `refresh`（`status --refresh`、`watch`、看板）只用 forge 讀取器與 `herdr agent list`，不讀 issue 內文與 PR diff：
 1. 已是「完成」的 issue 不刷新。
