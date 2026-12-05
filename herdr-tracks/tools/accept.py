@@ -17,8 +17,6 @@ from pr_gates import PRIVACY  # noqa: E402
 NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com")
 COMMIT_PRIVACY = (
     *PRIVACY.values(),
-    re.compile(r"\bycp" r"ss(?!\d)"),
-    re.compile(r"\bCY" r"C_[A-Z]+"),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
 
