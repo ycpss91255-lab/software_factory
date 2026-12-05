@@ -34,6 +34,7 @@ import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
 import lead  # noqa: E402
+import uncovered  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
 import report  # noqa: E402
@@ -368,13 +369,7 @@ class Runner:
         if role_slot:
             argv += ["--role", role_slot]
         if role == "coding":
-            # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
-            argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
-            # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
-            argv += ["--add-dir", os.path.join(self.ws, ".box")]
-            # 結果檔寫在實際的 --box（不一定是 <ws>/.box）：一併預先授權，讓 builder 直接寫自己的結果檔（#348）
-            if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
-                argv += ["--add-dir", self.box]
+            argv += [x for d in self.builder_add_dirs(name) for x in ("--add-dir", d)]
             # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
             gname, gemail = self.builder_identity()
             argv += ["--git-name", gname, "--git-email", gemail]
@@ -400,6 +395,24 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def out_dir(self, name):
+        """builder 的 commit 訊息檔與測試記錄位置 <ws>/.box/out/<name>/（commit_tdd.py 只認 <ws>/.box 底下，#303、#351）。"""
+        return uncovered.out_dir(os.path.join(self.ws, ".box"), name)
+
+    def builder_add_dirs(self, name):
+        """builder 的預先授權可寫目錄（#205、#303、#348、#351）：共用 .git 與自己的輸出子目錄，絕不含 <box> 本身。
+        codex 沙箱內這些目錄寫入不跳提示，所以控制檔（state、task、schema、approvals、他人結果檔）所在的 <box> 不得列入。
+        --box 不是 <ws>/.box 時，結果檔的 <box>/out/<name>/ 與訊息檔的 <ws>/.box/out/<name>/ 兩個子目錄都要。"""
+        dirs = [os.path.join(self.ws, "src", ".git"), uncovered.out_dir(self.box, name)]
+        msg_dir = self.out_dir(name)
+        if os.path.realpath(msg_dir) != os.path.realpath(dirs[1]):
+            dirs.append(msg_dir)
+        for d in dirs[1:]:
+            os.makedirs(d, exist_ok=True)
+        for b in {self.box, os.path.join(self.ws, ".box")}:
+            herdr_drive.check_add_dirs(b, name, dirs)
+        return dirs
 
     def builder_identity(self):
         """builder 帳號的 (名稱, noreply 信箱)；io 查得到帳號 id 就用 <id>+<login>@…，查不到退回 <login>@…（不含任何真實個資）。"""
@@ -429,7 +442,7 @@ class Runner:
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
         push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
-        box = os.path.join(self.ws, ".box")
+        box = self.out_dir(self.builder_name())   # 自己的輸出子目錄（#351）：<ws>/.box 本身不可寫
         msg = os.path.join(box, f"i{self.n}-commit-msg.txt")
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
@@ -445,7 +458,7 @@ class Runner:
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
 - 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
-- 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
+- 結果檔：交派訊息指定的 <box>/out/<agent>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔、別人的輸出子目錄與 <box> 的其他控制檔（政策拒絕，#348、#351）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。

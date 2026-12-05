@@ -100,12 +100,20 @@ def commit_marker(ws, n, git=None):
     return max(stamps) if stamps else None
 
 
+def result_paths(box, n):
+    """`<box>/out/i<n>-*/i<n>-*.result.json`（#351 起的位置）與舊位置 `<box>/i<n>-*.result.json`。"""
+    if not box:
+        return []
+    return sorted(set(glob.glob(os.path.join(box, f"i{n}-*.result.json"))
+                      + glob.glob(os.path.join(box, "out", f"i{n}-*", f"i{n}-*.result.json"))))
+
+
 def handoff_marker(box, n):
-    """`<box>/i<n>-*.result.json` 的檔名與修改時間雜湊（不讀內容）；沒有 box 或沒有檔案回 None。"""
+    """交接結果檔（`result_paths`）的檔名與修改時間雜湊（不讀內容）；沒有 box 或沒有檔案回 None。"""
     if not box:
         return None
     items = []
-    for p in sorted(glob.glob(os.path.join(box, f"i{n}-*.result.json"))):
+    for p in result_paths(box, n):
         try:
             items.append(f"{os.path.basename(p)}:{os.stat(p).st_mtime_ns}")
         except OSError:

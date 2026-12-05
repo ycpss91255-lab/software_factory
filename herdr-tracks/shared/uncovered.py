@@ -85,9 +85,28 @@ _REDIR_R = {"<", "<&"}
 _DATA = {"<<", "<<-", "<<<"}
 # <box> 的控制檔（lead_run、herdr_drive、round_restart、team_layout、cleanup、sandbox_image 寫入），agent 不得改
 CONTROL_GLOBS = ("approvals-*.jsonl", "lead-*", "*.state.json", "*.result.json", "*.task.md", "*.schema.json",
-                 "team-*.layout.*", "cleanup-*", "sandbox-image")
+                 "*.launch.json", "team-*.layout.*", "cleanup-*", "sandbox-image")
+# 每個 agent 專屬的可寫子目錄（#351）：<box>/out/<agent>/。codex 只以 --add-dir 取得這個目錄（沙箱內寫入不跳提示），
+# <box> 本身與控制檔留在不可寫的位置；out 本身、out/<agent> 本身與別人的子目錄也算控制檔
+OUT_DIR = "out"
 _RANK = {"allow": 0, "auto": 1, "escalate": 2, "deny": 3}
 _HASH = re.compile(r"[0-9a-f]{16}")
+
+
+def _agent_ok(agent):
+    return isinstance(agent, str) and bool(agent) and "/" not in agent and os.sep not in agent and agent not in (".", "..")
+
+
+def out_dir(box, agent):
+    """agent 專屬的輸出子目錄 <box>/out/<agent>（#351）。"""
+    if not _agent_ok(agent):
+        raise ValueError(f"不合法的 agent 名稱：{agent!r}")
+    return os.path.join(box, OUT_DIR, agent)
+
+
+def result_file(box, agent, h):
+    """agent 這一輪的結果檔 <box>/out/<agent>/<agent>.<hash>.result.json（#351；舊位置 <box>/<agent>.<hash>.result.json 只讀相容）。"""
+    return os.path.join(out_dir(box, agent), f"{agent}.{h}.result.json")
 
 
 def round_hash(box, agent):
@@ -103,13 +122,13 @@ def round_hash(box, agent):
 
 
 def own_result(ctx, real):
-    """real（已 realpath）是否正是發出提示的 agent 這一輪的結果檔 <box>/<agent>.<hash>.result.json（#346、#348）。
-    agent 與 hash 都要由呼叫端（approvals.handle）帶入 ctx；缺任一項就沒有例外。"""
+    """real（已 realpath）是否正是發出提示的 agent 這一輪的結果檔 <box>/out/<agent>/<agent>.<hash>.result.json
+    （#346、#348、#351）。agent 與 hash 都要由呼叫端（approvals.handle）帶入 ctx；缺任一項就沒有例外。
+    舊位置 <box>/<agent>.<hash>.result.json 只由 herdr_drive 讀取相容，寫入一律當控制檔。"""
     agent, h = ctx.get("agent"), ctx.get("result_hash")
-    if not (ctx.get("box") and isinstance(agent, str) and agent and "/" not in agent
-            and os.sep not in agent and isinstance(h, str) and _HASH.fullmatch(h)):
+    if not (ctx.get("box") and _agent_ok(agent) and isinstance(h, str) and _HASH.fullmatch(h)):
         return False
-    if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json"):
+    if real != result_file(policy._real(ctx["box"]), agent, h):
         return False
     try:   # 硬連結繞過（realpath 看不穿）：已存在且連結數大於 1 就不給例外，退回控制檔判定（#348）
         return os.stat(real).st_nlink <= 1
@@ -128,7 +147,12 @@ def control_file(ctx, real):
         return True
     if own_result(ctx, real):
         return False
-    return any(fnmatch.fnmatch(seg, g) for seg in os.path.relpath(real, box).split(os.sep) for g in CONTROL_GLOBS)
+    rel = os.path.relpath(real, box).split(os.sep)
+    if rel[0] == OUT_DIR:   # out 本身、out/<agent> 本身與別人的子目錄都是控制檔；只有自己子目錄內的檔案可寫（#351）
+        agent = ctx.get("agent")
+        if not (len(rel) > 2 and _agent_ok(agent) and rel[1] == agent):
+            return True
+    return any(fnmatch.fnmatch(seg, g) for seg in rel for g in CONTROL_GLOBS)
 
 
 def _res(verdict, rule, reason=""):

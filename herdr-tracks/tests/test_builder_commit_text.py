@@ -29,7 +29,7 @@ class CommitTextTest(unittest.TestCase):
     def test_commit_uses_fixed_script_with_message_file_in_box(self):
         line = self.commit_line()
         self.assertIn(f"--worktree {self.r.wt_path}", line)
-        self.assertIn(f"--message-file {os.path.join(self.r.ws, '.box', '')}", line)
+        self.assertIn(f"--message-file {os.path.join(self.r.ws, '.box', 'out', self.r.builder_name(), '')}", line)
         self.assertIn("不直接 git commit", self.t)
         self.assertIn("git add", self.t)
 
@@ -51,14 +51,16 @@ class BuilderAddDirTest(unittest.TestCase):
     def add_dirs(self, argv):
         return [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"]
 
-    def test_builder_gets_ws_box_as_extra_writable_dir(self):
+    def test_builder_gets_own_out_dir_under_ws_box(self):
+        # #351：commit 訊息檔放 <ws>/.box/out/<builder>/（commit_tdd.py 認 <ws>/.box 底下），<ws>/.box 本身不可寫
         r, drive, _ = tlr.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)
         drive.on("builder", tlr.ok(tlr.GOOD_BUILD))
         r._builder()
         dirs = self.add_dirs(drive.calls[0])
         self.assertEqual(dirs[0], os.path.join(r.ws, "src", ".git"))
-        self.assertIn(os.path.join(r.ws, ".box"), dirs)
+        self.assertIn(os.path.join(r.ws, ".box", "out", r.builder_name()), dirs)
+        self.assertNotIn(os.path.join(r.ws, ".box"), dirs)
 
     def test_reviewer_still_has_no_add_dir(self):
         r, drive, _ = tlr.make(self.tmp)

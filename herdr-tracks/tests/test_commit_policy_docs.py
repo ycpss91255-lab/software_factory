@@ -38,7 +38,7 @@ class CommitDocsTest(unittest.TestCase):
     def test_lead_doc_mentions_script_and_box(self):
         lead = read("references", "lead.md")
         self.assertIn("commit_tdd.py", lead)
-        self.assertIn("--add-dir <ws>/.box", lead)
+        self.assertIn("--add-dir <ws>/.box/out/<builder>", lead)
         self.assertIn("sed -i", lead)
 
     def test_gates_doc_mentions_script(self):
