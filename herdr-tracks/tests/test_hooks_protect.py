@@ -31,6 +31,8 @@ class ProtectTests(unittest.TestCase):
         self.assert_verdicts("deny", (
             'git push origin agent', 'git push origin main',
             'git push origin HEAD:refs/heads/agent',
+            'git push origin HEAD:heads/agent',
+            'git push origin HEAD:heads/main',
             'git push --repo=origin --delete main',
             'git push origin --all', 'git push origin --mirror',
             'git push origin --force feat/demo',
@@ -42,6 +44,7 @@ class ProtectTests(unittest.TestCase):
             'git push -u origin feat/demo',
             'git push origin main:refs/heads/feat/demo',
             'git push origin refs/tags/main',
+            'git push origin HEAD:tags/main',
         ))
 
     def test_api(self):
