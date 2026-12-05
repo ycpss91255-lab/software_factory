@@ -399,5 +399,70 @@ class DashboardForgeTest(unittest.TestCase):
             self.assertEqual(coordinator.StatusTable.load(state).rows[7]["state"], "進行中")   # 看板不寫回狀態表
 
 
+class WriterReaderContractTest(unittest.TestCase):
+    """lead 實際貼出的留言（close_team、_escalate）要被 classify 讀成相同的結論；同一個「最終交接留言」定義。"""
+
+    class IO(LeadNoReturnTest.IO):
+        def __init__(self):
+            super().__init__()
+            self.bodies = []
+
+        def comment(self, issue, body):
+            self.bodies.append(body)
+            return super().comment(issue, body)
+
+    def posted(self, fn):
+        io = self.IO()
+        fn(io)
+        return [comment(i + 1, text=b) for i, b in enumerate(io.bodies)], io
+
+    def test_merged_final_handoff_is_done(self):
+        cs, _ = self.posted(lambda io: lead.close_team(7, io, "merged", 12, "abc1234def56", False))
+        self.assertEqual(classify(snap("CLOSED", comments=cs))["kind"], "done")
+        self.assertIsNone(classify(snap("OPEN", comments=cs), pr_state=lambda pr: "OPEN")["kind"])
+
+    def test_abandoned_without_pr_is_done_on_open_issue(self):
+        cs, _ = self.posted(lambda io: lead.close_team(7, io, "abandoned", None, "", False, reason="需求取消"))
+        self.assertEqual(classify(snap("OPEN", comments=cs))["kind"], "done")
+
+    def test_escalation_comment_is_not_done(self):
+        cs, io = self.posted(lambda io: lead._escalate(7, io, {"kind": "coordinator_decision", "question": "停在上限"}))
+        labels = [x[1] for x in io.log if isinstance(x, tuple) and x[0] == "label"]
+        r = classify(snap("CLOSED", labels=labels, comments=cs))
+        self.assertEqual(r["kind"], "needs-coordinator")
+        self.assertEqual(r["handoff_url"], f"{URL}1")
+
+    def test_single_final_handoff_definition(self):
+        self.assertTrue(handoff.is_final(_block()))
+        self.assertFalse(handoff.is_final(_block(status="blocked")))
+        self.assertFalse(handoff.is_final(_block(phase="build", role="builder")))
+
+
+class MissingConfigWarningTest(unittest.TestCase):
+    """舊狀態檔的列沒有記設定檔：不讀 forge 時要明說，不能靜默把完成的 lead 當成疑似異常。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.state = os.path.join(self.tmp, "state.json")
+        t = running()
+        t.save(self.state)
+
+    def test_status_refresh_warns_about_rows_without_config(self):
+        err = _io.StringIO()
+        with redirect_stdout(_io.StringIO()), redirect_stderr(err):
+            coordinator.main(["status", "--state", self.state, "--refresh"], run=FakeHerdr([lead_agent()]), now=500)
+        self.assertIn("#7", err.getvalue())
+        self.assertIn("--config", err.getvalue())
+
+    def test_dashboard_warns_about_rows_without_config(self):
+        err = _io.StringIO()
+        with redirect_stdout(_io.StringIO()), redirect_stderr(err):
+            coordinator.main(["dashboard", "--state", self.state, "--box", self.tmp, "--once", "--no-desktop"],
+                             run=FakeHerdr([lead_agent()]), now=500)
+        self.assertIn("#7", err.getvalue())
+        self.assertIn("--config", err.getvalue())
+
+
+
 if __name__ == "__main__":
     unittest.main()
