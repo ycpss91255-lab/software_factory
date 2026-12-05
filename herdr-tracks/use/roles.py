@@ -94,12 +94,22 @@ def validate_session_name(name):
     return name
 
 
-DEFAULT_COORDINATOR = "coordinator"
+COORDINATOR_REQUIRED = ("設定缺少 [coordinator] name：coordinator 以 claude -n <name> 啟動，lead 的 session message 送到這個名稱；"
+                        "不猜預設名稱（猜錯會送到不存在的 session，#380）")
 
 
 def coordinator_session(cfg):
-    """[coordinator] name（coordinator 以 claude -n <name> 啟動的 session 名稱，#380）；沒寫用 DEFAULT_COORDINATOR，不合法丟 ValueError。"""
-    return validate_session_name(_coordinator_table(cfg).get("name", DEFAULT_COORDINATOR))
+    """[coordinator] name（coordinator 以 claude -n <name> 啟動的 session 名稱，#380）；沒寫回 None（派工與啟動 lead 時必填），
+    不合法丟 ValueError。"""
+    name = _coordinator_table(cfg).get("name")
+    return None if name is None else validate_session_name(name)
+
+
+def require_coordinator(name):
+    """派工或啟動 lead 時必須有 coordinator 的 session 名稱；沒有就丟 ValueError（訊息指名 [coordinator] name）。"""
+    if not name:
+        raise ValueError(COORDINATOR_REQUIRED)
+    return validate_session_name(name)
 
 
 def check_vendor(cfg):

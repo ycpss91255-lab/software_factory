@@ -691,7 +691,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     d.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
-                   help="已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準（status --refresh）；保留旗標只為相容（給了只警告）")
+                   help="已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380）；保留旗標只為相容（給了只警告）")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
     w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
     w.add_argument("--issue", type=int, required=True)
@@ -783,7 +783,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             gh_user = resolved["accounts"].get("lead")
             if not gh_user:
                 raise ValueError("設定缺少 lead 帳號")
-            coord = resolved["coordinator"]   # lead 的 session message 收件者（#380）：[coordinator] name，沒寫為 coordinator
+            coord = roles.require_coordinator(resolved["coordinator"])   # lead 的 session message 收件者（#380），必填
             sandbox.load_config(cfg)      # [sandbox] 有誤就是設定錯誤（#280）
         except (OSError, ValueError) as e:
             _emit({"error": f"設定檔有誤：{e}"})
@@ -797,8 +797,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit(use_check.blocked_payload(pre))
             return rc
         if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再傳給 lead，只警告
-            print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準（status --refresh）",
-                  file=sys.stderr)
+            print("警告：--coordinator 已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380），"
+                  "這個旗標的值不生效", file=sys.stderr)
         rc, sbx = sandbox.gate(cfg, a.ws)     # 沙箱預檢（#280）：失敗一律停止，記為被擋並通知，不降級為無沙箱、不啟動 lead
         if rc:
             t.blocked(a.issue, ts)

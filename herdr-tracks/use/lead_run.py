@@ -122,6 +122,18 @@ class DriveFailed(RuntimeError):
     pass
 
 
+# 下層畫面（#380）：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）立即上報；認不得的可能是啟動或重繪中的暫時畫面，
+# 同一畫面跨多次輪詢持續 UNRECOGNISED_GRACE_S 秒才上報，之前回結束碼 4（lead 稍候重跑）
+HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
+UNRECOGNISED_GRACE_S = 90
+
+
+def screen_key(screen):
+    """畫面比對鍵：去掉行尾空白與頭尾空行後的雜湊（只差重繪空白視為同一畫面）。"""
+    norm = "\n".join(x.rstrip() for x in (screen or "").strip().splitlines())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
 class WorkerNeedsHuman(DriveFailed):
     """下層 agent（builder、tester、reviewer、researcher）停在需要人的畫面（信任、登入、工作目錄外讀取…，#380）：
     使用者只與 coordinator 和 lead 互動，不操作下層 pane；這是規則或工具缺陷，verify 以 coordinator_decision 上報（needs-coordinator）。"""
@@ -399,6 +411,8 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         rc, data = self.parse_drive(*self.drive(argv))
+        if rc != 3:
+            self._screen_seen(name, None)
         if rc == 0:
             return data["result"]   # 階段結束只寫交接，不關 agent；整組在 PR 合併或關閉後由收尾一次關閉（#233）。
             # 例外：每輪 review 開始前，lead 先關閉上一輪的 reviewer 與 tester 再啟動全新的（#247，round_restart.start_round）
@@ -407,11 +421,32 @@ class Runner:
             # approve_cmd 只給 approvals 認得的畫面（同一個 parse_prompt，#346）；認不得的（信任、登入…）不交給使用者，以 needs-coordinator 上報（#380）
             if approvals.parse_prompt(scr) is not None:
                 raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
-            raise WorkerNeedsHuman(f"{name} 停在需要人介入的畫面（{data.get('reason', 'unknown')}）；下層需要人介入屬規則或工具缺陷，"
-                                   f"不請使用者操作下層 pane（#380）。補法：{data.get('hint', '')}\n{scr[-800:]}")
+            reason, hint = data.get("reason") or "unknown", data.get("hint", "")
+            since = self._screen_seen(name, scr)
+            if reason in HUMAN_SCREEN_REASONS or since >= UNRECOGNISED_GRACE_S:
+                raise WorkerNeedsHuman(f"{name} 停在需要人介入的畫面（{reason}"
+                                       f"{'' if reason in HUMAN_SCREEN_REASONS else f'，同一畫面已持續 {int(since)} 秒'}）；"
+                                       f"下層需要人介入屬規則或工具缺陷，不請使用者操作下層 pane（#380）。補法：{hint}\n{scr[-800:]}")
+            raise Waiting("blocked", f"{reason}：{hint}（畫面暫時無法辨識：稍候以相同指令重跑；同一畫面持續 {UNRECOGNISED_GRACE_S} 秒"
+                                     f"以上就以 needs-coordinator 上報，#380）\n{scr}")
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def _screen_seen(self, name, screen):
+        """記錄 name 目前停住的畫面（狀態檔 blocked_screens，跨多次 lead_run 輪詢）；回傳同一畫面已持續的秒數（新畫面為 0）。
+        screen 為 None 表示不再停住，清掉記錄。"""
+        st = round_restart.read_state(self.box, self.n)
+        seen = st.get("blocked_screens") if isinstance(st.get("blocked_screens"), dict) else {}
+        if screen is None:
+            if name in seen:
+                round_restart.update_state(self.box, self.n, blocked_screens={k: v for k, v in seen.items() if k != name})
+            return 0
+        now, key, rec = self.clock(), screen_key(screen), seen.get(name)
+        if isinstance(rec, dict) and rec.get("key") == key and isinstance(rec.get("since"), (int, float)):
+            return max(0, now - rec["since"])
+        round_restart.update_state(self.box, self.n, blocked_screens={**seen, name: {"key": key, "since": now}})
+        return 0
 
     @staticmethod
     def parse_drive(rc, out, err=""):
@@ -1302,7 +1337,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
-                    help="已不使用（#371）：lead 不回傳 coordinator，完成與上報只寫到 forge；保留旗標只為相容舊指令（給了只警告）")
+                    help="已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380）；保留旗標只為相容舊指令（給了只警告）")
     ap.add_argument("--report-file", dest="ignored_report_file", metavar="PATH",
                     help="已不使用（#371）：不再寫回報檔（狀態以 forge 為準）；保留旗標只為相容舊指令（給了只警告）")
     ap.add_argument("--ignore-pr", type=int, action="append", default=[], metavar="N",
@@ -1322,7 +1357,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--dry-run", action="store_true", help="只印出計畫，不啟動任何 agent、不碰 GitHub")
     a = ap.parse_args(argv)
     if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再通知，只警告
-        print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準", file=sys.stderr)
+        print("警告：--coordinator 已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380），"
+              "這個旗標的值不生效", file=sys.stderr)
     if a.ignored_report_file is not None:   # 舊指令相容（#371）：不再寫回報檔，只警告
         print("警告：--report-file 已不使用（#371）：不再寫回報檔，狀態以 forge 為準", file=sys.stderr)
 
