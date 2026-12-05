@@ -104,6 +104,17 @@ class LeadStopPointTest(unittest.TestCase):
         lead.run_issue(7, io, max_failures=0)
         self.assertEqual(labels(io), [COORD])
 
+    def test_an_unexpected_exception_is_needs_coordinator(self):
+        """未預期的例外是工具缺陷，由 coordinator 分流，不交給人（#367）。"""
+        class Boom(LeadFakeIO):
+            def verify(self, issue):
+                raise RuntimeError("boom")
+        io = Boom([])
+        res = lead.run_issue_safe(7, io, err=__import__("io").StringIO())
+        self.assertEqual(res["status"], "blocked")
+        self.assertEqual(labels(io), [COORD])
+        self.assertTrue(res["report"].startswith(COORD))
+
     def test_a_blocker_carries_its_reason_into_the_escalation(self):
         self.assertEqual(escalated_label({"blocker": "x", "reason": "coordinator_decision"}), COORD)
         self.assertEqual(escalated_label({"blocker": "x", "reason": "unrecoverable"}), HUMAN)

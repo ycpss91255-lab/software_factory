@@ -166,7 +166,7 @@ class RunIssueSafeTest(unittest.TestCase):
         self.assertIn("RuntimeError", err)
         self.assertEqual(len(io.comments), 1)
         self.assertIn("RuntimeError", io.comments[0])
-        self.assertIn(("label", "ready-for-human"), io.log)
+        self.assertIn(("label", "needs-coordinator"), io.log)   # 工具缺陷由 coordinator 分流（#367）
         self.assertTrue(any(isinstance(x, tuple) and x[0] == "notify" for x in io.log))
 
     def test_exception_message_with_pii_is_not_posted(self):
