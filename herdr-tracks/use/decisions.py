@@ -23,8 +23,8 @@ KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "
 AUTHORITY = {
     "admin": set(KINDS),
     "supervisor": {"approve", "reject", "return"},
-    # coordinator（#377）：依 contract 決定（接受偏離、判定 contract 疑義），破壞性操作與合併仍由 owner 決定
-    "coordinator": {"approve", "reject", "return", "skip", "scope_change", "seam_change"},
+    # coordinator（#377）：與 supervisor 相同，只能單次批准、拒絕、退回；跳過、範圍與 seam 變更（#121）、破壞性操作、合併由 owner 決定
+    "coordinator": {"approve", "reject", "return"},
     "builder": set(), "tester": set(), "reviewer": set(), "researcher": set(),
 }
 _TITLE_WHO = {"admin": "owner"}
