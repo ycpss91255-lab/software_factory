@@ -18,8 +18,12 @@ GIT_VALUE_OPTIONS = {
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
 WRAPPER_OPTIONS = {
     "command": set(),
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
     "nohup": set(),
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "time": {"-f", "--format", "-o", "--output"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
     "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
              "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
     "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
@@ -119,6 +123,8 @@ def _unwrap(words):
                 return []
             if flag in WRAPPER_OPTIONS[wrapper]:
                 i += 1
+        if wrapper == "timeout":
+            i += 1
         words = _canon_tokens(shlex.join(words[i:]))
     return words
 
@@ -177,7 +183,11 @@ def _decide(command, depth):
         words = _unwrap(_canon_tokens(segment))
         if not words:
             continue
-        if os.path.basename(words[0]) in {"bash", "sh"}:
+        if words[0] == "eval":
+            verdict, reason = _decide(" ".join(words[1:]), depth + 1)
+            if verdict == "deny":
+                return verdict, reason
+        if os.path.basename(words[0]) in {"bash", "sh", "zsh", "dash"}:
             for i, option in enumerate(words[1:], start=1):
                 if option == "--" or not option.startswith("-"):
                     break
