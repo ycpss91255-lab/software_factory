@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse 的 Git 與 GitHub 保護範本。"""
+from fnmatch import fnmatchcase
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from policy import _canon_tokens, _mask_data, _split
+
+GIT_VALUE_OPTIONS = {
+    "-c", "-C", "--git-dir", "--work-tree", "--namespace",
+    "--config-env", "--super-prefix", "--attr-source",
+}
+PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option", "-o"}
+PUSH_FORCE_OPTIONS = {"--force", "--force-with-lease", "--force-if-includes"}
+PUSH_BATCH_OPTIONS = {"--all", "--branches", "--mirror"}
+SHELL_REDIRECTION = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""")
+WRAPPER_OPTIONS = {
+    "command": set(),
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
+    "nohup": set(),
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "time": {"-f", "--format", "-o", "--output"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
+             "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T", "--command-timeout"},
+    "xargs": {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "--max-lines",
+              "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars", "--replace"},
+}
+MAX_SHELL_DEPTH = 12
+SHELL_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "!"}
+API_VALUE_OPTIONS = {
+    "-H", "--header", "-q", "--jq", "-t", "--template",
+    "--cache", "--hostname", "-p", "--preview",
+}
+PROTECTED_API_PATH = re.compile(
+    r"^/?(?:repos/[^/]+/[^/]+|orgs/[^/]+)/"
+    r"(?:rulesets|settings|branches/[^/]+/protection)(?:/|$)"
+)
+
+
+def _git_args(args):
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] in GIT_VALUE_OPTIONS else 1:]
+    return args
+
+
+def _check_push(args):
+    positional = []
+    explicit_remote = False
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            positional.extend(options)
+            break
+        flag, equals, _ = arg.partition("=")
+        if flag == "--rep":
+            flag = "--repo"
+        if flag in PUSH_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            explicit_remote |= flag == "--repo"
+        elif (flag.startswith("--") and any(
+            option.startswith(flag) for option in PUSH_FORCE_OPTIONS
+        )) or (
+            flag.startswith("-") and not flag.startswith("--") and "f" in flag.split("o", 1)[0]
+        ):
+            return "deny", "禁止強制推送"
+        elif flag.startswith("--") and any(
+            option.startswith(flag) for option in PUSH_BATCH_OPTIONS
+        ):
+            return "deny", "禁止可能包含主線的批次推送"
+        elif not arg.startswith("-"):
+            positional.append(arg)
+
+    refspecs = iter(positional if explicit_remote else positional[1:])
+    for refspec in refspecs:
+        if "$" in refspec or "__substitution__" in refspec:
+            return "deny", "無法解析推送目標的 Shell 展開"
+        if refspec == "tag":
+            next(refspecs, None)
+            continue
+        if refspec.startswith("+"):
+            return "deny", "禁止強制推送"
+        if refspec == ":":
+            return "deny", "禁止可能包含主線的批次推送"
+        destination = refspec.rsplit(":", 1)[-1]
+        if destination.startswith("refs/heads/"):
+            destination = destination.removeprefix("refs/heads/")
+        else:
+            destination = destination.removeprefix("heads/")
+        if any(fnmatchcase(branch, destination) for branch in ("agent", "main")):
+            return "deny", "禁止直接推送到主線"
+    return "allow", ""
+
+
+def _check_api(args):
+    options = iter(args)
+    for arg in options:
+        flag, equals, value = arg.partition("=")
+        if flag in API_VALUE_OPTIONS:
+            if not equals:
+                next(options, None)
+            continue
+        if flag in {"--field", "--raw-field", "--input"} or arg.startswith(("-f", "-F")):
+            return "deny", "gh api 只允許唯讀查詢"
+        path = arg.split("?", 1)[0]
+        path = re.sub(r"^https://[^/]+/(?:api/v3/)?", "", path)
+        if PROTECTED_API_PATH.match(path):
+            return "deny", "禁止存取 ruleset、分支保護或設定端點"
+        if flag in {"-X", "--method"}:
+            method = value if equals else next(options, "")
+        elif flag.startswith("-X"):
+            method = flag[2:]
+        else:
+            continue
+        if method.upper() in {"PATCH", "PUT", "DELETE", "POST"}:
+            return "deny", "gh api 只允許唯讀查詢"
+    return "allow", ""
+
+
+def _unwrap(words):
+    while words and os.path.basename(words[0]) in WRAPPER_OPTIONS:
+        wrapper = os.path.basename(words[0])
+        i = 1
+        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+            flag = words[i]
+            i += 1
+            if flag == "--":
+                break
+            if wrapper == "command" and flag in {"-v", "-V"}:
+                return []
+            if flag in WRAPPER_OPTIONS[wrapper]:
+                i += 1
+        if wrapper == "timeout":
+            i += 1
+        words = _canon_tokens(shlex.join(words[i:]))
+    return words
+
+
+def _substitutions(command, start=0, end=None, depth=0):
+    """分離會執行的命令替換，保留外層指令的引號及其他文字。"""
+    if depth > MAX_SHELL_DEPTH:
+        raise ValueError("命令替換層數超過檢查上限")
+    quote = None
+    outer, nested = [], []
+    i = start
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            outer.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote is None and char == end:
+            return "".join(outer), nested, i + 1
+        if quote != "'" and (char == "`" or command.startswith("$(", i)):
+            closer = "`" if char == "`" else ")"
+            offset = 1 if char == "`" else 2
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1)
+            nested.extend(children)
+            nested.append(body)
+            outer.append("__substitution__")
+            continue
+        if quote is None:
+            if char in "'\"":
+                quote = char
+            elif char in "(){}" and (
+                char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
+            ):
+                raise ValueError("含不支援的 Shell 群組語法")
+        elif char == quote:
+            quote = None
+        outer.append(char)
+        i += 1
+    if end is not None:
+        raise ValueError("無法解析命令替換")
+    return "".join(outer), nested, i
+
+
+def _pr_args(args):
+    while args:
+        option = args[0]
+        if option in {"-R", "--repo"}:
+            args = args[2:]
+        elif option.startswith(("-R", "--repo=")):
+            args = args[1:]
+        else:
+            break
+    return args
+
+
+def _decide(command, depth):
+    if depth > MAX_SHELL_DEPTH:
+        return "deny", "Shell 指令巢狀層數超過檢查上限"
+    try:
+        outer, nested, _ = _substitutions(_mask_data(command))
+    except ValueError as error:
+        return "deny", str(error)
+    for body in nested:
+        verdict, reason = _decide(body, depth + 1)
+        if verdict == "deny":
+            return verdict, reason
+    for segment in _split(outer):
+        words = _canon_tokens(segment)
+        while words and words[0] in SHELL_PREFIXES:
+            words = _canon_tokens(shlex.join(words[1:]))
+        words = _unwrap(words)
+        if not words:
+            continue
+        if "$" in words[0] or "__substitution__" in words[0]:
+            return "deny", "無法解析指令名稱的 Shell 展開"
+        if words[0] == "eval":
+            verdict, reason = _decide(" ".join(words[1:]), depth + 1)
+            if verdict == "deny":
+                return verdict, reason
+        if os.path.basename(words[0]) in {"bash", "sh", "zsh", "dash"}:
+            for i, option in enumerate(words[1:], start=1):
+                if option == "--" or not option.startswith("-"):
+                    break
+                if not option.startswith("--") and "c" in option[1:] and i + 1 < len(words):
+                    verdict, reason = _decide(words[i + 1], depth + 1)
+                    if verdict == "deny":
+                        return verdict, reason
+                    break
+        if words[0] == "gh" and words[1:2] == ["pr"]:
+            args = _pr_args(words[2:])
+            if args[:1] == ["merge"] and any(
+                word.partition("=")[0] == "--admin" for word in args[1:]
+            ):
+                return "deny", "禁止使用 --admin 合併 PR"
+        if words[0] == "gh" and words[1:2] == ["api"]:
+            verdict, reason = _check_api(words[2:])
+            if verdict == "deny":
+                return verdict, reason
+        if os.path.basename(words[0]) == "git":
+            args = _git_args(words[1:])
+            if args[:1] == ["push"]:
+                if any(match.group(1) for match in SHELL_REDIRECTION.finditer(segment)):
+                    return "deny", "無法解析含 Shell 重新導向的推送"
+                verdict, reason = _check_push(args[1:])
+                if verdict == "deny":
+                    return verdict, reason
+    return "allow", ""
+
+
+def decide(command):
+    """回傳 (allow 或 deny, 不含指令內容的理由)。"""
+    return _decide(command, 0)
+
+
+def main():
+    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
+        return 0
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return 0
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return 0
+    verdict, reason = decide(command)
+    if verdict == "deny":
+        print("已擋下：" + reason, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
