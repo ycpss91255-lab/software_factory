@@ -128,7 +128,6 @@ def _substitutions(command, start=0, end=None, depth=0):
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("命令替換層數超過檢查上限")
     quote = None
-    groups = 0
     outer, nested = [], []
     i = start
     while i < len(command):
@@ -137,7 +136,7 @@ def _substitutions(command, start=0, end=None, depth=0):
             outer.append(command[i:i + 2])
             i += 2
             continue
-        if quote is None and char == end and not groups:
+        if quote is None and char == end:
             return "".join(outer), nested, i + 1
         if quote != "'" and (char == "`" or command.startswith("$(", i)):
             closer = "`" if char == "`" else ")"
@@ -150,10 +149,8 @@ def _substitutions(command, start=0, end=None, depth=0):
         if quote is None:
             if char in "'\"":
                 quote = char
-            elif end == ")" and char == "(":
-                groups += 1
-            elif end == ")" and char == ")":
-                groups -= 1
+            elif end is not None and char in "()":
+                raise ValueError("命令替換含不支援的 Shell 群組語法")
         elif char == quote:
             quote = None
         outer.append(char)
