@@ -530,6 +530,18 @@ class Runner:
         return ("【已記錄的決定（lead 依使用者決定記錄於 issue，依時間由舊到新）】\n"
                 "先前的上報已由使用者決定；依下列決定繼續，不再就同一件事回報 blocked_real：\n" + items)
 
+    def _review_context(self, found, snap, keep=5, limit=1500):
+        """有信任決定時附給 reviewer 與 tester 的內容（#358）：決定全文與 PR 最新幾則留言，讓 reviewer 判斷只改 PR 說明的修正。
+        沒有決定回空字串（任務不變）。"""
+        if not found:
+            return ""
+        notes = [c for c in (snap or {}).get("comments") or [] if isinstance(c, dict) and str(c.get("body") or "").strip()][-keep:]
+        lines = [self._decision_text(found), "", "依決定審查：決定不要求改程式碼時，不要求新的 commit，以 PR 最新留言判斷是否已照決定處理。"]
+        if notes:
+            lines += ["【PR 最新留言（由舊到新）】"]
+            lines += [f"- {c.get('author') or '?'}：" + str(c["body"]).strip()[:limit].replace("\n", "\n  ") for c in notes]
+        return "\n".join(lines)
+
     def build_task(self, feedback=None):
         found = self.owner_decisions()   # 決定納入任務文字：有新決定 → task hash 改變 → herdr_drive 重新派工；沒有 → 沿用結果
         self.ctx["decision_ids"] = [d for _, d, _ in found]
@@ -558,6 +570,8 @@ class Runner:
         if self.ctx.get("head"):   # 審查對象綁 head（#355）：head 或 patch-id 一變，任務 hash 就變，herdr_drive 不會回傳舊結果
             common += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                        "交接留言的 head_sha 填它；PR head 已不是它就停止並回報，不沿用先前的結果。\n")
+        if self.ctx.get("review_context"):
+            common += self.ctx["review_context"] + "\n"
         if axis == "spec":
             return common + ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
                              "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
@@ -675,6 +689,9 @@ class Runner:
             self.ctx["verdict_round"] = None
             head = self.ctx["head"] = (binding or {}).get("head_sha") or None
             pid = self.ctx["patch_id"] = self.patch_id()
+            found = self.owner_decisions()   # 決定綁進輪次（#358）：決定內容一變，同一個 head 也開新一輪審查
+            self.ctx["decision"] = round_restart.decision_key(found)
+            self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""   # 只隨 owner 決定附上，開輪時記下
             repeat = self._pick_round(head, pid, binding)   # 輪次綁 head（#355）：head 或 patch-id 變了就開新一輪，不看行程內的計數
             if repeat:
                 return repeat
@@ -701,7 +718,8 @@ class Runner:
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap))
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
-                                         suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head)
+                                         suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
+                                         decision=self.ctx.get("decision"))
             self.ctx["verdict_round"] = rnd
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
         except DriveFailed as e:
@@ -723,10 +741,12 @@ class Runner:
         對象不同（含沒有 head 的舊記錄）：開新一輪＝最近一輪 + 1，舊結果一律不沿用。"""
         if not head:
             return None
-        last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        state = round_restart.read_state(self.box, self.n)
+        last, rec = round_restart.last_round(state)
         if not last:
             return None
-        if not round_restart.same_target(rec, self.ctx["pr"], head, pid):
+        stale = isinstance(rec.get("verdict"), dict) and not round_restart.verdict_trusted(state, last)   # 結果沿用自缺 head 的輪次（#358）
+        if stale or not round_restart.same_target(rec, self.ctx["pr"], head, pid, self.ctx.get("decision")):
             self.ctx["round"] = last + 1
             return None
         self.ctx["round"] = last
@@ -766,13 +786,14 @@ class Runner:
             return self._reused_result(cur["verdict"], binding)
         if cur.get("restarted"):
             return None
-        found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid)
+        found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid, self.ctx.get("decision"))
         if not found:
             return None
         prev, v = found
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
-                                     pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"))
+                                     pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
+                                     decision=self.ctx.get("decision"))
         self.ctx["verdict_round"] = rnd
         try:
             self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"],
@@ -833,11 +854,17 @@ class Runner:
         if problems:
             raise RestartFailed("；".join(problems))
         target = {"pr": pr, "head": self.ctx["head"], "patch_id": self.ctx.get("patch_id")} if self.ctx.get("head") else None
+        if target and self.ctx.get("decision"):   # 決定與附給 reviewer 的內容一併記入本輪（#358）；重跑接續本輪時用記下的那份，任務不變
+            target.update(decision=self.ctx["decision"], review_context=self.ctx.get("review_context") or "")
         info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
                                          workspace=self.workspace, target=target)
-        problems = round_restart.sequence_problems(round_restart.read_state(self.box, self.n))
+        state = round_restart.read_state(self.box, self.n)
+        problems = round_restart.sequence_problems(state)
         if problems:
             raise RestartFailed("；".join(problems))
+        frozen = round_restart.round_record(state, rnd).get("review_context")
+        if isinstance(frozen, str):
+            self.ctx["review_context"] = frozen
         if info["resumed"] or floor >= rnd:
             return rnd, steps
         try:

@@ -10,6 +10,7 @@
 識別（spec-r2 這種）不含 agent CLI 名稱（#24）；第 1 輪沿用原本的名稱 i<n>-<cli>-review-spec，第 2 輪起名稱加 -r<輪次>。
 herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的。
 """
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,10 @@ import team_layout  # noqa: E402
 
 class RestartFailed(Exception):
     """舊 agent 關不掉、或偵測到沿用上一輪：不派工，由 lead 上報 ready-for-human。"""
+
+
+class RoundImmutable(RestartFailed):
+    """試圖改寫既有輪次的審查對象（PR、head、patch-id、決定）或已記錄的結果（#358）：不寫入，由 lead 上報。"""
 
 
 AXES = ("spec", "standards", "tester")
@@ -286,19 +291,52 @@ def patch_id(cwd, base_ref, head="HEAD"):
     return out[0] if out else None
 
 
-def reusable_verdict(state, rnd, pr, pid):
-    """rnd 之前最近一輪有審查結果的記錄，PR 與 patch-id 都相同就回傳 (輪次, 結果)；否則 None。
-    只看最近一輪：內容改過又改回去，仍要重審。patch-id 是 None（算不出來）一律不沿用。"""
+def reusable_verdict(state, rnd, pr, pid, decision=None):
+    """rnd 之前最近一輪有審查結果的記錄，PR、patch-id 與決定（decision_key）都相同就回傳 (輪次, 結果)；否則 None。
+    只看最近一輪：內容改過又改回去，仍要重審。patch-id 是 None（算不出來）一律不沿用。
+    與 same_target 一致（#358）：該輪記錄沒有 head（修正前寫下的）、或沿用來源一路上有缺 head 的輪次，一律不沿用。"""
     if not pid:
         return None
     for prnd, rec in _previous(state, rnd):
         verdict = rec.get("verdict")
         if not isinstance(verdict, dict):
             continue
-        if rec.get("pr") == pr and rec.get("patch_id") == pid and verdict.get("review") in ("pass", "return"):
+        if (rec.get("pr") == pr and rec.get("patch_id") == pid and rec.get("decision") == decision
+                and verdict_trusted(state, prnd) and verdict.get("review") in ("pass", "return")):
             return prnd, verdict
         return None
     return None
+
+
+def verdict_trusted(state, rnd):
+    """該輪的結果是否綁定在明確的 head 上（#358）：該輪與沿用來源（reused_from 一路往回）都要有 head。
+    修正前寫下的輪次沒有 head，它的 patch-id 可能已被改寫，不能當作「內容沒有改變」的依據。"""
+    seen = set()
+    while True:
+        rec = round_record(state, rnd)
+        if not rec.get("head"):
+            return False
+        src = rec.get("reused_from")
+        if src is None:
+            return True
+        if src in seen:
+            return False
+        seen.add(src)
+        rnd = src
+
+
+OWNER_DECISION_PREFIX = "owner-"   # lead_io.record_owner_decision 的標記 id 前綴
+
+
+def decision_key(found):
+    """owner 決定（--decision 記下的 [decision:owner-<hash>]）的內容雜湊（#358）；沒有回 None。
+    記入輪次記錄：決定一變，同一個 head 也要開新一輪審查；同一組決定重跑不重開。
+    lead 自己記錄的決定（合併前的 approve 等）不算：否則 head 不變也會重開審查，重回空轉。"""
+    owner = [(d, body) for _, d, body in found or () if str(d).startswith(OWNER_DECISION_PREFIX)]
+    if not owner:
+        return None
+    text = "\n\0".join(f"{d}\n{body}" for d, body in owner)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def round_record(state, rnd):
@@ -306,17 +344,33 @@ def round_record(state, rnd):
     return rec if isinstance(rec, dict) else {}
 
 
-def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None):
-    """把該輪的 PR、head（#355）、patch-id 與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。"""
+_TARGET_KEYS = ("pr", "head", "patch_id", "decision")
+
+
+def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
+                   decision=None):
+    """把該輪的 PR、head（#355）、patch-id、決定與審查結果合併寫入狀態檔的輪次記錄（agent 記錄與 fix_rounds 原樣保留）。
+    既有欄位不可變（#358）：該輪已有結果時只能寫入完全相同的內容；開輪時寫下的審查對象不得改成別的值。違反就丟 RoundImmutable、不寫入。"""
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
+    new = {"pr": pr, "patch_id": pid,
+           "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
+                       "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
     if head:
-        rec["head"] = head
-    rec.update(pr=pr, patch_id=pid, verdict={"review": "pass" if passed else "return", "feedback": feedback or "",
-                                             "suggestions": list(suggestions), "pre_existing": list(pre_existing)})
+        new["head"] = head
+    if decision:
+        new["decision"] = decision
     if reused_from is not None:
-        rec["reused_from"] = reused_from
+        new["reused_from"] = reused_from
+    if isinstance(rec.get("verdict"), dict):
+        changed = sorted(k for k in set(new) | {k for k in _TARGET_KEYS + ("reused_from",) if k in rec}
+                         if rec.get(k) != new.get(k))
+    else:
+        changed = sorted(k for k in new if k in rec and rec[k] != new[k])
+    if changed:
+        raise RoundImmutable(f"第 {rnd} 輪的記錄已存在，不得改寫（{'、'.join(changed)}）；每輪的審查對象與結果寫入後不可變")
+    rec.update(new)
     rounds[str(rnd)] = rec
     update_state(box, issue, rounds=rounds)
     return rec
@@ -342,10 +396,11 @@ def last_round(state):
     return (max(keys), _rounds(state)[str(max(keys))]) if keys else (0, {})
 
 
-def same_target(rec, pr, head, pid):
-    """該輪記錄的審查對象是否就是目前的 PR head：PR、head SHA 與 patch-id 都相同才算。
+def same_target(rec, pr, head, pid, decision=None):
+    """該輪記錄的審查對象是否就是目前的 PR head：PR、head SHA、patch-id 與決定（decision_key，#358）都相同才算。
     記錄沒有 head（修正前寫下的狀態檔）或目前讀不到 head 一律不算，視為過期，開新一輪。"""
-    return bool(head) and rec.get("head") == head and rec.get("pr") in (None, pr) and rec.get("patch_id") == pid
+    return (bool(head) and rec.get("head") == head and rec.get("pr") in (None, pr) and rec.get("patch_id") == pid
+            and rec.get("decision") == decision)
 
 
 def mark_fix(box, issue, rnd, feedback, done):

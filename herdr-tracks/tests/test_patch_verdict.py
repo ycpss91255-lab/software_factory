@@ -140,8 +140,9 @@ def state(*rounds):
     return {"rounds": {str(k): v for k, v in rounds}}
 
 
-def done(pid, review="pass", pr=12, feedback=""):
-    return {"pr": pr, "patch_id": pid, "verdict": {"review": review, "feedback": feedback}}
+def done(pid, review="pass", pr=12, feedback="", head="h" * 40):
+    """有結果的一輪；記錄要有 head 才可沿用（#358），沒有 head 的舊記錄見 test_verdict_reuse。"""
+    return {"pr": pr, "head": head, "patch_id": pid, "verdict": {"review": review, "feedback": feedback}}
 
 
 class ReusableVerdictTest(unittest.TestCase):
@@ -180,6 +181,12 @@ class ReusableVerdictTest(unittest.TestCase):
         self.assertEqual((st["rounds"]["1"]["pr"], st["rounds"]["1"]["patch_id"]), (12, "p1"))
 
 
+def bind(s, head):
+    """假 PR 綁定（#313）：head 取 s.head，測試改 s.head 代表 PR 有了新的 commit。"""
+    s.head = head
+    s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": s.head, "head_ref": "feat/7-demo"}
+
+
 def ids(*values):
     seq = list(values)
     return lambda: seq.pop(0) if len(seq) > 1 else seq[0]
@@ -187,19 +194,22 @@ def ids(*values):
 
 class RunnerReuseTest(unittest.TestCase):
     def returned_then(self, *pids, **kw):
+        """第 1 輪（head a…）退回；修正後 head 換成 b…（例如只 merge 了基底），patch-id 依 pids。"""
         s = Setup(patch_id_fn=ids(*pids), **kw)
+        bind(s, "a" * 40)
         s.drive.on("review-spec", ok(SPEC_FAIL),
                    ok(finding("spec")))
         first = s.r.verify(7)
         self.assertEqual(first["review"], "return")
         s.r.fix(7, first["feedback"])
+        s.head = "b" * 40
         return s, first
 
     def test_an_unchanged_patch_reuses_the_verdict_and_restarts_nobody(self):
         s, first = self.returned_then("p1")
         closes, calls = len(s.closes()), len(s.drive.calls)
         res = s.r.verify(7)
-        self.assertEqual(res, first)
+        self.assertEqual({**res, "binding": None}, {**first, "binding": None})   # 驗收對象綁本輪的 head，其餘相同
         self.assertEqual(len(s.closes()), closes)
         self.assertEqual([c for c in s.drive.calls[calls:] if "review" in " ".join(c) or "tester" in " ".join(c)], [])
         self.assertNotIn("i7-claude-review-spec-r2", s.live())
@@ -268,6 +278,7 @@ class RunnerReuseTest(unittest.TestCase):
         s, _ = self.returned_then("p1", "p1", "p2")
         s.r.verify(7)          # 第 2 輪沿用
         s.r.fix(7, RETURN)
+        s.head = "c" * 40
         s.r.verify(7)          # 第 3 輪內容變了：重啟，關掉的是第 1 輪的 agent
         self.assertIn("i7-claude-review-spec-r3", s.live())
         retired = rr.read_state(s.box, 7)["rounds"]["3"]["retired"]
@@ -283,6 +294,8 @@ class RunnerGitTest(unittest.TestCase):
         repo = pr_repo()
         s = Setup()
         s.r.wt_path = repo.path
+        s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": repo.git("rev-parse", "HEAD"),
+                                      "head_ref": "feat/7-demo"}
         s.drive.on("review-spec", ok(SPEC_FAIL),
                    ok(finding("spec")))
         self.assertEqual(s.r.verify(7)["review"], "return")
