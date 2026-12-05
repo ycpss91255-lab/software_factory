@@ -107,6 +107,12 @@ class ProtectTests(unittest.TestCase):
         ))
         self.assert_verdicts("allow", ("if true; then printf hello; fi",))
 
+    def test_dynamic_push(self):
+        self.assert_verdicts("deny", (
+            '$c --version', "$'printf' hello", 'git push origin "$branch"',
+        ))
+        self.assert_verdicts("allow", ('printf "%s" "$value"',))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
