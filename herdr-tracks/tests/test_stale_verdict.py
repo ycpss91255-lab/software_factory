@@ -143,6 +143,19 @@ class NewCommitOpensANewRoundTest(unittest.TestCase):
         self.assertNotIn(("fix", p.rounds()["1"]["verdict"]["feedback"]), p.io.log)
         self.assertEqual(p.rounds()["1"]["head"], HEAD_A)
 
+    def test_the_same_feedback_in_a_new_round_is_dispatched_to_the_builder_again(self):
+        p = Pilot()
+        p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
+        p.s.drive.on("review-spec", ok(SPEC_FAIL))   # 第 2 輪的退回文字與第 1 輪逐字相同
+        self.assertEqual(p.process()["status"], "waiting")
+        p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
+        p.head = HEAD_B
+        builds = len(p.tasks("i7-codex-builder"))
+        res = p.process()
+        self.assertEqual(res["status"], "waiting")     # 新一輪的修正要真的交派，不能拿第 1 輪修正的快取結果當完成
+        self.assertEqual(p.fix_rounds(), 2)
+        self.assertEqual(len(p.tasks("i7-codex-builder")) - builds, 2)   # 接續第 1 次修正 + 第 2 輪的新修正
+
     def test_the_builder_still_running_is_awaited_instead_of_rebuilt_or_rereviewed(self):
         p = returned_once()
         builds = len(p.tasks("i7-codex-builder"))
