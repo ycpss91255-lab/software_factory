@@ -85,7 +85,7 @@ class LineFormatTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def test_defaults_pass(self):
         self.assertEqual(roles.load_roles({})["supervise"], "claude")
-        self.assertEqual(roles.coordinator_session({}), "coordinator")
+        self.assertIsNone(roles.coordinator_session({}))   # 不猜預設名稱（#380）：派工時必填
 
     def test_lead_cli_must_be_claude(self):
         for agent in ("codex", "agy", "openai"):
@@ -149,10 +149,37 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(seen["coordinator"], "main")
 
-    def test_dispatch_without_name_uses_default(self):
-        rc, _, seen = self.go("")
-        self.assertEqual(rc, 0)
-        self.assertEqual(seen["coordinator"], roles.DEFAULT_COORDINATOR)
+    def test_dispatch_without_name_is_config_error(self):
+        rc, out, seen = self.go("")
+        self.assertEqual(rc, 1)
+        self.assertIn("[coordinator] name", json.loads(out)["error"])
+        self.assertEqual(seen, {})
+
+    def test_launch_without_name_refuses_before_herdr(self):
+        calls = []
+        with self.assertRaises(ValueError) as cm:
+            lead.launch(7, "cfg.toml", "w1", "/w", "acct", herdr=lambda *a: calls.append(a) or {}, box=tempfile.mkdtemp())
+        self.assertIn("[coordinator] name", str(cm.exception))
+        self.assertEqual(calls, [])
+
+    def test_deprecated_coordinator_flag_points_to_config_key(self):
+        from contextlib import redirect_stderr
+        tmp = tempfile.mkdtemp()
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(BASE_CFG % '[coordinator]\nname="main"\n')
+        complete_marker(tmp + "/p_ws")
+        complete_marker(tmp)
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
+                              "--state", os.path.join(tmp, "s.json"), "--coordinator", "x"],
+                             launcher=lambda *a, **k: "i7-claude-lead", now=1)
+            lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp, "--cwd", tmp, "--dry-run",
+                           "--coordinator", "x"])
+        text = err.getvalue()
+        self.assertEqual(text.count("[coordinator] name"), 2, text)
+        self.assertNotIn("lead 不回傳 coordinator", text)
 
     def test_dispatch_rejects_bad_name(self):
         rc, out, seen = self.go('[coordinator]\nname="i9-claude-lead"\n')
@@ -340,6 +367,11 @@ class LeadPromptTest(unittest.TestCase):
                 self.assertIn("不得以 herdr", text)
                 self.assertNotIn("上報給使用者", text)
 
+    def test_blocked_without_approve_cmd_means_wait_and_rerun(self):
+        text = lead.prompt(7, "/c.toml", cmd="python3 -I x", coordinator="main")
+        self.assertIn("沒有 approve_cmd", text)
+        self.assertIn("稍候", text)
+
     def test_approvals_exit_3_keeps_major_list_for_humans(self):
         text = lead.prompt(7, "/c.toml", cmd="python3 -I x", coordinator="main")
         self.assertIn("重大清單", text)
@@ -371,15 +403,53 @@ class WorkerTest(unittest.TestCase):
         src = inspect.getsource(lead_run.Runner._rules)
         self.assertIn("不得傳 session message（SendMessage）", src)
 
-    def test_worker_human_screen_escalates_not_waiting(self):
+    def runner(self, screens, reason="unknown"):
         r = lead_run.Runner.__new__(lead_run.Runner)
         r.box, r.n, r.ws, r.cwd, r.wt_path = tempfile.mkdtemp(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}
-        r.drive = lambda argv: (3, json.dumps({"reason": "login_required", "hint": "h", "screen": "Please sign in to continue"}))
-        with self.assertRaises(lead_run.WorkerNeedsHuman) as cm:
-            r._step("i7-claude-review-spec", "claude", "rev", "review", "t", {})
-        self.assertIsInstance(cm.exception, lead_run.DriveFailed)   # verify／fix 以 coordinator_decision 上報
-        self.assertIn("不請使用者操作下層 pane", str(cm.exception))
+        r.now = 1000.0
+        r.clock = lambda: r.now
+        it = iter(screens)
+        r.drive = lambda argv: (3, json.dumps({"reason": reason, "hint": "補法", "screen": next(it)}))
+        return r
+
+    def step(self, r):
+        return r._step("i7-claude-review-spec", "claude", "rev", "review", "t", {})
+
+    def test_recognised_human_screen_escalates_immediately(self):
+        for reason in ("trust_folder", "login_required", "outside_cwd"):
+            with self.subTest(reason=reason):
+                r = self.runner(["Please sign in to continue"], reason)
+                with self.assertRaises(lead_run.WorkerNeedsHuman) as cm:
+                    self.step(r)
+                self.assertIsInstance(cm.exception, lead_run.DriveFailed)   # verify／fix 以 coordinator_decision 上報
+                self.assertIn("不請使用者操作下層 pane", str(cm.exception))
+
+    def test_unrecognised_screen_waits_then_escalates_when_it_persists(self):
+        r = self.runner(["奇怪的畫面"] * 3)
+        with self.assertRaises(lead_run.Waiting) as cm:   # 第一次看到：可能是啟動或重繪中的暫時畫面
+            self.step(r)
+        self.assertIsNone(cm.exception.approve_cmd)
+        r.now += lead_run.UNRECOGNISED_GRACE_S - 1
+        with self.assertRaises(lead_run.Waiting):
+            self.step(r)
+        r.now += 1
+        with self.assertRaises(lead_run.WorkerNeedsHuman):   # 同一畫面持續達上限
+            self.step(r)
+
+    def test_changed_unrecognised_screen_restarts_the_clock(self):
+        r = self.runner(["畫面 A", "畫面 B", "畫面 B  \n"])
+        with self.assertRaises(lead_run.Waiting):
+            self.step(r)
+        r.now += lead_run.UNRECOGNISED_GRACE_S
+        with self.assertRaises(lead_run.Waiting):   # 換了畫面：重新計時
+            self.step(r)
+        r.now += lead_run.UNRECOGNISED_GRACE_S
+        with self.assertRaises(lead_run.WorkerNeedsHuman):   # 只差行尾空白視為同一畫面
+            self.step(r)
+
+    def test_grace_is_bounded_constant(self):
+        self.assertGreaterEqual(lead_run.UNRECOGNISED_GRACE_S, 60)
 
 
 class PolicyTest(unittest.TestCase):

@@ -82,7 +82,7 @@ class LaunchPathsTest(unittest.TestCase):
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
             return {}
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
+            lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
         start = next(x for x in calls if x[:2] == ("agent", "start"))
         self.assertTrue(settings_off(start[start.index("--") + 1:]), start)
 
@@ -249,9 +249,9 @@ class ClearInputTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep"):
                 if dialog:
                     with self.assertRaises(RuntimeError):
-                        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
+                        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
                 else:
-                    lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=h, sleep=lambda s: None, box=box)
+                    lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
             f = [list(c) for c in calls if c[:2] in (("agent", "send-keys"), ("agent", "prompt"))]
             if dialog:
                 self.assertEqual(f, [])

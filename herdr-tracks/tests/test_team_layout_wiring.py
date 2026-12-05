@@ -105,7 +105,7 @@ class LaunchTest(unittest.TestCase):
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
             return {}
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "w1", "/work/ws/src", "lead-acct", herdr=herdr, sleep=lambda s: None, box=box)
+            lead.launch(7, "cfg.toml", "w1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=herdr, sleep=lambda s: None, box=box)
             with open(tl.table_path(box, 7), encoding="utf-8") as f:
                 self.assertEqual(json.load(f)["slots"]["lead"], "p1")
         creates = [c for c in calls if c[:2] == ("tab", "create")]

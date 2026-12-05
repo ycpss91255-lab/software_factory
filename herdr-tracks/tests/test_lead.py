@@ -78,7 +78,7 @@ class LaunchTest(unittest.TestCase):
     def test_launch_uses_herdr_in_issue_tab(self):
         h = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", herdr=h, model="m", effort="high",
+            lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=h, model="m", effort="high",
                         sleep=lambda s: None, box=box)
         c = h.calls
         create = next(x for x in c if x[:2] == ("tab", "create"))   # 由 team_layout 建立（#271）

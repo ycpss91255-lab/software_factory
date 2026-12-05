@@ -236,7 +236,7 @@ class ConsistencyTest(unittest.TestCase):
 
 
 class LeadRunConsistencyTest(unittest.TestCase):
-    """lead_run 只在 approvals 認得的畫面給 approve_cmd；認不得的 blocked 以 needs-coordinator 上報（#380），不再陷入結束碼 4 的循環。"""
+    """lead_run 只在 approvals 認得的畫面給 approve_cmd；認不得的 blocked 改給歸類補法，不再陷入結束碼 4 的循環。"""
 
     LOGIN = "Please sign in to continue. Run `login` to authenticate."
 
@@ -245,28 +245,26 @@ class LeadRunConsistencyTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def waiting(self, screen, reason="unknown", hint="補法提示"):
-        """approvals 認得的畫面 → Waiting（附 approve_cmd）；認不得的 → WorkerNeedsHuman（#380：不交給使用者，needs-coordinator 上報）。"""
         r, drive, _ = test_lead_run.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)
         drive.on("builder", (3, {"status": "blocked", "reason": reason, "hint": hint, "screen": screen}))
-        with self.assertRaises((lead_run.Waiting, lead_run.WorkerNeedsHuman)) as cm:
+        with self.assertRaises(lead_run.Waiting) as cm:
             r._builder()
         return cm.exception
 
     def test_pilot7_screen_gets_approve_cmd(self):
         self.assertIn("approvals.py handle", self.waiting(PILOT7_SCREEN, "approval_prompt").approve_cmd)
 
-    def test_unrecognized_screen_escalates_with_hint(self):
+    def test_unrecognized_screen_has_no_approve_cmd_and_carries_hint(self):
         for scr in ("s", self.LOGIN, ""):
             w = self.waiting(scr, hint="先登入")
-            self.assertIsInstance(w, lead_run.WorkerNeedsHuman, scr)
-            self.assertIn("先登入", str(w))
+            self.assertIsNone(w.approve_cmd, scr)
+            self.assertIn("先登入", w.detail)
 
     def test_approve_cmd_only_for_screens_approvals_recognizes(self):
         for scr in ConsistencyTest.SCREENS + (edit("/ws/.box/a.md"), edit(""), "s", self.LOGIN):
             w = self.waiting(scr)
-            recognized = approvals.parse_prompt(scr) is not None
-            self.assertEqual(isinstance(w, lead_run.Waiting) and w.approve_cmd is not None, recognized, scr)
+            self.assertEqual(w.approve_cmd is not None, approvals.parse_prompt(scr) is not None, scr)
 
 
 if __name__ == "__main__":
