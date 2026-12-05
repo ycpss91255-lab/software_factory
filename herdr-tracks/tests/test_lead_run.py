@@ -240,14 +240,14 @@ class VerifyTest(unittest.TestCase):
         res = r.verify(7)
         self.assertIn("缺權限", res["blocker"])
 
-    def test_driver_blocked_raises_waiting_with_screen(self):
+    def test_driver_blocked_unrecognized_screen_escalates_to_coordinator(self):
+        # 下層停在需要人的畫面（approvals 認不得）不交給使用者：以 coordinator_decision（needs-coordinator）上報（#380）
         d = FakeDrive()
         d.on("builder", (3, {"status": "blocked", "screen": "Trust this folder?"}))
         r, d, _ = make(self.tmp, drive=d)
-        with self.assertRaises(lead_run.Waiting) as cm:
-            r.verify(7)
-        self.assertEqual(cm.exception.reason, "blocked")
-        self.assertIn("Trust this folder", cm.exception.detail)
+        res = r.verify(7)
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertIn("Trust this folder", res["blocker"])
 
     def test_driver_running_raises_waiting(self):
         d = FakeDrive()
