@@ -49,6 +49,8 @@ import use_check  # noqa: E402
 import wtlayout  # noqa: E402
 import trust  # noqa: E402
 
+TRUST_PY = os.path.abspath(trust.__file__)   # trust.py 在 shared/（#287），以模組實際位置解析，不寫死目錄（#373）
+
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -1127,7 +1129,7 @@ class Runner:
                                     closed_unmerged=self.closed_unmerged, phase=phase,
                                     agents_result=self._agents_result() if phase != "all" else None)
         if self.config:   # 清理時一併移除該 worktree 的信任記錄（#168、#174）
-            argv += ["--trust-script", os.path.join(HERE, "trust.py")]
+            argv += ["--trust-script", TRUST_PY]
         return self.sh(argv, timeout=600)
 
     def close_agents(self, issue):
@@ -1260,7 +1262,7 @@ def src_trust_block(resolved, ws, home):
         return None
     return {"status": "blocked", "reason": "trust_folder",
             "detail": f"{kind} 尚未信任 {src}（lead 的工作目錄）",
-            "hint": f"請 owner 執行：python3 {os.path.join(HERE, 'trust.py')} --role init --ws {ws} --path {src} --kinds {kind}"
+            "hint": f"請 owner 執行：python3 {TRUST_PY} --role init --ws {ws} --path {src} --kinds {kind}"
                     "（先看 dry-run，確認後加 --apply；寫前備份）"}
 
 

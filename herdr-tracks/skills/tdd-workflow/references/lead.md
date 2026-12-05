@@ -136,7 +136,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 設定檔路徑的傳遞（#174）
 - `coordinator.py dispatch` 啟動 lead 時，指令前綴 `HERDR_TRACKS_CONFIG=<設定檔路徑>`（路徑經 shlex.quote，只傳路徑、不傳 token），lead 的 pane 內即可使用。前綴是 POSIX shell 語法；Windows 遠端的 lead 尚不支援（`lead_run.py` 本身不支援 `--machine`）。
 - `lead_run.py` 以自己的 `--config` 為準：呼叫 `worktree-add.sh` 時以 `env HERDR_TRACKS_CONFIG=<--config>` 帶入（`WT_DIR_NAME` 已不再支援，目錄固定為 `worktree/<issue>/<slug>`），不讀取環境中的其他值，也就不會被環境變數覆寫成別的檔案。
-- 清理時 `cleanup.py` 帶 `--trust-script <tools>/trust.py`，移除該 worktree 的信任記錄；沒給 `--config` 就不帶。
+- 清理時 `cleanup.py` 帶 `--trust-script herdr-tracks/shared/trust.py`（以 trust 模組的實際位置解析，#373），移除該 worktree 的信任記錄；沒給 `--config` 就不帶。
 - `[trust] auto_worktrees` 未開啟時，`trust.py --auto-config` 不寫任何信任記錄，只提示「此路徑尚未信任」。
 - 信任分權（#180）：lead 只能對自己建立的 worktree 寫入與移除信任記錄（`worktree-add.sh`、`cleanup.py` 以 `--role lead` 呼叫）；`src` 與工作區根由 owner 的 init 信任。`lead_run.py` 啟動前檢查 `src` 已信任，沒信任就回報 `blocked`（`reason=trust_folder`，結束碼 2）並指向補法，lead 不得自行寫入、也不代按信任提示。
 
