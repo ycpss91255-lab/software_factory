@@ -100,7 +100,9 @@ def _check_api(args):
             continue
         if flag in {"--field", "--raw-field", "--input"} or arg.startswith(("-f", "-F")):
             return "deny", "gh api 只允許唯讀查詢"
-        if PROTECTED_API_PATH.match(arg.split("?", 1)[0]):
+        path = arg.split("?", 1)[0]
+        path = re.sub(r"^https://[^/]+/(?:api/v3/)?", "", path)
+        if PROTECTED_API_PATH.match(path):
             return "deny", "禁止存取 ruleset、分支保護或設定端點"
         if flag in {"-X", "--method"}:
             method = value if equals else next(options, "")
