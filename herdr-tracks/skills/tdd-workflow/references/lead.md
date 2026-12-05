@@ -57,7 +57,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **記錄：** 每輪開始時把審查對象（PR、`head`、`patch_id`）寫入該輪記錄；審查任務文字帶 head 與 patch-id，herdr_drive 的任務 hash 隨之改變，舊結果檔不會被回傳；輪次與沿用的交接區塊 `head_sha` 填該 head。
 - **開新一輪：** 最近一輪的 PR、head、patch-id 任一與目前不同（含沒有 `head` 的舊記錄）就開新一輪（最近一輪 + 1），舊結果一律視為過期。
 - **同一個 head 重跑：** 對象相同且已有結果，回傳該輪結果但不開新一輪、不再計失敗；builder 在同一行程已依該輪回饋回報修完卻沒有新 commit，上報 blocker，不空轉。
-- **失敗次數：** `fix_rounds` 每輪審查結果只計一次（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。
+- **失敗次數：** `fix_rounds` 每輪審查結果只計一次（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。builder 的修正任務帶「第 N 次退回修正」（N＝已計的 `fix_rounds`），新一輪的回饋即使與上一輪逐字相同也會重新交派。
 - **重跑接續：** 該輪的修正已交給 builder 但未完成（`fix.done` 為假），重跑時先以同一份回饋接續 builder，不重建、不重審；狀態檔已有同一個 PR 的審查輪次時續跑從驗收接。
 
 ## 啟動（全部用 herdr）
