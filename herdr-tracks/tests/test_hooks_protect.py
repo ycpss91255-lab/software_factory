@@ -122,6 +122,16 @@ class ProtectTests(unittest.TestCase):
             'gh api https://api.example.invalid/repos/demo/repo/pulls',
         ))
 
+    def test_pr_repo_option(self):
+        self.assert_verdicts("deny", (
+            'gh pr -R demo/repo merge 1 --admin',
+            'gh pr --repo=demo/repo merge 1 --admin',
+        ))
+        self.assert_verdicts("allow", (
+            'gh pr --repo demo/repo merge 1 --merge',
+            'gh pr -R=demo/repo view 1',
+        ))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
