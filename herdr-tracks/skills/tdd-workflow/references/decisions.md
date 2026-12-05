@@ -17,6 +17,7 @@ supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |
 | supervisor | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
+| coordinator（#377） | `approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`（依 contract 決定） | 破壞性操作、合併 |
 | builder、tester、reviewer、researcher | 只提出（留言），不決定 | 一律不可自行放行 |
 
 沒有權限的人做的決定，稽核會標為 `unauthorized`。
@@ -41,6 +42,24 @@ supervisor 決定（2026-12-03）
 ```
 
 `[decision:<id>]` 是稽核用的標記。內容聚焦：決定、理由、依據連結；不貼冗長的對話或輸出。
+
+## coordinator 的決定與問使用者前的查詢（#377）
+使用者與 coordinator 在對話中討論；決定之後，coordinator 以 `coordinator.py decide` 把決定記錄到相關 issue 或 PR，只在對話裡的決定同樣視為沒發生。
+
+```bash
+python3 -I use/coordinator.py decide --config <設定檔> --issue <n> --kind scope_change --basis "<依據：規則、issue 或 contract 位置>" [--by owner] "<決定>"
+```
+
+- 實際決定者寫在標題與標記（#377，程式強制）：`--by` 預設 `coordinator`，留言標題「coordinator 決定（日期）」、標記 `[decision:coordinator-<hash>]`；只有使用者在對話中親自決定的才給 `--by owner`（「owner 決定（日期）」、`[decision:owner-<hash>]`）。`--pr <n>` 留在 PR。以 lead 帳號（coordinator 讀寫 forge 用的帳號）留言；缺 `--basis`、類型不在決定者權限內（coordinator 不能決定 `destructive`、`merge`）或含個資時拒絕，不留言。
+- 轉給 lead 的決定（`lead_run.py --decision`）同樣標明決定者：預設記成 coordinator 決定，只有 `lead_run_command(..., decided_by="owner")`（`--decided-by owner`）才記成 owner 決定。標記只由決定者與決定文字決定，coordinator 先 `decide` 再轉給 lead 時，lead 看到同一個標記就不重貼。
+- 問使用者前先查已決議內容（#377，程式強制）：先跑 `decisions.py lookup <關鍵字>…`（搜尋本 skill 的 `references/`、已關閉 issue 的標題與內文、所有 issue 的決策留言，列出命中位置），再把結果交給 `relay_to_user`（或 `coordinator.py relay --lookup-file`）。缺 lookup 結果、「已查」是空的、沒搜 references 或 issue、關鍵字都不在問題裡就拒絕送出；無命中照送，請求附「已查：…」一行。已決議的事不再問使用者，照決議做並以 `decide` 記錄依據。
+
+```bash
+python3 -I use/decisions.py lookup 紅綠 commit --config <設定檔> > <box>/lookup.json
+python3 -I use/coordinator.py relay --line "needs-decision #<n> <連結>" --question "<要問的事>" --lookup-file <box>/lookup.json
+```
+
+lookup 只比對字面：語意相近但用詞不同的決議查不到，關鍵字由 coordinator 選。
 
 ## 稽核
 收尾前，admin 先取得該 issue 的留言，再稽核：
