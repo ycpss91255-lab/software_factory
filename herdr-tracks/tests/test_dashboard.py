@@ -1,5 +1,6 @@
 """coordinator 長時間運行的看板（#324）：只讀彙整狀態表、階段與輪次、卡住判定、agent 狀態、資源與可展開數；
-狀態變化寫進 <box>/notify.jsonl 並送桌面通知各一次（同一事件不重複；#368 起不再 agent prompt 給 coordinator）；效能指標只追加到 <box>/metrics.jsonl。
+狀態變化只送桌面通知各一次（同一事件不重複；不 agent prompt、不寫 notify.jsonl，main session 不被推送，#368、#371）；
+完成與上報狀態從 forge 讀取（注入的假 forge，#371）；效能指標只追加到 <box>/metrics.jsonl。
 以假狀態檔、假 herdr、假資源測試；抓不到終端機實際排版。"""
 import io
 import json
@@ -65,16 +66,21 @@ class Base(unittest.TestCase):
         t.save(self.state)
         self.dstate = os.path.join(self.box, "dashboard.json")
         self.metrics = os.path.join(self.box, "metrics.jsonl")
+        self.forge, self.sent = {}, []   # 假 forge：issue -> 判讀結果（#371）；sent：每次 tick 送出的通知
 
     def tick(self, h, now, **kw):
         kw.setdefault("desktop", False)
         kw.setdefault("which", lambda name: None)   # 測試不真的呼叫 notify-send
         kw.setdefault("providers", {})
-        return D().tick(self.state, h, now, box=self.box, ws=self.ws, **kw)
+        kw.setdefault("forge", lambda n: self.forge.get(n))
+        text, events = D().tick(self.state, h, now, box=self.box, ws=self.ws, **kw)
+        self.sent += events
+        return text, events
 
-    def report(self, line, n=7):
-        with open(coordinator.report_file_for(self.state, n), "w", encoding="utf-8") as f:
-            f.write(line + "\n")
+    def report(self, line):
+        """forge 上出現交接留言或上報標籤（#371）：`<kind> #<n> <url>`。"""
+        kind, n, url = line.split()
+        self.forge[int(n[1:])] = {"kind": kind, "handoff_url": url, "pr": 12, "pr_state": None}
 
     def result_file(self, name, mtime):
         p = os.path.join(self.box, f"{name}.abcd1234.result.json")
@@ -84,11 +90,13 @@ class Base(unittest.TestCase):
         return p
 
     def notified(self):
-        """寫進事件通道（#368）的看板通知：(issue, reason)。"""
-        import notify_events
-        evs, _ = notify_events.read_new(notify_events.path(self.box), 0)
-        self.assertTrue(all(e["source"] == "dashboard" for e in evs))
-        return [(e["issue"], e["reason"]) for e in evs]
+        """看板送出的通知：(issue, reason)；不寫 notify.jsonl（#371）。"""
+        self.assertFalse(os.path.exists(os.path.join(self.box, "notify.jsonl")))
+        out = []
+        for m in self.sent:
+            head, _, rest = m.partition(" ")
+            out.append((int(head[1:]), rest) if head.startswith("#") and head[1:].isdigit() else (None, m))
+        return out
 
     def metric_lines(self):
         if not os.path.exists(self.metrics):
@@ -101,10 +109,11 @@ class NotifyOnceTest(Base):
     def test_lead_reported_states_are_shown_but_not_notified(self):
         h = FakeHerdr()
         self.tick(h, 1100, desktop=True)               # 第一次：只建立基準
-        for line, state in (("needs-decision #7 " + URL, "需要決定"), ("blocked #7 " + URL, "被擋"), ("done #7 " + URL, "完成")):
+        for line, state in (("needs-decision #7 " + URL, "需要決定"), ("ready-for-human #7 " + URL, "需要人處理"),
+                            ("done #7 " + URL, "完成")):
             self.report(line)
             text, events = self.tick(h, 1200, desktop=True)
-            self.assertEqual(events, [])               # lead 自己會通知 coordinator：看板不重複送
+            self.assertEqual(events, [])               # 已記在 forge：看板不通知
             self.assertIn(state, text)                 # 但看板上照樣顯示
         self.assertEqual(h.prompts(), [])
         self.assertEqual(h.desktops(), [])
@@ -255,7 +264,7 @@ class ReadOnlyTest(Base):
         for bad in (["pane", "send-text", "p1", "y"], ["pane", "send-keys", "p1", "Enter"], ["tab", "close", "t7"],
                     ["pane", "close", "p1"], ["agent", "prompt", "i7-claude-lead", "hi"],
                     ["--machine", "M", "agent", "prompt", COORD, "hi"], ["agent", "start", "x"],
-                    ["agent", "prompt", COORD, "#7 完成"]):   # #368：連 coordinator 也不送（通知改走 notify.jsonl）
+                    ["agent", "prompt", COORD, "#7 完成"]):   # #368、#371：連 coordinator 也不送
             with self.assertRaises(d.ReadOnlyViolation):
                 g(bad)
         self.assertEqual(h.calls, [])
@@ -293,13 +302,12 @@ class MetricsTest(Base):
         self.assertEqual(lines[1]["duration_s"], 300)
         self.assertEqual(lines[2]["fix_rounds"], 1)
         self.report("done #7 " + URL)
-        os.utime(coordinator.report_file_for(self.state, 7), (2500, 2500))
         self.tick(h, 2600)
         self.tick(h, 2700)
         lines = self.metric_lines()
         self.assertEqual(len(lines), 4)
         self.assertEqual(lines[3]["type"], "total")
-        self.assertEqual(lines[3]["total_s"], 1500)       # 派工 1000 → 完成回報 2500
+        self.assertEqual(lines[3]["total_s"], 1600)       # 派工 1000 → forge 判定完成 2600（#371）
         self.assertEqual(lines[3]["review_rounds"], 2)
         for x in lines:
             self.assertNotIn("codex", json.dumps(x))       # 只記角色，不記 agent CLI 名稱
@@ -526,7 +534,7 @@ class DocsTest(unittest.TestCase):
         p = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow", "references", "coordinator.md")
         text = open(p, encoding="utf-8").read()
         for needle in ("#324", "coordinator.py dashboard", "metrics.jsonl", "--interval", "n/a", "resources.collect",
-                       "不重複通知 lead 已回報", "recovered", "--resource-interval", "未含相依判斷"):
+                       "main session 不被推送", "recovered", "--resource-interval", "未含相依判斷"):
             self.assertTrue(needle in text, f"coordinator.md 缺少 {needle}")
 
 

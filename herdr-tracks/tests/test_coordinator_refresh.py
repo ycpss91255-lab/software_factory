@@ -1,4 +1,5 @@
-"""coordinator 狀態表隨 lead 結束更新（#187）：status 與 watch 讀 herdr 的 lead 狀態，結束後讀最終回報。以假 herdr 測試。"""
+"""coordinator 狀態表隨 lead 結束更新（#187、#371）：結論只來自 forge（注入的假 forge），herdr 的 lead 狀態只判斷
+進行中與異常；lead 畫面上的回報行不再採信。以假 herdr 測試。"""
 import io
 import json
 import os
@@ -42,24 +43,28 @@ def table_running(n=7, now=100):
     return t
 
 
+def forge(kind):
+    return lambda n: {"kind": kind, "handoff_url": URL if kind else None, "pr": None, "pr_state": None}
+
+
 class RefreshTest(unittest.TestCase):
     def test_alive_lead_follows_agent_status(self):
         t = table_running()
         self.assertEqual(coordinator.refresh(7, FakeHerdr(agents=[lead("blocked")]), None, t, 200), "alive")
         self.assertEqual(t.rows[7]["state"], "被擋")
 
-    def test_gone_lead_with_final_report_marks_done(self):
+    def test_gone_lead_with_forge_done_marks_done(self):
         t = table_running()
-        h = FakeHerdr(agents=[], read_out=f"工作中…\ndone #7 {URL}\n")
-        self.assertEqual(coordinator.refresh(7, h, None, t, 200), "reported")
+        h = FakeHerdr(agents=[], read_out="工作中…\n")
+        self.assertEqual(coordinator.refresh(7, h, None, t, 200, forge=forge("done")), "reported")
         self.assertEqual(t.rows[7]["state"], "完成")
         self.assertEqual(t.rows[7]["handoff_url"], URL)
         self.assertEqual(t.pop_notification(), f"#7 完成 {URL}")
 
-    def test_gone_lead_with_blocked_and_needs_decision_reports(self):
-        for status, state in (("blocked", "被擋"), ("needs-decision", "需要決定")):
+    def test_gone_lead_with_forge_escalation_labels(self):
+        for kind, state in (("ready-for-human", coordinator.NEEDS_HUMAN), ("needs-decision", "需要決定")):
             t = table_running()
-            coordinator.refresh(7, FakeHerdr(read_out=f"{status} #7 {URL}"), None, t, 200)
+            coordinator.refresh(7, FakeHerdr(), None, t, 200, forge=forge(kind))
             self.assertEqual(t.rows[7]["state"], state)
 
     def test_gone_lead_without_report_is_flagged_abnormal_once(self):
@@ -76,10 +81,10 @@ class RefreshTest(unittest.TestCase):
         coordinator.refresh(7, FakeHerdr(read_out=f"done #8 {URL}"), None, t, 200)
         self.assertEqual(t.rows[7]["state"], "疑似異常")
 
-    def test_last_report_line_wins(self):
+    def test_screen_report_line_is_not_trusted(self):
         t = table_running()
-        coordinator.refresh(7, FakeHerdr(read_out=f"blocked #7 {URL}\ndone #7 {URL}\n"), None, t, 200)
-        self.assertEqual(t.rows[7]["state"], "完成")
+        coordinator.refresh(7, FakeHerdr(read_out=f"blocked #7 {URL}\ndone #7 {URL}\n"), None, t, 200, forge=forge(None))
+        self.assertEqual(t.rows[7]["state"], "疑似異常")
 
     def test_unknown_when_herdr_unreachable(self):
         t = table_running()
@@ -102,12 +107,10 @@ class RefreshTest(unittest.TestCase):
         coordinator.refresh(7, h, "win", table_running(), 200)
         self.assertEqual(h.calls[0][:2], ["--machine", "win"])
 
-    def test_only_agent_commands_are_issued_no_issue_content(self):
+    def test_only_agent_list_is_issued_no_screen_reads(self):
         h = FakeHerdr(agents=[], read_out=f"done #7 {URL}")
-        coordinator.refresh(7, h, None, table_running(), 200)
-        for argv in h.calls:
-            self.assertEqual(argv[0], "agent")
-            self.assertIn(argv[1], ("list", "read"))
+        coordinator.refresh(7, h, None, table_running(), 200, forge=forge(None))
+        self.assertEqual(h.calls, [["agent", "list"]])
 
 
 class CliTest(unittest.TestCase):
@@ -123,8 +126,8 @@ class CliTest(unittest.TestCase):
         return rc, buf.getvalue()
 
     def test_status_refresh_updates_and_persists(self):
-        h = FakeHerdr(agents=[], read_out=f"done #7 {URL}")
-        rc, out = self.cli(["status", "--state", self.state, "--refresh"], run=h, now=200)
+        h = FakeHerdr(agents=[])
+        rc, out = self.cli(["status", "--state", self.state, "--refresh"], run=h, now=200, forge=forge("done"))
         self.assertEqual(rc, 0)
         self.assertIn("完成", out)
         self.assertIn(f"#7 完成 {URL}", out)
@@ -137,11 +140,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual(h.calls, [])
         self.assertIn("進行中", out)
 
-    def test_watch_refreshes_when_wait_fails(self):
+    def test_watch_refreshes_from_forge_when_wait_fails(self):
         h = FakeHerdr(agents=[], read_out=f"blocked #7 {URL}", wait=(1, "no such agent"))
-        rc, out = self.cli(["watch", "--issue", "7", "--state", self.state], run=h, now=200)
+        rc, out = self.cli(["watch", "--issue", "7", "--state", self.state], run=h, now=200, forge=forge("ready-for-human"))
         self.assertEqual(rc, 0)
-        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], "被擋")
+        self.assertEqual(coordinator.StatusTable.load(self.state).rows[7]["state"], coordinator.NEEDS_HUMAN)
 
     def test_watch_keeps_existing_behavior_when_wait_succeeds(self):
         wait = (0, json.dumps({"result": {"agent": {"agent_status": "blocked"}}}))

@@ -162,7 +162,7 @@ class RunTest(unittest.TestCase):
         io = FakeIO([OK])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment"])   # 不呼叫 notify（#371）
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertEqual(report.parse_report(r["report"])["handoff_url"], CMT)
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
@@ -189,7 +189,7 @@ class RunTest(unittest.TestCase):
         io = FakeIO([{**OK, "decision": d}])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "needs-decision")
-        self.assertEqual(io.log[-2:], [("label", "needs-info"), ("notify", f"needs-info #7 {URL}")])
+        self.assertEqual(io.log[-1], ("label", "needs-info"))   # 不呼叫 notify（#371）
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertNotIn("merge", io.log)
         self.assertNotIn("cleanup", io.log)
@@ -202,11 +202,12 @@ class RunTest(unittest.TestCase):
     def test_only_three_escalation_kinds(self):
         self.assertEqual(set(lead.ESCALATION_KINDS), set(report.KINDS))
 
-    def test_every_run_ends_with_comment_and_notify(self):
+    def test_every_run_ends_with_comment_and_never_notifies(self):
         for res in ([OK], [{"blocker": "x"}], [{**OK, "conflict": 9}]):
             io = FakeIO(res)
-            lead.run_issue(7, io)
-            self.assertEqual(io.log[-1][0], "notify")
+            r = lead.run_issue(7, io)
+            self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+            self.assertNotIn("notify", r.get("incomplete", []))
             self.assertIn("comment", io.log)
 
 

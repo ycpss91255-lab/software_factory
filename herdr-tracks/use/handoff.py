@@ -46,6 +46,11 @@ def parse(body):
     return data if isinstance(data, dict) else None
 
 
+def is_final(block):
+    """最終交接留言（lead 收尾時貼的 phase=report、status=ok 區塊）；lead_run 的續跑判斷與 forge_state 共用這個定義（#371）。"""
+    return isinstance(block, dict) and block.get("phase") == "report" and block.get("status") == "ok"
+
+
 def blocks(body):
     """留言中所有 JSON 區塊的原文（由前到後）；PR gate 逐一驗證用（#316）。"""
     return _BLOCK.findall(body or "")

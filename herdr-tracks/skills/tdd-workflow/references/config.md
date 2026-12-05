@@ -42,7 +42,7 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 # ws_dir       = "<name>_ws"  # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>
 # （舊的 worktree_dir 設定已不再生效：目錄固定為 <ws>/worktree，#238）
 # default_branch = "main"     # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
-# 暫存（任務檔、結果檔、狀態檔、回報檔）預設放 <ws_dir>/.box（herdr_drive.default_box），不放 src 或 worktree（#211）
+# 暫存（任務檔、結果檔、狀態檔）預設放 <ws_dir>/.box（herdr_drive.default_box），不放 src 或 worktree（#211）
 
 # 既有 issue 豁免門檻 issue_lint_since（#228、#242）不在設定檔：由 init 的引導式設定寫入 <ws>/.herdr-tracks/settings/issue_lint_since.json
 #（建議值＝repo 目前最大的 issue／PR 編號加一，使用者在終端機確認；agent 不得修改，政策 deny 寫入 <ws>/.herdr-tracks）。

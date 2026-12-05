@@ -213,9 +213,12 @@ class StuckTest(unittest.TestCase):
         self.assertEqual(self.check(t, h, 700), "疑似卡住（核准提示）")
 
     def test_finished_or_blocked_issue_not_checked(self):
-        for line in (f"done #7 {URL}", f"blocked #7 {URL}"):
+        for mark in ("done", "blocked"):
             t = running()
-            t.on_report(line, 0)
+            if mark == "done":
+                t.on_forge(7, {"kind": "done", "handoff_url": URL}, 0)   # forge 判定（#371）
+            else:
+                t.blocked(7, 0)
             t.pop_notification()
             h = FakeHerdr({"i7-codex-builder": APPROVAL})
             self.check(t, h, 0)

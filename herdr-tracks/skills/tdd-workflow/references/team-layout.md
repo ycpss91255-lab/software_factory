@@ -27,7 +27,7 @@ i<n> tab
 | 額外槽位 | 同角色多實例（例如不同輪次或並行的 tester）以 `<角色>#<序號>` 往下追加在最底，不重排既有 pane；`--instance <序號>` 指定 |
 | 數量 | 右側不限；單一 pane 高度不做下限檢查；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
 | 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；之後每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高 |
-| 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 lead 回報被擋或需要決定時才提示該 tab |
+| 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 forge 上出現上報標籤（被擋或需要決定，coordinator 以 `status --refresh` 讀到）時才提示該 tab |
 | 命名 | tab 標籤 `i<n>`（herdr 可能在前面加圖示，比對取最後一個字）；agent 命名維持 `i<n>-<cli>-<role>`，清理與 sweep 依賴它；lead_run 的 `review-<axis>` 對到 `reviewer-<axis>`；每輪重啟的 reviewer、tester 第 2 輪起加 `-r<輪次>`（`role_of_agent` 與位置表重建都會剝掉這個後綴） |
 | 範圍 | 只處理 `i<n>` 命名的 tab；其他 tab（例如 worktool、seggpt、使用者自己的 tab）不動 |
 

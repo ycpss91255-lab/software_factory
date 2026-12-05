@@ -1,11 +1,12 @@
-"""issue lead（#143）：每個 issue 一個 herdr 長駐 agent，全權負責該 issue 到完成並主動回報。
+"""issue lead（#143）：每個 issue 一個 herdr 長駐 agent，全權負責該 issue 到完成。
 
 全部以 herdr 啟動：coordinator 呼叫 launch() 開 `i<n>` tab 與 `i<n>-claude-lead`；lead 在自己的 tab 內
 跑該 issue 的 workflow（workflow 只是薄層）。本模組只含判斷與流程，對外動作（驗收、修正、合併、清理、
-留言、label、通知）一律經注入的 io，所以能以假資料測試；實際的 gh 呼叫由 io 實作者負責（帳號明確、不用 gh auth switch）。
+留言、label）一律經注入的 io，所以能以假資料測試；實際的 gh 呼叫由 io 實作者負責（帳號明確、不用 gh auth switch）。
 
 只在三種情況上報（report.KINDS）：需要使用者決定、無法恢復的阻礙（含閘門連續失敗超過上限）、跨 issue 衝突。
-其餘由 lead 自己處理。完成時一定留最終交接留言（#122）並以 report.py 的一行格式回報。
+其餘由 lead 自己處理。完成時一定留最終交接留言（#122）；回傳結果含 report.py 格式的一行（只印在 lead 自己的輸出）。
+lead 不回傳 coordinator（#371）：完成與上報只寫到 forge（交接留言與狀態標籤），coordinator 需要時從 forge 讀取。
 """
 import hashlib
 import json
@@ -39,6 +40,11 @@ def register_cleanup_hook(name, fn):
     return fn
 
 
+# lead 不回傳 coordinator（#371）：寫進 lead 的任務文字；政策另擋 lead 對 coordinator 送 herdr agent prompt
+NO_RETURN = ("完成與上報只寫到 forge（交接留言與狀態標籤），不得以 herdr 或任何方式傳訊給 coordinator；"
+             "coordinator 需要時自己查 forge。")
+
+
 def lead_name(issue):
     return f"i{issue}-claude-lead"
 
@@ -56,11 +62,12 @@ def prompt(issue, config_path, cmd=None):
                 f"指令（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
                 f"不要自己手動送按鍵；結束碼 3 或信任資料夾的提示就依 references/lead.md 上報給使用者；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
-                f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。")
+                f"2 或 3 = 已完成上報，結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
+                f"{NO_RETURN}")
     return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
-            f"完成時留最終交接留言並回報一行狀態。")
+            f"完成時留最終交接留言。{NO_RETURN}")
 
 
 def _soft(herdr):
@@ -237,7 +244,7 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
 
     outcome：merged（PR 已合併）、closed（PR 已關閉未合併）、abandoned（--abandon，PR 已關閉未合併或尚無 PR）。
     固定順序：關閉非 lead 的 agent 與 pane → 註冊的掛鉤（CLEANUP_HOOKS，例如 docker 清理）→ 清理（worktree、信任、位置表，並留清理留言）
-    → 最終交接留言 → 通知 coordinator 回報 done；lead 與 `i<n>` tab 由 coordinator 關閉。
+    → 最終交接留言（forge 上的唯一完成記錄，#371）；lead 與 `i<n>` tab 由 coordinator 依 forge 狀態關閉，lead 不回傳。
     合併已成功時（merged）每步失敗只記錄並繼續，最後在留言列出未完成項（#210）；PR 關閉未合併與放棄沒有這個前提，
     任一步失敗就停在該步、記錄並上報（ready-for-human），不回報 done；重跑同一個指令從頭冪等重試。
     reported 為真表示最終交接留言已存在，不重貼。"""
@@ -282,7 +289,6 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
-    _step("notify", lambda: io.notify(line), incomplete)
     res = {"status": "done", "report": line}
     if incomplete:
         res["incomplete"] = incomplete
@@ -301,7 +307,7 @@ def _step(name, fn, incomplete):
 
 
 def _escalate(issue, io, escalation):
-    """上報：決策請求留言、依原因加標籤、通知 coordinator。缺欄位補預設；內容未通過格式或隱私檢查時改用泛用訊息；
+    """上報：決策請求留言、依原因加標籤（只寫 forge，不回傳 coordinator，#371）。缺欄位補預設；內容未通過格式或隱私檢查時改用泛用訊息；
     任何一步失敗都不丟例外，只在回傳的 incomplete 列出（#186）。"""
     incomplete = []
     url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
@@ -318,7 +324,7 @@ def _escalate(issue, io, escalation):
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
     block = _block(issue, "blocked", None, "", [], [question], nxt, thash)
-    # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）；通知 coordinator 照舊
+    # 同一阻礙重複上報（重跑 lead）時，不重貼相同留言、不重加標籤（#218）
     if not _already(io, "has_comment", False, issue, thash):
         _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
     try:
@@ -332,7 +338,6 @@ def _escalate(issue, io, escalation):
         line = report.format_notify(e)
     except ValueError:
         line = f"{label} #{issue} {url}".strip()
-    _step("notify", lambda: io.notify(line), incomplete)
     res = {"status": status, "report": line}
     if incomplete:
         res["incomplete"] = incomplete

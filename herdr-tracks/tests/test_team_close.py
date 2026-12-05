@@ -70,7 +70,7 @@ class ClosedUnmergedTest(HookCase):
         io = TeamIO(resume=CLOSED_STAGE)
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["close_agents", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
         self.assertEqual(io.modes, [("closed", 12)])
         self.assertEqual(io.labels_added(), [])
         self.assertNotIn("verify", io.log)
@@ -129,7 +129,7 @@ class ClosedUnmergedTest(HookCase):
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
         self.assertEqual(io.modes, [("closed", 12)])
-        self.assertEqual(io.log, ["verify", "merge", "close_agents", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log, ["verify", "merge", "close_agents", "cleanup", "comment"])
         self.assertEqual(io.labels_added(), [])
 
     def test_other_merge_failures_still_escalate_and_keep_the_team(self):
@@ -192,7 +192,7 @@ class AbandonSharedPathTest(HookCase):
         io = TeamIO()
         r = lead.abandon_issue(7, io, "需求取消", None, "", False)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["close_agents", "cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log, ["close_agents", "cleanup", "comment"])
         self.assertEqual(io.modes, [("abandoned", None)])
         self.assertIn("需求取消", io.comments[0])
         self.assertEqual(handoff.check_comment(io.comments[0]), [])

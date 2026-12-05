@@ -1,8 +1,9 @@
 """coordinator（#144）：與使用者互動的 main session 的邏輯。
 
 只做四件事：以 herdr 派工與監控 lead、維護狀態表、轉述上報、轉交使用者回覆。
-不讀 issue 內文與 PR diff；狀態只來自 lead 的一行回報（report.py）與 herdr agent 狀態。
-herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的。
+不讀 issue 內文與 PR diff。狀態一律以 forge 為準（#371）：lead 不回傳 coordinator，完成與上報只寫到 forge
+（交接留言與狀態標籤），coordinator 需要時經 forge_state 唯讀查詢；herdr 的 agent 狀態只用來判斷 lead 是否還在、是否卡住。
+herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），forge 以注入的 forge(n)->dict 讀取，測試都用假的。
 """
 import argparse
 import json
@@ -15,7 +16,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
-import notify_events  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
@@ -30,7 +30,9 @@ STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEE
 STUCK_APPROVAL = "疑似卡住（核准提示）"   # 畫面停在核准提示超過時限（#309）
 NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")   # 整組保留（含 tab），不關閉（#233）
-LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)   # 還沒有明確回報、需要由 herdr 狀態或最終回報推導的狀態
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)   # forge 上還沒有結論、需要由 herdr 狀態推導的狀態
+ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)   # 由 forge 標籤推得；每次 refresh 重讀（沒有推送，#371）
+STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
@@ -57,7 +59,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     # shell 就緒標記出現才啟動（#363）；這條路徑不初始化帳號環境，只印標記
     herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
     run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。", run, machine, kind)
+    import lead
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {lead_name(n)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
@@ -92,17 +95,6 @@ def relay_to_user(line):
     return f"issue #{n} 需要你{RELAY_ASK[label]}，請見 {url}"
 
 
-def line_issue(line):
-    """最終回報行（report 格式）或上報行（`<上報標籤> #<n> <url>`，#367）的 issue 編號；兩者都不是回傳 None。"""
-    r = report.parse_report(line)
-    if r:
-        return r["issue"]
-    try:
-        return parse_escalation(line)[1]
-    except ValueError:
-        return None
-
-
 def parse_escalation(line):
     """`<上報標籤> #<n> <url>` → (標籤（舊標籤轉成 needs-decision）, n, url)；不合法丟 ValueError。"""
     parts = (line or "").split()
@@ -126,28 +118,28 @@ class StatusTable:
         if changed and state in NOTIFY_STATES:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
 
-    def dispatched(self, n, now):
+    def dispatched(self, n, now, config=None):
         self._set(n, "進行中", now)
         self.rows[n].setdefault("dispatched_at", now)   # 派工時間：看板算派工到完成的總時間（#324）
+        if config:   # 之後 status --refresh、看板以它建立 forge 讀取器（#371）
+            self.rows[n]["config"] = os.path.abspath(config)
+
+    def on_forge(self, n, fs, now):
+        """forge 判讀結果（forge_state.classify）：done 或上報標籤時更新狀態；沒有結論回 False，不動。"""
+        state = STATE_BY_FORGE.get((fs or {}).get("kind"))
+        if not state:
+            return False
+        self._set(n, state, now, fs.get("handoff_url"))
+        row = self.rows[n]
+        if fs.get("pr"):
+            row["pr"] = fs["pr"]
+        if fs.get("pr_state"):
+            row["pr_state"] = fs["pr_state"]
+        return True
 
     def blocked(self, n, now):
         """派工失敗等無法由 lead 回報的阻礙：直接記為被擋並通知一次。"""
         self._set(n, "被擋", now)
-
-    def on_report(self, line, now):
-        r = report.parse_report(line)
-        if r is None:
-            raise ValueError(f"不是合法的回報：{line!r}")
-        self._set(r["issue"], STATE_BY_STATUS[r["status"]], now, r["handoff_url"])
-
-    def on_line(self, line, now):
-        """回報檔或 lead 畫面上的一行：最終回報走 on_report，上報行走 on_escalation（#367）。"""
-        return self.on_report(line, now) if report.parse_report(line) else self.on_escalation(line, now)
-
-    def on_escalation(self, line, now):
-        """lead 的上報行（`<上報標籤> #<n> <url>`）：needs-coordinator 與 ready-for-human 各有自己的狀態（#367），其餘為需要決定。"""
-        label, n, url = parse_escalation(line)
-        self._set(n, STATE_BY_LABEL.get(label, "需要決定"), now, url)
 
     def on_agent_status(self, n, agent_status, now):
         row = self.rows.get(n)
@@ -260,44 +252,28 @@ class StatusTable:
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def final_report(n, run, machine=None, lines=80):
-    """唯讀：讀 lead 最後的畫面，取最後一行屬於本 issue 的回報（report.py 格式）；讀不到或沒有回傳 None。"""
-    try:
-        rc, out = run(_h(machine, ["agent", "read", lead_name(n), "--source", "recent-unwrapped", "--lines", str(lines)]))
-    except Exception:  # noqa: BLE001
-        return None
-    if rc != 0 or not out:
-        return None
-    import herdr_drive
-    for raw in reversed(herdr_drive.strip_input_box(out).splitlines()):   # 輸入框內未送出的文字不是回報（#356）
-        if line_issue(raw.strip()) == n:   # 上報行也算（#367）
-            return raw.strip()
-    return None
-
-
-def read_report_file(path, n):
-    """讀 lead_run.py 寫的最終回報狀態檔（#206）：回傳屬於 issue n 的合法回報行，檔案不存在、損毀或不是本 issue 的回傳 None。"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            for raw in reversed(f.read().splitlines()):
-                if line_issue(raw.strip()) == n:   # lead_run 上報時寫的是上報行（#367）
-                    return raw.strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    return None
-
-
-def refresh(n, run, machine, table, now, report_file=None):
-    """依 lead 的最終回報與 herdr 的 lead 狀態更新狀態表（#187、#206），不讀 issue 內文與 PR diff。
-    順序：回報狀態檔（agent 關閉後仍在，以回報為準）→ herdr 的 lead 狀態；agent 已閒置或已不在時再讀 pane 最後的回報行。
-    回傳 skipped（已有明確回報，不動）、unknown（herdr 讀不到，不動）、alive、reported、abnormal。"""
+def refresh(n, run, machine, table, now, forge=None):
+    """依 forge 與 herdr 的 lead 狀態更新狀態表（#187、#371），不讀 issue 內文與 PR diff。
+    forge(n)->dict（forge_state 的判讀結果）是唯一的結論來源：done、上報標籤直接採用；lead 的畫面與回報檔不再採信。
+    forge 沒有結論時才看 herdr：lead 在工作為進行中，已不在為疑似異常。上報過的列每次重讀（沒有推送）：
+    標籤已移除（決定後 lead 重跑）就回到進行中。forge 讀取失敗回 unknown，不動任何狀態（不判完成、不判異常）。
+    回傳 skipped、unknown、alive、reported、abnormal。"""
     row = table.rows.get(n)
-    if row and row["state"] not in LIVE_STATES:
+    if row and row["state"] == "完成":
         return "skipped"
-    line = read_report_file(report_file, n) if report_file else None
-    if line:
-        table.on_line(line, now)
-        return "reported"
+    fs = None
+    if forge is not None:
+        try:
+            fs = forge(n)   # 回 None：這個 issue 沒有讀取器，視同沒給 forge
+        except Exception:  # noqa: BLE001  forge 讀不到：不動，下次再查
+            return "unknown"
+    if fs is not None:
+        if table.on_forge(n, fs, now):
+            return "reported"
+        if row and row["state"] in ESCALATED_STATES:
+            table._set(n, "進行中", now)   # 上報標籤已移除：lead 依決定重跑中
+    if row and row["state"] not in LIVE_STATES + ("疑似異常",):
+        return "skipped"   # 被擋（派工失敗或 herdr 回報 blocked）、沒有讀取器時的上報狀態：保留，不由 herdr 改寫
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
         agents = json.loads(out)["result"]["agents"] if rc == 0 else None
@@ -306,13 +282,6 @@ def refresh(n, run, machine, table, now, report_file=None):
     if agents is None:
         return "unknown"
     mine = next((a for a in agents if a.get("name") == lead_name(n)), None)
-    if mine and mine.get("agent_status") == "working":
-        table.on_agent_status(n, "working", now)
-        return "alive"
-    line = final_report(n, run, machine)   # 閒置、done 或已不在：以 lead 最後印出的回報行為準
-    if line:
-        table.on_line(line, now)
-        return "reported"
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
         return "alive"
@@ -321,9 +290,48 @@ def refresh(n, run, machine, table, now, report_file=None):
     return "abnormal"
 
 
-def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, branch_type=None, no_behavior=False, report_file=None,
+def forge_readers(cfg_path=None, factory=None):
+    """依設定檔建立 forge 讀取器（#371），以設定檔路徑快取；回傳 for_row(row)->forge(n) 或 None。
+    --config 優先，其次派工時記在列上的 config；兩者都沒有或建立失敗回 None（refresh 不讀 forge，不判完成）。"""
+    cache = {}
+
+    def build(path):
+        if path not in cache:
+            try:
+                if factory:
+                    cache[path] = factory(path)
+                else:
+                    import tomllib
+                    import forge_state
+                    with open(path, "rb") as f:
+                        cache[path] = forge_state.reader(tomllib.load(f))
+            except Exception as e:  # noqa: BLE001  設定或帳號有誤：不讀 forge
+                print(f"警告：無法建立 forge 讀取器（{type(e).__name__}: {str(e)[:120]}）；狀態只依 herdr 推導，不判完成",
+                      file=sys.stderr)
+                cache[path] = None
+        return cache[path]
+
+    def for_row(row):
+        path = cfg_path or (row or {}).get("config")
+        return build(path) if path else None
+    return for_row
+
+
+def warn_missing_config(rows, cfg_path=None):
+    """沒有 --config、列上也沒有記設定檔（#371 之前派工的舊狀態檔）時，在標準錯誤列出這些 issue：它們不讀 forge、不判完成。"""
+    if cfg_path:
+        return []
+    missing = sorted(n for n, r in rows.items() if r.get("state") != "完成" and not r.get("config"))
+    if missing:
+        print("警告：" + "、".join(f"#{n}" for n in missing) + " 在狀態表沒有記設定檔（#371 之前派工），不讀 forge、不判完成；"
+              "請加 --config <設定檔>", file=sys.stderr)
+    return missing
+
+
+def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, no_behavior=False,
                      skip_issue_lint=None, abandon=None, decision=None):
     """lead 在自己的 pane 內要執行的 lead_run.py 指令（路徑全部經 shlex.quote）。
+    不帶 --coordinator、--report-file（#371）：lead 不回傳 coordinator，狀態以 forge 為準。
     abandon（#243）：放棄這個 issue 的原因；有值就加 --abandon（只允許 PR 已關閉未合併或尚無 PR）。
     decision（#296）：上報後使用者的決定原文；有值就加 --decision，由 lead_run 記錄、移除上報標籤並重新派工。"""
     q = shlex.quote
@@ -333,8 +341,6 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
     if base:
         # 只在明確指定時傳遞；沒給就讓 lead_run.py 解析 repo 預設分支（#176、#183）
         parts += ["--base", q(base)]
-    if coordinator:
-        parts += ["--coordinator", q(coordinator)]
     if branch_type:
         parts += ["--branch-type", q(branch_type)]
     if no_behavior:
@@ -345,8 +351,6 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, coordinator=None, 
         parts += ["--abandon", q(abandon)]
     if decision is not None:
         parts += ["--decision", q(decision)]
-    if report_file:
-        parts += ["--report-file", q(report_file)]   # 最終回報行寫在這裡，coordinator 讀它（#206）
     return " ".join(parts)
 
 
@@ -513,24 +517,6 @@ def _herdr_run(argv):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
-def check_coordinator_name(name, run, machine=None):
-    """--coordinator 名稱檢查（#301）：以 `herdr agent list` 確認有完全同名的 agent；回傳 None（通過）或錯誤 dict。
-    空字串、只有空白、大小寫或前後空白不同都不算；agent list 失敗或輸出無法解析時拒絕（不放行）。"""
-    hint = f"先在 coordinator 自己的 pane 執行 `herdr agent rename <pane> {name.strip() or '<名稱>'}`，再以同一名稱重新 dispatch"
-    if not name or not name.strip():
-        return {"error": "--coordinator 名稱是空的；lead 將無法通知 coordinator", "hint": hint}
-    try:
-        rc, out = run(_h(machine, ["agent", "list"]))
-        names = [a.get("name") for a in json.loads(out)["result"]["agents"]] if rc == 0 else None
-    except Exception:  # noqa: BLE001  輸出壞掉一律視為讀不到
-        names = None
-    if names is None:
-        return {"error": "無法以 herdr agent list 確認 --coordinator 名稱，不派工", "hint": "確認 herdr 可用後重新 dispatch"}
-    if name not in names:
-        return {"error": f"找不到名為 {name!r} 的 herdr agent，lead 將無法通知 coordinator，不派工", "hint": hint}
-    return None
-
-
 def _emit(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
@@ -544,13 +530,8 @@ def _flush_notifications(t):
         out.append(m)
 
 
-def report_file_for(state, n):
-    """coordinator 與 lead 約定的回報狀態檔：狀態表存檔旁的 reports/lead-<n>.report（#206）。"""
-    return os.path.join(os.path.dirname(os.path.abspath(state)), "reports", f"lead-{n}.report")
-
-
 def _warn_state_in_worktree(state):
-    """狀態表與回報檔（reports/）若放在 git 工作樹內（src 或 worktree）會弄髒它們：只警告，不阻擋（#214）。"""
+    """狀態表若放在 git 工作樹內（src 或 worktree）會弄髒它們：只警告，不阻擋（#214）。"""
     import herdr_drive
     if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
         print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
@@ -568,7 +549,7 @@ def _team_box(a):
 
 
 # ---- 以 token 換時間（#317）：批次派工與 expand ----
-BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "coordinator", "box")
+BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")   # 不含 coordinator（#371）
 
 
 def _default_gh(cfg):
@@ -624,7 +605,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
         for n, slug, files in p["ready"]:
             argv = ["dispatch", "--config", o["config"], "--issue", str(n), "--slug", slug, "--ws", o["ws"], "--cwd", o["cwd"],
                     "--state", a.state]
-            for k in ("base", "branch_type", "machine", "workspace", "coordinator", "box"):
+            for k in ("base", "branch_type", "machine", "workspace", "box"):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
             try:
@@ -639,7 +620,8 @@ def run_expand(a, run, launcher, ts, gh, resources):
     return 1 if summary["failed"] else 0
 
 
-def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None):
+def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None):
+    """forge：注入的 forge(n)->dict（測試用）；沒給就依 --config 或派工時記下的設定檔建立（forge_state.reader）。"""
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
@@ -658,17 +640,17 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                    help="轉給 lead_run.py：明確略過 issue 格式檢查，原因會由 lead 留言記錄在 issue")
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
-    d.add_argument("--coordinator", help="本 coordinator 的 agent 名稱，lead 完成或上報時通知它；"
-                                         "須先以 herdr agent rename 命名自己的 pane，名稱不存在就不派工（#301）")
+    d.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
+                   help="已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準（status --refresh）；保留旗標只為相容（給了只警告）")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
     w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
     w.add_argument("--issue", type=int, required=True)
     w.add_argument("--timeout-ms", type=int, default=600000)
     w.add_argument("--machine")
-    r = sub.add_parser("report", help="記錄 lead 的一行回報（done／blocked／needs-decision／needs-info／ready-for-human／needs-coordinator）")
-    r.add_argument("--line", required=True)
-    r.add_argument("--machine", help="lead 所在的機器（完成後關閉 lead 與 tab 用）")
-    r.add_argument("--no-close", action="store_true", help="done 後不關閉 lead 與 tab（預設會關閉，#188）")
+    r = sub.add_parser("report", help="已移除（#371）：lead 不回傳 coordinator；狀態與整組關閉改由 status --refresh 依 forge 判定")
+    r.add_argument("--line")
+    r.add_argument("--machine")
+    r.add_argument("--no-close", action="store_true")
     sw = sub.add_parser("sweep", help="孤兒掃描：已完成的 issue 仍存在的 agent 與 tab（預設只列出）")
     sw.add_argument("--done", default="", help="額外指定已完成的 issue（逗號分隔）；呼叫端自行確認")
     sw.add_argument("--close", action="store_true", help="關閉並記錄（預設只列出）")
@@ -681,7 +663,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         p.add_argument("--box", help="issue team 位置表所在的 box（預設 <ws>/.box；整組關閉時刪除位置表，#271）")
     for p in (st, r, sw):
         p.add_argument("--ws", help="工作區根（用來推 box；dispatch 本來就有）")
-    st.add_argument("--refresh", action="store_true", help="讀 herdr 的 lead 狀態與最終回報更新狀態表（#187）；沒給就只讀存檔")
+    for p in (st, w):
+        p.add_argument("--config", help="讀 forge 用的設定檔（#371）；沒給就用派工時記在狀態表的設定檔")
+    st.add_argument("--refresh", action="store_true",
+                    help="從 forge 讀狀態（交接留言、狀態標籤、PR）並以 herdr 的 lead 狀態補判進行中與異常（#187、#371）；沒給就只讀存檔")
     st.add_argument("--machine", help="與 --refresh 搭配：lead 所在的機器")
     st.add_argument("--stale-timeout", type=int, help="進行中超過這麼多秒沒更新就標成疑似卡住")
     st.add_argument("--stuck", action="store_true", help="以副作用判斷卡住（#309）：唯讀讀 i<n>- agent 的畫面、worktree 最後 commit、交接結果檔")
@@ -689,19 +674,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                     help="與 --stuck 搭配：覆寫某角色的時限（lead、builder、tester、review、default），可重複")
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
-    wn = sub.add_parser("watch-notify", help="監看 <box>/notify.jsonl，每個新事件印一行（以背景工作或 Monitor 執行；#368）")
-    wbox = wn.add_mutually_exclusive_group(required=True)
-    wbox.add_argument("--ws", help="工作區根：box 為 <ws>/.box（與 lead_run 預設相同）")
-    wbox.add_argument("--box", help="直接指定 box（lead_run 給了 --box 時用同一個）")
-    wn.add_argument("--interval", type=float, default=notify_events.DEFAULT_INTERVAL, help="檢查間隔秒數（預設 2）")
-    wn.add_argument("--iterations", type=int, help="檢查幾次後結束（預設不結束）")
     a = ap.parse_args(argv)
     if a.cmd == "dashboard":
-        return dashboard.main(a, run=run, now=now, git=git)
-    if a.cmd == "watch-notify":
-        if a.interval < 0 or (a.iterations is not None and a.iterations < 1):
-            ap.error("--interval 不得為負，--iterations 至少 1")
-        return notify_events.watch(_team_box(a), a.interval, a.iterations)
+        return dashboard.main(a, run=run, now=now, git=git, forge=forge)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
@@ -709,7 +684,17 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     ts = now if now is not None else time.time()
     if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):   # 以 token 換時間（#317）：批次與 expand
         return run_expand(a, run, launcher, ts, gh, resources)
+    if a.cmd == "report":   # 狀態不再來自 lead 的回報行（#371）
+        _emit({"error": "report 已移除（#371）：lead 不回傳 coordinator，狀態以 forge 為準；請用 status --refresh "
+                        "（從 forge 讀交接留言與狀態標籤，done 時整組關閉）"})
+        return 1
     t = StatusTable.load(a.state)
+    readers = forge_readers(getattr(a, "config", None))
+    if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
+        warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
+
+    def forge_for(n):
+        return forge if forge is not None else readers(t.rows.get(n))   # None：沒有設定檔，不讀 forge
 
     if a.cmd == "dispatch":
         import roles
@@ -733,13 +718,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if rc:
             _emit(use_check.blocked_payload(pre))
             return rc
-        if a.coordinator is None:   # 沿用現行行為，但提醒 lead 不會通知（#301）
-            print("警告：沒有給 --coordinator，lead 完成或上報時不會通知任何 agent", file=sys.stderr)
-        else:   # 名稱檢查（#301）：在建立任何 tab 或 pane 之前；不存在就不派工、不動狀態表
-            bad = check_coordinator_name(a.coordinator, run or _herdr_run, a.machine)
-            if bad:
-                _emit(bad)
-                return 1
+        if a.ignored_coordinator_name is not None:   # 舊指令相容（#371）：不再傳給 lead，只警告
+            print("警告：--coordinator 已不使用（#371）：lead 不回傳 coordinator，狀態以 forge 為準（status --refresh）",
+                  file=sys.stderr)
         rc, sbx = sandbox.gate(cfg, a.ws)     # 沙箱預檢（#280）：失敗一律停止，記為被擋並通知，不降級為無沙箱、不啟動 lead
         if rc:
             t.blocked(a.issue, ts)
@@ -753,9 +734,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             import lead
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
-        cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base, a.coordinator,
-                               a.branch_type, a.no_behavior, report_file=report_file_for(a.state, a.issue),
-                               skip_issue_lint=a.skip_issue_lint)
+        cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
+                               a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
             name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd, box=_team_box(a))
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
@@ -777,35 +757,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             for m in notes:
                 print(m)
             return BLOCKED_EXIT
-        t.dispatched(a.issue, ts)
+        t.dispatched(a.issue, ts, config=a.config)
         t.save(a.state)
         _emit({"dispatched": a.issue, "agent": name})
-        return 0
-
-    if a.cmd == "report":
-        parts = a.line.split()
-        try:
-            if parts and report.canonical_label(parts[0]) in report.ESCALATION_LABELS:
-                text = relay_to_user(a.line)
-                t.on_escalation(a.line, ts)
-                t.pop_notification()
-                t.save(a.state)
-                print(text)
-                return 0
-            t.on_report(a.line, ts)
-        except ValueError as e:
-            _emit({"error": str(e)})
-            return 1
-        notes = _flush_notifications(t)
-        closing = None
-        if not a.no_close and parts and parts[0] == "done":   # done：關閉 lead 與 tab（lead 無法關閉自己，#188）
-            n = int(parts[1].lstrip("#"))
-            closing = (n, close_and_record(n, run or _herdr_run, a.machine, t, ts, _team_box(a)))
-        t.save(a.state)
-        for m in notes:
-            print(m)
-        if closing and closing[1] is not None:
-            print(close_summary(*closing))
         return 0
 
     if a.cmd == "sweep":
@@ -830,13 +784,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
             status = None
-        final = read_report_file(report_file_for(a.state, a.issue), a.issue)
-        if final:   # lead 已寫下最終回報：以回報為準，不論 herdr 的 agent 狀態（#206）
-            t.on_line(final, ts)
-        elif status:
+        fg = forge_for(a.issue)
+        if fg is not None or not status:   # forge 為準（#371）；wait 失敗（agent 已結束或不存在）時同樣改讀（#187）
+            refresh(a.issue, run, a.machine, t, ts, forge=fg)
+        else:
             t.on_agent_status(a.issue, status, ts)
-        else:   # wait 失敗（agent 已結束或不存在）：改讀 lead 的實際狀態與最終回報（#187）
-            refresh(a.issue, run, a.machine, t, ts, report_file=report_file_for(a.state, a.issue))
         notes = _flush_notifications(t)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
@@ -855,8 +807,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
-            refresh(n, run, a.machine, t, ts, report_file=report_file_for(a.state, n))
-        for n in sorted(t.rows):   # 已完成卻還沒關閉的 issue：補關（#188）
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n))
+        for n in sorted(t.rows):   # forge 判定完成卻還沒關閉的 issue：整組關閉（#188、#371）
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
             if res is not None:
                 print(close_summary(n, res))

@@ -54,7 +54,7 @@ class FlowScenarioTest(unittest.TestCase):
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "done", res)
         order = [x if isinstance(x, str) else x[0] for x in io.log]
-        want = ["verify", "fix", "verify", "merge", "cleanup", "comment", "notify"]
+        want = ["verify", "fix", "verify", "merge", "cleanup", "comment"]   # 不回傳 coordinator（#371）
         it = iter(order)
         self.assertTrue(all(step in it for step in want), order)   # 依序出現
 

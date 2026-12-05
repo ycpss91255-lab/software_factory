@@ -50,7 +50,7 @@ class WrapupTest(unittest.TestCase):
         io = ResumeIO([], resume=MERGED)
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["cleanup", "comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log, ["cleanup", "comment"])   # 不回傳 coordinator（#371）
         self.assertNotIn("verify", io.log)
         self.assertNotIn("merge", io.log)
         self.assertNotIn("fix", [x[0] if isinstance(x, tuple) else x for x in io.log])
@@ -63,7 +63,7 @@ class WrapupTest(unittest.TestCase):
         self.assertEqual(r["incomplete"], ["cleanup"])
         self.assertIn("未完成", io.comments[0])
         self.assertIn("cleanup", io.comments[0])
-        self.assertEqual(io.log[-2:], ["comment", ("notify", f"done #7 {CMT}")])
+        self.assertEqual(io.log[-1], "comment")
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
 
     def test_cleanup_failure_right_after_merge_is_not_an_escalation(self):
@@ -81,23 +81,23 @@ class WrapupTest(unittest.TestCase):
         self.assertEqual(r["status"], "done")
         self.assertEqual(r["incomplete"], ["comment"])
         self.assertTrue(r["report"].endswith(URL))
-        self.assertEqual(io.log[-1], ("notify", f"done #7 {URL}"))
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
 
     def test_already_reported_does_not_comment_again(self):
         io = ResumeIO([], resume=dict(MERGED, reported=True))
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
         self.assertNotIn("comment", io.log)
-        self.assertEqual(io.log[-1][0], "notify")
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
         self.assertNotIn("merge", io.log)
 
-    def test_notify_failure_is_recorded_not_raised(self):
+    def test_notify_is_never_called_even_if_io_offers_it(self):
         class IO(ResumeIO):
-            def notify(self, line):
-                raise lead_io.GhError("no coordinator")
+            def notify(self, line):   # 繞過：io 仍提供 notify 也不得被呼叫（#371）
+                raise AssertionError("lead 不回傳 coordinator")
         r = lead.run_issue(7, IO([], resume=MERGED))
         self.assertEqual(r["status"], "done")
-        self.assertEqual(r["incomplete"], ["notify"])
+        self.assertNotIn("incomplete", r)
 
 
 class ResumeStageTest(unittest.TestCase):

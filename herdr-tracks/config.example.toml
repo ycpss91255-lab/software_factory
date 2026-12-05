@@ -59,7 +59,7 @@ builder    = "ycpss91256-agent"
 # 可省略；專案的 workspace 佈局（#26、#105）。有填 ws_dir，預檢才檢查佈局（唯讀）
 # [workspace]
 # ws_dir       = "<name>_ws"     # <name>_ws/src 只放 main；每個 issue 一個 <name>_ws/worktree/<issue>/<slug>（#238）
-# 暫存（task、結果、狀態、回報檔）預設放 <ws_dir>/.box，不放 src 或 worktree，避免弄髒 src（#211）
+# 暫存（task、結果、狀態）預設放 <ws_dir>/.box，不放 src 或 worktree，避免弄髒 src（#211）
 # （舊的 worktree_dir 已不再生效：目錄固定為 <ws_dir>/worktree/<issue>/<slug>）
 # default_branch = "main"        # 可省略；src 應在的預設分支。沒填就用 admin 帳號查 repo 的預設分支（#165）
 

@@ -31,7 +31,7 @@
 
 - **按鍵一律經 `approvals.py`（#205）**：上表的按鍵是實測紀錄；lead 不得手動送，由 `approvals.py` 依政策判定後只送 `y`、`4`、`esc`，見 `boundaries.md`。
 
-- **claude 一律關閉提示建議（#356，程式強制）**：提示建議會在輸入框放入沒人送出的預測文字（例如像 coordinator 指示的句子）。本機的 claude 啟動路徑都帶 `--settings {"promptSuggestionEnabled":false}`，pane 初始化另設 `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`（遠端 PowerShell 只設環境變數：舊版 PowerShell 會吃掉 JSON 引號，claude 收到不合法的 `--settings` 會直接結束）；對 agent 送訊息一律經 `herdr_drive.prompt_agent`：claude 先讀畫面，共用辨識器（`approval_prompt.parse_prompt`）認得核准提示就不按鍵也不送（driver 回 blocked）；輸入框有字就重複 `ctrl+u` 並重讀，清空才 `agent prompt`（實測每行要兩次：清內容、刪換行），上限內清不掉就不送（reason `input_not_cleared`）；讀畫面判斷狀態或找回報前以 `strip_input_box` 去掉輸入框內未送出的文字。給 coordinator 的通知不經 `agent prompt`，改寫 `<box>/notify.jsonl`（#368，見 `coordinator.md`「通知通道」）；codex／agy 的輸入框未實測，不清空也不剝除。
+- **claude 一律關閉提示建議（#356，程式強制）**：提示建議會在輸入框放入沒人送出的預測文字（例如像 coordinator 指示的句子）。本機的 claude 啟動路徑都帶 `--settings {"promptSuggestionEnabled":false}`，pane 初始化另設 `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`（遠端 PowerShell 只設環境變數：舊版 PowerShell 會吃掉 JSON 引號，claude 收到不合法的 `--settings` 會直接結束）；對 agent 送訊息一律經 `herdr_drive.prompt_agent`：claude 先讀畫面，共用辨識器（`approval_prompt.parse_prompt`）認得核准提示就不按鍵也不送（driver 回 blocked）；輸入框有字就重複 `ctrl+u` 並重讀，清空才 `agent prompt`（實測每行要兩次：清內容、刪換行），上限內清不掉就不送（reason `input_not_cleared`）；讀畫面判斷狀態或找回報前以 `strip_input_box` 去掉輸入框內未送出的文字。不對 coordinator `agent prompt`（#368）；lead 也不回傳 coordinator，狀態以 forge 為準（#371，見 `coordinator.md`「狀態來源：forge」）；codex／agy 的輸入框未實測，不清空也不剝除。
 
 - **按鍵後不要立刻信任 `agent wait`**：送出 `y` 或 `4` 之後第一次 `wait` 仍可能回 `blocked`（狀態更新有延遲），要輪詢 `agent get` 直到不是 `blocked`。
 - `agent prompt --wait --until blocked --until done` 可同時等待兩種結果。
