@@ -87,6 +87,40 @@ class OwnResultCommandTest(unittest.TestCase):
         self.assertEqual(r["verdict"], "deny", r)
 
 
+class OwnResultHardLinkTest(unittest.TestCase):
+    """硬連結繞過：realpath 看不穿硬連結，自己結果檔的名字若是控制檔的硬連結，寫入一律拒絕。"""
+    def setUp(self):
+        self.pol = policy.load()
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.box, self.wt = os.path.join(root, ".box"), os.path.join(root, "worktree", "158", "x")
+        os.makedirs(self.box)
+        os.makedirs(self.wt)
+        self.state = os.path.join(self.box, f"{AGENT}.state.json")
+        with open(self.state, "w") as f:
+            f.write("{}")
+        self.own = os.path.join(self.box, f"{AGENT}.{HASH}.result.json")
+        self.ctx = dict(CTX, worktree=self.wt, box=self.box, ws=root)
+
+    def test_own_name_hard_linked_to_control_rejected(self):
+        os.link(self.state, self.own)
+        for cmd in (f"cp r.json {self.own}", f"cat r.json > {self.own}"):
+            r = uncovered.classify(self.pol, "builder", cmd, self.ctx, self.wt)
+            self.assertEqual((r["verdict"], r["rule"]), ("deny", "control_file"), (cmd, r))
+        v = approvals.classify_prompt(self.pol, "builder", {"type": "edit", "paths": [self.own]}, self.ctx, self.wt)
+        self.assertEqual((v[0], v[3]), ("reject", "control_file"), v)
+
+    def test_creating_hard_link_onto_own_name_rejected(self):
+        r = uncovered.classify(self.pol, "builder", f"ln {self.state} {self.own}", self.ctx, self.wt)
+        self.assertEqual(r["verdict"], "deny", r)
+
+    def test_plain_own_file_still_allowed(self):
+        with open(self.own, "w") as f:
+            f.write("{}")
+        r = uncovered.classify(self.pol, "builder", f"cp r.json {self.own}", self.ctx, self.wt)
+        self.assertIn(r["verdict"], ("allow", "auto"), r)
+
+
 class OwnResultEditTest(unittest.TestCase):
     """檔案編輯提示與指令走同一個判定（#346 的例外收斂到這一輪的 hash）。"""
     def setUp(self):
