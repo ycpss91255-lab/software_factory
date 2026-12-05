@@ -36,7 +36,7 @@ lead 完成、受阻或需要決定時，向 coordinator 發一行：
 | `cross_issue_conflict` | `needs-decision` | 需要決定：與其他 issue 的順序或範圍 |
 | `seam_change` | `needs-info` | 規格或資訊不足，例如 Test seams 缺漏（`needs_decision` 且 `decision_kind=seam_change`） |
 | `unrecoverable` | `ready-for-human` | 需要人處理：重大清單（`uncovered.MAJOR`）、登入、外部權限、人工測試、合併失敗、builder 回報的阻礙 |
-| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：閘門或審查達上限、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗 |
+| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：閘門或審查達上限、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗、lead 未預期的例外 |
 
 規則：
 - **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，通知寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。

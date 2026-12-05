@@ -348,8 +348,8 @@ def _guarded(issue, io, fn, passthrough=(), err=None):
         raise
     except Exception as exc:  # noqa: BLE001
         print(f"lead 未預期的例外：{type(exc).__name__}: {exc}", file=err)
-        res = _escalate(issue, io, {
-            "kind": "unrecoverable",
+        res = _escalate(issue, io, {   # 工具缺陷：由 coordinator 分流（needs-coordinator，#367）
+            "kind": "coordinator_decision",
             "question": f"lead 流程發生未預期的例外（{type(exc).__name__}），流程已中止並記為 blocked；詳細訊息見 lead 的終端輸出。"})
         res.update({"status": "blocked", "reason": "unexpected_exception", "error": type(exc).__name__})
         return res
