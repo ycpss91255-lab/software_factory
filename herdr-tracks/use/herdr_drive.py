@@ -418,6 +418,28 @@ def ready_marker():
     return READY_PREFIX + secrets.token_hex(6)
 
 
+def marker_cmd(marker, remote=False):
+    """只印就緒標記的單行指令（不需初始化帳號環境的啟動路徑用，#363）。"""
+    return _mark(marker, remote)[2:]
+
+
+def wait_shell_ready(call, pane, init_cmd, close=True):
+    """所有 agent start 之前的就緒等待（#361、#363）：等提示字元 → 送 init_cmd(marker)（單行）→ 等標記出現。
+    call(*args) 是 herdr 呼叫，失敗回傳含 "error" 的 dict。逾時：close 為真就關閉 pane，丟 ShellNotReady。"""
+    call("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible", "--timeout", str(SHELL_PROMPT_TIMEOUT_MS))
+    marker = ready_marker()
+    sent = call("pane", "run", pane, init_cmd(marker))
+    if isinstance(sent, dict) and "error" in sent:
+        raise RuntimeError(f"herdr pane run 失敗：{sent['error']}")
+    got = call("pane", "wait-output", pane, "--match", marker, "--source", "visible",
+               "--timeout", str(SHELL_READY_TIMEOUT_MS))
+    if isinstance(got, dict) and "error" in got:
+        if close:   # 自己建立（或版面配置）的 pane 才關；呼叫端指定的 pane 不動
+            call("pane", "close", pane)
+        raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
+                            f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'，已關閉該 pane' if close else ''}")
+
+
 def _opt(a, key):
     """命令列選項的值；沒有這個屬性或不是字串（例如測試用的假物件）就視為未指定。"""
     v = getattr(a, key, None)
@@ -448,18 +470,10 @@ def ensure_agent(a):
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
     # shell 就緒才啟動（#361）：固定 sleep 在高負載下不夠，claude 指令會黏到還沒執行的初始化指令同一行
-    herdr("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible",
-          "--timeout", str(SHELL_PROMPT_TIMEOUT_MS), check=False)
-    marker = ready_marker()
-    herdr("pane", "run", pane, pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
-                                         issue=issue_from_tab(getattr(a, "tab", None)), marker=marker))
-    got = herdr("pane", "wait-output", pane, "--match", marker, "--source", "visible",
-                "--timeout", str(SHELL_READY_TIMEOUT_MS), check=False)
-    if isinstance(got, dict) and "error" in got:
-        if not a.use_pane:   # 自己建立（或版面配置）的 pane 才關；呼叫端指定的 pane 不動
-            herdr("pane", "close", pane, check=False)
-        raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
-                            f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'' if a.use_pane else '，已關閉該 pane'}")
+    wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
+                     lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
+                                             issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
+                     close=not a.use_pane)
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
               "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None)))
