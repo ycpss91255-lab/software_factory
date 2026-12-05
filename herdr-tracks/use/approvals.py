@@ -6,6 +6,10 @@
     政策 allow 批准、deny 拒絕；政策未涵蓋的指令由程式分類（#305）——只影響本 issue worktree 或 <box>、可還原、
     無對外寫入 → 自動放行；違反 contract 或未涵蓋的非重大（無法判定、對外讀取…）→ 送 esc 拒絕並指向替代做法；
     只有固定的重大清單（uncovered.MAJOR）→ 不按任何鍵、上報
+  - codex 檔案編輯提示（Would you like to make the following edits?，#346）：Destination 的每個寫入路徑解析成實際位置
+    （含 `..` 與符號連結）後全部位於本 issue 的 worktree 或 <box> → 送 y（選 1，不選 don't ask again）；任一路徑在外、
+    無法解析、屬於 <box> 控制檔（只有該 agent 自己的結果檔除外）或角色不可寫 → esc 並給替代做法
+  - 提示辨識在 approval_prompt.parse_prompt，herdr_drive.classify_block（lead_run 的 blocked 歸類）共用同一個函式
   - 讀取工作目錄外的提示：以 policy.decide_path(read) 判定，同上
   - 信任資料夾提示：永遠不代按，上報給使用者（信任記錄見 #168、#180）
   - 只會送出三種按鍵：y（codex 單次批准）、4（claude 單次批准，「Yes, but ask again next time」）、esc（拒絕）。
@@ -20,6 +24,8 @@
 """
 import argparse
 import datetime
+import fnmatch
+import glob
 import json
 import os
 import re
@@ -29,6 +35,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 import herdr_drive  # noqa: E402
+from approval_prompt import parse_prompt  # noqa: E402,F401  與 herdr_drive.classify_block 共用（#346）
 import policy  # noqa: E402
 import report  # noqa: E402
 import uncovered  # noqa: E402
@@ -38,49 +45,43 @@ APPROVE_KEY = {"codex": "y", "claude": "4"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
 
-_CODEX_Q = re.compile(r"Would you like to run the following command\?")
-_CLAUDE_READ_Q = re.compile(r"Allow this read outside the working directories\?")
-_TRUST_Q = re.compile(r"Quick safety check|Is this a project you created or one you trust|Yes, I trust this folder")
-_OPTION = re.compile(r"^\s*(?:[›❯>]\s*)?\d+[.)]\s")
-_PATH = re.compile(r"(/[^\s)\"']+|[A-Za-z]:[\\/][^\s)\"']*)")
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
 
-def parse_prompt(screen):
-    """從 pane 畫面辨認核准提示；回傳 {"type": command|read_outside|trust, ...}，沒有提示回傳 None。"""
-    text = screen or ""
-    lines = text.splitlines()
-    if _TRUST_Q.search(text):
-        return {"type": "trust"}
-    for i, ln in enumerate(lines):
-        if _CODEX_Q.search(ln):
-            cmd = ""
-            started = False
-            for nxt in lines[i + 1:]:
-                if not started:
-                    m = re.match(r"^\s*\$\s+(.*)$", nxt)
-                    if m:
-                        started = True
-                        cmd = m.group(1).strip()
-                    elif _OPTION.match(nxt):
-                        break
-                    continue
-                if _OPTION.match(nxt):
-                    break
-                # 空行是指令內的段落分隔（多段落 commit 訊息），不是指令結束；一律讀到選項行為止（#222）
-                if not nxt.strip():
-                    cmd += "\n"
-                else:
-                    cmd += ("" if cmd.endswith("\n") or not cmd else " ") + nxt.strip()
-            return {"type": "command", "command": cmd.strip()}
-        if _CLAUDE_READ_Q.search(ln):
-            window = lines[max(0, i - 6):i] + lines[i + 1:i + 4]
-            for w in reversed(window):
-                m = _PATH.search(w)
-                if m:
-                    return {"type": "read_outside", "path": m.group(1)}
-            return {"type": "read_outside", "path": ""}
-    return None
+# codex 檔案編輯提示（#346）：<box> 的控制檔只由工具寫入；唯一例外是發出提示的 agent 自己的結果檔
+# （<agent>.*.result.json，herdr_drive 要求 agent 寫），別的 agent 的結果檔一律拒絕
+_EDIT_ALT = "改在本 issue 的 worktree 內修改，暫存與結果寫到 <ws>/.box；確實需要就在回報指出政策檔要補哪一條規則"
+
+
+def _classify_edit(pol, role, paths, ctx, cwd):
+    """檔案編輯提示：每個 Destination 解析成實際位置（realpath，含 `..` 與符號連結）後，全部位於本 issue 的 worktree 或
+    <box> 才放行；任一路徑在外、無法解析、屬於 <box> 控制檔，或角色不可寫 → 拒絕（esc）並給替代做法。不會上報、不會選
+    「don't ask again」。"""
+    if not paths:
+        return "reject", f"解析不出檔案編輯提示的寫入路徑（#346）：{_EDIT_ALT}", "contract", "unverifiable"
+    if role not in uncovered._write_roles(pol):
+        return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
+    box = policy._real(ctx["box"]) if ctx.get("box") else None
+    for raw in paths:
+        if re.search(r"[$`*?\[\]{}]", raw) or (raw.startswith("~") and not raw.startswith("~/")):
+            return "reject", f"寫入路徑看不出實際位置（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
+        p = os.path.expanduser(raw)
+        if not os.path.isabs(p):
+            if not cwd:
+                return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
+            p = os.path.join(cwd, p)
+        real = policy._real(p)
+        rel = os.path.relpath(real, box) if box and policy._under(real, box) else None
+        own = ctx.get("agent") and rel and fnmatch.fnmatchcase(rel, f"{glob.escape(ctx['agent'])}.*.result.json") \
+            and os.sep not in rel
+        if rel is not None and not own and (real == box or any(
+                fnmatch.fnmatch(seg, g) for seg in rel.split(os.sep) for g in uncovered.CONTROL_GLOBS)):
+            return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
+        v, why = policy.decide_path(pol, real, "write", ctx)
+        if v != "allow":
+            return "reject", (f"寫入 {raw[:80]} 不在本 issue 的 worktree 或 <box>（#346）：{_EDIT_ALT}"
+                              + (f"；{why}" if v == "deny" else "")), "contract", "outside_workspace"
+    return "approve", "自動放行（#346）：檔案編輯的寫入路徑全部位於本 issue 的 worktree 或 <box>", "auto", "edit_local"
 
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
@@ -102,6 +103,8 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         if v == "deny":
             return "reject", why or "政策禁止", ("policy" if rule == "policy" else "contract"), rule
         return "escalate", why, "major", rule
+    if t == "edit":
+        return _classify_edit(pol, role, prompt.get("paths") or [], ctx, cwd)
     if t == "read_outside":
         path = prompt.get("path") or ""
         if not path:
@@ -173,10 +176,12 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     prompt = parse_prompt(_read_screen(herdr, pane))
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    verdict, why, cls, rule = classify_prompt(pol, role, prompt, ctx, cwd)
+    verdict, why, cls, rule = classify_prompt(pol, role, prompt, dict(ctx, agent=agent), cwd)
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
+        if prompt["type"] == "edit" and kind != "codex":   # 檔案編輯提示只實測過 codex 的選項（1＝y，#346）
+            key = None
         if key is None:
             verdict, action, why = "escalate", "escalate", f"{kind} 的批准按鍵沒有實測確認，不代按並上報"
             cls, rule = "major", "unverifiable"
@@ -184,7 +189,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
             _send(herdr, pane, key)
     elif verdict == "reject":
         _send(herdr, pane, REJECT_KEY)
-    target = prompt.get("command") or prompt.get("path") or ""
+    target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
     verdict_name = "auto" if (action == "approved" and cls == "auto") else \
         {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]
     entry = {"ts": now or _now(), "role": role, "type": prompt["type"], "action": action, "verdict": verdict_name,

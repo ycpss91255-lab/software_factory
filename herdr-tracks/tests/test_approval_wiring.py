@@ -126,7 +126,8 @@ class RunnerWiringTest(unittest.TestCase):
     def test_blocked_waiting_carries_approve_cmd(self):
         r, drive, _ = test_lead_run.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)
-        drive.on("builder", (3, {"status": "blocked", "reason": "unknown", "hint": "h", "screen": "s"}))
+        scr = "Would you like to run the following command?\n\n  $ python3 -m unittest\n\n› 1. Yes, proceed (y)\n"
+        drive.on("builder", (3, {"status": "blocked", "reason": "approval_prompt", "hint": "h", "screen": scr}))
         with self.assertRaises(lead_run.Waiting) as cm:
             r._builder()
         cmd = cm.exception.approve_cmd
