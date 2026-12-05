@@ -98,6 +98,15 @@ class ProtectTests(unittest.TestCase):
             'timeout 30 printf hello', 'dash -c "printf hello"',
         ))
 
+    def test_shell_prefixes(self):
+        protected = "git push origin main"
+        self.assert_verdicts("deny", (
+            f"if true; then {protected}; fi",
+            f"while false; do {protected}; done",
+            f"! {protected}",
+        ))
+        self.assert_verdicts("allow", ("if true; then printf hello; fi",))
+
     def test_api(self):
         self.assert_verdicts("deny", (
             'gh api -X PATCH repos/demo/<private>',
