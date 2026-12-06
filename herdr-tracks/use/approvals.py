@@ -214,6 +214,9 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             return "reject", "解析不出提示中的指令（政策檔 herdr-tracks/policy.default.toml，#305）：非重大，送 esc 讓 agent 以完整、單純的寫法重試", "contract", "unverifiable"
         r = uncovered.classify(pol, role, cmd, ctx, cwd)
         v, why, rule = r["verdict"], r["reason"], r["rule"]
+        scope = test_writer_shell(pol, cmd, ctx, cwd) if role == "test_writer" and v != "deny" else None
+        if scope:
+            return "reject", scope, "contract", "test_writer_scope"
         if v == "allow":
             return "approve", why or "政策允許", "policy", rule
         if v == "auto":
