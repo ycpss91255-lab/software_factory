@@ -57,6 +57,12 @@ class ShellHookTest(unittest.TestCase):
                     "truncate -s 0 src/impl.py", "dd if=/dev/zero of=src/impl.py"):
             self.blocked(cmd)
 
+    def test_leading_redirects_and_quoted_heredoc_headers_are_checked(self):
+        for cmd in ("> src/impl.py", ">> src/impl.py", "exec > src/impl.py; echo x",
+                    "cat <<'EOF' > src/impl.py\nx = 1\nEOF", "cat <<'EOF' | tee src/impl.py\nx = 1\nEOF"):
+            self.blocked(cmd)
+        self.allowed("cat <<'EOF' > tests/test_a.py\nx = 1\nEOF")
+
     def test_moving_an_implementation_file_into_tests_is_blocked(self):
         self.blocked("mv src/impl.py tests/test_b.py")
 
