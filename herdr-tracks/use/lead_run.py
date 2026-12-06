@@ -855,6 +855,12 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
+    def gate_config(self):
+        cfg = {"trusted_authors": self.handoff_authors()}
+        if self.chain_on():
+            cfg.update(test_writer_accounts=[self.acct["test_writer"]], builder_account=self.acct.get("builder"))
+        return cfg
+
     def handoff_authors(self):
         """PR gate 的受信任留言作者（#316）：設定檔 [forge.accounts] 的所有帳號；其他人的交接區塊不算數。"""
         return sorted({a for a in self.acct.values() if isinstance(a, str) and a.strip()})
@@ -919,7 +925,7 @@ class Runner:
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
             snap = self.snapshot(self.ctx["pr"])
-            gates = pr_gates.evaluate(snap, {"trusted_authors": self.handoff_authors()})
+            gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
