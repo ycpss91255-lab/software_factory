@@ -113,6 +113,15 @@ FIND_SCHEMA = {
     },
     "required": ["axis", "findings", "checks"],
 }
+FINAL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fixes"]},
+        "summary": {"type": "string"},
+        "fixes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "summary", "fixes"],
+}
 REQUIRED_CHECKS = {
     "spec": ("requirements_met", "evidence_verified", "single_event"),
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
@@ -985,7 +994,9 @@ class Runner:
             reused = self.reuse_round(self.ctx["round"], binding, pid)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
             if reused:
                 return reused
-            rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
+            rnd, steps = self.start_round(self.ctx["round"])
+            final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
+            steps = [s for s in steps if s["axis"] != round_restart.FINAL]
             # 同時派出（#317）：先逐一交派（poll 0，只交派不等），三位都在跑之後才逐一等結果；交派仍依序，避免同時改版面
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
             done, blocked = {}, []
@@ -1007,6 +1018,8 @@ class Runner:
                                             workspace=self.workspace)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap))
+            if o["ok"] and final:
+                o = self._final_review(final, rnd, results, o)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"))
@@ -1016,6 +1029,37 @@ class Runner:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 coordinator_decision（needs-coordinator，#367）
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
+
+    def _final_review(self, step, rnd, results, o):
+        r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], self.final_task(rnd, results, o),
+                       FINAL_SCHEMA)
+        round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
+                                    workspace=self.workspace)
+        if r["verdict"] == "pass":
+            return o
+        items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
+        fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
+        return dict(o, ok=False, feedback=fb)
+
+    def final_task(self, rnd, results, o):
+        pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
+        ident = round_restart.identity(round_restart.FINAL, rnd)
+        task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
+                f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
+                "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
+                "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
+                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；完成後以 gh pr review --comment 送出，"
+                "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n")
+        if self.ctx.get("head"):
+            task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
+                     "PR head 已不是它就停止並回報。\n")
+        if self.ctx.get("review_context"):
+            task += self.ctx["review_context"] + "\n"
+        task += ("【第一段審查與驗收 tester 的結果】\n"
+                 + "\n".join(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in results))
+        if o.get("suggestions"):
+            task += "\n【第一段降為建議的發現】\n" + "\n".join(f"- {x}" for x in o["suggestions"])
+        return self._with_handoff(task, "review", "reviewer", pr, self.ctx.get("head") or "", ident)
 
     @staticmethod
     def _snap_head(snap, binding=None):
