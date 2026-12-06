@@ -93,6 +93,33 @@ class WriterStageTest(unittest.TestCase):
         self.assertEqual(names(d)[0], "i7-codex-builder")
 
 
+class TestsWrongTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def wrong(self):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 的預期值與 issue 不符"]))
+
+    def test_builder_reporting_tests_wrong_goes_back_to_fresh_writers(self):
+        d = chain_drive(builder=[self.wrong(), ok(GOOD_BUILD)])
+        r, d, _ = make(self.tmp, drive=d, resolved=CHAIN)
+        res = r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(names(d)[:6], ["i7-codex-test-writer", "i7-claude-test-writer-r2", "i7-codex-builder",
+                                        "i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "i7-codex-builder"])
+        self.assertIn("test_a 的預期值與 issue 不符", d.tasks["i7-codex-test-writer-r3"][0])
+        first, second = d.tasks["i7-codex-builder"]
+        self.assertNotEqual(first, second)
+
+    def test_second_tests_wrong_stops_for_the_coordinator(self):
+        d = chain_drive(builder=[self.wrong(), self.wrong()])
+        r, d, _ = make(self.tmp, drive=d, resolved=CHAIN)
+        res = r.verify(7)
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertIn("test_a 的預期值與 issue 不符", res["blocker"])
+        self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
+
+
 class BuilderTaskTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
