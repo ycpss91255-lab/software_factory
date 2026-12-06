@@ -3,9 +3,16 @@
 支援的 agent：claude、codex、agy。預設值與現行流程一致：
 codex 實作、claude 監督與 review／issue 審核、agy 研究。
 """
+import os
 import re
+import sys
 
-AGENTS = ("claude", "codex", "agy")
+_SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+import role_chain  # noqa: E402
+
+AGENTS = role_chain.AGENTS
 
 DEFAULT_ROLES = {
     "coding": "codex",      # 實作
@@ -19,11 +26,7 @@ DEFAULT_ROLES = {
 # 廠牌（#308）：reviewer 與 builder 不得同廠牌，讓盲點不重疊
 VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
 # 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
-ALIASES = {
-    "claude-code": "claude", "claude_code": "claude", "anthropic": "claude",
-    "codex-cli": "codex", "codex_cli": "codex", "openai": "codex",
-    "antigravity": "agy", "google": "agy",
-}
+ALIASES = role_chain.ALIASES
 # 須不同廠牌的角色組：兩位 reviewer（spec、standards）與 tester 都沿用 review 的 agent，
 # 所以「至少一位不同」與「兩位都不同」目前是同一個判斷
 VENDOR_SEPARATION = (("coding", "review"),)
@@ -46,11 +49,41 @@ def load_roles(cfg):
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
+        if role in role_chain.CHAIN_KEYS:
+            continue
         if role not in DEFAULT_ROLES:
-            raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(DEFAULT_ROLES)}")
+            raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join((*DEFAULT_ROLES, *role_chain.CHAIN_KEYS))}")
         roles[role] = canonical_agent(role, agent)
     check_session_cli(cfg, roles)
     return roles
+
+
+CHAIN_KEYS = role_chain.CHAIN_KEYS
+
+
+def _chain_writers(value):
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"[roles] test_writers 必須是 1 位以上的 agent 清單（依序），目前是 {value!r}；可用：{', '.join(AGENTS)}")
+    out = [canonical_agent("test_writers", v) for v in value]
+    if len(set(out)) != len(out):
+        raise ValueError(f"[roles] test_writers 不得重複同一個 agent：{value!r}")
+    return out
+
+
+def load_chain(cfg):
+    given = (cfg or {}).get("roles", {}) or {}
+    base = load_roles(cfg)
+    out = {}
+    for key in CHAIN_KEYS:
+        if key in given:
+            v = given[key]
+            out[key] = _chain_writers(v) if key == "test_writers" else canonical_agent(key, v)
+        elif key in role_chain.LEGACY_SOURCE:
+            out[key] = base[role_chain.LEGACY_SOURCE[key]]
+        else:
+            d = role_chain.DEFAULT_CHAIN[key]
+            out[key] = list(d) if key == "test_writers" else d
+    return out
 
 
 # ---- lead 與 coordinator 限 claude（#380，暫定）：兩者以 Claude Code 的 session message 溝通（-n 命名、SendMessage 傳送），
