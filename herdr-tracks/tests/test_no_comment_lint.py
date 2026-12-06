@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths  # noqa: F401
 import no_comment_lint  # noqa: E402
+import pr_gates  # noqa: E402
 
 
 def new_file(path, text):
@@ -173,6 +174,37 @@ class CliTest(unittest.TestCase):
         p = self.cli()
         self.assertEqual(p.returncode, 2)
         self.assertIn("--range", p.stdout + p.stderr)
+
+
+class PrGateTest(unittest.TestCase):
+    def snap(self, **kw):
+        return dict({"title": "T", "body": "B", "commits": [], "files": [], "comments": []}, **kw)
+
+    def gate(self, pr):
+        found = [r for r in pr_gates.evaluate(pr) if r["name"] == "no_functional_comments"]
+        self.assertEqual(len(found), 1, "pr_gates.evaluate 沒有 no_functional_comments 閘門")
+        return found[0]
+
+    def test_snapshot_with_new_comment_fails_the_gate(self):
+        text = 'def f():\n    """說明。"""\n    return 1  # 回傳\n'
+        pr = self.snap(diff=new_file("a.py", text), sources={"a.py": text})
+        r = self.gate(pr)
+        self.assertEqual((r["level"], r["status"]), ("gate", "fail"))
+        self.assertIn("a.py:2", r["detail"])
+        self.assertIn("a.py:3", r["detail"])
+        self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr)), 1)
+
+    def test_snapshot_with_only_allowed_markers_passes(self):
+        text = "#!/usr/bin/env python3\nimport a  # noqa: F401\n"
+        r = self.gate(self.snap(diff=new_file("a.py", text), sources={"a.py": text}))
+        self.assertEqual(r["status"], "pass")
+
+    def test_missing_source_for_changed_python_file_fails(self):
+        r = self.gate(self.snap(diff=new_file("a.py", "x = 1\n"), sources={}))
+        self.assertEqual(r["status"], "fail")
+
+    def test_snapshot_without_diff_is_skipped(self):
+        self.assertEqual(self.gate(self.snap())["status"], "skip")
 
 
 if __name__ == "__main__":
