@@ -3,9 +3,16 @@
 支援的 agent：claude、codex、agy。預設值與現行流程一致：
 codex 實作、claude 監督與 review／issue 審核、agy 研究。
 """
+import os
 import re
+import sys
 
-AGENTS = ("claude", "codex", "agy")
+_SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+import role_chain  # noqa: E402
+
+AGENTS = role_chain.AGENTS
 
 DEFAULT_ROLES = {
     "coding": "codex",      # 實作
@@ -17,13 +24,9 @@ DEFAULT_ROLES = {
 
 
 # 廠牌（#308）：reviewer 與 builder 不得同廠牌，讓盲點不重疊
-VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
+VENDOR = role_chain.VENDOR
 # 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
-ALIASES = {
-    "claude-code": "claude", "claude_code": "claude", "anthropic": "claude",
-    "codex-cli": "codex", "codex_cli": "codex", "openai": "codex",
-    "antigravity": "agy", "google": "agy",
-}
+ALIASES = role_chain.ALIASES
 # 須不同廠牌的角色組：兩位 reviewer（spec、standards）與 tester 都沿用 review 的 agent，
 # 所以「至少一位不同」與「兩位都不同」目前是同一個判斷
 VENDOR_SEPARATION = (("coding", "review"),)
@@ -46,11 +49,54 @@ def load_roles(cfg):
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
+        if role == role_chain.OVERRIDE_KEY:
+            raise ValueError(FLAG_REFUSED)
+        if role in role_chain.CHAIN_KEYS:
+            continue
         if role not in DEFAULT_ROLES:
-            raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(DEFAULT_ROLES)}")
+            raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join((*DEFAULT_ROLES, *role_chain.CHAIN_KEYS))}")
         roles[role] = canonical_agent(role, agent)
     check_session_cli(cfg, roles)
     return roles
+
+
+CHAIN_KEYS = role_chain.CHAIN_KEYS
+
+
+def _chain_writers(value):
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"[roles] test_writers 必須是 1 位以上的 agent 清單（依序），目前是 {value!r}；可用：{', '.join(AGENTS)}")
+    out = [canonical_agent("test_writers", v) for v in value]
+    if len(set(out)) != len(out):
+        raise ValueError(f"[roles] test_writers 不得重複同一個 agent：{value!r}")
+    return out
+
+
+def load_chain(cfg, ws=None):
+    given = (cfg or {}).get("roles", {}) or {}
+    base = load_roles(cfg)
+    out = {}
+    for key in CHAIN_KEYS:
+        if key in given:
+            v = given[key]
+            out[key] = _chain_writers(v) if key == "test_writers" else canonical_agent(key, v)
+        elif key in role_chain.LEGACY_SOURCE:
+            out[key] = base[role_chain.LEGACY_SOURCE[key]]
+        else:
+            d = role_chain.DEFAULT_CHAIN[key]
+            out[key] = list(d) if key == "test_writers" else d
+    if ws:
+        for key in CHAIN_KEYS:
+            state, value, path = role_chain.read_chain_record(ws, key)
+            if state == "absent":
+                continue
+            if state == "bad":
+                raise ValueError(f"init 記錄的 {key} 不合法（{path}）；請使用者刪除該檔後在終端機重跑 init：{INIT_COMMAND}")
+            if key in given and value != out[key]:
+                raise ValueError(f"[roles] {key} = {out[key]!r} 與 init 記錄 {value!r}（{path}）不同；不猜哪個對，"
+                                 f"請使用者擇一：移除設定檔的 {key}，或刪除該記錄後在終端機重跑 init：{INIT_COMMAND}")
+            out[key] = value
+    return out
 
 
 # ---- lead 與 coordinator 限 claude（#380，暫定）：兩者以 Claude Code 的 session message 溝通（-n 命名、SendMessage 傳送），
@@ -116,6 +162,57 @@ def check_vendor(cfg):
     """回傳同廠牌違規清單 [(角色A, 角色B, 廠牌)]（含預設值造成的相同）；設定有誤丟 ValueError。"""
     roles = load_roles(cfg)
     return [(a, b, VENDOR[roles[a]]) for a, b in VENDOR_SEPARATION if VENDOR[roles[a]] == VENDOR[roles[b]]]
+
+
+def check_chain_vendor(cfg, ws=None):
+    builder = VENDOR[load_roles(cfg)["coding"]]
+    chain = load_chain(cfg, ws)
+    out = []
+    if VENDOR[chain["final_review"]] == builder:
+        out.append(("final_review", "coding", builder))
+    if all(VENDOR[w] == builder for w in chain["test_writers"]):
+        out.append(("test_writers", "coding", builder))
+    return out
+
+
+INIT_COMMAND = "python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>"
+
+
+FLAG_REFUSED = ("設定檔不得寫 [roles] allow_same_vendor：同廠牌例外只由使用者經 init 在終端機確認的記錄"
+                "（<ws>/.herdr-tracks/settings/allow_same_vendor.json）表達，設定檔旗標永遠不能開啟它，agent 不得自行設定；"
+                f"請移除該鍵，需要例外時請使用者在終端機執行 {INIT_COMMAND}")
+
+
+def violation_ids(cfg, ws=None):
+    return sorted(f"{a}≠{b}" for a, b, _ in check_vendor(cfg) + check_chain_vendor(cfg, ws))
+
+
+def same_vendor_override(cfg, ws=None):
+    load_roles(cfg)
+    current = violation_ids(cfg, ws)
+    if not current or not ws:
+        return None
+    state, rec = role_chain.read_override(ws)
+    if state == "absent":
+        return None
+    fix = f"請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}"
+    if state == "bad":
+        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；{fix}")
+    table = (cfg or {}).get("roles") or {}
+    if rec["roles"] != role_chain.roles_fingerprint(table):
+        raise ValueError(f"init 的同廠牌確認記錄屬於不同的 [roles] 設定（設定在確認後改過），不得沿用；{fix}")
+    missing = [v for v in current if v not in rec["waive"]]
+    if missing:
+        raise ValueError(f"init 的同廠牌確認記錄只放行 {'、'.join(rec['waive'])}，沒有涵蓋目前的 {'、'.join(missing)}；{fix}")
+    return rec["reason"]
+
+
+def vendor_warnings(cfg, ws=None):
+    reason = same_vendor_override(cfg, ws)
+    if reason is None:
+        return []
+    hits = check_vendor(cfg) + check_chain_vendor(cfg, ws)
+    return [f"{a}≠{b} 未分離（都是 {v}）：使用者經 init 明確允許同廠牌，原因：{reason}" for a, b, v in hits]
 
 
 def kind_for(role, roles):
@@ -211,7 +308,8 @@ def effective_language(cfg, repo=None):
 
 
 # ---- GitHub 帳號：角色 → 帳號 ----
-ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                 "test_writer", "acceptance", "final_reviewer")
 # lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
 # 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
 FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
@@ -219,7 +317,9 @@ FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
 # 對被批准者（builder、reviewer）；tester 與 reviewer 都檢查 builder、彼此不批准，不是相對角色（#314）。
 # [forge.separation] 只能加嚴：自訂配對與預設合併，不能移除預設配對
 DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
-                      ("builder", "lead"), ("lead", "reviewer"))
+                      ("builder", "lead"), ("lead", "reviewer"),
+                      ("builder", "test_writer"), ("builder", "acceptance"), ("builder", "final_reviewer"),
+                      ("lead", "final_reviewer"))
 
 
 def resolve_accounts(cfg):
@@ -275,7 +375,7 @@ def check_separation(cfg):
     return out
 
 
-def resolve_all(cfg):
+def resolve_all(cfg, ws=None):
     """workflow 用的一次解析：角色→agent、角色→帳號（含回退）、相對角色違規、各 agent 的啟動參數。
     {name} 為 agent 名稱的佔位，由呼叫端代入。設定有誤時丟 ValueError。"""
     import os
@@ -290,6 +390,10 @@ def resolve_all(cfg):
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "vendor_violations": [list(v) for v in check_vendor(cfg)],
+        "chain": load_chain(cfg, ws),
+        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg, ws)],
+        "same_vendor_override": same_vendor_override(cfg, ws),
+        "vendor_warnings": vendor_warnings(cfg, ws),
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
@@ -303,17 +407,22 @@ def main(argv=None):
     import sys
     import tomllib
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        print(json.dumps({"error": "用法：roles.py <config.toml>"}, ensure_ascii=False))
+    if len(argv) == 3 and argv[1] == "--ws":
+        ws = argv[2]
+    elif len(argv) == 1:
+        ws = None
+    else:
+        print(json.dumps({"error": "用法：roles.py <config.toml> [--ws <ws>]"}, ensure_ascii=False))
         return 2
     try:
         with open(argv[0], "rb") as f:
-            out = resolve_all(tomllib.load(f))
+            out = resolve_all(tomllib.load(f), ws)
     except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    return 1 if out["separation_violations"] or out["vendor_violations"] else 0
+    vendor = (out["vendor_violations"] or out["chain_vendor_violations"]) and out["same_vendor_override"] is None
+    return 1 if out["separation_violations"] or vendor else 0
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 ---
 name: tdd-workflow-init
-version: 0.5.0
+version: 0.6.0
 description: tdd-workflow 的一次性設定：在 `<ws>` 工作區預先信任資料夾、在目標 repo 建立 issue／PR 模板、設定既有 issue 豁免門檻，結果記在 `<ws>/.herdr-tracks/init.json`；也負責把兩個 skill 放進目標 repo 的 `.agents/skills` 並以 `.claude/skills` 連結（不裝到全域）。使用者在終端機互動執行，同意只能來自終端機輸入，agent 只看 dry-run 計畫。觸發情境：第一次設定、設定缺項、tdd-workflow 預檢失敗、版本落後、換機器、換 repo、換帳號、安裝 skill。
 ---
 
