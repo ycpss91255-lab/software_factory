@@ -22,6 +22,11 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
        '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

@@ -32,6 +32,11 @@ FAILURES = {"docker 連不上": dict(reachable=False), "沒有 docker": dict(mis
             "路徑探測失敗": dict(path_mode="empty"), "沒有 devel stage": dict(no_dockerfile=True)}
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class Exploding:
     def __call__(self, argv):
         raise AssertionError(f"沙箱關閉卻呼叫了 docker：{argv}")

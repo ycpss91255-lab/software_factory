@@ -24,6 +24,11 @@ def git(*a, cwd):
                    cwd=cwd, check=True, capture_output=True)
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class LeadRunBoxTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()

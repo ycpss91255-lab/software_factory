@@ -23,6 +23,11 @@ def cli(argv, **kw):
     return rc, buf.getvalue()
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()

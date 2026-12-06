@@ -58,6 +58,14 @@ def fake_gh_env(root, script=FAKE_GH):
     return dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""))
 
 
+def fake_gh_login():
+    import use_check
+    from unittest import mock
+    p = mock.patch.object(use_check, "gh_logged_in", lambda acct, host: True)
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
 class FakeItem:
     """可設定狀態的假項目：done 之後 apply 會把 ws 下的檔案寫出來，check 看檔案是否存在。"""
 

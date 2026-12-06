@@ -14,6 +14,11 @@ import lead  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class LeadLaunchCwdTest(unittest.TestCase):
     def test_launch_in_ws_is_refused_before_any_herdr_call(self):
         calls = []

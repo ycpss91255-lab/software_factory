@@ -25,6 +25,11 @@ CLOSED_STAGE = {"stage": "closed", "pr": 12, "head_sha": "abc1234", "reported": 
 MERGED_STAGE = {"stage": "wrapup", "pr": 12, "head_sha": "abc1234", "reported": False}
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class TeamIO(LeadFakeIO):
     """記錄呼叫順序的假 io；fail 指定哪一步丟例外。"""
 

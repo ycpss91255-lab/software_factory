@@ -28,6 +28,11 @@ def go(home, extra=()):
     return rc, json.loads(buf.getvalue()), ws
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class SrcTrustGateTest(unittest.TestCase):
     def test_untrusted_src_blocks_before_anything_starts(self):
         rc, out, ws = go(home_with())

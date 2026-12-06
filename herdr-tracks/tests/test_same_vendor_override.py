@@ -37,6 +37,11 @@ def same(**extra):
     return {"roles": {**TABLE, **extra}}
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class WsCase(unittest.TestCase):
     def setUp(self):
         self.ws = tempfile.mkdtemp()

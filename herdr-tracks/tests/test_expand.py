@@ -34,6 +34,11 @@ def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
             "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class FakeGh:
     def __init__(self, issues, fail=()):
         self.issues, self.fail, self.calls = issues, set(fail), []

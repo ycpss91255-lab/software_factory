@@ -32,6 +32,11 @@ BASE_CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriag
             '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class FakeIO:
     def __init__(self, comment_url=CMT, has=False, existing=""):
         self.log, self.comment_url, self.has, self.existing = [], comment_url, has, existing

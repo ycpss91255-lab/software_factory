@@ -37,6 +37,11 @@ def write_since(ws, value, raw=None):
         f.write(raw if raw is not None else json.dumps({"key": "issue_lint_since", "value": str(value)}))
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class SinceConfigTest(unittest.TestCase):
     def setUp(self):
         self.ws = tempfile.mkdtemp()
