@@ -144,7 +144,10 @@ reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由
 pattern = '^(?:(?:env|nohup|time|nice|sudo|exec|command|setsid|timeout|xargs|stdbuf)\s+(?:\S+\s+)*?)?(?:\S*python[\d.]*\s+(?:\S+\s+)*?)?\S*init\.py\b.*--(?:apply|yes)\b'
 reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/init/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
 [[commands.deny]]
-pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)\S*\.box/\S+'
+# scope = "ws_box"（#392）：比中的路徑（具名群組 path）要落在 <ws>/.box、或工作區／worktree 底下的 .box 才擋；
+# 上層目錄剛好叫 .box（例如 skill 或驗證 clone 放在別處的 .box 內）不算。判不出位置（沒有 ctx、相對路徑沒有工作目錄、含變數）一律擋
+pattern = '(?:^|[\s;&|])(?:(?:python3?|bash|sh|node)(?:\s+-\S+)*\s+|\./)(?P<path>\S*\.box/\S+)'
+scope = "ws_box"
 reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；builder 先 git add <paths>，再以 commit_tdd.py 提交（訊息檔可放 .box，腳本不行；#222、#303）"
 
 # ---- commit（#303）：builder 的 commit 只經固定參數的 commit_tdd.py（訊息檔在 <ws>/.box、先過 commit_lint、身分固定 noreply、

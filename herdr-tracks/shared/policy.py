@@ -39,6 +39,9 @@ _GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|labe
                           r"secret|variable|cache|codespace|org|status)\b")
 
 
+RULE_SCOPES = ("ws_box",)   # deny 規則的位置限定（#392）
+
+
 def _rules(table, kind):
     out = []
     for i, r in enumerate(table.get(kind, [])):
@@ -55,7 +58,10 @@ def _rules(table, kind):
                 raise ValueError(f"commands.{kind}[{i}] 的 roles 含未知角色：{bad or roles}（可用：{', '.join(ROLES)}）")
         if kind == "deny" and not (isinstance(r.get("reason"), str) and r["reason"].strip()):
             raise ValueError(f"commands.deny[{i}] 必須有 reason（擋下時要說明原因）")
-        out.append({"rx": rx, "pattern": r["pattern"], "reason": r.get("reason", ""), "roles": roles})
+        scope = r.get("scope")
+        if scope is not None and (scope not in RULE_SCOPES or "path" not in rx.groupindex):
+            raise ValueError(f"commands.{kind}[{i}] 的 scope 只能是 {', '.join(RULE_SCOPES)}，且 pattern 要有具名群組 path")
+        out.append({"rx": rx, "pattern": r["pattern"], "reason": r.get("reason", ""), "roles": roles, "scope": scope})
     return out
 
 
@@ -460,6 +466,36 @@ def _redirect(pol, seg, ctx, cwd):
     return None
 
 
+def _in_ws_box(path, ctx, cwd):
+    """scope = "ws_box" 的位置判定（#392）：path 落在 <ws>/.box，或工作區／worktree 底下的某個 .box 才算。
+    上層目錄名稱含 .box 不算（repo 放在哪裡不影響判定）。判不出位置時回 True（保守擋下）。"""
+    try:
+        parts = shlex.split(path)
+    except ValueError:
+        return True
+    if len(parts) != 1 or re.search(r"[$`*?\[{]", parts[0]) or (parts[0].startswith("~") and not parts[0].startswith("~/")):
+        return True
+    p = os.path.expanduser(parts[0])
+    if not os.path.isabs(p):
+        if not cwd:
+            return True
+        p = os.path.join(cwd, p)
+    real = _real(p)
+    box = ctx.get("box") or (os.path.join(ctx["ws"], ".box") if ctx.get("ws") else None)
+    roots = [_real(r) for r in (ctx.get("worktree"), ctx.get("ws")) if r]
+    if not box and not roots:
+        return ".box" in real.split(os.sep)
+    if box and _under(real, _real(box)):
+        return True
+    return any(_under(real, r) and ".box" in os.path.relpath(real, r).split(os.sep) for r in roots)
+
+
+def _deny_hit(r, plain, canon, ctx, cwd):
+    if r["scope"] is None:
+        return bool(r["rx"].search(plain) or r["rx"].search(canon))
+    return any(_in_ws_box(m.group("path"), ctx, cwd) for text in (plain, canon) for m in r["rx"].finditer(text))
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -467,7 +503,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     has_token = env_has_token or bool(m and "GH_TOKEN=" in m.group(0))
     canon = _canon(plain)
     for r in pol["commands"]["deny"]:
-        if (r["roles"] is None or role in r["roles"]) and (r["rx"].search(plain) or r["rx"].search(canon)):
+        if (r["roles"] is None or role in r["roles"]) and _deny_hit(r, plain, canon, ctx, cwd):
             return "deny", r["reason"]
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
