@@ -492,6 +492,8 @@ class Runner:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
                 commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
         st = self.settings.get(role) or {}
+        if st.get("kind") not in (None, kind):
+            st = {}
         if st.get("model"):
             argv += ["--model", st["model"]]
         if st.get("effort"):
