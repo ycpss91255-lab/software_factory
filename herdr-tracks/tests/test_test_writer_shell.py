@@ -156,5 +156,54 @@ class ShellGuardStartTest(unittest.TestCase):
         self.assertIsNone(val(calls["i7-codex-builder"], "--shell-guard"))
 
 
+class RemoteGuardStartTest(unittest.TestCase):
+    CMD = ShellGuardStartTest.CMD
+    REMOTE = f"C:/U/herdr_box/{AGENT}.settings.json"
+
+    def agent(self, box):
+        return types.SimpleNamespace(name=AGENT, kind="claude", use_pane="p1", tab=None, split_in=None, gh_user="u",
+                                     cwd="C:/w", workspace="w1", model=None, effort=None, edit_guard=self.CMD,
+                                     shell_guard=self.CMD, box=box, remote_home="C:/U", remote_box="herdr_box")
+
+    def ensure(self, a, scp):
+        calls = []
+        with mock.patch.object(hd, "MACHINE", "Win"), \
+                mock.patch.object(hd, "agent_status", return_value=None), \
+                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd, "scp_put", side_effect=scp), \
+                mock.patch.object(hd, "ssh_run"), \
+                mock.patch.object(hd.time, "sleep"):
+            hd.ensure_agent(a)
+        return calls
+
+    def test_remote_claude_refuses_to_start_a_guard_without_a_settings_file(self):
+        with mock.patch.object(hd, "MACHINE", "Win"):
+            with self.assertRaises(ValueError):
+                hd.start_args("claude", "n", edit_guard=self.CMD, shell_guard=self.CMD)
+
+    def test_remote_claude_reads_the_hooks_from_a_settings_file(self):
+        with mock.patch.object(hd, "MACHINE", "Win"):
+            argv = hd.start_args("claude", "n", edit_guard=self.CMD, shell_guard=self.CMD, settings_file=self.REMOTE)
+        self.assertEqual(argv[argv.index("--settings") + 1], self.REMOTE)
+
+    def test_remote_ensure_agent_uploads_the_hook_settings_and_points_claude_at_them(self):
+        box = _paths.tmpdir()
+        sent = {}
+        calls = self.ensure(self.agent(box), lambda local, name: sent.update({name: json.load(open(local))}))
+        st = sent[f"{AGENT}.settings.json"]
+        self.assertEqual(sorted(e["matcher"] for e in st["hooks"]["PreToolUse"]),
+                         sorted(["Bash", hd.EDIT_TOOLS_MATCHER]))
+        start = [c for c in calls if c[:2] == ("agent", "start")][0]
+        self.assertEqual(start[start.index("--settings") + 1], self.REMOTE)
+
+    def test_remote_upload_failure_does_not_start_the_agent(self):
+        def fail(local, name):
+            raise RuntimeError("scp 上傳失敗")
+        calls = []
+        with self.assertRaises(RuntimeError):
+            calls = self.ensure(self.agent(_paths.tmpdir()), fail)
+        self.assertFalse([c for c in calls if c[:2] == ("agent", "start")])
+
+
 if __name__ == "__main__":
     unittest.main()
