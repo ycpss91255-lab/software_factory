@@ -476,7 +476,7 @@ class Runner:
         if instance:
             argv += ["--instance", str(instance)]
         if role == "test_writer" and kind == "claude":
-            argv += ["--edit-guard", self.edit_guard_cmd(name)]
+            argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if writes:
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]

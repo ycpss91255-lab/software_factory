@@ -355,23 +355,29 @@ WORKER_DISALLOWED = ("SendMessage",)
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 
 
-def claude_settings(edit_guard=None):
-    if not edit_guard:
-        return NO_SUGGEST_ARGS
+def guard_settings(edit_guard=None, shell_guard=None):
     st = json.loads(NO_SUGGEST_ARGS[1])
-    st["hooks"] = {"PreToolUse": [{"matcher": EDIT_TOOLS_MATCHER,
-                                   "hooks": [{"type": "command", "command": edit_guard}]}]}
-    return ["--settings", json.dumps(st, ensure_ascii=False, separators=(",", ":"))]
+    entries = [{"matcher": m, "hooks": [{"type": "command", "command": c}]}
+               for m, c in ((EDIT_TOOLS_MATCHER, edit_guard), ("Bash", shell_guard)) if c]
+    if entries:
+        st["hooks"] = {"PreToolUse": entries}
+    return json.dumps(st, ensure_ascii=False, separators=(",", ":"))
 
 
-def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None):
+def claude_settings(edit_guard=None, shell_guard=None):
+    if not (edit_guard or shell_guard):
+        return NO_SUGGEST_ARGS
+    return ["--settings", guard_settings(edit_guard, shell_guard)]
+
+
+def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
     model／effort／add_dirs 未指定時與原行為完全相同。worker（下層 agent）時 claude 另帶 --disallowedTools（#380）；
     --disallowedTools 吃多個值，所以放在 -n 之前，由下一個旗標結束。"""
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
-        base = ["--permission-mode", "auto", *deny, "-n", name, *([] if MACHINE else claude_settings(edit_guard))]
+        base = ["--permission-mode", "auto", *deny, "-n", name, *([] if MACHINE else claude_settings(edit_guard, shell_guard))]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"]
     elif kind == "agy":
@@ -502,7 +508,7 @@ def ensure_agent(a):
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
               "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), worker=True,
-                                               edit_guard=_opt(a, "edit_guard")))
+                                               edit_guard=_opt(a, "edit_guard"), shell_guard=_opt(a, "shell_guard")))
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
@@ -536,6 +542,7 @@ def main():
     ap.add_argument("--add-dir", action="append", default=[], dest="add_dirs",
                     help="預先授權 agent 額外可寫的目錄（可重複；codex、claude 支援，agy 未知則忽略）")
     ap.add_argument("--edit-guard", help="claude 的 PreToolUse 編輯 hook 指令（寫測試的 tester 用，#428）；併入 --settings")
+    ap.add_argument("--shell-guard", help="claude 的 PreToolUse Bash hook 指令（寫測試的 tester 用，#433）；併入 --settings")
     ap.add_argument("--git-name", help="agent pane 的預設 commit 作者名稱（builder 用，#222）")
     ap.add_argument("--git-email", help="agent pane 的預設 commit 信箱（該帳號的 noreply 信箱）")
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
