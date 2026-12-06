@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook：issue、PR 內文與標題及留言建立後不得編輯或刪除（#224）。
-
-寫錯就關閉另開，補充用留言。擋下：
-- gh issue／pr edit 只允許標籤、指派、審查者、專案、里程碑與 -R，以及 gh pr edit 的 --base／-B（基底不算內容，#231）；其他旗標（含 --title、--body、--body-file、未知旗標）一律擋下
-- gh issue／pr comment 的 --edit-last、--delete-last
-- gh api 以 PATCH／PUT／DELETE 打 issues、pulls、comments、reviews，或對 issue／PR／留言本身（…/issues/N、…/comments/ID）
-  帶 -f／-F／--input
-- gh api graphql 的 update／delete mutation（Issue、IssueComment、PullRequest、PullRequestReview…）
-放行：標籤、指派、狀態，以及新增留言與建立 issue／PR。
-
-和 gh_explicit_account.py 不同：這是硬規則，所以 fail-closed。輸入不是合法 JSON、Bash 的指令不是字串、
-含 gh 的指令無法解析時一律擋下（結束碼 2）；非 Bash 工具放行。使用者主 session 也適用，不看 HERDR_TRACKS_AGENT。
-限制：以指令文字判斷，腳本內部、別名或組出來的 gh 呼叫看不到；真正的保護仍在伺服器端與規則。
-本檔只是範本：不會自動安裝，不修改任何設定；安裝方式見 .agents/skills/tdd-workflow/references/hooks.md。"""
 import json
 import re
 import shlex
@@ -21,7 +7,7 @@ import sys
 ALLOWED_EDIT_FLAGS = {"-R", "--repo", "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
                       "--add-reviewer", "--remove-reviewer", "--add-project", "--remove-project",
                       "--milestone", "--remove-milestone"}
-BASE_FLAGS = {"--base", "-B"}   # 只改 PR 的目標分支，不改內文與標題（#231）；僅 gh pr edit 有
+BASE_FLAGS = {"--base", "-B"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "`", "$(", ";;"}
 CONTENT_PATH = re.compile(r"(?:^|/)(?:issues|pulls|comments|reviews)(?:/|$)")
 TARGET_PATH = re.compile(r"(?:^|/)(?:issues|pulls)/\d+$|(?:^|/)(?:issues|pulls)/comments/\d+$|(?:^|/)pulls/\d+/reviews/\d+$")
@@ -86,7 +72,6 @@ def _check_gh(args):
 
 
 def decide(command, _depth=0):
-    """回傳 (allow|deny, 理由)。含 gh 但無法解析時 fail-closed。"""
     if not re.search(r"\bgh\b", command):
         return "allow", ""
     if _depth > 3:

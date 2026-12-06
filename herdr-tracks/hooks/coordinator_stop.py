@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Claude Code Stop hook 範本：coordinator session 仍有可展開的 issue 且資源足夠時，不允許停下等待（#317）。
-
-用法（設定檔的 Stop hook）：python3 -I <repo>/herdr-tracks/hooks/coordinator_stop.py --state <狀態表存檔路徑>
-判斷與 `coordinator.py expand --dry-run` 相同（coordinator.expand_plan）：佇列中有相依已解除、檔案不重疊、
-資源名額足夠的 issue，就輸出 {"decision": "block", "reason": "…執行 expand…"} 擋下停止；否則放行（不輸出）。
-- stop_hook_active 為 true（這次停止是上一次擋下後的延續）就放行，避免把 session 困在迴圈；第一次停止仍會擋下並提示 expand。
-- stdin 不是合法 JSON 也照樣判斷（輸入內容不影響結果）。
-- 沒給 --state、佇列不存在、或計算失敗（設定、gh）：放行，原因寫到 stderr（不把 session 困住）。
-本檔只是範本：不會自動安裝，不修改任何設定；安裝方式見 .agents/skills/tdd-workflow/references/hooks.md。"""
 import json
 import os
 import sys
@@ -32,7 +23,6 @@ def _state_arg(argv):
 
 
 def decide(stdin_text, argv, plan=None):
-    """回傳 (結束碼, stdout, stderr)。"""
     try:
         active = json.loads(stdin_text).get("stop_hook_active") is True
     except (ValueError, AttributeError):
