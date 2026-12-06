@@ -5,11 +5,14 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
 import lead_run  # noqa: E402
 import use_check  # noqa: E402
 from init_helpers import CHAIN_CFG, CHAIN_TOML, WsCase, complete_marker, fake_gh_env  # noqa: E402
+from test_use_check_coordinator import Env as DispatchEnv  # noqa: E402
+from test_use_check_lead_run import Env as LeadEnv  # noqa: E402
 
 ROLES = '[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
 ACCOUNTS = {"admin": "adm", "lead": "lead-acct", "builder": "bld", "test_writer": "tw", "acceptance": "acc",
@@ -138,6 +141,47 @@ class UseCheckLoginTest(WsCase):
         rc, res = self.run_cli(script=ONLY_GHE)
         self.assertEqual(rc, use_check.USE_BLOCKED_EXIT, res)
         self.assertTrue(any("github.com" in p for p in res["problems"]), res["problems"])
+
+
+class LoginProbe:
+    def setUp(self):
+        super().setUp()
+        complete_marker(self.ws)
+        self.probed = []
+
+        def logged_in(acct, host):
+            self.probed.append(acct)
+            return acct != "fin"
+        p = mock.patch.object(use_check, "gh_logged_in", logged_in)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def assert_blocked_on_fin(self, rc, out):
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT, out)
+        res = json.loads(out.splitlines()[0])
+        self.assertTrue(any("fin" in p and "final_reviewer" in p for p in res["problems"]), res["problems"])
+        self.assertIn("fin", self.probed)
+
+
+class LeadRunLoginTest(LoginProbe, LeadEnv):
+    def test_launch_with_an_account_not_logged_in_is_blocked_before_anything_starts(self):
+        rc, out, _ = self.run_main("--base", "main")
+        self.assert_blocked_on_fin(rc, out)
+        self.started.assert_not_called()
+        self.io.assert_not_called()
+
+    def test_dry_run_does_not_probe_gh(self):
+        rc, out, _ = self.run_main("--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.probed, [])
+
+
+class DispatchLoginTest(LoginProbe, DispatchEnv):
+    def test_dispatch_with_an_account_not_logged_in_is_blocked_before_any_launch(self):
+        rc, out, _ = self.dispatch()
+        self.assert_blocked_on_fin(rc, out)
+        self.launcher.assert_not_called()
+        self.assertEqual(self.herdr_calls, [])
 
 
 if __name__ == "__main__":
