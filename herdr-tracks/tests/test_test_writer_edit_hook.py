@@ -29,9 +29,9 @@ class HookTest(unittest.TestCase):
         with open(os.path.join(self.box, f"{AGENT}.state.json"), "w") as f:
             json.dump({"hash": HASH, "phase": "submitted", "fixes": 0}, f)
 
-    def hook(self, data, role="test_writer"):
+    def hook(self, data, role="test_writer", extra=()):
         argv = [sys.executable, "-I", HOOK, "--role", role, "--worktree", self.wt, "--box", self.box,
-                "--ws", self.ws, "--agent", AGENT]
+                "--ws", self.ws, "--agent", AGENT, *extra]
         text = data if isinstance(data, str) else json.dumps(data)
         p = subprocess.run(argv, input=text, capture_output=True, text=True, timeout=60)
         return p.returncode, p.stderr
@@ -69,6 +69,11 @@ class HookTest(unittest.TestCase):
     def test_other_tools_pass_through(self):
         self.assertEqual(self.hook({"tool_name": "Bash", "tool_input": {"command": "ls"}})[0], 0)
         self.assertEqual(self.hook({"tool_name": "Read", "tool_input": {"file_path": "/etc/hostname"}})[0], 0)
+
+    def test_internal_errors_block_instead_of_passing_the_edit_through(self):
+        data = {"tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.wt, "tests", "test_a.py")}}
+        self.blocked(self.hook(data, extra=("--policy", os.path.join(self.tmp, "missing.toml"))))
+        self.blocked(self.hook(dict(data, cwd=7)))
 
     def test_unparseable_input_is_blocked(self):
         self.blocked(self.hook("not json"))
