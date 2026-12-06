@@ -31,7 +31,7 @@ def dry_run(roles_toml, accounts=""):
     p = os.path.join(tmp, "c.toml")
     with open(p, "w", encoding="utf-8") as f:
         f.write("[roles]\n" + roles_toml + '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\n'
-                'builder = "bld"\nreviewer = "rev"\n' + accounts)
+                'builder = "bld"\ntest_writer = "tw"\nreviewer = "rev"\n' + accounts)
     complete_marker(ws)
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
