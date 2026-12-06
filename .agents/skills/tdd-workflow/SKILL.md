@@ -1,6 +1,6 @@
 ---
 name: tdd-workflow
-version: 0.5.0
+version: 0.6.0
 description: 以 herdr 平行開發 issue 的日常流程（研究→實作→review→修正→回報）：coordinator 派工、每個 issue 一位 lead 與 builder／tester／reviewer、worktree、清理與 PR 檢查。一個 workflow 負責一個 issue，大型 issue 拆 parent/sub-issue。只做預檢與執行，不做任何設定；未 init 或預檢失敗（結束碼 6）時先到 tdd-workflow-init。觸發情境：平行跑 issue、派工、issue lead、coordinator、codex／agy／claude 分工、派工到別台電腦、/tdd-workflow。
 ---
 

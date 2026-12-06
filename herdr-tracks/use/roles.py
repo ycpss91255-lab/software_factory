@@ -70,7 +70,7 @@ def _chain_writers(value):
     return out
 
 
-def load_chain(cfg):
+def load_chain(cfg, ws=None):
     given = (cfg or {}).get("roles", {}) or {}
     base = load_roles(cfg)
     out = {}
@@ -83,6 +83,17 @@ def load_chain(cfg):
         else:
             d = role_chain.DEFAULT_CHAIN[key]
             out[key] = list(d) if key == "test_writers" else d
+    if ws:
+        for key in CHAIN_KEYS:
+            state, value, path = role_chain.read_chain_record(ws, key)
+            if state == "absent":
+                continue
+            if state == "bad":
+                raise ValueError(f"init 記錄的 {key} 不合法（{path}）；請使用者刪除該檔後在終端機重跑 init：{INIT_COMMAND}")
+            if key in given and value != out[key]:
+                raise ValueError(f"[roles] {key} = {out[key]!r} 與 init 記錄 {value!r}（{path}）不同；不猜哪個對，"
+                                 f"請使用者擇一：移除設定檔的 {key}，或刪除該記錄後在終端機重跑 init：{INIT_COMMAND}")
+            out[key] = value
     return out
 
 
@@ -151,9 +162,9 @@ def check_vendor(cfg):
     return [(a, b, VENDOR[roles[a]]) for a, b in VENDOR_SEPARATION if VENDOR[roles[a]] == VENDOR[roles[b]]]
 
 
-def check_chain_vendor(cfg):
+def check_chain_vendor(cfg, ws=None):
     builder = VENDOR[load_roles(cfg)["coding"]]
-    chain = load_chain(cfg)
+    chain = load_chain(cfg, ws)
     out = []
     if VENDOR[chain["final_review"]] == builder:
         out.append(("final_review", "coding", builder))
@@ -187,7 +198,7 @@ def vendor_warnings(cfg, ws=None):
     reason = same_vendor_override(cfg, ws)
     if reason is None:
         return []
-    hits = check_vendor(cfg) + check_chain_vendor(cfg)
+    hits = check_vendor(cfg) + check_chain_vendor(cfg, ws)
     return [f"{a}≠{b} 未分離（都是 {v}）：使用者經 init 明確允許同廠牌，原因：{reason}" for a, b, v in hits]
 
 
@@ -366,8 +377,8 @@ def resolve_all(cfg, ws=None):
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "vendor_violations": [list(v) for v in check_vendor(cfg)],
-        "chain": load_chain(cfg),
-        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg)],
+        "chain": load_chain(cfg, ws),
+        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg, ws)],
         "same_vendor_override": same_vendor_override(cfg, ws),
         "vendor_warnings": vendor_warnings(cfg, ws),
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
