@@ -50,12 +50,43 @@ def _is_exec(node):
     return owner.id == "subprocess" or (owner.id == "os" and OS_EXEC.fullmatch(node.func.attr) is not None)
 
 
+def _local_callables(tree):
+    names, imported = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(n.name)
+            a = n.args
+            names.update(x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg) if x)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            imported.update((x.asname or x.name).split(".")[0] for x in n.names)
+    return names - imported
+
+
+def _gh_calls_local(tree):
+    local = _local_callables(tree)
+    parent = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.List) and n.elts and isinstance(n.elts[0], ast.Constant)
+                and n.elts[0].value == "gh"):
+            p = parent.get(id(n))
+            while p is not None and not isinstance(p, ast.Call):
+                p = parent.get(id(p))
+            if p is None or not isinstance(p.func, ast.Name) or p.func.id not in local:
+                return False
+    return True
+
+
 def _guarded_module(text):
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return False
     if any(isinstance(n, ast.ImportFrom) and n.module in ("subprocess", "os") for n in ast.walk(tree)):
+        return False
+    if any(isinstance(n, ast.Import) and any(x.name in ("subprocess", "os") and x.asname for x in n.names)
+           for n in ast.walk(tree)):
+        return False
+    if not _gh_calls_local(tree):
         return False
     runners = [n for n in ast.walk(tree)
                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _requires_token(n)]
