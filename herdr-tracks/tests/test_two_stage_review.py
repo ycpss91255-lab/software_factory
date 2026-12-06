@@ -5,12 +5,16 @@ import os
 import unittest
 
 import _paths  # noqa: F401
+import lead  # noqa: E402
 import lead_run  # noqa: E402
 import role_chain  # noqa: E402
 import roles  # noqa: E402
+import round_restart as rr  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 from test_lead_run import PASS_CHECKS, finding, make, ok  # noqa: E402
+from test_lead import FakeIO as LeadIO  # noqa: E402
 from test_round_restart_runner import Setup  # noqa: E402
+from test_stale_verdict import RUNNING, CachingDrive  # noqa: E402
 from test_red_by_tester_chain import CHAIN  # noqa: E402
 
 TWO = json.loads(json.dumps(CHAIN))
@@ -96,7 +100,7 @@ def two_stage(final=(FINAL_PASS,), spec=None, resolved=TWO):
                                   "approvals": []}))
     if spec is not None:
         s.drive.on("review-spec", ok(finding("spec", checks=spec)))
-    s.drive.on("review-final", *[ok(f) for f in final])
+    s.drive.on("review-final", *[f if isinstance(f, tuple) else ok(f) for f in final])
     return s
 
 
@@ -179,6 +183,89 @@ class FinalBypassTest(unittest.TestCase):
         self.assertEqual(res.get("reason"), "coordinator_decision", res)
         self.assertIn("final-r1", res["blocker"])
         self.assertNotEqual(res.get("review"), "pass")
+
+
+HEAD = "c" * 40
+PASS = {"review": "pass", "feedback": "", "suggestions": [], "pre_existing": []}
+
+
+def rec(**kw):
+    out = {"pr": 12, "head": HEAD, "patch_id": "p1", "verdict": PASS}
+    out.update(kw)
+    return out
+
+
+class MergeGateTest(unittest.TestCase):
+    def runner(self, rounds, resolved=TWO):
+        r, _, _ = make(_paths.tmpdir(), resolved=resolved)
+        rr.update_state(r.box, 7, rounds=rounds)
+        return r
+
+    def guard(self, rounds, head=HEAD, resolved=TWO):
+        return self.runner(rounds, resolved).merge_guard(7, {"repo": "o/r", "pr": 12, "base": "agent", "head_sha": head})
+
+    def test_pass_without_any_stage_record_is_refused(self):
+        self.assertIn("最後把關", self.guard({"1": rec()}))
+
+    def test_only_the_code_review_pass_is_refused(self):
+        self.assertIn("最後把關", self.guard({"1": rec(stages={"code_review": "pass"})}))
+
+    def test_final_fixes_is_refused(self):
+        self.assertIn("最後把關", self.guard({"1": rec(stages={"code_review": "pass", "final": "fixes"})}))
+
+    def test_both_stages_passed_on_this_head_is_allowed(self):
+        self.assertIsNone(self.guard({"1": rec(stages={"code_review": "pass", "final": "pass"})}))
+
+    def test_both_stages_on_another_head_is_refused(self):
+        self.assertIsNotNone(self.guard({"1": rec(stages={"code_review": "pass", "final": "pass"})}, head="d" * 40))
+
+    def test_reused_round_follows_its_source(self):
+        both = {"code_review": "pass", "final": "pass"}
+        self.assertIsNone(self.guard({"1": rec(stages=both), "2": rec(reused_from=1)}))
+        self.assertIsNotNone(self.guard({"1": rec(stages={"code_review": "pass"}), "2": rec(reused_from=1)}))
+
+    def test_single_stage_setup_is_not_gated(self):
+        self.assertIsNone(self.guard({"1": rec()}, resolved=CHAIN))
+
+    def test_run_issue_skipping_the_final_review_never_merges(self):
+        r = self.runner({"1": rec(stages={"code_review": "pass"})})
+        io = LeadIO([{"gates_ok": True, "review": "pass"}])
+        io.merge_guard = r.merge_guard
+        res = lead.run_issue(7, io)
+        self.assertNotIn("merge", io.log)
+        self.assertNotEqual(res["status"], "done")
+
+    def test_verified_two_stage_pass_opens_the_gate(self):
+        s = two_stage()
+        self.assertEqual(s.r.verify(7)["review"], "pass")
+        self.assertIsNone(s.r.merge_guard(7, None))
+
+    def test_bound_runner_exposes_the_gate_to_lead(self):
+        s = two_stage()
+        io = s.r.bind(LeadIO([]))
+        self.assertEqual(io.merge_guard, s.r.merge_guard)
+
+
+class ResumeTest(unittest.TestCase):
+    def test_rerun_while_the_final_reviewer_runs_keeps_the_round_and_gate_closed(self):
+        s = two_stage(final=(RUNNING, FINAL_PASS))
+        drive = CachingDrive(s.drive)
+        s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": HEAD, "head_ref": "feat/7-demo"}
+
+        def runner():
+            r, _, _ = make(s.tmp, drive=drive, io=s.io, herdr_run=s.fh, clock=lambda: 100.0, patch_id_fn=lambda: "p1",
+                           resolved=TWO)
+            return r
+        first = runner()
+        with self.assertRaises(lead_run.Waiting):
+            first.verify(7)
+        self.assertIsNotNone(first.merge_guard(7, None))
+        second = runner()
+        second.ctx.update(pr=12, built=True)
+        self.assertEqual(second.verify(7)["review"], "pass")
+        self.assertNotIn("i7-codex-review-spec-r2", called(s))
+        self.assertIn("i7-codex-review-spec", drive.cached_hits)
+        self.assertIsNone(second.merge_guard(7, None))
 
 
 if __name__ == "__main__":
