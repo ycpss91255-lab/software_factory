@@ -40,7 +40,7 @@ main session（coordinator）與 lead 一律在 `<ws>/src` 啟動，skill 從 `s
 ## 範圍
 
 - 不寫入 `~/.claude/`（skill、`settings.json`、hook 都不動）；全域殘留只由預檢提示，由使用者移除。
-- hook 範本（`herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
+- 必要的 hook（`gh_explicit_account.py`）由 repo 的 `.claude/settings.json` 提供（#402），不要加進全域 `~/.claude/settings.json`；全域也有註冊時預檢只警告，由使用者自行移除。其他 hook 範本（`herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
 - 設定檔 `herdr-tracks.toml` 放在使用的專案內，只存帳號名稱，不存 token（見 tdd-workflow skill 的 `references/config.md`）。
 
 ## 安裝後確認
