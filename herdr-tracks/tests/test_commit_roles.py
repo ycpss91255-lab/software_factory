@@ -1,0 +1,61 @@
+import json
+import os
+import unittest
+
+import _paths  # noqa: F401
+import commit_tdd  # noqa: E402
+from test_commit_tdd import GREEN, RED, Base, FakeRun  # noqa: E402
+
+TW = "tw-acct"
+TW_EMAIL = "77+tw-acct@users.noreply.github.com"
+BLD = "builder-a"
+BLD_EMAIL = "42+builder-a@users.noreply.github.com"
+NOENV = {"PATH": "/usr/bin"}
+
+
+class StagedRun(FakeRun):
+    def __init__(self, ws, names=("herdr-tracks/tests/test_x.py",), **kw):
+        super().__init__(ws, **kw)
+        self.names = list(names)
+
+    def __call__(self, argv, cwd=None, env=None, input=None):
+        if "--name-only" in argv and "--cached" in argv:
+            self.calls.append({"argv": list(argv), "env": dict(env) if env is not None else None, "input": input})
+            return 0, "".join(n + "\n" for n in self.names), ""
+        return super().__call__(argv, cwd=cwd, env=env, input=input)
+
+
+class RoleBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.write(os.path.join(self.ws, "cfg.toml"),
+                              f'[forge.accounts]\nbuilder = "{BLD}"\ntest_writer = "{TW}"\n')
+
+    def role_record(self, role, login, email, config=None):
+        return commit_tdd.write_record(self.ws, 303, login, login, email, config or self.cfg, role=role)
+
+
+class TestWriterIdentityTest(RoleBase):
+    def test_test_writer_record_commits_red_with_test_writer_identity(self):
+        self.role_record("test_writer", TW, TW_EMAIL)
+        run = StagedRun(self.ws)
+        rc, out, err = self.run_main(run, environ=NOENV)
+        self.assertEqual(rc, 0, out + err)
+        [c] = run.commits()
+        self.assertEqual((c["env"]["GIT_AUTHOR_NAME"], c["env"]["GIT_AUTHOR_EMAIL"]), (TW, TW_EMAIL))
+
+    def test_test_writer_record_not_matching_config_test_writer_refused(self):
+        self.role_record("test_writer", BLD, BLD_EMAIL)
+        run = StagedRun(self.ws)
+        rc, out, _ = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out, "test_writer")
+
+    def test_unknown_role_refused(self):
+        self.role_record("reviewer", TW, TW_EMAIL)
+        run = StagedRun(self.ws)
+        rc, out, _ = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
