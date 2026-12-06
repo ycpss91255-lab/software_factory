@@ -145,12 +145,30 @@ def gh_logged_in(acct, host):
     return p.returncode == 0 and bool(p.stdout.strip())
 
 
+def missing_accounts(cfg):
+    import roles
+    accts = roles.resolve_accounts(cfg)
+    return [r for r in CHAIN_ACCOUNTS if not accts.get(r)]
+
+
+def accounts_hint(cfg, config=None):
+    where = f" {shlex.quote(os.path.abspath(config))}" if config else ""
+    steps = []
+    missing = missing_accounts(cfg)
+    if missing:
+        steps.append(f"add the missing key(s) under [forge.accounts]: {', '.join(missing)} "
+                     "(each a GitHub account different from builder; final_reviewer also different from lead)")
+    steps.append("keep opposed roles on different accounts in [forge.accounts] and make sure every chain account is logged in to gh")
+    return (f"Account problems are fixed in the config file{where}, not by rerunning the setup (it does not set accounts): "
+            + "; ".join(steps) + " (#432, #440)")
+
+
 def account_problems(cfg, logged_in=None):
     import roles
     accts = roles.resolve_accounts(cfg)
     host = ((cfg or {}).get("forge") or {}).get("host", "github.com")
     problems = []
-    missing = [r for r in CHAIN_ACCOUNTS if not accts.get(r)]
+    missing = missing_accounts(cfg)
     if missing:
         problems.append(f"[forge.accounts] is missing the TDD chain account(s) {', '.join(missing)} (#432); "
                         "set each to a GitHub account different from builder (final_reviewer also different from lead)")
@@ -175,18 +193,23 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         res["problems"].append(f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
                                "ask the user to remove it (rm -r); the preflight never deletes it")
         res["blocked"], res["ok"] = True, False
+    init_hint = res["hint"]
     accounts = account_problems(cfg, logged_in)
     if accounts:
+        res["account_problems"] = accounts
         res["problems"] += accounts
+        res["hint"] = " ".join(h for h in (init_hint, accounts_hint(cfg, config)) if h)
         res["blocked"], res["ok"] = True, False
     for w in res["warnings"]:
-        print(f"Warning: {w}. {res['hint']}", file=err or sys.stderr)
+        print(f"Warning: {w}. {init_hint}", file=err or sys.stderr)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res
 
 
 def blocked_payload(res):
     """JSON printed to stdout when a launch entry is blocked (shared by all entries, fixed format)."""
-    return {"status": "init-incomplete", "error": "init is not finished; not starting the issue team: " + "; ".join(res["problems"]),
+    only_accounts = bool(res.get("account_problems")) and res["problems"] == res["account_problems"]
+    prefix = "account settings are incomplete" if only_accounts else "init is not finished"
+    return {"status": "init-incomplete", "error": prefix + "; not starting the issue team: " + "; ".join(res["problems"]),
             "missing": res["missing"], "problems": res["problems"], "hint": res["hint"]}
 
 
