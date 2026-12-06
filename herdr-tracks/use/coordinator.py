@@ -781,7 +781,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             import tomllib
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
-            resolved = roles.resolve_all(cfg)
+            resolved = roles.resolve_all(cfg, a.ws)
             gh_user = resolved["accounts"].get("lead")
             if not gh_user:
                 raise ValueError("設定缺少 lead 帳號")
