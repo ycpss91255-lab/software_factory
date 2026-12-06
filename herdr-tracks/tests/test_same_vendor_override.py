@@ -239,6 +239,34 @@ class OverrideCommentTest(unittest.TestCase):
                                                                                 "vendor_warnings": ["w"]}))
 
 
+class OverrideDispatchTest(WsCase):
+    CFG = ('[roles]\ncoding="codex"\nfinal_review="codex"\nallow_same_vendor=true\n[coordinator]\nname="coord-main"\n'
+           '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+
+    def dispatch(self):
+        import coordinator
+        p = os.path.join(self.ws, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(self.CFG)
+        complete_marker(self.ws)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = coordinator.main(["dispatch", "--config", p, "--issue", "7", "--slug", "demo", "--ws", self.ws,
+                                   "--cwd", self.ws, "--state", os.path.join(self.ws, "s.json")],
+                                  launcher=lambda *a, **k: "i7-claude-lead", now=1)
+        return rc, out.getvalue()
+
+    def test_dispatch_reads_the_workspace_record(self):
+        record(self.ws)
+        rc, out = self.dispatch()
+        self.assertEqual(rc, 0, out)
+
+    def test_dispatch_refuses_key_without_record(self):
+        rc, out = self.dispatch()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("allow_same_vendor", out)
+
+
 class OverridePolicyTest(unittest.TestCase):
     CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "issue": 1}
     TARGET = "/w/demo_ws/.herdr-tracks/settings/allow_same_vendor.json"
