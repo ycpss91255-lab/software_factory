@@ -468,7 +468,8 @@ class Runner:
             # codex 互動模式的指令可能看不到 pane 的環境變數（#408）：另寫 builder 不能寫的身分記錄，commit_tdd.py 以它為準
             if self.config:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
-                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
+                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role,
+                                       base=self.base if rec_role else None)
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]

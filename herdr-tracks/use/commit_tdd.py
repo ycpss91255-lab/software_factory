@@ -69,7 +69,7 @@ def record_path(ws, issue):
 ROLES = ("builder", "test_writer")
 
 
-def write_record(ws, issue, login, name, email, config, role=None):
+def write_record(ws, issue, login, name, email, config, role=None, base=None):
     """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
     path = record_path(ws, int(issue))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -78,6 +78,8 @@ def write_record(ws, issue, login, name, email, config, role=None):
         rec = {"login": login, "name": name, "email": email, "config": os.path.abspath(config)}
         if role:
             rec["role"] = role
+        if base:
+            rec["base"] = base
         json.dump(rec, f, ensure_ascii=False)
     os.replace(tmp, path)
     return path
