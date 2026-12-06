@@ -615,6 +615,9 @@ def main():
         submit()
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))
+    elif agent_status(a.name) == "blocked":
+        scr = redact(screen(a.name))
+        emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:

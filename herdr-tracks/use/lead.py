@@ -74,7 +74,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
     if cmd:
         return (f"你是 issue #{issue} 的 lead。在這個 pane 執行下列指令，並依結束碼處理：\n{cmd}\n"
                 f"結束碼 0 = 完成，4 = 驅動中的 agent 需要處理或仍在工作（讀 stdout 的 reason 與 detail：blocked 且有 approve_cmd 就執行那個"
-                f"指令（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
+                f"指令；有 approve_cmds 就逐一執行其中全部指令（每位停在核准畫面的角色各一個，已含 approve_cmd）（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
                 f"不要自己手動送按鍵；blocked 但沒有 approve_cmd（下層畫面暫時無法辨識）就稍候再以相同指令重跑，同一畫面持續太久 lead_run 會自己上報；approvals 結束碼 3 就依 references/lead.md 上報：重大清單標 ready-for-human 交給人，信任等下層需要人介入的提示標 needs-coordinator，不請使用者操作下層 pane；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
                 f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
