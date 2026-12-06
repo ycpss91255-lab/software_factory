@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""檢查 REFACTOR commit 沒有修改測試檔（#120）。唯讀：只呼叫 git log／git show。
+__doc__ = """檢查 REFACTOR commit 沒有修改測試檔（#120）。唯讀：只呼叫 git log／git show。
 
 三種 commit：
 - RED：`test(<scope>): red — ...`
@@ -20,7 +20,6 @@ _TEST_NAME = re.compile(r"(^test_.*|.*_test\.[A-Za-z0-9]+|.*\.(test|spec)\.[A-Za
 
 
 def classify(subject):
-    """回傳 'red'、'green'、'refactor'，其他 commit（文件、雜務）回傳 None。"""
     if "（REFACTOR）" in subject:
         return "refactor"
     if re.match(r"^test(\([^)]*\))?:\s*red\b", subject):
@@ -42,7 +41,6 @@ def _git(repo, *args):
 
 
 def check_range(repo, rng):
-    """回傳違規清單：[{sha, subject, files}]，files 是該 REFACTOR commit 動到的測試檔。"""
     violations = []
     for line in _git(repo, "log", "--format=%H%x1f%s", rng).splitlines():
         sha, _, subject = line.partition("\x1f")

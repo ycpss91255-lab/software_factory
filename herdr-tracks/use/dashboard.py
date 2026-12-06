@@ -1,25 +1,3 @@
-"""coordinator 長時間運行的看板（#324）：`coordinator.py dashboard`。
-
-在 herdr pane 內定期刷新（預設 30 秒），彙整所有 issue team 的狀態（#164 狀態表）、階段與輪次、卡住判定（#309）、
-PR／合併（forge 的最終交接留言與 PR 狀態，#371；其餘由 box 內的狀態檔推得）、各角色 agent 狀態、資源與建議平行數（#80）、可展開數（#317）。
-
-只讀：
-  - herdr 只經 guard 呼叫 agent list、agent read、pane read；通知另外只允許本機的 `notification show`；
-    其他呼叫（關閉、送字、啟動、agent prompt，連給 coordinator 也不行，#368）一律丟 ReadOnlyViolation，不會送出。
-  - forge 只經 coordinator 的 forge 讀取器（forge_state，唯讀），每個 issue 依 FORGE_TTL 秒快取。
-  - 不寫回 coordinator 的狀態表（每輪重新讀取，只在記憶體內推導）；不關閉任何 agent 或 tab。
-  - 自己的資料只寫 `<box>/dashboard.json`（通知去重、卡住基準）與 `<box>/metrics.jsonl`（只追加）。
-通知：只通知沒有別人會回報的事件（owner 決定）：疑似卡住、疑似卡住（核准提示）、疑似異常，以及資源轉換
-（resources.transitions：unreachable、overloaded、recovered）；完成、被擋、需要決定在 forge 上，只顯示不通知。
-只送桌面通知（給看著螢幕的使用者）；不寫 `<box>/notify.jsonl`、不推送給 coordinator（main session 不被推送，#371）；
-同一事件不重複（送出失敗也算送過，不每輪重試）。看板第一次啟動、或 dashboard.json 遺失或損毀時只建立基準、不補發。
-效能指標：每個交接結果檔（`<box>/i<n>-*.result.json`，agent 階段結束時寫）追加一筆 stage，完成時追加一筆 total；
-以檔名與修改時間的雜湊去重，去重鍵也從 metrics.jsonl 本身讀回，dashboard.json 遺失也不重複追加。
-不含 token、issue 內文與 agent CLI 名稱（只記角色）。
-#80：直接呼叫 resources.collect(cfg)（每 --resource-interval 秒一次，預設 60，10 秒逾時）；
-#317：讀 expand 的本機佇列，名額用 expand.capacity（不呼叫 plan，未含相依判斷）。
-任何一方不存在、丟例外或逾時都顯示 n/a，不影響看板。
-"""
 import glob
 import hashlib
 import importlib
@@ -37,11 +15,10 @@ import coordinator  # noqa: E402
 import stuck  # noqa: E402
 
 DEFAULT_INTERVAL = 30
-RESOURCE_INTERVAL = 60      # 資源取樣間隔預設 60 秒：resources.transitions 連續 3 次取樣才換狀態 → 約 3 分鐘內通知
+RESOURCE_INTERVAL = 60
 ADAPTER_TIMEOUT = 10
 READ_ONLY = {("agent", "list"), ("agent", "read"), ("pane", "read")}
-FORGE_TTL = 120            # forge 讀取快取秒數：看板每 30 秒刷新，不必每輪都查 forge
-# 看板只通知沒有別人會回報的事件（owner 決定，PR #337）：完成、被擋、需要決定在 forge 上，不通知（#371）
+FORGE_TTL = 120
 DASH_NOTIFY = ("疑似卡住", coordinator.STUCK_APPROVAL, "疑似異常")
 PHASE_ORDER = {"default": 0, "lead": 0, "builder": 1, "tester": 2, "review": 2}
 CLEAR = "\x1b[H\x1b[2J"
@@ -49,11 +26,10 @@ NA = "n/a"
 
 
 class ReadOnlyViolation(Exception):
-    """看板只讀：guard 擋下的 herdr 呼叫。"""
+    pass
 
 
 def guard(run):
-    """包住 run(argv)：只放行讀取類呼叫與本機的 `notification show`；不送任何 `agent prompt`（#368）。"""
     def g(argv):
         argv = list(argv)
         remote = argv[:1] == ["--machine"]
@@ -68,7 +44,6 @@ def guard(run):
     return g
 
 
-# ---- 看板自己的狀態：通知去重與卡住基準 ----
 def _read_json(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -79,7 +54,6 @@ def _read_json(path):
 
 
 def load_dstate(path):
-    """讀 dashboard.json；不存在或損毀回空的（下一輪只建立基準，不補發通知）。"""
     st = _read_json(path)
     if not st or not isinstance(st.get("notified"), dict):
         return {}
@@ -107,11 +81,6 @@ def message(row):
 
 
 def new_events(st, rows):
-    """狀態轉換去重：每個 issue 記最後的狀態；進入看板通知類（疑似卡住、疑似卡住（核准提示）、疑似異常）且與記錄不同
-    才產生事件，回到進行中則重設。完成、被擋、需要決定只記錄不通知（forge 上已有記錄，coordinator 需要時查 forge，#371）。
-    還沒建立基準（第一次、dashboard.json 遺失或損毀）只記錄不產生事件。
-    這輪讀不到 herdr 的 issue（observed=False）不以非通知狀態覆蓋記錄：疑似卡住、疑似異常只在看板記憶體內推導，
-    狀態檔仍寫進行中，讀不到時若重設，恢復後同一事件會再通知一次。"""
     first = not st.get("baselined")
     notified = st.setdefault("notified", {})
     out = []
@@ -127,7 +96,6 @@ def new_events(st, rows):
 
 
 def desktop_notify(msg, run, which=shutil.which, spawn=subprocess.run):
-    """桌面通知：先 herdr notification show，失敗再 notify-send；都沒有就安靜略過。"""
     try:
         rc, _ = run(["notification", "show", "herdr-tracks", "--body", msg])
         if rc == 0:
@@ -144,15 +112,12 @@ def desktop_notify(msg, run, which=shutil.which, spawn=subprocess.run):
 
 
 def notify(events, run, box, desktop=True, which=shutil.which):
-    """每個事件送桌面通知；失敗算送過，不重試。不寫事件檔、不推送給 coordinator（#371）。"""
     for m in events:
         if desktop:
             desktop_notify(m, run, which)
 
 
-# ---- 資料彙整 ----
 def list_agents(run, machine=None):
-    """唯讀：{issue: [(角色, agent_status)]}；herdr 讀不到回 None。只留角色，不留 agent CLI 名稱。"""
     try:
         rc, out = run((["--machine", machine] if machine else []) + ["agent", "list"])
         listed = json.loads(out)["result"]["agents"] if rc == 0 else None
@@ -170,7 +135,6 @@ def list_agents(run, machine=None):
 
 
 def lead_rounds(box, n):
-    """`<box>/lead-<n>.state.json`：(審查輪次, 修正輪數)；讀不到為 (0, 0)。"""
     st = _read_json(os.path.join(box, f"lead-{n}.state.json")) if box else None
     if not st:
         return 0, 0
@@ -184,7 +148,6 @@ def lead_rounds(box, n):
 
 
 def result_files(box, n):
-    """`<box>/i<n>-*.result.json`：[(檔名, 修改時間, mtime_ns)]，依時間排序；不讀內容。"""
     out = []
     for p in glob.glob(os.path.join(box, f"i{n}-*.result.json")) if box else []:
         try:
@@ -206,7 +169,6 @@ def phase_of(agents, state):
 
 
 def pr_state(state, review, has_build, pr=None, forge_pr_state=None):
-    """forge 判定完成代表 PR 已關閉（合併或關閉未合併，#371），帶最終交接留言的 PR 編號；有審查輪次為審查中；有 builder 結果為已實作。"""
     if state == "完成":
         return (f"PR #{pr} " if pr else "") + (forge_pr_state or "已結束（合併或關閉）")
     if review:
@@ -246,7 +208,6 @@ def seen_metric_keys(path):
 
 
 def metric_records(rows, box, state_path, seen):
-    """新的指標紀錄：每個交接結果檔一筆 stage（距上一個階段結束或派工的秒數）、完成時一筆 total（派工到 forge 判定完成）。"""
     out = []
     for r in rows:
         n, dispatched = r["issue"], r.get("dispatched_at")
@@ -260,8 +221,8 @@ def metric_records(rows, box, state_path, seen):
                             "review_round": r["review_round"], "fix_rounds": r["fix_rounds"]})
             prev = mt
         if r["state"] == "完成":
-            end = r.get("updated")   # 看板第一次從 forge 看到完成的時間（#371；不再讀 lead 的回報檔）
-            k = _key("total", n, dispatched)   # 每次派工只記一筆：看板每輪重讀狀態表，updated 每輪不同
+            end = r.get("updated")
+            k = _key("total", n, dispatched)
             if k not in seen and isinstance(end, (int, float)):
                 total = int(round(end - dispatched)) if isinstance(dispatched, (int, float)) else None
                 out.append({"type": "total", "key": k, "issue": n, "dispatched_at": dispatched, "end": end,
@@ -274,20 +235,18 @@ def append_metrics(path, recs):
     if not recs:
         return
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:   # 只追加，不改寫既有內容
+    with open(path, "a", encoding="utf-8") as f:
         for x in recs:
             f.write(json.dumps(x, ensure_ascii=False) + "\n")
 
 
-# ---- #80（resources.collect）與 #317（expand）轉接層 ----
 def _call_timeout(fn, timeout):
-    """在背景執行緒呼叫 fn()；丟例外或逾時回 None（可能要連別台電腦，不能卡住看板）。"""
     box = {}
 
     def call():
         try:
             box["v"] = fn()
-        except Exception:  # noqa: BLE001  半成品模組可能丟任何例外
+        except Exception:  # noqa: BLE001
             pass
     th = threading.Thread(target=call, daemon=True)
     th.start()
@@ -296,7 +255,6 @@ def _call_timeout(fn, timeout):
 
 
 def resources_sample(cfg, module="resources", timeout=ADAPTER_TIMEOUT):
-    """呼叫 resources.collect(cfg)（#80）；模組不存在、丟例外、逾時或輸出不合格回 None（看板顯示 n/a）。"""
     try:
         collect = importlib.import_module(module).collect
     except Exception:  # noqa: BLE001
@@ -328,10 +286,6 @@ def resources_summary(sample, states=None):
 
 
 def expand_summary(state_path, sample, live, module="expand", cfg=None, machine=None):
-    """#317（expand）：讀它的佇列（load_queue，本機檔案）算排隊數；名額用 expand.capacity，
-    把看板已取得的資源取樣交給它（不再收集一次），與 expand dispatch 的判斷一致（不減兩次進行中數）。
-    不呼叫 plan 本身：plan 要查 GitHub 相依關係，看板不為它查 forge，所以畫面標示「未含相依判斷」。
-    模組沒有 capacity 時退回「建議平行數 − 進行中數」；模組不存在或任何錯誤回 n/a。"""
     try:
         m = importlib.import_module(module)
         if not callable(getattr(m, "plan", None)):
@@ -359,8 +313,6 @@ def _seed_state(h, th, rs):
 
 
 def resource_events(st, sample, cfg, first):
-    """資源轉換（unreachable、overloaded、recovered）依 resources.transitions 的遲滯規則，每次轉換通知一次。
-    同一份取樣（_sampled_at 相同，快取中）不重算；還沒建立基準時以目前狀態為基準、不產生事件。"""
     if not sample:
         return []
     stamp = sample.get("_sampled_at")
@@ -395,7 +347,6 @@ def default_providers(cfg=None, state_path=None, machine=None):
 
 
 def stamped(fn, clock):
-    """取樣加上 _sampled_at，讓看板分辨新取樣與快取（資源轉換只在新取樣時計數）。"""
     def g():
         v = fn()
         return dict(v, _sampled_at=clock()) if isinstance(v, dict) else v
@@ -413,7 +364,6 @@ def cached(fn, ttl, clock):
     return g
 
 
-# ---- 一輪刷新 ----
 def box_for(state_path, box=None, ws=None):
     if box:
         return box
@@ -444,7 +394,6 @@ def render(rows, now, resources, expand, herdr_ok, events, warnings=(), interval
 
 
 def forge_cached(readers, state_path, ttl, clock):
-    """看板用的 forge(n)：依列上的設定檔（或 --config）取讀取器，每個 issue 快取 ttl 秒；沒有讀取器回 None（不讀 forge）。"""
     import coordinator as co
     memo = {}
 
@@ -461,7 +410,6 @@ def forge_cached(readers, state_path, ttl, clock):
 
 def tick(state_path, run, now, box=None, ws=None, machine=None, lim=None, desktop=True,
          which=shutil.which, providers=None, git=None, interval=None, cfg=None, forge=None):
-    """刷新一次：回傳 (看板文字, 這次送出的通知)。不寫回狀態表、不關閉任何東西。forge(n)->dict 是 forge 讀取（#371）。"""
     import coordinator as co
     g = guard(run)
     box = box_for(state_path, box, ws)
@@ -530,7 +478,6 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, lim=None, deskto
     return text, events
 
 
-# ---- 命令列 ----
 def add_args(p):
     p.add_argument("--state", required=True, help="coordinator 狀態表存檔路徑（只讀，不寫回）")
     p.add_argument("--ws", help="工作區根：推 box（<ws>/.box）與 worktree 最後 commit")
@@ -570,7 +517,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep, forge=None):
     clock = (lambda: now) if now is not None else time.time
     providers = default_providers(cfg, a.state, a.machine)
     providers["resources"] = cached(stamped(providers["resources"], clock), a.resource_interval, clock)
-    if forge is None:   # forge 讀取（#371）：與 status --refresh 同一個讀取器，每個 issue 快取 FORGE_TTL 秒
+    if forge is None:
         co.warn_missing_config(co.StatusTable.load(a.state).rows, a.config)
         forge = forge_cached(co.forge_readers(a.config), a.state, FORGE_TTL, clock)
     total = 1 if a.once else a.iterations
@@ -581,7 +528,7 @@ def main(a, run=None, now=None, git=None, sleep=time.sleep, forge=None):
                 text, _ = tick(a.state, run, clock(), box=a.box, ws=a.ws, machine=a.machine,
                                lim=lim, desktop=not a.no_desktop, providers=providers, git=git, interval=a.interval, cfg=cfg,
                                forge=forge)
-            except Exception as e:  # noqa: BLE001  一輪失敗不中斷看板
+            except Exception as e:  # noqa: BLE001
                 text = f"看板刷新失敗（{type(e).__name__}），{a.interval} 秒後重試\n"
             print((CLEAR if sys.stdout.isatty() else "") + text, end="", flush=True)
             i += 1

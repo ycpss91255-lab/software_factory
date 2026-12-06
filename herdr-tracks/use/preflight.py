@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""唯讀預檢：herdr + agent CLI + forge 帳號 + 遠端機器（SSH 金鑰）。不修改任何東西。
-用法：preflight.py [config.toml]    結束碼 0=全過、1=有失敗"""
 import glob, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import roles  # noqa: E402
@@ -12,15 +10,11 @@ import wtlayout  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
 PERM_RANK = {"NONE": 0, "READ": 1, "TRIAGE": 2, "WRITE": 3, "MAINTAIN": 4, "ADMIN": 5}
-# 各角色對目標 repo 的最低權限（依 #53）；可用設定檔 [forge.min_permission] 覆寫
-# builder 直接推 feature branch 到主 repo 並開 PR，需要 write；管理 issue 與 sub-issue 需要 triage 以上；
-# admin 負責合併與連結 sub-issue。agent 帳號（admin 以外的角色）不得為 admin。
 DEFAULT_MIN = {"admin": "MAINTAIN", "lead": "WRITE", "supervisor": "TRIAGE", "builder": "WRITE",
                "tester": "TRIAGE", "reviewer": "TRIAGE", "researcher": "TRIAGE"}
 
 
 def run(cmd, timeout=15, env=None):
-    """env 只用來在行程內帶入 GH_TOKEN，不會出現在參數列。"""
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, env={**os.environ, **env} if env else None)
@@ -29,11 +23,10 @@ def run(cmd, timeout=15, env=None):
         return 99, "", str(e)
 
 
-NOT_LOGGED_IN = 90   # 遠端 pane 內「該帳號沒有 token」的結束碼（不使用 gh 的結束碼）
+NOT_LOGGED_IN = 90
 
 
 def _q(s):
-    """PowerShell 單引號字串；每個參數都加引號，避免逗號被當成陣列。"""
     return "'" + str(s).replace("'", "''") + "'"
 
 
@@ -42,12 +35,6 @@ class RemotePaneError(Exception):
 
 
 class RemotePane:
-    """在 herdr 遠端 pane（互動 session）內唯讀地執行 gh。
-
-    Windows 的 gh 把 token 放在 keyring，只有互動 session 讀得到；經 SSH 檢查會誤判成「token invalid」（#103）。
-    token 只存在 pane 內的環境變數，用完即移除，不會被印出，也不會經過本機。
-    輸出以 <<B:nonce>> / <<E:nonce:rc>> 標記截取；回顯的指令行把標記拆成 '<<'+'B:..'，不會被誤認。"""
-
     def __init__(self, run, label, host="github.com", sleep=time.sleep, attempts=60, interval=0.5):
         self.run, self.label, self.host = run, label, host
         self.sleep, self.attempts, self.interval = sleep, attempts, interval
@@ -83,7 +70,6 @@ class RemotePane:
         return False
 
     def _exec(self, body, n=None):
-        """body 內必須設定 $c（結束碼）。回傳 (rc, 輸出)；逾時或無法解析時 rc 為 None。"""
         n = n or uuid.uuid4().hex[:8]
         line = f"Write-Output ('<<'+'B:{n}>>'); {body}; Write-Output ('<<'+'E:{n}:'+$c+'>>')"
         self._herdr("run", self.pane, line)
@@ -107,7 +93,6 @@ class RemotePane:
         return rc
 
     def gh(self, acct, args):
-        """以該帳號的 token 執行 gh；沒有 token 時絕不退回 active 帳號。回傳 (rc, out, err)。"""
         a = " ".join(_q(x) for x in args)
         rc, out = self._exec(
             f"{self._token(acct)}; if ($t) {{ $env:GH_TOKEN=$t; $o=(gh {a} 2>&1 | Out-String -Width 4096); "
@@ -117,7 +102,6 @@ class RemotePane:
         return rc, out, ""
 
     def status(self):
-        """gh auth status（不帶 token，看遠端 active 帳號）。"""
         rc, out = self._exec("$o=(gh auth status 2>&1 | Out-String -Width 4096); $c=$LASTEXITCODE; $o")
         return (99 if rc is None else rc), out
 
@@ -130,7 +114,6 @@ def _json(text):
 
 
 def _scopes(text):
-    """從 `gh api -i` 輸出讀 X-OAuth-Scopes；沒有該標頭（如 fine-grained token）回傳 None。"""
     for line in text.splitlines():
         if line.lower().startswith("x-oauth-scopes:"):
             return {x.strip() for x in line.split(":", 1)[1].split(",") if x.strip()}
@@ -138,7 +121,6 @@ def _scopes(text):
 
 
 def check_permissions(add, role, acct, f, gh, prefix=""):
-    """唯讀：只用 GET（repo view、api）。gh(args) -> (rc, out, err)，由呼叫端決定如何帶入該帳號的 token。"""
     repo = f["repo"]
     need = f.get("min_permission", {}).get(role) or DEFAULT_MIN.get(role, "READ")
     rc, out, _ = gh(["repo", "view", repo, "--json", "viewerPermission"])
@@ -157,14 +139,11 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
         add(bool(scopes & {"repo", "public_repo"}), f"{prefix}token scope {role}={acct}", ", ".join(sorted(scopes)),
             f"請 {acct} 自己重新登入並加上 repo scope：gh auth refresh -s repo")
     if role != "admin" and perm == "ADMIN":
-        # #53：agent 帳號不可為 admin（admin 可繞過分支保護，等於沒有保護）
         add(False, f"{prefix}最小權限 {role}={acct}", "ADMIN",
             f"agent 帳號不得為 admin：請 owner 把 {acct} 對 {repo} 的權限降到 {need}（write 以下），且不要放進 ruleset 的 bypass 名單")
 
 
 def check_ruleset_bypass(add, f, gh):
-    """唯讀：只用 GET。列出 ruleset 的 bypass 名單；無法對應到個別帳號，所以只回報事實，
-    讀不到或有 bypass actor 時標「無法判定」（不當作失敗），請 owner 自行確認 agent 帳號不在其中。"""
     repo = f["repo"]
     name = "ruleset bypass 名單"
     rc, out, _ = gh(["api", f"repos/{repo}/rulesets"])
@@ -191,8 +170,6 @@ def check_ruleset_bypass(add, f, gh):
 
 
 def check_merge_policy(add, f, gh):
-    """唯讀：只用 GET。合併只准 merge commit；整合分支（f["base"]，#404）須受保護（需 PR、禁 force push）。
-    預檢只回報，不修改任何 repo 設定；補法由 owner 自己決定是否採用。"""
     repo, base = f["repo"], f.get("base")
     name = "合併方式：只允許 merge commit"
     rc, out, _ = gh(["api", f"repos/{repo}"])
@@ -205,7 +182,7 @@ def check_merge_policy(add, f, gh):
         detail = "merge commit 已開、squash 與 rebase 已關" if ok else (
             ("仍允許 " + "、".join(label for label in ("squash", "rebase") if f"allow_{label}_merge" in on)) if on else "merge commit 未開")
         add(ok, name, detail, f"請 owner 到 {repo} 的 Settings → General → Pull Requests：只勾 Allow merge commits，取消 squash 與 rebase（預檢不會修改設定）")
-    if not base:   # 查不到整合分支：判定失敗，不退回檢查 main（#404）
+    if not base:
         add(False, "整合分支受保護與 merge queue", "無法判定整合分支（設定檔沒有 default_branch，也查不到 repo 預設分支）",
             "在設定檔 [workspace] 設定 default_branch（整合分支，例如 agent），或讓 admin 帳號可讀 repo 的預設分支")
         return
@@ -229,8 +206,6 @@ def check_merge_policy(add, f, gh):
 
 
 def check_merge_queue(add, repo, base, rules):
-    """唯讀（#313）：目標分支的 ruleset 須要求 merge queue 且以 merge commit 合併；
-    pull_request 規則若限定合併方式，只能是 merge。rules 是 GET rules/branches/<base> 的結果。"""
     name = f"{base} 走 merge queue（merge commit）"
     rules = [r for r in rules if isinstance(r, dict)]
     params = lambda t: [r.get("parameters") or {} for r in rules if r.get("type") == t]   # noqa: E731
@@ -249,9 +224,6 @@ def check_merge_queue(add, repo, base, rules):
 
 
 def check_delete_branch(add, f, gh):
-    """唯讀（單一 GET）：repo 是否開啟「merge 後自動刪除 head branch」。
-    遠端分支由平台刪、本機由 worktree-prune.sh 刪；缺這項遠端會殘留已合併的分支。
-    讀不到或權限不足（API 不回該欄位）標「無法判定」而非失敗；預檢不修改任何設定。"""
     repo = f["repo"]
     name = "merge 後自動刪除分支"
     rc, out, _ = gh(["api", f"repos/{repo}"])
@@ -268,7 +240,6 @@ def check_delete_branch(add, f, gh):
 
 
 def parse_active(text):
-    """從 `gh auth status` 輸出找出 active 帳號；找不到回傳 None。"""
     acct = None
     for line in (text or "").splitlines():
         m = re.search(r"account (\S+)", line)
@@ -280,7 +251,6 @@ def parse_active(text):
 
 
 def active_detail(active, roles_of, where="", extra=""):
-    """資訊列內容：本工具不依賴 gh 的 active 帳號，所以手動切換是安全的。"""
     if active is None:
         return "無法判定 active 帳號；本工具每個 gh 呼叫都明確帶帳號，不依賴它"
     use = roles_of.get(active)
@@ -290,14 +260,12 @@ def active_detail(active, roles_of, where="", extra=""):
 
 
 def _git(src, *args):
-    """唯讀 git 指令（--no-optional-locks，不重寫 index）；回傳 (rc, stdout)。"""
     p = subprocess.run(["git", "--no-optional-locks", "-C", src, *args], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     return p.returncode, p.stdout.strip()
 
 
 def _worktrees(porcelain):
-    """解析 git worktree list --porcelain → [(路徑, 分支或 None)]。"""
     out, cur = [], None
     for line in porcelain.splitlines() + [""]:
         if line.startswith("worktree "):
@@ -311,8 +279,6 @@ def _worktrees(porcelain):
 
 
 def resolve_default_branch(cfg, run):
-    """預設分支（#165）：設定檔 [workspace] default_branch 優先；否則以 admin 角色帳號查 gh repo view。
-    查不到回 None（呼叫端標「無法判定」，不當作失敗）。權杖只放子行程環境變數，不寫檔、不印出。"""
     ws = cfg.get("workspace") or {}
     if ws.get("default_branch"):
         return ws["default_branch"]
@@ -329,7 +295,6 @@ def resolve_default_branch(cfg, run):
 
 
 def _legacy_cache_hint(src, st):
-    """src 的未追蹤內容含舊的 .cache/agents（舊版 driver 預設暫存位置）時回傳提示，否則空字串（#211）。只唯讀。"""
     if ".cache/agents" in st or os.path.isdir(os.path.join(src, ".cache", "agents")):
         return ("；偵測到舊的 .cache/agents（driver 暫存）：請搬到 <ws>/.box 並改用 "
                 "herdr_drive.default_box，工具不會自動刪除舊資料夾")
@@ -337,9 +302,6 @@ def _legacy_cache_hint(src, st):
 
 
 def check_layout(add, ws, base="main"):
-    """專案符合 <name>_ws/src（只放預設分支 base）與 <name>_ws/worktree/<issue>/<slug>（#26、#105、#238）；唯讀。
-    過渡期仍容許舊的 <name>_ws/.worktree/<分支>（不算失敗，另以資訊列提示清理）。
-    base 為 None 表示查不到預設分支：不比對分支名，只檢查沒有未提交變更，並標「無法判定」（#165）。"""
     src = os.path.join(ws, "src")
     ok_git = os.path.exists(os.path.join(src, ".git"))
     shown = base or "預設分支"
@@ -388,7 +350,6 @@ def check_layout(add, ws, base="main"):
 
 
 def check_agent_settings(add, cfg):
-    """各角色的 model／effort 設定（#117）：全部未指定就是一列資訊；有指定的逐角色檢查該 agent 是否支援。"""
     try:
         sets = roles.load_agent_settings(cfg)
     except ValueError as e:
@@ -464,19 +425,13 @@ def check_chain(add, cfg, ws=None):
 
 
 def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=None):
-    """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
-    上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
-    ws 是 `worktree` 根目錄（<ws>/worktree，#238）時，每個 worktree 是建立時才存在的新路徑，改看 [trust] auto_worktrees：
-    開啟 = 建立時自動寫入該 worktree 的信任記錄（OK）；未開啟 = ✗ 並提示補法。
-    init_ws 有給（#180）：ws 是工作區根或其 src，補法為 owner 的 init 步驟（`trust.py --role init --ws <工作區根>`）；
-    只有 init 能信任這兩個路徑，lead 只管各 worktree。"""
     import trust
     is_wt_root = ws.replace("\\", "/").rstrip("/").endswith("/" + wtlayout.NEW_DIR)
     label = label or ("資料夾信任（worktree）" if is_wt_root else "資料夾信任")
     for k in sorted(kinds):
         if k not in trust.KINDS:
             continue
-        if is_wt_root and k in trust.REPO_SCOPED:   # 信任以 git repo 為單位，src 涵蓋 worktree（#389）
+        if is_wt_root and k in trust.REPO_SCOPED:
             add(True, f"{label}：{k}", f"{ws}：由 src 的信任涵蓋（以 git repo 為單位），不逐一寫入 worktree")
             continue
         st = trust.state(k, home, ws, strict=True)
@@ -498,8 +453,6 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=N
 
 
 def check_trust_scope(add, ws, kinds, home):
-    """信任範圍（#389）；唯讀。init.json 的 trust 項目須記錄 [<ws>, <ws>/src]；全域設定不得有該工作區多餘的紀錄
-    （claude、codex 由 src 涵蓋 worktree，任何其他紀錄都多餘；agy 另允許 <ws>/worktree/<issue>/<slug>）。"""
     import init_contract
     import trust
     want = trust.ws_targets(ws)
@@ -522,7 +475,6 @@ def check_trust_scope(add, ws, kinds, home):
 
 
 def check_language(add, cfg):
-    """產出語言（#127）：顯示目前生效的語言；設定不合法為 ✗。"""
     try:
         lang = roles.load_language(cfg)
         eff = roles.effective_language(cfg, (cfg.get("forge") or {}).get("repo"))
@@ -536,8 +488,6 @@ GLOBAL_SKILL_ROW = "全域 skill 不得與 repo 內 skill 同名"
 
 
 def check_global_skills(add, home, env=None):
-    """全域（個人）skill 優先於 repo 內的 skill（#388）：`~/.claude/skills/`（有設 CLAUDE_CONFIG_DIR 時是它底下的 skills/）
-    留有 tdd-workflow／tdd-workflow-init（含壞掉的連結）就 ✗，會蓋過分支上的版本。唯讀，不替使用者刪除。"""
     import skill_links
     bad = skill_links.global_conflicts(home, env)
     if not bad:
@@ -549,12 +499,10 @@ def check_global_skills(add, home, env=None):
 
 
 REQUIRED_HOOKS = ("gh_explicit_account.py",)
-DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 只用來提示與專案重複註冊（#402）；測試可改成空 tuple
+DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")
 
 
 def check_templates(add, src):
-    """目標 repo 是否已有 issue forms、config.yml 與 PR 範本（#228）。只提示、不阻擋（ok 一律為真），唯讀。
-    補法：init_templates.py 預設 dry-run，同意後加 --apply 才寫入（在另一個 worktree 與分支，不動預設分支）。"""
     gh = os.path.join(src, ".github")
     forms = glob.glob(os.path.join(gh, "ISSUE_TEMPLATE", "*.yml")) + glob.glob(os.path.join(gh, "ISSUE_TEMPLATE", "*.yaml"))
     forms = [f for f in forms if os.path.basename(f) not in ("config.yml", "config.yaml")]
@@ -581,7 +529,7 @@ def check_templates(add, src):
     add(True, "目標 repo 的 issue／PR 模板", "；".join([detail] + notes))
 
 
-PROJECT_SETTINGS = os.path.join(".claude", "settings.json")   # 必要 hook 由 repo 提供（#402）
+PROJECT_SETTINGS = os.path.join(".claude", "settings.json")
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 _PROJECT_HOOK = re.compile(r"""["']?\$(?:\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR)["']?/([^\s"']+)""")
 
@@ -598,7 +546,6 @@ def _read_text(files):
 
 
 def _bash_pretool_commands(path):
-    """專案設定中 hooks.PreToolUse、matcher 涵蓋 Bash 的 command 清單；讀不到或格式錯誤時丟 ValueError。"""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -615,7 +562,6 @@ def _bash_pretool_commands(path):
 
 
 def check_project_hook(src, hook, commands):
-    """回傳 (ok, 細節)：commands 中有一筆以 $CLAUDE_PROJECT_DIR 指到 src 內存在的 herdr-tracks/hooks/<hook>。"""
     named = [c for c in commands if isinstance(c, str) and hook in c]
     if not named:
         return False, f"{PROJECT_SETTINGS} 的 PreToolUse（matcher Bash）沒有註冊"
@@ -636,9 +582,6 @@ def check_project_hook(src, hook, commands):
 
 
 def check_policy(add, cfg, settings_files=None, src=None, global_files=None):
-    """操作邊界政策（#161）：顯示目前生效的政策摘要；檢查必要的 hook 是否已寫進專案的 .claude/settings.json（#402）。
-    src 為目標 repo 的 checkout（collect 傳 <ws>/src，沒設 ws_dir 時是本 repo）；全域設定只用來提示重複註冊，不再是必要條件。
-    唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（見 references/hooks.md）。"""
     pf = (cfg.get("policy") or {}).get("file")
     try:
         pol = policy.load(policy.config_file(cfg))
@@ -666,13 +609,11 @@ def check_policy(add, cfg, settings_files=None, src=None, global_files=None):
 
 
 def _home_masked(path):
-    """顯示用：家目錄換成 <home>，避免印出使用者名稱。"""
     home = os.path.expanduser("~")
     return path.replace(home, "<home>", 1) if home and path.startswith(home) else path
 
 
 def check_ssh_key(add, key_cfg, key_exists, login_ok):
-    """SSH 私鑰檢查（#199）。ssh_key 可省略；設了但檔案不存在時，免密碼登入成功只是警告，登入失敗才是 ✗。"""
     if not key_cfg:
         return
     shown = _home_masked(os.path.expanduser(key_cfg))
@@ -686,24 +627,20 @@ def check_ssh_key(add, key_cfg, key_exists, login_ok):
 
 
 def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, settings_files=None):
-    """回傳 [(ok, 名稱, 細節, 補法)]。run／which／scan_root／sleep 可注入，方便測試。"""
     rows = []
 
     def add(ok, name, detail="", fix=""):
         rows.append((ok, name, detail, fix))
 
-    # 靜態掃描：工具與 skill 內的 gh 呼叫都要帶明確帳號（不依賴 active 帳號，#99）
     root = scan_root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    viol = ghscan.scan_tree(root) if scan_root else ghscan.scan_default()   # 預設含 .agents/skills 的 skill 文件（#388）
+    viol = ghscan.scan_tree(root) if scan_root else ghscan.scan_default()
     add(not viol, "gh 呼叫皆帶明確帳號",
         "，".join(f"{os.path.relpath(p, root)}:{n}" for p, n, _ in viol[:3]) + (f" 等 {len(viol)} 處" if len(viol) > 3 else "") if viol else "",
         "改成 GH_TOKEN=$(gh auth token --user <帳號>) gh …；Python 以 run([\"gh\", …], env={\"GH_TOKEN\": 權杖}) 帶入")
-    # workspace 佈局（可省略；有設定 [workspace] ws_dir 才檢查，唯讀，#105）
     wsc = cfg.get("workspace") or {}
     if wsc.get("ws_dir"):
         check_layout(add, os.path.expanduser(wsc["ws_dir"]), resolve_default_branch(cfg, run))
         check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
-    # herdr
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
         add(True, "herdr 已安裝", out)
@@ -719,14 +656,13 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     src = os.path.join(os.path.expanduser(wsc["ws_dir"]), "src") if wsc.get("ws_dir") else REPO_ROOT
     check_policy(add, cfg, settings_files, src=src)
     check_global_skills(add, os.path.expanduser("~"))
-    # agent CLIs
-    try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
+    try:
         given = cfg.get("roles") or {}
         writers = given.get("test_writers")
         need = ({roles.canonical_agent(r, a) for r, a in given.items() if r not in ("test_writers", "allow_same_vendor")}
                 | {roles.canonical_agent("test_writers", a) for a in (writers if isinstance(writers, list) else [])}
                 | {"claude"})
-    except ValueError:   # 已由 check_roles 列為 ✗；這裡只檢查一定會用到的 claude
+    except ValueError:
         need = {"claude"}
     for k in sorted(need):
         add(bool(which(k)), f"agent CLI：{k}", which(k) or "", f"安裝 {k}")
@@ -737,12 +673,10 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         check_trust(add, os.path.join(wsd, wtlayout.NEW_DIR), need, os.path.expanduser("~"),
                     auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
         check_trust_scope(add, wsd, need, os.path.expanduser("~"))
-    # forge
     f = cfg.get("forge", {})
-    # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測
     try:
         accts = roles.resolve_accounts(cfg)
-        pairs = roles.separation_pairs(cfg)    # 預設配對加自訂配對，只能加嚴（#314）
+        pairs = roles.separation_pairs(cfg)
         bad = {(a, b): acct for a, b, acct in roles.check_separation(cfg)}
         for a, b in pairs:
             if a in accts and b in accts:
@@ -761,7 +695,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                 roles_of.setdefault(a_, []).append(r_)
             rc, out, _ = run(["gh", "auth", "status"])
             add(True, "gh active 帳號", active_detail(parse_active(out) if rc == 0 else None, roles_of))
-            tokens = {}   # 只留在記憶體，用於帶入環境變數；絕不寫檔、不印出
+            tokens = {}
             for role, acct in f.get("accounts", {}).items():
                 rc, tok, _ = run(["gh", "auth", "token", "--user", acct, "--hostname", f.get("host", "github.com")])
                 add(rc == 0, f"gh 帳號 {role}={acct}", "", f"gh auth login（登入 {acct}）")
@@ -769,14 +703,13 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                     tokens[acct] = tok
             if f.get("repo"):
                 adm = f.get("accounts", {}).get("admin")
-                who = adm if adm in tokens else next(iter(tokens), None)   # 明確帶帳號，不依賴 active 帳號（#99）
+                who = adm if adm in tokens else next(iter(tokens), None)
                 if who is None:
                     rc, out = 1, ""
                 else:
                     rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"], env={"GH_TOKEN": tokens[who]})
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
-                    # 分支保護與 merge queue 檢查整合分支（#404）：[forge] base、設定檔 [workspace] default_branch、repo 預設分支
                     base = f.get("base") or resolve_default_branch(cfg, run)
                     check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
@@ -789,7 +722,6 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
             add(False, "gh 已安裝", "", "安裝 gh")
     else:
         add(False, "forge：gitlab", "尚未實作", "第二階段")
-    # 遠端
     m = cfg.get("machine")
     if m:
         rc, out, _ = run(["herdr", "machine", "list", "--json"])
@@ -797,19 +729,16 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         add(bool(got and got[0].get("enabled")), f"herdr machine：{m['label']}", "", f"herdr machine add {m['ssh_target']} --label {m['label']}")
         key_cfg = m.get("ssh_key", "")
         key = os.path.expanduser(key_cfg) if key_cfg else ""
-        sshi = ["-i", key] if key and os.path.exists(key) else []   # 金鑰沒設或不存在就不帶 -i，交給 ssh config（#199）
+        sshi = ["-i", key] if key and os.path.exists(key) else []
         rc, out, err = run(["ssh", *sshi, *SSHQ, m["ssh_target"], "echo ok"])
         check_ssh_key(add, key_cfg, bool(sshi), rc == 0)
         add(rc == 0, "SSH 免密碼登入", "" if rc == 0 else "被拒絕", "把公鑰加進遠端（管理員帳號寫 C:\\ProgramData\\ssh\\administrators_authorized_keys）")
         rc, out, _ = run(["herdr", "--machine", m["label"], "agent", "list"])
         fwd_ok = rc == 0
         add(rc == 0, "遠端 herdr 轉發", "", "遠端需先啟動 herdr；必要時 herdr machine reconnect")
-        # 遠端 CLI 檢查走 ssh（遠端預設 shell 為 cmd）
         for k in sorted(need | {"git", "gh"}):
             rc, out, _ = run(["ssh", *sshi, *SSHQ, m["ssh_target"], f"where {k}"])
             add(rc == 0, f"遠端 CLI：{k}", out.splitlines()[0] if rc == 0 and out else "", f"在遠端安裝 {k}")
-        # 遠端 forge 帳號：在 herdr 遠端 pane（互動 session）內檢查；只看登入狀態、權限、scope，不讀取、不輸出 token。
-        # 不能走 SSH：Windows 的 gh token 在 keyring，非互動 session 讀不到，會誤判（#103）
         host = f.get("host", "github.com")
         rroles = {}
         for r_, a_ in f.get("accounts", {}).items():

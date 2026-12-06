@@ -1,52 +1,4 @@
 #!/usr/bin/env python3
-"""資源收集與建議平行數（#80）：本機一律收集，遠端主機逐台以 ssh 查詢，每台輸出一筆 JSON。唯讀，不在任何主機寫入。
-
-用法：resources.py --config <config.toml> [--per-job-cores N] [--per-job-mem-mb N] [--ssh-timeout 秒] [--local-only]
-結束碼：0 一律（某台連不上只標在該筆，其他照常回報）；2 設定檔錯誤（例如名稱重複、缺 ssh_target）。
-
-主機來源（設定檔）：
-  本機：一律收集，名稱固定 "local"。
-  [machine]：herdr 既有的遠端機器（tdd-workflow 的 --machine）；名稱用 label，連線用 ssh_target／ssh_key。
-  [[resources.hosts]]：其他遠端主機，name + ssh_target（建議寫 ~/.ssh/config 的 Host 別名）+ 可省略的 ssh_key。
-  設定檔只放本機、不 commit；輸出只出現名稱，不出現 ssh_target、帳號、金鑰路徑（ssh 的錯誤訊息不直接輸出，只轉成固定的原因代碼）。
-
-輸出（協定，鍵名固定英文；#317 coordinator expand 讀這份）：
-  {"per_job": {"cores": 2, "mem_mb": 4096}, "formula": "...",
-   "hosts": [{"name", "local", "reachable", "reason", "cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb",
-              "disk_free_mb", "gpu_count", "gpu_models", "docker", "cpu_busy_pct", "mem_available_pct",
-              "psi_cpu_some_avg10", "psi_mem_some_avg10", "recommended_parallel"}]}
-  cpu_busy_pct：/proc/stat 間隔 1 秒兩次讀取的差值；psi_*：/proc/pressure/{cpu,memory} 的 some avg10，檔案不存在時為 null。
-  連不上：reachable=false、reason 為原因代碼、各項數值為 null、recommended_parallel=0。
-  reason 代碼：timeout、auth_failed、refused、dns、unreachable、ssh_missing、probe_failed（遠端不是 POSIX shell，
-  例如 Windows cmd，或缺 /proc），以及可連但不建議派工時的 no_docker。
-
-建議平行數（每台）：
-  available_cores = max(0, cpu_cores - load_1m)
-  recommended_parallel = max(0, min(floor(available_cores / per_job_cores), floor(mem_available_mb / per_job_mem_mb)))
-  預設 per_job_cores = 2、per_job_mem_mb = 4096；設定檔 [resources] 或命令列可改（命令列優先）。
-  遠端主機沒有可用的 docker 時建議 0（reason=no_docker）：#80 規定遠端只能在任務專用容器內工作。
-  本機不受 docker 影響（目前流程在本機可不用 docker，沙箱預設關閉）。GPU 只回報，不列入公式。
-磁碟可用空間指 $HOME 所在檔案系統。只支援 Linux（讀 /proc）；其他系統標為 probe_failed。
-
-長時間監看（watch）：resources.py --config <c> --watch (--ws <ws> | --out <檔>) [--interval 30] [--count N]
-  每 interval 秒（預設 30）收集一次，整筆結果加上 ts、events、states 附加到 <ws>/.box/resources.jsonl（一行一筆 JSON）。
-  判定全由程式規則決定（owner 決定），不靠 agent 判斷。每台狀態：ok、overloaded、unreachable（連不上或探測失敗）。
-  過載條件（任一成立）：cpu_busy_pct >= cpu_busy_high(80)、mem_available_pct <= mem_available_low(15)、
-    psi_cpu_some_avg10 >= psi_cpu_high(40)、psi_mem_some_avg10 >= psi_mem_high(10)；指標為 null（例如沒有 PSI）就略過該條。
-  恢復條件（遲滯，全部成立）：cpu_busy_pct < cpu_busy_recover(65)、mem_available_pct > mem_available_recover(25)、
-    psi_cpu < psi_cpu_recover(30)、psi_mem < psi_mem_recover(5)。介於兩組門檻之間維持原狀態。
-  連續視窗：候選狀態要連續 sustain_samples(3) 次取樣都相同才真正換狀態（含 unreachable 與恢復），中途不同就重新計數，避免抖動。
-  換狀態時通知一次（unreachable、overloaded，或回到 ok 的 recovered）；開始監看時視為 ok。以上門檻都在 [resources] 可改，
-  恢復門檻必須在過載門檻的安全側、sustain_samples 為正整數，否則結束碼 2。no_docker 只影響建議平行數，不算過載。
-  通知者可注入（watch(notify=…)）：預設寫到標準錯誤；#324 dashboard 可傳自己的函式並讀同一份 JSONL。
-  單一主機或單次取樣出錯不會停止迴圈（該台標為 probe_error，或該次記錄 error 後繼續）；通知失敗也不停。
-
-准入規則（#317 expand 使用）：can_admit(host_sample, cfg, running=None) -> (bool, reason)
-  host_sample 是 hosts 的一筆（可帶 watch 的 state 與 running_teams）。只有可連、未過載、且
-  recommended_parallel > 目前在該台執行的 issue team 數時才准入。過載 = watch 狀態為 overloaded，或這筆取樣本身達到過載條件。
-  執行中 team 數由 running= 或 host_sample["running_teams"] 提供；兩者都沒有或不是非負整數就拒絕（running_unknown）。
-  reason：ok、unreachable:<原因>、overloaded[:<條件>]、running_unknown、no_capacity。
-"""
 import argparse
 import json
 import math
@@ -60,11 +12,9 @@ DEFAULT_PER_JOB_CORES = 2
 DEFAULT_PER_JOB_MEM_MB = 4096
 DEFAULT_SSH_TIMEOUT = 10
 DEFAULT_INTERVAL = 30
-# 監看門檻預設（owner 決定）
 MONITOR_DEFAULTS = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 15, "mem_available_recover": 25,
                     "psi_cpu_high": 40, "psi_cpu_recover": 30, "psi_mem_high": 10, "psi_mem_recover": 5,
                     "sustain_samples": 3}
-# (條件名, 指標, 過載門檻鍵, 恢復門檻鍵, 方向)：high = 數值越高越糟；low = 越低越糟
 CONDITIONS = (("cpu_busy", "cpu_busy_pct", "cpu_busy_high", "cpu_busy_recover", "high"),
               ("mem_available", "mem_available_pct", "mem_available_low", "mem_available_recover", "low"),
               ("psi_cpu", "psi_cpu_some_avg10", "psi_cpu_high", "psi_cpu_recover", "high"),
@@ -75,7 +25,6 @@ FORMULA = ("recommended_parallel = max(0, min(floor(max(0, cpu_cores - load_1m) 
 METRICS = ("cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
            "cpu_busy_pct", "mem_available_pct", "psi_cpu_some_avg10", "psi_mem_some_avg10")
 
-# 同一支探測腳本給本機（sh -s）與遠端（ssh … sh -s）用；只讀取，不寫任何檔案
 PROBE = r"""
 echo "cpu_cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)"
 echo "load_1m=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
@@ -109,7 +58,6 @@ class ConfigError(ValueError):
 
 
 def _run(argv, stdin, timeout):
-    """回傳 (rc, stdout, stderr)；逾時 rc=None，找不到程式 rc=127。測試以假的 run 取代。"""
     try:
         r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout)
@@ -121,7 +69,6 @@ def _run(argv, stdin, timeout):
 
 
 def hosts_from_config(cfg):
-    """回傳 [{"name", "ssh_target", "ssh_key"}]，第一筆一定是本機（ssh_target=None）。"""
     hosts = [{"name": LOCAL_NAME, "ssh_target": None, "ssh_key": None}]
     m = cfg.get("machine") or {}
     if m.get("ssh_target"):
@@ -149,7 +96,6 @@ def per_job_from_config(cfg, cores=None, mem_mb=None):
 
 
 def parse_probe(text):
-    """探測輸出 → 指標 dict；缺 probe_ok 或核心數、記憶體讀不到時回傳 None。"""
     kv, gpus = {}, []
     for line in text.splitlines():
         k, sep, v = line.strip().partition("=")
@@ -189,7 +135,6 @@ def recommend(metrics, per_job):
 
 
 def _reason(rc, stderr):
-    """ssh 失敗 → 固定原因代碼；不回傳 stderr 原文（裡面有 host、帳號、IP）。"""
     if rc is None:
         return "timeout"
     if rc == 127:
@@ -222,7 +167,6 @@ def probe_host(host, per_job, run=_run, timeout=DEFAULT_SSH_TIMEOUT):
     rc, stdout, stderr = run(argv, PROBE, timeout + 20)
     metrics = parse_probe(stdout or "") if rc == 0 else None
     if metrics is None:
-        # ssh 本身失敗是 255（或逾時、找不到 ssh）；其他結束碼或輸出缺欄位 = 連上了但跑不了探測腳本（如 Windows cmd）
         if rc is None or (remote and rc in (127, 255)):
             out["reason"] = _reason(rc, stderr)
         else:
@@ -237,7 +181,6 @@ def probe_host(host, per_job, run=_run, timeout=DEFAULT_SSH_TIMEOUT):
 
 
 def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=None, local_only=False):
-    """收集所有主機；回傳輸出 dict。設定檔錯誤丟 ConfigError。#317 的 expand 直接呼叫這個函式。"""
     per_job = per_job_from_config(cfg, per_job_cores, per_job_mem_mb)
     timeout = ssh_timeout or (cfg.get("resources") or {}).get("ssh_timeout", DEFAULT_SSH_TIMEOUT)
     hosts = hosts_from_config(cfg)
@@ -248,7 +191,6 @@ def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=
 
 
 def _safe_probe(host, per_job, run, timeout):
-    """單台主機出錯（例如假 run 丟例外）只標在該筆，不影響其他主機。"""
     try:
         return probe_host(host, per_job, run=run, timeout=timeout)
     except Exception:  # noqa: BLE001
@@ -263,7 +205,6 @@ def _is_num(v):
 
 
 def monitor_thresholds(cfg):
-    """[resources] 的監看門檻（未寫的用 MONITOR_DEFAULTS）；恢復門檻不在安全側、型別錯誤丟 ConfigError。"""
     r = cfg.get("resources") or {}
     th = {k: r.get(k, v) for k, v in MONITOR_DEFAULTS.items()}
     for k, v in th.items():
@@ -278,7 +219,6 @@ def monitor_thresholds(cfg):
 
 
 def overload_reasons(h, th):
-    """這筆取樣達到的過載條件名稱（依 CONDITIONS 順序）；指標為 null 就略過。"""
     out = []
     for name, key, hi, _, direction in CONDITIONS:
         v = h.get(key)
@@ -308,8 +248,6 @@ def _candidate(h, current, th):
 
 
 def transitions(prev, result, th):
-    """純函式：prev 為 {名稱: {"state", "pending", "count"}}（新主機視為 ok）；回傳 (新狀態表, 事件清單)。
-    候選狀態連續 th["sustain_samples"] 次相同才換狀態，換的那一次產生一個事件。"""
     states, events = {k: dict(v) for k, v in prev.items()}, []
     for h in result.get("hosts", []):
         name = h["name"]
@@ -331,7 +269,6 @@ def transitions(prev, result, th):
 
 
 def can_admit(host_sample, cfg, running=None):
-    """准入規則（純函式，#317 expand）：可連、未過載、recommended_parallel > 執行中的 issue team 數才准入。"""
     h = host_sample
     if not h.get("reachable"):
         return False, f"unreachable:{h.get('reason') or 'unknown'}"
@@ -342,7 +279,7 @@ def can_admit(host_sample, cfg, running=None):
         return False, "overloaded"
     n = h.get("running_teams") if running is None else running
     if not isinstance(n, int) or isinstance(n, bool) or n < 0:
-        return False, "running_unknown"   # 不知道執行中 team 數就拒絕（fail closed），不當成 0
+        return False, "running_unknown"
     rp = h.get("recommended_parallel")
     if not _is_num(rp) or rp <= n:
         return False, "no_capacity"
@@ -356,8 +293,6 @@ def stderr_notify(event):
 
 def watch(cfg, out_path, interval=DEFAULT_INTERVAL, notify=stderr_notify, run=_run, sleep=time.sleep, count=None,
           collect_fn=None, clock=time.time, **collect_kw):
-    """每 interval 秒取樣一次並附加到 out_path（JSONL）；狀態改變時呼叫 notify(event) 一次。count=None 表示不停。
-    回傳最後的狀態表。collect_fn 預設為 collect（測試可注入）。"""
     collect_fn = collect_fn or (lambda: collect(cfg, run=run, **collect_kw))
     thresholds = monitor_thresholds(cfg)
     states, n = {}, 0
@@ -368,7 +303,7 @@ def watch(cfg, out_path, interval=DEFAULT_INTERVAL, notify=stderr_notify, run=_r
         n += 1
         try:
             res = collect_fn()
-        except Exception as e:  # noqa: BLE001  單次取樣失敗：記錄後繼續，不停迴圈
+        except Exception as e:  # noqa: BLE001
             res, events = {"error": type(e).__name__, "hosts": []}, []
         else:
             states, events = transitions(states, res, thresholds)
@@ -378,7 +313,7 @@ def watch(cfg, out_path, interval=DEFAULT_INTERVAL, notify=stderr_notify, run=_r
         for ev in events:
             try:
                 notify(ev)
-            except Exception:  # noqa: BLE001  通知失敗不停迴圈
+            except Exception:  # noqa: BLE001
                 pass
     return states
 

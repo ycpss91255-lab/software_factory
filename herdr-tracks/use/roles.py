@@ -1,8 +1,3 @@
-"""角色分配：設定檔 [roles] → 各角色由哪個 agent 負責。
-
-支援的 agent：claude、codex、agy。預設值與現行流程一致：
-codex 實作、claude 監督與 review／issue 審核、agy 研究。
-"""
 import os
 import re
 import sys
@@ -15,21 +10,19 @@ import role_chain  # noqa: E402
 AGENTS = role_chain.AGENTS
 
 DEFAULT_ROLES = {
-    "coding": "codex",      # 實作
-    "supervise": "claude",  # 監督實作中的 agent
-    "review": "claude",     # PR review
-    "triage": "claude",     # issue／PR 審核
-    "research": "agy",      # 研究查詢
+    "coding": "codex",
+    "supervise": "claude",
+    "review": "claude",
+    "triage": "claude",
+    "research": "agy",
 }
 
 
 VENDOR = role_chain.VENDOR
-# 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
 ALIASES = role_chain.ALIASES
 
 
 def canonical_agent(role, agent):
-    """設定值 → 正式 agent 名稱（去空白、轉小寫、解析別名）；空值、非字串或不支援丟 ValueError。"""
     if not isinstance(agent, str):
         raise ValueError(f"角色 {role} 的 agent 必須是字串，目前是 {type(agent).__name__}；可用：{', '.join(AGENTS)}")
     key = agent.strip().lower()
@@ -40,8 +33,6 @@ def canonical_agent(role, agent):
 
 
 def load_roles(cfg):
-    """合併設定檔的 [roles] 與預設值（agent 名稱正規化）；不支援的角色或 agent 丟 ValueError。
-    lead（[roles] supervise）與 coordinator（[coordinator] cli）限 claude（#380），不符也丟 ValueError。"""
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
@@ -95,12 +86,10 @@ def load_chain(cfg, ws=None):
     return out
 
 
-# ---- lead 與 coordinator 限 claude（#380，暫定）：兩者以 Claude Code 的 session message 溝通（-n 命名、SendMessage 傳送），
-# 接收端會標示為 agent 訊息、與使用者輸入分得開；其他 CLI 沒有這個機制。日後支援其他 CLI 再放寬 ----
 SESSION_CLI = "claude"
 COORDINATOR_KEYS = ("name", "cli")
 _SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_ISSUE_AGENT = re.compile(r"^i\d+(?:$|[^A-Za-z])")   # i<n>、i<n>-… 是 issue team 的名稱（政策視為該 issue 自己的 agent）
+_ISSUE_AGENT = re.compile(r"^i\d+(?:$|[^A-Za-z])")
 
 
 def _coordinator_table(cfg):
@@ -116,7 +105,6 @@ def _coordinator_table(cfg):
 
 
 def check_session_cli(cfg, roles=None):
-    """lead（[roles] supervise）與 coordinator（[coordinator] cli，沒寫視為 claude）不是 claude 就丟 ValueError 並說明原因。"""
     lead_cli = (roles or {}).get("supervise", DEFAULT_ROLES["supervise"])
     why = ("lead 與 coordinator 以 Claude Code 的 session message 溝通（接收端標示為 agent 訊息，與使用者輸入分得開），"
            "目前只有 claude 支援（#380，暫定；日後支援其他 CLI 再放寬）")
@@ -128,7 +116,6 @@ def check_session_cli(cfg, roles=None):
 
 
 def validate_session_name(name):
-    """session 名稱（claude -n）：英數開頭的英數與 . _ -，最多 64 字；不得是 i<n> 開頭（那是 issue team 的名稱）。不合法丟 ValueError。"""
     if not isinstance(name, str) or not _SESSION_NAME.match(name):
         raise ValueError(f"[coordinator] name 不合法：{name!r}（英數開頭，只能有英數與 . _ -，最多 64 字）")
     if _ISSUE_AGENT.match(name):
@@ -141,14 +128,11 @@ COORDINATOR_REQUIRED = ("設定缺少 [coordinator] name：coordinator 以 claud
 
 
 def coordinator_session(cfg):
-    """[coordinator] name（coordinator 以 claude -n <name> 啟動的 session 名稱，#380）；沒寫回 None（派工與啟動 lead 時必填），
-    不合法丟 ValueError。"""
     name = _coordinator_table(cfg).get("name")
     return None if name is None else validate_session_name(name)
 
 
 def require_coordinator(name):
-    """派工或啟動 lead 時必須有 coordinator 的 session 名稱；沒有就丟 ValueError（訊息指名 [coordinator] name）。"""
     if not name:
         raise ValueError(COORDINATOR_REQUIRED)
     return validate_session_name(name)
@@ -206,23 +190,16 @@ def vendor_warnings(cfg, ws=None):
 
 
 def kind_for(role, roles):
-    """角色 → herdr agent kind。"""
     if role not in roles:
         raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join(roles)}")
     return roles[role]
 
 
-# ---- model／effort：角色 → 設定（未指定 = 該 agent 的預設值，不傳參數）----
-# 可指定設定的角色：[roles] 的角色，加上 tester（沿用 review 的 agent）。
-# driver（原 JS 流程腳本的薄驅動）已移除（#316）：舊設定檔寫了也只警告，不是錯誤
 AGENT_SETTING_ROLES = tuple(DEFAULT_ROLES) + ("tester",)
-_KIND_ROLE_FALLBACK = {"tester": "review"}   # tester 的 agent 沿用 review 角色
+_KIND_ROLE_FALLBACK = {"tester": "review"}
 
 
 def load_agent_settings(cfg):
-    """設定檔 [agents.<角色>] 的 model／effort → {角色: {"model": str|None, "effort": str|None}}。
-    空字串視為未指定；非字串丟 ValueError。沒有程式使用的角色鍵（例如已移除的 driver）忽略，
-    並在標準錯誤警告一行（#316）。"""
     import sys
     given = (cfg or {}).get("agents", {}) or {}
     unused = [r for r in given if r not in AGENT_SETTING_ROLES]
@@ -243,12 +220,10 @@ def load_agent_settings(cfg):
 
 
 def settings_for(cfg):
-    """每個角色的 agent 種類與啟動參數：{角色: {"kind", "model", "effort", "args"}}。
-    設定不被該 agent 支援時丟 ValueError（訊息含角色）。"""
     import os
     import sys
     here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+    if here not in sys.path:
         sys.path.insert(0, here)
     from herdr_drive import settings_args
     kinds = load_roles(cfg)
@@ -263,7 +238,6 @@ def settings_for(cfg):
     return out
 
 
-# ---- 語言：由使用者在設定檔 [language] 指定（#127）----
 DEFAULT_LANGUAGE = "zh-TW"
 
 
@@ -273,8 +247,6 @@ def _valid_tag(tag):
 
 
 def load_language(cfg):
-    """設定檔 [language] → {"default", "external", "internal_owners"}。
-    external 空字串或沒寫 = 同 default；internal_owners 是「屬於自己組織」的 repo owner 清單；不合法的值丟 ValueError。"""
     given = (cfg or {}).get("language", {}) or {}
     default = given.get("default", DEFAULT_LANGUAGE)
     if not _valid_tag(default):
@@ -289,7 +261,6 @@ def load_language(cfg):
 
 
 def effective_language(cfg, repo=None):
-    """這次執行實際使用的語言：repo 的 owner 不在 internal_owners（且清單非空）才用 external，否則用 default。"""
     lang = load_language(cfg)
     owner = (repo or "").split("/")[0]
     if lang["internal_owners"] and owner and owner not in lang["internal_owners"]:
@@ -297,15 +268,9 @@ def effective_language(cfg, repo=None):
     return lang["default"]
 
 
-# ---- GitHub 帳號：角色 → 帳號 ----
 ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher",
                  "test_writer", "acceptance", "final_reviewer")
-# lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
-# 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
 FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
-# 立場相對的角色組：兩邊必須是不同帳號。builder 對檢查它的 tester／reviewer、批准者（lead，舊別名 supervisor）
-# 對被批准者（builder、reviewer）；tester 與 reviewer 都檢查 builder、彼此不批准，不是相對角色（#314）。
-# [forge.separation] 只能加嚴：自訂配對與預設合併，不能移除預設配對
 DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
                       ("builder", "lead"), ("lead", "reviewer"),
                       ("builder", "test_writer"), ("builder", "acceptance"), ("builder", "final_reviewer"),
@@ -313,7 +278,6 @@ DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder"
 
 
 def resolve_accounts(cfg):
-    """設定檔 [forge.accounts] → {角色: 帳號}，含回退；未知角色丟 ValueError。"""
     given = ((cfg or {}).get("forge") or {}).get("accounts", {})
     for role in given:
         if role not in ACCOUNT_ROLES:
@@ -328,8 +292,6 @@ def resolve_accounts(cfg):
 
 
 def separation_pairs(cfg):
-    """實際要比對的相對角色組：預設配對加上 [forge] separation 的自訂配對（只能加嚴，不能移除預設）。
-    角色名稱去空白、轉小寫；未知角色、自我配對、不是兩個角色名稱的項目丟 ValueError。順序固定、無重複（不分前後）。"""
     given = ((cfg or {}).get("forge") or {}).get("separation")
     pairs = list(DEFAULT_SEPARATION)
     if given is not None:
@@ -354,8 +316,6 @@ def separation_pairs(cfg):
 
 
 def check_separation(cfg):
-    """回傳違規清單 [(角色A, 角色B, 共用帳號)]；帳號比對不分大小寫（GitHub 帳號不分大小寫）。
-    沒解析到帳號的角色（如未設定的 tester）不比對；回退與舊別名造成的相同照樣算違規。"""
     pairs = separation_pairs(cfg)
     accts = resolve_accounts(cfg)
     out = []
@@ -366,12 +326,10 @@ def check_separation(cfg):
 
 
 def resolve_all(cfg, ws=None):
-    """workflow 用的一次解析：角色→agent、角色→帳號（含回退）、相對角色違規、各 agent 的啟動參數。
-    {name} 為 agent 名稱的佔位，由呼叫端代入。設定有誤時丟 ValueError。"""
     import os
     import sys
     here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:   # python -I 不會自動加入腳本目錄
+    if here not in sys.path:
         sys.path.insert(0, here)
     from herdr_drive import start_args
     return {

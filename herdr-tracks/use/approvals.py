@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""核准提示處理（#205）：agent 在 herdr pane 內遇到核准提示時，只能由這支工具依政策判定後回應。
+__doc__ = """核准提示處理（#205）：agent 在 herdr pane 內遇到核准提示時，只能由這支工具依政策判定後回應。
 
 規則（沒有無條件批准的程式路徑）：
   - 指令提示：以 uncovered.classify 判定（角色＝發出提示的 agent 的角色；它先跑 policy.decide_command）：
@@ -31,11 +31,11 @@ import shlex
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 import herdr_drive  # noqa: E402
-from approval_prompt import parse_prompt  # noqa: E402,F401  與 herdr_drive.classify_block 共用（#346）
+from approval_prompt import parse_prompt  # noqa: E402,F401
 import policy  # noqa: E402
 import report  # noqa: E402
 import pr_gates  # noqa: E402
@@ -49,16 +49,10 @@ TARGET_MAX = 120
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
 
-# codex 檔案編輯提示（#346）：<box> 的控制檔只由工具寫入；唯一例外是發出提示的 agent 自己這一輪的結果檔
-# （<agent>.<hash>.result.json，herdr_drive 要求 agent 寫；判定在 uncovered.control_file，與指令共用，#348），
-# 別的 agent 或其他輪次的結果檔一律拒絕
 _EDIT_ALT = "改在本 issue 的 worktree 內修改，暫存與結果寫到 <ws>/.box；確實需要就在回報指出政策檔要補哪一條規則"
 
 
 def _classify_edit(pol, role, paths, ctx, cwd):
-    """檔案編輯提示：每個 Destination 解析成實際位置（realpath，含 `..` 與符號連結）後，全部位於本 issue 的 worktree 或
-    <box> 才放行；任一路徑在外、無法解析、屬於 <box> 控制檔，或角色不可寫 → 拒絕（esc）並給替代做法。不會上報、不會選
-    「don't ask again」。"""
     if not paths:
         return "reject", f"解析不出檔案編輯提示的寫入路徑（#346）：{_EDIT_ALT}", "contract", "unverifiable"
     writer = role in uncovered._write_roles(pol)
@@ -73,7 +67,7 @@ def _classify_edit(pol, role, paths, ctx, cwd):
         real = policy._real(p)
         if not (writer or uncovered.own_result(ctx, real)):
             return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
-        if uncovered.control_file(ctx, real):   # 與指令共用同一個判定，只放行自己這一輪的結果檔（#348）
+        if uncovered.control_file(ctx, real):
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
         if role == "test_writer" and not test_writer_may_edit(ctx, real):
             return "reject", (f"寫測試的 tester 只能改 worktree 內的測試檔（#426）：{raw[:80]} 不是測試檔；"
@@ -214,8 +208,6 @@ def _tw_target(pol, raw, ctx, cwd):
 
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
-    """回傳 (approve|reject|escalate, 依據, 分類, 規則 id)。分類：policy（政策明確判定）、auto（自動放行）、
-    contract（違反 contract 或未涵蓋的非重大，拒絕）、major（固定重大清單，上報）。"""
     t = prompt.get("type")
     if t == "trust":
         return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
@@ -251,12 +243,10 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
 
 
 def decide(pol, role, prompt, ctx, cwd=None):
-    """回傳 (approve|reject|escalate, 依據)。approve 只來自政策明確 allow 或 #305 的自動放行（白名單、範圍內）。"""
     return classify_prompt(pol, role, prompt, ctx, cwd)[:2]
 
 
 def _send(herdr, pane, key):
-    """唯一送出按鍵的地方，且只接受 ALLOWED_KEYS。"""
     if key not in ALLOWED_KEYS:
         raise ValueError(f"不允許送出按鍵 {key!r}（只有 {', '.join(ALLOWED_KEYS)}）")
     herdr("pane", "send-keys", pane, key)
@@ -301,14 +291,12 @@ def _read_screen(herdr, pane):
 
 
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
-    """讀 agent 的 pane、辨認提示、依政策回應並寫稽核。回傳 {"action": approved|rejected|escalate|none, ...}。"""
     pane = _pane_of(herdr, agent)
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
-    # 自己的結果檔例外只限這一輪：hash 取自工具寫的 <box>/<agent>.state.json（#348）
     rctx = dict(ctx, agent=agent)
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
@@ -316,7 +304,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
-        if prompt["type"] == "edit" and kind != "codex":   # 檔案編輯提示只實測過 codex 的選項（1＝y，#346）
+        if prompt["type"] == "edit" and kind != "codex":
             key = None
         if key is None:
             verdict, action, why = "escalate", "escalate", f"{kind} 的批准按鍵沒有實測確認，不代按並上報"
@@ -350,7 +338,6 @@ def _entries(path):
 
 
 def audit_section(path):
-    """稽核紀錄 → 留言的「## 核准紀錄」段落；沒有紀錄回傳空字串。只寫角色，不寫 agent 名稱。"""
     es = _entries(path)
     if not es:
         return ""
@@ -368,7 +355,6 @@ def audit_section(path):
 
 
 def _auto_summary(es):
-    """#305 的自動判定摘要：程式對政策未涵蓋指令的分類（自動放行、contract 拒絕、重大清單上報）與各規則次數。"""
     auto = [e for e in es if e.get("class") in ("auto", "contract", "major")]
     if not auto:
         return ""

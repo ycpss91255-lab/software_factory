@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""issue team 版面腳本（#271）：一個 issue 開啟的所有 herdr agent 放在同一個 `i<n>` tab，版面固定、只由本檔建立。
+__doc__ = """issue team 版面腳本（#271）：一個 issue 開啟的所有 herdr agent 放在同一個 `i<n>` tab，版面固定、只由本檔建立。
 
 版面：左側 lead 佔滿高度；右側由上到下依角色槽位固定排列：
   researcher（研究類才有）、builder、tester、reviewer-spec、reviewer-standards。
@@ -40,9 +40,7 @@ class TeamLayoutError(Exception):
     pass
 
 
-# ---- 純函式 ----
 def issue_of_label(label):
-    """tab 標籤 → issue 編號；不是 `i<n>`（含圖示前綴的情況）就回傳 None。"""
     parts = (label or "").split()
     m = re.fullmatch(r"i(\d+)", parts[-1]) if parts else None
     return int(m.group(1)) if m else None
@@ -66,8 +64,6 @@ def rank(key):
 
 
 def plan_insert(column, key):
-    """右側欄（由上到下的 key 清單）中新 key 應插入的索引。
-    額外實例（序號 > 1）一律追加在最底；基本角色插在所有排名較前的基本角色之後、額外實例之前。"""
     if split_key(key)[1] > 1:
         return len(column)
     idx = 0
@@ -78,7 +74,6 @@ def plan_insert(column, key):
 
 
 def border_targets(y0, height, k):
-    """k 個 pane 均分高度時，各 pane 之間 k-1 條邊界的 y 座標。"""
     return [y0 + round((j + 1) * height / k) for j in range(k - 1)]
 
 
@@ -113,7 +108,6 @@ def _key_ok(k):
 
 
 def load_table(box, n):
-    """回傳 (表, 問題)：檔案不存在 → (None, None)；損毀或結構不合 → (None, 原因)。"""
     p = table_path(box, n)
     if not os.path.exists(p):
         return None, None
@@ -136,7 +130,6 @@ def save_table(box, n, t):
 
 
 def forget(box, n):
-    """整組關閉（#233）時刪除位置表與記錄檔；回傳是否刪了東西。"""
     gone = False
     for p in (table_path(box, n), log_path(box, n)):
         try:
@@ -153,7 +146,6 @@ def record(box, n, msg):
         f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {msg}\n")
 
 
-# ---- herdr 呼叫層 ----
 def subprocess_run(argv):
     p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
@@ -219,7 +211,6 @@ class Herdr:
 
 
 def equalize(h, panes, max_steps=None):
-    """把右側欄各 pane 的高度調成大致相同（herdr 的 resize 是移動邊界；遇到巢狀切法就多跑幾輪）。"""
     k = len(panes)
     if k < 2:
         return
@@ -254,9 +245,7 @@ def equalize(h, panes, max_steps=None):
             return
 
 
-# ---- 核心 ----
 def _rebuild(h, n, box, tab_id, research, ratio, reason):
-    """位置表不存在或損毀：以 herdr 現況重建（agent 名稱 `i<n>-<cli>-<role>` 對到角色；lead 退回最左上的 pane）。"""
     t = new_table(n, tab_id, h.workspace, h.machine, research, ratio)
     live = set(h.tab_panes(tab_id))
     found = {}
@@ -277,7 +266,6 @@ def _rebuild(h, n, box, tab_id, research, ratio, reason):
 
 def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd=None, env=(), research=False,
                 ratio=DEFAULT_RATIO, warn_panes=DEFAULT_WARN_PANES, run=None, warn=None):
-    """回傳該角色固定位置的 pane：{"pane_id","tab_id","created","warnings"}。冪等；不存在就依規則切出（不搶焦點）。"""
     n = issue_of_label(tab)
     if n is None:
         raise TeamLayoutError(f"只處理 `i<n>` 命名的 tab：{tab!r}")
@@ -292,7 +280,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     created = False
     t, problem = load_table(box, n)
     if tab_id is None:
-        t = None   # tab 已不存在：舊表作廢
+        t = None
         if problem:
             record(box, n, f"位置表損毀且 tab 已不存在，重新建立：{problem}")
             warnings.append(problem)
@@ -313,7 +301,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     if t.get("tab_id") != tab_id:
         t["tab_id"] = tab_id
     live = set(h.tab_panes(tab_id))
-    for k in [k for k, p in t["slots"].items() if p not in live]:   # 已消失的 pane：丟掉對應，稍後依順序補回
+    for k in [k for k, p in t["slots"].items() if p not in live]:
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
     if key in t["slots"]:
@@ -326,7 +314,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     if not column:
         new = h.split(t["slots"][LEAD], "right", ratio, cwd, env)
         t["ratio"] = ratio
-    elif idx == 0:   # 補在最上面：先切在最上方 pane 之下，再與它互換位置（herdr 只能向右、向下切）
+    elif idx == 0:
         top = t["slots"][column[0]]
         new = h.split(top, "down", 0.5, cwd, env)
         h.swap(new, top)
@@ -346,7 +334,6 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
 
 
 def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run=None):
-    """重啟前關掉舊的：關閉該位置的 pane 並從位置表移除；之後 ensure_slot 會依順序補在原位。回傳是否關了 pane。"""
     n = issue_of_label(tab)
     if n is None:
         raise TeamLayoutError(f"只處理 `i<n>` 命名的 tab：{tab!r}")
@@ -362,13 +349,12 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
     try:
         h.close(pane)
     except TeamLayoutError:
-        pass   # pane 已經不在
+        pass
     save_table(box, n, t)
     return True
 
 
 def role_of_agent(name):
-    """`i<n>-<cli>-<role>[-r<輪次>]` → 版面角色（lead_run 的 review-<axis> 對到 reviewer-<axis>；每輪重啟的名稱帶 -r<輪次>，#247）；對不到回傳 None。"""
     m = re.fullmatch(r"i\d+-[a-z0-9]+-(.+?)(?:-r\d+)?", name or "")
     if not m:
         return None

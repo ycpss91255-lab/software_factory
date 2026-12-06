@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""在 herdr pane 中確定性地驅動一個 Claude agent：開 pane／啟動 → 交派任務 → 等待 → 依 JSON Schema 驗證結果檔。
-
-重跑安全（idempotent）：以任務內容 hash 記錄狀態在 <box>/<name>.state.json
-- 同一個任務已有合法結果 → 直接輸出，不重新交派（避免重複的 GitHub 留言）
-- 同一個任務已交派但尚未完成 → 只繼續等待，不重新交派
-
-結束碼：0 = ok（stdout 為 {"status":"ok","result":{...}}）
-        3 = blocked（stdout 為 {"status":"blocked","reason":"trust_folder|approval_prompt|outside_cwd|login_required|input_not_cleared|unknown","hint":"補法","screen":"..."}；處理完畫面後以相同參數重跑即可接續）
-        5 = running（--poll-s 時間到但 agent 還在做；以相同參數重跑即可接續等待，不會重複交派）
-        4 = failed（stdout 為 {"status":"failed","error":"..."}）
-"""
 import argparse
 import hashlib
 import json
@@ -22,26 +11,21 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
-from approval_prompt import parse_prompt  # noqa: E402  與 approvals.py 共用同一個核准提示辨識（#346）
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 
 def default_box(ws=None):
-    """暫存（任務檔、結果檔、狀態檔）的預設位置（#211）：<ws>/.box（<ws> 本身不是 git 工作樹）。
-    絕不放在 src 或 worktree 之內，避免弄髒「只放預設分支」的 src。沒有 <ws> 就丟 ValueError：
-    執行期暫存一律在工作區內，不退回家目錄快取（#390）。"""
     if not ws:
         raise ValueError("需要工作區（--ws 或 --box）：暫存一律放在 <ws>/.box，不放家目錄或系統暫存區（#390）")
     return os.path.join(ws, ".box")
 
 
 def tmp_dir(box):
-    """執行期暫存檔的位置（#390）：<box>/tmp，即 <ws>/.box/tmp；不用系統暫存區。"""
     return os.path.join(box, "tmp")
 
 
 def box_in_worktree(box):
-    """box 是否落在某個 git 工作樹內（src 或 linked worktree）。目錄還不存在時，以最近的既有上層判斷。"""
     p = os.path.abspath(box)
     while p and not os.path.isdir(p):
         parent = os.path.dirname(p)
@@ -59,12 +43,11 @@ def box_in_worktree(box):
 
 
 def legacy_box(ws):
-    """舊版預設 <ws>/src/.cache/agents 還在就回傳路徑（只偵測，不刪除，#211）；沒有回傳 None。"""
     p = os.path.join(ws, "src", ".cache", "agents")
     return p if os.path.isdir(p) else None
 
 
-MACHINE = None   # 由 --machine 設定；有值時所有 herdr 呼叫都轉發到該已存 SSH machine
+MACHINE = None
 
 
 def hbase():
@@ -96,8 +79,6 @@ def _blank(text):
 
 
 def screen(name, lines=80):
-    """讀取被擋 agent 的畫面。優先 visible（Windows 的 recent-unwrapped 幾乎全空白，#196），
-    visible 為空才退回 recent-unwrapped。只讀不按鍵。"""
     def read(*args):
         p = subprocess.run([*hbase(), "agent", "read", name, *args],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -108,7 +89,6 @@ def screen(name, lines=80):
     return text
 
 
-# agent 啟動或執行中被擋時的原因歸類：(reason, 比對規則, 補法)。由上而下第一個符合者為準；可擴充。
 BLOCK_RULES = [
     ("trust_folder",
      re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace", re.I),
@@ -127,13 +107,10 @@ _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|
 
 
 def redact(text):
-    """遮蔽可能的 token，避免寫進結果或日誌。"""
     return _SECRET.sub("<REDACTED>", text or "")
 
 
 def classify_block(text):
-    """依 pane 內容歸類被擋的原因，回傳 {"reason", "hint"}；不認得就是 unknown（附通用補法）。"""
-    # 先用 approvals.py 的同一個辨識函式（#346）：它認得的核准提示一律歸為 approvals 處理得了的原因，兩邊不再判斷不一致
     text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit"):
@@ -148,14 +125,12 @@ def classify_block(text):
 
 
 class StartBlocked(Exception):
-    """agent 啟動時被擋（例如 agent_not_ready）。帶歸類結果與（已遮蔽的）畫面。"""
-
     def __init__(self, reason, hint, screen_text):
         super().__init__(reason)
         self.reason, self.hint, self.screen = reason, hint, screen_text
 
 
-SSH = {}   # target / key / home / box（遠端模式）
+SSH = {}
 
 
 def _ssh_opts():
@@ -182,7 +157,6 @@ def ssh_run(cmd):
     return subprocess.run(["ssh", *_ssh_opts(), SSH["target"], cmd], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
-# ---- 最小 JSON Schema 驗證（type/properties/required/items/enum）----
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
@@ -210,18 +184,14 @@ def validate(v, s, path="$"):
 
 
 def pick_pane(tab_anchor):
-    """在 anchor 所在 tab 找面積最大的 pane，回傳 (pane_id, direction)。"""
     lay = herdr("pane", "layout", "--pane", tab_anchor)["result"]["layout"]
     best = max(lay["panes"], key=lambda p: p["rect"]["width"] * p["rect"]["height"])
     r = best["rect"]
-    # 終端字元約高寬比 2:1，寬度 > 2.2 倍高度才往右切
     return best["pane_id"], ("right" if r["width"] > 2.2 * r["height"] else "down")
 
 
-# 各 agent 的 model／effort 旗標（以各 CLI 的 --help 實查，見 references/agents.md）。
-# 沒有的項目表示「未確認」：指定了就報錯，不臆測、不靜默忽略。
 MODEL_FLAG = {"claude": "--model", "codex": "-m", "agy": "--model"}
-EFFORT_FLAG = {"claude": "--effort", "agy": "--effort"}   # codex 的 effort 旗標未確認
+EFFORT_FLAG = {"claude": "--effort", "agy": "--effort"}
 EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "agy": ("low", "medium", "high", "xhigh", "max"),
@@ -229,8 +199,6 @@ EFFORT_LEVELS = {
 
 
 def settings_args(kind, model=None, effort=None):
-    """model／effort → 該 agent 的啟動參數。未指定（None 或空字串）不產生任何參數。
-    該 agent 不支援或未確認的設定、不合法的 effort 丟 ValueError。"""
     args = []
     if model:
         if kind not in MODEL_FLAG:
@@ -245,13 +213,10 @@ def settings_args(kind, model=None, effort=None):
     return args
 
 
-# 可額外授權的目錄旗標（#205）：claude、codex、agy 都支援 --add-dir（agy 1.5.25 起，可重複，#410）
 ADD_DIR_FLAG = {"claude": "--add-dir", "codex": "--add-dir", "agy": "--add-dir"}
 
 
 def approval_args(kind, add_dirs=None):
-    """預先授權的額外可寫目錄（例如 worktree 的共用 .git 目錄，讓 builder 的 commit 不必逐次核准）。
-    只加 --add-dir，不加任何略過核准或沙箱的旗標；沒有對應旗標的 agent 不產生參數。"""
     flag = ADD_DIR_FLAG.get(kind)
     args = []
     if not isinstance(add_dirs, (list, tuple)):
@@ -262,26 +227,19 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
-# claude 的提示建議（#356）：輸入框會出現自動預測的文字，看起來像 coordinator 的指示。所有 claude 啟動路徑一律關閉：
-# --settings（herdr agent start 會替每個參數加殼層引號）＋ pane 環境變數 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION（pane_init_cmd），
-# 兩者並用，任一被忽略仍有效。遠端（Windows PowerShell）只用環境變數：舊版 PowerShell 傳給外部程式時會吃掉 JSON 內的
-# 雙引號，而 claude 收到不合法的 --settings 會直接結束（實測 `Error: Invalid JSON provided to --settings`）。
 NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
 NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
-# 送訊息前清空輸入框的按鍵（#356）：claude 實測 ctrl+u 清掉輸入框內容（ctrl+c 第二次會離開、esc 兩次會開 rewind，不用）；
-# codex／agy 未實測，不送任何按鍵
 CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 
 
 _RULE = re.compile(r"^\s*─{20,}\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
 INPUT_MAX_LINES = 40
-CLEAR_MAX = 30          # 每行實測要兩次 ctrl+u（清內容、刪換行）；超過上限仍清不掉就不送
-CLEAR_PAUSE_S = 0.5     # 按鍵後等畫面更新再讀
+CLEAR_MAX = 30
+CLEAR_PAUSE_S = 0.5
 
 
 def _input_spans(lines):
-    """claude 輸入框的位置 [(上橫線, 下橫線)]：上下兩條橫線之間、第一行以 ❯ 開頭（核准提示的 ❯ 1. 選項除外）。"""
     spans, i = [], 0
     while i < len(lines):
         if _RULE.match(lines[i]) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
@@ -295,7 +253,6 @@ def _input_spans(lines):
 
 
 def input_box(text):
-    """畫面上最後一個 claude 輸入框內的非空白文字行（去掉 ❯）；沒有輸入框回傳 None，空輸入框回傳 []。"""
     lines = (text or "").split("\n")
     spans = _input_spans(lines)
     if not spans:
@@ -307,11 +264,6 @@ def input_box(text):
 
 
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
-    """對 agent 送訊息（#356），這是唯一組 agent prompt 的地方。call(argv) 執行一個 herdr 呼叫，read() 回傳 agent 畫面文字。
-    claude：先讀畫面——有核准提示（approval_prompt.parse_prompt）就不按鍵也不送，回傳 {"waiting": "approval_prompt"}；
-    輸入框有字就重複 ctrl+u、每次重讀，直到輸入框空了才送；CLEAR_MAX 次仍清不掉回傳 {"waiting": "input_not_cleared"}，
-    不把殘留或預測的文字一併送出。沒有輸入框（例如畫面讀不到）就不按鍵直接送。codex／agy 未實測，不讀畫面、不按鍵。
-    送出時回傳 {"result": agent prompt 的結果}。"""
     key = CLEAR_INPUT_KEY.get(kind)
     if key:
         sleep = sleep or time.sleep
@@ -331,13 +283,10 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
 
 
 def read_text(r):
-    """herdr(...) 的回傳（dict）→ 畫面文字。"""
     return (r.get("raw") or (r.get("result") or {}).get("text", "")) if isinstance(r, dict) else ""
 
 
 def strip_input_box(text):
-    """去掉 claude 輸入框（上下兩條橫線之間、以 ❯ 開頭）內未送出的文字（#356）：讀畫面判斷狀態或找回報時不得把
-    提示建議或殘留輸入當成指示。核准提示（❯ 1. Yes 這類選項）不是輸入框，保留。codex／agy 的輸入框未實測，不處理。"""
     if not text:
         return text or ""
     lines = text.split("\n")
@@ -347,8 +296,6 @@ def strip_input_box(text):
     return "\n".join(x for k, x in enumerate(lines) if k not in drop)
 
 
-# 下層 agent（本檔啟動的 builder、tester、reviewer、researcher）不得傳 session message（#380）：只透過自己的 lead 溝通。
-# claude 以 --disallowedTools 拿掉 SendMessage；codex、agy 沒有 session message 機制。lead 由 lead.launch 啟動，不受影響
 WORKER_DISALLOWED = ("SendMessage",)
 
 
@@ -394,10 +341,6 @@ def upload_guard_settings(a, edit_guard, shell_guard):
 
 def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
                settings_file=None):
-    """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
-    claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
-    model／effort／add_dirs 未指定時與原行為完全相同。worker（下層 agent）時 claude 另帶 --disallowedTools（#380）；
-    --disallowedTools 吃多個值，所以放在 -n 之前，由下一個旗標結束。"""
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
@@ -413,23 +356,17 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
 
 
 def submit_message(task_ref, schema_ref, result_ref, extra=""):
-    """交派訊息：結果檔只有一個合法寫法——直接寫到 result_ref（#348；政策只放行自己這一輪的結果檔）。"""
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
             f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
 
 
 def issue_from_tab(label):
-    """tab 標籤 i<n> -> n；不是這個格式回傳 None。"""
     m = re.fullmatch(r"i(\d+)", label) if isinstance(label, str) else None
     return int(m.group(1)) if m else None
 
 
 def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None):
-    """agent pane 的初始化指令：以該角色帳號取得 GH_TOKEN，並標記為 agent pane（供 hook 範本辨識）。
-    git_identity=(name, noreply 信箱)：預設 commit 作者與提交者身分（#222）；builder 經 commit_tdd.py 提交，腳本固定使用這組 noreply 身分（#303）。
-    遠端為 Windows PowerShell；token 在該機自己的 gh 現取，不從本機傳。
-    marker：末尾印出的就緒標記（#361）；指令文字裡標記被拆成兩段，回顯的指令本身不會符合，只有真的執行後才出現。"""
     if marker is not None and not re.fullmatch(r"[A-Za-z0-9_]+", marker):
         raise ValueError(f"marker 只能是英數與底線：{marker!r}")
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
@@ -443,7 +380,7 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
             ident = "".join(f'$env:{k}="{v}"; ' for k, v in zip(keys, vals))
         else:
             ident = " " + " ".join(f"{k}={shlex.quote(v)}" for k, v in zip(keys, vals))
-    if remote:   # HERDR_TRACKS_ISSUE：policy 判定 herdr 指令範圍用的自己的 issue（#254）
+    if remote:
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
@@ -452,7 +389,6 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
 
 
 def _mark(marker, remote):
-    """把標記拆成兩段印出（fish／bash 用 printf，PowerShell 用字串相加），回顯的指令文字不含完整標記。"""
     if not marker:
         return ""
     head, tail = marker[:len(marker) // 2], marker[len(marker) // 2:]
@@ -460,27 +396,23 @@ def _mark(marker, remote):
 
 
 READY_PREFIX = "HTRDY_"
-SHELL_PROMPT_TIMEOUT_MS = 30000   # 送初始化指令前等 shell 畫出提示字元（逾時仍續行，以標記為準）
-SHELL_READY_TIMEOUT_MS = 90000    # 初始化指令的標記出現期限；高負載時 shell 可能要數十秒才就緒
+SHELL_PROMPT_TIMEOUT_MS = 30000
+SHELL_READY_TIMEOUT_MS = 90000
 
 
 class ShellNotReady(RuntimeError):
-    """pane 的 shell 在期限內沒有執行初始化指令（#361）。"""
+    pass
 
 
 def ready_marker():
-    """每次啟動用新的唯一標記，重用的 pane 上舊標記不會誤判。"""
     return READY_PREFIX + secrets.token_hex(6)
 
 
 def marker_cmd(marker, remote=False):
-    """只印就緒標記的單行指令（不需初始化帳號環境的啟動路徑用，#363）。"""
     return _mark(marker, remote)[2:]
 
 
 def wait_shell_ready(call, pane, init_cmd, close=True):
-    """所有 agent start 之前的就緒等待（#361、#363）：等提示字元 → 送 init_cmd(marker)（單行）→ 等標記出現。
-    call(*args) 是 herdr 呼叫，失敗回傳含 "error" 的 dict。逾時：close 為真就關閉 pane，丟 ShellNotReady。"""
     call("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible", "--timeout", str(SHELL_PROMPT_TIMEOUT_MS))
     marker = ready_marker()
     sent = call("pane", "run", pane, init_cmd(marker))
@@ -489,14 +421,13 @@ def wait_shell_ready(call, pane, init_cmd, close=True):
     got = call("pane", "wait-output", pane, "--match", marker, "--source", "visible",
                "--timeout", str(SHELL_READY_TIMEOUT_MS))
     if isinstance(got, dict) and "error" in got:
-        if close:   # 自己建立（或版面配置）的 pane 才關；呼叫端指定的 pane 不動
+        if close:
             call("pane", "close", pane)
         raise ShellNotReady(f"shell 未就緒：pane {pane} 在 {SHELL_READY_TIMEOUT_MS // 1000} 秒內沒有執行初始化指令"
                             f"（機器負載過高或 shell 啟動失敗），未啟動 agent{'，已關閉該 pane' if close else ''}")
 
 
 def _opt(a, key):
-    """命令列選項的值；沒有這個屬性或不是字串（例如測試用的假物件）就視為未指定。"""
     v = getattr(a, key, None)
     return v if isinstance(v, str) else None
 
@@ -516,7 +447,6 @@ def ensure_agent(a):
     if a.use_pane:
         pane = a.use_pane
     elif a.tab:
-        # issue team 版面（#271）：位置固定、只由 team_layout 建立；本檔不再自行 pane split／tab create
         role = _opt(a, "role") or team_layout.role_of_agent(a.name)
         if not role:
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
@@ -527,7 +457,6 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    # shell 就緒才啟動（#361）：固定 sleep 在高負載下不夠，claude 指令會黏到還沒執行的初始化指令同一行
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
@@ -542,12 +471,12 @@ def ensure_agent(a):
         def _pane_text(*args):
             r = herdr("pane", "read", pane, *args, check=False)
             return (r.get("raw") or r.get("result", {}).get("text", "")) if isinstance(r, dict) else ""
-        text = _pane_text("--source", "visible")  # #196：visible 優先，空白才退回 recent-unwrapped
+        text = _pane_text("--source", "visible")
         if _blank(text):
             text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
         text = redact(text)
         c = classify_block(text)
-        raise StartBlocked(c["reason"], c["hint"], text)  # 只讀不按鍵：不代使用者確認任何提示
+        raise StartBlocked(c["reason"], c["hint"], text)
 
 
 def main():
@@ -622,7 +551,6 @@ def main():
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
-    # 已完成 → 直接回傳
     data, _ = check_result()
     if state.get("hash") == h and state.get("phase") == "done" and data is not None:
         emit({"status": "ok", "result": data, "cached": True}, 0)
@@ -642,15 +570,14 @@ def main():
     def submit(extra=""):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
-            ssh_run(f"if not exist {rb} mkdir {rb}")  # 遠端預設 shell 為 cmd
+            ssh_run(f"if not exist {rb} mkdir {rb}")
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
-        # --wait 會先確認 agent 開始動作，避免剛送出時仍是 idle 被誤判為「完成但沒結果」
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", "--timeout", "600000", kind=a.kind)
-        if "waiting" in sent:   # 核准提示在畫面上或輸入框清不掉：什麼都不送，回報 blocked，處理後重跑會重新交派（#356）
+        if "waiting" in sent:
             scr = redact(screen(a.name))
             c = classify_block(scr) if sent["waiting"] == "approval_prompt" else {
                 "reason": "input_not_cleared", "hint": INPUT_HINT}
@@ -659,7 +586,7 @@ def main():
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
-    if state.get("hash") != h:  # 新任務才交派
+    if state.get("hash") != h:
         if os.path.exists(result_path):
             os.remove(result_path)
         submit()
