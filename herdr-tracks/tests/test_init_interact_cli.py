@@ -2,7 +2,8 @@
 - 有 TTY（stdin 與 stdout 皆是）且非 agent 環境：不帶旗標進入互動模式（真 pty 端到端）
 - 無 TTY：只 dry-run 並列待回答清單，結束碼 3，管線輸入被忽略
 - --apply／--yes 只保留給非互動腳本：HERDR_TRACKS_AGENT 下一律結束碼 2（附原因與正確做法），旗標縮寫也不能繞過
-以子行程執行 run_with_demo.py init（注入示範項目 guided-demo；內建程式沒有注入入口）。"""
+以子行程執行 run_with_demo.py init（注入示範項目 guided-demo；內建程式沒有注入入口）。
+預設流程改為一次確認（#400）後，逐項流程的 pty 測試先以 ITEMWISE（Enter 採用示範題建議值、再輸入 e）進入逐項流程，斷言不變。"""
 import json
 import os
 import pty
@@ -15,6 +16,7 @@ import unittest
 from init_helpers import WsCase, snapshot
 
 TOOL = os.path.join(os.path.dirname(__file__), "run_with_demo.py")
+ITEMWISE = "\ne\n"      # 一次確認畫面（#400）：Enter 採用建議值，e 進入逐項流程
 
 
 def env_with(extra=None):
@@ -143,7 +145,7 @@ class PtyEndToEndTest(Base):
             return json.load(f)["items"]
 
     def test_user_answers_at_a_real_tty_previews_and_consents(self):
-        rc, out = run_pty(self.args(), "y\nmy-ws\ny\n")
+        rc, out = run_pty(self.args(), ITEMWISE + "y\nmy-ws\ny\n")
         self.assertEqual(rc, 0, out)
         for needle in ("trust", "替這個工作區取一個短標籤", "Will write", "Write these changes?"):
             self.assertIn(needle, out)
@@ -162,7 +164,7 @@ class PtyEndToEndTest(Base):
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_skipped_item_is_recorded_missing_and_does_not_block_the_other(self):
-        rc, out = run_pty(self.args(), "s\nmy-ws\ny\n")
+        rc, out = run_pty(self.args(), ITEMWISE + "s\nmy-ws\ny\n")
         self.assertEqual(rc, 3, out)
         self.assertEqual({k: v["state"] for k, v in self.marker().items()}, {"trust": "missing", "guided-demo": "done"})
 

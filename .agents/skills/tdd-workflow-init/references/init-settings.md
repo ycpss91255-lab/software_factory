@@ -123,7 +123,14 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 
 使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I herdr-tracks/init/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
 
-**流程：**
+**預設流程：一次說明、一次確認（#400，`init.interact_all`）：** 這些項目都是 tdd-workflow 必要的設定，不是選配，所以預設不逐項詢問：
+
+1. 先顯示精簡計畫：每個要寫入的項目寫入什麼、寫到哪裡、為什麼必要（`Item.question`），以及 `init.json` 標記。已完成的項目（例如沙箱未啟用時的沙箱項目）只計數、不列出；衝突與需要手動處理的項目（`manual_only`）另列在「不包含」，附上使用者要做的事，不算在全部套用裡。
+2. 需要數值的題目（例如 issue-lint-since）在同一輪列出建議值並詢問：直接按 Enter 採用建議值，或輸入其他值；驗證失敗只提示並重問，`/skip` 讓該項維持缺少。高風險項目（`explicit_consent`）也在同一輪單獨詢問、必須親手輸入（`[y/n/s]`，Enter 不算），不會被最後的 y 代替。
+3. 最後只問一次「全部套用？[y/N]」：只有 y（或 yes）才寫入；Enter、N、EOF 與其他任何輸入都不寫入（結束碼 3）。輸入 `e` 改走下面的逐項確認流程（進階選項，行為與 #400 之前相同）；已輸入的數值不沿用，逐項流程會重新詢問。
+4. 非 TTY 與 `HERDR_TRACKS_AGENT` 在讀任何輸入前拒絕（與逐項流程相同）；無 TTY 時 `main` 只輸出 dry-run 與待回答清單。強制方式：`tests/test_init_single_confirm.py`（模擬 TTY 與真 pty；繞過測試：非 TTY 輸入 y、空輸入、N、EOF 皆不寫入）。
+
+**逐項確認流程（在「全部套用？」輸入 `e`；`init.interact`）：**
 
 1. 先顯示整份計畫（每個項目是已完成、缺少或衝突）。
 2. 逐項詢問缺少的項目（#290）：顯示該項目的 `Item.question`，選項 y／n／跳過，提示為 `[Y/n/s]`（y 同意、n 不要、s 跳過），**只按 Enter 等同 y**；亂打（不是 y、n、s、空白）不算同意，會重問；輸入結束（EOF）視為跳過。引導式題目（`guided.Question`，含 #242 的 issue-lint-since 預設值函式）接著提問，沿用 guided 的說明、預設（Enter 採用建議值）、驗證與重問、`/skip`。
@@ -157,8 +164,8 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 | | 互動模式（`init.py --ws <ws>`） | 非互動旗標（`--apply --yes`） |
 |---|---|---|
 | 誰用 | 使用者在終端機 | 非互動腳本（CI、自動化） |
-| 同意從哪來 | TTY 輸入的 y（逐項與最後預覽各一次） | 旗標本身 |
-| 引導式題目 | 逐題提問 | 不寫（`action: ask`），仍要使用者回答 |
+| 同意從哪來 | TTY 輸入的 y（預設在「全部套用？[y/N]」一次；逐項確認時逐項與最後預覽各一次） | 旗標本身 |
+| 引導式題目 | 同一輪列出建議值並提問（逐項確認時逐題提問） | 不寫（`action: ask`），仍要使用者回答 |
 | agent 環境（`HERDR_TRACKS_AGENT`） | 拒絕（`guided.AgentRefused`，結束碼 2） | 一律拒絕（結束碼 2，附原因與正確做法） |
 | 無 TTY | 只 dry-run 並列待回答清單，結束碼 3；管線輸入被忽略 | 照旗標寫入（agent 以外） |
 
@@ -167,8 +174,8 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 | 規則 | 強制點 | 繞過時 |
 |---|---|---|
 | agent 環境不得帶旗標 | `init.main` 偵測 `HERDR_TRACKS_AGENT`（`guided.is_agent`；`0`、`false`、空、未設不算）：帶 `--apply` 或 `--yes` 一律拒絕 | 結束碼 2，訊息附原因與正確做法（請使用者在終端機執行互動模式），不寫任何東西 |
-| agent 環境不得互動答題 | `init.interact` 在讀任何輸入前檢查，沿用 guided 的 `AgentRefused` | 結束碼 2；無 TTY 時 agent 仍可 dry-run 取得待回答清單轉述給使用者 |
-| 同意只接受 TTY | `init.interact` 要求輸入 `isatty()`；`main` 要求 stdin 與 stdout 都是 TTY | 否則 `guided.NotInteractive` 或改走 dry-run（結束碼 3）；管線、檔案、重導的輸入被忽略 |
+| agent 環境不得互動答題 | `init.interact_all` 與 `init.interact` 在讀任何輸入前檢查，沿用 guided 的 `AgentRefused` | 結束碼 2；無 TTY 時 agent 仍可 dry-run 取得待回答清單轉述給使用者 |
+| 同意只接受 TTY | `init.interact_all` 與 `init.interact` 要求輸入 `isatty()`；`main` 要求 stdin 與 stdout 都是 TTY | 否則 `guided.NotInteractive` 或改走 dry-run（結束碼 3）；管線、檔案、重導的輸入被忽略 |
 | 旗標縮寫 | `init.py` 的 argparse 關閉縮寫（`allow_abbrev=False`） | `--app`、`--ye` 被拒（結束碼 2），不會躲過政策的字串比對 |
 | 政策 deny | `policy.default.toml`：所有 agent 角色 deny 執行帶 `--apply` 或 `--yes` 的 `init.py`（沿用 #272 的 `_canon`：引號、多空白、tab、環境變數前綴、`env`、`python3 -I`、絕對路徑、`nohup`／`timeout` 前綴、`sh -c` 包裝都收斂後比對）；唯讀 dry-run（無 `--apply`）與 `--help` 放行 | check-command 結束碼 2，原因附正確做法 |
 

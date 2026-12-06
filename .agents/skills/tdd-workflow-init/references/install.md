@@ -62,7 +62,7 @@ main session（coordinator）與 lead 一律在 `<ws>/src` 啟動，skill 從 `s
 
 ## init 框架與標記（#250）
 
-安裝後的一次性設定用 `python3 -I herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
+安裝後的一次性設定用 `python3 -I herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：預設一次說明全部項目（寫入什麼、寫到哪、為何必要），需要的數值在同一輪回答（Enter 採用建議值），最後只問一次「全部套用？[y/N]」，只有 y 才寫入；輸入 `e` 改為逐項確認（#400）。逐項確認時先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
 
 ## 用 `init_launch.py` 準備 init 指令（#292）
 

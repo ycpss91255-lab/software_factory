@@ -21,7 +21,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 1. **skill 在 repo**：skill 檔案在 repo 的 `.agents/skills/`，software_factory 已 commit `.claude/skills` → `../.agents/skills` 連結；其他目標 repo 以 `init/init_skills.py` 經 PR 放入（同樣的佈局）。全域 `~/.claude/skills/` 不得有同名 skill（全域優先，會蓋過 repo 版本），main session 在 `<ws>/src` 啟動；見 `references/install.md`。
 2. **看計畫（唯讀）**：`python3 -I herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）；agent 把計畫念給使用者聽。
 3. **準備指令（不代同意）**：`python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行 init 指令放進目前 herdr workspace 的 `init` tab（已有就重用並開新 pane，沒有就新建）的輸入列，不按 Enter、不搶焦點。不在 herdr 內或 herdr 不可用時退回只印單行指令（`--print`，預設），請使用者自行貼上。這支腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境也可執行；它只準備指令，不代同意。
-4. **請使用者按 Enter**：請使用者切到 `init` tab 按 Enter，進入互動模式，逐項回答（`[Y/n/s]`，只按 Enter 等同 y；高風險同意須親手輸入），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
+4. **請使用者按 Enter**：請使用者切到 `init` tab 按 Enter，進入互動模式：先看完整計畫，需要的數值在同一輪回答（Enter 採用建議值；高風險同意須親手輸入），最後在「全部套用？[y/N]」輸入 y 才寫入（#400）。要逐項確認時輸入 `e`，改為逐項回答（`[Y/n/s]`，只按 Enter 等同 y），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
 5. **確認**：使用者完成後，agent 以 `python3 -I herdr-tracks/use/use_check.py --ws <ws> --config <config>` 驗證（結束碼 0 才算完成；擋下時依輸出補項目），再回到 `tdd-workflow`。
 
 ## 參考文件（需要時再讀）
