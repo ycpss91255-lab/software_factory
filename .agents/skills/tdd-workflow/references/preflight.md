@@ -27,7 +27,9 @@ python3 -I use/preflight.py herdr-tracks.toml
 | gh active 帳號／遠端 gh active 帳號（資訊列） | 只顯示目前 gh 的 active 帳號（`gh auth status`），**永遠視為通過、不影響結束碼**。active 帳號不在設定檔任何角色中就提示「與本工具無關，可自由切換」；在其中也註明本工具不依賴它。提醒：同一台機器上 `gh auth logout` 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失（「gh 帳號」登入檢查會偵測到）。遠端與本機的 active 各自獨立 |
 | 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
 | merge 後自動刪除分支 | repo 沒開啟 `delete_branch_on_merge`：遠端 head 分支合併後會殘留。請 owner 到 Settings → General → Pull Requests 勾選 Automatically delete head branches（預檢不修改設定）。讀不到設定或權限不足時顯示「無法判定」並視為通過。分工：**遠端分支由平台刪，本機 worktree 與分支由 `worktree-prune.sh` 刪**（#36、#114） |
-| `<base>` 受保護：需 PR、禁 force push | base 分支（預設 `main`，可用 `[forge] base` 指定）沒有 ruleset 或分支保護。請 owner 在 Settings → Rules 建立 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可 |
+| `<整合分支>` 受保護：需 PR、禁 force push | 整合分支（`[forge] base`，否則 `[workspace] default_branch`，否則 admin 帳號查到的 repo 預設分支；software_factory 是 `agent`，#404）以 `rules/branches/<整合分支>` 讀實際生效的規則，缺 pull_request 或 non_fast_forward，且沒有傳統分支保護。請 owner 在 Settings → Rules 建立 target 為該分支的 ruleset：Require a pull request、Block force pushes。ruleset 或傳統分支保護擇一即可。`main` 的檢查留給 milestone → main 流程（#46） |
+| `<整合分支>` 走 merge queue（merge commit） | 同一個整合分支的 ruleset 缺 merge_queue、merge_queue 合併方式不是 MERGE，或 pull_request 仍允許 squash／rebase（#313）。請 owner 在該 ruleset 開 Require merge queue（Merge commit），Allowed merge methods 只留 Merge |
+| 整合分支受保護與 merge queue | 查不到整合分支（沒設 `default_branch`，admin 帳號也讀不到 repo 預設分支）時判定失敗，不退回檢查 `main`（#404）。在 `[workspace]` 設定 `default_branch` |
 | 佈局：src 是 git 工作樹 | 有設定 `[workspace] ws_dir` 才檢查。`<name>_ws/src` 不存在或不是 git 工作樹：把 repo clone 到 `<name>_ws/src`（只放預設分支），或修正 `ws_dir` |
 | 佈局：src 在 `<預設分支>` 且沒有未提交變更 | 預設分支以 `[workspace] default_branch` 優先，否則用 admin 帳號查 repo 的預設分支（#165；software_factory 的預設分支是 `agent`，不是 `main`）。src 只放最新預設分支，不在 src 修改或 commit：把變更移到 `worktree/<issue>/<slug>`，src 回到預設分支 |
 | 佈局：src 在預設分支且沒有未提交變更（無法判定） | 查不到預設分支（沒設 `default_branch`，且 admin 帳號讀不到 repo）。不比對分支名，只檢查沒有未提交變更，不算失敗；在 `[workspace]` 設定 `default_branch` 即可消除 |
