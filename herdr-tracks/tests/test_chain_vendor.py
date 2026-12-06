@@ -121,7 +121,7 @@ class LeadRunChainTest(unittest.TestCase):
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding = "codex"\nreview = "claude"\n' + extra +
-                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\nreviewer = "rev"\n')
+                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\ntest_writer = "tw"\nreviewer = "rev"\n')
         complete_marker(tmp)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
