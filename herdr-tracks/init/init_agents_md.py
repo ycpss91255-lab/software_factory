@@ -1,10 +1,3 @@
-"""init item agents-md (#333): the target repo has src/AGENTS.md (principles / contract), with CLAUDE.md as a symbolic link to it.
-
-init never writes into the repo: a missing or invalid file is reported as missing with a hint to add it by PR; the item is manual_only
-(init.run and interactive mode never apply it, and apply itself refuses as a second guard).
-check is read-only; when done it returns the sha256 fingerprint of AGENTS.md, which init records in init.json,
-so the use preflight can warn (not block) when the content changes later.
-"""
 import os
 import sys
 
@@ -12,7 +5,7 @@ import init
 import init_contract
 import init_templates
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import agents_md  # noqa: E402
 from init_i18n import tr  # noqa: E402
 

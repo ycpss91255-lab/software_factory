@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""init_launch (#292, "flow A"): prepare the full init command so the user does not have to paste a long line.
-
-The agent runs a dry-run and reads the plan out, then runs this script. It only computes the command
-(`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config>`, absolute paths, shell-safe quoting)
-and either prints it as a single line (--print, the default) or places it on the input line of a plain pane
-in the `init` tab of the current herdr workspace WITHOUT pressing Enter (--herdr). The user switches to that
-tab and presses Enter themselves: consent still comes only from terminal input (#275, #277, #290).
-
-Hard guarantees, enforced in code and covered by tests:
-  - this script writes no settings; the command never contains --apply or --yes, and never contains a line break or control character
-  - the only herdr text input is `herdr pane send-text` (no `pane run`, no key presses, so Enter is never sent)
-  - nothing steals focus: tabs and panes are created with --no-focus and no focus command is issued
-  - an existing `init` tab is reused (a new plain pane is split into it; existing panes are never typed into)
-  - if herdr is unavailable or any call fails, the command is only printed (exit code 0) and the reason goes to stderr
-It may run in a HERDR_TRACKS_AGENT environment because it only prepares the command; the policy that denies
-init.py with --apply or --yes for agents is unchanged.
-
-Usage: init_launch.py --ws <ws> [--config <config>] [--print | --herdr] [--workspace <herdr workspace id>]
-Exit codes: 0 command printed or placed in the tab (including the fallback to printing); 2 invalid input.
-"""
 import argparse
 import json
 import os
@@ -28,10 +8,10 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 from init_i18n import current_lang, tr as _tr  # noqa: E402
 
-_LANG = [None]          # set by main from --config, so messages follow [init] lang even though this script does not export HERDR_TRACKS_CONFIG
+_LANG = [None]
 
 
 def tr(msg_key, /, **kw):
@@ -39,7 +19,7 @@ def tr(msg_key, /, **kw):
 
 
 TAB_LABEL = "init"
-CLONE = os.path.abspath(os.path.join(HERE, "..", ".."))        # <clone>/herdr-tracks/init/init_launch.py
+CLONE = os.path.abspath(os.path.join(HERE, "..", ".."))
 CONSENT_FLAGS = ("--apply", "--yes")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -65,13 +45,12 @@ def _path(value, what):
 
 
 def build_command(ws, config=None, clone=None):
-    """The single-line init command, with absolute paths and shell-safe quoting. Read-only; raises LaunchError on unsafe input."""
     init_py = os.path.join(_path(clone or CLONE, "clone"), "herdr-tracks", "init", "init.py")
     parts = ["python3", "-I", init_py, "--ws", _path(ws, "--ws")]
     if config is not None:
         parts += ["--config", _path(config, "--config")]
     cmd = " ".join(shlex.quote(p) for p in parts)
-    if CONTROL.search(cmd) or any(f in cmd for f in CONSENT_FLAGS):      # defense in depth: never hand out an unsafe line
+    if CONTROL.search(cmd) or any(f in cmd for f in CONSENT_FLAGS):
         raise LaunchError(tr("launch.unsafe_command"))
     return cmd
 
@@ -105,12 +84,11 @@ class Herdr:
 
 
 def _is_init_tab(label):
-    parts = (label or "").split()           # herdr may put an icon before the label
+    parts = (label or "").split()
     return bool(parts) and parts[-1] == TAB_LABEL
 
 
 def _prepare_pane(h):
-    """Return (tab_id, pane_id, reused): a plain pane in the `init` tab, never stealing focus."""
     ws = ["--workspace", h.workspace]
     tabs = h.call("tab", "list", *ws).get("tabs", [])
     found = next((t for t in tabs if _is_init_tab(t.get("label"))), None)
@@ -131,14 +109,13 @@ def _prepare_pane(h):
 
 
 def place(cmd, run, workspace):
-    """Put cmd on the input line of a plain pane in the init tab (no Enter). Returns {"tab", "pane", "reused"}; raises HerdrUnavailable."""
     if not workspace:
         raise HerdrUnavailable(tr("launch.no_workspace"))
     if CONTROL.search(cmd):
         raise HerdrUnavailable(tr("launch.control_command"))
     h = Herdr(run, workspace)
     tab, pane, reused = _prepare_pane(h)
-    h.call("pane", "send-text", pane, cmd)         # literal text only: no newline, so it is never executed
+    h.call("pane", "send-text", pane, cmd)
     return {"tab": tab, "pane": pane, "reused": reused}
 
 
@@ -148,7 +125,7 @@ def main(argv=None, run=None, env=None, out=None, err=None):
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--config")
     config = pre.parse_known_args(sys.argv[1:] if argv is None else argv)[0].config
-    _LANG[0] = current_lang(config, env)     # the language comes from [init] lang of --config (or HERDR_TRACKS_CONFIG), #298
+    _LANG[0] = current_lang(config, env)
     try:
         return _main(argv, run, env, out, err)
     finally:

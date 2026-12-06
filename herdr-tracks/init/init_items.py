@@ -1,6 +1,3 @@
-"""Built-in init items (#250): trust (reuses trust.py) and issue-pr-templates (reuses init_templates.py).
-Other items (memory, labels, hooks, policy files, ...) are plugged in by later issues: write a function in your own module that returns a list of init.Item,
-and add it to PROVIDERS in this file (this file is the only loading point); the framework and the command line need no change."""
 import json
 import os
 import subprocess
@@ -20,17 +17,16 @@ import trust
 import wtlayout
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import body_lint  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 
 def _targets(ws):
-    return trust.ws_targets(ws)      # only ws and ws/src (#389): claude and codex cover worktrees through src
+    return trust.ws_targets(ws)
 
 
 def _authorized(ws, path):
-    """Scope check for the init role (policy file [trust] init): only ws and ws/src may be trusted."""
     verdict, why = policy.decide_trust(policy.load(), "init", path, {"ws": ws})
     if verdict != "allow":
         raise init.InitError(why)
@@ -45,7 +41,7 @@ def _changes(ctx):
                 raise ValueError(tr("items.trust_unparsable", kind=k))
         out += trust.plan(ctx.home, path, list(trust.KINDS))
     extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
-    if extra:                                      # extra records of this workspace (#389): init does not remove them, the user does
+    if extra:
         raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
     return out
 
@@ -53,16 +49,16 @@ def _changes(ctx):
 def trust_check(ctx):
     try:
         ch = _changes(ctx)
-    except (ValueError, init.InitError) as e:      # a settings file cannot be parsed or is outside the init role's scope: leave it to the user, do not write
+    except (ValueError, init.InitError) as e:
         return init.Status("conflict", tr("items.trust_conflict", error=e))
     if not ch:
-        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))   # recorded in init.json (#389)
-    diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)    # the preview must show the settings file and content that will actually be written
+        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))
+    diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
     return init.Status("missing", "; ".join(f"{c['kind']}: {c['path']}" for c in ch), diff)
 
 
 def trust_apply(ctx):
-    trust.apply(ctx.home, _changes(ctx), backup_dir=trust.backup_dir(ctx.ws))   # backups stay inside the workspace (#389)
+    trust.apply(ctx.home, _changes(ctx), backup_dir=trust.backup_dir(ctx.ws))
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
@@ -74,7 +70,7 @@ def _is_repo(path):
 
 
 def _template_wt(ws):
-    return wtlayout.new_path(ws, TEMPLATE_BRANCH, issue="init")   # no issue: the first level uses the purpose name init (#238)
+    return wtlayout.new_path(ws, TEMPLATE_BRANCH, issue="init")
 
 
 def _diffs(files):
@@ -82,7 +78,6 @@ def _diffs(files):
 
 
 def templates_check(ctx):
-    """Template file state. If the default branch of src lacks files but the work-branch worktree already has all of them, it counts as done (waiting to be submitted by PR), so a rerun is idempotent."""
     src = os.path.join(ctx.ws, "src")
     if not _is_repo(src):
         return init.Status("conflict", tr("items.tpl_no_src", src=src))
@@ -122,8 +117,6 @@ def core_items():
 
 
 def _query_account():
-    """gh account for read-only queries: taken only from [forge.accounts] admin, then lead, in the config file (env var HERDR_TRACKS_CONFIG, or guided.py --config);
-    does not depend on gh's active account (ghscan rule) and never guesses; returns None when there is no config file or account."""
     path = os.environ.get("HERDR_TRACKS_CONFIG")
     if not path:
         return None
@@ -139,8 +132,6 @@ def _query_account():
 
 
 def run_gh(args, cwd):
-    """Read-only gh query (replaceable by tests): returns (exit code, output). Uses only issue list / pr list and changes nothing;
-    runs as the account named in the config file (the token goes only into the child process's GH_TOKEN); without an account nothing is queried (exit code 1)."""
     user = _query_account()
     if not user:
         return 1, tr("items.gh_no_account")
@@ -156,8 +147,6 @@ def run_gh(args, cwd):
 
 
 def next_number_default(ws):
-    """The repo's (<ws>/src) current highest issue/PR number plus one, as a string; any query failure or unparsable output returns None (never guesses).
-    Issues and PRs share one numbering, so take the latest entry of each and then the maximum. It is only a default for the user to confirm, not an answer."""
     top = 0
     for kind in ("issue", "pr"):
         rc, out = run_gh([kind, "list", "--state", "all", "--limit", "1", "--json", "number"], os.path.join(ws, "src"))
@@ -175,8 +164,6 @@ def next_number_default(ws):
 
 
 def lint_since_items():
-    """Exemption threshold for existing issues (#242): existing issues numbered below it are not subject to the Test seams and format checks.
-    The threshold is written to <ws>/.herdr-tracks/settings/issue_lint_since.json only after the user confirms in a TTY; the default is the current highest number plus one, not a hard-coded number."""
     q = guided.Question(
         "issue-lint-since", body_lint.SETTING_KEY,
         tr("items.since_prompt"),
@@ -187,8 +174,6 @@ def lint_since_items():
 
 PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items]
-# Guided questions are plugged in as real items with guided.question_item (currently only issue-lint-since, #242); demo items must not go here
-# (the use preflight requires every registered item to be done, so the demo item guided-demo could never complete; it exists only in tests and docs)
 
 
 def builtin_items():

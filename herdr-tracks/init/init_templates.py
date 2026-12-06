@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""init creates the issue and PR templates in the target repo (#228). The template source is .agents/skills/tdd-workflow-init/templates/github/ (three YAML issue forms,
-config.yml, pull_request_template.md); the destination is .github/ of the repo at <ws>/src.
-
-Rules:
-  - Read-only by default (dry-run): only lists the state of each file, writes nothing. Only --apply writes (equivalent to user consent).
-  - Only missing files are written; an existing file is never overwritten, and a differing one is listed as a diff for the user to decide whether to merge.
-  - The default branch is not changed: when the target is currently on the default branch, a separate worktree and branch (default chore/herdr-tracks-templates,
-    located at <ws>/worktree/init/<slug>/; there is no issue, so the first level uses the purpose name init, #238) is created and written to; when already on a work branch, it writes in place. A --branch pointing at the default branch is always refused.
-  - No commit, no push, no PR: after writing it only prints the next step, and the user (or a builder) submits it by PR.
-  - Does not touch settings of the org or software_factory; these templates are only a deliverable of the skill.
-
-Usage: init_templates.py --target <repo directory (usually <ws>/src)> [--apply] [--branch NAME]
-                         [--templates SOURCE_DIR] [--base DEFAULT_BRANCH] [--json]
-Exit codes: 0 success (including dry-run); 2 error (not a git repo, refusing to write to the default branch, branch already exists, ...); errors go to stderr.
-"""
 import argparse
 import difflib
 import json
@@ -21,8 +6,8 @@ import os
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I does not include the script directory
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import wtlayout  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
@@ -60,7 +45,6 @@ def template_files(src):
 
 
 def classify(src, dest_root):
-    """Return the state of each template file: missing, identical, or differs (with a diff). Writes nothing."""
     items = []
     for rel in template_files(src):
         with open(os.path.join(src, rel), encoding="utf-8") as f:
@@ -87,7 +71,7 @@ def _write_missing(src, dest_root, items):
         dest = os.path.join(dest_root, ".github", it["path"])
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(os.path.join(src, it["path"]), encoding="utf-8") as f, open(dest, "x", encoding="utf-8") as out:
-            out.write(f.read())   # "x": fails if the file already exists, never overwrites
+            out.write(f.read())
         it["status"] = "created"
 
 
@@ -112,7 +96,7 @@ def run(target, apply=False, branch=None, templates=None, base=None):
             "worktree": None, "files": classify(src, target)}
     if not apply:
         return plan
-    if current and current != default:   # already on a work branch: write in place
+    if current and current != default:
         plan["branch"], plan["worktree"] = current, target
     else:
         if _git(target, "show-ref", "--verify", "--quiet", f"refs/heads/{name}", check=False)[0] == 0:
