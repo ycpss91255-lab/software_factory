@@ -475,7 +475,8 @@ def ensure_agent(a):
         role = _opt(a, "role") or team_layout.role_of_agent(a.name)
         if not role:
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
-        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None), workspace=a.workspace,
+        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None),
+                                       instance=getattr(a, "instance", None) or 1, workspace=a.workspace,
                                        machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))["pane_id"]
     else:
         target, direction = pick_pane(a.split_in)
@@ -513,6 +514,7 @@ def main():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
                     help="要啟動的 agent 種類（預設 claude，行為不變）")

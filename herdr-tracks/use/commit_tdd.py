@@ -28,6 +28,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))  # python -I 不含腳本目錄
 import commit_lint  # noqa: E402
+import pr_gates  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
 MAX_BYTES = 64 * 1024
@@ -65,13 +66,19 @@ def record_path(ws, issue):
     return os.path.join(ws, ".herdr-tracks", "identity", f"i{issue}-builder.json")
 
 
-def write_record(ws, issue, login, name, email, config):
+ROLES = ("builder", "test_writer")
+
+
+def write_record(ws, issue, login, name, email, config, role=None):
     """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
     path = record_path(ws, int(issue))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"login": login, "name": name, "email": email, "config": os.path.abspath(config)}, f, ensure_ascii=False)
+        rec = {"login": login, "name": name, "email": email, "config": os.path.abspath(config)}
+        if role:
+            rec["role"] = role
+        json.dump(rec, f, ensure_ascii=False)
     os.replace(tmp, path)
     return path
 
@@ -87,6 +94,11 @@ def _bad_record(why):
 
 
 def recorded_identity(ws, wt):
+    got = recorded(ws, wt)
+    return got[:2] if got else None
+
+
+def recorded(ws, wt):
     """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。記錄壞掉、名稱或信箱不屬於記錄的帳號、
     或帳號不是設定檔 [forge.accounts] builder，一律拒絕（不退回環境變數）。"""
     issue = _issue_of(ws, wt)
@@ -111,10 +123,13 @@ def recorded_identity(ws, wt):
             cfg = tomllib.load(f)
     except (OSError, ValueError) as e:
         raise _bad_record(f"指向的設定檔讀不到或格式錯誤（{type(e).__name__}）")
-    builder = ((cfg.get("forge") or {}).get("accounts") or {}).get("builder")
-    if builder != login:
-        raise _bad_record("的帳號與設定檔 [forge.accounts] builder 不符")
-    return name, email
+    role = rec.get("role", "builder")
+    if role not in ROLES:
+        raise _bad_record(f"的角色 {role!r} 不可提交（只有 {'、'.join(ROLES)}）")
+    want = ((cfg.get("forge") or {}).get("accounts") or {}).get(role)
+    if want != login:
+        raise _bad_record(f"的帳號與設定檔 [forge.accounts] {role} 不符")
+    return name, email, rec.get("role")
 
 
 def check_env(environ, name, email):
@@ -164,12 +179,15 @@ def commit(wt, msg_file, run, environ):
     env["GIT_TERMINAL_PROMPT"] = "0"
     ws = ws_of(wt, run, env)
     box = os.path.join(ws, ".box")
-    rec = recorded_identity(ws, wt)
+    rec = recorded(ws, wt)
     if rec:
-        check_env(environ, *rec)
-    name, email = rec or identity(environ)
+        check_env(environ, *rec[:2])
+    name, email = rec[:2] if rec else identity(environ)
+    role = rec[2] if rec else None
     env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
+    if role == "builder" and commit_lint.kind(msg) == "red":
+        raise Refused("新鏈路的紅燈由寫測試的 tester 提交，builder 不提交紅燈 commit；認為測試有誤就回報 blocked（#426）")
     rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
     branch = branch.strip() if rc == 0 else ""
     if not branch:
@@ -181,12 +199,25 @@ def commit(wt, msg_file, run, environ):
         raise Refused("沒有暫存的內容：先 git add <paths>，腳本不帶 -a、不建立空 commit")
     if rc != 1:
         raise Refused("無法確認暫存內容（git diff --cached 失敗）")
+    if role == "test_writer":
+        test_writer_scope(wt, msg, run, env)
     rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
     sha = ""
     if rc == 0:
         rc_h, h, _ = run(["git", "-C", wt, "rev-parse", "HEAD"], env=env)
         sha = h.strip() if rc_h == 0 else ""
     return rc, branch, subject, sha, out or "", err or ""
+
+
+def test_writer_scope(wt, msg, run, env):
+    if commit_lint.kind(msg) != "red":
+        raise Refused("寫測試的 tester 只提交紅燈 commit（test(<範圍>): red — …），綠燈與整理由 builder 提交（#426）")
+    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only"], env=env)
+    if rc != 0:
+        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
+    bad = [p for p in out.splitlines() if p.strip() and not pr_gates.TEST_RX.search(p.strip())]
+    if bad:
+        raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
 
 
 class _Parser(argparse.ArgumentParser):

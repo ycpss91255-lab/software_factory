@@ -24,7 +24,7 @@ import shlex
 import sys
 import tomllib
 
-ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer")
 # 信任記錄的寫入者（#180）：init＝owner 一次性同意；其餘角色除 lead 外不可寫（政策檔沒有該角色的項目＝拒絕）
 TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))

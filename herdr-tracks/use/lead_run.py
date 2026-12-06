@@ -61,7 +61,7 @@ _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
-        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong"]},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
@@ -77,6 +77,17 @@ BUILD_SCHEMA = {
         },
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
+}
+TESTW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "summary": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "red_commits": {"type": "array", "items": {"type": "string"}},
+        "approvals": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "summary", "blockers", "red_commits", "approvals"],
 }
 RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
                                               "output": {"type": "string"}},
@@ -305,7 +316,9 @@ def fetch_snapshot(io, repo, pr):
         if not msg.strip():
             raise RuntimeError(f"取不到 commit {c['oid']} 的完整訊息（repos/{repo}/commits 回應沒有 commit.message），不使用被截斷的 messageHeadline")
         subject, _, body = msg.partition("\n")
+        author = (detail.get("commit") or {}).get("author") or {}
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
+                        "author_email": str(author.get("email") or ""),
                         "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                                   for f in detail.get("files", [])]})
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
@@ -380,35 +393,67 @@ class Runner:
 
     def reviewer_name(self, axis, rnd=1):
         """reviewer／tester 每輪是全新 agent（#247）：第 1 輪 i<n>-<cli>-review-spec，第 2 輪起加 -r<輪次>；builder 名稱不隨輪次變。"""
-        return round_restart.agent_name(self.n, self.roles["review"], axis, rnd)
+        return round_restart.agent_name(self.n, self.kind_of(axis), axis, rnd)
+
+    def kind_of(self, axis):
+        if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
+            return self.R["chain"]["acceptance"]
+        return self.roles["review"]
+
+    def account_of(self, axis):
+        if axis != "tester":
+            return self.acct.get("reviewer")
+        if self.chain_on() and self.acct.get("acceptance"):
+            return self.acct["acceptance"]
+        return self.acct.get("tester")
+
+    def chain_on(self):
+        return bool(self.acct.get("test_writer") and (self.R.get("chain") or {}).get("test_writers"))
+
+    def writer_steps(self, cycle=1):
+        if not self.chain_on():
+            return []
+        writers = list(self.R["chain"]["test_writers"])
+        out = []
+        for k, cli in enumerate(writers, 1):
+            seq = (cycle - 1) * len(writers) + k
+            out.append({"name": f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"), "kind": cli,
+                        "gh_user": self.acct["test_writer"], "role": "test_writer", "axis": None, "instance": seq + 1,
+                        "order": k})
+        return out
 
     def steps(self, rnd=1):
-        out = [{"name": self.builder_name(), "kind": self.roles["coding"], "gh_user": self.acct.get("builder"), "role": "coding",
-                "axis": None}]
+        out = self.writer_steps() + [{"name": self.builder_name(), "kind": self.roles["coding"],
+                                      "gh_user": self.acct.get("builder"), "role": "coding", "axis": None}]
         for axis in round_restart.AXES:
-            if axis == "tester" and not self.acct.get("tester"):
+            if axis == "tester" and not self.account_of(axis):
                 continue
-            user = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
-            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.roles["review"], "gh_user": user,
+            user = self.account_of(axis)
+            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
         return out
 
     # ---- 驅動 ----
-    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480):
+    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
         os.makedirs(self.box, exist_ok=True)
         task_f, schema_f = os.path.join(self.box, f"{name}.task.md"), os.path.join(self.box, f"{name}.schema.json")
         with open(task_f, "w", encoding="utf-8") as f:
             f.write(task)
         with open(schema_f, "w", encoding="utf-8") as f:
             json.dump(schema, f, ensure_ascii=False)
-        cwd = self.wt_path if role == "coding" else self.cwd
+        writes = role in ("coding", "test_writer")
+        cwd = self.wt_path if writes else self.cwd
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
                 "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s)]
         role_slot = team_layout.role_of_agent(name)   # issue team 版面位置（#271）：由 team_layout 決定，不在這裡 split
+        if role == "test_writer":
+            role_slot = "tester"
         if role_slot:
             argv += ["--role", role_slot]
-        if role == "coding":
+        if instance:
+            argv += ["--instance", str(instance)]
+        if writes:
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
@@ -417,11 +462,13 @@ class Runner:
             if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
                 argv += ["--add-dir", self.box]
             # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
-            gname, gemail = self.builder_identity()
+            login = self.acct.get("test_writer") if role == "test_writer" else self.acct.get("builder")
+            gname, gemail = self.identity_for(login)
             argv += ["--git-name", gname, "--git-email", gemail]
             # codex 互動模式的指令可能看不到 pane 的環境變數（#408）：另寫 builder 不能寫的身分記錄，commit_tdd.py 以它為準
             if self.config:
-                commit_tdd.write_record(self.ws, self.n, self.acct.get("builder"), gname, gemail, self.config)
+                rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
+                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]
@@ -475,8 +522,10 @@ class Runner:
             raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）" + (f"；stderr 尾端：\n{tail}" if tail else ""))
 
     def builder_identity(self):
+        return self.identity_for(self.acct.get("builder"))
+
+    def identity_for(self, login):
         """builder 帳號的 (名稱, noreply 信箱)；io 查得到帳號 id 就用 <id>+<login>@…，查不到退回 <login>@…（不含任何真實個資）。"""
-        login = self.acct.get("builder")
         look = getattr(self.io, "git_identity", None)
         if look:
             try:
@@ -489,10 +538,11 @@ class Runner:
 
     def approve_cmd(self, name, kind, role):
         """給 lead 處理核准提示的指令（#205）：依政策判定後才回應，並留稽核紀錄；不含 token。"""
-        argrole = "builder" if role == "coding" else ("tester" if role == "tester" else "reviewer")
+        argrole = {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
-                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--repo", self.repo, "--audit-file", self.audit_file]
+                 "--cwd", self.wt_path if role in ("coding", "test_writer") else self.cwd, "--repo", self.repo,
+                 "--audit-file", self.audit_file]
         if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
@@ -514,7 +564,7 @@ class Runner:
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
-- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。
+{self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
 - 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo .。
@@ -526,6 +576,22 @@ class Runner:
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
 - 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
+
+    def _tdd_line(self):
+        if self.chain_on():
+            return ("- TDD（新鏈路，#426）：紅燈由寫測試的 tester 以 test_writer 帳號提交（只改測試檔），builder 從綠燈開始；"
+                    "證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。")
+        return ("- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；"
+                "證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。")
+
+    def _chain_evidence(self):
+        return """【新鏈路：builder 從綠燈開始（#426）】
+- 紅燈 commit 已由寫測試的 tester 提交在本分支（git log 可見，作者為 test_writer 帳號）；不得修改紅燈 commit 的測試檔，也不得自己提交紅燈 commit（commit_tdd 與 PR 閘門都會拒絕）。
+- 對每個紅燈寫最小實作讓測試通過，提交綠燈 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <對應紅燈 commit SHA>。
+- 綠燈後可整理：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
+- 認為測試有誤（預期值錯、超出 seam、與 issue 不符）或需要新的測試時：不自行修改，結果檔 status 填 tests_wrong，在 summary 與 blockers 寫明哪個測試、為什麼；lead 會退回給寫測試的 tester。
+- PR 描述在建立時一次寫好：Closes #n，加上 ## 事件、## Commit 對照表（每個行為的紅／綠／整理 SHA）、## Test seams、## 未涵蓋、## 檢查結果；描述建立後不得編輯。先以 commit_lint 與 body_lint 檢查。
+- 宣告完成前，必須在本機實際跑過全部相關測試；結果檔的 evidence 欄位要如實填寫（red、pairs 指本 PR 的紅綠 commit 對）。"""
 
     def _evidence(self):
         return """【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
@@ -642,11 +708,16 @@ class Runner:
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        evidence = self._chain_evidence() if self.chain_on() else self._evidence()
+        cycle = self.ctx.get("writer_cycle", 1)
+        if self.chain_on() and cycle > 1:
+            body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
+                     "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
+        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def review_task(self, axis, pr):
-        acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
+        acct = self.account_of(axis)
         common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
@@ -674,12 +745,61 @@ class Runner:
                     f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
                     "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+            if self.chain_on():
+                duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
+                         "slice_pairs 檢查每個行為恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit。")
         else:
             duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
         tester = axis == "tester"
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
                                   self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
+
+    def writer_task(self, step, prev, feedback=None):
+        msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
+        commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
+                          ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
+        head = (f"你是 issue #{self.n}（repo {self.repo}）寫測試的 tester（第 {step['order']} 位），帳號 {step['gh_user']}"
+                f"（不是 builder 的帳號）。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
+                f"worktree：{self.wt_path}（分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
+                "只寫測試、不寫實作：只能修改測試檔與自己的結果檔，改到測試檔以外的檔案會被 commit_tdd 與 PR 閘門拒絕。"
+                "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
+                "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
+                f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
+                "（身分固定為 test_writer 帳號的 noreply 信箱；只接受紅燈主旨與測試檔）。")
+        if prev:
+            head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
+                     "是否涵蓋驗收標準；不足就補寫並以紅燈 commit 提交，不修改或刪除前一位的測試。"
+                     "確認結果（通過或補了哪些）寫在交接留言。")
+        else:
+            head += "\n依 issue 的 Test seams 寫測試。"
+        if feedback:
+            head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+        head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
+        task = "\n\n".join(x for x in (self._rules(), head, self._seam_text()) if x)
+        return self._with_handoff(task, "test", "tester", None)
+
+    def _writers(self, cycle=1, feedback=None):
+        prev = None
+        for st in self.writer_steps(cycle):
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
+            if r["status"] != "done":
+                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"]),
+                           "unrecoverable")
+                return
+            prev = st["name"]
+        self.ctx["tests_written"] = True
+        round_restart.update_state(self.box, self.n, writers_done=cycle)
+
+    def restore_writers(self):
+        if "writer_cycle" in self.ctx:
+            return
+        st = round_restart.read_state(self.box, self.n)
+        cycle = st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1
+        self.ctx["writer_cycle"] = cycle
+        if st.get("writers_done") == cycle:
+            self.ctx["tests_written"] = True
 
     # ---- worktree ----
     def ensure_worktree(self):
@@ -704,6 +824,9 @@ class Runner:
         self.ensure_worktree()
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
+        if r["status"] == "tests_wrong" and self.chain_on():
+            self._tests_wrong(r, feedback)
+            return
         if r["status"] != "done":
             ids = self.ctx.get("decision_ids") or []
             # 依決定重新派工後仍受阻：問題文字帶決定 id，上報去重（#218）才會留新的上報留言，而不是沿用決定之前的那則
@@ -717,6 +840,19 @@ class Runner:
             self.ctx["pr"] = pr
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
+
+    def _tests_wrong(self, r, feedback):
+        cycle = self.ctx.get("writer_cycle", 1)
+        why = "；".join(r["blockers"]) or r["summary"] or "未說明"
+        if cycle >= 2:
+            self._hold(f"builder 第 {cycle} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+                       "coordinator_decision")
+            return
+        self.ctx["writer_cycle"] = cycle + 1
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1)
+        self._writers(cycle + 1, why)
+        if not self.ctx["blocker"]:
+            self._builder(feedback)
 
     def lint_applies(self):
         """issue 格式閘門是否套用：既有 issue 豁免（body_lint.is_exempt）或 --skip-issue-lint 都不套用。"""
@@ -733,6 +869,12 @@ class Runner:
             return bool(has and has(issue, "research"))
         except Exception:  # noqa: BLE001
             return False
+
+    def gate_config(self):
+        cfg = {"trusted_authors": self.handoff_authors()}
+        if self.chain_on():
+            cfg.update(test_writer_accounts=[self.acct["test_writer"]], builder_account=self.acct.get("builder"))
+        return cfg
 
     def handoff_authors(self):
         """PR gate 的受信任留言作者（#316）：設定檔 [forge.accounts] 的所有帳號；其他人的交接區塊不算數。"""
@@ -775,6 +917,13 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            if self.chain_on():
+                self.restore_writers()
+            if self.chain_on() and not self.ctx["built"] and not self.ctx.get("tests_written"):
+                self.ensure_worktree()
+                self._writers()
+                if self.ctx["blocker"]:
+                    return self._held()
             if not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
@@ -793,7 +942,7 @@ class Runner:
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
             snap = self.snapshot(self.ctx["pr"])
-            gates = pr_gates.evaluate(snap, {"trusted_authors": self.handoff_authors()})
+            gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
@@ -895,7 +1044,7 @@ class Runner:
         """請寫出不合格交接留言的 reviewer／tester 補一則合格留言的任務（#364）：不重做審查，只補交接；文字固定，重跑接到同一個任務。"""
         tester = axis == "tester"
         ident = round_restart.identity(axis, rnd)
-        acct = self.acct.get("tester") if tester else self.acct.get("reviewer")
+        acct = self.account_of(axis)
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
@@ -909,8 +1058,8 @@ class Runner:
         rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
         name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
         tester = axis == "tester"
-        self._step(name or self.reviewer_name(axis, rnd), self.roles["review"],
-                   self.acct.get("tester") if tester else self.acct.get("reviewer"), "tester" if tester else "review",
+        self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
+                   self.account_of(axis), "tester" if tester else "review",
                    self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
@@ -1035,7 +1184,7 @@ class Runner:
         floor = round_restart.latest_round(markers, pr)
         if floor > rnd:
             rnd = self.ctx["round"] = floor
-        steps = self.steps(rnd)[1:]
+        steps = [s for s in self.steps(rnd) if s["axis"]]
         names = {s["axis"]: s["name"] for s in steps}
         problems = round_restart.marker_problems(markers + [(rnd, {a: round_restart.identity(a, rnd) for a in names}, pr)], pr)
         if problems:
@@ -1238,7 +1387,7 @@ class Runner:
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
 DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"
