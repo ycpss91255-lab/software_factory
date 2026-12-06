@@ -94,3 +94,39 @@ class BuilderWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdentityRecordWiringTest(unittest.TestCase):
+    """lead_run 啟動 builder 前寫身分記錄（#408）：codex 互動模式的指令可能看不到 pane 的 GIT_AUTHOR_*，
+    commit_tdd 改以 builder 不能寫的 <ws>/.herdr-tracks/identity/i<issue>-builder.json 為準。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.cfg = os.path.join(self.tmp, "cfg.toml")
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write('[forge.accounts]\nbuilder = "bld"\n')
+
+    def run_builder(self, **kw):
+        class IO(tlr.FakeIO):
+            def git_identity(self, login):
+                return login, f"42+{login}@users.noreply.github.com"
+        r, drive, _ = tlr.make(self.tmp, io=IO(), **kw)
+        os.makedirs(r.wt_path, exist_ok=True)
+        drive.on("builder", tlr.ok(tlr.GOOD_BUILD))
+        r._builder()
+        return r
+
+    def test_record_written_and_accepted_by_commit_tdd(self):
+        import commit_tdd
+        r = self.run_builder(config=self.cfg)
+        path = os.path.join(r.ws, ".herdr-tracks", "identity", "i7-builder.json")
+        with open(path, encoding="utf-8") as f:
+            rec = __import__("json").load(f)
+        self.assertEqual(rec, {"login": "bld", "name": "bld", "email": "42+bld@users.noreply.github.com",
+                               "config": os.path.abspath(self.cfg)})
+        self.assertEqual(commit_tdd.recorded_identity(r.ws, r.wt_path), ("bld", "42+bld@users.noreply.github.com"))
+
+    def test_no_config_no_record(self):
+        r = self.run_builder()
+        self.assertFalse(os.path.exists(os.path.join(r.ws, ".herdr-tracks", "identity")))
