@@ -181,6 +181,69 @@ class CliTest(unittest.TestCase):
         self.assertIn("--range", p.stdout + p.stderr)
 
 
+class AllModeTest(unittest.TestCase):
+    repo = CliTest.repo
+    cli = CliTest.cli
+    GATE = CliTest.GATE
+
+    def test_all_scans_untouched_files_too(self):
+        d, put = self.repo()
+        put("a.py", "# 舊說明\nx = 1\n")
+        put("b.py", "y = 2\n")
+        p = self.cli("--repo", d, "--all")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a.py:1", p.stdout)
+
+    def test_all_on_clean_repo_with_allowed_markers_exits_0(self):
+        d, put = self.repo()
+        put("a.py", "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nimport os  # noqa: F401\n")
+        put("t.sh", "#!/bin/sh\n# shellcheck disable=SC2034\nx=1\necho \"$#\"\n")
+        p = self.cli("--repo", d, "--all")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+    def test_all_fails_on_residual_docstring(self):
+        d, put = self.repo()
+        put("a.py", 'def f():\n    """說明。"""\n    return 1\n')
+        p = self.cli("--repo", d, "--all")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a.py:2 [docstring]", p.stdout)
+
+    def test_all_fails_on_trailing_comment(self):
+        d, put = self.repo()
+        put("a.py", "x = 1  # 說明\n")
+        put("t.sh", "#!/bin/sh\necho ok  # 說明\n")
+        p = self.cli("--repo", d, "--all")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a.py:1 [comment]", p.stdout)
+        self.assertIn("t.sh:2 [comment]", p.stdout)
+
+    def test_all_fails_on_allowed_marker_carrying_text(self):
+        d, put = self.repo()
+        put("a.py", "import os  # noqa: F401 載入 os\n")
+        put("t.sh", "#!/bin/sh\nx=1  # shellcheck disable=SC2034 不用的變數\n")
+        p = self.cli("--repo", d, "--all")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a.py:1 [comment]", p.stdout)
+        self.assertIn("t.sh:2 [comment]", p.stdout)
+
+    def test_all_with_rev_scans_that_revision(self):
+        d, put = self.repo()
+        before = put("a.py", "# 舊說明\nx = 1\n")
+        put("a.py", "x = 1\n")
+        self.assertEqual(self.cli("--repo", d, "--all", "--rev", before).returncode, 1)
+        self.assertEqual(self.cli("--repo", d, "--all").returncode, 0)
+
+    def test_all_with_bad_rev_exits_2(self):
+        d, put = self.repo()
+        put("a.py", "x = 1\n")
+        self.assertEqual(self.cli("--repo", d, "--all", "--rev", "no-such-rev").returncode, 2)
+
+    def test_range_and_all_together_exit_2(self):
+        d, put = self.repo()
+        base = put("a.py", "x = 1\n")
+        self.assertEqual(self.cli("--repo", d, "--all", "--range", base + "..HEAD").returncode, 2)
+
+
 class PrGateTest(unittest.TestCase):
     def snap(self, **kw):
         return dict({"title": "T", "body": "B", "commits": [], "files": [], "comments": []}, **kw)
