@@ -486,6 +486,128 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     return res
 
 
+def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
+    """Compact plan of the single-confirmation mode (#400): what is written, where and why; done items are only counted;
+    conflict and manual items are listed separately with what the user must do, and are not part of "apply all"."""
+    import guided
+    by = {r["name"]: r for r in plan["items"]}
+    out.write(tr("init.workspace", ws=plan["ws"], version=plan["skill_version"]) + "\n")
+    m = plan["marker"]
+    if m["status"] == "corrupt":
+        out.write(tr("init.marker_corrupt", path=m["path"], reason=m["reason"]) + "\n")
+    for pr in m["problems"]:
+        out.write(tr("init.marker_bad_item", problem=pr) + "\n")
+    writes = bool(bulk or values or risky or m["changed"])
+    if writes:
+        out.write("\n" + tr("init.once_plan") + "\n")
+    for it in bulk + risky:
+        r = by[it.name]
+        out.write(f"  [{it.name}] {r['detail']}\n      {tr('init.once_why', question=it.question)}\n")
+        for ln in r["diff"].splitlines():
+            out.write(f"      {ln}\n")
+        if it in risky:
+            out.write("      " + tr("init.once_risky") + "\n")
+    for it in values:
+        out.write(f"  [{it.name}] {tr('init.once_why', question=it.question)}\n")
+        for q in it.questions:
+            if guided._load(ws, q)[0] != "absent":
+                continue
+            d = None if it.explicit_consent else guided.default_for(q, ws)
+            if q.explicit_consent or it.explicit_consent:
+                line = tr("init.once_typed_value", prompt=q.prompt)
+            elif d is not None:
+                line = tr("init.once_suggested", prompt=q.prompt, default=d)
+            else:
+                line = tr("init.once_no_suggestion", prompt=q.prompt)
+            out.write(f"      {line}\n      -> {guided.settings_path(ws, q.key)}\n")
+    if writes:
+        out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
+    if excluded:
+        out.write("\n" + tr("init.once_excluded") + "\n")
+        for r in excluded:
+            label = tr(LABEL_KEY["conflict"]) if r["state"] == "conflict" else tr("init.action_manual")
+            out.write(f"  [{r['name']}] {label}: {r['detail']}\n")
+            for ln in r["diff"].splitlines():
+                out.write(f"      {ln}\n")
+    if done:
+        out.write(tr("init.once_done", n=done) + "\n")
+
+
+def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
+    """Interactive mode entry (#400): consent can only come from TTY input; agent environments and non-TTY input are refused before any read or write.
+    Flow: show the compact plan once -> ask the values (Enter takes the suggestion) and the high-risk items (typed only) in the same round
+    -> ask once "Apply all? [y/N]": only y/yes writes; Enter, N, EOF or anything else writes nothing; e switches to the item-by-item flow (interact).
+    Returns the same dict and exit codes as interact."""
+    import guided
+    if guided.is_agent(env):
+        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws)))
+    if not _is_tty(inp):
+        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws)))
+    ws = os.path.abspath(ws)
+    home = home or os.path.expanduser("~")
+    plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
+    by_name = {i.name: i for i in items(registry)}
+    bulk, values, risky, excluded, done = [], [], [], [], 0
+    for row in plan["items"]:
+        item = by_name[row["name"]]
+        if row["state"] == "done":
+            done += 1
+        elif row["state"] == "conflict" or item.manual_only:
+            excluded.append(row)
+        elif item.questions:
+            values.append(item)
+        elif item.explicit_consent:
+            risky.append(item)
+        else:
+            bulk.append(item)
+    _plan_once(out, plan, ws, bulk, values, risky, excluded, done)
+    approved, answers, skipped = list(bulk), [], []
+    if values or risky:
+        out.write("\n" + tr("init.once_answers", skip=guided.SKIP) + "\n")
+    for item in values:
+        for q in item.questions:
+            if guided._load(ws, q)[0] != "absent":
+                continue
+            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws))
+            if v is guided.SKIPPED:
+                skipped.append(item.name)
+            else:
+                answers.append((q, v))
+    for item in risky:
+        if _choose(item, inp, out) == "y":
+            approved.append(item)
+        else:
+            skipped.append(item.name)
+    marker_only = not approved and not answers and not skipped and plan["marker"]["changed"]
+    res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
+           "skipped": sorted(set(skipped)), "written": False}
+    if approved or answers or marker_only:
+        out.write("\n" + tr("init.once_confirm"))
+        out.flush()
+        answer = inp.readline().strip().lower()
+        out.write("\n")
+        if answer == "e":
+            out.write(tr("init.once_item_by_item") + "\n")
+            return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now)
+        if answer in ("y", "yes"):
+            options = dict(options or {}, interactive=True)       # only this path (TTY, not an agent) marks the run interactive
+            ctx = Context(ws, home, True, options)
+            if answers:
+                guided.write_answers(ctx, answers)
+            res["plan"] = run(ws, dry_run=False, consent=True, registry=registry, home=home, options=options, only=only,
+                              now=now, apply_only={i.name for i in approved})
+            res["written"] = True
+            out.write(render(res["plan"]) + "\n")
+        else:
+            out.write(tr("init.once_nothing") + "\n")
+    final = res["plan"]
+    if final.get("failed"):
+        res["code"] = 1
+    else:
+        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    return res
+
+
 def interactive_command(ws):
     return f"python3 -I herdr-tracks/init/init.py --ws {ws}"
 
@@ -535,7 +657,7 @@ def main(argv=None):
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
             return 1 if plan.get("failed") else 0
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
-            res = interact(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options)
+            res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options)
             return res["code"]
         plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
         rows = _pending_rows(plan["ws"], a.home, a.only)
