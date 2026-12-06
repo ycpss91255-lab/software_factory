@@ -273,5 +273,35 @@ class StandardsTaskTest(unittest.TestCase):
         self.assertNotIn("紅燈 commit 由寫測試的 tester 集中在前", self.task(legacy))
 
 
+class MainChainSwitchTest(unittest.TestCase):
+    def go(self, extra_account):
+        import contextlib
+        import io as _io
+        from init_helpers import complete_marker
+        tmp = _paths.tmpdir()
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
+                    '[workspace]\ndefault_branch="main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\n'
+                    'lead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n' + extra_account)
+        out, err = _io.StringIO(), _io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            complete_marker(tmp + "/p_ws")
+            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
+                                "--dry-run"])
+        return rc, json.loads(out.getvalue().splitlines()[0]), err.getvalue()
+
+    def test_without_test_writer_account_the_plan_says_old_flow(self):
+        rc, plan, _ = self.go("")
+        self.assertEqual(rc, 0)
+        self.assertFalse(plan["red_by_test_writer"])
+
+    def test_with_test_writer_account_the_plan_starts_with_the_writers(self):
+        rc, plan, _ = self.go('test_writer="tw-acct"\n')
+        self.assertEqual(rc, 0)
+        self.assertTrue(plan["red_by_test_writer"])
+        self.assertEqual(plan["steps"][0]["name"], "i7-codex-test-writer")
+
+
 if __name__ == "__main__":
     unittest.main()
