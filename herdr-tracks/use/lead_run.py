@@ -409,7 +409,7 @@ class Runner:
             return self.R["chain"]["acceptance"]
         if axis == round_restart.FINAL:
             return self.R["chain"]["final_review"]
-        if self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
+        if axis in ("spec", "standards") and self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
             return self.R["chain"]["code_review"]
         return self.roles["review"]
 
