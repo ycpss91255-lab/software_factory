@@ -23,6 +23,7 @@ Usage: python3 -I use_check.py --ws <ws> [--config <config file>]    when run on
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tomllib
 
@@ -34,6 +35,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
 USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
 DEFAULT_OUTDATED = "warn"
+CHAIN_ACCOUNTS = ("test_writer", "acceptance", "final_reviewer")
+TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
 def outdated_mode(cfg):
@@ -126,7 +129,36 @@ def _agents_md_warnings(ws, entry):
     return []
 
 
-def gate(ws, cfg, err=None, home=None, env=None):
+def gh_logged_in(acct, host):
+    env = {k: v for k, v in os.environ.items() if k not in TOKEN_ENV}
+    try:
+        p = subprocess.run(["gh", "auth", "token", "--user", acct, "--hostname", host], capture_output=True, text=True,
+                           env=env, stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0 and bool(p.stdout.strip())
+
+
+def account_problems(cfg, logged_in=None):
+    import roles
+    accts = roles.resolve_accounts(cfg)
+    host = ((cfg or {}).get("forge") or {}).get("host", "github.com")
+    problems = []
+    missing = [r for r in CHAIN_ACCOUNTS if not accts.get(r)]
+    if missing:
+        problems.append(f"[forge.accounts] is missing the TDD chain account(s) {', '.join(missing)} (#432); "
+                        "set each to a GitHub account different from builder (final_reviewer also different from lead)")
+    for a, b, who in roles.check_separation(cfg):
+        problems.append(f"Opposed roles share one account: {a} and {b} both use {who} (#314, #414); give them different accounts")
+    if logged_in is not None:
+        for r in CHAIN_ACCOUNTS:
+            if accts.get(r) and not logged_in(accts[r], host):
+                problems.append(f"Account {accts[r]} ({r}) is not logged in to gh on {host} (#432); "
+                                f"ask the user to run gh auth login --hostname {host} for it")
+    return problems
+
+
+def gate(ws, cfg, err=None, home=None, env=None, logged_in=None):
     """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
     cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
     res = check(ws, outdated_mode(cfg))
@@ -136,6 +168,10 @@ def gate(ws, cfg, err=None, home=None, env=None):
     if bad:
         res["problems"].append(f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
                                "ask the user to remove it (rm -r); the preflight never deletes it")
+        res["blocked"], res["ok"] = True, False
+    accounts = account_problems(cfg, logged_in)
+    if accounts:
+        res["problems"] += accounts
         res["blocked"], res["ok"] = True, False
     for w in res["warnings"]:
         print(f"Warning: {w}. {res['hint']}", file=err or sys.stderr)
@@ -158,7 +194,7 @@ def main(argv=None):
         if a.config:
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
-        rc, res = gate(a.ws, cfg)
+        rc, res = gate(a.ws, cfg, logged_in=gh_logged_in)
     except (OSError, ValueError) as e:       # TOMLDecodeError is a ValueError
         print(json.dumps({"error": f"Config file error: {e}"}, ensure_ascii=False))
         return 1

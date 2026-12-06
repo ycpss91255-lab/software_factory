@@ -24,7 +24,7 @@ import expand  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
 def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
@@ -32,6 +32,11 @@ def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
     nodes = lambda xs: {"nodes": [{"number": a, "state": b} for a, b in xs]}  # noqa: E731
     return {"number": n, "state": state, "title": f"t{n}", "body": body, "blockedBy": nodes(blocked_by),
             "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class FakeGh:

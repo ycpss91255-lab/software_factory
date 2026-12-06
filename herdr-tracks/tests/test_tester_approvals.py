@@ -29,6 +29,11 @@ EDIT_SCREEN = """  Would you like to make the following edits?
 """
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class ResumedBlockedDriveTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()

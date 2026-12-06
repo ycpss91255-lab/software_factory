@@ -13,7 +13,7 @@ import lead_run  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-       '[workspace]\ndefault_branch="agent"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+       '[workspace]\ndefault_branch="agent"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
 def go(home, extra=()):
@@ -26,6 +26,11 @@ def go(home, extra=()):
         complete_marker(ws)
         rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", ws, "--cwd", tmp, *extra], home=home)
     return rc, json.loads(buf.getvalue()), ws
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class SrcTrustGateTest(unittest.TestCase):

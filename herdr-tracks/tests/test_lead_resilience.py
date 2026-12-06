@@ -18,6 +18,11 @@ CMT = URL + "#issuecomment-9"
 HOME_PATH = "/ho" + "me/someone"  # 拆開寫，避免隱私掃描誤判測試資料
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class FakeIO:
     def __init__(self, results=(), fail=()):
         self.results = list(results)
@@ -193,7 +198,7 @@ class RunIssueSafeTest(unittest.TestCase):
 class MainGuardTest(unittest.TestCase):
     CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
            '[workspace]\ndefault_branch="main"\n'
-           '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+           '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
     def test_main_never_exits_1_silently_on_unexpected_exception(self):
         tmp = _paths.tmpdir()

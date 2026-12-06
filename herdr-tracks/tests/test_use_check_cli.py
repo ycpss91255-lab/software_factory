@@ -6,20 +6,29 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
+import _paths  # noqa: E402
+from init_helpers import CHAIN_TOML, WsCase, complete_marker, fake_gh_env, snapshot  # noqa: E402
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):
-    def run_cli(self, *args):
-        p = subprocess.run([sys.executable, "-I", TOOL, *args], capture_output=True, text=True)
+    def run_cli(self, *args, env=None):
+        p = subprocess.run([sys.executable, "-I", TOOL, *args], capture_output=True, text=True, env=env)
         return p.returncode, p.stdout, p.stderr
+
+    def chain_config(self, extra=""):
+        d = _paths.tmpdir()
+        cfg = os.path.join(d, "chain.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(extra + CHAIN_TOML)
+        return cfg, fake_gh_env(d)
 
     def test_complete_marker_exits_0(self):
         complete_marker(self.ws)
+        cfg, env = self.chain_config()
         before = snapshot(self.tmp)
-        rc, out, _ = self.run_cli("--ws", self.ws)
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(out)["ok"])
         self.assertEqual(snapshot(self.tmp), before)
@@ -35,14 +44,13 @@ class CliTest(WsCase):
 
     def test_outdated_warns_on_stderr_and_config_can_block(self):
         complete_marker(self.ws, skill_version="0.0.1")
-        rc, out, err = self.run_cli("--ws", self.ws)
+        cfg, env = self.chain_config()
+        rc, out, err = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
         self.assertEqual(rc, 0)
         self.assertIn("rerun init", err)
         json.loads(out)
-        cfg = os.path.join(self.tmp, "c.toml")
-        with open(cfg, "w", encoding="utf-8") as f:
-            f.write('[init]\noutdated = "block"\n')
-        rc, _, _ = self.run_cli("--ws", self.ws, "--config", cfg)
+        cfg, env = self.chain_config('[init]\noutdated = "block"\n')
+        rc, _, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
         self.assertEqual(rc, 6)
 
     def test_bad_config_exits_1(self):

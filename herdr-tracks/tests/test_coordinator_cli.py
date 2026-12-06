@@ -12,7 +12,7 @@ import coordinator  # noqa: E402
 import report  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 
 
@@ -21,6 +21,11 @@ def cli(argv, **kw):
     with redirect_stdout(buf):
         rc = coordinator.main(argv, **kw)
     return rc, buf.getvalue()
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class Env(unittest.TestCase):

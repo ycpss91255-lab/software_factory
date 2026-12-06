@@ -29,7 +29,12 @@ import session_message  # noqa: E402
 ISSUE_URL = "https://github.com/o/r/issues/7"
 CMT = ISSUE_URL + "#issuecomment-123"
 BASE_CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-            '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+            '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class FakeIO:

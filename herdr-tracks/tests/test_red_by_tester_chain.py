@@ -283,7 +283,7 @@ class MainChainSwitchTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
                     '[workspace]\ndefault_branch="main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\n'
-                    'lead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n' + extra_account)
+                    'lead="lead-acct"\nbuilder="bld"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n' + extra_account)
         out, err = _io.StringIO(), _io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             complete_marker(tmp + "/p_ws")

@@ -9,6 +9,11 @@ import coordinator  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class LeadCommandBaseTest(unittest.TestCase):
     def test_no_base_means_no_base_flag(self):
         cmd = coordinator.lead_run_command("/c/c.toml", 7, "demo", "/w", "/c")

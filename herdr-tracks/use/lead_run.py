@@ -1663,6 +1663,10 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": "設定檔缺 [forge.accounts] test_writer（#428）：紅燈一律由寫測試的 tester 以這個帳號提交，"
                                    "不再退回 builder 自寫紅燈的舊流程；請設定與 builder 不同的帳號"}, ensure_ascii=False))
         return 1
+    if not resolved["accounts"].get("final_reviewer"):
+        print(json.dumps({"error": "設定檔缺 [forge.accounts] final_reviewer（#432）：審查一律分兩段，最後把關以這個帳號執行，"
+                                   "不再退回單段審查；請設定與 builder、lead 都不同的帳號"}, ensure_ascii=False))
+        return 1
     try:
         legacy = body_lint.legacy_config_problem(cfg)
         if legacy:
@@ -1684,7 +1688,7 @@ def main(argv=None, run=None, home=None):
         return 1
 
     try:    # use 預檢（#251）：與 coordinator dispatch 共用同一個 gate；--dry-run 也不例外，沒有略過旗標
-        rc, pre = use_check.gate(a.ws, cfg)
+        rc, pre = use_check.gate(a.ws, cfg, logged_in=None if a.dry_run else use_check.gh_logged_in)
     except ValueError as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1

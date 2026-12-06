@@ -25,11 +25,16 @@ from sandbox_helpers import DOCKERFILE  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[workspace]\ndefault_branch="main"\n'
-       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+       '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 SANDBOX = '[sandbox]\nenabled = true\nbase_image = "proj:devel"\n'
 FAILURES = {"docker 連不上": dict(reachable=False), "沒有 docker": dict(missing_binary=True),
             "非 rootless 無同意": dict(rootless=False), "musl 基底": dict(libc="musl"), "映像不在本機": dict(image_local=False),
             "路徑探測失敗": dict(path_mode="empty"), "沒有 devel stage": dict(no_dockerfile=True)}
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class Exploding:

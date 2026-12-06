@@ -25,6 +25,11 @@ CLOSED_STAGE = {"stage": "closed", "pr": 12, "head_sha": "abc1234", "reported": 
 MERGED_STAGE = {"stage": "wrapup", "pr": 12, "head_sha": "abc1234", "reported": False}
 
 
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
 class TeamIO(LeadFakeIO):
     """記錄呼叫順序的假 io；fail 指定哪一步丟例外。"""
 
@@ -392,7 +397,7 @@ class RunnerTest(unittest.TestCase):
 
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-       '[workspace]\ndefault_branch="agent"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+       '[workspace]\ndefault_branch="agent"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
 
 class AbandonCliTest(unittest.TestCase):

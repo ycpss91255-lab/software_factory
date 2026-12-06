@@ -157,6 +157,10 @@ class UseHasNoWriteSettingsTest(unittest.TestCase):
         self.assertIn("tdd-workflow-init", text)
 
 
+CHAIN_TOML = ('[forge.accounts]\nlead = "lead-acct"\nbuilder = "bld"\ntest_writer = "tw"\nacceptance = "acc"\n'
+              'final_reviewer = "fin"\n')
+
+
 class VersionMismatchBlocksTest(unittest.TestCase):
     def run_gate(self, marker_version, outdated):
         with tempfile.TemporaryDirectory() as tmp:
@@ -173,9 +177,15 @@ class VersionMismatchBlocksTest(unittest.TestCase):
                 json.dump({"schema": init_contract.SCHEMA, "skill_version": marker_version, "items": items}, f)
             cfg = os.path.join(tmp, "c.toml")
             with open(cfg, "w", encoding="utf-8") as f:
-                f.write(f'[init]\noutdated = "{outdated}"\n')
+                f.write(f'[init]\noutdated = "{outdated}"\n' + CHAIN_TOML)
+            gh = os.path.join(tmp, "bin", "gh")
+            os.makedirs(os.path.dirname(gh))
+            with open(gh, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n')
+            os.chmod(gh, 0o755)
+            env = dict(os.environ, PATH=os.path.dirname(gh) + os.pathsep + os.environ.get("PATH", ""))
             return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "use", "use_check.py"), "--ws", ws, "--config", cfg],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, env=env)
 
     def test_older_marker_is_blocked_with_init_skill_hint(self):
         r = self.run_gate("0.0.1", "block")

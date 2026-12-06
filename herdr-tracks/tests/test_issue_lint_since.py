@@ -26,7 +26,7 @@ from test_lead_io import FakeRun, mk  # noqa: E402
 SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"   # 有 seams、缺其他四段：只有格式閘門會擋
 CFG_HEAD = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
             '[workspace]\ndefault_branch="main"\n')
-CFG_TAIL = '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n'
+CFG_TAIL = '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n'
 
 
 def write_since(ws, value, raw=None):
@@ -35,6 +35,11 @@ def write_since(ws, value, raw=None):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "issue_lint_since.json"), "w", encoding="utf-8") as f:
         f.write(raw if raw is not None else json.dumps({"key": "issue_lint_since", "value": str(value)}))
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
 
 
 class SinceConfigTest(unittest.TestCase):

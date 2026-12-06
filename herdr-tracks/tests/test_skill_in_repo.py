@@ -16,7 +16,7 @@ import preflight  # noqa: E402
 import skill_links  # noqa: E402
 import test_preflight as tp  # noqa: E402
 import use_check  # noqa: E402
-from init_helpers import WsCase, complete_marker  # noqa: E402
+from init_helpers import CHAIN_CFG, WsCase, complete_marker  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -155,14 +155,14 @@ class GlobalSkillUseGateTest(WsCase):
 
     def test_clean_home_lets_complete_marker_through(self):
         complete_marker(self.ws)
-        rc, res = use_check.gate(self.ws, {}, err=io.StringIO(), home=_paths.tmpdir(), env={})
+        rc, res = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=_paths.tmpdir(), env={})
         self.assertIsNone(rc, res)
 
     def test_stale_global_copy_blocks_even_with_complete_marker(self):
         complete_marker(self.ws)
         home = _paths.tmpdir()
         os.makedirs(os.path.join(home, ".claude", "skills", "tdd-workflow"))
-        rc, res = use_check.gate(self.ws, {}, err=io.StringIO(), home=home, env={})
+        rc, res = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=home, env={})
         self.assertEqual(use_check.USE_BLOCKED_EXIT, rc)
         self.assertTrue(any("tdd-workflow" in p for p in res["problems"]), res["problems"])
         self.assertTrue(os.path.isdir(os.path.join(home, ".claude", "skills", "tdd-workflow")))   # 不刪
@@ -171,7 +171,7 @@ class GlobalSkillUseGateTest(WsCase):
         complete_marker(self.ws)
         cfgdir = _paths.tmpdir()
         os.makedirs(os.path.join(cfgdir, "skills", "tdd-workflow-init"))
-        rc, _ = use_check.gate(self.ws, {}, err=io.StringIO(), home=_paths.tmpdir(), env={"CLAUDE_CONFIG_DIR": cfgdir})
+        rc, _ = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=_paths.tmpdir(), env={"CLAUDE_CONFIG_DIR": cfgdir})
         self.assertEqual(use_check.USE_BLOCKED_EXIT, rc)
 
 

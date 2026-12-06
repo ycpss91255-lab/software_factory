@@ -11,7 +11,7 @@ import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import init  # noqa: E402
 import init_contract  # noqa: E402
 import use_check  # noqa: E402
-from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
+from init_helpers import CHAIN_CFG, WsCase, complete_marker, snapshot  # noqa: E402
 
 
 class OutdatedModeTest(unittest.TestCase):
@@ -81,7 +81,7 @@ class GateTest(WsCase):
     def test_pass_returns_none_and_warning_goes_to_stderr_only(self):
         complete_marker(self.ws, skill_version="0.0.1")
         err = io.StringIO()
-        rc, res = use_check.gate(self.ws, {}, err=err)
+        rc, res = use_check.gate(self.ws, CHAIN_CFG, err=err)
         self.assertIsNone(rc)
         self.assertTrue(res["ok"])
         self.assertIn("rerun init", err.getvalue())
@@ -97,7 +97,7 @@ class GateTest(WsCase):
 
     def test_configured_block_on_lag(self):
         complete_marker(self.ws, skill_version="0.0.1")
-        rc, _ = use_check.gate(self.ws, {"init": {"outdated": "block"}})
+        rc, _ = use_check.gate(self.ws, {"init": {"outdated": "block"}, **CHAIN_CFG})
         self.assertEqual(rc, 6)
 
     def test_bad_config_raises_value_error(self):
