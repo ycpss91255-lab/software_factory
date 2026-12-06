@@ -3,7 +3,7 @@
 
 [init]
 consent_help = "init：沒有取得你的同意，什麼都不寫入。原因：寫入一定要使用者明確同意。修正方式：使用者自己在終端機執行 python3 herdr-tracks/init/init.py --ws <ws> 進入互動模式；只有非互動腳本（CI、自動化）才用 --apply --yes"
-agent_flag_help = "init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入；旗標任何程式都能帶，不算同意；--apply --yes 只留給非互動腳本（CI、自動化）。修正方式：請使用者在終端機執行 python3 -I herdr-tracks/init/init.py --ws {ws}（互動模式）；agent 只能跑不帶 --apply 的 dry-run（沒有 TTY 或加 --json）看計畫"
+agent_flag_help = "init：拒絕 --apply／--yes：偵測到 HERDR_TRACKS_AGENT（agent 環境）。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入；旗標任何程式都能帶，不算同意；--apply --yes 只留給非互動腳本（CI、自動化）。修正方式：請使用者在終端機執行 {command}（互動模式）；agent 只能跑不帶 --apply 的 dry-run（沒有 TTY 或加 --json）看計畫"
 not_under_ws = "拒絕寫入 {path}：不在 ws（{ws}）底下。skill 的設定與狀態只放在 <ws>"
 exists_no_overwrite = "{path} 已經存在，不覆蓋（只補缺的部分）"
 bad_item_name = "項目名稱只能用小寫英數、- 或 _，且要以字母開頭：{name!r}"

@@ -22,6 +22,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -96,8 +97,8 @@ def consent_help():
     return tr("init.consent_help")
 
 
-def agent_flag_help(ws):
-    return tr("init.agent_flag_help", ws=ws)
+def agent_flag_help(ws, config=None):
+    return tr("init.agent_flag_help", command=interactive_command(ws, config))
 
 
 def require_consent(consent):
@@ -612,8 +613,12 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     return res
 
 
-def interactive_command(ws):
-    return f"python3 -I herdr-tracks/init/init.py --ws {ws}"
+def config_arg(config):
+    return f" --config {shlex.quote(os.path.abspath(config))}" if config else ""
+
+
+def interactive_command(ws, config=None):
+    return f"python3 -I herdr-tracks/init/init.py --ws {ws}{config_arg(config)}"
 
 
 def _pending_rows(ws, home, only):
@@ -649,7 +654,7 @@ def main(argv=None):
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     import guided
     if (a.apply or a.yes) and guided.is_agent():
-        print(agent_flag_help(os.path.abspath(a.ws)), file=sys.stderr)
+        print(agent_flag_help(os.path.abspath(a.ws), a.config), file=sys.stderr)
         return 2
     if a.apply and not a.yes:
         print(consent_help(), file=sys.stderr)
@@ -670,11 +675,11 @@ def main(argv=None):
         print(f"init: {e}", file=sys.stderr)
         return 2
     if a.json:
-        print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"])), ensure_ascii=False))
+        print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"], a.config)), ensure_ascii=False))
     else:
         text = render(plan)
         if rows:
-            text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"]))
+            text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"], a.config))
         print(text)
     return code
 

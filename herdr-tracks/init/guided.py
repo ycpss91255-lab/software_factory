@@ -258,8 +258,8 @@ def pending_list(ws, home=None, items=None):
              "path": settings_path(ws, q.key)} for it, q in _pending(ws, home, its)]
 
 
-def answer_command(ws):
-    return f"python3 -I herdr-tracks/init/guided.py --ws {ws}"
+def answer_command(ws, config=None):
+    return f"python3 -I herdr-tracks/init/guided.py --ws {ws}{init.config_arg(config)}"
 
 
 def render_pending(ws, rows, command=None):
@@ -302,10 +302,10 @@ def main(argv=None):
             rows = pending_list(ws, a.home, items)
             code = EXIT_PENDING if rows else 0
             if a.json:
-                print(json.dumps({"ws": ws, "pending": rows, "exit_code": code, "answer_with": answer_command(ws)},
+                print(json.dumps({"ws": ws, "pending": rows, "exit_code": code, "answer_with": answer_command(ws, a.config)},
                                  ensure_ascii=False))
             else:
-                print(render_pending(ws, rows))
+                print(render_pending(ws, rows, answer_command(ws, a.config)))
             return code
         res = session(ws, sys.stdin, sys.stdout, home=a.home, items=items)
     except init.InitError as e:
