@@ -72,5 +72,27 @@ class BuilderRedTest(RoleBase):
         self.assertEqual(rc, 0, out + err)
 
 
+class TestWriterScopeTest(RoleBase):
+    def setUp(self):
+        super().setUp()
+        self.role_record("test_writer", TW, TW_EMAIL)
+
+    def test_test_writer_refuses_a_green_commit(self):
+        self.write(self.msg, GREEN)
+        run = StagedRun(self.ws)
+        rc, out, _ = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out, "紅燈")
+
+    def test_test_writer_refuses_staged_implementation_files(self):
+        run = StagedRun(self.ws, names=("herdr-tracks/tests/test_x.py", "herdr-tracks/use/x.py"))
+        rc, out, _ = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out, "herdr-tracks/use/x.py")
+
+    def test_test_writer_commits_red_with_only_test_files(self):
+        run = StagedRun(self.ws, names=("herdr-tracks/tests/test_x.py", "pkg/y_test.go"))
+        rc, out, err = self.run_main(run, environ=NOENV)
+        self.assertEqual(rc, 0, out + err)
+
+
 if __name__ == "__main__":
     unittest.main()
