@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import unittest
 
@@ -128,6 +129,50 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(kinds(run("bin/tool", "#!/bin/sh\n# 說明\n")), [(2, "comment")])
         self.assertEqual(kinds(run("bin/tool", "#!/usr/bin/env python3\n# 說明\n")), [(2, "comment")])
         self.assertEqual(run("Makefile", "# 說明\n"), [])
+
+
+class CliTest(unittest.TestCase):
+    GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates", "no_comment_lint.py")
+
+    def repo(self):
+        d = _paths.tmpdir()
+
+        def git(*a):
+            return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", *a],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        def put(name, text):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            git("add", name)
+            git("commit", "-q", "-m", "x")
+            return git("rev-parse", "HEAD")
+        git("init", "-q")
+        return d, put
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-I", self.GATE, *args], capture_output=True, text=True)
+
+    def test_range_with_new_comment_exits_1_and_names_the_line(self):
+        d, put = self.repo()
+        base = put("a.py", "# 舊說明\nx = 1\n")
+        put("a.py", "# 舊說明\nx = 1\ny = 2  # 新說明\n")
+        p = self.cli("--repo", d, "--range", base + "..HEAD")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a.py:3", p.stdout)
+        self.assertNotIn("a.py:1", p.stdout)
+
+    def test_range_without_new_comments_exits_0(self):
+        d, put = self.repo()
+        base = put("a.py", "# 舊說明\nx = 1\n")
+        put("a.py", "x = 2\n")
+        p = self.cli("--repo", d, "--range", base + "..HEAD")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+    def test_missing_range_exits_2_with_usage(self):
+        p = self.cli()
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--range", p.stdout + p.stderr)
 
 
 if __name__ == "__main__":
