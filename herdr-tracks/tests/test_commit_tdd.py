@@ -238,6 +238,87 @@ class RefuseTest(Base):
 
 
 @unittest.skipUnless(shutil.which("git"), "需要 git")
+class IdentityRecordTest(Base):
+    """身分記錄（#408）：codex 互動模式的指令可能看不到 pane 的 GIT_AUTHOR_*（指令由共用的 app-server daemon 執行）。
+    lead 在 builder 不能寫的 <ws>/.herdr-tracks/identity/i<issue>-builder.json 記下身分與設定檔路徑；
+    commit_tdd 以記錄為準，並與設定檔的 builder 帳號比對；環境變數只做一致性檢查。"""
+    NOENV = {"PATH": "/usr/bin"}
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.write(os.path.join(self.ws, "cfg.toml"), '[forge.accounts]\nbuilder = "builder-a"\n')
+        self.rec = os.path.join(self.ws, ".herdr-tracks", "identity", "i303-builder.json")
+        self.record()
+
+    def record(self, **over):
+        d = {"login": NAME, "name": NAME, "email": EMAIL, "config": self.cfg}
+        d.update(over)
+        os.makedirs(os.path.dirname(self.rec), exist_ok=True)
+        self.write(self.rec, json.dumps(d))
+
+    def test_env_missing_commits_with_recorded_identity(self):
+        run = FakeRun(self.ws)
+        rc, out, err = self.run_main(run, environ=self.NOENV)
+        self.assertEqual(rc, 0, out + err)
+        [c] = run.commits()
+        for k, v in (("GIT_AUTHOR_NAME", NAME), ("GIT_AUTHOR_EMAIL", EMAIL), ("GIT_COMMITTER_NAME", NAME),
+                     ("GIT_COMMITTER_EMAIL", EMAIL)):
+            self.assertEqual(c["env"][k], v)
+
+    def test_matching_env_still_commits(self):
+        rc, out, err = self.run_main(FakeRun(self.ws), environ=IDENT)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_record_not_matching_config_account_refused(self):
+        other = "42+other-b@users.noreply.github.com"
+        for over in ({"login": "other-b", "name": "other-b", "email": other},   # 竄改成設定檔以外的帳號
+                     {"email": "42+other-b@users.noreply.github.com"},          # 信箱不是記錄的帳號
+                     {"name": "other-b"},                                       # 名稱與帳號不符
+                     {"email": "x" + AT + "example.com"}):                       # 不是 noreply
+            with self.subTest(over=over):
+                self.record(**over)
+                run = FakeRun(self.ws)
+                rc, out, _ = self.run_main(run, environ=self.NOENV)
+                self.refused(run, rc, out, "身分記錄")
+
+    def test_config_builder_changed_refused(self):
+        self.write(self.cfg, '[forge.accounts]\nbuilder = "other-b"\n')
+        run = FakeRun(self.ws)
+        rc, out, _ = self.run_main(run, environ=self.NOENV)
+        self.refused(run, rc, out, "身分記錄")
+
+    def test_broken_record_or_config_refused(self):
+        cases = (lambda: self.write(self.rec, "{not json"),
+                 lambda: self.write(self.rec, "[]"),
+                 lambda: self.record(config=os.path.join(self.ws, "missing.toml")),
+                 lambda: self.record(config=None),
+                 lambda: self.write(self.cfg, "not = [toml"))
+        for i, broken in enumerate(cases):
+            with self.subTest(case=i):
+                self.record()
+                self.write(self.cfg, '[forge.accounts]\nbuilder = "builder-a"\n')
+                broken()
+                run = FakeRun(self.ws)
+                rc, out, _ = self.run_main(run, environ=self.NOENV)
+                self.refused(run, rc, out, "身分記錄")
+
+    def test_env_impersonating_other_account_refused(self):
+        other = "7+other-b@users.noreply.github.com"
+        for k, v in (("GIT_AUTHOR_NAME", "other-b"), ("GIT_AUTHOR_EMAIL", other),
+                     ("GIT_COMMITTER_NAME", "other-b"), ("GIT_COMMITTER_EMAIL", other)):
+            with self.subTest(var=k):
+                run = FakeRun(self.ws)
+                rc, out, _ = self.run_main(run, environ=dict(IDENT, **{k: v}))
+                self.refused(run, rc, out, k)
+
+    def test_protected_branch_refused_even_with_record(self):
+        for branch in ("agent", "main"):
+            with self.subTest(branch=branch):
+                run = FakeRun(self.ws, branch=branch)
+                rc, out, _ = self.run_main(run, environ=self.NOENV)
+                self.refused(run, rc, out, branch)
+
+
 class RealGitTest(unittest.TestCase):
     """真實 git：<ws>/src 主 repo、<ws>/worktree/303/x 的 linked worktree，多行紅綠訊息經腳本提交。"""
 
