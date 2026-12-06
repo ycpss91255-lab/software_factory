@@ -57,5 +57,20 @@ class TestWriterIdentityTest(RoleBase):
         self.refused(run, rc, out)
 
 
+class BuilderRedTest(RoleBase):
+    def test_builder_role_record_refuses_a_red_commit(self):
+        self.role_record("builder", BLD, BLD_EMAIL)
+        run = StagedRun(self.ws)
+        rc, out, _ = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out, "紅燈")
+
+    def test_builder_role_record_commits_green(self):
+        self.role_record("builder", BLD, BLD_EMAIL)
+        self.write(self.msg, GREEN)
+        run = StagedRun(self.ws, names=("herdr-tracks/use/x.py",))
+        rc, out, err = self.run_main(run, environ=NOENV)
+        self.assertEqual(rc, 0, out + err)
+
+
 if __name__ == "__main__":
     unittest.main()
