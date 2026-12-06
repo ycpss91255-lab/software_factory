@@ -12,7 +12,7 @@ from collections import namedtuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATES = ("done", "missing", "conflict")
-REQUIRED_ITEMS = {"trust": 1, "issue-pr-templates": 1, "issue-lint-since": 1, "sandbox-consent": 1, "sandbox-image": 1, "agents-md": 1}
+REQUIRED_ITEMS = {"trust": 2, "issue-pr-templates": 1, "issue-lint-since": 1, "sandbox-consent": 1, "sandbox-image": 1, "agents-md": 1}
 Required = namedtuple("Required", "name version")
 
 
@@ -63,6 +63,8 @@ def _entry_problem(e):
         return "an unfinished item must not have completed_at"
     if "fingerprint" in e and not (isinstance(e["fingerprint"], str) and e["fingerprint"]):
         return "fingerprint is not a non-empty string"
+    if "paths" in e and not (isinstance(e["paths"], list) and e["paths"] and all(isinstance(p, str) and p for p in e["paths"])):
+        return "paths is not a non-empty list of strings"
     return None
 
 
@@ -99,4 +101,6 @@ def load_marker(ws):
             out["items"][name] = {"version": e["version"], "state": e["state"], "completed_at": e["completed_at"]}
             if "fingerprint" in e:                 # optional content fingerprint (#333); older markers simply lack it
                 out["items"][name]["fingerprint"] = e["fingerprint"]
+            if "paths" in e:                       # paths a done item wrote outside ws (#389: trust locations)
+                out["items"][name]["paths"] = list(e["paths"])
     return out

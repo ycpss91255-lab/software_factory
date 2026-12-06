@@ -12,9 +12,9 @@ WS = "/w/proj_ws"
 WT = WS + "/worktree"
 
 
-def rows_for(home, ws, **kw):
+def rows_for(home, ws, kinds=("claude",), **kw):
     rows = []
-    preflight.check_trust(lambda *r: rows.append(r), ws, ("claude",), home, **kw)
+    preflight.check_trust(lambda *r: rows.append(r), ws, kinds, home, **kw)
     return rows
 
 
@@ -28,17 +28,24 @@ class StrictCheckTest(unittest.TestCase):
         h = home_with(claude=json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
         self.assertTrue(rows_for(h, WS)[0][0])
 
+    # worktree 根目錄的 auto_worktrees 列只對 agy（逐一寫入 worktree）；claude、codex 由 src 涵蓋（#389）
     def test_worktree_root_untrusted_but_auto_on_is_ok(self):
         h = home_with()
-        rows = rows_for(h, WT, auto_worktrees=True)
+        rows = rows_for(h, WT, kinds=("agy",), auto_worktrees=True)
         self.assertTrue(rows[0][0])
         self.assertIn("auto_worktrees", rows[0][2])
 
     def test_worktree_root_untrusted_and_auto_off_fails_with_fix(self):
         h = home_with()
-        rows = rows_for(h, WT, auto_worktrees=False)
+        rows = rows_for(h, WT, kinds=("agy",), auto_worktrees=False)
         self.assertFalse(rows[0][0])
         self.assertIn("auto_worktrees", rows[0][3])
+
+    def test_worktree_root_is_covered_by_src_for_repo_scoped_kinds(self):
+        h = home_with()
+        rows = rows_for(h, WT, kinds=("claude", "codex"), auto_worktrees=False)
+        self.assertEqual([r[0] for r in rows], [True, True])
+        self.assertIn("src", rows[0][2])
 
 
 if __name__ == "__main__":

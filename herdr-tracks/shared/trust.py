@@ -7,6 +7,10 @@
 角色分權（#180）：--role init（owner 一次性同意，只可信任 --ws 的工作區根與 src）、--role lead（只可管自己建立的
 `<ws>/worktree/<issue>/<slug>`；舊結構 `.worktree/<名稱>` 只能移除）；其他角色一律拒絕（結束碼 2）。範圍由政策檔 [trust] 定義（policy.decide_trust）。
 沒給 --role 且沒給 --auto-config 時視為 owner 手動執行（舊行為，不限路徑）；--auto-config 一律以 lead 執行。
+
+信任範圍（#389）：實測 claude 與 codex 都以 git repo 根為信任單位，信任 <ws>/src 即涵蓋其 linked worktree，
+所以這兩個 CLI 只寫 <ws> 與 <ws>/src（REPO_SCOPED）；agy 無法在不碰真實全域狀態下實測，維持逐一寫入 worktree
+（WORKTREE_KINDS），清理時移除。寫入前的備份放工作區 <ws>/.herdr-tracks/backups/，不留在家目錄。
 """
 import argparse
 import datetime
@@ -29,6 +33,42 @@ FILES = {
     "codex": os.path.join(".codex", "config.toml"),
     "agy": os.path.join(".gemini", "antigravity-cli", "settings.json"),
 }
+REPO_SCOPED = ("claude", "codex")   # 信任以 git repo 根為單位（#168 claude、#389 codex 實測），src 涵蓋 worktree
+WORKTREE_KINDS = tuple(k for k in KINDS if k not in REPO_SCOPED)   # 未能實測涵蓋範圍：每個 worktree 各自寫入（#389）
+
+
+def backup_dir(ws):
+    """寫入前備份的位置（#389）：工作區內，不留在家目錄。"""
+    return os.path.join(ws, ".herdr-tracks", "backups")
+
+
+def ws_targets(ws):
+    """init 寫入的信任位置（#389）：只有工作區根與 src。"""
+    return [ws, os.path.join(ws, "src")]
+
+
+def _wt_pattern(rec, ws):
+    """rec 是 <ws>/worktree/<issue>/<slug> 恰好兩層（agy 逐一寫入 worktree 的合法位置）。"""
+    r, w = _norm(rec), _norm(ws).rstrip("/")
+    if not r.startswith(w + "/worktree/"):
+        return False
+    rest = r[len(w + "/worktree/"):].split("/")
+    return len(rest) == 2 and all(rest)
+
+
+def stray(kind, home, ws):
+    """該工作區多餘的信任紀錄（#389）：<ws> 之下除了 src 的紀錄；agy 另允許 <ws>/worktree/<issue>/<slug>。
+    設定檔無法解析丟 ValueError。"""
+    _, text = _read(home, kind)
+    src = os.path.join(ws, "src")
+    out = []
+    for r in _trusted_paths(kind, text):
+        if not _covers(ws, r) or _same(r, ws) or _same(r, src):
+            continue
+        if kind in WORKTREE_KINDS and _wt_pattern(r, ws):
+            continue
+        out.append(r)
+    return out
 
 
 def _norm(p):
@@ -129,8 +169,13 @@ def _atomic_write(p, text):
     os.replace(tmp, p)
 
 
-def apply(home, changes, stamp=None):
-    """依 plan 寫入；原檔存在才備份。回傳實際修改的檔案清單。無法解析的原檔不覆蓋，丟 ValueError。"""
+def _backup(bdir, p, stamp, text):
+    """原檔備份到 bdir（#389：工作區內），檔名保留設定檔名以便辨認。"""
+    _atomic_write(os.path.join(bdir, os.path.basename(p) + ".bak-" + stamp), text)
+
+
+def apply(home, changes, stamp=None, *, backup_dir):
+    """依 plan 寫入；原檔存在才備份到 backup_dir（工作區內，#389）。回傳實際修改的檔案清單。無法解析的原檔不覆蓋，丟 ValueError。"""
     stamp = stamp or datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     done = []
     for c in changes:
@@ -151,7 +196,7 @@ def apply(home, changes, stamp=None):
                 lst.append(path)
             new = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
         if text is not None:
-            _atomic_write(p + ".bak-" + stamp, text)
+            _backup(backup_dir, p, stamp, text)
         _atomic_write(p, new)
         done.append(p)
     return done
@@ -176,7 +221,7 @@ def _remove_toml_block(text, path):
     return (new.rstrip("\n") + "\n" if new.strip() else ""), removed
 
 
-def unapply(home, path, kinds, stamp=None):
+def unapply(home, path, kinds, stamp=None, *, backup_dir):
     """移除該路徑本身的信任記錄（只動精確相同的路徑，不動上層或其他路徑）。
     寫前備份；原檔無法解析就丟 ValueError 且不動。回傳實際修改的檔案。"""
     stamp = stamp or datetime.datetime.now().strftime("%Y%m%d%H%M%S")
@@ -204,7 +249,7 @@ def unapply(home, path, kinds, stamp=None):
             else:
                 d["trustedWorkspaces"] = [x for x in d.get("trustedWorkspaces", []) if not (isinstance(x, str) and _same(x, path))]
             new = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
-        _atomic_write(p + ".bak-" + stamp, text)
+        _backup(backup_dir, p, stamp, text)
         _atomic_write(p, new)
         done.append(p)
     return done
@@ -292,17 +337,26 @@ def main(argv=None, out=print):
     if denied:
         out(f"✗ {denied}")
         return 2
+    if a.apply and not ws:
+        out("✗ --apply 需要 --ws（或 --auto-config 設定檔的 [workspace] ws_dir）：寫入前的備份放在 <ws>/.herdr-tracks/backups/，不留在家目錄（#389）")
+        return 2
+    bdir = backup_dir(ws) if ws else None
     if a.remove:
         try:
             if not a.apply:
                 out(f"dry-run：將移除 {a.path} 的信任記錄（{', '.join(kinds)}）；加 --apply 才會寫入（寫前備份）")
                 return 0
-            for p in unapply(a.home, a.path, kinds):
-                out(f"已移除記錄 {p}（原檔備份為 {os.path.basename(p)}.bak-*）")
+            for p in unapply(a.home, a.path, kinds, backup_dir=bdir):
+                out(f"已移除記錄 {p}（原檔備份在 {bdir}）")
         except ValueError as e:
             out(f"✗ {e}")
             return 1
         return 0
+    if role == "lead":    # claude／codex 由 src 的信任涵蓋 worktree，不逐一寫入（#389）
+        skipped = [k for k in kinds if k in REPO_SCOPED]
+        kinds = [k for k in kinds if k not in REPO_SCOPED]
+        if skipped:
+            out(f"略過 {', '.join(skipped)}：信任以 git repo 為單位，<ws>/src 的信任已涵蓋 worktree，不寫入 worktree 紀錄（#389）")
     try:
         ch = plan(a.home, a.path, kinds)
     except ValueError as e:
@@ -317,8 +371,8 @@ def main(argv=None, out=print):
         out("dry-run：未寫入任何檔案；確認後加 --apply 才會寫入（寫前備份）")
         return 0
     try:
-        for p in apply(a.home, ch):
-            out(f"已寫入 {p}（原檔備份為 {os.path.basename(p)}.bak-*）")
+        for p in apply(a.home, ch, backup_dir=bdir):
+            out(f"已寫入 {p}（原檔備份在 {bdir}）")
     except ValueError as e:
         out(f"✗ 設定檔無法解析，未修改：{e}")
         return 1

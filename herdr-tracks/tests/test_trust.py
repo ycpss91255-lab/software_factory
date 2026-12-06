@@ -23,6 +23,11 @@ def write(home, rel, text):
     return p
 
 
+def bk(home):
+    """寫入前備份的位置（#389：工作區內，不在設定檔旁）；測試放在臨時目錄下的 ws-backups。"""
+    return os.path.join(home, "ws-backups")
+
+
 def read(home, rel):
     with open(os.path.join(home, rel), encoding="utf-8") as f:
         return f.read()
@@ -103,10 +108,11 @@ class ApplyTest(unittest.TestCase):
         write(h, CODEX, '[model]\nname = "m"\n')
         write(h, AGY, json.dumps({"statusLine": {"a": 1}, "trustedWorkspaces": ["/o"]}))
         before = {r: read(h, r) for r in (CLAUDE, CODEX, AGY)}
-        res = trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1")
+        res = trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1", backup_dir=bk(h))
         self.assertEqual(len(res), 3)
         for r in (CLAUDE, CODEX, AGY):
-            self.assertEqual(read(h, r + ".bak-T1"), before[r])           # 備份是原檔
+            self.assertEqual(read(bk(h), os.path.basename(r) + ".bak-T1"), before[r])   # 備份是原檔，放在工作區內（#389）
+            self.assertFalse(os.path.exists(os.path.join(h, r + ".bak-T1")))              # 不留在設定檔旁
         d = json.loads(read(h, CLAUDE))
         self.assertEqual(d["theme"], "dark")
         self.assertEqual(d["projects"]["/other"], {"x": 1})
@@ -121,29 +127,29 @@ class ApplyTest(unittest.TestCase):
 
     def test_apply_is_idempotent(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1")
+        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1", backup_dir=bk(h))
         snap = {r: read(h, r) for r in (CLAUDE, CODEX, AGY)}
         self.assertEqual(trust.plan(h, WS, ["claude", "codex", "agy"]), [])
-        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T2")
+        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T2", backup_dir=bk(h))
         self.assertEqual(snap, {r: read(h, r) for r in (CLAUDE, CODEX, AGY)})
-        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE + ".bak-T2")))
+        self.assertFalse(os.path.exists(os.path.join(bk(h), os.path.basename(CLAUDE) + ".bak-T2")))
 
     def test_new_files_have_no_backup(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, WS, ["agy"]), stamp="T1")
-        self.assertFalse(os.path.exists(os.path.join(h, AGY + ".bak-T1")))
+        trust.apply(h, trust.plan(h, WS, ["agy"]), stamp="T1", backup_dir=bk(h))
+        self.assertFalse(os.path.exists(bk(h)))
         self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [WS])
 
     def test_refuses_to_overwrite_unparseable_file(self):
         h = mkhome()
         write(h, CLAUDE, "{not json")
         with self.assertRaises(ValueError):
-            trust.apply(h, trust.plan(h, WS, ["claude"]), stamp="T1")
+            trust.apply(h, trust.plan(h, WS, ["claude"]), stamp="T1", backup_dir=bk(h))
         self.assertEqual(read(h, CLAUDE), "{not json")
 
     def test_writes_no_token_like_content(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1")
+        trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1", backup_dir=bk(h))
         for r in (CLAUDE, CODEX, AGY):
             low = read(h, r).lower()
             self.assertNotIn("token", low)
@@ -160,9 +166,18 @@ class MainTest(unittest.TestCase):
 
     def test_apply_flag_writes(self):
         h = mkhome()
-        rc = trust.main(["--home", h, "--path", WS, "--kinds", "claude", "--apply"], out=lambda s: None)
+        rc = trust.main(["--home", h, "--path", WS, "--ws", WS, "--kinds", "claude", "--apply"], out=lambda s: None)
         self.assertEqual(rc, 0)
         self.assertEqual(trust.state("claude", h, WS), "trusted")
+
+    def test_apply_without_ws_is_refused(self):
+        """沒有 --ws 就不知道工作區內的備份位置，拒絕寫入，不退回寫在家目錄（#389）。"""
+        h = mkhome()
+        out = []
+        rc = trust.main(["--home", h, "--path", WS, "--kinds", "claude", "--apply"], out=out.append)
+        self.assertEqual(rc, 2)
+        self.assertIn("--ws", out[-1])
+        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
 
     def test_relative_path_rejected(self):
         rc = trust.main(["--home", mkhome(), "--path", "rel/x", "--kinds", "claude"], out=lambda s: None)

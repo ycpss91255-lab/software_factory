@@ -67,7 +67,7 @@ class ClaudeKeyFormTest(unittest.TestCase):
     def test_claude_key_written_in_forward_slash_form(self):
         h = mkhome()
         ch = trust.plan(h, WIN, ["claude"])
-        trust.apply(h, ch)
+        trust.apply(h, ch, backup_dir=os.path.join(h, "ws-backups"))
         projects = json.loads(read(h, ".claude.json"))["projects"]
         self.assertIn(WIN_SLASH, projects)
         self.assertNotIn(WIN, projects)
@@ -78,13 +78,13 @@ class ClaudeKeyFormTest(unittest.TestCase):
 
     def test_codex_and_agy_keep_original_escaping(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, WIN, ["codex", "agy"]))
+        trust.apply(h, trust.plan(h, WIN, ["codex", "agy"]), backup_dir=os.path.join(h, "ws-backups"))
         self.assertIn('[projects."C:\\\\proj_ws\\\\.worktree\\\\feat-1"]', read(h, ".codex/config.toml"))
         self.assertEqual(json.loads(read(h, ".gemini/antigravity-cli/settings.json"))["trustedWorkspaces"], [WIN])
 
     def test_posix_path_unchanged(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, "/w/proj_ws", ["claude"]))
+        trust.apply(h, trust.plan(h, "/w/proj_ws", ["claude"]), backup_dir=os.path.join(h, "ws-backups"))
         self.assertIn("/w/proj_ws", json.loads(read(h, ".claude.json"))["projects"])
 
 
@@ -108,13 +108,13 @@ class WindowsPathMatchTest(unittest.TestCase):
     def test_remove_handles_either_key_form(self):
         h = mkhome()
         write(h, ".claude.json", json.dumps({"projects": {WIN: {"hasTrustDialogAccepted": True}}}))
-        done = trust.unapply(h, WIN_SLASH, ["claude"], stamp="t")
+        done = trust.unapply(h, WIN_SLASH, ["claude"], stamp="t", backup_dir=os.path.join(h, "ws-backups"))
         self.assertEqual(len(done), 1)
         self.assertNotIn(WIN, json.loads(read(h, ".claude.json")).get("projects", {}))
 
     def test_apply_twice_makes_no_new_backup(self):
         h = mkhome()
-        trust.apply(h, trust.plan(h, WIN, ["claude"]), stamp="a")
+        trust.apply(h, trust.plan(h, WIN, ["claude"]), stamp="a", backup_dir=os.path.join(h, "ws-backups"))
         self.assertEqual(trust.plan(h, WIN, ["claude"]), [])
 
 
