@@ -1688,7 +1688,7 @@ def main(argv=None, run=None, home=None):
         return 1
 
     try:    # use 預檢（#251）：與 coordinator dispatch 共用同一個 gate；--dry-run 也不例外，沒有略過旗標
-        rc, pre = use_check.gate(a.ws, cfg)
+        rc, pre = use_check.gate(a.ws, cfg, logged_in=None if a.dry_run else use_check.gh_logged_in)
     except ValueError as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
