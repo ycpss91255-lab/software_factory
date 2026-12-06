@@ -44,7 +44,7 @@
 
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 
-`hooks/no_edit_guard.py` 是另一個 PreToolUse hook，可與 [Git 與 GitHub 保護 hook（#157）](../../../hooks/README.md) 並用。
+`hooks/no_edit_guard.py` 是另一個 PreToolUse hook，可與 [Git 與 GitHub 保護 hook（#157）](../../../../herdr-tracks/hooks/README.md) 並用。
 
 | 指令 | 結果 |
 |---|---|
