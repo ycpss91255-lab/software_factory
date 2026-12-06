@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""留言檢查（#123）：完整但聚焦、不冗餘、每種資訊只有一個存放處。唯讀，不連 GitHub。
+__doc__ = """留言檢查（#123）：完整但聚焦、不冗餘、每種資訊只有一個存放處。唯讀，不連 GitHub。
 
 用法：comment_lint.py <留言檔> [--issue issue本文檔] [--pr PR描述檔] [--prev 前則留言檔 ...] [--config 設定.toml]
 結束碼：0 = 沒有閘門失敗（警示不影響）；1 = 至少一個閘門失敗
@@ -12,7 +12,7 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄（#340）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY, load_config  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"

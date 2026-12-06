@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PR 品質閘門（#126）：輸入 PR 快照 JSON，輸出閘門、警示與判斷清單。唯讀，不連 GitHub。
+__doc__ = """PR 品質閘門（#126）：輸入 PR 快照 JSON，輸出閘門、警示與判斷清單。唯讀，不連 GitHub。
 
 用法：pr_gates.py <snapshot.json> [--config gates.toml] [--checklist]
 結束碼：0 = 沒有閘門失敗（警示不影響）；1 = 至少一個閘門失敗
@@ -16,8 +16,8 @@ import re
 import sys
 import tomllib
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))  # 交接驗證唯一實作 use/handoff.py（#316）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 import handoff  # noqa: E402
 import no_comment_lint  # noqa: E402
 
@@ -31,19 +31,16 @@ DEFAULTS = {
     "max_pr_lines": 1000,
     "max_pr_commits": 20,
     "require_handoff": False,
-    "trusted_authors": None,   # None = 不過濾；lead_run 傳設定檔的帳號（#316）
+    "trusted_authors": None,
     "test_writer_accounts": None,
     "builder_account": None,
 }
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
-# 文件白名單（#315）：只有這些路徑算純文件，commit_chain 才略過；其餘（含 docs/ 下的檔案、.txt、模板、i18n、政策檔）
-# 都可能在執行期被讀取，一律要紅綠鏈。新增文件位置時擴充此清單，不要退回以副檔名判定。
 DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
 
-# 隱私規則（與 tests/test_privacy.py 一致）；以片段組合，避免本檔自己命中
 PRIVACY = {
     "內網 IP": re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|192\." + "168|10\\.\\d+)\\.\\d+\\.\\d+\\b"),
     "Linux 家目錄路徑": re.compile(r"/ho" + r"me/(?!<)[A-Za-z0-9_.-]+"),
@@ -82,7 +79,7 @@ EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
 
 def _commit_lint():
-    import commit_lint   # 延後匯入：commit_lint 也匯入本檔的 PRIVACY
+    import commit_lint
     return commit_lint
 
 
@@ -100,7 +97,6 @@ def _find(ref, commits):
 
 
 def gate_chain(pr):
-    """紅綠整理的 SHA 鏈（#226）：證據在 commit 訊息，由綠引用紅、整理引用綠。"""
     if not is_behavior_change(pr):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
     cl = _commit_lint()
@@ -152,7 +148,7 @@ def gate_description_shas(pr):
 def gate_table(pr):
     kinds = _kinds(pr)
     listed = set(SHA_TOKEN.findall(pr.get("body", "")))
-    for c in pr.get("comments", []):   # 描述建立後不再編輯，退回修正新增的對照放在留言（#226）
+    for c in pr.get("comments", []):
         listed |= set(SHA_TOKEN.findall(c.get("body", "")))
     need = [c["sha"] for c, k in zip(pr.get("commits", []), kinds) if k in ("red", "green", "refactor")]
     if not need:
@@ -253,7 +249,6 @@ def gate_privacy(pr):
 
 
 def _latest_handoffs(pr, cfg):
-    """受信任作者每個作者與角色最新的交接區塊：[(作者, 區塊原文, 所在留言內文)]，依出現順序。"""
     trusted = cfg.get("trusted_authors")
     trusted = None if trusted is None else {str(a).strip().lower() for a in trusted}
     items, bodies = [], {}
@@ -268,7 +263,6 @@ def _latest_handoffs(pr, cfg):
 
 
 def handoff_failures(pr, cfg):
-    """不合格的最新交接區塊（#364）：[{author, role, raw, body, errors}]；lead 依此計數與退回寫出留言的角色。"""
     out = []
     for author, raw, body in _latest_handoffs(pr, cfg):
         errs = handoff.check_raw(raw)
@@ -283,9 +277,6 @@ def handoff_failures(pr, cfg):
 
 
 def gate_handoff(pr, cfg):
-    """交接區塊一律以 use/handoff.py 驗證（#316）：欄位、型別、列舉、未知欄位與 agent 名稱都與 lead 判定一致。
-    留言不能編輯，所以每個作者與角色只判定最新一個區塊（較新的合格區塊取代較舊的不合格區塊）；
-    cfg["trusted_authors"] 有值時，清單外帳號（不分大小寫）的區塊一律忽略，既不擋也不算數。"""
     blocks = [raw for _, raw, _ in _latest_handoffs(pr, cfg)]
     if not blocks:
         if cfg["require_handoff"]:
@@ -345,7 +336,6 @@ def exit_code(results):
 
 
 def judgment_checklist():
-    """第三層：無法量化的項目，reviewer 逐項回答是／否並寫一句理由。"""
     qs = [
         "測試是否只透過 issue 約定的公開介面（seam）？",
         "有沒有 mock 自己的模組或內部協作者？",
