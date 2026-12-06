@@ -313,5 +313,18 @@ class FinalHandoffRedoTest(unittest.TestCase):
         self.assertIn("verdict", d.tasks["i7-claude-review-final-r2"][-1])
 
 
+class ReviewSettingsTest(unittest.TestCase):
+    def test_review_model_is_not_passed_to_a_code_review_agent_of_another_cli(self):
+        res = json.loads(json.dumps(TWO))
+        res["agent_settings"] = dict(res["agent_settings"], review={"kind": "claude", "model": "claude-x", "effort": "high"},
+                                     tester={"kind": "claude", "model": "claude-x", "effort": None})
+        s = two_stage(resolved=res)
+        s.r.verify(7)
+        by = {c[c.index("--name") + 1]: c for c in s.drive.calls}
+        self.assertNotIn("--model", by["i7-codex-review-spec"])
+        self.assertNotIn("--effort", by["i7-codex-review-standards"])
+        self.assertIn("claude-x", by["i7-claude-tester"])
+
+
 if __name__ == "__main__":
     unittest.main()
