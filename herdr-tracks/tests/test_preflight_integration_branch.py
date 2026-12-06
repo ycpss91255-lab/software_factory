@@ -83,6 +83,14 @@ class IntegrationBranchTest(unittest.TestCase):
         self.assertFalse(r[PROTECT][0])
         self.assertFalse(r[QUEUE][0])
 
+    def test_unresolvable_integration_branch_fails_instead_of_checking_main(self):
+        r = rows_of({"main": FULL}, default=None)
+        self.assertFalse([n for n in r if n.startswith("main ")], "查不到整合分支時不得退回 main")
+        bad = [x for x in r.values() if "整合分支" in x[1]]
+        self.assertTrue(bad, "應有整合分支無法判定的列")
+        self.assertFalse(any(x[0] for x in bad))
+        self.assertIn("default_branch", bad[0][3])
+
 
 if __name__ == "__main__":
     unittest.main()
