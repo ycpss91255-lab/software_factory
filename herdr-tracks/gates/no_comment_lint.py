@@ -16,6 +16,14 @@ PY_MARKERS = tuple(re.compile(p) for p in (
     ENV_MARKER,
 ))
 ENCODING = re.compile(r"#\s*(?:-\*-\s*coding:\s*[\w.-]+\s*-\*-|vim:\s*set\s+fileencoding=[\w.-]+\s*:|coding[:=]\s*[\w.-]+)")
+SH_MARKERS = (
+    re.compile(r"shellcheck(?:\s+(?:(?:disable|enable)=SC\d{4}(?:,SC\d{4})*|source=[^\s#]+|shell=(?:sh|bash|dash|ksh)))+"),
+    re.compile(ENV_MARKER),
+)
+SH_SHEBANG = re.compile(r"\b(?:ba|da|k|z)?sh\b")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+COLON_NOTE = re.compile(r"\s*:\s+(?:<<|'|\"(?!\$))")
+SH_EXT = (".sh", ".bash")
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 PY_EXT = (".py",)
 STRING_NODES = tuple(getattr(ast, n) for n in ("JoinedStr", "TemplateStr") if hasattr(ast, n))
@@ -84,12 +92,64 @@ def check_python(path, text, lines):
     return out
 
 
+def shell_comments(text):
+    out, quote, queue = [], None, []
+    for n, line in enumerate(text.split("\n"), 1):
+        if queue:
+            delim, strip = queue[0]
+            if (line.lstrip("\t") if strip else line) == delim:
+                queue.pop(0)
+            continue
+        i = 0
+        while i < len(line):
+            c = line[i]
+            if quote == "'":
+                if c == "'":
+                    quote = None
+            elif quote == '"':
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    quote = None
+            elif c == "\\":
+                i += 1
+            elif c in "'\"":
+                quote = c
+            elif c == "#" and (i == 0 or line[i - 1] in " \t;&|()"):
+                out.append((n, line[i:]))
+                break
+            elif line.startswith("<<<", i):
+                i += 3
+                continue
+            elif line.startswith("<<", i):
+                m = HEREDOC.match(line, i)
+                if m:
+                    queue.append((m.group(3), m.group(1) == "-"))
+                    i = m.end()
+                    continue
+            i += 1
+    return out
+
+
+def check_shell(path, text, lines):
+    src = text.split("\n")
+    out = [_violation(path, n, "comment", c) for n, c in shell_comments(text)
+           if n in lines and not allowed(c, n, SH_MARKERS)]
+    out += [_violation(path, n, "comment", src[n - 1]) for n in sorted(lines)
+            if n <= len(src) and COLON_NOTE.match(src[n - 1])]
+    return out
+
+
 def language(path, text=None):
     if path.endswith(PY_EXT):
         return "python"
+    if path.endswith(SH_EXT):
+        return "shell"
     first = (text or "").split("\n", 1)[0]
     if first.startswith("#!") and "python" in first:
         return "python"
+    if first.startswith("#!") and SH_SHEBANG.search(first):
+        return "shell"
     return None
 
 
@@ -108,6 +168,9 @@ def check_diff(diff, read):
             if known:
                 out.append(_violation(path, 0, "unreadable", "取不到檔案內容"))
             continue
-        if language(path, text) == "python":
+        lang = language(path, text)
+        if lang == "python":
             out += check_python(path, text, lines)
+        elif lang == "shell":
+            out += check_shell(path, text, lines)
     return sorted(out, key=lambda v: (v["path"], v["line"], v["kind"]))
