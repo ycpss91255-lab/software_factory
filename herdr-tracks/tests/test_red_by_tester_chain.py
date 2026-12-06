@@ -120,6 +120,51 @@ class TestsWrongTest(unittest.TestCase):
         self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
 
 
+class RerunTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def runner(self, drive):
+        r, d, _ = make(self.tmp, drive=drive, resolved=CHAIN)
+        r.config = os.path.join(self.tmp, "cfg.toml")
+        return r, d
+
+    def verify_with_spy(self, r):
+        recs = []
+        orig = commit_tdd.write_record
+
+        def spy(*a, **kw):
+            recs.append((a[2], kw.get("role")))
+            return orig(*a, **kw)
+        commit_tdd.write_record = spy
+        try:
+            try:
+                r.verify(7)
+            except lead_run.Waiting:
+                pass
+        finally:
+            commit_tdd.write_record = orig
+        return recs
+
+    def test_rerun_while_the_builder_runs_never_rewrites_the_test_writer_record(self):
+        running = (5, {"status": "running", "agent_status": "working"})
+        self.verify_with_spy(self.runner(chain_drive(builder=[running]))[0])
+        r, d = self.runner(chain_drive(builder=[running]))
+        recs = self.verify_with_spy(r)
+        self.assertEqual(recs, [("bld", "builder")])
+        self.assertEqual([n for n in names(d) if "test-writer" in n], [])
+
+    def test_rerun_after_tests_wrong_resumes_the_second_cycle_builder_task(self):
+        running = (5, {"status": "running", "agent_status": "working"})
+        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 預期值錯"]))
+        r1, d1 = self.runner(chain_drive(builder=[wrong, running]))
+        self.verify_with_spy(r1)
+        r2, d2 = self.runner(chain_drive(builder=[running]))
+        self.verify_with_spy(r2)
+        self.assertEqual([n for n in names(d2) if "test-writer" in n], [])
+        self.assertEqual(d2.tasks["i7-codex-builder"][0], d1.tasks["i7-codex-builder"][1])
+
+
 class AcceptanceTesterTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
