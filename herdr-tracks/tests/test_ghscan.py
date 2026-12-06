@@ -68,6 +68,25 @@ class GuardedRunnerTest(unittest.TestCase):
         self.assertEqual(lines(ghscan.scan_text(src, "py")), [5])
 
 
+class CommentEvidenceTest(unittest.TestCase):
+    def test_comment_only_account_claim_is_flagged(self):
+        for claim in ("# GH_TOKEN", "# --user acct", "# env={\"GH_TOKEN\": t}"):
+            with self.subTest(claim=claim):
+                src = f'rc, out, _ = run(["gh", "repo", "view", repo])  {claim}\n'
+                self.assertEqual(lines(ghscan.scan_text(src, "py")), [1])
+
+    def test_comment_claim_in_multiline_call_is_flagged(self):
+        src = 'require(\n    run, ["gh", "pr", "view", "1"],  # GH_TOKEN\n    "msg",\n)\n'
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [2])
+
+    def test_hash_inside_string_is_not_treated_as_comment(self):
+        self.assertEqual(ghscan.scan_text('run(["gh", "api", "x#y"], env={"GH_TOKEN": t})\n', "py"), [])
+
+    def test_untokenizable_source_still_ignores_comment(self):
+        src = 'run(["gh", "pr", "list"])  # GH_TOKEN\nx = """\n'
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [1])
+
+
 class MdTest(unittest.TestCase):
     def test_fenced_call_without_account_flagged_with_line_number(self):
         md = "說明\n```\ngh api repos/o/r/issues/1\n```\n"
