@@ -57,10 +57,11 @@
 | 核准模式 | `--permission-mode <acceptEdits｜auto｜bypassPermissions｜manual｜dontAsk｜plan>` | `-a, --ask-for-approval <on-request｜never>`；`--approve-for-me`（自動審核核准請求） | `--mode <accept-edits｜auto｜plan>` |
 | 沙箱 | 未見獨立沙箱旗標 | `-s, --sandbox <read-only｜workspace-write｜danger-full-access>` | `--sandbox`（終端機限制） |
 | 略過所有核准（**本工具一律不用**） | `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` |
-| 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | 未知（沒有查到對應旗標） |
-| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request`（+ `--add-dir`） | 無 |
+| 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | `--add-dir <DIR>`（可重複；1.5.25 實查，#410） |
+| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request`（+ `--add-dir`） | 無（+ `--add-dir`） |
 
 - codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
+- agy 未帶 `--add-dir` 時，寫入工作區外（例如 `<ws>/.box`）會跳「Reason: outside workspace／Allow creation of this file?」；帶 `--add-dir <dir>` 後寫入該目錄不再提示（1.5.25 實測，#410）。
 - agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。
 
 ## reviewer 與 tester 的結果格式（#306）
