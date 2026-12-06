@@ -29,9 +29,10 @@ class DefaultBoxTest(unittest.TestCase):
     def test_default_box_under_ws_not_src(self):
         self.assertEqual(herdr_drive.default_box("/w/demo_ws"), os.path.join("/w/demo_ws", ".box"))
 
-    def test_default_box_without_ws_uses_home_cache(self):
-        self.assertEqual(herdr_drive.default_box(None), herdr_drive.BOX_DEFAULT)
-        self.assertEqual(herdr_drive.default_box(""), herdr_drive.BOX_DEFAULT)
+    def test_default_box_without_ws_is_refused(self):   # #390 移除家目錄快取的備援位置
+        for ws in (None, ""):
+            with self.subTest(ws=ws), self.assertRaises(ValueError):
+                herdr_drive.default_box(ws)
 
 
 class BoxInWorktreeTest(unittest.TestCase):

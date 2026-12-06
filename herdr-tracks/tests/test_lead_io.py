@@ -24,7 +24,7 @@ class FakeRun:
     def on(self, *prefix, rc=0, out="", seq=None):
         self.rules.append({"prefix": list(prefix), "rc": rc, "out": out, "seq": list(seq) if seq else None})
 
-    def __call__(self, cmd, env=None):
+    def __call__(self, cmd, env=None, stdin=None):   # stdin：留言內文改經 stdin 傳給 gh（#390）
         self.calls.append((list(cmd), (env or {}).get("GH_TOKEN")))
         if cmd[:3] == ["gh", "auth", "token"]:
             return (0, self.token) if cmd[-1] == self.user else (1, "no such account")
