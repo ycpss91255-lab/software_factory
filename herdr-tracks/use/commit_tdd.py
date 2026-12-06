@@ -9,7 +9,8 @@
     前者會被誤加進 commit，後者在 <ws>/src 之下，政策禁止 agent 寫入
   - 訊息先過 gates/commit_lint.py（紅、綠、整理的主旨與必填段落、issue 引用、個資）；空訊息、Merge／Revert 主旨也拒絕。
     讀一次訊息檔，檢查與提交用同一份內容（經 stdin 交給 git commit -F -，--cleanup=strip 去掉 # 註解行）
-  - 身分固定：取 pane 預設的 GIT_AUTHOR_NAME／GIT_AUTHOR_EMAIL（lead_run 以設定檔的 builder 帳號設定），
+  - 身分固定：lead_run 寫在 <ws>/.herdr-tracks/identity/i<issue>-builder.json 的身分記錄優先（#408：codex 互動模式的指令
+    可能看不到 pane 的環境變數）；沒有記錄才取 pane 預設的 GIT_AUTHOR_NAME／GIT_AUTHOR_EMAIL（lead_run 以設定檔的 builder 帳號設定），
     信箱必須是 users.noreply.github.com；作者與提交者都用這組。子行程去掉 GIT_DIR、GIT_CONFIG_*、日期等環境變數
   - 不帶 --amend、--no-verify、-a、--allow-empty；不在 agent、main、master 或 detached HEAD 上提交
   - 參數只收 --worktree 與 --message-file，不接受縮寫與其他參數
@@ -58,7 +59,29 @@ def identity(environ):
     return name, email
 
 
-def box_of(wt, run, env):
+def record_path(ws, issue):
+    """lead 寫入的 builder 身分記錄（#408）：放在 builder 不能寫的 <ws>/.herdr-tracks（政策 deny_write，codex 沙箱也不含）。"""
+    return os.path.join(ws, ".herdr-tracks", "identity", f"i{issue}-builder.json")
+
+
+def _issue_of(ws, wt):
+    rel = os.path.relpath(os.path.realpath(wt), os.path.realpath(os.path.join(ws, "worktree")))
+    first = rel.split(os.sep)[0]
+    return first if first.isdigit() else None
+
+
+def recorded_identity(ws, wt):
+    """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。"""
+    issue = _issue_of(ws, wt)
+    path = record_path(ws, issue) if issue else None
+    if not path or not os.path.lexists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        rec = json.load(f)
+    return identity({"GIT_AUTHOR_NAME": rec.get("name"), "GIT_AUTHOR_EMAIL": rec.get("email")})
+
+
+def ws_of(wt, run, env):
     rc, out, _ = run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"], env=env)
     common = os.path.realpath(out.strip()) if rc == 0 and out.strip() else ""
     src = os.path.dirname(common)
@@ -67,7 +90,7 @@ def box_of(wt, run, env):
     ws = os.path.dirname(src)
     if not _under(os.path.realpath(wt), os.path.join(ws, "worktree")):
         raise Refused("worktree 必須在 <ws>/worktree/<issue>/<slug>，不提交")
-    return os.path.join(ws, ".box")
+    return ws
 
 
 def read_message(path, box):
@@ -92,11 +115,12 @@ def read_message(path, box):
 
 
 def commit(wt, msg_file, run, environ):
-    name, email = identity(environ)
     env = {k: v for k, v in environ.items() if not _DROP.match(k)}
-    env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email,
-               GIT_TERMINAL_PROMPT="0")
-    box = box_of(wt, run, env)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    ws = ws_of(wt, run, env)
+    box = os.path.join(ws, ".box")
+    name, email = recorded_identity(ws, wt) or identity(environ)
+    env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
     rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
     branch = branch.strip() if rc == 0 else ""
