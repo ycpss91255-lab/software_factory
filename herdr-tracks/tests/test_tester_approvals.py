@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import _paths  # noqa: F401
+import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead_run  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -133,6 +134,55 @@ class BlockedRoundTest(unittest.TestCase):
         tester = next(s for s in r.steps() if s["role"] == "tester")
         self.assertIn(f"--agent {tester['name']} ", w.approve_cmd)
         self.assertIn("--role tester", w.approve_cmd)
+
+
+class TesterApprovalAuditTest(unittest.TestCase):
+    AGENT = "i7-codex-tester"
+    HASH = "0123456789abcdef"
+
+    def setUp(self):
+        self.tmp = os.path.realpath(_paths.tmpdir())
+        self.ws = os.path.join(self.tmp, "p_ws")
+        self.box = os.path.join(self.ws, ".box")
+        self.wt = os.path.join(self.ws, ".worktree", "fix-7-demo")
+        os.makedirs(self.box)
+        os.makedirs(self.wt)
+        with open(os.path.join(self.box, f"{self.AGENT}.state.json"), "w") as f:
+            json.dump({"hash": self.HASH, "phase": "submitted", "fixes": 0}, f)
+        self.audit = os.path.join(self.box, "approvals-7.jsonl")
+
+    def handle(self, dest):
+        keys = []
+
+        def herdr(*a):
+            if a[:2] == ("agent", "list"):
+                return {"result": {"agents": [{"name": self.AGENT, "pane_id": "p9"}]}}
+            if a[:2] == ("pane", "read"):
+                return {"raw": EDIT_SCREEN.format(dest=dest)}
+            if a[:2] == ("pane", "send-keys"):
+                keys.append(a[3])
+            return {}
+        ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws}
+        res = approvals.handle(approvals.policy.load(), "tester", "codex", self.AGENT, ctx, self.tmp, herdr, self.audit)
+        with open(self.audit, encoding="utf-8") as f:
+            entries = [json.loads(ln) for ln in f if ln.strip()]
+        return res, keys, entries
+
+    def test_tester_own_result_edit_approved_and_audited(self):
+        res, keys, entries = self.handle(os.path.join(self.box, f"{self.AGENT}.{self.HASH}.result.json"))
+        self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
+        self.assertEqual([(e["role"], e["type"], e["action"]) for e in entries], [("tester", "edit", "approved")])
+
+    def test_tester_other_agent_result_rejected_and_audited(self):
+        for other in ("i7-codex-builder", "i7-codex-review-spec", "i7-claude-tester"):
+            res, keys, entries = self.handle(os.path.join(self.box, f"{other}.{self.HASH}.result.json"))
+            self.assertEqual((res["action"], keys), ("rejected", ["esc"]), (other, res))
+            self.assertEqual((entries[-1]["role"], entries[-1]["action"], entries[-1]["rule"]),
+                             ("tester", "rejected", "control_file"), other)
+
+    def test_tester_other_round_result_rejected(self):
+        res, keys, _ = self.handle(os.path.join(self.box, f"{self.AGENT}.ffffffffffffffff.result.json"))
+        self.assertEqual((res["action"], keys), ("rejected", ["esc"]), res)
 
 
 if __name__ == "__main__":
