@@ -40,6 +40,8 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
     def gh(args, acct, pm):
         if args[:2] == ["repo", "view"] and "isFork" in args[-1]:
             return 1, "", "not found"   # fork 不再是需求（#112）；若還有人查，視為找不到
+        if args[:2] == ["repo", "view"] and "defaultBranchRef" in args:
+            return 0, "main", ""   # 真的 gh 帶 --jq 只輸出分支名；預檢以此決定整合分支（#404）
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
         if args[:1] == ["api"] and args[1:2] != ["-i"]:   # #96 合併方式與 main 保護（唯讀 GET）
