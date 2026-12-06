@@ -238,6 +238,38 @@ class RefuseTest(Base):
 
 
 @unittest.skipUnless(shutil.which("git"), "需要 git")
+class IdentityRecordTest(Base):
+    """身分記錄（#408）：codex 互動模式的指令可能看不到 pane 的 GIT_AUTHOR_*（指令由共用的 app-server daemon 執行）。
+    lead 在 builder 不能寫的 <ws>/.herdr-tracks/identity/i<issue>-builder.json 記下身分與設定檔路徑；
+    commit_tdd 以記錄為準，並與設定檔的 builder 帳號比對；環境變數只做一致性檢查。"""
+    NOENV = {"PATH": "/usr/bin"}
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.write(os.path.join(self.ws, "cfg.toml"), '[forge.accounts]\nbuilder = "builder-a"\n')
+        self.rec = os.path.join(self.ws, ".herdr-tracks", "identity", "i303-builder.json")
+        self.record()
+
+    def record(self, **over):
+        d = {"login": NAME, "name": NAME, "email": EMAIL, "config": self.cfg}
+        d.update(over)
+        os.makedirs(os.path.dirname(self.rec), exist_ok=True)
+        self.write(self.rec, json.dumps(d))
+
+    def test_env_missing_commits_with_recorded_identity(self):
+        run = FakeRun(self.ws)
+        rc, out, err = self.run_main(run, environ=self.NOENV)
+        self.assertEqual(rc, 0, out + err)
+        [c] = run.commits()
+        for k, v in (("GIT_AUTHOR_NAME", NAME), ("GIT_AUTHOR_EMAIL", EMAIL), ("GIT_COMMITTER_NAME", NAME),
+                     ("GIT_COMMITTER_EMAIL", EMAIL)):
+            self.assertEqual(c["env"][k], v)
+
+    def test_matching_env_still_commits(self):
+        rc, out, err = self.run_main(FakeRun(self.ws), environ=IDENT)
+        self.assertEqual(rc, 0, out + err)
+
+
 class RealGitTest(unittest.TestCase):
     """真實 git：<ws>/src 主 repo、<ws>/worktree/303/x 的 linked worktree，多行紅綠訊息經腳本提交。"""
 
