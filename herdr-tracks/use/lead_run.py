@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)   # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
@@ -417,6 +418,9 @@ class Runner:
             # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
             gname, gemail = self.builder_identity()
             argv += ["--git-name", gname, "--git-email", gemail]
+            # codex 互動模式的指令可能看不到 pane 的環境變數（#408）：另寫 builder 不能寫的身分記錄，commit_tdd.py 以它為準
+            if self.config:
+                commit_tdd.write_record(self.ws, self.n, self.acct.get("builder"), gname, gemail, self.config)
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]
