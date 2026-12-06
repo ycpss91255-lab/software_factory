@@ -1,5 +1,6 @@
 """Enter 預設的 CLI 與真 pty 端到端（#290）：真 TTY 的 Enter 採 y、n、s、亂打重問、最終確認 Enter、高風險 Enter 被拒；
-agent 環境與非 TTY 仍被拒；--apply --yes 規則不變。以子行程執行 run_with_enter_demo.py（內建程式沒有注入入口）。"""
+agent 環境與非 TTY 仍被拒；--apply --yes 規則不變。以子行程執行 run_with_enter_demo.py（內建程式沒有注入入口）。
+預設流程改為一次確認（#400）後，逐項流程的測試先輸入 e（ITEMWISE）進入逐項流程，斷言不變。"""
 import os
 import pty
 import select
@@ -11,6 +12,7 @@ import unittest
 from init_helpers import WsCase, snapshot
 
 TOOL = os.path.join(os.path.dirname(__file__), "run_with_enter_demo.py")
+ITEMWISE = "e\n"        # 一次確認畫面（#400）輸入 e 進入逐項流程
 
 
 def env_with(extra=None):
@@ -56,7 +58,7 @@ class Base(WsCase):
 
 class PtyTest(Base):
     def test_enter_takes_y_for_the_item_and_for_the_final_confirmation(self):
-        rc, out = run_pty(self.args(), "\n\n")
+        rc, out = run_pty(self.args(), ITEMWISE + "\n\n")
         self.assertEqual(rc, 0, out)
         self.assertIn("[Y/n/s]", out)
         self.assertIn("[Y/n]", out)
@@ -64,10 +66,10 @@ class PtyTest(Base):
 
     def test_n_and_s_leave_it_missing_with_exit_3_and_garbage_is_asked_again(self):
         for ans in ("n\n", "s\n"):
-            rc, out = run_pty(self.args(), ans)
+            rc, out = run_pty(self.args(), ITEMWISE + ans)
             self.assertEqual(rc, 3, out)
             self.assertFalse(self.has("enter_plain.txt"))
-        rc, out = run_pty(self.args(), "maybe\n\n\n")
+        rc, out = run_pty(self.args(), ITEMWISE + "maybe\n\n\n")
         self.assertEqual(rc, 0, out)
         self.assertIn("Please enter y, n or s", out)
         self.assertTrue(self.has("enter_plain.txt"))
@@ -88,7 +90,7 @@ class PtyTest(Base):
         rc, out = run_pty(self.args("enter-hard"), "\n\ns\n")           # Enter 被拒重問，最後跳過；不寫入
         self.assertEqual(rc, 3, out)
         self.assertFalse(self.has("enter_hard.txt"))
-        rc, out = run_pty(self.args("enter-risky"), "i-agree\n\n")
+        rc, out = run_pty(self.args("enter-risky"), "i-agree\n" + ITEMWISE + "i-agree\n\n")
         self.assertEqual(rc, 0, out)
         self.assertTrue(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings", "risky_consent.json")))
 
