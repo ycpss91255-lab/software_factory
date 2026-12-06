@@ -39,26 +39,29 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 流程：
 
-1. 列出要信任的路徑：`<name>_ws`、`<name>_ws/src`（lead 的工作目錄）與每個 `worktree/<issue>/<slug>`。**信任不涵蓋子資料夾**（#168 試跑實測：claude 對上層 `<name>_ws` 已有記錄，在 `src` 啟動仍會詢問），所以每個新 worktree 都要各自信任，不能只信任上層。
+1. 要信任的路徑只有 `<name>_ws` 與 `<name>_ws/src`（lead 的工作目錄）。claude 與 codex 的信任以 **git repo 根**為單位（#168、#389 實測）：信任 `src` 就涵蓋它的所有 linked worktree，但信任上層 `<name>_ws` 不涵蓋 `src`（git repo 另算）。所以這兩個 CLI 不逐一寫入 worktree；agy 見下方「每個 worktree 各自信任」。
 2. 先 dry-run：`python3 herdr-tracks/shared/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
-3. 問使用者是否同意；同意才加 `--apply`。寫入前備份為 `<檔>.bak-<時間>`、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
+3. 問使用者是否同意；同意才加 `--apply`。寫入前備份到工作區內的 `<ws>/.herdr-tracks/backups/<設定檔名>.bak-<時間>`（不留在家目錄，#389；所以 `--apply` 一定要給 `--ws`）、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
 4. 不寫任何 token，工具只動信任相關的鍵。
+5. 實際寫入的位置記在 `<ws>/.herdr-tracks/init.json` 的 `trust` 項目（`paths: [<ws>, <ws>/src]`，項目 v2）。
+
+**信任範圍的強制方式（#389）：** init 只寫 `<ws>` 與 `<ws>/src` 並記進 `init.json`；該工作區已有多餘的紀錄（claude、codex 在 `<ws>` 之下除了 `src` 的任何紀錄，agy 除了 `worktree/<issue>/<slug>` 以外的紀錄）時，trust 項目為 conflict，init 不自動刪除，由使用者以 `trust.py --remove` 移除後重跑。`preflight.py` 的「信任範圍」列比對同樣的規則，並確認 `init.json` 記錄了這兩筆；手動加 worktree 紀錄或刪掉 `init.json` 的紀錄，預檢都會失敗。
 
 **角色分權（#180）：** 信任記錄的寫入權限依角色分開，與你同意的範圍一一對應（範圍定義在政策檔 `[trust]`，`policy.decide_trust` 判定）：
 
 | 角色 | 可信任的路徑 | 方式 |
 |---|---|---|
 | owner（init，一次性同意） | `<name>_ws` 與 `<name>_ws/src` | `trust.py --role init --ws <ws> --path …`，預設 dry-run，`--apply` 才寫入 |
-| issue lead | 自己建立的 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層；舊結構的 `.worktree/<名稱>` 只能移除記錄，不能再寫入） | `worktree-add.sh` 與 `cleanup.py` 以 `--role lead` 呼叫；不可動 `src` 與工作區根 |
+| issue lead | 自己建立的 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層；只寫 agy，claude、codex 由 `src` 涵蓋而略過，#389；舊結構的 `.worktree/<名稱>` 只能移除記錄，不能再寫入） | `worktree-add.sh` 與 `cleanup.py` 以 `--role lead` 呼叫；不可動 `src` 與工作區根 |
 | coordinator、builder、tester、reviewer、researcher | 無 | 一律拒絕（結束碼 2） |
 
-沒給 `--role` 且沒給 `--auto-config` 時視為 owner 手動執行（舊行為，不限路徑）；`--auto-config` 一律以 lead 執行；`--role init`、`--role lead` 需要 `--ws`（或 `--auto-config` 設定檔的 `[workspace] ws_dir`）。lead 啟動前 `lead_run.py` 會確認 `src` 已信任，沒信任就回報 blocked（`reason=trust_folder`）並指向 init 補法，不自己寫。這是政策層的輔助防線，真正的隔離由 docker 沙箱（#154）提供。
+沒給 `--role` 且沒給 `--auto-config` 時視為 owner 手動執行（舊行為，不限路徑，但 `--apply` 仍要 `--ws` 決定備份位置）；`--auto-config` 一律以 lead 執行；`--role init`、`--role lead` 需要 `--ws`（或 `--auto-config` 設定檔的 `[workspace] ws_dir`）。lead 啟動前 `lead_run.py` 會確認 `src` 已信任，沒信任就回報 blocked（`reason=trust_folder`）並指向 init 補法，不自己寫。這是政策層的輔助防線，真正的隔離由 docker 沙箱（#154）提供。
 
-**每個 worktree 各自信任（#168）：** 在設定檔 `[trust]` 設 `auto_worktrees = true`，代表你同意工具在 `roots`（預設整個 `<name>_ws`，#180）之下建立 worktree 時，對該 worktree 路徑自動寫入信任記錄。做法：
+**每個 worktree 各自信任（#168；#389 起只有 agy）：** 在設定檔 `[trust]` 設 `auto_worktrees = true`，代表你同意工具在 `roots`（預設整個 `<name>_ws`，#180）之下建立 worktree 時，對該 worktree 路徑自動寫入信任記錄。做法：
 - 建立 worktree 前設定 `HERDR_TRACKS_CONFIG=<設定檔路徑>`，`worktree-add.sh` 建好後呼叫 `trust.py --auto-config`；`auto_worktrees` 預設 false，沒開就不寫，只提示「此路徑尚未信任」。
 - 路徑不在 `roots` 之下（含 `..` 逃逸）一律拒絕；寫前備份、冪等；失敗只警告，不影響 worktree 建立。
 - 清理時（`cleanup.py --trust-script`）移除該 worktree 的信任記錄（精確比對，不動上層與其他路徑）。
-- codex 與 agy 是否涵蓋子資料夾尚未實測；先一律假設不涵蓋（和 claude 相同的嚴格比對）。實測步驟：對一個已信任上層的新子路徑啟動該 CLI，看是否仍詢問。
+- 實測紀錄（#389）：codex（0.173.0）以拋棄式 `CODEX_HOME` 加假 API key 互動啟動，信任 `src` 後在 linked worktree 不再詢問，提示也寫明信任會套用到 repo 根；信任 `<ws>` 時在 `src` 與 worktree 仍會詢問。agy（1.5.25）登入畫面先於信任提示，設定目錄只能靠覆寫 `HOME` 搬移，無法在不碰真實全域狀態下實測，所以 agy 維持逐一寫入 worktree、清理時移除；claude、codex 不寫 worktree，清理時仍會移除舊版留下的 worktree 紀錄。
 
 **無法預先信任時：** 沒有找到各 CLI 可預先信任的命令列旗標（`--add-dir` 是授權額外目錄，不等於信任）。若仍遇到提示，由 driver 偵測 pane 內的信任提示並以 blocked（exit code 3）回報，**不自動按鍵確認**，由使用者決定。
 
@@ -253,7 +256,7 @@ agent 自行判斷（#305）的原則來源是目標 repo 的 `AGENTS.md`。layo
 - **init 不寫 repo**：缺少時提示用 PR 補上（一份 `AGENTS.md`＋`CLAUDE.md` 符號連結），再重跑 init。強制方式：項目是 `manual_only`，missing 時動作是「需手動處理」，`init.run`（含 `--apply --yes`）與互動模式都不 apply、不詢問 y/n，結束碼不因它變成寫入失敗；`apply` 本身也拒絕。
 - **雜湊記錄**：done 時 init 把 `AGENTS.md` 的 `sha256:<hex>` 記在 `init.json` 該項目的 `fingerprint` 欄位（選填欄位，舊標記沒有也合法；有但不是非空字串視為無效記錄）。內容改變後重跑 init 會更新雜湊與完成時間。
 - **use 預檢**：`use_check.py` 讀目前 `AGENTS.md` 的雜湊與記錄比對；內容改變、或不再符合上述規則時**只警告、不擋下**，提示檢視新原則後重跑 init 重新確認。沒有記錄雜湊時不比對。use 預檢仍然唯讀，不寫回 `init.json`（記錄只由 init 寫入）。
-- **版本契約**：新增必備項目 `agents-md`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.4.0；舊標記沒有這一項，use 預檢會擋下，目標 repo 沒有 `AGENTS.md` 時要先以 PR 補上再重跑 init。
+- **版本契約**：新增必備項目 `agents-md`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.4.0（#389 的 trust 項目 v2 再升為 0.5.0：舊標記沒有 `paths`，要重跑 init）；舊標記沒有這一項，use 預檢會擋下，目標 repo 沒有 `AGENTS.md` 時要先以 PR 補上再重跑 init。
 - **不含**：`AGENTS.md` 的內容品質（只檢查存在、非空與連結）。
 
 ## use 預檢（#251）

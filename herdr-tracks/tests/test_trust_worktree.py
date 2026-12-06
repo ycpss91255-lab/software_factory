@@ -6,7 +6,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import trust  # noqa: E402
-from test_trust import AGY, CLAUDE, CODEX, mkhome, read, write  # noqa: E402
+from test_trust import AGY, CLAUDE, CODEX, bk, mkhome, read, write  # noqa: E402
 
 WS = "/w/proj_ws"
 WT = "/w/proj_ws/worktree/1/feat"
@@ -37,25 +37,26 @@ class RemoveTest(unittest.TestCase):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"theme": "x", "projects": {
             WT: {"hasTrustDialogAccepted": True, "history": [1]}, WT2: {"hasTrustDialogAccepted": True}}}))
-        done = trust.unapply(h, WT, ["claude"], stamp="S1")
+        done = trust.unapply(h, WT, ["claude"], stamp="S1", backup_dir=bk(h))
         self.assertEqual(done, [os.path.join(h, CLAUDE)])
         d = json.loads(read(h, CLAUDE))
         self.assertEqual(d["theme"], "x")
         self.assertNotIn("hasTrustDialogAccepted", d["projects"][WT])
         self.assertEqual(d["projects"][WT]["history"], [1])
         self.assertTrue(d["projects"][WT2]["hasTrustDialogAccepted"])
-        self.assertTrue(os.path.exists(os.path.join(h, CLAUDE + ".bak-S1")))
+        self.assertTrue(os.path.exists(os.path.join(bk(h), os.path.basename(CLAUDE) + ".bak-S1")))   # 備份放工作區內（#389）
+        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE + ".bak-S1")))
 
     def test_remove_claude_drops_empty_entry(self):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"projects": {WT: {"hasTrustDialogAccepted": True}}}))
-        trust.unapply(h, WT, ["claude"], stamp="S")
+        trust.unapply(h, WT, ["claude"], stamp="S", backup_dir=bk(h))
         self.assertNotIn(WT, json.loads(read(h, CLAUDE))["projects"])
 
     def test_remove_codex_block_only_for_that_path(self):
         h = mkhome()
         write(h, CODEX, f'model = "m"\n\n[projects."{WT}"]\ntrust_level = "trusted"\n\n[projects."{WT2}"]\ntrust_level = "trusted"\n')
-        trust.unapply(h, WT, ["codex"], stamp="S")
+        trust.unapply(h, WT, ["codex"], stamp="S", backup_dir=bk(h))
         text = read(h, CODEX)
         self.assertNotIn(WT + '"', text)
         self.assertIn(WT2, text)
@@ -64,7 +65,7 @@ class RemoveTest(unittest.TestCase):
     def test_remove_agy_entry(self):
         h = mkhome()
         write(h, AGY, json.dumps({"trustedWorkspaces": [WT, WT2], "k": 1}))
-        trust.unapply(h, WT, ["agy"], stamp="S")
+        trust.unapply(h, WT, ["agy"], stamp="S", backup_dir=bk(h))
         d = json.loads(read(h, AGY))
         self.assertEqual(d["trustedWorkspaces"], [WT2])
         self.assertEqual(d["k"], 1)
@@ -72,15 +73,15 @@ class RemoveTest(unittest.TestCase):
     def test_remove_does_not_touch_parent_record(self):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
-        self.assertEqual(trust.unapply(h, WT, ["claude"], stamp="S"), [])
+        self.assertEqual(trust.unapply(h, WT, ["claude"], stamp="S", backup_dir=bk(h)), [])
         self.assertTrue(json.loads(read(h, CLAUDE))["projects"][WS]["hasTrustDialogAccepted"])
-        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE + ".bak-S")))
+        self.assertFalse(os.path.exists(bk(h)))
 
     def test_remove_unparseable_is_refused(self):
         h = mkhome()
         write(h, CLAUDE, "{not json")
         with self.assertRaises(ValueError):
-            trust.unapply(h, WT, ["claude"], stamp="S")
+            trust.unapply(h, WT, ["claude"], stamp="S", backup_dir=bk(h))
         self.assertEqual(read(h, CLAUDE), "{not json")
 
 
@@ -110,8 +111,9 @@ class AutoWorktreeTest(unittest.TestCase):
         c = self.cfg(f'[workspace]\nws_dir = "{WS}"\n[trust]\nauto_worktrees = true\n')
         rc, _ = self.run_main(["--path", WT, "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
-        self.assertEqual(trust.state("claude", h, WT, strict=True), "trusted")
         self.assertEqual(trust.state("agy", h, WT, strict=True), "trusted")
+        for k in trust.REPO_SCOPED:     # claude、codex 由 src 的信任涵蓋 worktree，不逐一寫入（#389）
+            self.assertEqual(trust.state(k, h, WT, strict=True), "untrusted", k)
 
     def test_on_rejects_path_outside_roots(self):
         h = mkhome()
@@ -128,10 +130,11 @@ class AutoWorktreeTest(unittest.TestCase):
 
     def test_custom_roots_and_kinds(self):
         h = mkhome()
-        c = self.cfg('[workspace]\nws_dir = "/r"\n[trust]\nauto_worktrees = true\nroots = ["/r/worktree"]\nkinds = ["claude"]\n')
+        c = self.cfg('[workspace]\nws_dir = "/r"\n[trust]\nauto_worktrees = true\nroots = ["/r/worktree"]\nkinds = ["agy", "claude"]\n')
         rc, _ = self.run_main(["--path", "/r/worktree/9/a", "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
-        self.assertEqual(trust.state("claude", h, "/r/worktree/9/a", strict=True), "trusted")
+        self.assertEqual(trust.state("agy", h, "/r/worktree/9/a", strict=True), "trusted")
+        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))     # claude 不寫 worktree（#389）
         self.assertFalse(os.path.exists(os.path.join(h, ".codex")))
 
     def test_remove_flag_dry_run_then_apply(self):
@@ -141,9 +144,15 @@ class AutoWorktreeTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [WT])
         rc, _ = self.run_main(["--path", WT, "--home", h, "--remove", "--kinds", "agy", "--apply"])
+        self.assertEqual(rc, 2)                         # 沒有 --ws 就沒有工作區內的備份位置，拒絕（#389）
+        self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [WT])
+        ws = os.path.join(_paths.tmpdir(), "proj_ws")
+        wt = ws + "/worktree/1/feat"
+        write(h, AGY, json.dumps({"trustedWorkspaces": [wt]}))
+        rc, _ = self.run_main(["--path", wt, "--home", h, "--role", "lead", "--ws", ws, "--remove", "--kinds", "agy", "--apply"])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [])
-
+        self.assertTrue(os.listdir(trust.backup_dir(ws)))
 
 if __name__ == "__main__":
     unittest.main()

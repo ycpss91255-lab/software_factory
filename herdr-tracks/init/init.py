@@ -58,6 +58,7 @@ class Status:
     detail: str = ""
     diff: str = ""
     fingerprint: str = ""      # optional content fingerprint of a done item (#333); init records it in the marker entry, the use preflight compares it
+    paths: tuple = ()          # optional paths a done item wrote outside ws (#389: trust locations); init records them in the marker entry, preflight compares them
 
 
 @dataclasses.dataclass
@@ -226,14 +227,18 @@ def _next_marker(prev, rows, now):
     for r in rows:
         old = prev["items"].get(r["name"])
         fp = (r.get("fingerprint") or None) if r["state"] == "done" else None
+        paths = list(r.get("paths") or ()) if r["state"] == "done" else []
         if r["state"] == "done":
-            same = old and old["state"] == "done" and old["version"] == r["version"] and old.get("fingerprint") == fp
+            same = old and old["state"] == "done" and old["version"] == r["version"] and old.get("fingerprint") == fp \
+                and old.get("paths", []) == paths
             done_at = old["completed_at"] if same else now
         else:
             done_at = None
         items[r["name"]] = {"version": r["version"], "state": r["state"], "completed_at": done_at}
         if fp:
             items[r["name"]]["fingerprint"] = fp
+        if paths:
+            items[r["name"]]["paths"] = paths
     return {"schema": SCHEMA, "skill_version": skill_version(), "items": items}
 
 
@@ -285,7 +290,8 @@ def _action(item, st):
 
 def _row(item, st):
     return {"name": item.name, "version": item.version, "state": st.state, "detail": st.detail, "diff": st.diff,
-            "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint}
+            "question": item.question, "action": _action(item, st), "fingerprint": st.fingerprint,
+            "paths": list(st.paths)}
 
 
 def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, only=None, now=None, apply_only=None):
@@ -330,7 +336,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         except Exception as e:  # noqa: BLE001  one failed item does not affect the others, but it must be reported
             row["action"], row["detail"], plan["failed"] = "failed", tr("init.write_failed", error=e), True
         st = evaluate(item, ctx)
-        row["state"], row["diff"], row["fingerprint"] = st.state, st.diff, st.fingerprint
+        row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
     nxt = _next_marker(prev, rows, now)

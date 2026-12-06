@@ -435,6 +435,9 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=N
     for k in sorted(kinds):
         if k not in trust.KINDS:
             continue
+        if is_wt_root and k in trust.REPO_SCOPED:   # 信任以 git repo 為單位，src 涵蓋 worktree（#389）
+            add(True, f"{label}：{k}", f"{ws}：由 src 的信任涵蓋（以 git repo 為單位），不逐一寫入 worktree")
+            continue
         st = trust.state(k, home, ws, strict=True)
         if st == "unknown":
             add(True, f"{label}：{k}", "無法判定（設定檔無法解析）")
@@ -451,6 +454,30 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=N
             f"python3 herdr-tracks/shared/trust.py {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
             if init_ws else
             f"python3 herdr-tracks/shared/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
+
+
+def check_trust_scope(add, ws, kinds, home):
+    """信任範圍（#389）；唯讀。init.json 的 trust 項目須記錄 [<ws>, <ws>/src]；全域設定不得有該工作區多餘的紀錄
+    （claude、codex 由 src 涵蓋 worktree，任何其他紀錄都多餘；agy 另允許 <ws>/worktree/<issue>/<slug>）。"""
+    import init_contract
+    import trust
+    want = trust.ws_targets(ws)
+    entry = init_contract.load_marker(ws)["items"].get("trust") or {}
+    got = entry.get("paths")
+    add(got == want, "信任範圍：init.json 紀錄",
+        "、".join(want) if got == want else f"init.json 的 trust 項目記錄 {got or '（沒有）'}，應為 {want}",
+        f"在終端機重跑 init（python3 herdr-tracks/init/init.py --ws {ws}），由 init 寫入信任並記錄位置")
+    for k in sorted(kinds):
+        if k not in trust.KINDS:
+            continue
+        try:
+            extra = trust.stray(k, home, ws)
+        except (ValueError, OSError):
+            add(True, f"信任範圍：{k}", "無法判定（設定檔無法解析）")
+            continue
+        add(not extra, f"信任範圍：{k}", "只有工作區根與 src" if not extra else f"多餘的信任紀錄：{'、'.join(extra)}",
+            f"python3 herdr-tracks/shared/trust.py --role lead --ws {ws} --path <多餘的路徑> --kinds {k} --remove --apply"
+            "（worktree 與舊 .worktree 路徑；其他路徑請手動從該 CLI 的設定檔刪除）")
 
 
 def check_language(add, cfg):
@@ -599,6 +626,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")
         check_trust(add, os.path.join(wsd, wtlayout.NEW_DIR), need, os.path.expanduser("~"),
                     auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
+        check_trust_scope(add, wsd, need, os.path.expanduser("~"))
     # forge
     f = cfg.get("forge", {})
     # 相對角色（如 builder 對 tester／reviewer）必須是不同帳號；回退到 supervisor 造成的相同也會被偵測

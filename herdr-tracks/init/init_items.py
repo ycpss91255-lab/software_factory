@@ -25,7 +25,7 @@ from init_i18n import tr  # noqa: E402
 
 
 def _targets(ws):
-    return [ws, os.path.join(ws, "src")]
+    return trust.ws_targets(ws)      # only ws and ws/src (#389): claude and codex cover worktrees through src
 
 
 def _authorized(ws, path):
@@ -43,6 +43,9 @@ def _changes(ctx):
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
                 raise ValueError(tr("items.trust_unparsable", kind=k))
         out += trust.plan(ctx.home, path, list(trust.KINDS))
+    extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
+    if extra:                                      # extra records of this workspace (#389): init does not remove them, the user does
+        raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
     return out
 
 
@@ -52,13 +55,13 @@ def trust_check(ctx):
     except (ValueError, init.InitError) as e:      # a settings file cannot be parsed or is outside the init role's scope: leave it to the user, do not write
         return init.Status("conflict", tr("items.trust_conflict", error=e))
     if not ch:
-        return init.Status("done", tr("items.trust_done"))
+        return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))   # recorded in init.json (#389)
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)    # the preview must show the settings file and content that will actually be written
     return init.Status("missing", "; ".join(f"{c['kind']}: {c['path']}" for c in ch), diff)
 
 
 def trust_apply(ctx):
-    trust.apply(ctx.home, _changes(ctx))
+    trust.apply(ctx.home, _changes(ctx), backup_dir=trust.backup_dir(ctx.ws))   # backups stay inside the workspace (#389)
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
