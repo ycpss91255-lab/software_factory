@@ -10,6 +10,7 @@ from unittest import mock
 import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
+import lead  # noqa: E402
 import lead_run  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 
@@ -183,6 +184,12 @@ class TesterApprovalAuditTest(unittest.TestCase):
     def test_tester_other_round_result_rejected(self):
         res, keys, _ = self.handle(os.path.join(self.box, f"{self.AGENT}.ffffffffffffffff.result.json"))
         self.assertEqual((res["action"], keys), ("rejected", ["esc"]), res)
+
+
+class LeadPromptTest(unittest.TestCase):
+    def test_prompt_tells_lead_to_run_every_approve_cmd(self):
+        p = lead.prompt(7, "/c.toml", cmd="python3 lead_run.py --issue 7")
+        self.assertIn("approve_cmds", p)
 
 
 if __name__ == "__main__":
