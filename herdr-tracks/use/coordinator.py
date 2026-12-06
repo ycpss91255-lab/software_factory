@@ -48,7 +48,9 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     """開 `i<n>` tab 並啟動該 issue 的 lead；prompt 只含 issue 編號。
     lead 的根 pane 由 team_layout 建立（#271），之後 agent 一律在該 pane 內啟動。"""
     import herdr_drive
+    import lead
     import team_layout
+    cwd = lead.require_src_cwd(cwd)   # lead 在 <ws>/src 啟動（#388）
     pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                    machine=machine, cwd=cwd, run=run)["pane_id"]
     # 關閉提示建議（#356）；遠端不帶（PowerShell 可能吃掉 JSON 引號，claude 會直接結束），見 herdr_drive.NO_SUGGEST_ARGS
@@ -815,7 +817,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
-            name = launcher(a.issue, a.config, a.workspace, a.cwd, gh_user, cmd=cmd, box=_team_box(a), coordinator=coord)
+            # lead 的 pane 一律在 <ws>/src（#388，skill 由 repo 內 .claude/skills 提供）；--cwd 只交給 lead_run 給 reviewer／tester
+            name = launcher(a.issue, a.config, a.workspace, os.path.join(a.ws, "src"), gh_user, cmd=cmd, box=_team_box(a),
+                            coordinator=coord)
         except Exception as e:  # noqa: BLE001  啟動失敗一律走同一條路：記錄、清理、固定結束碼
             reason, hint = classify_failure(str(e))
             try:   # 先讀 pane 再關閉（#177）；讀不到就保留通用原因

@@ -23,7 +23,7 @@
 ## TDD 與測試
 
 - 改到行為的 PR 必須有紅燈證據（測試指令與修正前的失敗輸出）才合併，記錄方式見下條；只改文件或註解的 PR 不需要（#82、#9）。
-- 紅綠分開 commit：每個行為先 commit 會失敗的測試（`test(<scope>): red — …`），再 commit 讓它通過的最小實作（`feat|fix(<scope>): …`，本文附 `Red: <紅 SHA>`）；證據寫在各 commit 訊息本文，PR 描述只放 commit 對照表。此條取代 #82 規則 4（測試與實作同一 commit、PR 附 Red evidence）（#226、`herdr-tracks/skills/tdd-workflow/references/rules.md`）。
+- 紅綠分開 commit：每個行為先 commit 會失敗的測試（`test(<scope>): red — …`），再 commit 讓它通過的最小實作（`feat|fix(<scope>): …`，本文附 `Red: <紅 SHA>`）；證據寫在各 commit 訊息本文，PR 描述只放 commit 對照表。此條取代 #82 規則 4（測試與實作同一 commit、PR 附 Red evidence）（#226、`.agents/skills/tdd-workflow/references/rules.md`）。
 - 紅燈必須實際執行，並確認是因預期行為缺失而失敗；環境故障、編譯錯誤或工具問題不能當成紅燈證據（#9）。
 - 垂直切片：一次一個測試對應一個實作，紅→綠反覆循環，不先寫完所有測試再寫實作；紅燈時只寫剛好讓測試通過的程式碼，綠燈後才重構（#9）。
 - 測試描述行為，只經由公開介面驗證；重構與行為變更分開提交（#9）。

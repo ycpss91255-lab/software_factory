@@ -22,16 +22,16 @@ def chain(*paths):
 
 class DocsWhitelistTest(unittest.TestCase):
     def test_pure_docs_still_skip(self):
-        for p in ("herdr-tracks/skills/tdd-workflow/references/gates.md", "herdr-tracks/README.md", "README.md",
-                  "worktree-tools/README.md", "herdr-tracks/skills/tdd-workflow/SKILL.md", "LICENSE", ".gitignore"):
+        for p in (".agents/skills/tdd-workflow/references/gates.md", "herdr-tracks/README.md", "README.md",
+                  "worktree-tools/README.md", ".agents/skills/tdd-workflow/SKILL.md", "LICENSE", ".gitignore"):
             with self.subTest(path=p):
                 self.assertEqual(chain(p), "skip")
 
     def test_runtime_assets_need_chain(self):
         for p in ("herdr-tracks/init/i18n/en.toml", "herdr-tracks/policy.default.toml",
-                  "herdr-tracks/skills/tdd-workflow/templates/pr.md",
-                  "herdr-tracks/skills/tdd-workflow/templates/commit-red.txt",
-                  "herdr-tracks/skills/tdd-workflow-init/templates/github/pull_request_template.md"):
+                  ".agents/skills/tdd-workflow/templates/pr.md",
+                  ".agents/skills/tdd-workflow/templates/commit-red.txt",
+                  ".agents/skills/tdd-workflow-init/templates/github/pull_request_template.md"):
             with self.subTest(path=p):
                 self.assertEqual(chain(p), "fail")
 
@@ -41,13 +41,13 @@ class DocsWhitelistTest(unittest.TestCase):
                 self.assertEqual(chain(p), "fail")
 
     def test_bypass_renamed_to_txt(self):
-        for p in ("herdr-tracks/init/i18n/en.txt", "notes.txt", "herdr-tracks/skills/tdd-workflow/references/x.txt"):
+        for p in ("herdr-tracks/init/i18n/en.txt", "notes.txt", ".agents/skills/tdd-workflow/references/x.txt"):
             with self.subTest(path=p):
                 self.assertEqual(chain(p), "fail")
 
     def test_bypass_program_under_references(self):
-        self.assertEqual(chain("herdr-tracks/skills/tdd-workflow/references/run.py"), "fail")
-        self.assertEqual(chain("herdr-tracks/skills/tdd-workflow/references/sub/a.md"), "fail")
+        self.assertEqual(chain(".agents/skills/tdd-workflow/references/run.py"), "fail")
+        self.assertEqual(chain(".agents/skills/tdd-workflow/references/sub/a.md"), "fail")
 
     def test_mixed_pr_needs_chain(self):
         self.assertEqual(chain("herdr-tracks/README.md", "herdr-tracks/init/i18n/zh_TW.toml"), "fail")

@@ -17,8 +17,11 @@ PATTERNS = {
 }
 
 
+SKILLS = os.path.abspath(os.path.join(ROOT, "..", ".agents", "skills"))   # skill 文件搬到 repo 的 .agents/skills（#388），一併掃描
+
+
 def tracked_files():
-    for base, dirs, files in os.walk(ROOT):
+    for base, dirs, files in (x for top in (ROOT, SKILLS) for x in os.walk(top)):
         dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")]
         for f in files:
             p = os.path.join(base, f)

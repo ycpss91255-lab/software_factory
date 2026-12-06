@@ -82,7 +82,7 @@ class LaunchPathsTest(unittest.TestCase):
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
             return {}
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
+            lead.launch(7, "cfg.toml", "ws1", "/w/src", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
         start = next(x for x in calls if x[:2] == ("agent", "start"))
         self.assertTrue(settings_off(start[start.index("--") + 1:]), start)
 
@@ -98,7 +98,7 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w", kind=kind, box=box)
+            coordinator.dispatch(7, run, cwd="/w/src", kind=kind, box=box)
         return calls
 
     def test_coordinator_dispatch_claude(self):
@@ -118,7 +118,7 @@ class LaunchPathsTest(unittest.TestCase):
                 return 0, '{"result":{"tab":{"tab_id":"t1"},"root_pane":{"pane_id":"p1"}}}'
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="C:/w", machine="win", box=box)
+            coordinator.dispatch(7, run, cwd="C:/w/src", machine="win", box=box)
         start = next(c for c in calls if c[2:4] == ["agent", "start"])
         self.assertNotIn("--settings", start)
 
@@ -249,9 +249,9 @@ class ClearInputTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep"):
                 if dialog:
                     with self.assertRaises(RuntimeError):
-                        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
+                        lead.launch(7, "cfg.toml", "ws1", "/w/src", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
                 else:
-                    lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
+                    lead.launch(7, "cfg.toml", "ws1", "/w/src", "acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
             f = [list(c) for c in calls if c[:2] in (("agent", "send-keys"), ("agent", "prompt"))]
             if dialog:
                 self.assertEqual(f, [])
@@ -275,7 +275,7 @@ class ClearInputTest(unittest.TestCase):
                 state["lines"] = []
             return 0, "{}"
         with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep"):
-            coordinator.dispatch(7, run, cwd="/w", box=box)
+            coordinator.dispatch(7, run, cwd="/w/src", box=box)
             state["lines"] = ["又一段"]
             coordinator.forward_reply(7, "選 B", run, machine="M")
             f = [c for c in calls if "send-keys" in c or "prompt" in c]

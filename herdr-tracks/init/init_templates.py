@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""init creates the issue and PR templates in the target repo (#228). The template source is skills/tdd-workflow-init/templates/github/ (three YAML issue forms,
+"""init creates the issue and PR templates in the target repo (#228). The template source is .agents/skills/tdd-workflow-init/templates/github/ (three YAML issue forms,
 config.yml, pull_request_template.md); the destination is .github/ of the repo at <ws>/src.
 
 Rules:
@@ -27,7 +27,7 @@ import wtlayout  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_TEMPLATES = os.path.join(HERE, "..", "skills", "tdd-workflow-init", "templates", "github")
+DEFAULT_TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow-init", "templates", "github")
 DEFAULT_BRANCH_NAME = "chore/herdr-tracks-templates"
 
 

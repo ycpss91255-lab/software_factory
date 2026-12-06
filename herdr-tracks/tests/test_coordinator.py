@@ -54,7 +54,7 @@ class Dispatch(unittest.TestCase):
     def test_dispatch_opens_tab_and_lead(self):
         h = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, h, cwd="<workdir>", box=box)
+            coordinator.dispatch(7, h, cwd="<workdir>/src", box=box)
         flat = [" ".join(c) for c in h.calls]
         self.assertTrue(any("tab create" in c and "i7" in c for c in flat))
         self.assertTrue(any("agent start i7-claude-lead" in c for c in flat))
@@ -62,7 +62,7 @@ class Dispatch(unittest.TestCase):
     def test_dispatch_with_machine(self):
         h = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, h, cwd="<workdir>", machine="win", box=box)
+            coordinator.dispatch(7, h, cwd="<workdir>/src", machine="win", box=box)
         self.assertTrue(all(c[:2] == ["--machine", "win"] for c in h.calls))
 
     def test_watch_uses_agent_wait(self):
@@ -152,7 +152,7 @@ class NoRead(unittest.TestCase):
         h = FakeHerdr()
         t = coordinator.StatusTable()
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, h, cwd="<workdir>", box=box)
+            coordinator.dispatch(7, h, cwd="<workdir>/src", box=box)
         coordinator.watch(7, h)
         t.dispatched(7, NOW)
         t.on_forge(7, forge("needs-decision"), NOW)

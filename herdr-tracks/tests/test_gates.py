@@ -110,8 +110,8 @@ class GateTest(unittest.TestCase):
 
     def test_docs_only_pr_skips_chain(self):
         r = pr(body="Closes #7\n\n" + SECTIONS.replace(R, "").replace(G, ""),
-               commits=[commit("docs(x): 說明（#7）", [{"path": "herdr-tracks/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])],
-               files=[{"path": "herdr-tracks/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])
+               commits=[commit("docs(x): 說明（#7）", [{"path": ".agents/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])],
+               files=[{"path": ".agents/skills/tdd-workflow/references/a.md", "additions": 3, "deletions": 0}])
         self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "skip")
 
     def test_description_shas_must_exist_in_history(self):

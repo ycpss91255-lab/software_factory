@@ -39,7 +39,7 @@ DENIED = [
     PILOT,
 ]
 NOT_DENIED = [   # 只是提到這些字、或唯讀的 sed／perl
-    "grep -n 'sed -i' herdr-tracks/skills/tdd-workflow/references/rules.md",
+    "grep -n 'sed -i' .agents/skills/tdd-workflow/references/rules.md",
     "git log --oneline --grep 'sed -i'",
     "sed -n '1,20p' a.py",
     "sed 's/a/b/' a.py",

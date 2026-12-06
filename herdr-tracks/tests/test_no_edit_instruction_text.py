@@ -60,7 +60,8 @@ def static_texts():
         for p in sorted(glob.glob(os.path.join(ROOT, d, "**", "*.py"), recursive=True)):
             for line, s in _py_strings(p):
                 yield f"{os.path.relpath(p, ROOT)}:{line}", s
-    pats = ("skills/**/*.md", "skills/**/*.txt", "skills/**/*.sh", "README.md", "*.toml", "init/i18n/*.toml")
+    pats = ("../.agents/skills/**/*.md", "../.agents/skills/**/*.txt", "../.agents/skills/**/*.sh",   # skill 在 .agents/skills（#388）
+            "README.md", "*.toml", "init/i18n/*.toml")
     for pat in pats:
         for p in sorted(glob.glob(os.path.join(ROOT, pat), recursive=True)):
             with open(p, encoding="utf-8") as f:

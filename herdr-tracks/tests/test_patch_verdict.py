@@ -311,7 +311,7 @@ class RunnerGitTest(unittest.TestCase):
 
 class DocsTest(unittest.TestCase):
     def test_lead_doc_describes_the_patch_id_reuse(self):
-        path = os.path.join(HERE, "..", "skills", "tdd-workflow", "references", "lead.md")
+        path = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "references", "lead.md")
         with open(path, encoding="utf-8") as f:
             doc = f.read()
         for needle in ("審查結果綁定 patch-id（#307）", "git patch-id --verbatim", "merge-base", "不 rebase", "reuse_round",

@@ -157,7 +157,7 @@ class DispatchTest(unittest.TestCase):
     def test_launch_without_name_refuses_before_herdr(self):
         calls = []
         with self.assertRaises(ValueError) as cm:
-            lead.launch(7, "cfg.toml", "w1", "/w", "acct", herdr=lambda *a: calls.append(a) or {}, box=_paths.tmpdir())
+            lead.launch(7, "cfg.toml", "w1", "/w/src", "acct", herdr=lambda *a: calls.append(a) or {}, box=_paths.tmpdir())
         self.assertIn("[coordinator] name", str(cm.exception))
         self.assertEqual(calls, [])
 

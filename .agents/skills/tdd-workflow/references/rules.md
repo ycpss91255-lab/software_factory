@@ -51,7 +51,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 
 ### Test seams：先約定要測的介面（#121）
 
-issue 開立時先在「## Test seams」欄位約定要測的公開介面，builder 才能開始；範本在 `skills/tdd-workflow/templates/issue.md`。
+issue 開立時先在「## Test seams」欄位約定要測的公開介面，builder 才能開始；範本在 `.agents/skills/tdd-workflow/templates/issue.md`。
 
 - 格式：每個 seam 一行，`介面｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
 - 填寫者：admin 或 triage 角色，於開 issue 時填寫。
@@ -62,7 +62,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
-builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD 證據一律記錄在 **commit 訊息本文**，reviewer 與 tester 能直接驗證，不必相信自述；`gates/pr_gates.py` 以 SHA 串成的鏈核對。範本在 `skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`（`git config commit.template <檔>` 或 `git commit -t <檔>`），格式檢查是 `gates/commit_lint.py`，`skills/tdd-workflow/templates/commit-msg.sh` 可作 commit-msg hook。
+builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD 證據一律記錄在 **commit 訊息本文**，reviewer 與 tester 能直接驗證，不必相信自述；`gates/pr_gates.py` 以 SHA 串成的鏈核對。範本在 `.agents/skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`（`git config commit.template <檔>` 或 `git commit -t <檔>`），格式檢查是 `gates/commit_lint.py`，`.agents/skills/tdd-workflow/templates/commit-msg.sh` 可作 commit-msg hook。
 
 | 種類 | 主旨 | 本文必填 |
 |---|---|---|
@@ -74,7 +74,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 - 紅燈若靠修改程式或 fixture 製造，在紅 commit 本文附 `diff` 證明修改確實生效；輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
 - 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
-- **PR 描述**在建立時一次寫好（範本 `skills/tdd-workflow/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
+- **PR 描述**在建立時一次寫好（範本 `.agents/skills/tdd-workflow/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
 - **之後的補充一律用留言**：tester 在拋棄式 worktree 檢出紅 SHA 確認失敗、再檢出綠 SHA 確認通過；Spec／Standards reviewer 的結論；退回修正新增的 commit 對照。
 - 監督者驗收：supervisor 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
 

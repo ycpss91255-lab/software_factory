@@ -5,6 +5,8 @@ Separate from preflight.py: this runs no item's check (it does not look at trust
 whether the marker matches the real environment is the job of init.py (dry-run) and preflight.py, not repeated in the use preflight.
 The one exception (#333): it reads <ws>/src/AGENTS.md and compares its fingerprint with the one init recorded for the agents-md item;
 a change, or a file that no longer passes the layout rules, is only a warning (never blocks) asking the user to review it and rerun init.
+It also blocks when a personal skill (~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills) has the same name as a repo skill (#388):
+personal skills take precedence over the repo's .claude/skills, so a leftover copy would hide the branch version.
 Read-only throughout: it writes no marker, backs up no corrupt marker, and creates no file or folder.
 
 fail-closed: unreadable, unparsable, a registry that fails to load, or a version string that cannot be compared are all treated as not finished.
@@ -124,10 +126,17 @@ def _agents_md_warnings(ws, entry):
     return []
 
 
-def gate(ws, cfg, err=None):
+def gate(ws, cfg, err=None, home=None, env=None):
     """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
     cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
     res = check(ws, outdated_mode(cfg))
+    import skill_links   # global same-name skills hide the repo's .claude/skills version (#388): block here too, not only in preflight.py
+    home = home or os.path.expanduser("~")
+    bad = ["~" + p[len(home):] if p.startswith(home + os.sep) else p for p in skill_links.global_conflicts(home, env)]
+    if bad:
+        res["problems"].append(f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
+                               "ask the user to remove it (rm -r); the preflight never deletes it")
+        res["blocked"], res["ok"] = True, False
     for w in res["warnings"]:
         print(f"Warning: {w}. {res['hint']}", file=err or sys.stderr)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res

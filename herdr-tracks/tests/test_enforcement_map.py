@@ -1,6 +1,6 @@
 """規則與強制機制對照表（#310）：每條硬性規則都要列出強制機制與至少一個繞過測試，引用的測試必須存在。
 
-對照表在 skills/tdd-workflow/references/enforcement-map.md。這裡的檢查只讀檔案與 AST，不匯入被引用的測試模組。
+對照表在 .agents/skills/tdd-workflow/references/enforcement-map.md。這裡的檢查只讀檔案與 AST，不匯入被引用的測試模組。
 抓得到：新增硬性規則卻未列入對照表、硬性規則缺強制機制或繞過測試、引用不存在的檔案／字串／測試、
 規則被改寫措辭（錨點對不上）。抓不到：強制機制本身是否足夠。
 """
@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-MAP_REL = "skills/tdd-workflow/references/enforcement-map.md"
+MAP_REL = "../.agents/skills/tdd-workflow/references/enforcement-map.md"
 LEVELS = ("硬性", "未強制", "非規則")
 HEADER = ("ID", "規則", "錨點", "等級", "強制機制", "繞過測試", "後續")
 # 標為硬性規則的寫法：含 LINE_MARKERS 的行；表頭或表前一行含 TABLE_MARKERS 的表格的每一列；標題含 MARKER 的段落的每一行
@@ -31,7 +31,7 @@ def doc_paths(root):
     """受掃描的規則文件：兩個 skill 的 SKILL.md 與 references/*.md（對照表本身除外），鍵是錨點用的短名。"""
     out = {}
     for skill in ("tdd-workflow", "tdd-workflow-init"):
-        base = os.path.join(root, "skills", skill)
+        base = os.path.join(root, "..", ".agents", "skills", skill)   # root 是 herdr-tracks；skill 在 repo 的 .agents/skills（#388）
         if os.path.isfile(os.path.join(base, "SKILL.md")):
             out[f"{skill}/SKILL.md"] = os.path.join(base, "SKILL.md")
         ref = os.path.join(base, "references")
@@ -263,10 +263,12 @@ class CheckerBypassTest(unittest.TestCase):
     """繞過測試：以臨時目錄的假文件、假政策與假測試驗證檢查會失敗。"""
 
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="enfmap-")
-        self.addCleanup(shutil.rmtree, self.root, True)
-        self.write("skills/tdd-workflow/SKILL.md", "# skill\n")
-        self.write("skills/tdd-workflow/references/rules.md", FIXTURE_DOC)
+        top = tempfile.mkdtemp(prefix="enfmap-")
+        self.addCleanup(shutil.rmtree, top, True)
+        self.root = os.path.join(top, "herdr-tracks")     # 假的 herdr-tracks；skill 文件在上一層的 .agents/skills（#388）
+        os.makedirs(self.root)
+        self.write("../.agents/skills/tdd-workflow/SKILL.md", "# skill\n")
+        self.write("../.agents/skills/tdd-workflow/references/rules.md", FIXTURE_DOC)
         self.write("tests/test_guard.py", FIXTURE_TEST)
         self.write("policy.toml", "deny = 'push main'\n")
         self.write(MAP_REL, FIXTURE_MAP)
@@ -291,7 +293,7 @@ class CheckerBypassTest(unittest.TestCase):
         self.assertEqual(check(self.root), [])
 
     def test_reworded_rule_fails(self):
-        self.edit("skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
+        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
         self.assertFails("找不到錨點原文")
 
     def test_misspelled_test_name_fails(self):
@@ -319,12 +321,12 @@ class CheckerBypassTest(unittest.TestCase):
         self.assertFails("強制機制的檔案不存在")
 
     def test_new_hard_rule_missing_from_the_map_fails(self):
-        self.edit("skills/tdd-workflow/references/rules.md", "- 一般說明，不是規則。",
+        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "- 一般說明，不是規則。",
                   "- 一般說明，不是規則。\n- 不得刪除分支（程式強制）。")
         self.assertFails("標為硬性規則卻不在對照表")
 
     def test_new_row_in_a_forbidden_table_missing_from_the_map_fails(self):
-        self.edit("skills/tdd-workflow/references/rules.md", "| 禁止 force push |",
+        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "| 禁止 force push |",
                   "| 禁止 force push |\n| `git branch -D` | 不刪分支 |")
         self.assertFails("標為硬性規則卻不在對照表")
 

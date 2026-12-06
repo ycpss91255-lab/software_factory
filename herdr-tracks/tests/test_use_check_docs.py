@@ -13,7 +13,7 @@ def read(*parts):
 
 class UseCheckDocsTest(unittest.TestCase):
     def test_preflight_md_documents_the_use_check(self):
-        doc = read("skills", "tdd-workflow", "references", "preflight.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow", "references", "preflight.md")
         self.assertIn("## use 預檢（#251）", doc)
         sec = doc[doc.index("## use 預檢（#251）"):]
         for needle in ("use_check.py", "init.json", "issue team", "lead_run.py", "coordinator.py", "dispatch", "結束碼 6",
@@ -22,13 +22,13 @@ class UseCheckDocsTest(unittest.TestCase):
             self.assertIn(needle, sec, needle)
 
     def test_skill_md_indexes_it(self):
-        doc = read("skills", "tdd-workflow", "SKILL.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow", "SKILL.md")
         self.assertIn("use_check.py", doc)
         self.assertIn("use 預檢", doc)
         self.assertIn("references/preflight.md", doc)
 
     def test_config_docs_and_example_agree_on_default(self):
-        doc = read("skills", "tdd-workflow", "references", "config.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow", "references", "config.md")
         self.assertIn("[init]", doc)
         self.assertIn("outdated", doc)
         self.assertIn("warn", doc)
@@ -41,12 +41,12 @@ class UseCheckDocsTest(unittest.TestCase):
 
     def test_entry_docs_mention_exit_code_6(self):
         for name in ("lead.md", "coordinator.md"):
-            doc = read("skills", "tdd-workflow", "references", name)
+            doc = read("..", ".agents", "skills", "tdd-workflow", "references", name)
             self.assertIn("use 預檢", doc, name)
             self.assertIn("6", doc, name)
 
     def test_init_settings_points_to_the_use_check(self):
-        doc = read("skills", "tdd-workflow-init", "references", "init-settings.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow-init", "references", "init-settings.md")
         self.assertIn("use_check.py", doc)
 
 

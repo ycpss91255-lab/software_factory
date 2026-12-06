@@ -7,7 +7,7 @@ import unittest
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import use_check  # noqa: E402
 
-SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "tdd-workflow-init")
+SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".agents", "skills", "tdd-workflow-init")
 
 
 def read(*parts):
