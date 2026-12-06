@@ -1,10 +1,3 @@
-"""Shared docker environment (#280): rootless detection, daemon fingerprint, read-only `docker info`, and the single entry for every docker call.
-
-#248 (docker cleanup and rootless check) reuses is_rootless/info from here instead of writing its own; the sandbox preflight (sandbox.py) also calls docker only through call().
-The enforcement point of the hard rule "the agent container never gets the docker socket" is guard_args: call() and default_run() both check the arguments of every run/create first,
-mounting a socket (including via symlinks or a parent directory), DOCKER_HOST, --privileged, --device, --volumes-from, or switching the daemon (-H/--context) always raises DockerError,
-and no runner (including a fake docker in tests) can get around it. Runner interface: run(argv) -> (exit code, stdout, stderr); argv does not include the leading docker.
-"""
 import csv
 import hashlib
 import json
@@ -21,7 +14,7 @@ class DockerError(Exception):
 
 
 TIMEOUT = 120
-BUILD_TIMEOUT = 3600                 # a build downloads and copies about 1 GB, so it gets far more time than a query
+BUILD_TIMEOUT = 3600
 SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", "/var/run/podman/podman.sock", "/run/podman/podman.sock",
                 "/run/containerd/containerd.sock", "/var/run/containerd/containerd.sock")
 FORBIDDEN_ENV = ("DOCKER_HOST", "CONTAINER_HOST")
@@ -34,7 +27,6 @@ def _short(text, n=200):
 
 
 def default_run(argv):
-    """Actually run docker (the only place that starts a docker process): arguments are a list, no shell; guard_args first. Returns (exit code, stdout, stderr)."""
     guard_args(argv)
     is_build = list(argv)[:1] == ["build"] or list(argv)[:2] == ["image", "build"]
     try:
@@ -47,7 +39,6 @@ def default_run(argv):
 
 
 def call(run, argv, env=None):
-    """The single entry for every docker call: guard_args first, then hand over to the runner (default default_run). A runner that raises OSError means docker is unusable."""
     guard_args(argv, env)
     try:
         return (run or default_run)(list(argv))
@@ -58,7 +49,6 @@ def call(run, argv, env=None):
 
 
 def info(run=None, env=None):
-    """Read-only `docker info`, returns the parsed dict; if it cannot connect or the output is not a JSON object, always raises DockerError."""
     rc, out, err = call(run, ["info", "--format", "{{json .}}"], env)
     if rc != 0:
         raise DockerError(tr("docker.cannot_connect", rc=rc, output=_short(err or out)))
@@ -72,7 +62,6 @@ def info(run=None, env=None):
 
 
 def is_rootless(info_dict):
-    """Whether the daemon is rootless: SecurityOptions in docker info has name=rootless. A missing field or wrong type is always treated as "not rootless" (better to require consent)."""
     opts = info_dict.get("SecurityOptions") if isinstance(info_dict, dict) else None
     if not isinstance(opts, list):
         return False
@@ -80,7 +69,6 @@ def is_rootless(info_dict):
 
 
 def fingerprint(info_dict, env=None):
-    """Daemon fingerprint (for binding the consent record): ID, name, data directory plus DOCKER_HOST; if the daemon is replaced or rebuilt, or points to another endpoint, the fingerprint differs."""
     environ = os.environ if env is None else env
     parts = [str(info_dict.get(k) or "") for k in ("ID", "Name", "DockerRootDir")] if isinstance(info_dict, dict) else []
     if not any(parts):
@@ -89,14 +77,11 @@ def fingerprint(info_dict, env=None):
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-# ---- docker socket guard ----
-
 def _real(path):
     return os.path.realpath(path)
 
 
 def known_sockets(env=None):
-    """Known docker/container daemon sockets (both the literal path and the resolved path count)."""
     environ = os.environ if env is None else env
     found = list(SOCKET_PATHS)
     xdg = environ.get("XDG_RUNTIME_DIR")
@@ -123,7 +108,6 @@ def _is_ancestor(parent, child):
 
 
 def _bind_problem(src, socks):
-    """Whether a mount source touches a socket: it is a socket, its name looks like a socket, it is a known socket itself or a parent directory of one, or its first level directly contains a socket. Returns the reason or None."""
     if not src.startswith("/"):
         return None
     real = _real(src)
@@ -146,14 +130,12 @@ def _bind_problem(src, socks):
 
 VALUE_FLAGS = ("--volume", "--mount", "--env", "--env-file", "--volumes-from", "--device", "--pid", "--host", "--context",
                "--volume-driver")
-BOOL_SHORT = "dituPq"            # boolean short flags of docker run; other short flags are recognized only if they take a value, listed below
+BOOL_SHORT = "dituPq"
 VALUE_SHORT = "acehlmpuvwH"
 VOLUME_NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def _split_flag(argv):
-    """Expand arguments into (flag, value) following docker's (pflag) rules: --flag value, --flag=value, -fvalue, -f=value, chained short flags (-itv x, -itvx);
-    only known long flags that take a value consume the next argument; an unrecognized short flag is always refused (fail-closed); everything after `--` is positional (image and container command). The flag of a non-flag is None."""
     i, out = 0, []
     while i < len(argv):
         a = argv[i]
@@ -211,7 +193,6 @@ def _envfile_problem(path):
 
 
 def _csv_fields(value):
-    """Parse the value of --mount by docker's rules: CSV (quotes allowed), keys case-insensitive; returns [(key, value)], and refuses if it cannot be parsed."""
     try:
         row = next(csv.reader([value or ""], strict=True), [])
     except csv.Error as e:
@@ -220,7 +201,6 @@ def _csv_fields(value):
 
 
 def _source_problem(src, socks):
-    """Check of one mount source: an absolute path goes through _bind_problem; a volume name (no / and not starting with . or ~) is allowed; anything else (relative path, odd name) is always refused."""
     if src.startswith("/"):
         return _bind_problem(src, socks)
     if VOLUME_NAME_RX.fullmatch(src):
@@ -260,7 +240,6 @@ SECRETISH = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|API_?KEY|P
 
 
 def _build_flags(args):
-    """Expand the arguments of a docker build into (flag, value) pairs (--flag value, --flag=value, -fvalue); positional arguments have flag None."""
     out, i = [], 0
     while i < len(args):
         a = args[i]
@@ -291,8 +270,6 @@ def _build_flags(args):
 
 
 def guard_build(args):
-    """Hard rule for the shared sandbox image (#281, #248): every docker build must carry the label herdr-tracks.shared=1 and never a herdr-tracks.issue label;
-    no secrets, ssh forwarding or token-like build arguments; the image carries no docker, ssh or credentials."""
     labels = []
     for flag, value in _build_flags(args):
         if flag in ("--label", "-l"):
@@ -313,8 +290,6 @@ def guard_build(args):
 
 
 def guard_args(argv, env=None):
-    """Check the arguments of one docker call; any sign of violating "the agent container does not get the docker socket" raises DockerError.
-    The first argument must be the subcommand (any global flag, for example -H, --context, -c, is always refused); only run/create, which create containers, are checked."""
     argv = list(argv)
     if any(not isinstance(a, str) for a in argv):
         raise DockerError(tr("docker.args_not_str"))

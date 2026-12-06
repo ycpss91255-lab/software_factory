@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""解析 issue 內文的「## Test seams」欄位（#121）。stdin 讀 issue 內文，stdout 輸出 JSON。
-
-每個 seam 一行：`<介面>｜抓得到：<…>｜抓不到：<…>`，三個欄位都必填。
-有錯誤或沒有 seam 結束碼 1（錯誤寫 stderr）。
-"""
 import json
 import re
 import sys
 
 
 def parse_seams(body):
-    """回傳 (seams, errors)。"""
-    m = re.search(r"^#{2,3}\s*Test seams\s*$(.*?)(?=^#{2,3}\s|\Z)", body, re.S | re.M)   # 網頁 issue forms 渲染成 ###（#228）
+    m = re.search(r"^#{2,3}\s*Test seams\s*$(.*?)(?=^#{2,3}\s|\Z)", body, re.S | re.M)
     if not m:
         return [], ["缺少「## Test seams」欄位"]
     out, errs = [], []

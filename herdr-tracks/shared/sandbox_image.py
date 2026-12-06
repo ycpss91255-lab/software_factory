@@ -1,16 +1,3 @@
-"""Sandbox agent image (#281, parent #154): wraps one layer on top of the user-specified [sandbox] base_image (FROM it) and adds the claude, codex and agy CLIs
-at the versions pinned in sandbox/versions.toml. Later switching to the base's own agent stage is a separate issue.
-
-The image is shared by all issues: it carries the label herdr-tracks.shared=1 and never herdr-tracks.issue=<n>, and no issue cleanup ever removes it
-(only an explicit user command does; nothing in this module removes an image).
-Hard rules and where they are enforced:
-  - the label rule: dockerenv.guard_args (every docker build must carry herdr-tracks.shared=1 and no herdr-tracks.issue label, no token-like build arguments, no secrets), and build() re-checks the built image;
-  - consent: build() refuses unless called with consent=True and interactive=True (the init item passes these only from init interactive mode, see init/init_sandbox_image.py);
-  - not applicable (sandbox not enabled, or no devel stage in the repo): status() says so and build() refuses.
-The three binaries are downloaded and hash-verified on the host into the fixed build context <ws>/.box/sandbox-image (visible to the daemon, like the preflight probe),
-then copied in by sandbox/Dockerfile.agent; the build runs with --pull=false --network none, and its only build argument is BASE_IMAGE: no token or login file reaches the build.
-Docker is always called through dockerenv.call (socket guard).
-"""
 import collections
 import hashlib
 import json
@@ -48,14 +35,12 @@ class BuildRefused(ImageError):
     pass
 
 
-# ---- versions.toml ----
 ENTRY_KEYS = {"version", "url", "sha512", "member"}
 VERSION_RX = re.compile(r"\d+\.\d+\.\d+")
 SHA512_RX = re.compile(r"[0-9a-f]{128}")
 
 
 def load_versions(path=None):
-    """Parse and validate versions.toml: exactly the three CLIs, each exactly pinned (X.Y.Z, https url containing the version, hex sha512, relative member path)."""
     path = path or VERSIONS
     try:
         with open(path, "rb") as f:
@@ -82,13 +67,11 @@ def load_versions(path=None):
     return out
 
 
-# ---- Dockerfile structure ----
 FORBIDDEN_WORD = re.compile(r"\b(docker|docker\.io|docker-ce|docker-ce-cli|docker-cli|podman|openssh|openssh-client|openssh-server|ssh|sshd|scp)\b", re.I)
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|API_?KEY|PRIVATE", re.I)
 
 
 def _instructions(text):
-    """Logical Dockerfile instructions (comments dropped, line continuations joined) as (keyword, rest)."""
     out, cur = [], ""
     for raw in text.splitlines():
         line = raw.strip()
@@ -109,8 +92,6 @@ def _instructions(text):
 
 
 def dockerfile_problems(text):
-    """Structure check of the wrapper Dockerfile; returns a list of problems (empty means fine).
-    Allowed: a single `ARG BASE_IMAGE`, a single `FROM ${BASE_IMAGE}`, and COPY of only the three CLI binaries; never docker, ssh, credentials, tokens, ADD, or herdr-tracks labels."""
     ins = _instructions(text)
     problems = []
     if not ins:
@@ -140,8 +121,6 @@ def dockerfile_problems(text):
     return problems
 
 
-# ---- tag and labels ----
-
 def image_tag(base_image):
     return f"{TAG_REPO}:{hashlib.sha256(base_image.encode('utf-8')).hexdigest()[:12]}"
 
@@ -163,13 +142,10 @@ def _read_dockerfile():
         return f.read()
 
 
-# ---- status ----
-
 def applicable(ws, conf):
-    """(True, "") or (False, reason): the image is only for an enabled sandbox whose repo has its own devel stage."""
     if not conf.get("enabled"):
         return False, "the sandbox is not enabled"
-    import sandbox          # imported here: sandbox.py calls this module in its preflight
+    import sandbox
     found = sandbox.find_devel_dockerfile(os.path.join(ws, "src"))
     if not found:
         return False, f"no Dockerfile with a devel stage under {os.path.join(ws, 'src')} (the repo has no docker environment of its own)"
@@ -194,7 +170,6 @@ def _inspect(run, tag, env):
 
 
 def status(ws, conf, run=None, env=None, versions=None):
-    """State of the shared image for this base_image: not-applicable, ok, missing, outdated, or bad-labels (an issue label, or no shared label). Read-only; never builds."""
     ok, why = applicable(ws, conf)
     if not ok:
         return Status("not-applicable", f"not applicable: {why}")
@@ -218,14 +193,11 @@ def status(ws, conf, run=None, env=None, versions=None):
     return Status("ok", f"The sandbox image {tag} exists and matches the pinned versions")
 
 
-# ---- build ----
-
 def default_fetch(url, dest):
-    """Download an https url to dest (streamed; sends no credentials). Replaceable in tests."""
     if not url.startswith("https://"):
         raise ImageError("Refusing to download from a non-https url")
     try:
-        with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:    # noqa: S310  https only, checked above
+        with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:  # noqa: S310
             shutil.copyfileobj(r, f, 1 << 20)
     except OSError as e:
         raise ImageError(f"Download failed: {type(e).__name__}") from e
@@ -274,8 +246,6 @@ def _context_dir(ws):
 
 
 def build(ws, conf, run=None, env=None, fetch=None, versions=None, interactive=False, consent=False, extra_labels=None):
-    """Build the shared image. Refuses (BuildRefused, nothing downloaded or built) unless consent is True and interactive is True,
-    and when not applicable or when an existing image carries wrong labels. An image that is already ok is not rebuilt (idempotent). Never removes an image."""
     if consent is not True or interactive is not True:
         raise BuildRefused("Refusing to build the sandbox image: it is built only after the user consents in init interactive mode (a flag, an agent or a non-interactive run does not count)")
     _check_extra_labels(extra_labels)
