@@ -14,7 +14,7 @@ description: 以 herdr 平行開發 issue 的日常流程（研究→實作→re
 
 ## 主控 session 規則
 
-main session 在 `<ws>/src` 啟動（skill 由 repo 內 `.claude/skills` 提供，在 `<ws>` 載入不到；lead 同樣開在 `<ws>/src`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
+main session 在 `<ws>/src` 啟動（skill 在 repo 的 `.agents/skills`，經 `.claude/skills` 連結載入，在 `<ws>` 載入不到；lead 同樣開在 `<ws>/src`，見 `references/coordinator.md`）。main session 只做：與使用者討論、分派任務、監控進度。實作、長時間指令、測試、批次 gh 操作一律放背景（run_in_background）或交給 subagent；不要在前景阻塞。
 
 ## 以 token 換時間（#317）
 

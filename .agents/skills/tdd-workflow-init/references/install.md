@@ -1,26 +1,26 @@
 # skill 裝在 repo（#388）
 
-兩個 skill 的唯一來源是 software_factory 的 `.agents/skills/`，**不再安裝到全域 `~/.claude/skills/`**。Claude Code 從啟動目錄往上到 repo 根的 `.claude/skills/` 載入專案 skill；worktree 內含已 commit 的檔案，所以每個分支、每個 worktree 都用自己那一版。
+兩個 skill 的實際檔案放在 repo 的 `.agents/skills/`（跨 agent 共用位置，#382 owner 決定），**不再安裝到全域 `~/.claude/skills/`**。`.claude/skills` 是已 commit 的相對符號連結，整個資料夾指向 `../.agents/skills`，讓 Claude Code 讀得到：Claude Code 從啟動目錄往上到 repo 根的 `.claude/skills/` 載入專案 skill；worktree 內含已 commit 的檔案，所以每個分支、每個 worktree 都用自己那一版。codex／agy 是否直接讀 `.agents/skills` 另行實測（記在 #382）。
 
-| 來源目錄 | repo 內位置 | 指令 | 用途 |
+| 實際檔案 | claude 讀取位置 | 指令 | 用途 |
 |---|---|---|---|
-| `.agents/skills/tdd-workflow-init/` | `.claude/skills/tdd-workflow-init` | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
-| `.agents/skills/tdd-workflow/` | `.claude/skills/tdd-workflow` | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
+| `.agents/skills/tdd-workflow-init/` | `.claude/skills/tdd-workflow-init`（經資料夾連結） | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
+| `.agents/skills/tdd-workflow/` | `.claude/skills/tdd-workflow`（經資料夾連結） | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
 
 兩個 skill 的 `version` 都等於 `herdr-tracks/VERSION`，由測試強制。
 
 ## software_factory 本身
 
-repo 根的 `.claude/skills/tdd-workflow`、`.claude/skills/tdd-workflow-init` 是已 commit 的相對符號連結，指向 `../../.agents/skills/<名稱>`。不需要任何安裝步驟：`git fetch` 後切到要用的分支（或該分支的 worktree）即可。連結缺少、不是連結、用絕對路徑、指向 repo 外或指錯 skill，`tests/test_skill_in_repo.py` 會失敗（檢查在 `shared/skill_links.py`）。
+skill 檔案就在 repo 根的 `.agents/skills/<名稱>/`，`.claude/skills` 是指向 `../.agents/skills` 的單一相對連結。不需要任何安裝步驟：`git fetch` 後切到要用的分支（或該分支的 worktree）即可。source 缺少或本身是連結、`.claude/skills` 缺少、不是連結（例如複製的資料夾）、用絕對路徑、指向 repo 外或指錯資料夾，`tests/test_skill_in_repo.py` 會失敗（檢查在 `shared/skill_links.py`）。
 
 ## 其他目標 repo：init 以 PR 放入
 
-目標 repo 不是 software_factory 時，用 `init/init_skills.py` 把兩個 skill 複製到目標 repo 的 `.claude/skills/<名稱>/`，再以 PR 送出：
+目標 repo 不是 software_factory 時，用 `init/init_skills.py` 把兩個 skill 複製到目標 repo 的 `.agents/skills/<名稱>/`，並建立 `.claude/skills` → `../.agents/skills` 的連結，再以 PR 送出：
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同。
-2. 使用者同意才加 `--apply`：只寫缺少的檔（保留執行權限），已存在的檔不覆蓋；目標在預設分支時另建 worktree 與分支 `chore/herdr-tracks-skills`（`<ws>/worktree/init/herdr-tracks-skills/`），`--branch` 指到預設分支或分支已存在一律拒絕。
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同，以及 `.claude/skills` 連結的狀態（缺少、已正確、或已存在但不是這個連結）。
+2. 使用者同意才加 `--apply`：只寫缺少的檔（保留執行權限），已存在的檔不覆蓋；`.claude/skills` 不存在才建立連結，已存在的（例如目標 repo 自己的 skill 資料夾）不動，列為衝突由使用者處理；目標在預設分支時另建 worktree 與分支 `chore/herdr-tracks-skills`（`<ws>/worktree/init/herdr-tracks-skills/`），`--branch` 指到預設分支或分支已存在一律拒絕。
 3. 工具不 commit、不 push、不開 PR，只印下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 目標是 software_factory（含 `.agents/skills/`）時不寫入，只檢查上面的連結（連結有誤結束碼 1）。
+4. 目標是 software_factory（含 `herdr-tracks/VERSION`）時不寫入，只檢查上面的佈局（有誤結束碼 1）。
 
 skill 更新後重跑同一步驟：只會補上新增的檔，內容不同的檔列出來由使用者決定（不覆蓋）。
 
@@ -29,6 +29,7 @@ skill 更新後重跑同一步驟：只會補上新增的檔，內容不同的�
 Claude Code 的優先順序是 enterprise > personal（全域）> project：全域 `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是 `$CLAUDE_CONFIG_DIR/skills/`）留有 `tdd-workflow` 或 `tdd-workflow-init`，會蓋過分支上的版本。
 
 - 預檢 `use/preflight.py` 的「全域 skill 不得與 repo 內 skill 同名」一列：有同名項目（含壞掉的連結）就 ✗（#388，程式強制：`preflight.check_global_skills`，繞過測試在 `tests/test_skill_in_repo.py`）。
+- `coordinator.py dispatch` 與 `lead_run.py` 共用的 use 預檢（`use_check.gate`）同樣擋下，結束碼 6，不會因為沒跑 `preflight.py` 而漏掉。
 - 由使用者自行移除：`rm -r ~/.claude/skills/tdd-workflow ~/.claude/skills/tdd-workflow-init`（本流程與 agent 不動使用者家目錄；移除前確認裡面沒有自己加的檔）。
 - 舊版的 `~/.claude/skills/herdr-tracks/`（指令 `/herdr-tracks`，#287 改名）同樣由使用者自行移除，不建議保留。已經跑過舊版 init 的 `<ws>` 不用重做：`init.json` 格式沒變。
 
