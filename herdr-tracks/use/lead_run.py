@@ -393,7 +393,19 @@ class Runner:
 
     def reviewer_name(self, axis, rnd=1):
         """reviewer／tester 每輪是全新 agent（#247）：第 1 輪 i<n>-<cli>-review-spec，第 2 輪起加 -r<輪次>；builder 名稱不隨輪次變。"""
-        return round_restart.agent_name(self.n, self.roles["review"], axis, rnd)
+        return round_restart.agent_name(self.n, self.kind_of(axis), axis, rnd)
+
+    def kind_of(self, axis):
+        if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
+            return self.R["chain"]["acceptance"]
+        return self.roles["review"]
+
+    def account_of(self, axis):
+        if axis != "tester":
+            return self.acct.get("reviewer")
+        if self.chain_on() and self.acct.get("acceptance"):
+            return self.acct["acceptance"]
+        return self.acct.get("tester")
 
     def chain_on(self):
         return bool(self.acct.get("test_writer") and (self.R.get("chain") or {}).get("test_writers"))
@@ -414,10 +426,10 @@ class Runner:
         out = self.writer_steps() + [{"name": self.builder_name(), "kind": self.roles["coding"],
                                       "gh_user": self.acct.get("builder"), "role": "coding", "axis": None}]
         for axis in round_restart.AXES:
-            if axis == "tester" and not self.acct.get("tester"):
+            if axis == "tester" and not self.account_of(axis):
                 continue
-            user = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
-            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.roles["review"], "gh_user": user,
+            user = self.account_of(axis)
+            out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
         return out
 
@@ -704,7 +716,7 @@ class Runner:
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def review_task(self, axis, pr):
-        acct = self.acct.get("tester") if axis == "tester" else self.acct.get("reviewer")
+        acct = self.account_of(axis)
         common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
@@ -1009,7 +1021,7 @@ class Runner:
         """請寫出不合格交接留言的 reviewer／tester 補一則合格留言的任務（#364）：不重做審查，只補交接；文字固定，重跑接到同一個任務。"""
         tester = axis == "tester"
         ident = round_restart.identity(axis, rnd)
-        acct = self.acct.get("tester") if tester else self.acct.get("reviewer")
+        acct = self.account_of(axis)
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
@@ -1023,8 +1035,8 @@ class Runner:
         rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
         name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
         tester = axis == "tester"
-        self._step(name or self.reviewer_name(axis, rnd), self.roles["review"],
-                   self.acct.get("tester") if tester else self.acct.get("reviewer"), "tester" if tester else "review",
+        self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
+                   self.account_of(axis), "tester" if tester else "review",
                    self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
