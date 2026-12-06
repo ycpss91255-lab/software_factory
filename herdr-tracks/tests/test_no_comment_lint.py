@@ -244,6 +244,16 @@ class AllModeTest(unittest.TestCase):
         self.assertEqual(self.cli("--repo", d, "--all", "--range", base + "..HEAD").returncode, 2)
 
 
+class RepoAllModeTest(unittest.TestCase):
+    cli = CliTest.cli
+    GATE = CliTest.GATE
+
+    def test_repo_itself_has_no_functional_comments(self):
+        repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        p = self.cli("--repo", repo, "--all")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 class PrGateTest(unittest.TestCase):
     def snap(self, **kw):
         return dict({"title": "T", "body": "B", "commits": [], "files": [], "comments": []}, **kw)

@@ -31,7 +31,7 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 依 owner 決定（#141，2026-12-07）：程式碼內不寫功能說明註解（含 docstring），說明寫在 commit 訊息。
 
-- 範圍：PR 新增或修改的行；刪除註解不算違規。既有註解已由 #419 清除；全量模式 `python3 -I herdr-tracks/gates/no_comment_lint.py --all [--rev <版本>]` 掃描該版本所有追蹤的程式檔（略過符號連結），用於確認全 repo 沒有違規。目前唯一保留的是 `tools/accept.py` 的 `# GH_TOKEN`（ghscan 依據，#442 處理）。支援 Python（`.py` 與 shebang 為 python 的檔案）與 shell（`.sh`、`.bash` 與 shebang 為 sh、bash、dash、ksh、zsh 的檔案）；其他語言未涵蓋。
+- 範圍：PR 新增或修改的行；刪除註解不算違規。既有註解已由 #419 清除；全量模式 `python3 -I herdr-tracks/gates/no_comment_lint.py --all [--rev <版本>]` 掃描該版本所有追蹤的程式檔（略過符號連結），用於確認全 repo 沒有違規；本 repo 全量掃描為 0，由 `tests/test_no_comment_lint.py::RepoAllModeTest` 檢查（#442）。支援 Python（`.py` 與 shebang 為 python 的檔案）與 shell（`.sh`、`.bash` 與 shebang 為 sh、bash、dash、ksh、zsh 的檔案）；其他語言未涵蓋。
 - 違規：`#` 註解（整行或行尾）、docstring 與任何只有字串的運算式敘述、shell 以 `: '…'`、`: <<…`、`: "…"`（不以 `$` 開頭）夾帶說明。字串、heredoc、`$#`、`${#x}`、`a#b` 裡的 `#` 不算。
 - 允許清單：第 1 行的 shebang；前兩行的編碼宣告（`# -*- coding: utf-8 -*-`、`# coding: utf-8`、`# vim: set fileencoding=utf-8 :`）；`# noqa`、`# noqa: E402, F401`；`# type: ignore`、`# type: ignore[attr-defined]`；`# pragma: no cover`、`# pragma: no branch`；`# fmt: off`／`on`／`skip`；`# pylint: disable=<名稱>`；`# shellcheck disable=SC1234`（或 `enable=`、`source=<路徑>`、`shell=sh|bash|dash|ksh`）；`# env: <詞彙>`（標明平台或環境限制，詞彙只限 `linux`、`macos`、`windows`、`wsl`、`posix`、`docker`、`ci`、`python>=X.Y`、`bash>=N`，以逗號分隔）。
 - 整段註解只能由上述標記組成，可用 `#` 串接（`# noqa: E402  # type: ignore`）；標記後夾帶任何說明文字（`# noqa: E402 載入 handoff`、`# env: 讀設定檔`）即違規。

@@ -63,7 +63,7 @@ def checkout(args, run):
         base = "origin/agent"
     else:
         payload = require(
-            run, ["gh", "pr", "view", str(args.pr), "--json", "headRefOid,baseRefName"],  # GH_TOKEN
+            run, ["gh", "pr", "view", str(args.pr), "--json", "headRefOid,baseRefName"],
             "無法讀取 PR",
         )
         try:
