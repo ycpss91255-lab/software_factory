@@ -1,7 +1,3 @@
-"""init item sandbox-image (#281): check (done/missing/conflict, idempotent), build only after interactive consent, version contract, docs.
-Enforcement: the item is interactive-only (init.run never applies it without apply_only from interact; apply itself re-checks consent, the interactive marker and the agent environment).
-Bypass tests: no TTY, agent environment, --apply --yes flags, run(consent=True), direct apply, a decline; all expect no build and a stated reason.
-Not catchable here: the network and duration of a real build."""
 import io
 import json
 import os
@@ -49,7 +45,7 @@ class Base(NoRealProcess, WsCase):
 
     def config(self, text):
         with open(self.cfg_path, "w", encoding="utf-8") as f:
-            f.write('[init]\nlang = "en"\n' + text)       # 斷言是英文訊息：測試自己的設定檔也指定 lang = "en"（#298）
+            f.write('[init]\nlang = "en"\n' + text)
         p = mock.patch.dict(os.environ, {"HERDR_TRACKS_CONFIG": self.cfg_path})
         p.start()
         self.addCleanup(p.stop)

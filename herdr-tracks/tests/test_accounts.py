@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import roles  # noqa: E402
 
 
@@ -14,7 +14,7 @@ def cfg(accounts, separation=None):
 
 
 BASE = {"admin": "a", "supervisor": "s", "lead": "l", "builder": "b"}
-LEGACY = {"admin": "a", "supervisor": "s", "builder": "b"}   # 只有舊別名 supervisor（#314）
+LEGACY = {"admin": "a", "supervisor": "s", "builder": "b"}
 
 
 class ResolveAccountsTest(unittest.TestCase):
@@ -63,7 +63,6 @@ class SeparationTest(unittest.TestCase):
         self.assertIn(("builder", "supervisor", "b"), v)
 
     def test_fallback_causing_equality_is_detected(self):
-        # supervisor=builder；reviewer 未設定而回退到 supervisor，也要被偵測
         v = roles.check_separation(cfg({"admin": "a", "supervisor": "b", "builder": "b"}))
         self.assertIn(("builder", "reviewer", "b"), v)
 
@@ -117,7 +116,6 @@ class LeadRoleTest(unittest.TestCase):
         self.assertEqual(roles.check_separation(cfg(dict(LEAD, reviewer="r", tester="t"))), [])
 
     def test_legacy_supervisor_reviewer_fallback_is_flagged_as_lead_reviewer(self):
-        # 只有 supervisor：lead 沿用、reviewer 回退，兩者同帳號就是 lead≠reviewer 違規（#314 不再放行）
         self.assertIn(("lead", "reviewer", "s"), roles.check_separation(cfg(LEGACY)))
 
 

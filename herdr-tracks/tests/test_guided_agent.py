@@ -1,5 +1,3 @@
-"""引導式問答只接受使用者（#252）：HERDR_TRACKS_AGENT=1 的環境拒絕互動答題並說明；沒有旗標、環境變數或管線可以帶入答案；
-真實 TTY（pty）端到端：答題、驗證失敗重問、跳過、重跑冪等、agent 環境被拒。"""
 import io
 import json
 import os
@@ -67,7 +65,6 @@ class AgentRefusalTest(WsCase):
 
 
 def run_pty(args, text, env=None, timeout=30):
-    """在真實 pty 內執行 guided.py：stdin 與 stdout 都是 TTY；輸入一次寫入（tty 緩衝）。回傳 (結束碼, 輸出)。"""
     e = {k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"}
     e.update(env or {})
     master, slave = pty.openpty()
@@ -109,12 +106,12 @@ class PtyEndToEndTest(WsCase):
             self.assertIn(needle, out)
 
     def test_invalid_then_valid_default_skip_and_idempotent_rerun(self):
-        rc, out = run_pty(self.args(), "Bad Label!\n\ny\n")     # 先錯、再 Enter 採用預設、同意
+        rc, out = run_pty(self.args(), "Bad Label!\n\ny\n")
         self.assertEqual(rc, 0, out)
         self.assertIn("Invalid format", out)
         self.assertEqual(self.value(), "demo")
         before = snapshot(self.tmp)
-        rc, out = run_pty(self.args(), "")                       # 重跑：沒有題目、沒有變更
+        rc, out = run_pty(self.args(), "")
         self.assertEqual(rc, 0, out)
         self.assertEqual(snapshot(self.tmp), before)
 

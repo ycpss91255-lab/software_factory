@@ -1,8 +1,3 @@
-"""測試用：模擬 `herdr --machine <label> pane list/split/run/read/close` 與遠端 PowerShell 的標記輸出（#103）。
-
-遠端 gh 檢查改在互動 pane 內執行（Windows 的 gh 把 token 放在 keyring，SSH 非互動 session 讀不到）。
-FakePanes 解析預檢送進 pane 的那行指令，回傳含 <<B:nonce>> / <<E:nonce:rc>> 標記的輸出；
-pane 內回顯的指令行裡標記被拆成 '<<'+'B:..'，不會被誤認為輸出。"""
 import json
 import re
 
@@ -39,7 +34,7 @@ class FakePanes:
     def _run(self, pid, script):
         self.scripts.append(script)
         n = re.search(r"E:(\w+):", script).group(1)
-        echo = script.replace("'<<'+'", "<<'+'")   # 回顯行：標記被拆開
+        echo = script.replace("'<<'+'", "<<'+'")
         rc, out = 0, ""
         user = re.search(r"--user '([^']*)'", script)
         if user and user.group(1) in self.logged_out:

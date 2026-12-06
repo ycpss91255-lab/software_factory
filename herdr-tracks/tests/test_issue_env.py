@@ -1,11 +1,10 @@
-"""agent pane 帶 HERDR_TRACKS_ISSUE（#254）：policy 的 herdr 範圍判定以它為準，由啟動 pane 的工具設定，agent 不自己設。"""
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
 from test_lead import FakeHerdr  # noqa: E402
@@ -38,7 +37,7 @@ class PaneIssueEnvTest(unittest.TestCase):
 
     def test_lead_launch_sets_issue_in_its_pane(self):
         h = FakeHerdr()
-        box = tempfile.mkdtemp()                # 不落到預設的 ~/.cache/herdr-tracks/agents（#329：測試不得寫 HOME）
+        box = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, box, True)
         lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
         run = next(x for x in h.calls if x[:2] == ("pane", "run"))

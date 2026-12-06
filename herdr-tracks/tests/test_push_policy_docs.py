@@ -1,5 +1,3 @@
-"""文件與政策同步（#295）：rules.md、boundaries.md 不再教 builder 自己拼 credential helper 推送，
-改寫 push_branch.py；寫明全套測試指令、隱藏警告的變體與 accept.py --pr 被拒絕，以及被政策擋下時指向政策檔。"""
 import os
 import unittest
 

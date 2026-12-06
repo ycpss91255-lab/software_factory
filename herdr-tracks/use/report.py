@@ -1,51 +1,41 @@
-"""lead 與 coordinator 的回報與上報協定（#145）。
-
-兩層之間只傳連結與摘要，內容全在 issue／PR 留言（#122、#124）。本模組只產生與驗證文字，
-不連 GitHub；實際的 label 與留言由呼叫者依 escalation_plan／reply_plan 執行。
-"""
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 from comment_lint import AI_SIG  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
 from uncovered import MAJOR_IDS  # noqa: E402
 
 STATUSES = ("done", "blocked", "needs-decision")
 KINDS = ("needs_decision", "unrecoverable", "cross_issue_conflict", "coordinator_decision")
-# label 詞彙（#237）。上報原因 → 標籤的唯一對應表；escalation.md 的表須與此一致（測試強制）。
 REASON_LABELS = {
-    "needs_decision": "needs-decision",        # 需要決定（選項、取捨）
-    "cross_issue_conflict": "needs-decision",  # 跨 issue 衝突：需要排定順序或調整範圍
-    "seam_change": "needs-info",               # 規格或資訊不足，例如 Test seams 缺漏
-    "unrecoverable": "ready-for-human",        # 需要人處理：重大清單、登入、外部權限、人工測試
-    "coordinator_decision": "needs-coordinator",  # lead_run 內建停止點（#367）：coordinator 依 contract 決定，不問人
+    "needs_decision": "needs-decision",
+    "cross_issue_conflict": "needs-decision",
+    "seam_change": "needs-info",
+    "unrecoverable": "ready-for-human",
+    "coordinator_decision": "needs-coordinator",
 }
 HUMAN_LABEL = "ready-for-human"
-STOP_REASONS = ("unrecoverable", "coordinator_decision")   # lead_run 停止點（blocker）可用的原因，每個停止點都要指定（#367）
+STOP_REASONS = ("unrecoverable", "coordinator_decision")
 ESCALATION_LABELS = ("needs-decision", "needs-info", "ready-for-human", "needs-coordinator")
 TRIAGE_LABEL = "needs-triage"
-LEGACY_LABELS = ("needs-owner",)  # 已移除的舊標籤；舊 issue 上殘留時讀取視為 needs-decision（唯一允許出現處）
-STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)  # 同一 issue 只留其中一個
+LEGACY_LABELS = ("needs-owner",)
+STATUS_LABELS = (TRIAGE_LABEL, *ESCALATION_LABELS, *LEGACY_LABELS)
 _URL = re.compile(r"^https?://\S+$")
 _LINE = re.compile(r"^(\S+) #(\d+) (\S+)$")
 
 
 def canonical_label(name):
-    """舊標籤讀取時視為 needs-decision；其餘原樣。"""
     return "needs-decision" if name in LEGACY_LABELS else name
 
 
 def _major_misrouted(e):
-    """重大清單（uncovered.MAJOR）的上報不得交給 coordinator 決定（#367）。"""
     return e.get("rule") in MAJOR_IDS and e.get("kind") == "coordinator_decision"
 
 
 def label_for(e):
-    """上報原因 → 標籤：Test seams 缺漏（decision_kind=seam_change）為 needs-info，其餘依 kind。
-    重大清單的規則 id（rule）配 coordinator_decision 一律拒絕（ValueError）：重大清單只能交給人。"""
     if _major_misrouted(e):
         raise ValueError(f"重大清單 {e['rule']} 只能上報給人（{HUMAN_LABEL}），不得標 needs-coordinator")
     reason = "seam_change" if e.get("kind") == "needs_decision" and e.get("decision_kind") == "seam_change" else e.get("kind")
@@ -68,7 +58,6 @@ def _strings(v):
 
 
 def _scan(obj):
-    """個資與 AI 標記掃描（#95、#24）。"""
     errs = []
     for s in _strings(obj):
         for name, rx in PRIVACY.items():
@@ -109,22 +98,17 @@ def parse_report(line):
     return r if not validate_report(r) else None
 
 
-# session message（#380）：lead 以 Claude Code 的 SendMessage 傳給 coordinator 或其他 issue 的 lead 的固定格式一行。
-# 內容一律先記錄在 issue，訊息只帶「類型、issue、留言連結」；done 不送（coordinator 需要時查 forge）。
 CROSS_ISSUE = "cross-issue"
 MESSAGE_TYPES = (*ESCALATION_LABELS, CROSS_ISSUE)
 _COMMENT_URL = re.compile(r"^https?://[^\s#]+/issues/(\d+)#(?:issuecomment-\d+|note_\d+)$")
 
 
 def comment_issue(url):
-    """issue 留言連結（GitHub 的 #issuecomment-<id>、GitLab 的 #note_<id>）→ issue 編號；不是留言連結回 None。"""
     m = _COMMENT_URL.match(url or "") if isinstance(url, str) else None
     return int(m.group(1)) if m else None
 
 
 def format_session_message(kind, issue, url):
-    """固定格式一行 `<類型> #<issue> <留言連結>`（#380）。類型只能是上報標籤或 cross-issue（done、blocked 不送）；
-    連結必須是該 issue 的留言連結（不是 issue 本身）。不合法丟 ValueError。"""
     if kind not in MESSAGE_TYPES:
         raise ValueError(f"訊息類型不合法：{kind!r}（可用：{', '.join(MESSAGE_TYPES)}；done 不送）")
     if not _is_int(issue) or issue <= 0:
@@ -140,7 +124,6 @@ def format_session_message(kind, issue, url):
 
 
 def parse_session_message(line):
-    """coordinator／lead 收到的 session message → (類型, issue, 留言連結)；整行不符固定格式回 None（不視為上報）。"""
     m = _LINE.match(line.strip()) if isinstance(line, str) else None
     if not m:
         return None
@@ -194,7 +177,6 @@ _SEAM_OPTIONS = [
 
 
 def _norm_option(o):
-    """選項正規化：字串視為只有名稱；缺 impact 補預設；無法辨識回 None。"""
     if isinstance(o, str) and o.strip():
         return {"name": o.strip(), "impact": DEFAULT_IMPACT}
     if isinstance(o, dict) and str(o.get("name") or "").strip():
@@ -203,10 +185,6 @@ def _norm_option(o):
 
 
 def fill_escalation_defaults(e):
-    """補齊上報缺漏的欄位（#186）：缺問題、選項、建議時用預設內容，讓 lead 的上報不因缺欄位而例外。
-
-    只補不改：已完整的欄位原樣保留；回傳新物件，不修改輸入。
-    """
     e = dict(e)
     if not str(e.get("question") or "").strip():
         e["question"] = DEFAULT_QUESTION
@@ -222,7 +200,6 @@ def fill_escalation_defaults(e):
 
 
 def format_decision_request(e, date):
-    """決策請求留言（格式依 #16 的「owner 決定」標題慣例；結尾 JSON 區塊由 handoff.render 另加）。"""
     errs = validate_escalation(e)
     if errs:
         raise ValueError("；".join(errs))
@@ -238,7 +215,6 @@ def format_decision_request(e, date):
 
 
 def format_notify(e):
-    """給 coordinator 的訊息：只有 issue 編號與連結。"""
     errs = validate_escalation(e)
     if errs:
         raise ValueError("；".join(errs))
@@ -266,7 +242,6 @@ def validate_reply(r):
 
 
 def reply_plan(r):
-    """使用者決定經 coordinator 轉述後：lead 記錄決策留言（#124）並移除 label。"""
     errs = validate_reply(r)
     if errs:
         raise ValueError("；".join(errs))

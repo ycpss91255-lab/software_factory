@@ -1,7 +1,3 @@
-"""沙箱預檢接進啟動入口（#280）：lead_run 與 coordinator dispatch 在 use 預檢之後、任何 agent／GitHub／herdr 動作之前呼叫同一個 sandbox.gate。
-強制方式：預檢失敗回固定結束碼 7，lead 寫 blocked 回報（coordinator 記為被擋）；不降級、沒有任何略過旗標或環境變數。
-繞過測試：假 docker 模擬連不上、缺 devel stage、非 rootless 無同意、musl 基底、路徑探測失敗，預期都停止且不啟動任何 agent。
-沙箱關閉（預設）時完全不呼叫 docker，既有流程不變。"""
 import io
 import json
 import os
@@ -11,7 +7,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import dockerenv  # noqa: E402
 import lead  # noqa: E402
@@ -53,7 +49,7 @@ class Env(NoRealProcess, unittest.TestCase):
         os.makedirs(os.path.join(self.ws, "src"))
         with open(os.path.join(self.ws, "src", "Dockerfile"), "w", encoding="utf-8") as f:
             f.write(DOCKERFILE)
-        complete_marker(self.ws)                       # use 預檢通過，才輪得到沙箱預檢
+        complete_marker(self.ws)
         self.home = os.path.join(self.tmp, "home")
         os.makedirs(self.home)
         self.cfg = os.path.join(self.tmp, "c.toml")
@@ -71,7 +67,7 @@ class Env(NoRealProcess, unittest.TestCase):
 
     def use(self, fake):
         dockerfile = os.path.join(self.ws, "src", "Dockerfile")
-        if getattr(fake, "no_dockerfile", False) and os.path.exists(dockerfile):   # 假 docker 一切正常，但 src 沒有 devel stage 的 Dockerfile
+        if getattr(fake, "no_dockerfile", False) and os.path.exists(dockerfile):
             os.remove(dockerfile)
         p = mock.patch.object(dockerenv, "default_run", fake)
         p.start()
@@ -83,7 +79,7 @@ class LeadRunTest(Env):
     def setUp(self):
         super().setUp()
         self.started = mock.Mock(side_effect=AssertionError("預檢失敗卻啟動了 workflow"))
-        self.io = mock.MagicMock()          # 預檢通過後才會被建立；被擋下時必須沒有被呼叫（建立 LeadIO 會碰 GitHub）
+        self.io = mock.MagicMock()
         self.trust = mock.Mock(side_effect=AssertionError("預檢失敗後還繼續做 src 信任檢查"))
         for obj, name, m in ((lead, "run_issue_safe", self.started), (lead_io, "LeadIO", self.io), (lead_run, "src_trust_block", self.trust)):
             p = mock.patch.object(obj, name, m)
@@ -115,7 +111,7 @@ class LeadRunTest(Env):
                     self.assertEqual(report.parse_report(line)["status"], "blocked")
                     self.assertEqual(report.parse_report(line)["issue"], 7)
                     report_file = os.path.join(self.ws, ".box", "lead-7.report")
-                    self.assertFalse(os.path.exists(report_file))   # 回報行只在 stdout 的 report 欄位，不寫檔（#371：沒有讀者）
+                    self.assertFalse(os.path.exists(report_file))
                     self.started.assert_not_called()
                     self.io.assert_not_called()
                     self.trust.assert_not_called()
@@ -125,7 +121,7 @@ class LeadRunTest(Env):
         path = os.path.join(self.tmp, "reports", "lead-7.report")
         rc, out, err = self.run_main("--report-file", path)
         self.assertEqual(rc, 7)
-        self.assertFalse(os.path.exists(path))   # #371：沒有讀者，不再寫回報檔
+        self.assertFalse(os.path.exists(path))
         self.assertIn("--report-file 已不使用", err)
 
     def test_the_gate_runs_after_use_check_so_incomplete_init_still_exits_6(self):

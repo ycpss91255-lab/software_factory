@@ -1,6 +1,3 @@
-"""init 互動模式的 Enter 預設（#290）：一般項目（y／n／s）與最終寫入確認，只按 Enter 等同 y（提示 [Y/n/s]、[Y/n]）；
-亂打仍重問、不算同意；explicit_consent（高風險同意）的項目與題目不接受 Enter 也不套預設，必須親手輸入。
-輸入以假 TTY 代替；真 TTY 見 test_init_enter_default_cli。"""
 import dataclasses
 import io
 import json
@@ -66,7 +63,7 @@ class PlainItemEnterTest(Base):
         self.assertEqual(res["code"], 0)
 
     def test_n_and_s_are_still_respected_and_blank_variants_count_as_enter(self):
-        res, _ = self.go("n\n  \n\n")             # alpha 回 n；beta 只打空白視為 Enter；最終 Enter
+        res, _ = self.go("n\n  \n\n")
         self.assertFalse(self.exists(self.a))
         self.assertTrue(self.exists(self.b))
         self.assertEqual(res["skipped"], ["alpha"])
@@ -75,11 +72,11 @@ class PlainItemEnterTest(Base):
         self.assertFalse(self.exists(self.a))
 
     def test_garbage_is_asked_again_and_is_not_consent(self):
-        res, out = self.go("maybe\nyy\n\n\n", registry=[self.a.item()])    # 亂打兩次重問，Enter 採 y，最終 Enter
+        res, out = self.go("maybe\nyy\n\n\n", registry=[self.a.item()])
         self.assertEqual(out.count("Please enter y, n or s"), 2)
         self.assertTrue(self.exists(self.a))
         before = snapshot(self.tmp)
-        res, out = self.go("maybe\n", registry=[self.b.item()])             # 只有亂打然後 EOF：視為跳過，不寫入
+        res, out = self.go("maybe\n", registry=[self.b.item()])
         self.assertEqual(res["skipped"], ["beta"])
         self.assertEqual(snapshot(self.tmp), before)
 
@@ -121,14 +118,14 @@ class ExplicitConsentTest(Base):
 
     def test_plain_item_with_explicit_consent_does_not_take_enter_but_takes_a_typed_y(self):
         f, hard = hard_item()
-        res, out = self.go("\n\ny\n\n", registry=[hard])         # 兩次 Enter 被拒、重問；y 同意；最終 Enter
+        res, out = self.go("\n\ny\n\n", registry=[hard])
         self.assertEqual(out.count("Please enter y, n or s (Enter is not consent)"), 2)
         self.assertIn("[y/n/s]", out)
         self.assertNotIn("[Y/n/s]", out)
         self.assertTrue(self.exists(f) and res["written"])
         os.remove(os.path.join(self.ws, ".herdr-tracks", f.filename))
         os.remove(init.marker_path(self.ws))
-        res, _ = self.go("\n\n", registry=[hard])                 # 只有 Enter 然後 EOF：不寫入
+        res, _ = self.go("\n\n", registry=[hard])
         self.assertFalse(self.exists(f) or res["written"])
 
     def test_explicit_question_ignores_a_default_even_if_one_is_set_behind_the_validation(self):
@@ -154,7 +151,7 @@ class ExplicitConsentTest(Base):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("DOCKER_HOST", None)
-        p = mock.patch.object(dockerenv, "default_run", FakeDocker(rootless=False))     # 假 docker：不呼叫真實 docker
+        p = mock.patch.object(dockerenv, "default_run", FakeDocker(rootless=False))
         p.start()
         self.addCleanup(p.stop)
         before = snapshot(self.tmp)
@@ -163,7 +160,7 @@ class ExplicitConsentTest(Base):
             self.assertFalse(res["written"], repr(typed))
             self.assertFalse(os.path.exists(sandbox.consent_path(self.ws)))
             self.assertEqual(snapshot(self.tmp), before)
-        res, _ = self.go(sandbox.PHRASE + "\n\n", registry=[miss])      # 親手輸入同意詞，最終確認 Enter
+        res, _ = self.go(sandbox.PHRASE + "\n\n", registry=[miss])
         self.assertTrue(res["written"])
         self.assertTrue(os.path.exists(sandbox.consent_path(self.ws)))
 

@@ -1,4 +1,3 @@
-"""#238：worktree-prune.sh 的新佈局 <ws>/worktree/<issue>/<slug>、舊佈局相容、整組（--issue）清理、空的 issue 資料夾移除。"""
 import os
 import re
 import unittest
@@ -133,7 +132,6 @@ class PruneLayoutTest(PruneCase):
         self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree", "238")))
 
     def test_issue_option_removes_detached_verification_tree_and_folder(self):
-        """tester 的拋棄式驗證 worktree（detached）也在 issue 資料夾裡，整組清理要一起處理。"""
         a = self.new_wt("feat/238-a", issue="238")
         self.merge_into_main("feat/238-a")
         verify = os.path.join(self.ws, "worktree", "238", "verify")

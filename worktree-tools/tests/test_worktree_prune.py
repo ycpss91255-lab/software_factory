@@ -6,8 +6,6 @@ from helpers import WsCase, git
 
 class PruneCase(WsCase):
     def new_wt(self, branch, push=True, change=True, issue=None, legacy=False):
-        """在新佈局 <ws>/worktree/<issue>/<slug> 開 worktree（legacy=True 則用舊的 .worktree/<分支>），
-        在裡面提交一個檔案；push=True 時推到 origin。"""
         slug = branch.split("/", 1)[-1]
         path = self.make_tree(branch, issue=issue if issue is not None else "1", slug=slug, legacy=legacy)
         if change:
@@ -61,7 +59,7 @@ class PruneTest(PruneCase):
 
     def test_unpushed_commits_kept_with_warning(self):
         path = self.new_wt("feat/d", push=False)
-        self.merge_into_main("feat/d", push=False)  # 只併入本機 main，沒有任何遠端含有這些提交
+        self.merge_into_main("feat/d", push=False)
         p = self.prune()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(os.path.isdir(path))
@@ -79,7 +77,7 @@ class PruneTest(PruneCase):
         self.assertEqual(self.worktrees(), before)
 
     def test_closed_unmerged_needs_explicit_flag(self):
-        path = self.new_wt("feat/f")  # 已推送、未併入 main，模擬 PR 關閉未合併
+        path = self.new_wt("feat/f")
         p = self.prune("--branch", "feat/f")
         self.assertNotEqual(p.returncode, 0)
         self.assertTrue(os.path.isdir(path))
@@ -114,7 +112,7 @@ class PruneTest(PruneCase):
         self.assertTrue(self.branch_exists("feat/out"))
 
     def test_dir_name_overridable(self):
-        env = {"WT_DIR_NAME": "wt"}   # 只覆寫舊佈局的目錄名（過渡期相容）
+        env = {"WT_DIR_NAME": "wt"}
         path = os.path.join(self.ws, "wt", "feat-o")
         os.makedirs(os.path.dirname(path))
         git(self.src, "worktree", "add", "-q", "-b", "feat/o", path, "main")
@@ -122,7 +120,7 @@ class PruneTest(PruneCase):
         git(path, "push", "-q", "origin", "feat/o")
         self.merge_into_main("feat/o")
         self.assertEqual(self.prune().returncode, 0)
-        self.assertTrue(os.path.isdir(path))  # 預設目錄名不符，不處理
+        self.assertTrue(os.path.isdir(path))
         p = self.script("worktree-prune.sh", self.ws, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(os.path.exists(path))

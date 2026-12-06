@@ -1,4 +1,3 @@
-"""證據記錄在 commit 訊息的任務文字（#226）：builder、tester、reviewer 的任務文字（lead_run）。"""
 import os
 import sys
 import tempfile
@@ -38,7 +37,7 @@ class PythonRunnerTextTest(unittest.TestCase):
 
     def test_tester_prompt_says_where_the_disposable_worktree_goes(self):
         t = self.r.review_task("tester", 12)
-        self.assertIn(f"{self.r.ws}/worktree/7/", t)     # 與 issue 同一個資料夾，整組清理才清得到（#238）
+        self.assertIn(f"{self.r.ws}/worktree/7/", t)
         self.assertIn("verify", t)
 
     def test_reviewers_verify_chain_and_report_by_comment(self):
@@ -49,8 +48,6 @@ class PythonRunnerTextTest(unittest.TestCase):
 
 
 class TableInCommentsTest(unittest.TestCase):
-    """退回修正產生的新紅綠 commit 不能改描述，補充對照表放在留言。"""
-
     def test_new_pair_listed_in_a_comment_satisfies_the_table(self):
         r2, g2 = "1a2b3c4d" * 5, "5e6f7a8b" * 5
         more = [red(r2, "test(x): red — 退回修正的行為（#7）"), green(g2, GREEN_MSG.replace(R, r2), "fix(x): 退回修正（#7）")]

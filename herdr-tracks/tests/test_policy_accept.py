@@ -1,8 +1,6 @@
-"""accept.py --pr 對 builder 明確拒絕（#295）：它會對真實 PR 操作，builder 看到的要是「拒絕＋原因」，不是「未涵蓋」。
-不論腳本放在哪個目錄（舊的 tools/、use/）、旗標怎麼寫（--pr=、縮寫 --p）、前面串接什麼，都不得放行。"""
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 WT = "/w/demo_ws/worktree/1/x"
@@ -23,7 +21,7 @@ DENIED = [
     "bash -c 'python3 -I herdr-tracks/use/accept.py --pr 12'",
 ]
 MENTIONS = [
-    'git log --oneline --grep "docs: builder 不得執行 accept.py --pr（#295）"',   # builder 的 git commit 改經 commit_tdd.py（#303）
+    'git log --oneline --grep "docs: builder 不得執行 accept.py --pr（#295）"',
     "grep -n 'accept.py --pr' herdr-tracks/policy.default.toml",
 ]
 

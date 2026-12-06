@@ -1,7 +1,3 @@
-"""init 互動模式一次確認（#400）：先顯示精簡計畫（要寫入什麼、寫到哪、為何必要），需要數值的題目在同一輪列出建議值
-（Enter 採用），最後只問一次「全部套用？[y/N]」；y 才寫入，輸入 e 進入現行逐項流程。
-已完成的項目不列；衝突與需手動處理的項目另列，不算在全部套用裡；高風險（explicit_consent）仍須親手輸入。
-強制點：init.interact_all 與 main；繞過測試：非 TTY 輸入 y、空輸入、N、EOF 皆不寫入。真 pty 端到端走 run_with_demo.py。"""
 import io
 import json
 import os

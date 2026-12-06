@@ -1,5 +1,3 @@
-"""label 詞彙的強制點（#237）：全 repo 不得再出現舊標籤、對應表單一來源、文件同步。
-舊標籤字串在此用拼接，避免本檔自己命中掃描。"""
 import os
 import re
 import sys
@@ -7,11 +5,10 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPO = os.path.join(ROOT, "..")
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import report  # noqa: E402
 
 OLD = "needs-" + "owner"
-# 唯一允許提到舊標籤的檔案：程式的相容常數、文件的相容說明
 ALLOWED = {os.path.join("herdr-tracks", "use", "report.py"),
            os.path.join(".agents", "skills", "tdd-workflow", "references", "escalation.md")}
 SKIP_DIRS = {".git", "__pycache__", "node_modules"}

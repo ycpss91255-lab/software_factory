@@ -1,12 +1,10 @@
-"""PR 快照的 commit 訊息（#226）：gh pr view 的 messageHeadline 會被截在 72 字元（後面加省略號），
-快照要改用 REST 的完整 commit.message 切出主旨與本文，否則長主旨的 issue 引用會掉光，commit_messages 閘門誤判。"""
 import json
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead_run  # noqa: E402
 
 FULL = "test(x): red — " + "很長的行為說明" * 8 + "（#7）"
@@ -36,7 +34,6 @@ class SnapshotMessageTest(unittest.TestCase):
         self.assertEqual((c["subject"], c["body"]), ("docs(x): 說明（#7）", ""))
 
     def test_missing_rest_message_fails_instead_of_using_the_truncated_headline(self):
-        """REST 沒給完整訊息時不退回 messageHeadline（#235）：寧可明確報錯，也不要把截斷的主旨送進閘門。"""
         class NoMsg(G):
             def gh(self, *a):
                 if a[:2] == ("pr", "view"):
@@ -57,8 +54,6 @@ class SnapshotMessageTest(unittest.TestCase):
 
 
 class LongSubjectGateTest(unittest.TestCase):
-    """超過 72 字元、含中文與全形括號的主旨，從快照到 commit_messages 閘門要通過；真的格式錯誤仍失敗。"""
-
     def gate(self, subject):
         sys.path.insert(0, os.path.join(HERE, "..", "gates"))
         import pr_gates

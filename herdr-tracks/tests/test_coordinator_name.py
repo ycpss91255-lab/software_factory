@@ -1,8 +1,3 @@
-"""dispatch 的 --coordinator（#301 → #371）：lead 不回傳 coordinator，名稱不再使用。
-
-#301 曾要求名稱必須是現有的 herdr agent；#371 起 lead 完成與上報只寫到 forge，--coordinator 只為相容舊指令而保留：
-給了只警告一次，不查 agent list、不傳給 lead_run，照常派工。
-"""
 import io
 import json
 import os
@@ -14,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 

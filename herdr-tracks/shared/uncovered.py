@@ -1,22 +1,4 @@
 #!/usr/bin/env python3
-"""政策未涵蓋指令的程式分類（#305）：不再一律上報，由固定條件判定。
-
-判定（逐段，取最嚴格；嚴格度 allow < auto < escalate < deny）：
-  - allow：政策明確允許（policy.decide_command 的 allow），另外檢查重大清單的 external_repo 與寫入目標
-  - deny：政策禁止，或違反 contract（CONTRACT：角色不得做、禁止路徑、.box 的控制檔、改寫歷史）
-  - escalate：只有固定的重大清單（MAJOR）——推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、
-    花費或憑證、系統權限、寫入工作區外（不可還原）
-  - 其餘未涵蓋（NON_MAJOR：無法判定、對外連線、本 repo 未放行的 gh、工作區外讀取、推送的其他寫法）→ 拒絕，
-    理由指向允許的替代做法，agent 自行改做法（owner 原則：非重大的事不得交給人）
-  - auto：只影響本 issue 的 worktree 或 <box>、可還原（已知的本機檔案工具）、沒有對外寫入 → 自動放行
-自動放行是白名單（READ_ONLY、LOCAL_WRITE 兩組已知效果的程式），不是「不在重大清單就放行」：
-效果看不出來的（直譯器、包裝程式、未知程式、變數展開、未涵蓋的 git 子命令…）一律歸 unverifiable 拒絕。
-路徑一律 realpath（`..`、符號連結、絕對路徑都不能逃出範圍）；串接時 cd 會更新後續各段的目前目錄。
-清單寫在程式內（不放政策檔），複製出去的政策檔不能放寬它。
-
-介面：classify(pol, role, cmd, ctx, cwd) -> {"verdict": allow|auto|deny|escalate, "rule": 規則 id, "reason": 理由}
-ctx 同 policy（worktree、box、ws、skill、config_dir…），另可帶 repo（owner/name，用於 external_repo）。
-"""
 import fnmatch
 import glob
 import json
@@ -26,8 +8,6 @@ import shlex
 
 import policy
 
-# ---- 重大清單（固定，由程式判定；文件 references/boundaries.md 逐項列出，測試強制一致）----
-# owner 原則：非重大的事不得交給人。只有這張表會上報；其餘未涵蓋者一律拒絕（送 esc）並指向允許的做法。
 MAJOR = (
     ("push", "推送到預設分支或 main"),
     ("remote_delete", "刪除遠端資源（gh … delete、git push --delete／:ref 等）"),
@@ -38,7 +18,6 @@ MAJOR = (
     ("outside_workspace", "寫入本 issue worktree 與 <box> 以外的位置（不可還原）"),
 )
 MAJOR_IDS = tuple(m[0] for m in MAJOR)
-# 未涵蓋但非重大：拒絕並指向替代做法（agent 自行改做法，不交給人）
 NON_MAJOR = (
     ("unverifiable", "程式無法判定效果（變數或指令展開、子 shell、行內程式碼、直譯器與包裝程式、未知程式、未涵蓋的 git 子命令、建立符號連結、解析不出的指令）"),
     ("network", "對外連線（curl、wget、ssh、scp、rsync、套件管理器、docker…）"),
@@ -83,7 +62,6 @@ _FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprin
 _REDIR_W = {">", ">>", ">|", "&>", "&>>", ">&"}
 _REDIR_R = {"<", "<&"}
 _DATA = {"<<", "<<-", "<<<"}
-# <box> 的控制檔（lead_run、herdr_drive、round_restart、team_layout、cleanup、sandbox_image 寫入），agent 不得改
 CONTROL_GLOBS = ("approvals-*.jsonl", "lead-*", "*.state.json", "*.result.json", "*.task.md", "*.schema.json",
                  "team-*.layout.*", "cleanup-*", "sandbox-image")
 _RANK = {"allow": 0, "auto": 1, "escalate": 2, "deny": 3}
@@ -91,7 +69,6 @@ _HASH = re.compile(r"[0-9a-f]{16}")
 
 
 def round_hash(box, agent):
-    """這一輪的任務 hash：讀工具寫的 <box>/<agent>.state.json（控制檔，agent 不能改）；讀不到或格式不對回傳 None。"""
     if not (box and isinstance(agent, str) and agent) or "/" in agent or os.sep in agent:
         return None
     try:
@@ -103,22 +80,19 @@ def round_hash(box, agent):
 
 
 def own_result(ctx, real):
-    """real（已 realpath）是否正是發出提示的 agent 這一輪的結果檔 <box>/<agent>.<hash>.result.json（#346、#348）。
-    agent 與 hash 都要由呼叫端（approvals.handle）帶入 ctx；缺任一項就沒有例外。"""
     agent, h = ctx.get("agent"), ctx.get("result_hash")
     if not (ctx.get("box") and isinstance(agent, str) and agent and "/" not in agent
             and os.sep not in agent and isinstance(h, str) and _HASH.fullmatch(h)):
         return False
     if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json"):
         return False
-    try:   # 硬連結繞過（realpath 看不穿）：已存在且連結數大於 1 就不給例外，退回控制檔判定（#348）
+    try:
         return os.stat(real).st_nlink <= 1
     except OSError:
-        return True   # 還不存在：新建
+        return True
 
 
 def control_file(ctx, real):
-    """real（已 realpath）是否為 <box> 本身或其控制檔；自己這一輪的結果檔除外。編輯提示與指令共用（#348）。"""
     if not ctx.get("box"):
         return False
     box = policy._real(ctx["box"])
@@ -139,13 +113,11 @@ def _major(rule, detail):
     if rule in dict(NON_MAJOR):
         return _nonmajor(rule, detail)
     desc = dict(MAJOR)[rule]
-    # 政策檔指引排在前面：approvals 的依據只留 120 字（#295）
     return _res("escalate", rule, f"重大清單 {rule}（政策檔 herdr-tracks/policy.default.toml 未涵蓋，依 #305 上報）："
                                   f"{detail}；{desc}；{policy.POLICY_HINT}")
 
 
 def _nonmajor(rule, detail):
-    """非重大的未涵蓋：拒絕（送 esc），理由開頭指向政策檔（approvals 只留 120 字，#295），並列出替代做法。"""
     return _res("deny", rule, f"未涵蓋的非重大指令已拒絕，請自行改做法（{rule}；政策檔 herdr-tracks/policy.default.toml，#305）："
                               f"{detail}；{dict(NON_MAJOR)[rule]}；{ALTERNATIVES}；仍需要就在回報指出政策檔要補哪一條規則")
 
@@ -155,7 +127,6 @@ def _contract(rule, detail):
 
 
 def _tokens(seg):
-    """shell 記號（引號已去除、重新導向符號獨立成記號）；無法解析回傳 None。"""
     try:
         lx = shlex.shlex(seg, posix=True, punctuation_chars=True)
         lx.whitespace_split = True
@@ -165,7 +136,6 @@ def _tokens(seg):
 
 
 def _write_roles(pol):
-    """可寫檔的角色＝政策對 `touch` 放行的角色（預設 lead、builder、tester、supervisor、admin）。"""
     for r in pol["commands"]["allow"]:
         if r["rx"].match("touch x"):
             return set(r["roles"] or policy.ROLES)
@@ -181,7 +151,6 @@ def _in(path, roots):
 
 
 def _resolve(arg, cwd):
-    """參數 → realpath 清單（萬用字元依實際檔案展開）；無法判定回傳 None。"""
     if re.search(r"[$`]", arg) or re.search(r"\{[^}]*,[^}]*\}", arg):
         return None
     if arg.startswith("~") and arg != "~" and not arg.startswith("~/"):
@@ -196,7 +165,6 @@ def _resolve(arg, cwd):
 
 
 def _check_paths(pol, role, ctx, reads, writes, cwd):
-    """讀寫目標的範圍判定；回傳 None（全部在範圍內）或判定結果。"""
     deny = _roots(pol, ctx, ("deny",))
     deny_w = _roots(pol, ctx, ("deny_write",))
     wroots = _roots(pol, ctx, ("write",))
@@ -226,7 +194,6 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
 
 
 def _targets(toks, prog, strict=True):
-    """回傳 (reads, writes, problem)：重新導向與檔案工具的讀寫目標；problem 為看不出效果的原因。"""
     reads, writes, pos = [], [], []
     i = 0
     while i < len(toks):
@@ -241,7 +208,7 @@ def _targets(toks, prog, strict=True):
             if nxt is None:
                 return reads, writes, "重新導向沒有目標"
             if t in (">&", "<&") and re.fullmatch(r"\d+|-", nxt):
-                i += 2   # 2>&1 這類 fd 複製
+                i += 2
                 continue
             (writes if t in _REDIR_W else reads).append(nxt)
             i += 2
@@ -258,14 +225,14 @@ def _targets(toks, prog, strict=True):
             i += 1
             continue
         if re.fullmatch(r"\d+", t) and nxt in _REDIR_W | _REDIR_R:
-            i += 1   # 2> 的 fd 編號
+            i += 1
             continue
         pos.append(t)
         i += 1
     if strict and re.search(r"://", " ".join(pos)):
         return reads, writes, "參數含網址"
     if prog == "chmod" and pos:
-        pos = pos[1:]   # 權限字串
+        pos = pos[1:]
     if prog in ("cp", "ln"):
         has_t = any(x in ("-t", "--target-directory") or x.startswith("--target-directory=") for x in toks)
         if has_t:
@@ -276,17 +243,16 @@ def _targets(toks, prog, strict=True):
     elif prog in LOCAL_WRITE:
         writes += pos
     elif prog in ("jq", "grep", "egrep", "fgrep", "rg") and pos:
-        reads += pos[1:]   # 第一個位置參數是過濾式或樣式，不是路徑
+        reads += pos[1:]
     elif prog in ("echo", "printf", "test", "true", "false", "seq", "sleep", "date", "which", "basename", "dirname",
                   "tr", "pwd"):
-        pass               # 參數不是要讀的檔案
+        pass
     else:
         reads += pos
     return reads, writes, None
 
 
 def _foreign_repo(toks, repo):
-    """gh 指令以 -R／--repo／網址指向本 issue 以外的 repo 時回傳該 repo。"""
     if not repo:
         return None
     want = repo.lower()
@@ -321,7 +287,6 @@ def _gh(toks):
 
 
 def _program(pol, role, body, ctx):
-    """依程式名稱的判定；回傳 (結果或 None, 程式名)。None＝已知本機程式，交給路徑檢查。"""
     ctoks = policy._canon_tokens(body)
     if not ctoks:
         return _major("unverifiable", "指令無法解析"), ""
@@ -363,7 +328,6 @@ def _program(pol, role, body, ctx):
 
 
 def _push(toks, ctx):
-    """未涵蓋的 git push：刪除遠端 ref → remote_delete；推到預設分支或 main → push（重大）；其他寫法 → push_branch（拒絕）。"""
     i = toks.index("push")
     args = toks[i + 1:]
     if any(a in ("--delete", "-d", "--prune", "--mirror") or a.startswith(":") for a in args):
@@ -378,12 +342,10 @@ def _push(toks, ctx):
 
 
 def _git_c(pol, role, raw, ctx):
-    """`git -C <dir> <其餘>`：<dir> 在本 issue 的 worktree 內時，去掉 -C、以 <dir> 為目前目錄重新交給政策判定
-    （allow → 自動放行、deny → 拒絕）；其他情況回傳 None，照一般 git 規則。"""
     paths = _resolve(raw[2], None) if os.path.isabs(os.path.expanduser(raw[2])) else None
     wt = policy._real(ctx["worktree"]) if ctx.get("worktree") else None
     if not paths or len(paths) != 1 or not wt or not policy._under(paths[0], wt) or raw[3].startswith("-") \
-            or raw[3] == "push":   # 推送是對外寫入，一律走重大清單 push
+            or raw[3] == "push":
         return None
     rest = "git " + " ".join(shlex.quote(t) for t in raw[3:])
     v, why = policy._segment(pol, role, rest, ctx, paths[0], False)
@@ -391,7 +353,7 @@ def _git_c(pol, role, raw, ctx):
         return _res("deny", "policy", why)
     if v == "allow":
         return _res("auto", "local", "自動放行（#305）：git -C 指向本 issue 的 worktree，去掉 -C 後政策允許")
-    return _program(pol, role, rest, ctx)[0]   # 去掉 -C 後未涵蓋：照一般規則（角色、改寫歷史、其他 git 子命令）
+    return _program(pol, role, rest, ctx)[0]
 
 
 def _git_opt_values(toks):
@@ -403,8 +365,6 @@ def _git_opt_values(toks):
 
 
 def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
-    """本機程式的細部檢查：展開、萬用、重新導向與路徑範圍。
-    policy_allowed（政策已允許）時只檢查寫入目標（重新導向與檔案工具的參數），不另外收緊讀取與網址。"""
     toks = _tokens(body)
     if not toks:
         return _major("unverifiable", "指令無法解析")
@@ -425,13 +385,12 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         return _major("unverifiable", "cp -s 建立符號連結")
     if prog == "ln" or (prog == "cp" and any(t in ("-l", "--link") or re.fullmatch(r"-[A-Za-z]*l[A-Za-z]*", t)
                                              for t in toks[1:])):
-        writes = writes + reads   # 硬連結：之後寫新名字就是寫來源（#348），來源也照寫入目標檢查
+        writes = writes + reads
     return _check_paths(pol, role, ctx, reads, writes, cwd) or _res(
         "auto", "local", f"自動放行（#305）：{prog} 只影響本 issue 的 worktree 或 <box>，可還原、無對外寫入")
 
 
 def classify(pol, role, cmd, ctx, cwd):
-    """政策判定之上的分類；見模組說明。"""
     v, why = policy.decide_command(pol, role, cmd, ctx, cwd)
     if v == "deny":
         return _res("deny", "policy", why)

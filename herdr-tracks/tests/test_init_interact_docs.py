@@ -1,11 +1,9 @@
-"""init 互動模式的文件與提示（#275）：互動模式與非互動旗標的差異、agent 為何不能代答、限制（偽 TTY）、
-use 預檢的 hint 不再叫 agent 帶 --apply --yes。用詞「issue team」。"""
 import os
 import sys
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import use_check  # noqa: E402
 
 

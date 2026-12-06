@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""決策記錄與稽核（#124）：任何影響結果的決定都要記錄到 issue 或 PR；
-只在 pane 或對話裡做的決定視為沒發生。定義誰有權做哪一類決定，並稽核交接區塊裡的決定是否都有留言。
-
-用法：decisions.py audit --comments-file <留言 JSON 陣列檔>   完整結束碼 0，否則 1（輸出 JSON）
-留言檔由呼叫者以 gh api 取得（每則留言內文一個字串，由舊到新）。
-      decisions.py lookup <關鍵字>… [--refs <目錄>] (--config <設定檔> | --issues-file <issue 快照 JSON>)
-      問使用者前先查已決議內容（#377）：skill references/、已關閉 issue 的標題與內文、所有 issue 的決策留言；輸出 JSON。
-"""
 import argparse
 import hashlib
 import json
@@ -14,16 +6,14 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
 
 KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "destructive", "merge")
-# 決策權限（#124）：owner／admin 全部；supervisor 只能單次批准、拒絕、退回；其餘角色只提出，不決定。
 AUTHORITY = {
     "admin": set(KINDS),
     "supervisor": {"approve", "reject", "return"},
-    # coordinator（#377）：與 supervisor 相同，只能單次批准、拒絕、退回；跳過、範圍與 seam 變更（#121）、破壞性操作、合併由 owner 決定
     "coordinator": {"approve", "reject", "return"},
     "builder": set(), "tester": set(), "reviewer": set(), "researcher": set(),
 }
@@ -35,7 +25,6 @@ def can_decide(role, kind):
 
 
 def check_decision(d):
-    """回傳錯誤清單；決定必須是物件（id、kind、by、summary），且決定者有權做該類決定。"""
     if not isinstance(d, dict):
         return ["決定必須是物件（id、kind、by、summary），不能只是一句話"]
     errs = [f"缺少欄位 {k}" for k in ("id", "kind", "by", "summary") if not d.get(k)]
@@ -58,8 +47,6 @@ _MARKER_RE = re.compile(r"\[decision:([A-Za-z0-9_.-]+)\]")
 
 
 def trusted_decisions(records, trusted):
-    """上報後接續用（#296）：信任作者（lead、admin 帳號）留下、含 [decision:<id>] 標記的決策留言，依時間由舊到新。
-    records 是 [{"author", "body"}]；其他作者（含 builder、reviewer）的標記一律不算。回傳 [(位置, id, 內文)]。"""
     out = []
     for i, r in enumerate(records or ()):
         if not isinstance(r, dict) or r.get("author") not in trusted:
@@ -71,8 +58,6 @@ def trusted_decisions(records, trusted):
 
 
 def resume_due(records, trusted):
-    """是否該接續（#296）：最新的信任決策留言比最新的上報（信任作者的 blocked 交接區塊）還新。
-    依決定重新派工後若仍受阻，新的上報留言會排在決定之後，因此不會在每次重跑反覆移除標籤。"""
     found = trusted_decisions(records, trusted)
     if not found:
         return False
@@ -85,14 +70,12 @@ def resume_due(records, trusted):
     return found[-1][0] > last_esc
 
 
-COORDINATOR_PREFIX = "coordinator-"   # coordinator 決定的標記 id 前綴（#377）
-OWNER_PREFIX = "owner-"               # owner（使用者）決定的標記 id 前綴（#296、#377）
+COORDINATOR_PREFIX = "coordinator-"
+OWNER_PREFIX = "owner-"
 DECIDERS = {"owner": ("admin", OWNER_PREFIX), "coordinator": ("coordinator", COORDINATOR_PREFIX)}
 
 
 def decision_id(by, text):
-    """owner／coordinator 決定的標記 id：前綴標明實際決定者，後接決定文字的雜湊。
-    decide 與 --decision 轉給 lead 的同一段文字、同一個決定者得到同一個標記，lead 不重貼。"""
     if by not in DECIDERS:
         raise ValueError(f"決定者只能是 {'、'.join(DECIDERS)}：{by!r}")
     return DECIDERS[by][1] + hashlib.sha256(str(text).strip().encode("utf-8")).hexdigest()[:10]
@@ -103,8 +86,6 @@ def coordinator_id(text):
 
 
 def decision_comment(by, kind, basis, text, date, reason=""):
-    """coordinator.py decide 的決策留言（#377）：標題「<owner|coordinator> 決定（日期）」寫實際決定者，
-    必須有依據，kind 須在決定者的權限內（owner 等同 admin）。"""
     text, basis = str(text or "").strip(), str(basis or "").strip()
     if not basis:
         raise ValueError("決定必須寫依據（--basis）")
@@ -127,7 +108,6 @@ def coordinator_comment(kind, basis, text, date, reason=""):
 
 
 def forwarded_comment(by, text, date):
-    """lead_run.py --decision（#296、#377）：coordinator 轉給 lead 的決定；標題與標記寫實際決定者（預設 coordinator）。"""
     text = str(text or "").strip()
     src = "使用者" if by == "owner" else "coordinator"
     return (f"{by} 決定（{date}）\n\n決定：{text}\n\n"
@@ -136,7 +116,6 @@ def forwarded_comment(by, text, date):
 
 
 def format_comment(d, date, basis="", reason=""):
-    """決策留言：標題依 #16（「owner 決定（日期）」），內容寫決定、理由、依據，並帶可稽核的標記。"""
     errs = check_decision(d)
     if errs:
         raise ValueError("；".join(errs))
@@ -160,10 +139,6 @@ def _is_decision_comment(body):
 
 
 def lookup(keywords, refs_dir, issues):
-    """問使用者之前先查已決議內容（#377）。keywords 不分大小寫比對子字串；搜尋：
-    refs_dir 下的 *.md（逐行，位置 references/<檔名>:<行>）、已關閉 issue 的標題與內文（#<n> 標題、#<n>:<行>）、
-    所有 issue 的決策留言（含 [decision:…] 標記或「<角色> 決定（」標題，位置為留言網址）。
-    回傳 {keywords, sources{references, issues}, hits[{where, keyword, text}]}；關鍵字全空丟 ValueError。"""
     kws = [str(k).strip() for k in keywords or () if str(k or "").strip()]
     if not kws:
         raise ValueError("lookup 需要至少一個關鍵字")
@@ -196,7 +171,6 @@ def lookup(keywords, refs_dir, issues):
 
 
 def check_lookup(question, result):
-    """relay_to_user 用（#377）：問題必須附 lookup 結果，且查過 references 與 issue、至少一個關鍵字出現在問題裡。回傳錯誤清單。"""
     if not str(question or "").strip():
         return ["缺少要問使用者的問題"]
     if not isinstance(result, dict):
@@ -218,7 +192,6 @@ def check_lookup(question, result):
 
 
 def checked_line(result, limit=5):
-    """「已查：…」一行：關鍵字與命中位置（最多 limit 處），沒有命中寫「無命中」。"""
     kws = "、".join(str(k).strip() for k in result["keywords"] if str(k).strip())
     hits = result.get("hits") or []
     if not hits:
@@ -228,8 +201,6 @@ def checked_line(result, limit=5):
 
 
 def audit(blocks, comments):
-    """稽核交接區塊中的決定：每個決定都要合格、有權限，且有對應的決策留言（含標記）。
-    回傳 {missing, unauthorized, invalid, complete}。"""
     text = "\n".join(comments)
     missing, unauthorized, invalid = [], [], []
     for b in blocks:

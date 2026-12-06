@@ -1,4 +1,3 @@
-"""lead_run 與 coordinator 的 box 預設放在工作區的 .box，不寫進 src（#214）。"""
 import io
 import json
 import os
@@ -8,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import herdr_drive  # noqa: E402

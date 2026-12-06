@@ -1,5 +1,3 @@
-"""<ws>/.herdr-tracks/init.json（#250）：項目、各項狀態、skill 版本、完成時間；版本取自 herdr-tracks/VERSION；
-損毀或缺欄位時安全處理（不當作已完成，備份後重寫）；沒有變化就不重寫（第二次執行無變更）。"""
 import json
 import os
 import re
@@ -27,7 +25,7 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(cv("0.1.0", "0.2.0"), -1)
         self.assertEqual(cv("0.2.0", "0.1.9"), 1)
         self.assertEqual(cv("1.0.0", "1.0.0"), 0)
-        self.assertEqual(cv("0.10.0", "0.9.0"), 1)          # 數字比較，不是字串比較
+        self.assertEqual(cv("0.10.0", "0.9.0"), 1)
         for bad in ("", "x", "1.0", None, "1.0.0-rc1"):
             self.assertIsNone(cv(bad, "1.0.0"), repr(bad))
 
@@ -75,7 +73,7 @@ class LoadMarkerTest(WsCase):
         self.assertEqual(init.load_marker(self.ws)["status"], "corrupt")
 
     def test_invalid_entries_are_dropped_not_trusted(self):
-        bad = {"state": "done", "completed_at": "x"}                        # 缺 version
+        bad = {"state": "done", "completed_at": "x"}
         items = {"ok": {"version": 1, "state": "done", "completed_at": "t"},
                  "novers": bad, "badstate": {"version": 1, "state": "finished", "completed_at": "t"},
                  "boolver": {"version": True, "state": "done", "completed_at": "t"},
@@ -138,7 +136,7 @@ class WriteMarkerTest(WsCase):
         self.apply(now="2026-05-01T10:00:00+00:00")
         os.remove(os.path.join(self.ws, ".herdr-tracks", "a.txt"))
         self.apply(only=["b"], now="2026-06-01T10:00:00+00:00")
-        self.assertEqual(read(self.ws)["items"]["a"]["state"], "done")     # 沒被選到的項目維持原記錄
+        self.assertEqual(read(self.ws)["items"]["a"]["state"], "done")
 
     def test_corrupt_marker_is_not_trusted_backed_up_and_rewritten(self):
         d = os.path.join(self.ws, ".herdr-tracks")
@@ -147,7 +145,7 @@ class WriteMarkerTest(WsCase):
             f.write('{"schema": 1, "skill_version": "9.9.9", "items": {"a": {"version": 1, "state": "done"')
         plan = self.apply(now="2026-05-01T10:00:00+00:00")
         self.assertEqual(plan["marker"]["status"], "corrupt")
-        self.assertEqual(self.a.applied, 1)                                # 損毀的標記不讓項目被略過
+        self.assertEqual(self.a.applied, 1)
         self.assertEqual(read(self.ws)["skill_version"], init.skill_version())
         backups = [n for n in os.listdir(d) if n.startswith("init.json.corrupt-")]
         self.assertEqual(len(backups), 1)

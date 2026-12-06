@@ -1,10 +1,9 @@
-"""#161：cleanup 的刪除流程穩健化——每個外部指令有逾時、不讀 stdin、例外不中止、順序固定並記錄。"""
 import os
 import sys
 import time
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 from test_cleanup import agent, mkplan, tab  # noqa: E402
 
@@ -40,10 +39,9 @@ class OrderTest(unittest.TestCase):
     def test_worktree_then_remote_and_lead_tab_left_to_coordinator(self):
         p = mkplan(**self.PLAN)
         kinds = [i["kind"] for i in p["items"]]
-        self.assertEqual(kinds, ["worktree", "remote_box", "remote_worktree"])   # lead 與 tab 留給 coordinator（#233）
+        self.assertEqual(kinds, ["worktree", "remote_box", "remote_worktree"])
 
     def test_exception_in_a_step_is_recorded_and_next_steps_run(self):
-        # 用非 lead 的 agent 讓計畫含 tab 關閉（lead 所在的 tab 留給 coordinator，#233）
         p = mkplan(**dict(self.PLAN, agents=[agent("i7-claude-sup", "w1:p2", "w1:t7")]))
         calls = []
 

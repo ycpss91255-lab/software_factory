@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import ghscan  # noqa: E402
 import preflight  # noqa: E402
 
@@ -78,7 +78,6 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(res, [], "\n".join(f"{p}:{n}: {t.strip()}" for p, n, t in res))
 
     def test_default_scan_covers_skills_moved_to_agents_dir(self):
-        """skill 文件搬到 repo 的 .agents/skills（#388）後仍在預設掃描範圍內，且沒有違規。"""
         roots = [os.path.realpath(r) for r in ghscan.default_roots()]
         skills = os.path.realpath(os.path.join(ROOT, "..", ".agents", "skills"))
         self.assertIn(skills, roots)

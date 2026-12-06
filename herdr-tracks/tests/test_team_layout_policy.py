@@ -1,9 +1,8 @@
-"""issue team 版面只能經 team_layout.py 建立（#271）：政策擋下 agent 直接 `herdr pane split`／`tab create`（相關 #254、#253）。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "issue": "7",

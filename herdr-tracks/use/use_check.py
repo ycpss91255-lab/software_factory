@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""use preflight (#251): before the issue team starts, read only <ws>/.herdr-tracks/init.json; if init is not finished, stop and list what is missing.
-
-Separate from preflight.py: this runs no item's check (it does not look at trust, templates, accounts or remotes) and trusts only the marker init wrote;
-whether the marker matches the real environment is the job of init.py (dry-run) and preflight.py, not repeated in the use preflight.
-The one exception (#333): it reads <ws>/src/AGENTS.md and compares its fingerprint with the one init recorded for the agents-md item;
-a change, or a file that no longer passes the layout rules, is only a warning (never blocks) asking the user to review it and rerun init.
-It also blocks when a personal skill (~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills) has the same name as a repo skill (#388):
-personal skills take precedence over the repo's .claude/skills, so a leftover copy would hide the branch version.
-Read-only throughout: it writes no marker, backs up no corrupt marker, and creates no file or folder.
-
-fail-closed: unreadable, unparsable, a registry that fails to load, or a version string that cannot be compared are all treated as not finished.
-There is no skip flag or environment variable; the only way through is a complete marker with every item done.
-lead_run.py and coordinator.py dispatch call the same gate() at startup, and this is the single place that decides.
-
-Config file (the same --config shared with lead_run and coordinator):
-  [init]
-  outdated = "warn"   # the marker's skill version is below the current herdr-tracks/VERSION: warn (default, only warns) or block (blocks)
-
-Exit codes: returns None to let through (a version-behind warning goes to stderr); returns 6 (USE_BLOCKED_EXIT) to block; a bad config file raises ValueError, which the entry point turns into 1.
-Usage: python3 -I use_check.py --ws <ws> [--config <config file>]    when run on its own the exit code is 0 to let through, 6 to block, 1 for a config file error.
-"""
 import argparse
 import json
 import os
@@ -29,9 +8,9 @@ import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:               # python3 -I does not include the script directory
+if HERE not in sys.path:
     sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 
 USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
@@ -41,7 +20,6 @@ TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
 def outdated_mode(cfg):
-    """Config file [init] outdated: warn (default) or block; any other value is a configuration error (raises ValueError, the caller returns exit code 1)."""
     sec = (cfg or {}).get("init", {})
     if not isinstance(sec, dict):
         raise ValueError("[init] must be a table")
@@ -72,10 +50,9 @@ def _result(ws, blocked, problems, warnings, missing=(), outdated=False, config=
 
 
 def check(ws, outdated="warn", config=None):
-    """Read-only preflight, returns {ok, blocked, problems, missing, warnings, outdated, hint}; any exception counts as blocked."""
     try:
         return _check(ws, outdated, config)
-    except Exception as e:  # noqa: BLE001  fail-closed: an error in the preflight itself must not let it through
+    except Exception as e:  # noqa: BLE001
         return _result(ws, True, [f"The preflight could not complete, treating init as not finished: {type(e).__name__}: {e}"], [],
                        config=config)
 
@@ -121,7 +98,6 @@ def _check(ws, outdated, config=None):
 
 
 def _agents_md_warnings(ws, entry, config=None):
-    """Non-blocking (#333): compare the current AGENTS.md fingerprint with the one init recorded; no recorded fingerprint means nothing to compare."""
     import agents_md
     if not entry or entry["state"] != "done" or not entry.get("fingerprint"):
         return []
@@ -183,10 +159,8 @@ def account_problems(cfg, logged_in=None):
 
 
 def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
-    """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
-    cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
     res = check(ws, outdated_mode(cfg), config)
-    import skill_links   # global same-name skills hide the repo's .claude/skills version (#388): block here too, not only in preflight.py
+    import skill_links
     home = home or os.path.expanduser("~")
     bad = ["~" + p[len(home):] if p.startswith(home + os.sep) else p for p in skill_links.global_conflicts(home, env)]
     if bad:
@@ -206,7 +180,6 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
 
 
 def blocked_payload(res):
-    """JSON printed to stdout when a launch entry is blocked (shared by all entries, fixed format)."""
     only_accounts = bool(res.get("account_problems")) and res["problems"] == res["account_problems"]
     prefix = "account settings are incomplete" if only_accounts else "init is not finished"
     return {"status": "init-incomplete", "error": prefix + "; not starting the issue team: " + "; ".join(res["problems"]),
@@ -224,7 +197,7 @@ def main(argv=None):
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
         rc, res = gate(a.ws, cfg, logged_in=gh_logged_in, config=a.config)
-    except (OSError, ValueError) as e:       # TOMLDecodeError is a ValueError
+    except (OSError, ValueError) as e:
         print(json.dumps({"error": f"Config file error: {e}"}, ensure_ascii=False))
         return 1
     print(json.dumps(blocked_payload(res) if rc else res, ensure_ascii=False))

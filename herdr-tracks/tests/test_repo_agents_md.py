@@ -1,7 +1,3 @@
-"""SF 本身的 AGENTS.md 結構檢查（#339）：repo 根目錄有非空的一般檔案 AGENTS.md（不超過 120 行），
-每條原則（以「- 」開頭的清單項目）都附來源 issue 編號，CLAUDE.md 是指向 AGENTS.md 的相對符號連結。
-#378 另要求三項已決議原則各自出現在同一條清單項目並附指定來源（required_problems）。
-抓不到原則內容是否正確。"""
 import os
 import re
 import shutil
@@ -11,7 +7,6 @@ import unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 MAX_LINES = 120
 SOURCE = re.compile(r"#\d+")
-# #378：（名稱, 原則關鍵字, 同一條清單項目必須含的來源字串）
 REQUIRED = (
     ("紅綠分開 commit", "紅綠分開 commit", ("#226", "取代 #82 規則 4")),
     ("src 追整合分支", "`src` 追進行中的整合分支", ("#46",)),
@@ -22,7 +17,6 @@ RULES_MD = os.path.join(REPO, ".agents", "skills", "tdd-workflow", "references",
 
 
 def problems(root):
-    """回傳結構問題清單；空清單代表符合。"""
     out = []
     path = os.path.join(root, "AGENTS.md")
     if os.path.islink(path) or not os.path.isfile(path):
@@ -49,7 +43,6 @@ def problems(root):
 
 
 def required_problems(root):
-    """#378：REQUIRED 的每一項要有一條含關鍵字的清單項目，且同一行含全部來源；回傳缺漏清單。"""
     try:
         with open(os.path.join(root, "AGENTS.md"), encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -164,8 +157,6 @@ class BypassTest(unittest.TestCase):
 
 
 class RulesMdRedGreenTest(unittest.TestCase):
-    """#378：rules.md 與 AGENTS.md 一致，紅綠分開 commit 是已決議規則（#226），取代 #82 規則 4。"""
-
     def test_rules_md_states_decided_rule(self):
         with open(RULES_MD, encoding="utf-8") as f:
             text = f.read()

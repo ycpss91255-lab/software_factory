@@ -1,5 +1,3 @@
-"""init 互動模式補強（#275）：init.py 也有 --config（與 guided.py 相同），issue-lint-since 的建議預設值才查得到帳號；
-trust 項目的預覽要列出實際會寫的設定檔位置與內容。"""
 import contextlib
 import io
 import os

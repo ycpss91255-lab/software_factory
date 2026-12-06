@@ -1,11 +1,3 @@
-"""Test-suite stability (#329): fixtures must not depend on the clock; tests must not leak env/cwd or write fixed shared paths.
-Seams: fake CLI archives built under an advancing clock; the isolation guard installed on unittest.TestCase.run (env/cwd snapshot,
-audit hook on writes under the shared temp dir and HOME). Bypass tests: a sample test that writes /tmp/<fixed name> and one that
-sets a global env var without restoring it; both must be reported as failures and leave nothing behind.
-Temp cleanup (#385): every entry a test leaves in the private temp dir (its own mkdtemp, a git repo made by a child process,
-a cleanup that failed and was swallowed) is a failure and is removed; the private temp dir must be empty when the run ends.
-Not catchable here: writes done by child processes outside the temp dir; leftovers of a run that is killed;
-races that only appear under specific machine load."""
 import _paths  # noqa: F401
 import hashlib
 import itertools
@@ -24,7 +16,6 @@ import sandbox_image as si
 
 
 def advancing_clock():
-    """time.time that moves 2 s forward on every call, so any timestamp baked into a fixture changes between calls."""
     ticks = itertools.count(1_700_000_000, 2)
     return mock.patch.object(time, "time", side_effect=lambda: float(next(ticks)))
 
@@ -51,7 +42,6 @@ class ArchiveClockTest(unittest.TestCase):
 
 
 def run_sample(body):
-    """Run body(self) as a one-off test case (defined here so discovery never collects it) and return its TestResult."""
     sample = type("Sample", (unittest.TestCase,), {"test_sample": body})("test_sample")
     result = unittest.TestResult()
     sample.run(result)
@@ -147,8 +137,6 @@ def leaked(res, path):
 
 
 class TempCleanupTest(unittest.TestCase):
-    """#385: a test must remove what it creates in the private temp dir; the guard reports and removes leftovers."""
-
     def test_children_inherit_the_private_temp_dir(self):
         self.assertEqual(os.path.realpath(os.environ.get("TMPDIR", "")), isolation.PRIVATE_TMP)
 
@@ -197,7 +185,7 @@ class TempCleanupTest(unittest.TestCase):
 
         def swallow(d):
             try:
-                os.rmdir(d)                     # not empty: fails, and the error is swallowed
+                os.rmdir(d)
             except OSError:
                 pass
 
@@ -222,7 +210,7 @@ class TempCleanupTest(unittest.TestCase):
             os.makedirs(sub)
             open(os.path.join(sub, "f"), "w").close()
             os.chmod(sub, 0o500)
-            t.addCleanup(shutil.rmtree, d, True)    # fails inside ro/ and ignore_errors swallows it
+            t.addCleanup(shutil.rmtree, d, True)
         res = run_sample(body)
         self.assertTrue(leaked(res, made[0]), problems(res))
         self.assertFalse(os.path.exists(made[0]))

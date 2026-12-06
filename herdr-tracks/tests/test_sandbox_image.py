@@ -1,6 +1,3 @@
-"""Sandbox agent image (#281): versions.toml pin check, Dockerfile structure check, image status, build, docker build guard, preflight check.
-Seams: versions.toml parsing and pin check; wrapper Dockerfile structure check; image status/build with a fake docker (labels, consent, not-applicable).
-Not catchable here: the network and duration of a real build; what the upstream CLI releases contain."""
 import _paths  # noqa: F401
 import os
 

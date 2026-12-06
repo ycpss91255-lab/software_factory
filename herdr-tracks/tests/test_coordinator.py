@@ -1,10 +1,9 @@
-"""coordinator（#144）：狀態表、派工、轉述；全用假 herdr 與假 gh 層。狀態結論來自 forge 判讀（on_forge，#371）。"""
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import report  # noqa: E402
 
@@ -30,7 +29,6 @@ class FakeHerdr:
 
 
 class ForbiddenGh:
-    """coordinator 若呼叫 gh 讀內文就失敗。"""
     def __call__(self, argv):
         raise AssertionError(f"coordinator 不得讀 issue／PR 內容：{argv}")
 
@@ -40,7 +38,6 @@ def forge(kind, url=URL):
 
 
 def looked():
-    """decisions.lookup 的結果形狀（#377：轉給使用者的問題必須附「已查：…」）。"""
     return {"keywords": ["範圍"], "sources": {"references": 3, "issues": 5}, "hits": []}
 
 
@@ -141,14 +138,14 @@ class Relay(unittest.TestCase):
     def test_user_reply_forwarded_to_lead(self):
         h = FakeHerdr()
         coordinator.forward_reply(7, "選 B", h)
-        self.assertEqual(h.calls[0][:3], ["agent", "read", "i7-claude-lead"])   # 先讀畫面（#356）；沒有輸入框就不按鍵
+        self.assertEqual(h.calls[0][:3], ["agent", "read", "i7-claude-lead"])
         self.assertEqual(h.calls[1][:3], ["agent", "prompt", "i7-claude-lead"])
         self.assertIn("選 B", h.calls[1][3])
 
 
 class NoRead(unittest.TestCase):
     def test_full_flow_never_touches_gh(self):
-        gh = ForbiddenGh()  # 沒有任何函式接受它；若實作 import 並呼叫 gh 會在此失敗
+        gh = ForbiddenGh()
         h = FakeHerdr()
         t = coordinator.StatusTable()
         with tempfile.TemporaryDirectory() as box:
@@ -204,7 +201,7 @@ class PersistAndHeartbeatTest(unittest.TestCase):
         self.assertEqual(t.check_stale(1700, timeout_s=600), [7])
         self.assertEqual(t.rows[7]["state"], "疑似卡住")
         self.assertIn("#7 疑似卡住", t.pop_notification())
-        self.assertEqual(t.check_stale(5000, timeout_s=600), [])  # 不重複通知
+        self.assertEqual(t.check_stale(5000, timeout_s=600), [])
 
     def test_report_after_stale_recovers(self):
         t = coordinator.StatusTable()

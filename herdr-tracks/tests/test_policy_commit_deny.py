@@ -1,9 +1,8 @@
-"""政策明確禁止 git -c user.* 與 .box 下自製腳本（#222）：政策不得因預設 builder 身分而放寬。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -19,7 +18,7 @@ class PolicyDenyTest(unittest.TestCase):
 
     def test_plain_add_and_commit_allowed_for_lead_builder_uses_script(self):
         self.assertEqual(self.d("git add a.py && git commit -m x", "lead")[0], "allow")
-        v, why = self.d("git add a.py && git commit -m x")   # builder 的 commit 改經 commit_tdd.py（#303）
+        v, why = self.d("git add a.py && git commit -m x")
         self.assertEqual(v, "deny")
         self.assertIn("commit_tdd.py", why)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lead 的 session message 工具（#380）：組出固定格式一行，並先把內容記錄在 issue。
+__doc__ = """lead 的 session message 工具（#380）：組出固定格式一行，並先把內容記錄在 issue。
 
 用法（lead 在自己的 pane 執行；之後以 Claude Code 的 SendMessage 把印出的 message 原樣送給 to）：
   python3 -I session_message.py --config <設定檔> --issue <自己的 issue> --type <類型> --to <收件者> --text <內容>
@@ -31,7 +31,6 @@ _LEAD = re.compile(r"^i(\d+)-claude-lead$")
 
 
 def check_recipient(to, kind, issue, coordinator):
-    """收件者限 coordinator 或其他 issue 的 lead；上報類型只送 coordinator。不合法丟 ValueError。"""
     m = _LEAD.match(to or "")
     if m:
         if int(m.group(1)) == issue:
@@ -52,7 +51,6 @@ def record_body(kind, to, text, date):
 
 
 def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=None):
-    """檢查後回傳 {"to", "message"}；有 text 就先以 io 在 issue 留言（上報類型再套標籤）。不合法丟 ValueError（不留言）。"""
     if kind not in report.MESSAGE_TYPES:
         raise ValueError(f"訊息類型不合法：{kind!r}（可用：{', '.join(report.MESSAGE_TYPES)}；done 不送）")
     check_recipient(to, kind, issue, coordinator)
@@ -95,7 +93,7 @@ def main(argv=None, io=None):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(repo, acct)
         out = compose(a.kind, a.issue, a.to, coordinator, io, text=a.text, comment_url=a.comment_url)
-    except (OSError, ValueError, RuntimeError, tomllib.TOMLDecodeError) as e:   # RuntimeError：gh 失敗（lead_io.GhError）
+    except (OSError, ValueError, RuntimeError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": str(e)[:300]}, ensure_ascii=False))
         return 1
     print(json.dumps(out, ensure_ascii=False))

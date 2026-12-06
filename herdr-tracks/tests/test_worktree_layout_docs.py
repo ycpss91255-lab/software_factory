@@ -1,4 +1,3 @@
-"""worktree 結構對齊 agent_harness 的文件（#238）：<ws>/worktree/<issue>/<slug>，舊的 .worktree/<分支> 只在過渡說明中出現。"""
 import glob
 import os
 import re
@@ -16,7 +15,7 @@ def read(*parts):
 
 def doc_files():
     out = glob.glob(os.path.join(HT, "**", "*.md"), recursive=True) + glob.glob(os.path.join(HT, "*.toml"))
-    out += glob.glob(os.path.join(HT, "..", ".agents", "skills", "**", "*.md"), recursive=True)   # skill 文件在 .agents/skills（#388）
+    out += glob.glob(os.path.join(HT, "..", ".agents", "skills", "**", "*.md"), recursive=True)
     out += [os.path.join(WT_TOOLS, "README.md")]
     return [p for p in out if os.path.relpath(p, HT).split(os.sep)[0] != "tests"]
 
@@ -29,7 +28,6 @@ class WorktreeLayoutDocsTest(unittest.TestCase):
             self.assertIn(needle, doc, needle)
 
     def test_legacy_mentions_are_marked_as_transition(self):
-        """任何提到舊的 .worktree 的行，都必須標明是舊結構或過渡期，避免舊規則被誤當成現行規則。"""
         bad = []
         for p in doc_files():
             with open(p, encoding="utf-8") as f:

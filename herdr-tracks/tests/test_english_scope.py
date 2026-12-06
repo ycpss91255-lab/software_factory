@@ -1,5 +1,3 @@
-"""Init-side scripts must not contain Chinese (#292): scan the scope for CJK characters and fullwidth punctuation.
-Since #298 the only exemption is the zh_TW message catalog init/i18n/zh_TW.toml; the en catalog and every program file stay CJK-free."""
 import os
 import tempfile
 import unittest

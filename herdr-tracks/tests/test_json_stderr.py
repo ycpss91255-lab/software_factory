@@ -1,4 +1,3 @@
-"""#204：JSON 解析不得混入 stderr（gh 會在 stderr 印 hint，混進去 json.loads 失敗）。"""
 import json
 import os
 import subprocess
@@ -6,7 +5,7 @@ import sys
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
 import lead_io  # noqa: E402
@@ -50,7 +49,6 @@ class DefaultRunTest(unittest.TestCase):
         self.assertEqual((rc, out), (0, '{"state":"MERGED"}'))
 
     def test_cleanup_default_run_still_merges_streams(self):
-        """worktree-prune.sh 的警告在 stderr，清理留言要看得到：預設行為不變。"""
         class P:
             returncode = 0
             pid = 1
@@ -64,8 +62,6 @@ class DefaultRunTest(unittest.TestCase):
 
 
 class ParseTolerantTest(unittest.TestCase):
-    """即使注入的 run 把 hint 混進輸出，lead_io 也要能解析（防禦）。"""
-
     def _io(self, out_list, out_view):
         calls = []
 
@@ -86,7 +82,7 @@ class ParseTolerantTest(unittest.TestCase):
         return lead_io.LeadIO("org/repo", "lead-acct", run=run, sleep=lambda s: None, poll_s=0)
 
     def test_find_pr_and_merge_with_hint_mixed_in(self):
-        sha = "abcdef1234567890" + "0" * 24   # 合併綁定完整 head SHA（#313）
+        sha = "abcdef1234567890" + "0" * 24
         lst = '[{"number":5,"body":"Closes #9","headRefOid":"%s"}]\n' % sha + HINT
         view = '{"state":"MERGED","baseRefName":"agent","headRefOid":"%s"}\n' % sha + HINT
         r = self._io(lst, view).merge(9, {"repo": "org/repo", "pr": 5, "base": "agent", "head_sha": sha})
@@ -109,7 +105,6 @@ class JsonRunTolerantTest(unittest.TestCase):
 class SourceScanTest(unittest.TestCase):
     def test_json_calls_use_stdout_only_helpers(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "use", "cleanup.py"), encoding="utf-8").read()
-        # gh pr view／issue view 解析 JSON 時必須用 stdout_only
         for needle in ('"pr", "view"', '"issue", "view"'):
             line = [ln for ln in src.splitlines() if needle in ln and "_run(" in ln]
             self.assertTrue(line, needle)

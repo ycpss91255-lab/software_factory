@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402
 
@@ -28,7 +28,6 @@ class StrictCheckTest(unittest.TestCase):
         h = home_with(claude=json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
         self.assertTrue(rows_for(h, WS)[0][0])
 
-    # worktree 根目錄的 auto_worktrees 列只對 agy（逐一寫入 worktree）；claude、codex 由 src 涵蓋（#389）
     def test_worktree_root_untrusted_but_auto_on_is_ok(self):
         h = home_with()
         rows = rows_for(h, WT, kinds=("agy",), auto_worktrees=True)

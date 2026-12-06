@@ -1,17 +1,3 @@
-"""以 token 換時間（#317）：決定哪些排隊中的 issue 現在就能開工，由 coordinator 一次全部派出。
-
-能開工的條件全部由程式判斷，不靠 agent 記憶或提示：
-1. 相依（GraphQL 唯讀查詢）：未關閉的 `Blocked by`，取 GitHub 關係與內文「Blocked by」行（issue 模板的相關段落）的聯集；
-   自己底下未關閉的 sub-issue（parent 等子 issue）。同一 parent 下的順序不算相依（owner 決定，#317）。
-   讀不到關係或內文列出的 issue 查不到狀態就延後，不猜成「沒有相依」。
-2. 循環相依（排隊中的 issue 互相 Blocked by）一個都不派，原因標成 cycle，由 owner 解除其中一條。
-3. 預估改動檔案：取 issue 標題與內文中的路徑字樣（只做字面比對，不解讀內文）；與進行中或本次已選的 issue 重疊就延後；
-   抓不到任何路徑視為不衝突（之後以 merge 解衝突）。
-4. 資源：見 capacity()（#80 的 resources.collect＋can_admit；只算派工主機，不再減進行中數）；名額用完的延後。
-
-佇列存在狀態表旁的 `<state 去副檔名>.queue.json`：派工共用選項與每個 issue 的 slug、狀態（queued／dispatched／failed）、
-預估檔案。只含編號、slug、路徑與選項，不含 token 與內文。
-"""
 import json
 import os
 import re
@@ -40,9 +26,7 @@ SKIP_HINTS = {
 PATH_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w-][\w.-]*\.(?:py|md|toml|sh|json|txt|ya?ml|cfg|ini))(?![\w/-])", re.A)
 
 
-# ---- issue 規格與佇列 ----
 def parse_specs(text):
-    """`12:slug-a,13,14:slug-c` → [(12, "slug-a"), (13, "issue"), (14, "slug-c")]；格式錯誤丟 ValueError。"""
     out = []
     for part in (text or "").split(","):
         part = part.strip()
@@ -86,8 +70,6 @@ def save_queue(state, q):
 
 
 def enqueue(q, specs, options):
-    """加入（或重新排入）issue；共用選項以最新一次為準。先前啟動失敗（failed）的記下 retry：
-    狀態表雖是「被擋」（整組保留），重新排入時仍可重試。"""
     q["options"] = dict(options)
     for n, slug in specs:
         prev = q["issues"].get(n) or {}
@@ -95,9 +77,7 @@ def enqueue(q, specs, options):
     return q
 
 
-# ---- GitHub 關係 ----
 def relations(gh, repo, n):
-    """以 gh（唯讀 GraphQL）取一個 issue 的狀態、標題、內文與相依關係；失敗丟例外。"""
     owner, name = repo.split("/", 1)
     out = gh("api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={n}")
     issue = json.loads(out)["data"]["repository"]["issue"]
@@ -114,7 +94,6 @@ BLOCKED_LINE = re.compile(r"blocked\s*by\s*[:：]?(.*)", re.I)
 
 
 def body_blockers(issue):
-    """內文「Blocked by」行（issue 模板的相關段落，例如「Blocked by：#280（…）、#236／#250」）列出的 issue 編號。"""
     out = set()
     for line in (issue.get("body") or "").splitlines():
         m = BLOCKED_LINE.search(line)
@@ -125,8 +104,6 @@ def body_blockers(issue):
 
 
 def blockers(issue, state_of=None):
-    """回傳 (原因, 未完成的阻擋 issue)；沒有相依回傳 (None, [])。Blocked by 取 GitHub 關係與內文 Blocked by 行的聯集；
-    內文列出的 issue 以 state_of(m) 查狀態（失敗丟例外，由 plan 延後）。同一 parent 下的順序不算相依。"""
     nodes = (issue.get("blockedBy") or {}).get("nodes") or []
     known = {x["number"] for x in nodes}
     b = set(_open(issue.get("blockedBy")))
@@ -142,7 +119,6 @@ def blockers(issue, state_of=None):
 
 
 def find_cycles(edges):
-    """edges: {n: [阻擋 n 的 issue]}（只含排隊中的 issue）。回傳落在循環上的 issue 集合。"""
     on_cycle, color = set(), {}
 
     def visit(n, stack):
@@ -163,7 +139,6 @@ def find_cycles(edges):
     return on_cycle
 
 
-# ---- 預估改動檔案 ----
 def predicted_files(issue):
     text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
     return sorted({p[2:] if p.startswith("./") else p for p in PATH_RE.findall(text)})
@@ -177,10 +152,9 @@ def overlaps(a, b):
     return bool(a) and bool(b) and any(_same(x, y) for x in a for y in b)
 
 
-# ---- 資源（#80：use/resources.py）----
 _AUTO = object()
 GIB = 1024 ** 3
-CORES_PER_ISSUE = 2     # 退回估算用：一個 issue team（lead＋builder＋reviewer／tester）的用量，與 resources 的預設 per_job 相同
+CORES_PER_ISSUE = 2
 MEM_PER_ISSUE = 4 * GIB
 
 
@@ -188,7 +162,7 @@ def _resources_module():
     try:
         import resources
         return resources
-    except Exception:  # noqa: BLE001  匯入失敗才退回估算
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -204,7 +178,6 @@ def _mem_total():
 
 
 def _estimate(running, cores, mem_total):
-    """退回估算（resources 匯入或 collect 失敗時）：min(總核心數 // 2, 總記憶體 // 4 GiB)，至少 1，再減進行中數。"""
     cores = (os.cpu_count() or 1) if cores is _AUTO else cores
     mem = _mem_total() if mem_total is _AUTO else mem_total
     by_cores = max(1, cores // CORES_PER_ISSUE)
@@ -213,11 +186,6 @@ def _estimate(running, cores, mem_total):
 
 
 def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_AUTO, cores=_AUTO, mem_total=_AUTO):
-    """現在還能再開幾個 issue（slots）。直接呼叫 #80 的 resources.collect(cfg)（本機加設定檔中的主機）：
-    - 名額只算派工所在的主機（有 machine 就是該 label，否則本機）；其他主機只列出、名額 0，直到 dispatch 能指定主機。
-    - recommended_parallel 以目前可用資源計算，已反映執行中的團隊：can_admit(host, cfg, running=0) 只當過載閘門，
-      准入時名額 = recommended_parallel，不再減去進行中數（避免扣兩次）。
-    resources 匯入失敗或 collect 失敗才退回本機總量估算（總量估算才減進行中數）。"""
     cfg = cfg or {}
     mod = _resources_module() if mod is _AUTO else mod
     collect = collect or (mod.collect if mod else None)
@@ -226,7 +194,7 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
         return _estimate(running, cores, mem_total)
     try:
         hosts = collect(cfg)["hosts"]
-    except Exception:  # noqa: BLE001  設定錯誤或收集失敗：退回估算
+    except Exception:  # noqa: BLE001
         return _estimate(running, cores, mem_total)
     out, total = [], 0
     for h in hosts:
@@ -238,11 +206,7 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
     return {"slots": total, "source": "resources", "hosts": out}
 
 
-# ---- 計畫 ----
 def plan(q, live, fetch, cap, held=None):
-    """q：佇列；live：進行中的 issue 編號集合；fetch(n)→issue 關係（失敗丟例外）；cap：capacity() 的結果；
-    held：狀態表中不得再啟動的 issue {n: "in_progress"|"kept"|"done"}（kept 在 retry 時放行）。
-    回傳 {"ready": [(n, slug, files)], "deferred": [...], "skipped": [{"issue","reason","hint"}], "capacity": cap}。"""
     queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued")
     deferred, skipped, info, edges = [], [], {}, {}
     held = held or {}
@@ -259,7 +223,7 @@ def plan(q, live, fetch, cap, held=None):
             continue
         try:
             info[n] = fetch(n)
-        except Exception:  # noqa: BLE001  讀不到就延後，不猜
+        except Exception:  # noqa: BLE001
             defer(n, "relations_unavailable")
             continue
         if str(info[n].get("state", "")).upper() == "CLOSED":
@@ -267,7 +231,7 @@ def plan(q, live, fetch, cap, held=None):
             continue
         try:
             edges[n] = blockers(info[n], lambda m: (info[m] if m in info else info.setdefault(m, fetch(m)))["state"])
-        except Exception:  # noqa: BLE001  內文列出的 issue 查不到狀態：延後，不猜
+        except Exception:  # noqa: BLE001
             defer(n, "relations_unavailable")
     cyc = find_cycles({n: b for n, (_, b) in edges.items()})
     busy = [(m, (q["issues"].get(m) or {}).get("files") or []) for m in sorted(live)]

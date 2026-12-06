@@ -1,5 +1,3 @@
-"""init 同意才寫（#250）：寫入只能經同意進入；未同意、拒絕、空輸入時呼叫寫入一律被擋、不留任何檔案，
-錯誤要附原因與修正範例。強制點：run、apply_item、Context.write_text 三處都檢查。"""
 import os
 import unittest
 
@@ -26,7 +24,7 @@ class ConsentBypassTest(WsCase):
                 init.run(self.ws, dry_run=False, consent=c, registry=self.reg, home=self.home)
             self.assertNothingWritten()
             self.assertIn("consent", str(cm.exception))
-            self.assertIn("--apply --yes", str(cm.exception))   # 修正範例
+            self.assertIn("--apply --yes", str(cm.exception))
 
     def test_dispatch_refuses_without_consent(self):
         for c in NOT_CONSENT:

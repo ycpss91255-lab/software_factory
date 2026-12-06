@@ -1,9 +1,8 @@
-"""禁止編輯 issue、PR 內文與標題及留言（#224）：政策 deny 並附理由；標籤、指派、里程碑等仍允許。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}

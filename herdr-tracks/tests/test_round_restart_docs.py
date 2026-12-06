@@ -1,5 +1,3 @@
-"""每輪 review 重啟的文件（#247）：lead.md、cleanup.md、team-layout.md、rules.md、SKILL.md、coordinator.md 說法一致，
-並列出「每輪取代關閉」是整組一次關閉（#233）的例外。"""
 import os
 import unittest
 

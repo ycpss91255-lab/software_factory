@@ -1,5 +1,3 @@
-"""清理的腳本路徑與 .box 目錄（#373）：cleanup 引用的每個腳本都要存在；.box 的 i<n>-* 目錄要能清除，
-不跟隨符號連結、不碰其他 issue。"""
 import ast
 import os
 import subprocess
@@ -8,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import lead_run  # noqa: E402
 from test_lead_run import FakeIO, make  # noqa: E402
@@ -17,7 +15,6 @@ USE = os.path.dirname(os.path.abspath(lead_run.__file__))
 
 
 def script_refs(source):
-    """原始碼中 os.path.join(HERE, "<常數>"…) 指到的 .py／.sh 腳本（相對 HERE 的路徑）。"""
     refs = []
     for node in ast.walk(ast.parse(source)):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"):
@@ -42,7 +39,7 @@ class ScriptPathTest(unittest.TestCase):
         self.assertTrue(script_refs(src))
         self.assertEqual(missing_scripts(src, USE), [])
 
-    def test_missing_script_path_is_detected(self):   # 繞過測試：引用不存在的腳本路徑必須被抓到
+    def test_missing_script_path_is_detected(self):
         src = 'import os\nHERE = "."\nx = os.path.join(HERE, "trust.py")\ny = os.path.join(HERE, "..", "shared", "trust.py")\n'
         self.assertEqual(missing_scripts(src, USE), ["trust.py"])
 
@@ -60,9 +57,9 @@ class ScriptPathTest(unittest.TestCase):
     def test_cleanup_command_scripts_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             c = self._cleanup_cmd(tmp)
-        self.assertTrue(os.path.isfile(c[2]), c[2])                      # cleanup.py
+        self.assertTrue(os.path.isfile(c[2]), c[2])
         trust = c[c.index("--trust-script") + 1]
-        self.assertTrue(os.path.isfile(trust), trust)                     # shared/trust.py，不寫死 use/
+        self.assertTrue(os.path.isfile(trust), trust)
         self.assertEqual(os.path.basename(os.path.dirname(trust)), "shared")
 
     def test_src_trust_hint_points_at_existing_script(self):
@@ -92,8 +89,8 @@ class BoxDirTest(unittest.TestCase):
         os.makedirs(os.path.join(self.box, "i70-review-r1"))
         with open(os.path.join(self.outside, "keep.txt"), "w", encoding="utf-8") as f:
             f.write("keep")
-        os.symlink(self.outside, os.path.join(self.box, "i7-link"))                       # 指向外部的連結
-        os.symlink(self.outside, os.path.join(self.box, "i7-review-spec-r4", "out-link"))  # 目錄內的連結
+        os.symlink(self.outside, os.path.join(self.box, "i7-link"))
+        os.symlink(self.outside, os.path.join(self.box, "i7-review-spec-r4", "out-link"))
 
     def run_cleanup(self):
         p = cleanup.plan(issue=7, pr_state="MERGED", agents=[], tabs=[], ws="<ws>", branch="feat/7-demo",
@@ -114,10 +111,7 @@ class BoxDirTest(unittest.TestCase):
 
 
 class TrustIsolatedTest(unittest.TestCase):
-    """trust.py 從 repo 外以 python3 -I 執行不得 ImportError（比照 #340）；cleanup 撤銷信任的指令也能跑。"""
-
     def run_trust(self, args_for):
-        """args_for(暫存目錄) -> trust.py 參數；cwd 與 HOME 都是 repo 外的暫存目錄，不帶 PYTHONPATH。"""
         with tempfile.TemporaryDirectory() as tmp:
             env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
             env["HOME"] = tmp
@@ -128,7 +122,7 @@ class TrustIsolatedTest(unittest.TestCase):
         p = self.run_trust(lambda tmp: ["--help"])
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_lead_remove_dry_run_runs_isolated(self):   # cleanup 組出的撤銷信任指令（不加 --apply）
+    def test_lead_remove_dry_run_runs_isolated(self):
         p = self.run_trust(lambda tmp: ["--path", os.path.join(tmp, "d_ws", "worktree", "7", "demo"), "--role", "lead",
                                         "--ws", os.path.join(tmp, "d_ws"), "--remove"])
         self.assertEqual(p.returncode, 0, p.stderr)

@@ -1,6 +1,3 @@
-"""builder 任務文字與啟動參數（#303）：commit 改經 commit_tdd.py（訊息檔寫在 <ws>/.box，腳本只認這個位置），
-改檔用 CLI 內建的編輯功能，輸出只寫到 <ws>/.box；builder 啟動時 <ws>/.box 也預先授權（訊息檔以 apply_patch 寫入不再逐次核准）。
-任務文字給的 commit 指令本身必須被政策放行。全部以假 drive、假 io 測試。"""
 import os
 import re
 import sys
@@ -9,7 +6,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -20,7 +17,6 @@ class CommitTextTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         self.r, _, _ = tlr.make(self.tmp)
-        # skill 路徑用測試自己的固定值，不取 checkout 實際位置（#392：放在 .box 底下時結果不得不同）
         with mock.patch.object(tlr.lead_run, "HERE", "/s/herdr-tracks/use"):
             self.t = self.r.build_task()
 

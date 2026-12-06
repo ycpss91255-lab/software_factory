@@ -1,8 +1,3 @@
-"""驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出（#317）。
-
-假 herdr_drive：`--poll-s 0` 只交派就回 running（結束碼 5），完整輪詢才回結果。
-抓得到：前一位還沒做完就不派下一位（依序等待）、前一位仍在跑時後面的根本沒交派。
-"""
 import os
 import sys
 import unittest
@@ -16,8 +11,6 @@ AXES = ("review-spec", "review-standards", "tester")
 
 
 class PollDrive(tlr.FakeDrive):
-    """reviewer／tester：poll 0 → running；完整輪詢 → 結果（still_running 裡的名稱完整輪詢也回 running）。"""
-
     def __init__(self, still_running=()):
         super().__init__()
         self.still_running = set(still_running)

@@ -1,4 +1,3 @@
-"""#80 資源收集與建議平行數：只用假資料（假的 run），不連任何真的主機。"""
 import io
 import json
 import os
@@ -23,8 +22,6 @@ def probe_out(cores=8, load=1.0, total_kb=16 * 1024 * 1024, avail_kb=12 * 1024 *
 
 
 class FakeRun:
-    """依 argv 是否含某個 ssh_target 回傳預先設定的 (rc, stdout, stderr)；本機以 "local" 為鍵。"""
-
     def __init__(self, table):
         self.table, self.calls = table, []
 
@@ -46,9 +43,9 @@ def cfg_with_hosts(*hosts, machine=None, res=None):
 class FormulaTest(unittest.TestCase):
     def test_min_of_cpu_and_memory_limits(self):
         m = {"cpu_cores": 16, "load_1m": 2.0, "mem_available_mb": 8192}
-        self.assertEqual(resources.recommend(m, {"cores": 2, "mem_mb": 4096}), 2)   # 記憶體限制
+        self.assertEqual(resources.recommend(m, {"cores": 2, "mem_mb": 4096}), 2)
         m = {"cpu_cores": 8, "load_1m": 3.5, "mem_available_mb": 65536}
-        self.assertEqual(resources.recommend(m, {"cores": 2, "mem_mb": 4096}), 2)   # floor(4.5/2)=2
+        self.assertEqual(resources.recommend(m, {"cores": 2, "mem_mb": 4096}), 2)
 
     def test_overloaded_host_recommends_zero_not_negative(self):
         m = {"cpu_cores": 4, "load_1m": 9.0, "mem_available_mb": 65536}
@@ -117,8 +114,8 @@ class CollectTest(unittest.TestCase):
         hosts = {h["name"]: h for h in out["hosts"]}
         self.assertEqual(list(hosts), ["local", "b1", "b2"])
         self.assertTrue(hosts["local"]["reachable"] and hosts["local"]["local"])
-        self.assertEqual(hosts["local"]["recommended_parallel"], 3)   # min(floor(7/2)=3, floor(12288/4096)=3)
-        self.assertEqual(hosts["b1"]["recommended_parallel"], 16)     # min(16, 16)
+        self.assertEqual(hosts["local"]["recommended_parallel"], 3)
+        self.assertEqual(hosts["b1"]["recommended_parallel"], 16)
         self.assertFalse(hosts["b2"]["reachable"])
         self.assertEqual(hosts["b2"]["reason"], "refused")
         self.assertEqual(hosts["b2"]["recommended_parallel"], 0)
@@ -171,7 +168,6 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(len(run.calls), 1)
 
     def test_bypass_connection_details_never_in_output(self):
-        """隱私（強制）：ssh 錯誤訊息裡的 host、帳號、IP、金鑰路徑都不得出現在輸出中。"""
         err = f"Warning: Identity file {KEY} not accessible.\n{TARGET}: Permission denied (publickey).\n" \
               "ssh: connect to host 203.0.113.7 port 22: Connection refused\n"
         cfg = cfg_with_hosts({"name": "b1", "ssh_target": TARGET, "ssh_key": KEY},
@@ -217,7 +213,6 @@ class CliTest(unittest.TestCase):
                                         stdout=io.StringIO()), 2)
 
     def test_probe_script_is_read_only(self):
-        """探測腳本不得寫入主機（不汙染）：沒有重導向寫檔、沒有 sudo、安裝或修改設定的指令。"""
         for bad in (">>", "> ~", "sudo", "apt", "pip ", "rm ", "mkdir", "docker run", "docker rm", "prune", "tee "):
             self.assertNotIn(bad, resources.PROBE)
 
@@ -234,7 +229,6 @@ DEFAULT_TH = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 
 
 
 def run_seq(hosts_seq, cfg=None):
-    """依序餵 transitions，回傳每次的事件 [(host, event)] 與最後狀態。"""
     th = resources.monitor_thresholds(cfg or {})
     states, out = {}, []
     for hosts in hosts_seq:
@@ -357,7 +351,6 @@ class AdmitTest(unittest.TestCase):
                 self.assertFalse(resources.can_admit(dict(host_rec("a", rp=8), running_teams=bad), {})[0])
 
     def test_bypass_unknown_running_count_is_refused_fail_closed(self):
-        """collect() 的原始取樣沒有 running_teams：不得當成 0 而放行。"""
         self.assertEqual(resources.can_admit(host_rec("a", rp=8), {}), (False, "running_unknown"))
         self.assertEqual(resources.can_admit(host_rec("a", rp=8), {}, running=1), (True, "ok"))
         self.assertEqual(resources.can_admit(dict(host_rec("a", rp=8), running_teams=None), {}), (False, "running_unknown"))

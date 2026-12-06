@@ -1,5 +1,3 @@
-"""issue 與 PR 描述的建立前格式檢查（#228）。issue forms 只作用於網頁介面，gh issue create --body-file 會繞過，
-所以由這支檢查讀 body 檔；也要接受 forms 渲染出的 `###` 標題。全部以字串與臨時檔測試，不連 GitHub。"""
 import os
 import subprocess
 import sys
@@ -9,7 +7,7 @@ import unittest
 HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, GATES)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import body_lint  # noqa: E402
 import seams  # noqa: E402
 

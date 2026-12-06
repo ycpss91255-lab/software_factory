@@ -1,4 +1,3 @@
-"""issue 格式閘門追加項目的文件（#228 追加）：既有 issue 豁免與 [gates] issue_lint_since、--skip-issue-lint、research 類 Test seams 免填。"""
 import os
 import unittest
 
@@ -11,14 +10,14 @@ def read(*parts):
 
 
 class IssueGateDocsTest(unittest.TestCase):
-    def test_config_explains_the_threshold_is_written_by_init_not_the_config_file(self):    # #242：不再是設定檔的 [gates] 鍵
+    def test_config_explains_the_threshold_is_written_by_init_not_the_config_file(self):
         for doc in (read("config.example.toml"), read("..", ".agents", "skills", "tdd-workflow", "references", "config.md")):
             for needle in ("issue_lint_since", "init", ".herdr-tracks/settings"):
                 self.assertIn(needle, doc, needle)
             self.assertNotIn("預設 231", doc)
             self.assertNotIn("# issue_lint_since = 231", doc)
 
-    def test_exemption_docs_cover_seams_default_and_agent_boundary(self):                   # #242
+    def test_exemption_docs_cover_seams_default_and_agent_boundary(self):
         for rel in (("..", ".agents", "skills", "tdd-workflow", "references", "templates.md"), ("..", ".agents", "skills", "tdd-workflow", "references", "lead.md"), ("..", ".agents", "skills", "tdd-workflow", "references", "gates.md")):
             doc = read(*rel)
             self.assertNotIn("預設 231", doc, rel)

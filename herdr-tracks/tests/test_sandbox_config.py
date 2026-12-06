@@ -1,9 +1,6 @@
-"""[sandbox] 設定載入與驗證（#280）：預設關閉、未知鍵與型別錯誤一律拒絕。
-未知鍵拒絕同時是兩條硬規則的強制點：agent 容器不得取得 docker socket（設定沒有任何掛載、socket、環境變數的鍵）、
-不設資源上限（沒有 memory／cpus／pids 之類的鍵與預設值）。"""
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import sandbox  # noqa: E402
 
 

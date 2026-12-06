@@ -1,9 +1,6 @@
-"""builder 推送只經 push_branch.py（#295）：政策放行 builder 執行該腳本（只收 --config、--worktree），
-其他角色不得用它（會以 builder 帳號推送）；builder 直接 git push 一律拒絕並指向腳本；
-所有 agent 角色都不得自行拼 credential helper（-c credential.*、--config-env、GIT_CONFIG_*／ASKPASS 環境變數、git config credential.*）。"""
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 WT = "/w/demo_ws/worktree/1/x"
@@ -40,7 +37,6 @@ RAW_PUSH = [
     "git status && git push origin feat/1-x",
     "git status; git push origin feat/1-x",
     "bash -c 'git push origin feat/1-x'",
-    # refspec 與旗標花招
     "git push origin :feat/1-x",
     "git push origin +feat/1-x",
     "git push origin feat/1-x:refs/heads/agent",
@@ -122,7 +118,7 @@ class PushPolicyTest(unittest.TestCase):
 
     def test_mentions_not_denied(self):
         for cmd in MENTIONS:
-            with self.subTest(cmd=cmd):   # builder 的 commit 改經 commit_tdd.py（#303）：訊息內文以 lead 確認
+            with self.subTest(cmd=cmd):
                 self.assertNotEqual(self.d(cmd, "lead" if cmd.startswith("git commit") else "builder")[0], "deny")
 
 

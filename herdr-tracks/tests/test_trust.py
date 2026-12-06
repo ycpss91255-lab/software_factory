@@ -3,7 +3,7 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import trust  # noqa: E402
 
 WS = "/w/proj_ws"
@@ -24,7 +24,6 @@ def write(home, rel, text):
 
 
 def bk(home):
-    """寫入前備份的位置（#389：工作區內，不在設定檔旁）；測試放在臨時目錄下的 ws-backups。"""
     return os.path.join(home, "ws-backups")
 
 
@@ -48,7 +47,7 @@ class StateTest(unittest.TestCase):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
         self.assertEqual(trust.state("claude", h, WS), "trusted")
-        self.assertEqual(trust.state("claude", h, SUB), "trusted")      # 上層有記錄
+        self.assertEqual(trust.state("claude", h, SUB), "trusted")
 
     def test_claude_false_flag_is_untrusted(self):
         h = mkhome()
@@ -58,7 +57,7 @@ class StateTest(unittest.TestCase):
     def test_sibling_path_is_not_covered(self):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"projects": {"/w/proj": {"hasTrustDialogAccepted": True}}}))
-        self.assertEqual(trust.state("claude", h, WS), "untrusted")     # 前綴相同但不是上層
+        self.assertEqual(trust.state("claude", h, WS), "untrusted")
 
     def test_codex_trusted(self):
         h = mkhome()
@@ -111,8 +110,8 @@ class ApplyTest(unittest.TestCase):
         res = trust.apply(h, trust.plan(h, WS, ["claude", "codex", "agy"]), stamp="T1", backup_dir=bk(h))
         self.assertEqual(len(res), 3)
         for r in (CLAUDE, CODEX, AGY):
-            self.assertEqual(read(bk(h), os.path.basename(r) + ".bak-T1"), before[r])   # 備份是原檔，放在工作區內（#389）
-            self.assertFalse(os.path.exists(os.path.join(h, r + ".bak-T1")))              # 不留在設定檔旁
+            self.assertEqual(read(bk(h), os.path.basename(r) + ".bak-T1"), before[r])
+            self.assertFalse(os.path.exists(os.path.join(h, r + ".bak-T1")))
         d = json.loads(read(h, CLAUDE))
         self.assertEqual(d["theme"], "dark")
         self.assertEqual(d["projects"]["/other"], {"x": 1})
@@ -171,7 +170,6 @@ class MainTest(unittest.TestCase):
         self.assertEqual(trust.state("claude", h, WS), "trusted")
 
     def test_apply_without_ws_is_refused(self):
-        """沒有 --ws 就不知道工作區內的備份位置，拒絕寫入，不退回寫在家目錄（#389）。"""
         h = mkhome()
         out = []
         rc = trust.main(["--home", h, "--path", WS, "--kinds", "claude", "--apply"], out=out.append)

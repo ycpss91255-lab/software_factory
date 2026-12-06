@@ -1,13 +1,3 @@
-"""lead 不回傳 coordinator，狀態一律以 forge 為準（#371）。
-
-forge（GitHub／GitLab）上的交接留言與狀態標籤是唯一來源：lead 完成或上報只寫 forge，不寫事件檔、不呼叫 notify、
-不以 herdr 傳訊給 coordinator；coordinator 的狀態表、status --refresh、看板與整組關閉都從 forge 唯讀判定。
-全部以假 gh 快照、假 herdr 測試，不連 GitHub 與 herdr。
-
-抓得到：標籤或交接留言判讀錯誤、done 判定錯誤（含非 lead 帳號偽造的交接留言）、forge 讀取寫入類指令、
-lead 端殘留 notify／事件檔／對 coordinator 的回傳、lead agent 以 herdr agent prompt 傳訊給 coordinator。
-抓不到：forge API 延遲（看板以快取吸收）；lead agent 改用政策未涵蓋的其他管道（由政策的「未涵蓋即拒絕」處理）。
-"""
 import ast
 import io as _io
 import json
@@ -16,7 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import dashboard  # noqa: E402
 import handoff  # noqa: E402
@@ -26,8 +16,8 @@ import policy  # noqa: E402
 import report  # noqa: E402
 
 try:
-    import forge_state  # noqa: E402  新模組（#371）
-except ImportError:   # 紅燈階段尚未建立：各測試各自失敗
+    import forge_state  # noqa: E402
+except ImportError:
     forge_state = None
 
 USE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use")
@@ -46,13 +36,10 @@ def comment(cid, author=LEAD, block=None, text="說明"):
 
 
 def snap(state="OPEN", labels=(), comments=()):
-    """gh issue view --json state,labels,comments 的輸出形狀（假資料）。"""
     return {"state": state, "labels": [{"name": n} for n in labels], "comments": list(comments)}
 
 
 class FakeGh:
-    """假的帳號限定 gh(*args)->str：issue view 回快照、pr view 回 PR 狀態；記下所有 argv。"""
-
     def __init__(self, issues=None, prs=None):
         self.issues, self.prs, self.calls = issues or {}, prs or {}, []
 
@@ -94,10 +81,9 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify(s, pr_state=lambda pr: "MERGED")["kind"], "done")
         self.assertEqual(classify(s, pr_state=lambda pr: "CLOSED")["kind"], "done")
         self.assertIsNone(classify(s, pr_state=lambda pr: "OPEN")["kind"])
-        self.assertIsNone(classify(s)["kind"])   # 查不到 PR 狀態：不判定完成
+        self.assertIsNone(classify(s)["kind"])
 
     def test_open_issue_final_handoff_without_pr_is_done(self):
-        """放棄且尚無 PR（--abandon）：issue 由 admin 關閉，最終交接留言 pr 為 null 也算完成。"""
         self.assertEqual(classify(snap("OPEN", comments=[comment(1, block=_block(pr=None))]))["kind"], "done")
 
     def test_escalation_labels_map_to_kind(self):
@@ -155,7 +141,7 @@ class FakeHerdr:
         if argv[:2] == ["tab", "list"]:
             return 0, json.dumps({"result": {"tabs": self.tabs}})
         if argv[:2] == ["agent", "read"]:
-            return 0, f"done #7 {URL}9\n"   # lead 畫面上的回報行：不再採信（#371）
+            return 0, f"done #7 {URL}9\n"
         if argv[1:2] == ["close"]:
             closed = argv[2]
             self.agents = [a for a in self.agents if a.get("pane_id") != closed and a.get("tab_id") != closed]
@@ -200,7 +186,6 @@ class RefreshFromForgeTest(unittest.TestCase):
                 self.assertEqual(t.rows[7]["state"], state)
 
     def test_escalated_row_is_reread_and_advances(self):
-        """沒有推送：已上報的列每次 refresh 都重讀 forge，決定後的完成或回到進行中都看得到。"""
         t = running()
         coordinator.refresh(7, FakeHerdr([lead_agent()]), None, t, 200, forge=forge_of("needs-decision"))
         coordinator.refresh(7, FakeHerdr([lead_agent("working")]), None, t, 300, forge=forge_of(None))
@@ -266,8 +251,6 @@ class DispatchCommandTest(unittest.TestCase):
 
 
 class LeadNoReturnTest(unittest.TestCase):
-    """lead 完成或上報時不產生任何對 coordinator 的訊息或事件。"""
-
     class IO:
         def __init__(self):
             self.log = []
@@ -285,7 +268,7 @@ class LeadNoReturnTest(unittest.TestCase):
         def cleanup(self, issue):
             self.log.append("cleanup")
 
-        def notify(self, line):   # 繞過：io 仍提供 notify 時也不得被呼叫
+        def notify(self, line):
             self.log.append(("notify", line))
 
     def test_done_and_escalation_write_forge_only(self):
@@ -308,7 +291,7 @@ class LeadNoReturnTest(unittest.TestCase):
     def test_lead_prompts_forbid_messaging_the_coordinator(self):
         for text in (lead.prompt(7, "/c.toml"), lead.prompt(7, "/c.toml", cmd="python3 -I x")):
             with self.subTest(text=text[:20]):
-                self.assertIn("不得以 herdr", text)   # #380：上報改以 session message（SendMessage）送出，herdr 仍禁止
+                self.assertIn("不得以 herdr", text)
                 self.assertIn("SendMessage", text)
                 self.assertNotIn("回報一行狀態", text)
 
@@ -317,7 +300,6 @@ LEAD_FILES = ("lead.py", "lead_io.py", "lead_run.py")
 
 
 def lead_returns(src, fname="<src>"):
-    """lead 端對 coordinator 的回傳：呼叫 .notify(...)、匯入或使用 notify_events、組 watch-notify 或 --coordinator 參數傳遞。"""
     hits = []
     for n in ast.walk(ast.parse(src)):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "notify":
@@ -385,17 +367,15 @@ class DashboardForgeTest(unittest.TestCase):
             t = running()
             t.save(state)
             h = FakeHerdr([])
-            dashboard.tick(state, h, 200, box=box, desktop=False, providers={}, forge=forge_of(None))   # 建立基準
+            dashboard.tick(state, h, 200, box=box, desktop=False, providers={}, forge=forge_of(None))
             text, events = dashboard.tick(state, h, 300, box=box, desktop=False, providers={}, forge=forge_of("done"))
             self.assertIn("完成", text)
             self.assertIn("PR #12", text)
             self.assertFalse(os.path.exists(os.path.join(box, "notify.jsonl")))
-            self.assertEqual(coordinator.StatusTable.load(state).rows[7]["state"], "進行中")   # 看板不寫回狀態表
+            self.assertEqual(coordinator.StatusTable.load(state).rows[7]["state"], "進行中")
 
 
 class WriterReaderContractTest(unittest.TestCase):
-    """lead 實際貼出的留言（close_team、_escalate）要被 classify 讀成相同的結論；同一個「最終交接留言」定義。"""
-
     class IO(LeadNoReturnTest.IO):
         def __init__(self):
             super().__init__()
@@ -433,8 +413,6 @@ class WriterReaderContractTest(unittest.TestCase):
 
 
 class MissingConfigWarningTest(unittest.TestCase):
-    """舊狀態檔的列沒有記設定檔：不讀 forge 時要明說，不能靜默把完成的 lead 當成疑似異常。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "state.json")
@@ -460,8 +438,6 @@ class MissingConfigWarningTest(unittest.TestCase):
 
 
 class DeadChannelRemovedTest(unittest.TestCase):
-    """沒有寫入者也沒有讀者的通道整個移除（#371）：notify_events、watch-notify、lead-<n>.report。"""
-
     def test_notify_events_module_is_gone(self):
         import importlib.util
         self.assertIsNone(importlib.util.find_spec("notify_events"))

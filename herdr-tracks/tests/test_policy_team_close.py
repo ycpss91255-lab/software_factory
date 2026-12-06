@@ -1,12 +1,10 @@
-"""agent 不能自行關閉 issue team 或 PR（#243）：關閉時機由 lead 的狀態機決定，放棄只有 lead_run.py --abandon 一個入口。
-以政策判定與政策命令列（check-command，hook 呼叫的同一個入口）餵假指令，預期 deny／結束碼 2，訊息含原因與修正範例。"""
 import os
 import subprocess
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 POLICY_CLI = os.path.join(HERE, "..", "shared", "policy.py")
@@ -62,8 +60,6 @@ class HerdrCloseTest(unittest.TestCase):
 
 
 class GhCloseHookTest(unittest.TestCase):
-    """agent 自行 gh pr close／gh issue close：政策命令列結束碼 2，訊息含原因與修正範例。"""
-
     def test_agents_closing_pr_or_issue_exit_2_with_reason_and_abandon_example(self):
         for role in ("lead", "builder", "coordinator"):
             for cmd in ("gh pr close 3", "gh issue close 5", "gh api repos/o/r/pulls/3 -f state=closed"):

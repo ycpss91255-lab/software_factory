@@ -1,4 +1,3 @@
-"""init 測試共用夾具：臨時 ws、假項目、整個目錄樹的快照。"""
 import hashlib
 import os
 import shutil
@@ -6,12 +5,11 @@ import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init  # noqa: E402
 
 
 def snapshot(root):
-    """目錄樹快照（相對路徑 -> 內容雜湊或 dir）；用來證明「沒有寫入任何東西」與「第二次無變更」。"""
     snap = {}
     for base, dirs, files in os.walk(root):
         for d in dirs:
@@ -24,8 +22,6 @@ def snapshot(root):
 
 
 def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None):
-    """在 ws 寫一份「所有已註冊項目都完成」的 init.json（直接寫檔，不經 init.run，不碰信任設定）。
-    由註冊表現況產生，之後新增項目不用改；drop 略過某些項目、states／versions 覆寫個別項目，用來造缺項、未完成、版本落後。"""
     import json
     os.makedirs(os.path.join(ws, ".herdr-tracks"), exist_ok=True)
     rows = {}
@@ -67,8 +63,6 @@ def fake_gh_login():
 
 
 class FakeItem:
-    """可設定狀態的假項目：done 之後 apply 會把 ws 下的檔案寫出來，check 看檔案是否存在。"""
-
     def __init__(self, name, filename=None, version=1, conflict=False):
         self.name, self.filename, self.version, self.conflict = name, filename or name + ".txt", version, conflict
         self.applied = 0

@@ -1,10 +1,9 @@
-"""設定檔路徑傳遞（#174）：lead 啟動、worktree 建立與清理都要帶入同一個 --config，讓自動信任生效。只傳路徑，不傳 token。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import lead_run  # noqa: E402
 from test_lead_run import FakeDrive, FakeIO, make  # noqa: E402
@@ -42,7 +41,7 @@ class RunnerConfigEnvTest(unittest.TestCase):
         r, d, cmds = make(self.tmp, config="/c/c.toml")
         r.ensure_worktree()
         add = [c for c in cmds if any("worktree-add.sh" in x for x in c)][0]
-        self.assertNotIn("WT_DIR_NAME", " ".join(add))   # 目錄固定為 worktree/<issue>/<slug>（#238）
+        self.assertNotIn("WT_DIR_NAME", " ".join(add))
         self.assertIn("HERDR_TRACKS_CONFIG=/c/c.toml", add)
 
     def test_runner_no_longer_accepts_wt_dir(self):
@@ -80,8 +79,6 @@ if __name__ == "__main__":
 
 
 class RunnerWtBaseEnvTest(unittest.TestCase):
-    """#185：建立 worktree 時把解析後的 base 以 WT_BASE 傳給 worktree-add.sh。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
 

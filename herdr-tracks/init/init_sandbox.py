@@ -1,11 +1,3 @@
-"""init item sandbox-consent (#280): the user's consent to the docker sandbox on a non-rootless docker.
-
-Needed only when "the config file enables [sandbox]" and "docker is not rootless"; in other cases (no config file given, not enabled, rootless) it counts as done without calling docker.
-Consent is a guided question: the answer can only be typed by the user, by hand, as the consent phrase (sandbox.PHRASE) in init interactive mode (TTY); there is no default and neither Enter nor y counts;
-init.run and --apply --yes never write it (a guided item's apply always refuses); agent environments and non-TTY input are refused before any read or write.
-The record is <ws>/.herdr-tracks/settings/sandbox_rootless_consent.json, whose content is bound to the docker daemon at that time; the sandbox preflight (before use starts) reads and verifies it itself,
-and does not trust init.json's done. The config file comes from the environment variable HERDR_TRACKS_CONFIG (init.py --config sets it), consistent with the other read-only queries.
-"""
 import os
 import sys
 import tomllib
@@ -14,7 +6,7 @@ import guided
 import init
 import init_contract
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # shared code (#287)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import dockerenv  # noqa: E402
 import sandbox  # noqa: E402
 from init_i18n import tr  # noqa: E402
@@ -32,7 +24,6 @@ def help_text():
 
 
 def _config():
-    """[sandbox] of the config file named by the environment variable HERDR_TRACKS_CONFIG; None if not set; raises OSError/ValueError if it cannot be read or is invalid."""
     path = os.environ.get("HERDR_TRACKS_CONFIG")
     if not path:
         return None

@@ -1,13 +1,10 @@
-"""builder 被政策擋下時的指引（#295）：任務文字只給 push_branch.py 的推送方式與照原樣跑全套測試的指令，
-不再教 builder 自己拼 credential helper；被擋時引用理由並指向政策檔，不要請人手動核准單一指令。
-政策「未涵蓋」的理由同樣指向政策檔（相對路徑，不含家目錄等個資）。"""
 import os
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -41,7 +38,7 @@ class TaskTextTest(unittest.TestCase):
     def test_full_suite_command_and_no_warning_hiding(self):
         _, t = self.task()
         self.assertIn("python3 -I -m unittest discover -s", t)
-        self.assertIn("-W", t)          # 明說不得加 -W／PYTHONWARNINGS
+        self.assertIn("-W", t)
         self.assertIn("PYTHONWARNINGS", t)
 
     def test_blocked_by_policy_points_to_policy_file(self):

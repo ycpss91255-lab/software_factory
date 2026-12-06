@@ -1,10 +1,3 @@
-"""階段交接留言（#122）：固定格式、機器可讀區塊、驗證與中斷續跑。
-
-交接驗證只有這一套（#316）：lead、decisions、cleanup 與 gates/pr_gates.py 都呼叫本檔，不另行定義欄位或列舉。
-
-留言 = 人看的完整敘述 + 結尾一段 fenced JSON。鍵名與列舉值是協定的一部分，固定用英文。
-區塊只寫角色、issue、PR、SHA 與狀態；不寫 agent 名稱與版本（#24；名稱與版本只放 #74 證據檔）。
-"""
 import json
 import re
 
@@ -15,18 +8,15 @@ KEYS = ("phase", "role", "issue", "pr", "head_sha", "status", "decisions", "bloc
 
 _BLOCK = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
-# agent 名稱與模型名（不分大小寫、整字比對）
 _AGENT_NAME = re.compile(r"\b(claude|codex|agy|antigravity|gemini|gpt|chatgpt|copilot|anthropic|openai)\b", re.I)
 _TEXT_KEYS = ("next", "task_hash")
 
 
 def render(prose, block):
-    """人看的敘述 + 機器可讀區塊。"""
     return f"{prose.rstrip()}\n\n```json\n{json.dumps(block, ensure_ascii=False, indent=2)}\n```\n"
 
 
 def skeleton(phase, role, issue, pr, head_sha, task_hash):
-    """任務文字附的交接區塊骨架（#364）：欄位恰為 KEYS，task_hash 填本任務的實際值；缺 task_hash 拒絕產生。"""
     if not task_hash or not isinstance(task_hash, str):
         raise ValueError("交接骨架缺 task_hash")
     block = {"phase": phase, "role": role, "issue": issue, "pr": pr, "head_sha": head_sha or "", "status": "ok",
@@ -35,7 +25,6 @@ def skeleton(phase, role, issue, pr, head_sha, task_hash):
 
 
 def parse(body):
-    """取留言中最後一個 JSON 區塊；沒有或不是合法 JSON 回傳 None。"""
     found = _BLOCK.findall(body or "")
     if not found:
         return None
@@ -47,17 +36,14 @@ def parse(body):
 
 
 def is_final(block):
-    """最終交接留言（lead 收尾時貼的 phase=report、status=ok 區塊）；lead_run 的續跑判斷與 forge_state 共用這個定義（#371）。"""
     return isinstance(block, dict) and block.get("phase") == "report" and block.get("status") == "ok"
 
 
 def blocks(body):
-    """留言中所有 JSON 區塊的原文（由前到後）；PR gate 逐一驗證用（#316）。"""
     return _BLOCK.findall(body or "")
 
 
 def check_raw(raw):
-    """單一區塊原文的錯誤清單：不是合法 JSON 或不合格都回報；空清單表示合格。"""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
@@ -66,9 +52,6 @@ def check_raw(raw):
 
 
 def latest_per_author_role(items):
-    """items：依時間由舊到新的 (作者, 區塊原文)。留言不能編輯（#224），所以同一作者、同一角色只留最新一個（#316）。
-    角色取自區塊的 role；無法解析出角色的區塊以 (作者, None) 為鍵，會被同一作者之後的任何區塊取代。
-    回傳 [(作者, 區塊原文)]，依各鍵最新區塊的出現順序。"""
     latest = {}
     for author, raw in items:
         who = (author or "").strip().lower()
@@ -95,7 +78,6 @@ def _strings(value):
 
 
 def validate(block):
-    """回傳錯誤清單；空清單表示合格。"""
     if not isinstance(block, dict):
         return ["區塊必須是 JSON 物件"]
     errs = [f"缺少欄位 {k}" for k in KEYS if k not in block]
@@ -130,7 +112,6 @@ def validate(block):
 
 
 def check_comment(body):
-    """整則留言檢查：要有敘述、要有合格區塊。"""
     block = parse(body)
     if block is None:
         return ["缺少機器可讀的 JSON 區塊"]
@@ -149,7 +130,6 @@ def _valid_blocks(comments):
 
 
 def latest(comments):
-    """最後一則合格交接留言的區塊；沒有回傳 None。comments 依時間由舊到新。"""
     last = None
     for b in _valid_blocks(comments):
         last = b
@@ -157,14 +137,11 @@ def latest(comments):
 
 
 def is_duplicate(comments, block):
-    """同一階段、同一 task_hash 已經成功交接過就不重貼。"""
     return any(b["phase"] == block["phase"] and b["task_hash"] == block["task_hash"] and b["status"] == "ok"
                for b in _valid_blocks(comments))
 
 
 def resume(comments):
-    """流程中斷後從哪裡接：
-    start（沒有交接留言）、continue（最後狀態 ok，從 block['phase'] 的下一階段接）、stop（blocked 或 failed）。"""
     last = latest(comments)
     if last is None:
         return {"action": "start", "block": None}

@@ -1,7 +1,3 @@
-"""未涵蓋指令的程式分類（#305）：政策沒涵蓋的指令不再一律上報。
-只影響本 issue worktree 或 <ws>/.box、可還原、無對外寫入 → 自動放行並記錄；違反 contract → 拒絕附原因；
-固定的重大清單（uncovered.MAJOR）與程式無法判定者 → 上報。繞過（..、符號連結、絕對路徑、串接對外指令）預期上報或拒絕。
-以真實暫存目錄當工作區（符號連結需要真的檔案系統），approvals 用假 herdr。"""
 import json
 import os
 import shutil
@@ -11,7 +7,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import policy  # noqa: E402
 import uncovered  # noqa: E402
@@ -31,7 +27,7 @@ class Base(unittest.TestCase):
         self.outside = os.path.join(self.tmp, "outside")
         for d in (self.wt, self.box, os.path.join(self.ws, "src"), self.outside, os.path.join(self.wt, "sub")):
             os.makedirs(d, exist_ok=True)
-        os.symlink(self.outside, os.path.join(self.wt, "link"))   # worktree 內指向外面的符號連結
+        os.symlink(self.outside, os.path.join(self.wt, "link"))
         self.ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws, "skill": "/s/skill", "config_dir": "/c",
                     "repo": REPO}
         self.pol = policy.load()
@@ -44,8 +40,6 @@ class Base(unittest.TestCase):
 
 
 class AutoAllowTest(Base):
-    """本 issue worktree 或 .box 內、可還原、無對外寫入：自動放行。"""
-    # #303 起以 >／tee 改寫 worktree 內的檔案由政策拒絕（改用 CLI 內建編輯），輸出記錄寫到 <box>
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
              "cd sub && realpath x", "ln a.txt sub/b.txt", "cut -d, -f1 data.csv > {box}/out.csv")
 
@@ -67,7 +61,6 @@ class AutoAllowTest(Base):
 
 
 class MajorEscalatesTest(Base):
-    """固定的重大清單由程式判定，仍上報。"""
     CASES = (
         ("lead", f"git -C {{wt}} push origin agent", "push"),
         ("lead", f"git -C {{wt}} push origin main", "push"),
@@ -105,8 +98,6 @@ class MajorEscalatesTest(Base):
 
 
 class NonMajorDeniedTest(Base):
-    """owner 原則（#305）：非重大的事不得交給人。無法判定、對外讀取、工作區外讀取、非預設分支的推送寫法、
-    本 repo 內政策沒放行的 gh 指令 → 拒絕（送 esc），理由指向允許的替代做法，agent 自行改做法。"""
     CASES = (
         ("builder", "frobnicate --all", "unverifiable"),
         ("builder", "python3 -c 'print(1)'", "unverifiable"),
@@ -153,8 +144,6 @@ class NonMajorDeniedTest(Base):
 
 
 class ContractDenyTest(Base):
-    """違反 contract：拒絕並附原因。"""
-
     def test_contract_violations_denied_with_reason(self):
         for role, cmd, rule in (
                 ("reviewer", "mkdir notes", "role"),
@@ -184,8 +173,6 @@ class ContractDenyTest(Base):
 
 
 class BypassTest(Base):
-    """繞過：路徑跳脫、符號連結、絕對路徑、串接對外指令偽裝成本機動作 → 不得自動放行（上報或拒絕）。"""
-
     def test_bypasses_never_auto_allowed(self):
         rel = os.path.relpath(self.outside, self.wt)
         for cmd in (f"touch {rel}/x", "touch ../../../../../outside/x", "touch link/x", "tee link/pwn",
@@ -223,7 +210,7 @@ class HandleLogTest(Base):
         self.assertEqual((res2["action"], keys2), ("escalate", []))
         with open(audit, encoding="utf-8") as f:
             rows = [json.loads(x) for x in f if x.strip()]
-        self.assertEqual(len(rows), 3)   # 只追加，不覆寫
+        self.assertEqual(len(rows), 3)
         self.assertEqual((rows[1]["verdict"], rows[1]["class"], rows[1]["rule"]), ("auto", "auto", "local"))
         self.assertEqual((rows[2]["class"], rows[2]["rule"]), ("major", "system"))
 

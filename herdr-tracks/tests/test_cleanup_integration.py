@@ -1,5 +1,3 @@
-"""清理的整合測試（實作後補上，非先紅後綠）：用臨時 git repo 與真的 worktree-prune.sh，
-herdr 全部用空清單，不碰任何真實 herdr 工作區。"""
 import os
 import subprocess
 import sys
@@ -7,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 
 PRUNE = os.path.abspath(os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
@@ -28,7 +26,7 @@ def make_ws(tmp):
     git(src, "remote", "add", "origin", bare)
     git(src, "commit", "--allow-empty", "-m", "init")
     git(src, "push", "-q", "origin", "main")
-    git(src, "remote", "set-head", "origin", "main")   # 真實 clone 會有 origin/HEAD；預設分支不再寫死（#185）
+    git(src, "remote", "set-head", "origin", "main")
     return ws, src
 
 
@@ -46,13 +44,13 @@ class CleanupIntegrationTest(unittest.TestCase):
             git(src, "push", "-q", "origin", "main")
             p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE)
             dry = cleanup.execute(p, cleanup._run, dry_run=True)
-            self.assertTrue(os.path.isdir(wt))                        # dry-run 不動
+            self.assertTrue(os.path.isdir(wt))
             self.assertIn("將刪除", dry["results"][0]["output"])
             res = cleanup.execute(p, cleanup._run, dry_run=False)
             self.assertFalse(os.path.exists(wt))
             self.assertFalse(os.path.exists(os.path.join(ws, "worktree", "7")), "空的 issue 資料夾要一併移除")
             body = cleanup.render_comment(7, 12, "abc1234", res, ws)
-            self.assertNotIn(tmp, body)                               # 沒有絕對路徑
+            self.assertNotIn(tmp, body)
             self.assertIn("worktree/7/demo", body)
 
     def test_uncommitted_worktree_is_kept_and_reported(self):
@@ -67,7 +65,7 @@ class CleanupIntegrationTest(unittest.TestCase):
                 f.write("x")
             p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE)
             res = cleanup.execute(p, cleanup._run, dry_run=False)
-            self.assertTrue(os.path.isdir(wt))                        # 有未提交變更不刪
+            self.assertTrue(os.path.isdir(wt))
             body = cleanup.render_comment(7, 12, "abc1234", res, ws)
             self.assertIn("未提交變更", body)
             self.assertNotIn(tmp, body)

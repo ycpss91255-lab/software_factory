@@ -1,4 +1,3 @@
-"""skill 拆分（#287）：init 與 use 兩個獨立 skill，共用程式只有一份，use 不含寫設定的程式，版本不一致由程式擋下。"""
 import json
 import os
 import re
@@ -12,7 +11,6 @@ SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "..", ".agents", "skills", "td
           "tdd-workflow": os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow")}
 CODE_DIRS = {n: os.path.join(ROOT, n) for n in ("init", "use", "shared")}
 INIT_SIDE = ("init", "init_items", "init_templates", "guided")
-# use 與 shared 的原始碼不得出現的名稱：寫標記、寫設定、套用 init 項目
 WRITE_NAMES = ("write_marker", "apply_item", "require_consent", "question_item", "_next_marker")
 
 
@@ -26,7 +24,6 @@ def py_files(d):
 
 
 def own_text(skill_dir):
-    """SKILL.md 內容，去掉指向另一個 skill 的引用（「<skill> skill 的 `references/x.md`」）。"""
     return re.sub(r"tdd-workflow(?:-init)? skill 的 `references/[\w.-]+`", "", read(os.path.join(skill_dir, "SKILL.md")))
 
 

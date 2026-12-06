@@ -1,4 +1,3 @@
-"""每輪 review 重啟（#247）：round_restart 的重啟檢查、識別與輪次記錄。全部以假 herdr（tests/fake_herdr.py）與臨時目錄測試。"""
 import json
 import os
 import sys
@@ -6,7 +5,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import comment_lint  # noqa: E402
 import round_restart as rr  # noqa: E402
@@ -21,8 +20,6 @@ def names(rnd, axes=("spec", "standards", "tester")):
 
 
 class Team:
-    """一個 i7 team：lead、builder 與第 1 輪的 tester／reviewer-spec／reviewer-standards，各自有 agent。"""
-
     def __init__(self, **kw):
         self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
@@ -40,7 +37,6 @@ class Team:
         return tl.load_table(self.box, 7)[0]
 
     def launch(self, role, name):
-        """模擬 herdr_drive：ensure_slot 補回原位再 agent start。"""
         pane = tl.ensure_slot("i7", role, self.box, run=self.fh)["pane_id"]
         self.fh.add_agent(name, pane)
         return pane
@@ -166,7 +162,7 @@ class StartRoundTest(unittest.TestCase):
     def test_a_leftover_agent_with_the_expected_name_is_not_reused(self):
         t = Team()
         old_pane = t.panes["reviewer-spec"]
-        res = t.start(1, nm=names(1))   # 第 1 輪的名字就是舊名；狀態裡沒有本輪記錄，所以那個 agent 不是本輪啟動的
+        res = t.start(1, nm=names(1))
         self.assertIn(old_pane, [c[2] for c in t.closes()])
         self.assertIn("i7-claude-review-spec", [r["name"] for r in res["retired"]])
         self.assertNotIn("i7-claude-review-spec", t.live())
@@ -227,10 +223,9 @@ class RestartFailureTest(unittest.TestCase):
         t.fh.fail.add("pane close")
         with self.assertRaises(rr.RestartFailed) as cm:
             t.start(2)
-        self.assertIn("reviewer-spec", str(cm.exception))   # 訊息會進上報的交接區塊：只寫角色與 pane，不寫含 CLI 名稱的 agent 名稱（#24）
+        self.assertIn("reviewer-spec", str(cm.exception))
         self.assertNotIn("claude", str(cm.exception))
         self.assertNotIn("codex", str(cm.exception))
-        # 位置表的 retire 試一次、之後依 pane id 直接關並重試一次：同一個 pane 至少被嘗試 3 次
         spec_pane = t.panes["reviewer-spec"]
         self.assertGreaterEqual([c[2] for c in t.closes()].count(spec_pane), 3)
         self.assertIn("i7-claude-review-spec", t.live())
@@ -298,7 +293,7 @@ class ConfirmFreshTest(unittest.TestCase):
     def test_session_from_the_previous_round_is_refused(self):
         self.t.start(2)
         pane = self.t.launch("reviewer-spec", "i7-claude-review-spec-r2")
-        self.t.fh.agents[-1]["agent_session"] = {"id": "sess-4"}   # 新名字、同一個 session：其實是舊 agent
+        self.t.fh.agents[-1]["agent_session"] = {"id": "sess-4"}
         with self.assertRaises(rr.RestartFailed) as cm:
             rr.confirm_fresh(7, "i7", self.t.box, 2, "spec", "i7-claude-review-spec-r2", self.t.fh)
         self.assertIn("session", str(cm.exception))

@@ -1,17 +1,10 @@
-"""skill 裝在 repo（#388，#382 owner 修正決定）：skill 的實際檔案放在 repo 的 .agents/skills/<名稱>/（跨 agent 共用位置），
-.claude/skills 是已 commit 的相對符號連結，整個資料夾指向 ../.agents/skills，讓 claude 讀得到。
-全域（個人）skill 優先於 repo，所以全域留有同名 skill 時預檢與 use 預檢（dispatch、lead_run 共用的 gate）都失敗。
-
-強制：skill_links.check_repo_links（source 缺少或不是實際資料夾、.claude/skills 缺少、不是連結、絕對路徑、指向 repo 外或指錯都列為問題）、
-preflight.check_global_skills 與 use_check.gate（全域有同名 skill 即擋，含壞掉的連結；CLAUDE_CONFIG_DIR 有設定時看它底下的 skills/）。
-繞過測試：全域殘留舊版、連結指向 repo 外、連結指錯、連結缺少、以複製代替連結，皆預期失敗。"""
 import io
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 import preflight  # noqa: E402
 import skill_links  # noqa: E402
 import test_preflight as tp  # noqa: E402
@@ -22,7 +15,6 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
 def fake_repo():
-    """臨時 repo 根：.agents/skills/<名稱>/SKILL.md 與空的 .claude/，尚未建立連結。"""
     root = _paths.tmpdir()
     for n in skill_links.SKILLS:
         d = os.path.join(root, ".agents", "skills", n)
@@ -74,7 +66,7 @@ class RepoLayoutTest(unittest.TestCase):
         self.assertIn("missing", probs[0])
 
     def test_link_outside_repo_fails(self):
-        root, outside = fake_repo(), fake_repo()     # 另一個資料夾，內容完全相同，但在 repo 外
+        root, outside = fake_repo(), fake_repo()
         link(root, os.path.relpath(os.path.join(outside, ".agents", "skills"), os.path.join(root, ".claude")))
         probs = skill_links.check_repo_links(root)
         self.assertEqual(1, len(probs))
@@ -126,7 +118,7 @@ class GlobalSkillPreflightTest(unittest.TestCase):
         bad = [x for x in r if not x[0]]
         self.assertIn("tdd-workflow", bad[0][2])
         self.assertIn("rm -r", bad[0][3])
-        self.assertTrue(os.path.isdir(os.path.join(home, ".claude", "skills", "tdd-workflow")))   # 預檢不刪
+        self.assertTrue(os.path.isdir(os.path.join(home, ".claude", "skills", "tdd-workflow")))
 
     def test_broken_global_symlink_fails(self):
         home = _paths.tmpdir()
@@ -151,8 +143,6 @@ class GlobalSkillPreflightTest(unittest.TestCase):
 
 
 class GlobalSkillUseGateTest(WsCase):
-    """dispatch 與 lead_run 共用的 use 預檢 gate 也擋全域同名 skill（不只 preflight.py）。"""
-
     def test_clean_home_lets_complete_marker_through(self):
         complete_marker(self.ws)
         rc, res = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=_paths.tmpdir(), env={})
@@ -165,7 +155,7 @@ class GlobalSkillUseGateTest(WsCase):
         rc, res = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=home, env={})
         self.assertEqual(use_check.USE_BLOCKED_EXIT, rc)
         self.assertTrue(any("tdd-workflow" in p for p in res["problems"]), res["problems"])
-        self.assertTrue(os.path.isdir(os.path.join(home, ".claude", "skills", "tdd-workflow")))   # 不刪
+        self.assertTrue(os.path.isdir(os.path.join(home, ".claude", "skills", "tdd-workflow")))
 
     def test_claude_config_dir_global_copy_blocks(self):
         complete_marker(self.ws)

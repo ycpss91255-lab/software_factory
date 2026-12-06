@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-import _paths  # noqa: F401  (#385: tmpdir 與測試隔離)
+import _paths  # noqa: F401
 
 TOOLS = os.path.join(os.path.dirname(__file__), "..", "use")
 sys.path.insert(0, TOOLS)
@@ -27,11 +27,11 @@ class ResolveAllTest(unittest.TestCase):
     def test_contains_roles_accounts_and_start_args(self):
         r = roles.resolve_all(CFG)
         self.assertEqual(r["roles"]["coding"], "codex")
-        self.assertEqual(r["accounts"]["reviewer"], "s")  # 回退
+        self.assertEqual(r["accounts"]["reviewer"], "s")
         self.assertEqual(r["separation_violations"], [])
         self.assertEqual(r["start_args"]["codex"], ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
         self.assertEqual(r["start_args"]["claude"], ["--permission-mode", "auto", "-n", "{name}",
-                                                  "--settings", '{"promptSuggestionEnabled":false}'])   # #356
+                                                  "--settings", '{"promptSuggestionEnabled":false}'])
         self.assertEqual(r["start_args"]["agy"], [])
 
     def test_violation_reported(self):

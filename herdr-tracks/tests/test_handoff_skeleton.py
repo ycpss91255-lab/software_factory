@@ -1,10 +1,3 @@
-"""交接區塊骨架附在任務文字（#364）：builder、tester、reviewer 的任務都帶確切欄位與本任務的 task_hash 值，
-識別（如 tester-r3）寫在留言內文，不得新增欄位。
-
-- 骨架本身通過 handoff.validate（欄位與 KEYS 同步，由程式保證）；
-- 繞過：骨架缺 task_hash 拒絕產生；照抄骨架卻多一個 id 欄位，驗證判定不合格；
-- 任務文字的 task_hash 是固定值：同一份任務重組兩次相同（herdr_drive 依任務 hash 續跑）。
-"""
 import json
 import os
 import re
@@ -12,7 +5,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 sys.path.insert(0, HERE)
 import handoff  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -59,7 +52,7 @@ class TaskSkeletonTest(unittest.TestCase):
         self.assertEqual((b["phase"], b["role"], b["issue"], b["pr"]), ("test", "tester", 7, 12))
         self.assertEqual(b["head_sha"], "66aac5bba55c4e74697f0b5d0176f73bbdead719")
         self.assertRegex(b["task_hash"], r"^[0-9a-f]{16}$")
-        self.assertIn(b["task_hash"], t.replace(json.dumps(b["task_hash"]), ""))   # 內文也寫明本任務的值
+        self.assertIn(b["task_hash"], t.replace(json.dumps(b["task_hash"]), ""))
         self.assertIn("tester-r3", t)
         self.assertIn("不得新增", t)
 

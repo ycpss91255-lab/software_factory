@@ -1,8 +1,3 @@
-"""硬規則：agent 容器永遠不取得 docker socket（#280）。
-強制方式：dockerenv.guard_args 檢查每一個 docker run／create 的參數，所有 docker 呼叫都經 dockerenv.call（先 guard 再執行），
-default_run 自己也再檢查一次；設定的 [sandbox] 沒有任何掛載或環境變數鍵（見 test_sandbox_config）。
-繞過測試：-v／--volume／--mount 的各種寫法、符號連結、掛 socket 的上層目錄、DOCKER_HOST、--privileged、--device、--volumes-from、
-換掉 daemon（-H／--context），預期都被擋；正常掛 worktree 不受影響。"""
 import os
 import shutil
 import socket
@@ -11,13 +6,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import dockerenv  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess  # noqa: E402
 
 
 def make_socket(directory, name):
-    """在 directory 建一個真的 unix socket 檔（用相對名稱，避開 sun_path 長度限制）。"""
     cwd = os.getcwd()
     s = socket.socket(socket.AF_UNIX)
     try:
@@ -69,15 +63,15 @@ class MountBypassTest(GuardBase):
             ["run", f"-v{s1}:/x", "img"],
             ["run", "--mount", f"type=bind,source={s1},target=/x", "img"],
             ["run", f"--mount=type=bind,src={s2},dst=/x", "img"],
-            ["run", "--mount", f"src={s1},dst=/x", "img"],                      # 省略 type
+            ["run", "--mount", f"src={s1},dst=/x", "img"],
             ["run", "--mount", f"target=/x,source={s2},type=bind,readonly", "img"],
-            ["run", "-v", f"{s1}", "img"],                                      # 只有來源
+            ["run", "-v", f"{s1}", "img"],
             ["create", "-v", f"{s1}:/x", "img"],
             ["container", "run", "-v", f"{s1}:/x", "img"],
             ["container", "create", "-v", f"{s1}:/x", "img"],
-            ["run", "-v", f"{self.custom_dir}/weird.sock:/x", "img"],           # DOCKER_HOST 指的 socket
-            ["run", "-v", f"/nonexistent/anything.sock:/x", "img"],             # 檔名是 .sock 也擋
-            ["run", "--mount", "type=bind,source=relative/path,target=/x", "img"],  # bind 的來源必須是絕對路徑
+            ["run", "-v", f"{self.custom_dir}/weird.sock:/x", "img"],
+            ["run", "-v", f"/nonexistent/anything.sock:/x", "img"],
+            ["run", "--mount", "type=bind,source=relative/path,target=/x", "img"],
         ]
         for argv in cases:
             with self.subTest(argv):
@@ -107,7 +101,7 @@ class MountBypassTest(GuardBase):
         os.makedirs(d)
         s = make_socket(d, "agent.sock")
         self.addCleanup(s.close)
-        os.rename(os.path.join(d, "agent.sock"), os.path.join(d, "plain"))      # 改名後不靠副檔名，仍是 socket
+        os.rename(os.path.join(d, "agent.sock"), os.path.join(d, "plain"))
         self.blocked(["run", "-v", f"{d}:/x", "img"])
 
     def test_volumes_from_and_host_override_are_refused(self):
@@ -155,16 +149,13 @@ class EnvAndPrivilegeBypassTest(GuardBase):
 
 
 class PflagBypassTest(GuardBase):
-    """docker CLI 用 pflag 解析旗標：-f=value、短旗標串在一起（-itv…）、--mount 的 CSV 引號與大小寫、相對的 -v 來源都是合法寫法；
-    守門採 fail-closed，看不懂或可疑的寫法一律拒絕。"""
-
     def test_short_flag_spellings_pflag_accepts_are_all_refused(self):
         s = "/var/run/docker.sock"
         cases = [["run", f"-v={s}:/x", "img"], ["run", "-v", f"={s}:/x", "img"], ["run", "-e=DOCKER_HOST=x", "img"],
                  ["run", "-tv", f"{s}:/x", "img"], ["run", f"-itv{s}:/x", "img"], ["run", "-itv", f"={s}:/x", "img"],
                  ["run", "-ite", "DOCKER_HOST=x", "img"], ["run", "-ite=DOCKER_HOST=x", "img"],
                  ["run", "-it", "-v", f"{s}:/x", "img"], ["run", "--rm", "-it", f"-v{s}:/x", "img"],
-                 ["run", "--network", "none", "-v", f"{s}:/x", "img"],           # 不認得的長旗標的值不能讓守門提早收工
+                 ["run", "--network", "none", "-v", f"{s}:/x", "img"],
                  ["run", "--user", "0:0", "--label", "a=b", f"--volume={s}:/x", "img"]]
         for argv in cases:
             with self.subTest(argv):
@@ -180,8 +171,8 @@ class PflagBypassTest(GuardBase):
         cases = [["run", "--mount", f"type=bind,SOURCE={s},target=/x", "img"], ["run", "--mount", f"Type=Bind,Src={s},DST=/x", "img"],
                  ["run", "--mount", f'"src={s}",dst=/x', "img"], ["run", "--mount", f'type=bind,"source={s}",target=/x', "img"],
                  ["run", "--mount", f"type=bind,source=/ok,source={s},target=/x", "img"],
-                 ["run", "--mount", "type=bind,target=/x", "img"],                      # bind 沒有來源
-                 ["run", "--mount", 'type=bind,"source=/unterminated', "img"],           # CSV 無法解析
+                 ["run", "--mount", "type=bind,target=/x", "img"],
+                 ["run", "--mount", 'type=bind,"source=/unterminated', "img"],
                  ["run", "--mount", "type=volume,source=v,volume-opt=device=/var/run,volume-opt=o=bind,target=/x", "img"],
                  ["run", "--mount", "type=volume,source=v,volume-driver=local,target=/x", "img"],
                  ["run", "--volume-driver", "local", "img"], ["run", "--volume-driver=local", "img"]]
@@ -211,8 +202,6 @@ class PflagBypassTest(GuardBase):
 
 
 class EnforcementPointTest(GuardBase):
-    """guard 是所有 docker 呼叫的必經之路：換成假 runner 也繞不過。"""
-
     def test_call_runs_the_guard_before_any_runner(self):
         fake = FakeDocker()
         with self.assertRaises(dockerenv.DockerError):

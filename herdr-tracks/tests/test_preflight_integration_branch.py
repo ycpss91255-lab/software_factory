@@ -1,12 +1,8 @@
-"""分支保護與 merge queue 預檢檢查整合分支，不寫死 main（#404）。
-
-經由 preflight.collect 驗證：整合分支取自設定檔 [workspace] default_branch，沒設定時取 repo 的預設分支；
-整合分支規則完整、main 沒有規則時預檢通過；整合分支缺 merge_queue、non_fast_forward、pull_request 皆失敗。"""
 import json
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 ONLY_MERGE = {"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}
@@ -17,7 +13,6 @@ FORGE = {"type": "github", "host": "github.com", "repo": "o/r", "accounts": {"ad
 
 
 def make_run(rules, default="agent"):
-    """rules：分支 → GET rules/branches/<分支> 的結果；沒列出的分支沒有規則。default：repo 的預設分支（None 代表查不到）。"""
     def run(cmd, timeout=15, env=None):
         if cmd[:3] == ["gh", "auth", "token"]:
             return 0, "tok", ""

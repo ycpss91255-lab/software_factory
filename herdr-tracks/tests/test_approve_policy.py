@@ -1,5 +1,3 @@
-"""approve_cmd 帶入生效政策（#311）：設定檔 [policy] file 指定自訂政策時，核准指令要帶 --policy，
-且 approvals.py 依那份政策判定；路徑含空白、相對路徑、~ 都要正確。全部以假設定與假 herdr 測試。"""
 import io
 import os
 import shlex
@@ -9,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import lead_run  # noqa: E402
 import policy  # noqa: E402
@@ -79,7 +77,7 @@ class ApproveCmdPolicyTest(unittest.TestCase):
 
     def test_verdict_follows_custom_policy(self):
         rc, herdr = self.run_approve(os.path.join(self.tmp, "my policies", "p.toml"))
-        self.assertEqual(rc, 2)                       # 自訂政策拒絕 git status（預設政策會批准）
+        self.assertEqual(rc, 2)
         self.assertEqual(herdr.keys(), [("p9", "esc")])
 
     def test_default_policy_approves_same_command(self):
@@ -91,8 +89,6 @@ class ApproveCmdPolicyTest(unittest.TestCase):
 
 
 class MainWiringTest(unittest.TestCase):
-    """lead_run.main 把設定檔 [policy] file 傳給 Runner；相對路徑以執行時的目錄解析成絕對路徑（與預檢相同）。"""
-
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)

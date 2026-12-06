@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""issue 與 PR 描述的建立前格式檢查（#228）。唯讀，不連 GitHub。
+__doc__ = """issue 與 PR 描述的建立前格式檢查（#228）。唯讀，不連 GitHub。
 
 issue forms 只作用於網頁介面；`gh issue create --body-file` 會繞過它，所以建立前要用這支檢查 body 檔
 （lead_run 啟動前、builder 開 PR 前呼叫）。缺必填段落就拒絕並印出範例。
@@ -43,7 +43,6 @@ def _section(text, title):
 
 
 def _sections(text, titles):
-    """text 中屬於 titles 的段落 {標題: 原文內容}；同一標題取第一個。"""
     out = {}
     for t in titles:
         m = re.search(r"^#{2,3}\s*" + re.escape(t) + r"\s*$(.*?)(?=^#{2,3}\s|\Z)", text, re.S | re.M)
@@ -53,9 +52,6 @@ def _sections(text, titles):
 
 
 def with_supplements(body, comments, titles=ISSUE_SECTIONS):
-    """issue 內文加上追加留言補充的段落（#312）：內文建立後不編輯，缺漏以留言補。
-    留言中標題屬於 titles 的段落取代內文的同名段落（內文沒有就附加在後）；多則留言時較新的為準，其他標題不採用。
-    呼叫端負責只傳信任作者（lead、admin）的留言。"""
     text = body or ""
     for c in comments or ():
         for t, content in _sections(str(c or ""), titles).items():
@@ -73,16 +69,12 @@ def _privacy(text):
     return ["含個資：" + "、".join(hits)] if hits else []
 
 
-# 既有 issue 豁免（#228、#242）：編號小於 issue_lint_since 的 issue 不套用 Test seams 檢查與 issue 格式閘門。
-# 門檻由 init 依 repo 當時最大的 issue／PR 編號加一寫入 <ws>/.herdr-tracks/settings/issue_lint_since.json（引導式設定，使用者確認）；
-# 程式內沒有預設門檻：缺設定＝不豁免（lead 與 body_lint 都會警告）。agent 不得改該檔（政策 deny_write 擋 <ws>/.herdr-tracks）。
 SETTING_KEY = "issue_lint_since"
 MISSING_WARNING = ("未設定 issue_lint_since：沒有任何既有 issue 被豁免，所有 issue 都套用 Test seams 與格式檢查。"
                    "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
 
 
 def validate_since(raw):
-    """門檻字串（init 引導式題目的驗證函式）：必須是 >= 1 的十進位整數；回傳正規化字串（設定檔的 value 一律存字串）。"""
     v = raw.strip() if isinstance(raw, str) else ""
     if not v.isascii() or not v.isdecimal() or int(v) < 1:
         raise ValueError(f"issue_lint_since 必須是 >= 1 的整數：{raw!r}")
@@ -94,8 +86,6 @@ def settings_file(ws):
 
 
 def issue_lint_since(ws):
-    """讀 <ws>/.herdr-tracks/settings/issue_lint_since.json 的門檻；檔案不存在回 None（缺設定＝不豁免）。
-    內容不合格（非 {key, value}、值不是 >= 1 的整數）丟 ValueError，不當成缺設定放行。"""
     if not ws:
         return None
     path = settings_file(ws)
@@ -112,13 +102,10 @@ def issue_lint_since(ws):
 
 
 def is_exempt(number, since):
-    """既有 issue 豁免的唯一判斷（lead 的 Test seams 與格式檢查、body_lint CLI 共用）：編號小於門檻才豁免。
-    沒有編號（建立前）或沒有門檻（缺設定）一律不豁免；等於門檻照常檢查。"""
     return number is not None and since is not None and number < since
 
 
 def legacy_config_problem(cfg):
-    """舊版把門檻放在設定檔 [gates] issue_lint_since；現在只認 init 寫入的設定，舊鍵一律拒絕（回傳說明，沒有舊鍵回 None）。"""
     if isinstance(cfg, dict) and isinstance(cfg.get("gates"), dict) and "issue_lint_since" in cfg["gates"]:
         return ("設定檔的 [gates] issue_lint_since 已不再使用：門檻改由 init 寫入 <ws>/.herdr-tracks/settings/，agent 不得自行修改。"
                 "請移除該設定，並請使用者執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
@@ -126,7 +113,6 @@ def legacy_config_problem(cfg):
 
 
 def kind_from_labels(labels, default="feature"):
-    """issue 的標籤含 research 就是研究類（Test seams 免填）；否則沿用 default（feature 或 bug）。"""
     return "research" if "research" in (labels or ()) else default
 
 
@@ -136,7 +122,7 @@ def check_issue(text, kind="feature"):
     errs = []
     for title in ISSUE_SECTIONS:
         if kind == "research" and title == "Test seams":
-            continue   # research 類不改行為，Test seams 免填；有填也不檢查格式
+            continue
         body = _section(text, title)
         if body is None:
             errs.append(f"缺少「## {title}」段落")

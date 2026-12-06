@@ -1,5 +1,3 @@
-"""init 不寫進 git 工作樹（#250）：skill 的設定、政策檔、hook 腳本、狀態一律放 <ws>，不進 repo 歷史。
-強制點：ensure_outside_git（run 入口與 Context.write_text 都呼叫）；在 git repo 內一律拒絕，附原因與修正範例。"""
 import os
 import subprocess
 import unittest
@@ -29,7 +27,7 @@ class EnsureOutsideGitTest(WsCase):
             with self.assertRaises(init.UnsafeLocation, msg=p) as cm:
                 init.ensure_outside_git(p)
             self.assertIn("git", str(cm.exception))
-            self.assertIn("--ws", str(cm.exception))      # 修正範例
+            self.assertIn("--ws", str(cm.exception))
 
     def test_inside_dot_git_dir_is_refused(self):
         repo = os.path.join(self.tmp, "repo")
@@ -98,8 +96,6 @@ if __name__ == "__main__":
 
 
 class GitFailureModesTest(WsCase):
-    """git 判定失敗時一律拒絕（fail closed）：只有明確的「不是 git repo」才放行。"""
-
     def fake_git(self, rc, stderr, stdout=""):
         calls = []
 

@@ -1,7 +1,3 @@
-"""coordinator session 的 Stop hook 範本（#317）：仍有可展開的 issue 且資源足夠時不允許停下，訊息指向 expand。
-
-以注入的 plan 函式測試判斷；另以子行程跑一次真實腳本（沒有佇列檔時放行）。
-"""
 import json
 import os
 import subprocess
@@ -9,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 
 HOOK_DIR = os.path.join(os.path.dirname(__file__), "..", "hooks")
 sys.path.insert(0, os.path.abspath(HOOK_DIR))
@@ -41,7 +37,6 @@ class StopHookTest(unittest.TestCase):
         self.assertEqual((code, out), (0, ""))
 
     def test_stop_hook_active_lets_the_stop_through(self):
-        """第一次停止已擋過並提示 expand；stop_hook_active 為 true 時放行，避免把 session 困在迴圈（owner 決定）。"""
         code, out, err = self.decide([3], stdin='{"hook_event_name":"Stop","stop_hook_active":true}')
         self.assertEqual((code, out), (0, ""))
         self.assertIn("stop_hook_active", err)

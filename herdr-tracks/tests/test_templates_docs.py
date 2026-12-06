@@ -1,4 +1,3 @@
-"""issue 與 PR 模板的文件（#228）：init 建立模板的章節、gh 實測行為（含未驗證項目）、與 org 標準的關係。"""
 import os
 import unittest
 

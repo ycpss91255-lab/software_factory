@@ -1,6 +1,3 @@
-"""既有 issue 豁免（#228、#242）：編號小於 issue_lint_since（init 寫入 <ws>/.herdr-tracks/settings/）的 issue，
-不套用 body_lint issue、lead 啟動前的格式檢查與 Test seams 檢查；兩處共用 body_lint.is_exempt 這一個判斷函式。
-缺設定＝不豁免並警告；--skip-issue-lint 只略過格式檢查（不略過 Test seams）並留言記錄原因（同一原因不重複）。全部以假 gh、臨時檔測試，不連 GitHub。"""
 import io as _io
 import json
 import os
@@ -14,7 +11,7 @@ HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, HERE)
 sys.path.insert(0, GATES)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import body_lint  # noqa: E402
 import lead_io  # noqa: E402
@@ -23,14 +20,13 @@ import test_lead_run as tlr  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 from test_lead_io import FakeRun, mk  # noqa: E402
 
-SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"   # 有 seams、缺其他四段：只有格式閘門會擋
+SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"
 CFG_HEAD = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
             '[workspace]\ndefault_branch="main"\n')
 CFG_TAIL = '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n'
 
 
 def write_since(ws, value, raw=None):
-    """寫一份 init／guided 風格的設定檔：{key, value}，value 是字串。"""
     d = os.path.join(ws, ".herdr-tracks", "settings")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "issue_lint_since.json"), "w", encoding="utf-8") as f:
@@ -72,10 +68,10 @@ class SinceConfigTest(unittest.TestCase):
     def test_exempt_only_below_since(self):
         self.assertTrue(body_lint.is_exempt(241, 242))
         self.assertTrue(body_lint.is_exempt(1, 242))
-        self.assertFalse(body_lint.is_exempt(242, 242))      # 等於門檻：照常檢查
+        self.assertFalse(body_lint.is_exempt(242, 242))
         self.assertFalse(body_lint.is_exempt(900, 242))
-        self.assertFalse(body_lint.is_exempt(None, 242))     # 建立前還沒有編號：一律檢查
-        self.assertFalse(body_lint.is_exempt(1, None))       # 缺設定：不豁免
+        self.assertFalse(body_lint.is_exempt(None, 242))
+        self.assertFalse(body_lint.is_exempt(1, None))
 
     def test_legacy_toml_key_is_reported(self):
         self.assertIn("init", body_lint.legacy_config_problem({"gates": {"issue_lint_since": 231}}))
@@ -146,7 +142,7 @@ class LeadVerifyExemptionTest(unittest.TestCase):
         self.assertNotIn("decision", res)
         self.assertTrue(d.calls)
 
-    def test_issue_below_since_also_skips_the_seams_gate(self):       # #242：Test seams 檢查一併豁免
+    def test_issue_below_since_also_skips_the_seams_gate(self):
         res, d = self.verify(issue_lint_since=100, body=self.NO_SEAMS)
         self.assertNotIn("decision", res)
         self.assertTrue(d.calls)
@@ -179,11 +175,11 @@ class LeadVerifyExemptionTest(unittest.TestCase):
     def test_both_gates_use_the_one_shared_decision_function(self):
         from unittest import mock
         with mock.patch.object(body_lint, "is_exempt", return_value=True) as m:
-            res, d = self.verify(issue_lint_since=1, body=self.NO_SEAMS)     # 編號 7 >= 1 本來會擋；共用函式說豁免就豁免
+            res, d = self.verify(issue_lint_since=1, body=self.NO_SEAMS)
         self.assertTrue(m.called)
         self.assertNotIn("decision", res)
         with mock.patch.object(body_lint, "is_exempt", return_value=False):
-            res, d = self.verify(issue_lint_since=100, body=self.NO_SEAMS)   # 編號 7 < 100 本來會豁免；共用函式說不豁免就檢查
+            res, d = self.verify(issue_lint_since=100, body=self.NO_SEAMS)
         self.assertEqual(res.get("decision", {}).get("kind"), "seam_change")
 
     def test_cli_uses_the_same_shared_function(self):

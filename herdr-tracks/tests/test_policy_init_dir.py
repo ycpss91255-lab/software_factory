@@ -1,11 +1,9 @@
-"""agent 不得寫入 <ws>/.herdr-tracks/（#242）：issue_lint_since 等 init 寫入的設定只能經 init／引導式設定由使用者寫，
-政策 deny agent 的寫入（路徑判定與寫入類指令），讀取與執行 init 工具不受影響。#254 政策矛盾修正尚未合併，這裡只補這條最小規則。"""
 import os
 import subprocess
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "shared", "policy.py")
@@ -35,7 +33,7 @@ ALLOWED = [
     "python3 -I herdr-tracks/init/init.py --ws /w/demo_ws",
     "python3 -I herdr-tracks/gates/body_lint.py issue body.md --issue 7 --ws /w/demo_ws",
     "git add herdr-tracks/init/init_items.py",
-    "echo hello > /w/demo_ws/.box/notes.txt",   # 重新導向只能寫到 <ws>/.box（#303）
+    "echo hello > /w/demo_ws/.box/notes.txt",
 ]
 
 
@@ -63,7 +61,7 @@ class CommandTest(unittest.TestCase):
             for cmd in WRITES:
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "deny", f"{role}: {cmd}")
-                self.assertIn("guided.py", why, cmd)      # 原因附修正範例：請使用者自行執行引導式設定
+                self.assertIn("guided.py", why, cmd)
 
     def test_reads_and_init_tools_are_not_blocked(self):
         for cmd in ALLOWED:

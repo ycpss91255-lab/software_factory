@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""補建缺少的 label（#237）：把 base 的標籤定義（描述、顏色）複製到目標 repo 缺少的同名標籤。
-
-規則：
-  - 預設唯讀（dry-run）：只列出會建立哪些標籤；--apply 才真的建立。
-  - 只新增：只執行 `gh label list` 與 `gh label create`，永不使用 --force，目標已有的同名標籤一律不碰（包含描述不同者）。
-  - 描述與顏色取自來源 repo（預設 base），不自行改寫；來源沒有的標籤不自行發明，列為 missing_in_base。
-  - gh 以指定帳號執行：token 只放子行程環境變數，不用 `gh auth switch`，不進 argv。
-
-用法：label_sync.py --source <org/base> --target <org/software_factory> --user <帳號> [--names a,b,...] [--apply]
-結束碼：0 成功（含 dry-run）；2 有標籤建立失敗或來源缺少標籤。
-"""
 import argparse
 import json
 import os
@@ -35,7 +24,6 @@ def _labels(gh, repo):
 
 
 def sync(source, target, run=None, user=None, names=REQUIRED, apply=False):
-    """回傳 {create, exists, missing_in_base, failed, applied}；create 是（將）建立的標籤定義。"""
     run = run or _run
     env = {}
     if user:

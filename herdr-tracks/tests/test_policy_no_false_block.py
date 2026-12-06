@@ -1,10 +1,8 @@
-"""新的 deny 不得誤擋合法用法（#254）：只擋真正的 gh issue create、pr close、issue close、pr merge 與以欄位旗標關閉，
-指令文字只是提到它們（commit 訊息、grep、echo）或是唯讀查詢（state=closed 的查詢字串、檢查是否已合併）不受影響。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -49,7 +47,7 @@ class NoFalseBlockTest(unittest.TestCase):
         for role in ("builder", "lead", "tester", "reviewer"):
             for cmd in MENTIONS:
                 if role == "builder" and cmd.startswith("git commit"):
-                    continue   # builder 的 commit 改經 commit_tdd.py（#303）；同一訊息由 lead、tester 確認不被誤擋
+                    continue
                 with self.subTest(role=role, cmd=cmd):
                     self.assertNotEqual(self.d(cmd, role)[0], "deny")
 

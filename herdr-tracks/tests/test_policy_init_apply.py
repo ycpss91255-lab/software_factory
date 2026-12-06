@@ -1,12 +1,9 @@
-"""政策擋下 agent 以旗標代為同意（#275）：所有 agent 角色不得執行帶 --apply 或 --yes 的 init.py（含換寫法：引號、多空白、
-tab、環境變數前綴、env、python3 -I、絕對路徑、解釋器路徑、sh -c 包裝）；唯讀 dry-run（無 --apply）與 --help 放行。
-程式端的第二道（HERDR_TRACKS_AGENT 下拒絕旗標）見 test_init_interact_cli。限制：包成其他腳本再呼叫、刻意偽 TTY 擋不住，隔離靠 docker 沙箱（#154）。"""
 import os
 import subprocess
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "shared", "policy.py")
@@ -66,13 +63,13 @@ class DenyTest(unittest.TestCase):
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "deny", f"{role}: {cmd}")
                 self.assertIn("終端機", why, cmd)
-                self.assertIn("init.py --ws", why, cmd)        # 原因附正確做法：請使用者在終端機執行互動模式
+                self.assertIn("init.py --ws", why, cmd)
 
     def test_read_only_dry_run_and_help_are_allowed(self):
         for cmd in ALLOWED:
             for role in ("builder", "admin"):
                 if role == "builder" and cmd.startswith("git commit"):
-                    role = "lead"   # builder 的 commit 改經 commit_tdd.py（#303）；訊息內文不被誤擋以 lead 確認
+                    role = "lead"
                 v, why = policy.decide_command(self.pol, role, cmd, CTX, CWD)
                 self.assertEqual(v, "allow", f"{role}: {cmd}: {why}")
 

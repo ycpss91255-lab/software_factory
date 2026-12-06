@@ -1,12 +1,10 @@
-"""續跑偵測與合併後收尾（#210）：builder 已完成不得重跑、PR 已合併只做收尾、收尾每步失敗只記錄並繼續。
-全部以假 io、假 gh、假 herdr_drive 測試，不連 GitHub 與 herdr。"""
 import json
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
@@ -17,8 +15,6 @@ from test_lead_run import FakeIO as RunFakeIO, finding, make, ok  # noqa: E402
 
 
 class ResumeIO(LeadFakeIO):
-    """有續跑資訊的假 io：resume 為 resume_state 的回傳值，rounds 為已用掉的退回輪數。"""
-
     def __init__(self, results, resume=None, rounds=0):
         super().__init__(results)
         self.resume, self.rounds = resume, rounds
@@ -50,7 +46,7 @@ class WrapupTest(unittest.TestCase):
         io = ResumeIO([], resume=MERGED)
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["cleanup", "comment"])   # 不回傳 coordinator（#371）
+        self.assertEqual(io.log, ["cleanup", "comment"])
         self.assertNotIn("verify", io.log)
         self.assertNotIn("merge", io.log)
         self.assertNotIn("fix", [x[0] if isinstance(x, tuple) else x for x in io.log])
@@ -81,19 +77,19 @@ class WrapupTest(unittest.TestCase):
         self.assertEqual(r["status"], "done")
         self.assertEqual(r["incomplete"], ["comment"])
         self.assertTrue(r["report"].endswith(URL))
-        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
 
     def test_already_reported_does_not_comment_again(self):
         io = ResumeIO([], resume=dict(MERGED, reported=True))
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
         self.assertNotIn("comment", io.log)
-        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
         self.assertNotIn("merge", io.log)
 
     def test_notify_is_never_called_even_if_io_offers_it(self):
         class IO(ResumeIO):
-            def notify(self, line):   # 繞過：io 仍提供 notify 也不得被呼叫（#371）
+            def notify(self, line):
                 raise AssertionError("lead 不回傳 coordinator")
         r = lead.run_issue(7, IO([], resume=MERGED))
         self.assertEqual(r["status"], "done")
@@ -215,7 +211,7 @@ class RunnerResumeTest(unittest.TestCase):
         r, *_ = self.mk(merged, [_comment(_block(lead.ROLE, "report", status="blocked"))])
         self.assertFalse(r.resume_state(7)["reported"])
 
-    def test_closed_unmerged_pr_resumes_at_team_close_not_blocked(self):   # #243：不再停在 blocked
+    def test_closed_unmerged_pr_resumes_at_team_close_not_blocked(self):
         r, *_ = self.mk(dict(OPEN, state="CLOSED"))
         st = r.resume_state(7)
         self.assertEqual(st, {"stage": "closed", "pr": 12, "head_sha": "abc1234def56", "reported": False})

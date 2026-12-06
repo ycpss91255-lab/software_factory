@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Contract shared by init and use (#287): marker format, version comparison, required item table. Read-only; writes nothing.
-
-init (tdd-workflow-init) writes <ws>/.herdr-tracks/init.json; the use preflight of tdd-workflow reads it only through this module.
-Only init writes the version into the marker; use only reads it and stops on a mismatch; the two sides must not each keep their own format or comparison rules.
-REQUIRED_ITEMS holds the names and versions of init's registry; init_items takes its versions from here when registering items, and tests confirm the two agree.
-"""
 import json
 import os
 import re
@@ -18,7 +12,6 @@ Required = namedtuple("Required", "name version")
 
 
 def items():
-    """Items the use preflight requires to be done (name and version)."""
     return [Required(n, v) for n, v in REQUIRED_ITEMS.items()]
 
 
@@ -27,7 +20,6 @@ SCHEMA = 1
 
 
 def skill_version():
-    """Skill version, taken from herdr-tracks/VERSION."""
     with open(VERSION_FILE, encoding="utf-8") as f:
         return f.read().strip()
 
@@ -38,7 +30,6 @@ def _vkey(v):
 
 
 def compare_versions(a, b):
-    """-1, 0, 1; returns None if either side is not X.Y.Z (the caller decides how to handle it)."""
     ka, kb = _vkey(a), _vkey(b)
     if ka is None or kb is None:
         return None
@@ -70,8 +61,6 @@ def _entry_problem(e):
 
 
 def load_marker(ws):
-    """Read init.json; returns {path, status: absent|ok|corrupt, reason, skill_version, items, problems}.
-    When corrupt (unparsable, top-level field missing or wrong type) items is empty and it is never treated as done; individual broken item records are dropped and listed in problems."""
     path = marker_path(ws)
     out = {"path": path, "status": "absent", "reason": "", "skill_version": None, "items": {}, "problems": []}
     if not os.path.exists(path):
@@ -83,7 +72,7 @@ def load_marker(ws):
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-    except (OSError, ValueError) as e:       # UnicodeDecodeError and JSONDecodeError are both ValueError
+    except (OSError, ValueError) as e:
         return corrupt(f"cannot read or parse: {e}")
     if not isinstance(d, dict):
         return corrupt("top level is not an object")
@@ -100,8 +89,8 @@ def load_marker(ws):
             out["problems"].append(f"{name}: {why}")
         else:
             out["items"][name] = {"version": e["version"], "state": e["state"], "completed_at": e["completed_at"]}
-            if "fingerprint" in e:                 # optional content fingerprint (#333); older markers simply lack it
+            if "fingerprint" in e:
                 out["items"][name]["fingerprint"] = e["fingerprint"]
-            if "paths" in e:                       # paths a done item wrote outside ws (#389: trust locations)
+            if "paths" in e:
                 out["items"][name]["paths"] = list(e["paths"])
     return out

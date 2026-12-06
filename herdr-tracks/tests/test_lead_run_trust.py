@@ -1,4 +1,3 @@
-"""lead_run 啟動前確認 src 已信任，缺則回報 blocked（#180）。"""
 import io as _io
 import json
 import os
@@ -7,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import lead_run  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402
@@ -48,7 +47,6 @@ class SrcTrustGateTest(unittest.TestCase):
         self.assertTrue(out["dry_run"])
 
     def test_unparsable_settings_do_not_block(self):
-        # 無法判定時不擋（與預檢一致）；之後的流程會因其他原因停下，這裡只驗證 gate 不誤擋
         rc, out, _ = go(home_with(claude="{bad"), ("--dry-run",))
         self.assertEqual(rc, 0)
 

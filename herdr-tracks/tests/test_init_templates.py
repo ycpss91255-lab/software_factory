@@ -1,5 +1,3 @@
-"""init 建立模板（#228）：預設唯讀；--apply 才寫入，只寫缺少的檔，已存在不覆蓋、只列差異；
-寫入目標是工作分支（另建 worktree），不改預設分支，也不 commit 或 push。以臨時 git repo 測試，不連 GitHub。"""
 import json
 import os
 import shutil
@@ -83,11 +81,10 @@ class InitTemplatesTest(unittest.TestCase):
         plan = json.loads(self.run_tool("--apply", "--json"))
         self.assertTrue(plan["applied"])
         wt = plan["worktree"]
-        self.assertEqual(wt, os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates"))   # 沒有 issue：第一層用途名 init（#238）
+        self.assertEqual(wt, os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates"))
         self.assertNotEqual(plan["branch"], "main")
         for f in tpl_files():
             self.assertTrue(os.path.isfile(os.path.join(wt, ".github", f)), f)
-        # 預設分支與 src 工作樹完全沒動；沒有 commit、沒有 push
         self.assertEqual(self.tip(), main_tip)
         self.assertFalse(os.path.exists(os.path.join(self.src, ".github")))
         self.assertEqual(git(wt, "rev-parse", "HEAD"), main_tip)

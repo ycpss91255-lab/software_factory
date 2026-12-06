@@ -1,5 +1,3 @@
-"""PR 已合併時先 fetch 再判定（#372）：以 forge 的合併 commit 為準；fetch 失敗或合併 commit 對不上就不刪 worktree 與分支並回報原因。
-確認合併後把 src 的本機 base 快轉（--ff-only，src 須在 base 且無未提交變更），再由 prune 以 branch -d 刪除；不用 -D。"""
 import os
 import subprocess
 import sys
@@ -7,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 from test_cleanup_integration import GIT, PRUNE, git, make_ws  # noqa: E402
 
@@ -38,7 +36,7 @@ class MergeCheckTest(unittest.TestCase):
         self.assertIn("+refs/heads/agent:refs/remotes/origin/agent", g.calls[0])
         self.assertTrue(any("merge-base" in c and "m" * 40 in c for c in g.calls[1:]))
 
-    def test_fetch_failure_blocks_with_reason(self):   # 繞過測試：fetch 失敗不刪除
+    def test_fetch_failure_blocks_with_reason(self):
         g = FakeGit(fail=("fetch",))
         probs = cleanup.merge_problems("<ws>", "feat/7-demo", PR, g)
         self.assertTrue(probs and "fetch" in probs[0])
@@ -57,7 +55,7 @@ class MergeCheckTest(unittest.TestCase):
         cleanup.merge_problems("<ws>", "feat/7-demo", PR, g)
         cmd = " ".join(g.calls[0])
         self.assertIn("credential.helper=", cmd)
-        self.assertIn("$GH_TOKEN", cmd)   # token 只經環境變數，不出現在參數
+        self.assertIn("$GH_TOKEN", cmd)
 
     def test_fast_forwards_local_base_after_merge_is_confirmed(self):
         g = FakeGit()
@@ -67,13 +65,13 @@ class MergeCheckTest(unittest.TestCase):
         self.assertIn("refs/remotes/origin/agent", ff[0])
         self.assertGreater(g.calls.index(ff[0]), max(i for i, c in enumerate(g.calls) if "merge-base" in c))
 
-    def test_src_not_on_base_blocks_without_fast_forward(self):   # 繞過測試：src 不在 base 不快轉、不刪除
+    def test_src_not_on_base_blocks_without_fast_forward(self):
         g = FakeGit(head="feat/other")
         probs = cleanup.merge_problems("<ws>", "feat/7-demo", PR, g)
         self.assertTrue(probs and "agent" in probs[0])
         self.assertEqual(g.ff_calls(), [])
 
-    def test_dirty_src_blocks_without_fast_forward(self):   # 繞過測試：src 有未提交變更不快轉、不刪除
+    def test_dirty_src_blocks_without_fast_forward(self):
         g = FakeGit(status=" M README")
         self.assertTrue(cleanup.merge_problems("<ws>", "feat/7-demo", PR, g))
         self.assertEqual(g.ff_calls(), [])
@@ -96,12 +94,12 @@ class MergeCheckTest(unittest.TestCase):
         self.assertFalse([i for i in p["items"] if i["kind"] == "trust"])
         calls = []
         r = cleanup.execute(p, lambda c: (calls.append(c), (0, ""))[1], dry_run=False)
-        self.assertEqual(calls, [])                       # 不執行 worktree-prune
+        self.assertEqual(calls, [])
         res = [x for x in r["results"] if x["kind"] == "worktree"][0]
         self.assertEqual(res["status"], "failed")
         self.assertIn("fetch", res["output"])
 
-    def test_unmerged_pr_is_not_cleaned(self):   # 繞過測試：PR 未合併不刪除
+    def test_unmerged_pr_is_not_cleaned(self):
         p = cleanup.plan(7, "OPEN", [], [], "<ws>", "feat/7-demo", "<prune>", merge_problems=[])
         self.assertFalse(p["allowed"])
 
@@ -123,10 +121,10 @@ class StaleRefIntegrationTest(unittest.TestCase):
             git(forge, "push", "-q", "origin", "HEAD:main")
             oid = subprocess.run([*GIT, "rev-parse", "HEAD"], cwd=forge, check=True, capture_output=True, text=True).stdout.strip()
             pr = {"state": "MERGED", "baseRefName": "main", "mergeCommit": {"oid": oid}}
-            probs = cleanup.merge_problems(ws, "feat/7-demo", pr, cleanup._run)   # src 的 main 與 origin/main 都過期
+            probs = cleanup.merge_problems(ws, "feat/7-demo", pr, cleanup._run)
             self.assertEqual(probs, [])
             local = subprocess.run([*GIT, "rev-parse", "main"], cwd=src, capture_output=True, text=True).stdout.strip()
-            self.assertEqual(local, oid)                                  # 本機 main 已快轉到合併 commit
+            self.assertEqual(local, oid)
             p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE, merge_problems=probs)
             r = cleanup.execute(p, cleanup._run, dry_run=False)
             self.assertEqual([x["status"] for x in r["results"] if x["kind"] == "worktree"], ["done"], r)
@@ -136,8 +134,6 @@ class StaleRefIntegrationTest(unittest.TestCase):
 
 
 class MainWiringTest(unittest.TestCase):
-    """main() 層級：PR 已合併時 fetch 一定在 worktree-prune 之前；fetch 失敗就不呼叫 prune、結束碼 1。"""
-
     def run_main(self, fetch_rc):
         calls = []
 
@@ -186,7 +182,7 @@ class MainWiringTest(unittest.TestCase):
         self.assertLess(ff, prune)
         self.assertFalse([c for c in calls if "-D" in c])
 
-    def test_fetch_failure_skips_prune_and_fails(self):   # 繞過測試：fetch 失敗不刪除
+    def test_fetch_failure_skips_prune_and_fails(self):
         rc, calls = self.run_main(128)
         self.assertEqual(rc, 1)
         self.assertFalse([c for c in calls if c[:1] == ["bash"]])

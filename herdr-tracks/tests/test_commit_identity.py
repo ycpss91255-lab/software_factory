@@ -1,13 +1,10 @@
-"""builder 的 commit 身分與提交方式（#222）：builder 只用單純的 git add <paths> 與 git commit；
-身分由 pane 環境預設為該帳號的 noreply 信箱；不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit。
-全部以假 drive、假 io 測試，不連 GitHub 與 herdr。"""
 import os
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 import herdr_drive as hd  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
@@ -97,9 +94,6 @@ if __name__ == "__main__":
 
 
 class IdentityRecordWiringTest(unittest.TestCase):
-    """lead_run 啟動 builder 前寫身分記錄（#408）：codex 互動模式的指令可能看不到 pane 的 GIT_AUTHOR_*，
-    commit_tdd 改以 builder 不能寫的 <ws>/.herdr-tracks/identity/i<issue>-builder.json 為準。"""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))

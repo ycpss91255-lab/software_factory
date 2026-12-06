@@ -1,9 +1,7 @@
-"""合併綁定驗收對象（#313）：驗收記下 repo、PR 編號、base、完整 head SHA；合併前全部比對，任一不符回到驗收；
-合併帶 --match-head-commit；預檢檢查目標分支的 ruleset 要求 merge queue 與 merge commit。以假 gh 測試，不連 GitHub。"""
 import json
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -52,7 +50,6 @@ class MergeBindingTest(unittest.TestCase):
         self.assertEqual(m[0][m[0].index("--match-head-commit") + 1], SHA)
 
     def test_queued_then_merged(self):
-        # agent 分支走 merge queue：gh pr merge 只是排入佇列，PR 先維持 OPEN，之後才變 MERGED
         io, r = io_for([view(), view(), view(), view(state="MERGED")])
         self.assertEqual(io.merge(7, BIND)["pr"], 12)
         self.assertEqual(len(merges(r)), 1)

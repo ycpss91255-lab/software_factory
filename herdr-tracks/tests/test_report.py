@@ -1,12 +1,11 @@
-"""lead 與 coordinator 的回報與上報協定（#145）。全部用假資料，不連 GitHub。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import report  # noqa: E402
 
-HOMEP = "/ho" + "me/alice/x"  # 拆開寫，避免本檔被隱私掃描命中
+HOMEP = "/ho" + "me/alice/x"
 URL = "https://example.invalid/org/repo/issues/7#issuecomment-1"
 
 

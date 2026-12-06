@@ -1,4 +1,3 @@
-"""init 框架的文件（#250）：註冊表介面、同意與位置的強制點、init.json 格式、版本檔、放置原則。"""
 import os
 import unittest
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import decisions  # noqa: E402
 import handoff  # noqa: E402
 
@@ -53,7 +53,7 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(decisions.check_decision({"id": "d1"}))
         self.assertTrue(decisions.check_decision(dec(kind="whatever")))
         self.assertTrue(decisions.check_decision(dec(by="agent")))
-        self.assertTrue(decisions.check_decision("核准了"))   # 必須是物件，不能只是字串
+        self.assertTrue(decisions.check_decision("核准了"))
 
     def test_unauthorized_decision_is_rejected(self):
         errs = decisions.check_decision(dec(by="builder", kind="approve"))
@@ -105,7 +105,6 @@ class AuditTest(unittest.TestCase):
         self.assertFalse(r["complete"])
 
     def test_decision_in_pane_only_does_not_count(self):
-        # 決定只出現在區塊、沒有留言：視為沒發生
         b = block(dec())
         self.assertEqual(decisions.audit([b], [handoff.render("交接", b)])["missing"], ["d1"])
 

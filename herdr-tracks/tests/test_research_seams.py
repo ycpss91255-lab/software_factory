@@ -1,5 +1,3 @@
-"""research 類 issue 的 Test seams 免填（#228 追加）：feature、bug 維持必填；research 依 kind 或標籤免填。
-body_lint（含命令列的 --labels）、03-research 表單、lead_run.verify 對 research 標籤的閘門一致。"""
 import os
 import subprocess
 import sys
@@ -10,7 +8,7 @@ HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
 sys.path.insert(0, HERE)
 sys.path.insert(0, GATES)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import body_lint  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 from test_body_lint import issue  # noqa: E402
@@ -86,7 +84,6 @@ class ResearchFormTest(unittest.TestCase):
 
 
 class ResearchLeadGateTest(unittest.TestCase):
-    """lead_run.verify 對有 research 標籤的 issue 不要求 Test seams（與 body_lint 的 research 豁免一致）。"""
     NO_SEAMS = "\n\n".join(f"## {t}\n{b}" for t, b in (("任務目標", "查資料"), ("內容", "調查"), ("驗收標準", "- [ ] 有結論"), ("相關", "- 上層：#1"))) + "\n"
 
     class LabelIO(tlr.FakeIO):

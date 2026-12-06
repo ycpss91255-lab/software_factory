@@ -1,10 +1,9 @@
-"""#161：操作邊界政策——路徑與指令各有 allow／deny／uncovered 三種判定，政策檔可驗證。"""
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
@@ -12,7 +11,7 @@ CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "w
 
 
 def P():
-    return policy.load()   # 隨 skill 提供的預設政策
+    return policy.load()
 
 
 class LoadTest(unittest.TestCase):
@@ -98,7 +97,7 @@ class CommandTest(unittest.TestCase):
         return policy.decide_command(P(), role, cmd, CTX, **kw)[0]
 
     def test_allowed_everyday_commands(self):
-        self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")   # builder 的 commit 改經 commit_tdd.py（#303）
+        self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")
         for c in ("git status", "git add herdr-tracks/tools/x.py",
                   "python3 -I herdr-tracks/use/push_branch.py --config /c/config.toml --worktree /w/demo_ws/.worktree/feat-1-x",
                   "python3 -I -m unittest discover -s herdr-tracks/tests",
@@ -107,7 +106,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(self.d(c), "allow", c)
 
     def test_herdr_own_issue_allowed(self):
-        ctx = {**CTX, "issue": "1"}   # herdr 指令的範圍由 HERDR_TRACKS_ISSUE 約定判定（#254）
+        ctx = {**CTX, "issue": "1"}
         self.assertEqual(policy.decide_command(P(), "builder", "herdr agent list", ctx)[0], "allow")
 
     def test_denied_commands_have_reasons(self):
@@ -155,7 +154,6 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.d("git clean -fdx", cwd="/w/demo_ws/src"), "deny")
 
     def test_role_tables_differ(self):
-        # 只有 lead 能合併；researcher 不能 push
         self.assertNotEqual(self.d("git push origin feat/1-x", role="researcher"), "allow")
 
     def test_bad_role_raises(self):

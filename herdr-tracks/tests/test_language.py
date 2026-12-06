@@ -1,11 +1,10 @@
-"""#127：產出語言由使用者在設定檔指定；機器可讀區塊的鍵名固定英文，不受語言設定影響。"""
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 import roles  # noqa: E402
 

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""核准提示辨識（#346）：approvals.py 的判定與 herdr_drive.classify_block（lead_run 的 blocked 歸類）共用這一個函式，
-避免一方判 blocked、另一方回「畫面上沒有核准提示」。只用標準函式庫。
-
-parse_prompt(screen) 回傳：
-  {"type": "trust"}                         信任資料夾提示
-  {"type": "command", "command": "..."}     codex「Would you like to run the following command?」
-  {"type": "edit", "paths": [...]}          codex「Would you like to make the following edits?」；Destination 可換行、
-                                            可有多個檔案，解析不出時 paths 為空清單
-  {"type": "read_outside", "path": "..."}   claude「Allow this read outside the working directories?」
-  None                                      畫面上沒有核准提示
-"""
 import re
 
 _CODEX_Q = re.compile(r"Would you like to run the following command\?")
@@ -24,7 +13,6 @@ _END = re.compile(r"^\s*(?:Press enter|Description:)")
 
 
 def _edit_paths(lines):
-    """Destination 之後到空行或選項行為止：以 / ~ ./ ../ 或磁碟代號開頭的行是新路徑，其他行是上一個路徑換行的接續。"""
     out, seen = [], False
     for ln in lines:
         m = _DEST.match(ln)
@@ -49,7 +37,6 @@ def _edit_paths(lines):
 
 
 def parse_prompt(screen):
-    """從 pane 畫面辨認核准提示；沒有提示回傳 None（回傳格式見模組說明）。"""
     text = screen or ""
     lines = text.splitlines()
     if _TRUST_Q.search(text):
@@ -71,7 +58,6 @@ def parse_prompt(screen):
                     continue
                 if _OPTION.match(nxt):
                     break
-                # 空行是指令內的段落分隔（多段落 commit 訊息），不是指令結束；一律讀到選項行為止（#222）
                 if not nxt.strip():
                     cmd += "\n"
                 else:

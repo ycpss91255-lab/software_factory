@@ -1,8 +1,3 @@
-"""init 項目 sandbox-consent（#280）：非 rootless docker 的同意只能由使用者在 init 互動模式（TTY）輸入並寫入。
-強制方式：項目是引導式題目項目（init.run 與 --apply --yes 都不會替它寫入，apply 永遠拒絕）；同意詞必須親手輸入（Enter、y 都不算，沒有預設值）；
-agent 環境與非 TTY 輸入先於任何讀寫就被拒絕；政策 deny agent 對 <ws>/.herdr-tracks 的寫入。
-繞過測試：旗標、agent 環境、非 TTY、Enter、y、預設值、手改記錄格式（見 test_sandbox_consent、test_sandbox_preflight）。
-項目的 check 不呼叫 docker 的情況：沒有設定檔、沒啟用、rootless；啟用且 root daemon 才需要記錄。"""
 import io
 import json
 import os
@@ -38,7 +33,7 @@ class Base(NoRealProcess, WsCase):
         self.addCleanup(env.stop)
         os.environ.pop("HERDR_TRACKS_CONFIG", None)
         os.environ.pop("HERDR_TRACKS_AGENT", None)
-        os.environ.pop("DOCKER_HOST", None)           # 指紋綁 DOCKER_HOST，固定成沒設定才有確定的期望值
+        os.environ.pop("DOCKER_HOST", None)
         self.fake = FakeDocker(rootless=False)
         p = mock.patch.object(dockerenv, "default_run", self.fake)
         p.start()
@@ -46,7 +41,7 @@ class Base(NoRealProcess, WsCase):
 
     def config(self, text):
         with open(self.cfg_path, "w", encoding="utf-8") as f:
-            f.write('[init]\nlang = "en"\n' + text)       # 斷言是英文訊息：測試自己的設定檔也指定 lang = "en"（#298）
+            f.write('[init]\nlang = "en"\n' + text)
         p = mock.patch.dict(os.environ, {"HERDR_TRACKS_CONFIG": self.cfg_path})
         p.start()
         self.addCleanup(p.stop)
@@ -148,7 +143,7 @@ class InteractiveConsentTest(Base):
         self.assertEqual(res["code"], 0)
         state, _, value = sandbox.read_consent(self.ws)
         self.assertEqual((state, value), ("ok", valid_value()))
-        self.assertIn(sandbox.consent_path(self.ws), out)                 # 預覽顯示寫入位置
+        self.assertIn(sandbox.consent_path(self.ws), out)
         with open(init.marker_path(self.ws), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["items"][NAME]["state"], "done")
         self.assertEqual(init.evaluate(self.item(), self.ctx()).state, "done")
@@ -214,7 +209,7 @@ class FlagBypassTest(Base):
         with mock.patch.dict(os.environ, {"HERDR_TRACKS_AGENT": ""}), mock.patch("sys.stdout", new=io.StringIO()):
             rc = init.main(["--ws", self.ws, "--home", self.home, "--only", NAME, "--apply", "--yes"])
         self.assertFalse(self.record())
-        self.assertEqual(rc, 0)          # 沒有寫入失敗；項目仍是 missing，要由使用者互動回答
+        self.assertEqual(rc, 0)
 
     def test_agent_environment_refuses_the_flags(self):
         with mock.patch.dict(os.environ, {"HERDR_TRACKS_AGENT": "builder"}), mock.patch("sys.stderr", new=io.StringIO()):
@@ -234,7 +229,6 @@ class FlagBypassTest(Base):
 
 
 class PolicyTest(unittest.TestCase):
-    """agent 環境不得寫入記錄：政策 deny 對 <ws>/.herdr-tracks 的寫入（路徑與寫入類指令），每個角色都一樣。"""
     CTX = {"worktree": "/w/demo_ws/worktree/7/x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws", "skill": "/w/skill", "config_dir": "/w/cfg"}
     REC = "/w/demo_ws/.herdr-tracks/settings/sandbox_rootless_consent.json"
     ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")

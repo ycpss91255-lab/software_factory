@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""builder 推送自己的 feature 分支（#295）：固定參數，政策只放行這支，builder 不自己拼 credential helper。
+__doc__ = """builder 推送自己的 feature 分支（#295）：固定參數，政策只放行這支，builder 不自己拼 credential helper。
 
 用法：python3 -I herdr-tracks/use/push_branch.py --config <設定檔> --worktree <該 issue 的 worktree>
 
@@ -21,14 +21,13 @@ import subprocess
 import sys
 import tomllib
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import roles  # noqa: E402
 
 BRANCH = re.compile(r"^(?:feat|fix|docs|chore|test|refactor)/\d+-[a-z0-9]+(?:[._-][a-z0-9]+)*$")
 PROTECTED = ("agent", "main", "master")
 TOKEN_VAR = "HERDR_TRACKS_PUSH_TOKEN"
 HELPER = f'!f() {{ echo username=x-access-token; echo "password=${TOKEN_VAR}"; }}; f'
-# 不傳給子行程：追蹤輸出（可能印出認證標頭）、以環境變數注入的 git 設定、互動式詢問密碼的程式、其他 token
 _DROP = re.compile(r"^(?:GIT_TRACE\w*|GIT_CURL_VERBOSE|GIT_CONFIG\w*|GIT_ASKPASS|SSH_ASKPASS|GH_TOKEN|GITHUB_TOKEN|"
                    r"GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|" + TOKEN_VAR + r")$")
 _TOKEN_LIKE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})")

@@ -1,12 +1,8 @@
-"""sed -i／perl -i 改檔一律拒絕（#303）：Pilot 7 的 builder 以 sed -i 改原始碼並串接測試，被判未涵蓋而上報。
-政策改判拒絕（不是上報），理由在 approvals 截短的 120 字內指向 CLI 內建的編輯功能（codex 為 apply_patch）與政策檔；
-各種寫法（-i.bak、-Ei、--in-place、-e … -i、路徑、env／xargs 前綴、find -exec、perl -pi／-0pi、; && 串接、bash -c 包裝）都拒絕，
-只提到這些字的搜尋與訊息、唯讀的 sed -n 不被誤擋。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, os.path.dirname(__file__))
 import approvals  # noqa: E402
 import policy  # noqa: E402
@@ -38,7 +34,7 @@ DENIED = [
     "bash -lc \"sed -i 's/a/b/' a.py\"",
     PILOT,
 ]
-NOT_DENIED = [   # 只是提到這些字、或唯讀的 sed／perl
+NOT_DENIED = [
     "grep -n 'sed -i' .agents/skills/tdd-workflow/references/rules.md",
     "git log --oneline --grep 'sed -i'",
     "sed -n '1,20p' a.py",

@@ -1,7 +1,3 @@
-"""上報後使用者已決定的接續（#296）：重跑時有新的決策留言就重新派工給 builder，沒有就沿用結果（冪等）。
-
-結果重用判定走真實的 herdr_drive.main（同一個 box、同一套 hash 與狀態檔），herdr 本身是假的：
-agent prompt 時把預先設定的結果寫進結果檔，agent wait 直接回 idle。不連 GitHub 與 herdr。"""
 import io
 import json
 import os
@@ -11,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
@@ -31,8 +27,6 @@ def decision(text, did):
 
 
 class DriveHarness:
-    """以真實 herdr_drive.main 執行每次派工；results[name] 是該 agent 這次會寫出的結果。"""
-
     def __init__(self):
         self.results = {}
         self.prompts = []
@@ -68,8 +62,6 @@ class DriveHarness:
 
 
 class CommentIO:
-    """有作者的 issue 留言（由舊到新）；lead_run 只透過 issue_comment_records 讀作者。"""
-
     def __init__(self, records=()):
         self.records = [dict(r) for r in records]
         self.removed = []
@@ -101,7 +93,6 @@ class CommentIO:
         self.removed.append(label)
         self.held.remove(label)
 
-    # ---- lead.run_issue 需要的其餘動作（整段流程測試用）----
     def verify(self, issue):
         return self._verifier(issue)
 
@@ -139,7 +130,6 @@ class ResumeAfterDecisionTest(unittest.TestCase):
         return [n for n in self.drive.prompts if n.endswith("-builder")]
 
     def run_lead(self, io):
-        """模擬一次 lead_run 重跑：每次都是新的 Runner，只共用 box（與真實重跑相同）。"""
         r = lead_run.Runner(io=io, drive=self.drive, sh=lambda argv, timeout=None: (0, ""), snapshot=io.pr_snapshot,
                             resolved=RESOLVED, issue=7, slug="demo", repo="o/r", ws=os.path.join(self.tmp, "p_ws"),
                             cwd=self.tmp, box=os.path.join(self.tmp, "box"), driver="/t/herdr_drive.py", workspace="w1",
@@ -181,7 +171,6 @@ class ResumeAfterDecisionTest(unittest.TestCase):
         self.assertEqual(len(self.builds()), 2, "同一個決策重跑兩次不得再派工")
 
     def test_bypass_untrusted_author_decision_is_ignored(self):
-        """繞過測試：builder 帳號或外人留下決策標記，不算決定，維持上報（沿用結果）。"""
         self.blocked_once()
         for author in ("bld", "rev", "someone-else"):
             io = CommentIO([{"author": "lead-acct", "body": ESCALATION},
@@ -198,8 +187,6 @@ class ResumeAfterDecisionTest(unittest.TestCase):
 
 
 class LabelOnResumeTest(unittest.TestCase):
-    """重跑時有比最新上報更新的信任決定 → 由程式移除上報標籤；沒有就不動（#296）。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.drive = DriveHarness()
@@ -244,31 +231,28 @@ class LabelOnResumeTest(unittest.TestCase):
             return lead.run_issue_safe(7, io, passthrough=(lead_run.Waiting,))
 
         builds = lambda: [n for n in self.drive.prompts if n.endswith("-builder")]  # noqa: E731
-        res = run()                                     # 第一次：builder 回 blocked_real → 上報
+        res = run()
         self.assertEqual((res["status"], io.held, len(io.records)), ("blocked", ["ready-for-human"], 1))
-        res = run()                                     # 沒有決定就重跑：沿用結果，不重貼、不動標籤
+        res = run()
         self.assertEqual((len(builds()), len(io.records), io.removed), (1, 1, []))
         io.records.append({"author": "lead-acct", "body": decision("允許改用 docker run", "owner-1a2b3c")})
-        res = run()                                     # 有新決定：移除標籤 → 重新派工；builder 仍受阻 → 新的上報留言
+        res = run()
         self.assertEqual(len(builds()), 2)
         self.assertEqual(io.removed, ["ready-for-human"])
         self.assertEqual(len(io.records), 3, "依決定重新派工後仍受阻，必須留新的上報留言（不可被去重吃掉）")
         self.assertIn("owner-1a2b3c", io.records[-1]["body"])
         self.assertEqual(io.held, ["ready-for-human"])
-        res = run()                                     # 再重跑、沒有新決定：不再移除標籤、不再派工
+        res = run()
         self.assertEqual((len(builds()), io.removed, len(io.records)), (2, ["ready-for-human"], 3))
         self.assertEqual(res["status"], "blocked")
 
 
 class NoChurnAnyEscalationTest(unittest.TestCase):
-    """不只 builder：任何上報（例如 Test seams 缺漏）在決定之後仍出現同一個問題，要留新的上報留言，
-    否則決定永遠比最新上報新，每次重跑都會移除再加回標籤（#296）。去重用真實的 LeadIO.has_comment 判定。"""
-
     class DedupIO(CommentIO):
         has_comment = lead_io.LeadIO.has_comment
 
         def issue_body(self, n):
-            return "## 任務目標\n做 demo\n"   # 缺 Test seams → needs_decision（seam_change）→ needs-info
+            return "## 任務目標\n做 demo\n"
 
     def setUp(self):
         self.tmp = _paths.tmpdir()
@@ -320,8 +304,6 @@ class CommentRecordsTest(unittest.TestCase):
 
 
 class RecordDecisionTest(unittest.TestCase):
-    """lead_run.py --decision "<決定>"：lead 以程式記錄使用者的決定（含 [decision:owner-<hash>] 標記），同一決定不重複貼。"""
-
     def io_with(self, records):
         from test_lead_io import FakeRun, mk
         run = FakeRun()
@@ -369,7 +351,7 @@ class RecordDecisionTest(unittest.TestCase):
         self.assertEqual(self.posted(run), [])
 
     def test_apply_decision_reports_errors(self):
-        class Ok:   # #377 起 apply_decision 自己組留言（標明實際決定者），不再呼叫 record_owner_decision
+        class Ok:
             gh_user = "lead-acct"
 
             def issue_comment_records(self, issue):
@@ -400,9 +382,6 @@ class RecordDecisionTest(unittest.TestCase):
 
 
 class NotifyDiagnosticTest(unittest.TestCase):
-    """incomplete 列出步驟時要留得下原因（#296 調查）：記錄步驟失敗的原因（已遮蔽）寫到標準錯誤，結果照常回傳。
-    #371 起 lead 不再 notify，改以加標籤失敗驗證同一個機制。"""
-
     class IO:
         def __init__(self, err):
             self.err = err
@@ -433,8 +412,6 @@ class NotifyDiagnosticTest(unittest.TestCase):
 
 
 class CoordinatorDecisionCommandTest(unittest.TestCase):
-    """coordinator 轉述決定時組出完整指令（與 --abandon 相同做法）：決定內容經 shlex.quote，lead 不必自己拼引號。"""
-
     def test_decision_is_quoted_into_the_lead_run_command(self):
         import shlex
         import coordinator

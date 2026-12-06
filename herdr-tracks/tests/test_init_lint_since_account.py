@@ -1,4 +1,3 @@
-"""issue-lint-since 的唯讀查詢一律以設定檔指定的帳號執行（ghscan 規則，#242）：沒有設定檔或帳號就不查、不猜；token 只放子行程環境。"""
 import os
 import subprocess
 import tempfile

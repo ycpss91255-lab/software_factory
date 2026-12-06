@@ -1,4 +1,3 @@
-"""#161：worktree 刪除穩健化——逾時不卡住、已消失的登記、唯讀物件、鎖定、不使用 rm、順序與記錄。"""
 import os
 import shutil
 import stat
@@ -15,7 +14,6 @@ PRUNE_SH = os.path.join(HERE, "..", "scripts", "worktree-prune.sh")
 
 class RobustTest(PruneCase):
     def _shim(self, body):
-        """在 PATH 前面放一個假的 git／rm，用來模擬卡住或被誤用。回傳 env。"""
         d = os.path.join(self.root, "shim")
         os.makedirs(d, exist_ok=True)
         real_git = shutil.which("git")
@@ -35,12 +33,12 @@ class RobustTest(PruneCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("逾時", p.stderr)
         self.assertTrue(os.path.isdir(path))
-        self.assertTrue(self.branch_exists("feat/h"))   # 沒刪成功就不刪分支
+        self.assertTrue(self.branch_exists("feat/h"))
 
     def test_vanished_directory_registration_is_pruned_and_branch_deleted(self):
         path = self.new_wt("feat/v")
         self.merge_into_main("feat/v")
-        shutil.rmtree(path)    # 目錄被人手動刪掉，登記還在
+        shutil.rmtree(path)
         p = self.prune()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.listed(path))
@@ -69,7 +67,7 @@ class RobustTest(PruneCase):
         git(path, "push", "-q", "origin", "feat/r")
         git(self.src, "merge", "-q", "--no-ff", "-m", "m2", "feat/r")
         git(self.src, "push", "-q", "origin", "main")
-        ignored = os.path.join(path, "build")   # 未追蹤的唯讀產物（.gitignore 之外會算未提交，這裡用 info/exclude）
+        ignored = os.path.join(path, "build")
         os.makedirs(ignored)
         with open(os.path.join(ignored, "o.bin"), "w", encoding="utf-8") as fh:
             fh.write("o")

@@ -1,12 +1,10 @@
-"""同一 issue 重複 blocked 時不重複留言與加標籤（#218）：上報留言依 task_hash 去重，標籤已存在不重加。
-全部以假 io、假 gh 測試。"""
 import json
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
@@ -15,8 +13,6 @@ from test_lead_io import FakeRun, mk  # noqa: E402
 
 
 class DedupeIO(FakeIO):
-    """記得先前貼過的留言與標籤；has_comment／has_label 是 lead 去重用的查詢。"""
-
     def __init__(self, results, hashes=(), labels=(), fail_query=False):
         super().__init__(results)
         self.hashes, self.labels, self.fail_query = set(hashes), set(labels), fail_query
@@ -66,7 +62,7 @@ class EscalationDedupeTest(unittest.TestCase):
         blocked_run(io)
         r = blocked_run(io)
         self.assertEqual(r["status"], "blocked")
-        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
 
     def test_a_different_blocker_still_gets_its_own_comment(self):
         io = DedupeIO([BAD, dict(BAD, feedback="另一個問題")])

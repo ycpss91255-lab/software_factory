@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import roles  # noqa: E402
 
 

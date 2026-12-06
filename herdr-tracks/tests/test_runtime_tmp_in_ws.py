@@ -1,15 +1,10 @@
-"""執行期暫存一律放在工作區內（#390，上層 #382）：不用系統暫存區（tempfile 預設位置、/tmp），也不用 ~/.cache。
-
-強制方式：本測試。原始碼掃描 herdr-tracks 的程式目錄，tempfile 建立暫存卻沒指定 dir、取系統暫存目錄、寫死 /tmp 或 ~/.cache
-都算違規；另以行為測試確認 box 沒有家目錄備援、lead 留言不落地成暫存檔、清理留言暫存在 <ws>/.box/tmp 並由 cleanup 清除。
-抓不到：dir 參數本身指到工作區外（例如變數值來自外部）、外部 CLI 自己寫的暫存。"""
 import ast
 import os
 import tempfile
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_io  # noqa: E402
@@ -18,7 +13,7 @@ import lead_run  # noqa: E402
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 CODE_DIRS = ("use", "shared", "init", "hooks", "gates", "tools")
 TEMP_MAKERS = {"mkstemp": 2, "mkdtemp": 2, "NamedTemporaryFile": 7, "TemporaryFile": 7,
-               "SpooledTemporaryFile": 8, "TemporaryDirectory": 2}   # 名稱 -> dir 的位置參數索引
+               "SpooledTemporaryFile": 8, "TemporaryDirectory": 2}
 SYSTEM_TEMP = ("gettempdir", "gettempdirb")
 BAD_PREFIXES = ("/tmp", "~/.cache", "$HOME/.cache", "${HOME}/.cache", "XDG_CACHE_HOME")
 
@@ -39,7 +34,6 @@ def _dir_given(call, pos):
 
 
 def scan_source(text, path="<snippet>"):
-    """回傳 [(行號, 原因)]：暫存沒指定 dir、取系統暫存目錄、字串常數以 /tmp 或 ~/.cache 開頭。"""
     out = []
     for node in ast.walk(ast.parse(text, path)):
         if isinstance(node, ast.Call):

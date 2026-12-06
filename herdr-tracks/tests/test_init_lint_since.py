@@ -1,6 +1,3 @@
-"""init 註冊表項目 issue-lint-since（#242）：既有 issue 豁免門檻由 init 引導式設定寫入，不寫死 231。
-檢查：<ws>/.herdr-tracks/settings/issue_lint_since.json 存在且為正整數；缺少是引導式問題，預設值由唯讀 gh 查詢（最大 issue／PR 編號加一）
-計算並顯示給使用者確認，agent 不代答、不寫入；非互動環境照 #252 只輸出待回答清單。以假 gh 測試，不連 GitHub。"""
 import io
 import json
 import os
@@ -27,7 +24,6 @@ class FakeTTY(io.StringIO):
 
 
 def fake_gh(issue=240, pr=241, rc=0):
-    """假的唯讀 gh：issue list／pr list 各回最新一筆的編號；記錄呼叫。"""
     calls = []
 
     def run(args, cwd):

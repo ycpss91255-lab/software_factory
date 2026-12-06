@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 from fake_pane import FakePanes  # noqa: E402
 

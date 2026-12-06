@@ -12,6 +12,8 @@
 | `.agents/skills/tdd-workflow/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
 | `.agents/skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`、`commit-msg.sh` | commit 範本與 commit-msg hook 範本（#226） |
 
+`commit-msg.sh` 檢查 commit 訊息格式，有錯誤時結束碼 1，commit 會被中止。安裝由使用者自己做：把 `<repo>` 換成本 repo 的實際路徑，複製為 `.git/hooks/commit-msg` 並 `chmod +x`；也可用 `git config core.hooksPath` 指到放有本檔（檔名 `commit-msg`）的目錄。
+
 ## 建立前的格式檢查：`gates/body_lint.py`
 
 issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr create --body-file` 不會套用任何範本（見下方實測），所以要在建立前自己檢查：

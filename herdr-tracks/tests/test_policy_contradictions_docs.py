@@ -1,4 +1,3 @@
-"""政策矛盾修正的文件同步（#254）：rules.md 與 boundaries.md 的描述要和 policy.default.toml 一致，不再自相矛盾。"""
 import os
 import re
 import unittest

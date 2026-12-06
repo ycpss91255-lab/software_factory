@@ -1,7 +1,3 @@
-"""init 把 skill 放進目標 repo（#388，#382 owner 修正決定）：目標 repo 不是 software_factory 時，把 tdd-workflow／tdd-workflow-init
-複製到目標 repo 的 .agents/skills/，並建立 .claude/skills → ../.agents/skills 的相對連結（另建 worktree 與分支，不改預設分支、
-不 commit、不 push，由 PR 送出）；不再安裝到全域。目標就是 software_factory（含 herdr-tracks/VERSION）時不寫任何東西，只檢查佈局。
-以臨時 git repo 測試，不連 GitHub。"""
 import os
 import stat
 import subprocess
@@ -9,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 import init_skills  # noqa: E402
 import skill_links  # noqa: E402
 
@@ -75,8 +71,8 @@ class InitSkillsTest(unittest.TestCase):
         wt = plan["worktree"]
         self.assertEqual(os.path.join(self.ws, "worktree", "init", "herdr-tracks-skills"), wt)
         self.assertEqual(init_skills.DEFAULT_BRANCH_NAME, plan["branch"])
-        self.assertEqual(tip, git(self.src, "rev-parse", "main"))           # 預設分支不動
-        self.assertEqual(tip, git(wt, "rev-parse", "HEAD"))                 # 不 commit
+        self.assertEqual(tip, git(self.src, "rev-parse", "main"))
+        self.assertEqual(tip, git(wt, "rev-parse", "HEAD"))
         self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
         for rel in skill_files():
             dest = os.path.join(wt, ".agents", "skills", rel)
@@ -101,7 +97,7 @@ class InitSkillsTest(unittest.TestCase):
         os.makedirs(os.path.dirname(dest))
         with open(dest, "w") as f:
             f.write("mine\n")
-        plan = init_skills.run(self.src, apply=True)       # 已在工作分支：就地寫入
+        plan = init_skills.run(self.src, apply=True)
         self.assertEqual(self.src, plan["worktree"])
         with open(dest) as f:
             self.assertEqual("mine\n", f.read())
@@ -131,7 +127,7 @@ class InitSkillsTest(unittest.TestCase):
         self.assertEqual(before, self.state())
         self.assertTrue(plan["sf"])
         self.assertFalse(plan["applied"])
-        self.assertEqual(3, len(plan["problems"]))          # 兩個 source 與 .claude/skills 連結都缺
+        self.assertEqual(3, len(plan["problems"]))
         self.assertFalse(os.path.exists(os.path.join(self.src, ".claude")))
         self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
 

@@ -1,4 +1,3 @@
-"""issue 的 Test seams：寫程式前先約定要測的公開介面；沒有約定就不能進入 builder 階段（#121）。"""
 import json
 import os
 import subprocess
@@ -6,11 +5,11 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 try:
     import seams  # noqa: E402
-except ImportError:  # 紅燈階段：模組尚未存在，個別測試會各自失敗
+except ImportError:
     seams = None
 TEMPLATE = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates", "issue.md")
 
@@ -67,7 +66,7 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("## Test seams", text)
         self.assertIn("抓得到", text)
         self.assertIn("抓不到", text)
-        got, errs = seams.parse_seams(text)  # 範例本身要能被解析
+        got, errs = seams.parse_seams(text)
         self.assertEqual(errs, [])
         self.assertTrue(got)
 

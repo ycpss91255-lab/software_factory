@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse 的 Git 與 GitHub 保護範本。"""
 from fnmatch import fnmatchcase
 import json
 import os
@@ -144,7 +143,6 @@ def _unwrap(words):
 
 
 def _substitutions(command, start=0, end=None, depth=0):
-    """分離會執行的命令替換，保留外層指令的引號及其他文字。"""
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("命令替換層數超過檢查上限")
     quote = None
@@ -249,7 +247,6 @@ def _decide(command, depth):
 
 
 def decide(command):
-    """回傳 (allow 或 deny, 不含指令內容的理由)。"""
     return _decide(command, 0)
 
 

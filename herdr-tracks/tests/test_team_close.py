@@ -1,5 +1,3 @@
-"""PR 關閉後 lead 自動整組關閉 issue team，放棄 issue 走同一路徑（#243）。
-全部以假 io、假 herdr、假 gh、假 sh 測試，不連 GitHub 與 herdr。"""
 import io as _io
 import json
 import os
@@ -9,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import handoff  # noqa: E402
 import lead  # noqa: E402
@@ -31,8 +29,6 @@ def setUpModule():
 
 
 class TeamIO(LeadFakeIO):
-    """記錄呼叫順序的假 io；fail 指定哪一步丟例外。"""
-
     def __init__(self, results=(), resume=None, fail=(), merge_exc=None):
         super().__init__(results)
         self.resume, self.fail, self.merge_exc, self.modes = resume, set(fail), merge_exc, []
@@ -127,7 +123,7 @@ class ClosedUnmergedTest(HookCase):
         io.fail.clear()
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log.count("close_agents"), 2)   # 重跑從頭開始；關閉已不存在的 agent 是空操作
+        self.assertEqual(io.log.count("close_agents"), 2)
 
     def test_merge_refused_because_the_pr_was_closed_goes_to_team_close(self):
         io = TeamIO([{"gates_ok": True, "review": "pass"}], merge_exc=lead_io.ClosedUnmergedError(12, "PR #12 已關閉但未合併"))
@@ -154,7 +150,7 @@ class MergedAlsoClosesAgentsFirstTest(HookCase):
         self.assertEqual(io.log[:3], ["close_agents", "hook", "cleanup"])
         self.assertEqual(io.modes, [("merged", 12)])
 
-    def test_merged_agent_close_failure_is_recorded_and_the_rest_continues(self):   # 合併已成功，維持 #210 的「記錄並繼續」
+    def test_merged_agent_close_failure_is_recorded_and_the_rest_continues(self):
         io = TeamIO(resume=MERGED_STAGE, fail=("close_agents",))
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
@@ -163,8 +159,6 @@ class MergedAlsoClosesAgentsFirstTest(HookCase):
 
 
 class KeptTeamsTest(HookCase):
-    """blocked／needs-decision／needs-info／ready-for-human：issue team 不關閉。"""
-
     def check_kept(self, io, status, label):
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], status)
@@ -259,7 +253,7 @@ class LeadIOTest(unittest.TestCase):
         io = lead_io.LeadIO("org/repo", "lead-acct", run=run, sleep=lambda s: None)
         io.branch = "feat/7-demo"
         with self.assertRaises(lead_io.ClosedUnmergedError) as cm:
-            io.merge(7, {"repo": "org/repo", "pr": 12, "base": "agent", "head_sha": "a" * 40})   # 合併綁定（#313）
+            io.merge(7, {"repo": "org/repo", "pr": 12, "base": "agent", "head_sha": "a" * 40})
         self.assertEqual(cm.exception.pr, 12)
         self.assertIsInstance(cm.exception, lead_io.MergeError)
 
@@ -401,8 +395,6 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
 
 
 class AbandonCliTest(unittest.TestCase):
-    """lead_run.py --abandon 的端到端：真的 LeadIO＋假 gh、假 sh，不連 GitHub。"""
-
     def go(self, prs, comments=(), extra=("--abandon", "需求取消")):
         tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
@@ -451,7 +443,7 @@ class AbandonCliTest(unittest.TestCase):
         for c in self.cleanup_calls(sh):
             self.assertEqual(c[c.index("--pr") + 1], "0")
             self.assertIn("--closed-unmerged", c)
-        self.assertIn(lead_io.abandon_marker("需求取消"), bodies[0])   # 第一則是放棄記錄，先於任何關閉
+        self.assertIn(lead_io.abandon_marker("需求取消"), bodies[0])
         self.assertEqual(len([b for b in bodies if lead_io.abandon_marker("需求取消") in b]), 1)
 
     def test_abandon_after_a_closed_pr_passes_the_pr_number(self):
@@ -477,7 +469,7 @@ class AbandonCliTest(unittest.TestCase):
         rc, bodies, sh = self.go([], comments=[lead_io.abandon_marker("需求取消")])
         self.assertEqual(rc, 0)
         self.assertEqual([b for b in bodies if lead_io.abandon_marker("需求取消") in b], [])
-        self.assertEqual(len(self.cleanup_calls(sh)), 2)   # 收尾仍補做（冪等）
+        self.assertEqual(len(self.cleanup_calls(sh)), 2)
 
     def test_empty_reason_is_refused(self):
         rc, bodies, sh = self.go([], extra=("--abandon", "  "))

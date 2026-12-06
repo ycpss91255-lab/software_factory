@@ -1,10 +1,9 @@
-"""lead 的 worktree 路徑（#238）：<ws>/worktree/<issue>/<slug>；過渡期舊位置已存在就沿用，新建一律用新位置。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead_run  # noqa: E402
 from test_lead_run import make  # noqa: E402
 

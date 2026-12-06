@@ -1,5 +1,3 @@
-"""引導式設定的檢查與寫入位置（#252）：固定腳本以 <ws>/.herdr-tracks/settings/<key>.json 判定是否已有答案；
-寫入沿用 init 的同意、不覆蓋、outside-git 規則；答案寫入前再驗證一次。"""
 import json
 import os
 import subprocess

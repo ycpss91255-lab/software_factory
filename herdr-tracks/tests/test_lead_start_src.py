@@ -1,14 +1,9 @@
-"""lead 一律在 <ws>/src 啟動（#388）：skill 由 repo 內 .claude/skills 提供，在 <ws>（非 git 上層）啟動時載入不到。
-
-強制：coordinator dispatch 以 --ws 推出 lead 的 pane 工作目錄 <ws>/src（--cwd 只交給 lead_run 給 reviewer／tester 用）；
-lead.launch 與 coordinator.dispatch 在任何 herdr 呼叫之前檢查工作目錄是 src，不是就丟 ValueError。
-繞過測試：lead 在 <ws> 啟動預期失敗，且沒有任何 herdr 呼叫。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 import coordinator  # noqa: E402
 import lead  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
@@ -64,7 +59,7 @@ class DispatchLeadCwdTest(Env):
     def test_cwd_ws_still_launches_lead_in_src(self):
         seen = self._dispatch(self.tmp)
         self.assertEqual(os.path.join(self.tmp, "src"), seen["cwd"])
-        self.assertIn(f"--cwd {self.tmp}", seen["cmd"])    # reviewer／tester 的工作目錄照舊交給 lead_run
+        self.assertIn(f"--cwd {self.tmp}", seen["cmd"])
 
     def test_other_cwd_does_not_move_lead(self):
         self.assertEqual(os.path.join(self.tmp, "src"), self._dispatch("/elsewhere")["cwd"])

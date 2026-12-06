@@ -1,4 +1,3 @@
-"""透過 decide(command) 驗證保護 hook 的判定。"""
 import importlib.util
 from pathlib import Path
 import unittest

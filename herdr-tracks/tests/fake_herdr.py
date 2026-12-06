@@ -1,7 +1,3 @@
-"""測試用假 herdr（#271）：以二元切割樹模擬 tab create/list/close、pane split/close/swap/resize/layout/list、agent list。
-
-語意取自本機 herdr 0.9.5 實測：split 的 --ratio 是被切的原 pane 保留的比例；resize 的 amount 是分割比例的增量。
-介面與 team_layout.Herdr 的 run(argv)->(rc, out) 相同；所有呼叫記在 calls。"""
 import json
 
 
@@ -18,16 +14,15 @@ class Split:
 class FakeHerdr:
     def __init__(self, width=200, height=60, tabs=None, fail=(), flaky=None):
         self.w, self.h = width, height
-        self.tabs = {}          # tab_id -> {"label","root"}
-        self.agents = []        # {"name","pane_id","tab_id"}
+        self.tabs = {}
+        self.agents = []
         self.calls, self.n_pane, self.n_tab = [], 0, 0
         self.fail = set(fail)
-        self.flaky = dict(flaky or {})   # "pane close" -> 還會失敗幾次（之後恢復正常）；#247 重啟失敗重試用
+        self.flaky = dict(flaky or {})
         self.n_session = 0
         self.machines = {}
-        self.texts = []         # pane send-text 的 (pane_id, text)；init_launch 測試（#292）用
+        self.texts = []
 
-    # ---- 建構輔助 ----
     def add_tab(self, label):
         self.n_tab += 1
         tid = f"t{self.n_tab}"
@@ -39,17 +34,15 @@ class FakeHerdr:
         return f"p{self.n_pane}"
 
     def add_agent(self, name, pane_id, started_at=None):
-        """模擬 agent start：每個新 agent 有自己的 agent_session（真實 herdr 的欄位；沒有啟動時間欄位，started_at 只在測試要求時才帶）。"""
         self.n_session += 1
         a = {"name": name, "pane_id": pane_id, "tab_id": self._tab_of(pane_id), "agent_session": {"id": f"sess-{self.n_session}"}}
         if started_at is not None:
             a["started_at"] = started_at
         self.agents.append(a)
 
-    def kill_pane(self, pane_id):   # 模擬 pane 自己消失
+    def kill_pane(self, pane_id):
         self._close(pane_id)
 
-    # ---- 樹 ----
     def _tab_of(self, pid):
         for tid, t in self.tabs.items():
             if pid in self._leaves(t["root"]):
@@ -128,7 +121,6 @@ class FakeHerdr:
                 s.ratio = min(0.95, max(0.05, s.ratio + (amount if direction == "down" else -amount)))
                 return
 
-    # ---- herdr 命令 ----
     def __call__(self, argv):
         if argv[:1] == ["--machine"]:
             self.machines.setdefault(argv[1], []).append(list(argv[2:]))
@@ -165,7 +157,7 @@ class FakeHerdr:
                 return 1, "no such pane"
             self.texts.append((argv[2], argv[3]))
             return ok({"type": "ok"})
-        if key in ("pane run", "pane wait-output"):   # shell 就緒等待（#363）：假 pane 立即就緒
+        if key in ("pane run", "pane wait-output"):
             return ok({"type": "ok"})
         if key == "pane list":
             return ok({"panes": [{"pane_id": p, "tab_id": t} for t in self.tabs for p in self._leaves(self.tabs[t]["root"])]})

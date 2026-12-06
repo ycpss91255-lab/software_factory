@@ -1,6 +1,3 @@
-"""修正後沿用舊 verdict 空轉（#355）：builder 推新 commit 後必須開新一輪、重新啟動 reviewer 與 tester；
-同一個 head 重跑不得沿用或累加失敗次數。重現 Pilot 7 的路徑：lead_run 因 builder 還在跑（Waiting）結束、重跑時是新的
-Runner（ctx 的輪次歸零），herdr_drive 以「名稱 + 任務內容 hash」快取結果。假 herdr、假 herdr_drive（快取放記憶體，不依賴結果檔路徑）。"""
 import hashlib
 import json
 import os
@@ -9,7 +6,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import round_restart as rr  # noqa: E402
@@ -24,9 +21,6 @@ RUNNING = (5, {"status": "running", "agent_status": "working"})
 
 
 class CachingDrive:
-    """包住 LayoutDrive，模擬 herdr_drive 的快取：同一個 --name 且任務與 schema 的 hash 相同、先前已完成（結束碼 0），
-    就直接回傳同一個結果，不消耗腳本、不交派。"""
-
     def __init__(self, inner):
         self.inner, self.cache, self.cached_hits = inner, {}, []
 
@@ -50,13 +44,11 @@ class CachingDrive:
 
 
 class Pilot:
-    """同一個 box、同一組假 herdr 與快取；每次 process() 是一次新的 lead_run 行程（新的 Runner，ctx 歸零）。"""
-
     def __init__(self, pids=None):
         self.s = Setup()
         self.drive = CachingDrive(self.s.drive)
         self.head = HEAD_A
-        self.pids = pids   # None：patch-id 跟著 head 走
+        self.pids = pids
         self.s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": self.head,
                                            "head_ref": "feat/7-demo"}
         self.runner = None
@@ -70,7 +62,6 @@ class Pilot:
         return self.runner
 
     def process(self, max_failures=6):
-        """一次 lead_run：續跑判定沒有找到 issue 上的 builder 交接（交接在 PR 上）＝從頭；builder 還在跑就以 Waiting 結束。"""
         r = self.new_runner()
         s = self.s
 
@@ -117,7 +108,6 @@ class Pilot:
 
 
 def returned_once():
-    """第 1 輪退回，builder 開始修正但還在跑：lead_run 以 Waiting 結束，fix_rounds＝1。"""
     p = Pilot()
     p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
     p.s.drive.on("review-spec", ok(SPEC_FAIL), ok(SPEC_FAIL2))
@@ -130,7 +120,7 @@ def returned_once():
 class NewCommitOpensANewRoundTest(unittest.TestCase):
     def test_after_the_builder_pushes_a_rerun_opens_round_two_and_counts_once(self):
         p = returned_once()
-        p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)   # 修正完成並推送（head 變了），下一次修正又還在跑
+        p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
         p.head = HEAD_B
         res = p.process()
         self.assertEqual(res["status"], "waiting")
@@ -138,7 +128,7 @@ class NewCommitOpensANewRoundTest(unittest.TestCase):
         self.assertEqual(p.rounds()["2"]["head"], HEAD_B)
         self.assertIn("i7-claude-review-spec-r2", p.s.drive.started)
         self.assertIn("i7-claude-tester-r2", p.s.drive.started)
-        self.assertEqual(p.fix_rounds(), 2)                 # 只加 1：第 1 輪的舊 verdict 沒有再被拿來退回
+        self.assertEqual(p.fix_rounds(), 2)
         self.assertNotIn("i7-claude-review-spec", p.drive.cached_hits)
         self.assertNotIn(("fix", p.rounds()["1"]["verdict"]["feedback"]), p.io.log)
         self.assertEqual(p.rounds()["1"]["head"], HEAD_A)
@@ -146,43 +136,43 @@ class NewCommitOpensANewRoundTest(unittest.TestCase):
     def test_the_same_feedback_in_a_new_round_is_dispatched_to_the_builder_again(self):
         p = Pilot()
         p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
-        p.s.drive.on("review-spec", ok(SPEC_FAIL))   # 第 2 輪的退回文字與第 1 輪逐字相同
+        p.s.drive.on("review-spec", ok(SPEC_FAIL))
         self.assertEqual(p.process()["status"], "waiting")
         p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
         p.head = HEAD_B
         builds = len(p.tasks("i7-codex-builder"))
         res = p.process()
-        self.assertEqual(res["status"], "waiting")     # 新一輪的修正要真的交派，不能拿第 1 輪修正的快取結果當完成
+        self.assertEqual(res["status"], "waiting")
         self.assertEqual(p.fix_rounds(), 2)
-        self.assertEqual(len(p.tasks("i7-codex-builder")) - builds, 2)   # 接續第 1 次修正 + 第 2 輪的新修正
+        self.assertEqual(len(p.tasks("i7-codex-builder")) - builds, 2)
 
     def test_the_builder_still_running_is_awaited_instead_of_rebuilt_or_rereviewed(self):
         p = returned_once()
         builds = len(p.tasks("i7-codex-builder"))
-        for _ in range(3):   # 重跑多次、沒有新 commit：只等 builder，不重審、不累加
+        for _ in range(3):
             self.assertEqual(p.process()["status"], "waiting")
         self.assertEqual(p.fix_rounds(), 1)
         self.assertEqual(list(p.rounds()), ["1"])
         later = p.tasks("i7-codex-builder")[builds:]
         self.assertTrue(later)
-        self.assertTrue(all("本輪要處理的回饋" in t for t in later))   # 沒有把首次建置的任務重新交派給修正中的 builder
+        self.assertTrue(all("本輪要處理的回饋" in t for t in later))
 
     def test_reruns_without_a_new_commit_neither_reuse_nor_count_and_terminate(self):
         p = returned_once()
-        p.s.drive.on("builder", ok(GOOD_BUILD))   # builder 回報修正完成，但沒有推新 commit（head 不變）
+        p.s.drive.on("builder", ok(GOOD_BUILD))
         res = p.process()
         self.assertEqual(res["status"], "blocked")
         self.assertEqual(p.fix_rounds(), 1)
         self.assertEqual(list(p.rounds()), ["1"])
         self.assertIn("head", p.s.io.posted[-1])
-        res = p.process()                               # 再重跑一次：仍不累加
+        res = p.process()
         self.assertEqual(p.fix_rounds(), 1)
 
     def test_legacy_round_without_a_head_is_stale(self):
         p = returned_once()
         st = rr.read_state(p.s.box, 7)
         for k in ("head", "fix"):
-            st["rounds"]["1"].pop(k, None)   # 修正前寫下的狀態檔（Pilot 7 的 lead-157.state.json）沒有 head
+            st["rounds"]["1"].pop(k, None)
         rr.update_state(p.s.box, 7, rounds=st["rounds"])
         p.s.drive.on("builder", ok(GOOD_BUILD), RUNNING)
         p.head = HEAD_B
@@ -197,9 +187,9 @@ class NewCommitOpensANewRoundTest(unittest.TestCase):
         p.s.drive.on("review-spec", ok(SPEC_FAIL), ok(finding("spec")))
         r = p.new_runner()
         self.assertEqual(r.verify(7)["review"], "return")
-        self.assertEqual(r.verify(7)["review"], "return")   # 同 head 同 patch-id：不開新一輪
+        self.assertEqual(r.verify(7)["review"], "return")
         self.assertNotIn("i7-claude-review-spec-r2", p.s.drive.started)
-        self.assertEqual(r.verify(7)["review"], "pass")     # 同 head、patch-id 不同：開新一輪重審
+        self.assertEqual(r.verify(7)["review"], "pass")
         self.assertIn("i7-claude-review-spec-r2", p.s.drive.started)
 
 
@@ -228,8 +218,6 @@ class ReviewTaskBindsHeadTest(unittest.TestCase):
 
 
 class RunIssueCountsWhatTheRunnerCountsTest(unittest.TestCase):
-    """run_issue 的失敗計數跟著 io.fix_rounds 的實際增量走：Runner 沒有累加（同一輪結果再退回）就不算一次失敗。"""
-
     def make_io(self, results, counted):
         from test_lead import FakeIO as LeadFakeIO
 
@@ -262,9 +250,6 @@ class RunIssueCountsWhatTheRunnerCountsTest(unittest.TestCase):
 
 
 class ResumeFromStateTest(unittest.TestCase):
-    """builder 的交接留在 PR 上、issue 上沒有：狀態檔已有同一個 PR 的審查輪次，就表示 builder 早已交付，
-    續跑從驗收接（不把首次建置的任務重新交派給修正中的 builder）。"""
-
     def runner(self, rounds, number=12, state="OPEN"):
         p = Pilot()
         p.s.io.pr_state = lambda issue: {"number": number, "state": state, "headRefOid": HEAD_A}

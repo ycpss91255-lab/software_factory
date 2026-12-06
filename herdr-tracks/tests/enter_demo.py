@@ -1,8 +1,6 @@
-"""Enter 預設的示範項目（#290）：只存在於測試。plain 是一般 y／n／s 項目，hard 是高風險（explicit_consent）的 y／n／s 項目，
-risky 是引導式的同意詞題目（explicit_consent，沒有預設值）。"""
 import os
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import guided  # noqa: E402
 import init  # noqa: E402
 

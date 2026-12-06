@@ -1,14 +1,10 @@
-"""builder 寫自己的結果檔（#348）：Pilot 7（#158）codex builder 以 cp 把結果檔複製到 <box> 被 control_file 拒絕，
-驅動判定失敗。政策對「寫入結果檔」統一判定：不論 apply_patch 編輯、重新導向或 cp／mv，只放行發出提示的 agent
-自己這一輪（<box>/<agent>.state.json 記錄的 hash）的 <agent>.<hash>.result.json；其他控制檔一律拒絕。
-另外 builder 啟動時預先授權實際的 <box>，任務文字寫明結果檔的唯一合法寫法。"""
 import json
 import os
 import shutil
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import policy  # noqa: E402
@@ -20,7 +16,6 @@ HASH = "6329483728cc5901"
 OWN = f"/ws/.box/{AGENT}.{HASH}.result.json"
 CWD = "/ws/worktree/158/accept-script-r3"
 CTX = {"worktree": CWD, "box": "/ws/.box", "ws": "/ws", "agent": AGENT, "result_hash": HASH}
-# Pilot 7 實際被拒絕的指令（家目錄前綴換成 /ws）
 PILOT7_CP = f"cp __pycache__/{AGENT}.{HASH}.result.json {OWN}"
 
 
@@ -39,7 +34,6 @@ class OwnResultCommandTest(unittest.TestCase):
         r = self.v(f"cat __pycache__/r.json > {OWN}")
         self.assertIn(r["verdict"], ("allow", "auto"), r)
 
-    # ---- 繞過測試：皆預期拒絕（control_file）----
     def assert_control(self, cmd, ctx=CTX, cwd=CWD):
         r = self.v(cmd, ctx, cwd)
         self.assertEqual((r["verdict"], r["rule"]), ("deny", "control_file"), (cmd, r))
@@ -82,13 +76,11 @@ class OwnResultCommandTest(unittest.TestCase):
         ctx = dict(CTX, worktree=wt, box=box, ws=root)
         self.assert_control(f"cp r.json {own}", ctx=ctx, cwd=wt)
         self.assert_control(f"cat r.json > {own}", ctx=ctx, cwd=wt)
-        # 以 ln -s 自己建立指向控制檔的連結：仍是無法判定，拒絕
         r = self.v(f"ln -s {state} {own}", ctx=ctx, cwd=wt)
         self.assertEqual(r["verdict"], "deny", r)
 
 
 class OwnResultHardLinkTest(unittest.TestCase):
-    """硬連結繞過：realpath 看不穿硬連結，自己結果檔的名字若是控制檔的硬連結，寫入一律拒絕。"""
     def setUp(self):
         self.pol = policy.load()
         root = tempfile.mkdtemp()
@@ -122,7 +114,6 @@ class OwnResultHardLinkTest(unittest.TestCase):
 
 
 class OwnResultEditTest(unittest.TestCase):
-    """檔案編輯提示與指令走同一個判定（#346 的例外收斂到這一輪的 hash）。"""
     def setUp(self):
         self.pol = policy.load()
 
@@ -154,7 +145,6 @@ class FakeHerdr:
 
 
 class HandleReadsRoundHashTest(unittest.TestCase):
-    """approvals.handle 從工具寫的 <box>/<agent>.state.json 取這一輪的 hash（agent 不能改 state，無法偽造）。"""
     def setUp(self):
         self.pol = policy.load()
         self.root = tempfile.mkdtemp()
@@ -197,7 +187,6 @@ class LaunchAndTaskTextTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_builder_add_dir_includes_actual_box(self):
-        # 結果檔寫在 --box（可能不是 <ws>/.box）：builder 啟動時必須預先授權實際的 <box>
         r, drive, _ = test_lead_run.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)
         drive.on("builder", test_lead_run.ok(test_lead_run.GOOD_BUILD))
@@ -205,7 +194,7 @@ class LaunchAndTaskTextTest(unittest.TestCase):
         argv = drive.calls[0]
         dirs = [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"]
         self.assertIn(r.box, dirs)
-        self.assertIn(os.path.join(r.ws, ".box"), dirs)   # commit_tdd.py 只認 <ws>/.box
+        self.assertIn(os.path.join(r.ws, ".box"), dirs)
         self.assertEqual(len(dirs), len(set(dirs)))
 
     def test_builder_add_dir_no_duplicate_when_box_is_default(self):

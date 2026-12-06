@@ -1,4 +1,3 @@
-"""PR 品質閘門與警示（#126）。全部用假的 PR 快照，不連 GitHub。"""
 import json
 import os
 import sys
@@ -195,7 +194,6 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result(pr_gates.evaluate(r2, cfg), "handoff_schema")["status"], "fail")
 
     def test_handoff_type_errors_fail_in_pr_gate(self):
-        """#316：PR gate 與 use/handoff.py 用同一套驗證；欄位齊全但型別或列舉錯誤也要擋下。"""
         good = {"phase": "build", "role": "builder", "issue": 7, "pr": 8, "head_sha": "abc1234",
                 "status": "ok", "decisions": [], "blockers": [], "next": "review", "task_hash": "h"}
         cfg = {"require_handoff": True}

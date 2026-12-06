@@ -1,14 +1,3 @@
-"""Message catalogs for the init side (#298): user-facing text lives in init/i18n/<lang>.toml, program files hold only keys.
-
-  tr(key, **kw)              the message for key in the current language, formatted with str.format(**kw)
-  current_lang(config=None)  language from [init] lang of the config file (default zh_TW; the system locale is never read)
-  load_catalog(lang)         flat {key: text} of one catalog (tables are joined with dots: [init] consent_help -> init.consent_help)
-  key_problems(base, other)  list of differences between two catalogs (missing keys, extra keys, placeholder mismatches)
-
-Language selection: only [init] lang = "zh_TW" | "en" in the config file named by --config or HERDR_TRACKS_CONFIG; without it the default is zh_TW.
-An invalid value warns on stderr and uses the default. A key missing from the chosen catalog falls back to en with a stderr warning (once per key).
-The catalogs must have the same keys and placeholders; tests enforce it (tests/test_init_i18n.py).
-"""
 import os
 import string
 import sys
@@ -83,7 +72,6 @@ def _warn(err, text):
 
 
 def config_lang(path, err=None):
-    """[init] lang of the config file at path; a missing or unreadable file, or no [init] lang, means the default."""
     try:
         st = os.stat(path)
         sig = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
@@ -118,7 +106,6 @@ def current_lang(config=None, env=None, err=None):
 
 
 def tr(msg_key, /, _lang=None, _dir=None, _err=None, **kw):
-    """Message msg_key in the current language (or _lang), formatted with kw; the key is positional-only so kw may use any name (key, path, ...)."""
     lang = _lang or current_lang(err=_err)
     cat = load_catalog(lang, _dir)
     if msg_key not in cat:

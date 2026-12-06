@@ -1,5 +1,3 @@
-"""issue team 整組關閉的清理（#243）：尚無 PR 的放棄、位置表隨整組關閉刪除、分階段（先關 agent、再清其餘）、
-關閉後殘留要重試與記錄、命名不符的 tab 不動。全部以假 herdr、假 gh、假 git 測試，不連真實服務。"""
 import io
 import json
 import os
@@ -9,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import team_layout  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
@@ -20,8 +18,6 @@ LAYOUT = "team-7.layout.json"
 
 
 class NoPrTest(unittest.TestCase):
-    """放棄尚無 PR 的 issue：狀態 NONE 必須明確加 --closed-unmerged，並符合與關閉未合併相同的安全條件。"""
-
     def test_none_without_flag_is_refused_and_says_no_pr(self):
         p = mkplan(pr_state="NONE")
         self.assertFalse(p["allowed"])
@@ -111,8 +107,6 @@ class PhaseTest(unittest.TestCase):
 
 
 class FakeEnv:
-    """假 herdr（有狀態）＋假 gh／git／prune；cleanup.main 的外部指令都經它。"""
-
     def __init__(self, tmp, fail=(), pr_state="CLOSED"):
         self.h = FakeHerdr(fail=fail)
         self.calls, self.pr_state = [], pr_state
@@ -138,7 +132,7 @@ class FakeEnv:
                                   "mergeCommit": {"oid": "m" * 40} if self.pr_state == "MERGED" else None})
         if cmd[:3] == ["gh", "issue", "view"]:
             return 0, json.dumps({"state": "OPEN"})
-        if cmd[0] == "git" and any(x in cmd for x in ("fetch", "merge-base", "merge")):   # 已合併的判定與快轉（#372）
+        if cmd[0] == "git" and any(x in cmd for x in ("fetch", "merge-base", "merge")):
             return 0, ""
         if cmd[0] == "git" and "symbolic-ref" in cmd:
             return 0, "agent"
@@ -205,11 +199,11 @@ class MainFlowTest(unittest.TestCase):
         self.assertEqual(prune[-1], ["bash", PRUNE, env.ws, "--branch", "feat/7-demo", "--closed-unmerged"])
         self.assertFalse(os.path.exists(team_layout.table_path(env.box, 7)))
         text = open(cm, encoding="utf-8").read()
-        self.assertIn("i7-codex-builder", text)    # 先前階段關閉的 agent 仍記在同一則清理留言
+        self.assertIn("i7-codex-builder", text)
         self.assertIn("位置表", text)
         self.assertFalse([c for c in env.calls if c[:3] == ["gh", "pr", "view"]], "尚無 PR 不查 PR")
 
-    def test_merged_rest_phase_fetches_fast_forwards_then_prunes(self):   # 已合併的 worktree 路徑（#372）
+    def test_merged_rest_phase_fetches_fast_forwards_then_prunes(self):
         env = FakeEnv(self.tmp, pr_state="MERGED")
         rc, _ = env.main("--phase", "rest")
         self.assertEqual(rc, 0)

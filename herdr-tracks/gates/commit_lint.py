@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""commit 訊息格式檢查（#226）：紅、綠、整理三種 commit 的主旨與必填本文，證據記錄在 commit 訊息。唯讀。
+__doc__ = """commit 訊息格式檢查（#226）：紅、綠、整理三種 commit 的主旨與必填本文，證據記錄在 commit 訊息。唯讀。
 
   紅：  test(<範圍>): red — <行為>（#n）；本文：指令、失敗輸出摘要、為何因預期原因失敗、對應 seam
   綠：  feat|fix(<範圍>): <行為>（#n）；本文：指令、通過輸出、Red: <紅 commit SHA>
@@ -54,7 +54,6 @@ def _subject(message):
 
 
 def kind(message):
-    """回傳 red、green、refactor 或 other。"""
     text = _clean(message)
     s = _subject(text)
     if RED_SUBJECT.match(s):
@@ -81,7 +80,6 @@ def _section_text(text, name):
 
 
 def check(message):
-    """回傳錯誤清單；空清單表示通過。"""
     text = _clean(message)
     s = _subject(text)
     if not s or s.startswith(("Merge ", "Revert ")):

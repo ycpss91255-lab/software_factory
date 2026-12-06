@@ -1,4 +1,3 @@
-"""完成即關閉相關 agent 與 tab（#188、#233）：forge 判定 done 後關閉 lead 與 tab（#371）、驗證無殘留、孤兒掃描；階段結束不關閉（#233）。全部以假 herdr 測試。"""
 import io
 import json
 import os
@@ -6,7 +5,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
 
@@ -17,13 +16,10 @@ URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 
 
 class StatefulHerdr:
-    """會真的移除資源的假 herdr：pane close 移除 agent，tab close 連同其中的 agent 一併移除。
-    stubborn 內的 pane 或 tab 前 N 次關不掉（模擬殘留）。"""
-
     def __init__(self, agents=(), tabs=(), stubborn=None, never=()):
         self.agents, self.tabs = [dict(a) for a in agents], [dict(t) for t in tabs]
-        self.stubborn = dict(stubborn or {})   # id → 還要失敗幾次
-        self.never = set(never)                 # 永遠關不掉
+        self.stubborn = dict(stubborn or {})
+        self.never = set(never)
         self.calls = []
 
     def __call__(self, argv):
@@ -61,7 +57,6 @@ class StatefulHerdr:
 
 
 def world(n=7):
-    """i<n> 的 lead 與 builder 在 tab t<n>；另有別人的 i8 與使用者自己的 tab。"""
     agents = [
         {"name": f"i{n}-claude-lead", "tab_id": f"t{n}", "pane_id": f"p{n}a", "agent_status": "idle"},
         {"name": f"i{n}-codex-builder", "tab_id": f"t{n}", "pane_id": f"p{n}b", "agent_status": "idle"},
@@ -107,7 +102,7 @@ class CloseVerifiedTest(unittest.TestCase):
         res = coordinator.close_verified(7, h)
         self.assertTrue(res["residual"])
         self.assertTrue(any("i7-claude-lead" in r or "t7" in r for r in res["residual"]))
-        self.assertEqual([c for c in h.closes() if c[2] == "t7"].__len__(), 2)   # 只重試一次
+        self.assertEqual([c for c in h.closes() if c[2] == "t7"].__len__(), 2)
 
     def test_unreadable_herdr_is_reported_not_raised(self):
         def run(argv):
@@ -117,7 +112,6 @@ class CloseVerifiedTest(unittest.TestCase):
 
 
 def forge_of(kinds):
-    """假 forge（#371）：issue -> 判讀結果的 kind；沒列出的 issue 沒有結論。"""
     def f(n):
         k = kinds.get(n)
         return {"kind": k, "handoff_url": URL if k else None, "pr": 12 if k == "done" else None, "pr_state": None}
@@ -125,8 +119,6 @@ def forge_of(kinds):
 
 
 class ForgeDoneClosesTest(unittest.TestCase):
-    """done 後整組關閉只依 forge 判定（#188、#371）：status --refresh 從 forge 讀到完成才關閉 lead 與 tab。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "s.json")
@@ -241,8 +233,6 @@ class SweepTest(unittest.TestCase):
 
 
 class PhaseEndKeepsAgentTest(unittest.TestCase):
-    """階段結束只寫交接，不關 agent（#233）；整組在 PR 合併或關閉後由收尾一次關閉。退回修正沿用同一個 builder。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
 
@@ -266,7 +256,7 @@ class PhaseEndKeepsAgentTest(unittest.TestCase):
         self.assertFalse([c for c in cmds if c[:2] == ["herdr", "agent"]])
         self.assertNotIn("closed_agents", r.ctx)
         self.assertNotIn("close_failed", r.ctx)
-        self.assertEqual(len(d.calls), 4)   # builder、spec、standards、tester 都跑完了
+        self.assertEqual(len(d.calls), 4)
 
     def test_blocked_step_keeps_the_agent(self):
         d = tlr.FakeDrive()
@@ -285,7 +275,7 @@ class PhaseEndKeepsAgentTest(unittest.TestCase):
         self.assertIn("補測試", d.tasks["i7-codex-builder"][-1])
         self.assertNotEqual(d.tasks["i7-codex-builder"][0], d.tasks["i7-codex-builder"][-1])
         self.assertEqual(self.closes(cmds), [])
-        self.assertFalse([c for c in cmds if "start" in c])   # lead_run 自己不啟動或重啟 agent；重啟只在 herdr_drive 發現 agent 不在時發生
+        self.assertFalse([c for c in cmds if "start" in c])
 
     def test_runner_has_no_phase_end_close_helper(self):
         self.assertFalse(hasattr(tlr.lead_run.Runner, "_close_agent"))

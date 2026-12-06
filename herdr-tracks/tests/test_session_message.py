@@ -1,20 +1,10 @@
-"""lead 以 session message 固定格式通知 coordinator（#380）。
-
-強制方式：程式＋政策。
-- 設定檔：lead（[roles] supervise）與 coordinator（[coordinator] cli）限 claude；[coordinator] name 檢查格式；dispatch 沒有 name 拒絕。
-- 上報行：lead._escalate 先寫決策請求留言，再以留言連結組出 `<標籤> #<n> <留言連結>`；lead_run 在結果 JSON 後輸出這一行，done 不輸出。
-- 工具：session_message.py 組出並記錄在 issue；收件者限 coordinator 或其他 issue 的 lead。
-- 下層：herdr_drive 啟動的 claude 拿掉 SendMessage；政策擋下層執行 session_message.py、lead 以 herdr 傳訊給 coordinator。
-繞過測試：lead 設為 codex（設定錯誤）、上報行缺連結（失敗）、lead 以 herdr 傳訊給 coordinator（政策拒絕）。
-抓不到：claude 版本是否支援 session message、lead 是否真的送出（由 forge 狀態兜底）。
-"""
 import io
 import json
 import os
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import approvals  # noqa: E402
 import coordinator  # noqa: E402
@@ -89,7 +79,7 @@ class LineFormatTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def test_defaults_pass(self):
         self.assertEqual(roles.load_roles({})["supervise"], "claude")
-        self.assertIsNone(roles.coordinator_session({}))   # 不猜預設名稱（#380）：派工時必填
+        self.assertIsNone(roles.coordinator_session({}))
 
     def test_lead_cli_must_be_claude(self):
         for agent in ("codex", "agy", "openai"):
@@ -222,8 +212,6 @@ class EscalateLineTest(unittest.TestCase):
 
 
 class LeadIOLookupTest(unittest.TestCase):
-    """重跑沒有重貼時，以 task_hash 找回既有上報留言的連結（只讀 gh issue view）。"""
-
     def test_finds_latest_matching_escalation_url(self):
         import handoff
         import lead_io
@@ -271,8 +259,6 @@ class StdoutTest(unittest.TestCase):
 
 
 class MainEndToEndTest(unittest.TestCase):
-    """lead_run.main：上報時 issue 上已有決策請求，stdout 第二行是固定格式；done 只有 JSON。"""
-
     def run_main(self, outcome):
         from contextlib import redirect_stderr
         from unittest import mock
@@ -388,7 +374,7 @@ class WorkerTest(unittest.TestCase):
         args = herdr_drive.start_args("claude", "i7-claude-review-spec", worker=True)
         i = args.index("--disallowedTools")
         self.assertIn("SendMessage", args[i + 1])
-        self.assertTrue(args[i + 2].startswith("-"))   # 多值選項由下一個旗標結束，不吞掉後面的參數
+        self.assertTrue(args[i + 2].startswith("-"))
         self.assertNotIn("--disallowedTools", herdr_drive.start_args("claude", "i7-claude-lead"))
 
     def test_hints_do_not_ask_user_to_operate_worker_pane(self):
@@ -426,19 +412,19 @@ class WorkerTest(unittest.TestCase):
                 r = self.runner(["Please sign in to continue"], reason)
                 with self.assertRaises(lead_run.WorkerNeedsHuman) as cm:
                     self.step(r)
-                self.assertIsInstance(cm.exception, lead_run.DriveFailed)   # verify／fix 以 coordinator_decision 上報
+                self.assertIsInstance(cm.exception, lead_run.DriveFailed)
                 self.assertIn("不請使用者操作下層 pane", str(cm.exception))
 
     def test_unrecognised_screen_waits_then_escalates_when_it_persists(self):
         r = self.runner(["奇怪的畫面"] * 3)
-        with self.assertRaises(lead_run.Waiting) as cm:   # 第一次看到：可能是啟動或重繪中的暫時畫面
+        with self.assertRaises(lead_run.Waiting) as cm:
             self.step(r)
         self.assertIsNone(cm.exception.approve_cmd)
         r.now += lead_run.UNRECOGNISED_GRACE_S - 1
         with self.assertRaises(lead_run.Waiting):
             self.step(r)
         r.now += 1
-        with self.assertRaises(lead_run.WorkerNeedsHuman):   # 同一畫面持續達上限
+        with self.assertRaises(lead_run.WorkerNeedsHuman):
             self.step(r)
 
     def test_changed_unrecognised_screen_restarts_the_clock(self):
@@ -446,10 +432,10 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaises(lead_run.Waiting):
             self.step(r)
         r.now += lead_run.UNRECOGNISED_GRACE_S
-        with self.assertRaises(lead_run.Waiting):   # 換了畫面：重新計時
+        with self.assertRaises(lead_run.Waiting):
             self.step(r)
         r.now += lead_run.UNRECOGNISED_GRACE_S
-        with self.assertRaises(lead_run.WorkerNeedsHuman):   # 只差行尾空白視為同一畫面
+        with self.assertRaises(lead_run.WorkerNeedsHuman):
             self.step(r)
 
     def test_grace_is_bounded_constant(self):

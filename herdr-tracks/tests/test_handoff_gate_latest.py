@@ -1,10 +1,3 @@
-"""PR gate 的交接判定（#316）：留言建立後不得編輯，所以每個作者與角色只看最新一個區塊。
-
-- 較舊的不合格區塊被同一作者、同一角色較新的合格區塊取代 → 通過；
-- 較舊合格、較新不合格 → 失敗（繞過：不能靠舊的合格區塊蓋掉新的錯誤）；
-- 不受信任帳號（不在設定檔帳號內）的區塊一律忽略，既不擋也不算數；
-- lead_run 的 PR 快照帶留言作者，並以設定檔的帳號作為受信任清單。
-"""
 import json
 import os
 import sys
@@ -12,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import lead_run  # noqa: E402
@@ -54,9 +47,7 @@ class LatestPerAuthorRoleTest(unittest.TestCase):
     def test_bypass_untrusted_author_ignored(self):
         trusted = ["adm", "bld", "rev"]
         self.assertEqual(gate([cmt(GOOD), cmt(BAD, author="mallory")], trusted_authors=trusted)["status"], "pass")
-        # 不受信任帳號的合格區塊也不算數：沒有受信任的交接區塊就視同沒有
         self.assertEqual(gate([cmt(GOOD, author="mallory")], trusted_authors=trusted)["status"], "fail")
-        # 帳號比對不分大小寫
         self.assertEqual(gate([cmt(BAD, author="BLD")], trusted_authors=trusted)["status"], "fail")
 
 

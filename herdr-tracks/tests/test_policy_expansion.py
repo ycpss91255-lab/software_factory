@@ -1,10 +1,9 @@
-"""shell 展開不得繞過 rm 與 herdr 的範圍檢查（#254）：變數、~+、大括號、萬用字元展開後可能指向 worktree 根或 .git。"""
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 

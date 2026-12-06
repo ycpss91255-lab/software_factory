@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""builder 的 commit（#303）：固定參數，政策只放行這支；builder 不直接 git commit，也不把多行訊息塞進指令列。
+__doc__ = """builder 的 commit（#303）：固定參數，政策只放行這支；builder 不直接 git commit，也不把多行訊息塞進指令列。
 
 用法：python3 -I herdr-tracks/use/commit_tdd.py --worktree <該 issue 的 worktree> --message-file <ws>/.box/<檔名>
 
@@ -26,14 +26,13 @@ import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "gates"))  # python -I 不含腳本目錄
+sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import commit_lint  # noqa: E402
 import pr_gates  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
 MAX_BYTES = 64 * 1024
 NOREPLY = re.compile(r"^(?:\d+\+)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?@users\.noreply\.github\.com$")
-# 不傳給 git 子行程：改變 repo／index 位置、以環境變數注入設定、改身分或日期、追蹤輸出
 _DROP = re.compile(r"^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|"
                    r"CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG\w*|TRACE\w*|AUTHOR_\w+|COMMITTER_\w+|"
                    r"EDITOR|SEQUENCE_EDITOR|EXEC_PATH|TEMPLATE_DIR|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|GRAFT_FILE)$")
@@ -62,7 +61,6 @@ def identity(environ):
 
 
 def record_path(ws, issue):
-    """lead 寫入的 builder 身分記錄（#408）：放在 builder 不能寫的 <ws>/.herdr-tracks（政策 deny_write，codex 沙箱也不含）。"""
     return os.path.join(ws, ".herdr-tracks", "identity", f"i{issue}-builder.json")
 
 
@@ -70,7 +68,6 @@ ROLES = ("builder", "test_writer")
 
 
 def write_record(ws, issue, login, name, email, config, role=None, base=None):
-    """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
     path = record_path(ws, int(issue))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -101,8 +98,6 @@ def recorded_identity(ws, wt):
 
 
 def recorded(ws, wt):
-    """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。記錄壞掉、名稱或信箱不屬於記錄的帳號、
-    或帳號不是設定檔 [forge.accounts] builder，一律拒絕（不退回環境變數）。"""
     issue = _issue_of(ws, wt)
     path = record_path(ws, issue) if issue else None
     if not path or not os.path.lexists(path):
@@ -135,7 +130,6 @@ def recorded(ws, wt):
 
 
 def check_env(environ, name, email):
-    """環境變數只做一致性檢查（#408）：有設定就必須與記錄相同，不能以環境變數冒用其他帳號。"""
     for k, want in (("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email),
                     ("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)):
         got = (environ.get(k) or "").strip()

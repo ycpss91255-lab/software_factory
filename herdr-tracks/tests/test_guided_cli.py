@@ -1,5 +1,3 @@
-"""引導式問答的入口（#252）：無 TTY 一律不猜、不套預設，改輸出待回答的問題清單（JSON 與文字）並以固定結束碼 3 結束；
-答案只能經 TTY 輸入，沒有任何旗標或管線可以帶入答案。以子行程執行 init/guided.py。"""
 import io
 import json
 import os
@@ -32,7 +30,7 @@ class PendingListTest(WsCase):
         self.assertEqual((r["item"], r["id"], r["key"]), ("one", "qa", "key_a"))
         for k in ("prompt", "help", "default", "path"):
             self.assertIn(k, r)
-        self.assertEqual(r["default"], "dflt")                    # 只是提示，不會被當成答案
+        self.assertEqual(r["default"], "dflt")
         self.assertEqual(r["path"], guided.settings_path(self.ws, "key_a"))
         self.assertFalse(os.path.exists(r["path"]))
 
@@ -75,8 +73,8 @@ class CliNoTtyTest(WsCase):
         out, _ = self.go("--json")
         d = json.loads(out)
         self.assertEqual(d["exit_code"], 3)
-        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "demo-label"])   # 內建（#242）加上注入的示範題
-        self.assertIsNone(d["pending"][0]["default"])               # 沒有 --config：不查 repo、不猜預設
+        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "demo-label"])
+        self.assertIsNone(d["pending"][0]["default"])
         self.assertEqual(d["pending"][1]["default"], "demo")
         self.assertIn("guided.py", d["answer_with"])
 

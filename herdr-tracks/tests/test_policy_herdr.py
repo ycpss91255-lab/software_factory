@@ -1,10 +1,8 @@
-"""herdr 指令只限自己 issue 的 tab／pane／agent（#254）：以 HERDR_TRACKS_ISSUE 約定（ctx["issue"]）判定，
-自己的 pane id 由 ctx["herdr_ids"] 提供（hook 取自 HERDR_TAB_ID、HERDR_PANE_ID）。他人的 tab、伺服器級指令與換寫法都擋。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 BASE = {"worktree": "/w/demo_ws/.worktree/feat-254-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -14,8 +12,8 @@ OWN = [
     "herdr tab list", "herdr pane list", "herdr agent list", "herdr pane current",
     "herdr tab get w4:tH", "herdr pane read w4:pA", "herdr pane read w4:pA --lines 40",
     "herdr agent read i254-claude-builder", "herdr agent wait i254-codex-builder --state idle",
-    "herdr agent prompt i254-claude-lead 'next step'", "herdr tab rename w4:tH i254",   # tab／pane close 只由 lead 程式與 coordinator 執行（#243）
-    "herdr pane run w4:pA 'echo hi'",   # tab create、pane split 一律由 #271 擋下，見 test_team_layout_policy
+    "herdr agent prompt i254-claude-lead 'next step'", "herdr tab rename w4:tH i254",
+    "herdr pane run w4:pA 'echo hi'",
 ]
 FOREIGN = [
     "herdr tab close i31", "herdr tab close w4:t8", "herdr tab get w4:t3", "herdr pane read w4:t8", "herdr pane close w4:pZ",

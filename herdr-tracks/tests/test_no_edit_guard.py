@@ -1,5 +1,3 @@
-"""no_edit_guard hook（#224）：issue、PR 內文與標題及留言建立後不得編輯或刪除；對硬規則 fail-closed。
-以子行程餵 PreToolUse 的 JSON，驗證結束碼與訊息；不連 GitHub。"""
 import importlib.util
 import json
 import os

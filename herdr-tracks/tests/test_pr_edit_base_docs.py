@@ -1,4 +1,3 @@
-"""gh pr edit --base 的文件（#231）：基底不算內容，允許的寫法與仍禁止的旗標要寫明。"""
 import os
 import unittest
 

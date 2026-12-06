@@ -3,7 +3,7 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import handoff  # noqa: E402
 
@@ -57,7 +57,7 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(p["allowed"])
         self.assertIn(["herdr", "tab", "close", "w1:t7"], cmds(p))
         self.assertNotIn(["herdr", "tab", "close", "w1:t1"], cmds(p))
-        self.assertIn(["bash", PRUNE, "<ws>", "--issue", "7"], cmds(p))   # 同 issue 整個資料夾一次清理（#238）
+        self.assertIn(["bash", PRUNE, "<ws>", "--issue", "7"], cmds(p))
 
     def test_other_issues_and_user_agents_untouched(self):
         p = mkplan(agents=[agent("i70-claude-sup", "w1:p5", "w1:t70"), agent("my-claude", "w1:p6", "w1:t1")],
@@ -106,11 +106,11 @@ class PlanTest(unittest.TestCase):
                    remote_worktree="work\\proj_ws\\worktree\\7\\demo")
         kinds = [i["kind"] for i in p["items"]]
         item = p["items"][kinds.index("remote_worktree")]
-        self.assertEqual(item["command"][-1], 'rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"')   # 主指令只管 slug，成敗由驗證決定
+        self.assertEqual(item["command"][-1], 'rmdir /s /q "work\\proj_ws\\worktree\\7\\demo"')
         self.assertIn('work\\proj_ws\\worktree\\7\\demo', item["verify"][-1])
         issue_dir = p["items"][kinds.index("remote_issue_dir")]
         self.assertEqual(kinds.index("remote_issue_dir"), kinds.index("remote_worktree") + 1)
-        self.assertEqual(issue_dir["command"][-1], 'rmdir "work\\proj_ws\\worktree\\7" 2>nul')       # 非遞迴：非空會失敗而保留
+        self.assertEqual(issue_dir["command"][-1], 'rmdir "work\\proj_ws\\worktree\\7" 2>nul')
         self.assertTrue(issue_dir.get("best_effort"))
 
     def test_remote_issue_dir_still_holding_other_trees_is_not_a_failure(self):
@@ -119,7 +119,7 @@ class PlanTest(unittest.TestCase):
 
         def run(cmd):
             if cmd[0] == "ssh" and "2>nul" in cmd[-1]:
-                return 1, "目錄不是空的"       # 同 issue 還有別的 worktree
+                return 1, "目錄不是空的"
             return 0, ""
         res = cleanup.execute(p, run, dry_run=False)
         by = {r["kind"]: r["status"] for r in res["results"] if r["kind"].startswith("remote_")}
@@ -182,7 +182,7 @@ class ExecuteTest(unittest.TestCase):
             self.calls.append(cmd)
             return (1, "boom") if cmd[-1] == "w1:p2" else (0, "ok")
         r = cleanup.execute(p, run, dry_run=False)
-        self.assertIn(["herdr", "pane", "close", "w1:p3"], self.calls)   # 前一項失敗不中止
+        self.assertIn(["herdr", "pane", "close", "w1:p3"], self.calls)
         statuses = {x["id"]: x["status"] for x in r["results"] if x["kind"] == "pane"}
         self.assertEqual(statuses, {"w1:p2": "failed", "w1:p3": "done"})
 

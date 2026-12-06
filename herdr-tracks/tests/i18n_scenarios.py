@@ -1,6 +1,3 @@
-"""init 介面語系（#298）的固定情境：用公開介面跑一輪互動、dry-run、錯誤訊息、init_launch 與沙箱訊息，回傳 {情境名: 輸出文字}。
-路徑以 <WS>、<HOME>、<TMP> 取代，skill 版本以 <VERSION> 取代（VERSION 升版不影響黃金檔），輸出可直接與英文黃金檔（i18n_golden_en.json，取自改動前的程式）比對。
-語系只由 HERDR_TRACKS_CONFIG 指向的設定檔 [init] lang 決定；呼叫端負責設定環境變數。"""
 import contextlib
 import io
 import json

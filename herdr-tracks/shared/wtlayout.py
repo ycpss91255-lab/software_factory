@@ -1,11 +1,3 @@
-"""worktree 佈局共用規則（#238，對齊 agent_harness 的 Repo location and worktrees）。
-
-新結構：<ws>/worktree/<issue>/<slug>/，兩層固定（slug 這層即使一個 issue 只有一棵也要有）。
-  - 第一層是 issue 編號（沒有 issue 的工作用用途名，例如 adr-0010）；第二層 slug 取分支描述的部分：
-    分支 fix/1073-review → worktree/1073/review；沒有描述（fix/42）→ worktree/42/fix；描述中的 / 轉為 -。
-  - 舊結構 <ws>/.worktree/<分支，/ 換成 ->/ 在過渡期仍可定位與清理；新建一律用新位置。
-推導規則與 worktree-add.sh 完全一致（tests/test_wtlayout.py 有對照測試）。
-"""
 import os
 import re
 
@@ -20,7 +12,6 @@ def _clean(text):
 
 
 def parse_branch(branch):
-    """分支 <type>/<編號>[-<描述>] → (issue, slug)；不符合慣例回傳 None。"""
     m = _BRANCH.match(branch or "")
     if not m:
         return None
@@ -28,7 +19,6 @@ def parse_branch(branch):
 
 
 def new_path(ws, branch, issue=None):
-    """新結構的路徑。分支不含編號時用 issue 參數當第一層（slug 取分支最後一段）；兩者都沒有就是 ValueError。"""
     parsed = parse_branch(branch)
     if parsed:
         group, slug = (str(issue) if issue is not None else parsed[0]), parsed[1]
@@ -46,7 +36,6 @@ def legacy_path(ws, branch):
 
 
 def locate(ws, branch, issue=None, isdir=os.path.isdir):
-    """該分支的 worktree 實際位置：新位置存在就用新的；否則舊位置存在就用舊的；都沒有就回傳新位置（新建一律用新位置）。"""
     try:
         new = new_path(ws, branch, issue)
     except ValueError:
@@ -58,7 +47,6 @@ def locate(ws, branch, issue=None, isdir=os.path.isdir):
 
 
 def is_conforming(ws, path):
-    """path 是否為 <ws>/worktree/<issue>/<slug>（絕對路徑、恰好兩層、名稱合法、不含 ..）。"""
     root = ws.rstrip("/") + "/" + NEW_DIR + "/"
     if not path.startswith(root):
         return False

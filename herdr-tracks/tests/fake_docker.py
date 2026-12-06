@@ -1,5 +1,3 @@
-"""測試用假 docker（#280）：不呼叫真實 docker，也不碰 daemon；runner 介面是 run(argv) -> (結束碼, stdout, stderr)。
-假的 `docker run` 會依參數模擬 glibc 偵測與「掛載後讀回探針檔」，探針檔是預檢真的寫在 <ws>/.box 的檔案，所以路徑不一致可用 path_mode 模擬。"""
 import json
 import os
 import subprocess
@@ -15,18 +13,12 @@ def info_json(rootless=True, ident="AAAA:BBBB:CCCC", name="host-a", root="/var/l
 
 
 class FakeDocker:
-    """libc：glibc／musl／nosh（映像沒有 sh）／unknown；image_local 為 False 模擬映像不在本機；
-    path_mode：ok（讀回探針）／empty（daemon 靜默建出空目錄）／other（讀到別的內容）；
-    reachable 為 False 模擬 daemon 連不上；missing_binary 模擬沒有安裝 docker。"""
-
     def __init__(self, rootless=True, ident="AAAA:BBBB:CCCC", libc="glibc", image_local=True, path_mode="ok",
                  reachable=True, missing_binary=False, boom=None, info_text=None, no_dockerfile=False,
                  agent_image="ok", base_image="proj:devel", build_rc=0, inject_labels=None):
         self.rootless, self.ident, self.libc, self.image_local = rootless, ident, libc, image_local
         self.path_mode, self.reachable, self.missing_binary, self.boom, self.info_text = path_mode, reachable, missing_binary, boom, info_text
-        self.no_dockerfile = no_dockerfile      # 給閘門測試：repo 的 src 缺 devel stage 的 Dockerfile
-        # 沙箱映像（#281）：agent_image 為 ok／absent／outdated／issue-label／no-shared；build 成功後以 build 帶的 --label 為準，
-        # inject_labels 模擬「建出來的映像被塞進不該有的標籤」；build_context 記下 build 當下的建置目錄內容。
+        self.no_dockerfile = no_dockerfile
         self.agent_image, self.base_image, self.build_rc, self.inject_labels = agent_image, base_image, build_rc, inject_labels
         self.image_labels, self.build_context = None, None
         self.calls = []
@@ -112,8 +104,6 @@ class FakeDocker:
 
 
 class NoRealProcess:
-    """mixin：測試期間任何啟動 docker 的 subprocess 呼叫都視為「呼叫了真實 docker」而失敗（git 等其他程式照常執行）。"""
-
     def block_processes(self):
         for name in ("run", "Popen", "check_output", "call", "check_call"):
             real = getattr(subprocess, name)

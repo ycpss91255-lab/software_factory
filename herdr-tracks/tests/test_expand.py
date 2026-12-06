@@ -1,12 +1,3 @@
-"""以 token 換時間（#317）：coordinator 一次展開所有可以開工的 issue。
-
-假 herdr、假 launcher、假 gh（GraphQL 關係）與假資源：
-- `dispatch --issues` 與 `expand`：無相依的全部啟動；有未完成的 Blocked by、sub-issue 前序未完成、子 issue 未完成的延後；
-  循環相依都不派並說明；讀不到相依的延後（不猜）；單一啟動失敗不影響其他。
-- 相依只看 GitHub 的結構化關係（寫在內文以外也抓得到）；內文的「Blocked by #n」字樣不算。
-- 預估改動檔案與進行中的 issue 重疊就延後；無法預估視為不衝突。
-- 資源：#80 腳本的 recommended_parallel，沒有腳本時以本機核心與可用記憶體估算；名額用完的延後。
-"""
 import io
 import json
 import os
@@ -18,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import expand  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
@@ -28,7 +19,6 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
 
 
 def issue(n, state="OPEN", body="", blocked_by=(), parent=None, subs=()):
-    """GraphQL 回應：blocked_by 是 [(編號, 狀態)]；parent 是 (編號, [(編號, 狀態), ...]) 依 sub-issue 順序。"""
     nodes = lambda xs: {"nodes": [{"number": a, "state": b} for a, b in xs]}  # noqa: E731
     return {"number": n, "state": state, "title": f"t{n}", "body": body, "blockedBy": nodes(blocked_by),
             "subIssues": nodes(subs), "parent": None if parent is None else {"number": parent[0], "subIssues": nodes(parent[1])}}
@@ -165,14 +155,12 @@ class BatchDispatchTest(Env):
 
 class BypassTest(Env):
     def test_dependency_set_outside_body_is_detected(self):
-        """關係設在 GitHub（內文完全沒寫）仍然延後。"""
         self.gh = FakeGh({2: issue(2, body="沒有任何相依字樣", blocked_by=[(9, "OPEN")])})
         _, out, _ = self.batch("2:b")
         self.assertEqual(self.launched, [])
         self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [9])
 
     def test_body_blocked_by_line_is_a_dependency(self):
-        """issue 模板在「相關」寫 Blocked by：與 GitHub 關係取聯集；內文只寫已關閉的不延後。"""
         body = "## 相關\n- Blocked by：#280（沙箱）、#236／#250\n- 關聯：#999\n"
         self.gh = FakeGh({2: issue(2, body=body), 280: issue(280, state="CLOSED"), 236: issue(236), 250: issue(250, state="CLOSED"),
                           999: issue(999)})
@@ -213,7 +201,6 @@ class BypassTest(Env):
         self.assertIn("循環", d[1]["hint"])
 
     def test_sibling_order_is_not_a_dependency(self):
-        """同一 parent 下的順序不算相依（owner 決定）：兩個未完成的 sibling 同時啟動。"""
         order = [(5, "OPEN"), (6, "OPEN")]
         self.gh = FakeGh({5: issue(5, parent=(4, order)), 6: issue(6, parent=(4, order))})
         _, out, _ = self.batch("5:a,6:b")
@@ -303,15 +290,10 @@ def host(name, rp, local=False, reachable=True, **kw):
 
 
 class CapacityAdapterTest(unittest.TestCase):
-    """#80 已合併：直接呼叫 resources.collect 與 resources.can_admit（running = 進行中的 issue 數），加總各台可准入的名額；
-    只有 resources 匯入失敗或 collect 失敗才退回本機估算。"""
-
     def collect(self, *hosts):
         return lambda cfg: {"per_job": {"cores": 2, "mem_mb": 4096}, "hosts": list(hosts)}
 
     def test_only_dispatch_host_counts_and_running_is_not_subtracted(self):
-        """名額只算派工所在的主機（其他主機只列出、名額 0）；recommended_parallel 已反映執行中團隊，
-        can_admit 只當過載閘門（running=0），准入時名額 = recommended_parallel，不再減進行中數。"""
         calls = []
 
         def admit(h, cfg, running=None):
@@ -337,7 +319,6 @@ class CapacityAdapterTest(unittest.TestCase):
         self.assertEqual({h["name"]: h["slots"] for h in r["hosts"]}, {"local": 0, "m1": 5})
 
     def test_real_can_admit_is_used_as_overload_gate(self):
-        """預設用真正的 resources.can_admit：過載取樣不准入；running=0 傳入，所以不會被當成 running_unknown。"""
         ok = host("local", 4, local=True, cpu_busy_pct=10, mem_available_pct=60)
         hot = host("local", 4, local=True, cpu_busy_pct=99, mem_available_pct=60)
         self.assertEqual(expand.capacity({}, running=3, collect=self.collect(ok))["slots"], 4)
@@ -361,8 +342,6 @@ class CapacityAdapterTest(unittest.TestCase):
 
 
 class NoDuplicateLaunchTest(Env):
-    """重新排入或之後的 expand 不得重複啟動：已關閉、進行中、整組保留的 issue 都跳過；啟動失敗後重新排入才可重試。"""
-
     def test_closed_issue_is_skipped(self):
         self.gh = FakeGh({1: issue(1), 2: issue(2, blocked_by=[(1, "OPEN")])})
         self.batch("1:a,2:b")
@@ -398,7 +377,6 @@ class NoDuplicateLaunchTest(Env):
                 self.batch("1:a", *flag)
 
     def test_capacity_counts_totals_minus_running(self):
-        """估算用總核心與總記憶體，再減去進行中的 issue；不會把執行中團隊用掉的記憶體扣兩次。"""
         gib = 1024 ** 3
         self.assertEqual(expand.capacity({}, running=2, mod=None, cores=8, mem_total=16 * gib)["slots"], 2)
 

@@ -1,5 +1,3 @@
-"""issue team 版面（#271）的接線：herdr_drive、lead_run、lead.launch、coordinator 都經 team_layout 取得 pane，不再各自 split；
-整組關閉時刪位置表。以假 herdr 驅動。"""
 import json
 import os
 import re
@@ -11,7 +9,7 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
@@ -162,8 +160,6 @@ class GroupCloseRemovesTableTest(unittest.TestCase):
 
 
 class NoDirectSplitInToolsTest(unittest.TestCase):
-    """強制方式：版面只能經 team_layout.py 建立；其他工具檔不得自行 pane split／tab create。"""
-
     def sources(self):
         import _paths
         for fn, path in _paths.code_files():
@@ -172,11 +168,11 @@ class NoDirectSplitInToolsTest(unittest.TestCase):
 
     def test_tab_create_only_in_team_layout(self):
         for fn, src in self.sources():
-            if fn not in ("team_layout.py", "init_launch.py"):    # init_launch：init 的單一 `init` tab（不是 issue team 版面，#292）
+            if fn not in ("team_layout.py", "init_launch.py"):
                 self.assertNotRegex(src, r"""["']tab["']\s*,\s*["']create["']|herdr tab create""", fn)
 
     def test_pane_split_only_in_allowed_files(self):
-        allowed = {"team_layout.py", "preflight.py", "herdr_drive.py", "init_launch.py"}   # preflight：預檢臨時 pane；herdr_drive：--split-in（非 issue team）；init_launch：`init` tab 的新 pane（非 issue team，#292）
+        allowed = {"team_layout.py", "preflight.py", "herdr_drive.py", "init_launch.py"}
         for fn, src in self.sources():
             if fn not in allowed:
                 self.assertNotRegex(src, r"""["']pane["']\s*,\s*["']split["']|herdr pane split""", fn)
