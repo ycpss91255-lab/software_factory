@@ -30,9 +30,29 @@ def _modules():
     return approvals, policy, uncovered
 
 
+def _ctx(a, uncovered):
+    return {"worktree": a.worktree, "box": a.box, "ws": a.ws, "agent": a.agent,
+            "result_hash": uncovered.round_hash(a.box, a.agent)}
+
+
+def shell(a, data):
+    inp = data.get("tool_input")
+    cmd = inp.get("command") if isinstance(inp, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return block("Bash 沒有可判定的指令（硬規則 hook 為 fail-closed，#433）")
+    cwd = data.get("cwd") or a.worktree
+    if not isinstance(cwd, str):
+        return block("hook 輸入的 cwd 不是字串，無法解析寫入路徑（硬規則 hook 為 fail-closed，#433）")
+    approvals, policy, uncovered = _modules()
+    why = approvals.test_writer_shell(policy.load(a.policy), cmd, _ctx(a, uncovered), cwd)
+    return block(why) if why else 0
+
+
 def decide(a, data):
     if not isinstance(data, dict):
         return block("hook 輸入格式不符（硬規則 hook 為 fail-closed，#428）")
+    if data.get("tool_name") == "Bash" and a.role == "test_writer":
+        return shell(a, data)
     key = EDIT_TOOLS.get(data.get("tool_name"))
     if key is None:
         return 0
@@ -46,9 +66,7 @@ def decide(a, data):
     approvals, policy, uncovered = _modules()
     if a.role not in policy.ROLES:
         return block(f"未知角色 {a.role!r}（硬規則 hook 為 fail-closed，#428）")
-    ctx = {"worktree": a.worktree, "box": a.box, "ws": a.ws, "agent": a.agent,
-           "result_hash": uncovered.round_hash(a.box, a.agent)}
-    verdict, why, _, _ = approvals._classify_edit(policy.load(a.policy), a.role, [path], ctx, cwd)
+    verdict, why, _, _ = approvals._classify_edit(policy.load(a.policy), a.role, [path], _ctx(a, uncovered), cwd)
     if verdict != "approve":
         return block(why)
     return 0
