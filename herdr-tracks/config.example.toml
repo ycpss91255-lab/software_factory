@@ -10,7 +10,7 @@ research  = "agy"      # 研究查詢
 # acceptance   = "claude"              # 驗收 tester；沒寫時沿用 review
 # code_review  = "codex"               # code reviewer（規格與品質）
 # final_review = "claude"              # 最後把關；須與 coding 不同廠牌；沒寫時沿用 review
-# allow_same_vendor = true             # 同廠牌例外（token 不足等）：只有使用者在終端機跑 init 寫下原因後才生效，agent 不得自行設定
+# 同廠牌例外（token 不足等）不寫在這裡：只由使用者在終端機跑 init 確認的記錄表達；寫 allow_same_vendor 是設定錯誤
 
 # 可省略；coordinator（與使用者互動的 main session，#380）。lead 以 session message 把上報送到 name；coordinator 以 claude -n <name> 啟動
 # lead（[roles] supervise）與 coordinator 暫定限 claude（session message 只有 claude 支援），其他值是設定錯誤
