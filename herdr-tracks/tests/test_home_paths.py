@@ -124,7 +124,7 @@ def read_allow(path=ALLOW_FILE):
 
 
 def verify(hits, allow):
-    """回傳問題清單：沒有允許項目對應的命中。每個允許項目只抵一處命中。"""
+    """回傳問題清單：沒有允許項目對應的命中，以及對不到任何命中的過期允許項目。每個允許項目只抵一處命中。"""
     pool = [(a.get("path"), a.get("line")) for a in allow]
     problems = []
     for rel, n, line, why in hits:
@@ -133,6 +133,7 @@ def verify(hits, allow):
             pool.remove(key)
         else:
             problems.append(f"{rel}:{n} {why}：{line[:80]}")
+    problems += [f"允許清單項目對不到命中（過期）：{rel}：{str(line)[:80]}" for rel, line in pool]
     return problems
 
 
