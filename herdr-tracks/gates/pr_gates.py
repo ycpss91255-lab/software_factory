@@ -233,6 +233,16 @@ def gate_builder_tests(pr, cfg):
                 ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
 
 
+def gate_red_tests_only(pr, cfg):
+    if not any(cfg.get("test_writer_accounts") or ()):
+        return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
+    cl = _commit_lint()
+    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
+                  for f in c.get("files", []) if not TEST_RX.search(f["path"])})
+    return _res("red_tests_only", "gate", "fail" if bad else "pass",
+                ("紅燈 commit 修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈 commit 只修改測試檔")
+
+
 def gate_privacy(pr):
     texts = [("title", pr.get("title", "")), ("body", pr.get("body", ""))]
     texts += [(f"comment[{i}]", c.get("body", "")) for i, c in enumerate(pr.get("comments", []))]
@@ -325,7 +335,8 @@ def evaluate(pr, config=None):
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
-             gate_red_author(pr, cfg), gate_builder_tests(pr, cfg)]
+             gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
+             gate_red_tests_only(pr, cfg)]
     return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
 
 
