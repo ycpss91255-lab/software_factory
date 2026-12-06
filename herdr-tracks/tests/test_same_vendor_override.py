@@ -11,22 +11,30 @@ import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 import policy  # noqa: E402
 import preflight  # noqa: E402
+import role_chain  # noqa: E402
 import roles  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 from test_lead_io import FakeRun, mk  # noqa: E402
 
 REASON = "token 不足，本週 builder 與最後把關都用 codex"
+TABLE = {"coding": "codex", "final_review": "codex"}
 
 
-def record(ws, value=REASON, key="allow_same_vendor"):
+def write_record(ws, value, key="allow_same_vendor"):
     d = os.path.join(ws, ".herdr-tracks", "settings")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "allow_same_vendor.json"), "w", encoding="utf-8") as f:
         json.dump({"key": key, "value": value}, f, ensure_ascii=False)
 
 
+def record(ws, table=None, waive=("final_review≠coding",), reason=REASON):
+    table = TABLE if table is None else table
+    value = {"reason": reason, "waive": sorted(waive), "roles": role_chain.roles_fingerprint(table)}
+    write_record(ws, json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
 def same(**extra):
-    return {"roles": {"coding": "codex", "final_review": "codex", "allow_same_vendor": True, **extra}}
+    return {"roles": {**TABLE, **extra}}
 
 
 class WsCase(unittest.TestCase):
@@ -36,53 +44,77 @@ class WsCase(unittest.TestCase):
 
 
 class OverrideReadTest(WsCase):
-    def test_no_key_means_no_override_even_with_a_record(self):
-        record(self.ws)
-        self.assertIsNone(roles.same_vendor_override({}, self.ws))
-        self.assertIsNone(roles.same_vendor_override({"roles": {"allow_same_vendor": False}}, self.ws))
-
-    def test_key_with_init_record_takes_effect(self):
+    def test_record_naming_the_current_violation_takes_effect(self):
         record(self.ws)
         self.assertEqual(roles.same_vendor_override(same(), self.ws), REASON)
 
-    def test_key_written_without_init_record_is_refused(self):
+    def test_config_flag_never_enables_it(self):
+        with self.assertRaises(ValueError) as cm:
+            roles.same_vendor_override(same(allow_same_vendor=True), self.ws)
+        self.assertIn("allow_same_vendor", str(cm.exception))
+        self.assertIn("init", str(cm.exception))
+
+    def test_agent_re_adding_the_flag_is_refused_even_with_a_record(self):
+        record(self.ws)
+        for flag in (True, False, "yes"):
+            with self.subTest(flag=flag):
+                with self.assertRaises(ValueError):
+                    roles.same_vendor_override(same(allow_same_vendor=flag), self.ws)
+                with self.assertRaises(ValueError):
+                    roles.load_roles(same(allow_same_vendor=flag))
+
+    def test_record_covering_a_different_violation_is_refused(self):
+        record(self.ws, waive=("coding≠review",))
+        with self.assertRaises(ValueError) as cm:
+            roles.same_vendor_override(same(), self.ws)
+        self.assertIn("final_review≠coding", str(cm.exception))
+
+    def test_record_must_cover_every_current_violation(self):
+        record(self.ws, table={**TABLE, "review": "codex"})
+        with self.assertRaises(ValueError):
+            roles.same_vendor_override(same(review="codex"), self.ws)
+
+    def test_record_for_a_different_config_is_refused(self):
+        record(self.ws, table={**TABLE, "research": "claude"})
         with self.assertRaises(ValueError) as cm:
             roles.same_vendor_override(same(), self.ws)
         self.assertIn("init", str(cm.exception))
-        self.assertIn("allow_same_vendor", str(cm.exception))
 
-    def test_key_without_ws_is_refused(self):
-        with self.assertRaises(ValueError) as cm:
-            roles.same_vendor_override(same(), None)
-        self.assertIn("init", str(cm.exception))
-
-    def test_key_must_be_boolean(self):
+    def test_no_record_or_no_ws_means_no_override(self):
+        self.assertIsNone(roles.same_vendor_override(same(), self.ws))
         record(self.ws)
-        for bad in ("true", 1, "yes", ["x"]):
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    roles.same_vendor_override({"roles": {"allow_same_vendor": bad}}, self.ws)
+        self.assertIsNone(roles.same_vendor_override(same(), None))
+
+    def test_record_is_ignored_when_nothing_is_violated(self):
+        record(self.ws)
+        self.assertIsNone(roles.same_vendor_override({"roles": {"coding": "codex"}}, self.ws))
 
     def test_bad_record_is_refused(self):
-        for value, key in (("", "allow_same_vendor"), ("   ", "allow_same_vendor"), ("y", "allow_same_vendor"),
-                           (REASON, "other"), (7, "allow_same_vendor")):
-            with self.subTest(value=value, key=key):
-                record(self.ws, value, key)
+        fp = role_chain.roles_fingerprint(TABLE)
+        bad_values = (
+            "", REASON, "{not json", json.dumps([1]),
+            json.dumps({"reason": "", "waive": ["final_review≠coding"], "roles": fp}),
+            json.dumps({"reason": "y", "waive": ["final_review≠coding"], "roles": fp}),
+            json.dumps({"reason": REASON, "waive": [], "roles": fp}),
+            json.dumps({"reason": REASON, "waive": "final_review≠coding", "roles": fp}),
+            json.dumps({"reason": REASON, "waive": ["final_review≠coding"]}),
+        )
+        for value in bad_values:
+            with self.subTest(value=value):
+                write_record(self.ws, value)
                 with self.assertRaises(ValueError):
                     roles.same_vendor_override(same(), self.ws)
-        with open(os.path.join(self.ws, ".herdr-tracks", "settings", "allow_same_vendor.json"), "w") as f:
-            f.write("{not json")
+        record(self.ws)
+        with open(os.path.join(self.ws, ".herdr-tracks", "settings", "allow_same_vendor.json"), encoding="utf-8") as f:
+            good = json.load(f)["value"]
+        write_record(self.ws, good, key="other")
         with self.assertRaises(ValueError):
             roles.same_vendor_override(same(), self.ws)
-
-    def test_loaders_accept_the_key(self):
-        self.assertEqual(roles.load_roles(same())["coding"], "codex")
-        self.assertEqual(roles.load_chain(same())["final_review"], "codex")
 
 
 class OverrideResolveTest(WsCase):
     def test_resolve_all_keeps_violations_and_adds_warnings(self):
-        record(self.ws)
+        record(self.ws, table={**TABLE, "review": "codex"}, waive=("coding≠review", "final_review≠coding"))
         out = roles.resolve_all(same(review="codex"), self.ws)
         self.assertEqual(out["same_vendor_override"], REASON)
         self.assertEqual(out["chain_vendor_violations"], [["final_review", "coding", "openai"]])
@@ -95,9 +127,10 @@ class OverrideResolveTest(WsCase):
         self.assertIsNone(out["same_vendor_override"])
         self.assertEqual(out["vendor_warnings"], [])
 
-    def test_resolve_all_refuses_key_without_record(self):
+    def test_resolve_all_refuses_the_config_flag(self):
+        record(self.ws)
         with self.assertRaises(ValueError):
-            roles.resolve_all(same(), self.ws)
+            roles.resolve_all(same(allow_same_vendor=True), self.ws)
 
     def write_cfg(self, body):
         p = os.path.join(self.ws, "c.toml")
@@ -107,12 +140,13 @@ class OverrideResolveTest(WsCase):
 
     def test_main_with_ws_passes_under_override(self):
         record(self.ws)
-        p = self.write_cfg('[roles]\ncoding = "codex"\nfinal_review = "codex"\nallow_same_vendor = true\n')
+        p = self.write_cfg('[roles]\ncoding = "codex"\nfinal_review = "codex"\n')
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(roles.main([p, "--ws", self.ws]), 0)
-            self.assertEqual(roles.main([p]), 2)
+            self.assertEqual(roles.main([p]), 1)
 
-    def test_main_without_record_is_a_config_error(self):
+    def test_main_with_config_flag_is_a_config_error(self):
+        record(self.ws)
         p = self.write_cfg('[roles]\ncoding = "codex"\nfinal_review = "codex"\nallow_same_vendor = true\n')
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(roles.main([p, "--ws", self.ws]), 2)
@@ -126,7 +160,7 @@ def rows(fn, cfg, ws):
 
 class OverridePreflightTest(WsCase):
     def test_override_turns_failures_into_warnings(self):
-        record(self.ws)
+        record(self.ws, table={**TABLE, "review": "codex"}, waive=("coding≠review", "final_review≠coding"))
         for fn in (preflight.check_chain, preflight.check_roles):
             with self.subTest(fn=fn.__name__):
                 r = rows(fn, same(review="codex"), self.ws)
@@ -135,15 +169,15 @@ class OverridePreflightTest(WsCase):
                 self.assertTrue(warned, r)
                 self.assertTrue(any(REASON in x[2] for x in warned), r)
 
-    def test_key_without_record_fails_with_init_fix(self):
+    def test_foreign_record_fails_with_init_fix(self):
+        record(self.ws, waive=("coding≠review",))
         r = rows(preflight.check_chain, same(), self.ws)
         bad = [x for x in r if not x[0]]
         self.assertTrue(bad, r)
         self.assertIn("init.py", bad[0][3])
 
-    def test_without_override_rows_still_fail(self):
-        record(self.ws)
-        r = rows(preflight.check_chain, {"roles": {"coding": "codex", "final_review": "codex"}}, self.ws)
+    def test_without_record_rows_still_fail(self):
+        r = rows(preflight.check_chain, same(), self.ws)
         self.assertEqual(len([x for x in r if not x[0]]), 1)
 
     def test_collect_uses_the_workspace_record(self):
@@ -152,6 +186,9 @@ class OverridePreflightTest(WsCase):
         out = preflight.collect(cfg, run=lambda *a, **k: (1, "", ""), which=lambda c: None)
         self.assertFalse([x for x in out if not x[0] and "final_review" in x[1]])
         self.assertTrue([x for x in out if x[0] and "⚠" in x[2]])
+
+
+LEAD_TABLE = {"coding": "codex", "review": "claude", "final_review": "codex"}
 
 
 class OverrideLeadRunTest(WsCase):
@@ -168,21 +205,29 @@ class OverrideLeadRunTest(WsCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_confirmed_override_proceeds_with_warning(self):
-        record(self.ws)
-        rc, out, err = self.run_lead("allow_same_vendor = true\n")
+        record(self.ws, table=LEAD_TABLE)
+        rc, out, err = self.run_lead("")
         self.assertEqual(rc, 0, out)
         d = json.loads(out)
         self.assertEqual(d["same_vendor"]["reason"], REASON)
         self.assertTrue(d["same_vendor"]["warnings"])
         self.assertIn(REASON, err)
 
-    def test_agent_written_key_is_refused(self):
-        rc, out, _ = self.run_lead("allow_same_vendor = true\n")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("allow_same_vendor", out)
+    def test_agent_written_flag_is_refused(self):
+        for with_record in (False, True):
+            with self.subTest(with_record=with_record):
+                if with_record:
+                    record(self.ws, table=LEAD_TABLE)
+                rc, out, _ = self.run_lead("allow_same_vendor = true\n")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("allow_same_vendor", out)
 
-    def test_record_without_key_does_not_waive(self):
-        record(self.ws)
+    def test_foreign_record_does_not_waive(self):
+        record(self.ws, table=LEAD_TABLE, waive=("coding≠review",))
+        rc, out, _ = self.run_lead("")
+        self.assertEqual(rc, 1, out)
+
+    def test_no_record_is_refused_as_same_vendor(self):
         rc, out, _ = self.run_lead("")
         self.assertEqual(rc, 1, out)
         self.assertIn("廠牌", out)
@@ -240,14 +285,15 @@ class OverrideCommentTest(unittest.TestCase):
 
 
 class OverrideDispatchTest(WsCase):
-    CFG = ('[roles]\ncoding="codex"\nfinal_review="codex"\nallow_same_vendor=true\n[coordinator]\nname="coord-main"\n'
-           '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+    ROLES = '[roles]\ncoding="codex"\nfinal_review="codex"\n'
+    REST = ('[coordinator]\nname="coord-main"\n'
+            '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
 
-    def dispatch(self):
+    def dispatch(self, extra=""):
         import coordinator
         p = os.path.join(self.ws, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
-            f.write(self.CFG)
+            f.write(self.ROLES + extra + self.REST)
         complete_marker(self.ws)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -261,8 +307,9 @@ class OverrideDispatchTest(WsCase):
         rc, out = self.dispatch()
         self.assertEqual(rc, 0, out)
 
-    def test_dispatch_refuses_key_without_record(self):
-        rc, out = self.dispatch()
+    def test_dispatch_refuses_the_config_flag(self):
+        record(self.ws)
+        rc, out = self.dispatch("allow_same_vendor=true\n")
         self.assertEqual(rc, 1, out)
         self.assertIn("allow_same_vendor", out)
 

@@ -181,44 +181,91 @@ class RoleChainRecordTest(Base):
         self.assertEqual(roles.resolve_all(cfg, self.ws)["chain_vendor_violations"], [["final_review", "coding", "openai"]])
 
 
+SAME = '[roles]\ncoding = "codex"\nfinal_review = "codex"\n'
+
+
 class OverrideItemTest(Base):
-    def test_done_when_not_requested(self):
+    def answer_chain(self):
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+
+    def record(self):
+        with open(os.path.join(self.ws, ".herdr-tracks", "settings", "allow_same_vendor.json"), encoding="utf-8") as f:
+            return json.loads(json.load(f)["value"])
+
+    def test_done_when_nothing_is_violated(self):
         self.assertEqual(self.state(OVERRIDE), "done")
         self.config('[roles]\ncoding = "codex"\n')
-        self.assertEqual(self.state(OVERRIDE), "done")
-        self.config('[roles]\nallow_same_vendor = false\n')
+        self.answer_chain()
         self.assertEqual(self.state(OVERRIDE), "done")
 
-    def test_requested_without_record_is_missing(self):
-        self.config('[roles]\nallow_same_vendor = true\n')
+    def test_violation_without_record_asks_for_typed_consent(self):
+        self.config(SAME)
+        self.answer_chain()
         self.assertEqual(self.state(OVERRIDE), "missing")
         self.assertTrue(self.item(OVERRIDE).explicit_consent)
+        self.assertIn("final_review≠coding", init.evaluate(self.item(OVERRIDE), init.Context(self.ws, self.home)).detail)
 
-    def test_bad_value_or_record_is_a_conflict(self):
-        self.config('[roles]\nallow_same_vendor = "yes"\n')
-        self.assertEqual(self.state(OVERRIDE), "conflict")
-        self.config('[roles]\nallow_same_vendor = true\n')
-        self.setting("allow_same_vendor", "  ")
-        self.assertEqual(self.state(OVERRIDE), "conflict")
+    def test_waits_until_the_role_chain_is_answered(self):
+        self.config(SAME)
+        self.assertEqual(self.state(OVERRIDE), "done")
+        res, _ = self.interact(f"{REASON}\ny\n", [OVERRIDE])
+        self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings", "allow_same_vendor.json")))
 
-    def test_reason_is_typed_only_and_then_takes_effect(self):
-        cfg = self.config('[roles]\ncoding = "codex"\nfinal_review = "codex"\nallow_same_vendor = true\n')
+    def test_config_flag_is_a_conflict(self):
+        for flag in ("true", "false", '"yes"'):
+            with self.subTest(flag=flag):
+                self.config(SAME + f"allow_same_vendor = {flag}\n")
+                self.assertEqual(self.state(OVERRIDE), "conflict")
+
+    def test_reason_is_typed_only_and_the_record_names_what_is_waived(self):
+        cfg = self.config(SAME)
+        self.answer_chain()
         res, out = self.interact(f"\ny\n{REASON}\ny\n", [OVERRIDE])
         self.assertTrue(res["written"], out)
         self.assertEqual(self.state(OVERRIDE), "done")
+        rec = self.record()
+        self.assertEqual(rec["waive"], ["final_review≠coding"])
+        self.assertEqual(rec["reason"], REASON)
         self.assertEqual(roles.same_vendor_override(cfg, self.ws), REASON)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(roles.main([self.cfg_path, "--ws", self.ws]), 0)
 
+    def test_record_stops_covering_after_the_config_changes(self):
+        self.config(SAME)
+        self.answer_chain()
+        self.interact(f"{REASON}\ny\n", [OVERRIDE])
+        cfg = self.config(SAME + 'review = "codex"\n')
+        self.assertEqual(self.state(OVERRIDE), "conflict")
+        with self.assertRaises(ValueError):
+            roles.same_vendor_override(cfg, self.ws)
+
+    def test_agent_re_adding_the_flag_after_the_user_removed_it_is_refused(self):
+        self.config(SAME)
+        self.answer_chain()
+        self.interact(f"{REASON}\ny\n", [OVERRIDE])
+        cfg = self.config(SAME + "allow_same_vendor = true\n")
+        with self.assertRaises(ValueError):
+            roles.same_vendor_override(cfg, self.ws)
+        self.assertEqual(self.state(OVERRIDE), "conflict")
+
+    def test_damaged_record_is_a_conflict(self):
+        self.config(SAME)
+        self.answer_chain()
+        self.setting("allow_same_vendor", "  ")
+        self.assertEqual(self.state(OVERRIDE), "conflict")
+
     def test_enter_or_y_alone_never_consents(self):
-        self.config('[roles]\nallow_same_vendor = true\n')
+        self.config(SAME)
+        self.answer_chain()
         before = snapshot(self.tmp)
         res, _ = self.interact("\ny\nyes\n", [OVERRIDE])
         self.assertFalse(res["written"])
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_non_tty_agent_and_flags_never_write(self):
-        self.config('[roles]\nallow_same_vendor = true\n')
+        self.config(SAME)
+        self.answer_chain()
         with self.assertRaises(guided.NotInteractive):
             init.interact_all(self.ws, io.StringIO(f"{REASON}\ny\n"), io.StringIO(), home=self.home, only=[OVERRIDE], env={})
         with self.assertRaises(guided.AgentRefused):
