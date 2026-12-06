@@ -5,6 +5,12 @@ supervise = "claude"   # 監督實作中的 agent（issue lead）；限 claude�
 review    = "claude"   # PR review；須與 coding 不同廠牌，同廠牌預檢失敗（#308）
 triage    = "claude"   # issue / PR 審核
 research  = "agy"      # 研究查詢
+# 新 TDD 鏈路的角色（#414）；可省略，沒寫就是下列預設（#141）。init 的 role-chain 項目會列出並可修改，答案記在 <ws>/.herdr-tracks/settings/
+# test_writers = ["codex", "claude"]   # 寫測試（紅燈）的 tester，依序、1 位以上、不重複；至少一位須與 coding 不同廠牌
+# acceptance   = "claude"              # 驗收 tester；沒寫時沿用 review
+# code_review  = "codex"               # code reviewer（規格與品質）
+# final_review = "claude"              # 最後把關；須與 coding 不同廠牌；沒寫時沿用 review
+# allow_same_vendor = true             # 同廠牌例外（token 不足等）：只有使用者在終端機跑 init 寫下原因後才生效，agent 不得自行設定
 
 # 可省略；coordinator（與使用者互動的 main session，#380）。lead 以 session message 把上報送到 name；coordinator 以 claude -n <name> 啟動
 # lead（[roles] supervise）與 coordinator 暫定限 claude（session message 只有 claude 支援），其他值是設定錯誤
@@ -55,6 +61,9 @@ builder    = "ycpss91256-agent"
 # tester     = "..."    # 獨立測試；必須與 builder 不同帳號
 # reviewer   = "..."    # PR review；必須與 builder 不同帳號
 # researcher = "..."    # 研究留言
+# test_writer    = "..."  # 寫測試的 tester（#414）；必須與 builder 不同帳號，不回退
+# acceptance     = "..."  # 驗收 tester（#414）；必須與 builder 不同帳號，不回退
+# final_reviewer = "..."  # 最後把關（#414）；必須與 builder、lead 不同帳號，不回退
 
 [forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN"   # 預設
