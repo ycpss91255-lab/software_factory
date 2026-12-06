@@ -96,10 +96,17 @@ TW_SCOPE = "寫測試的 tester 的 shell 指令只能寫 worktree 內的測試�
 _TW_PASS = {"env", "nohup", "command", "exec", "time"}
 _TW_WRITERS = uncovered.LOCAL_WRITE | {"sed", "perl", "truncate", "dd"}
 _SH_C = re.compile(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$")
+_TW_HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
+_TW_REDIR = uncovered._REDIR_W | uncovered._REDIR_R
+
+
+def _tw_mask(cmd):
+    cmd = policy._CAT_HEREDOC.sub("<msg>", policy._TOKEN_SUBST.sub("<tok>", cmd))
+    return _TW_HEREDOC.sub(lambda m: "<<heredoc" + m.group(2), cmd)
 
 
 def test_writer_shell(pol, cmd, ctx, cwd):
-    segs, balanced = policy._scan(policy._mask_data(cmd))
+    segs, balanced = policy._scan(_tw_mask(cmd))
     if not balanced:
         return f"{TW_SCOPE}：指令含 $( )、反引號或未結束的引號，看不出寫入目標；請改成單純的指令"
     here = cwd
@@ -120,6 +127,16 @@ def _tw_strip(toks):
             break
         out = out[1:]
     return out
+
+
+def _tw_lead(toks):
+    moved = []
+    while toks:
+        n = 1 if toks[0] in _TW_REDIR else 2 if len(toks) > 1 and toks[0].isdigit() and toks[1] in _TW_REDIR else 0
+        if not n:
+            break
+        moved, toks = moved + toks[:n + 1], toks[n + 1:]
+    return _tw_strip(toks or [":"]) + moved if moved else toks
 
 
 def _tw_inplace(prog, args):
@@ -158,7 +175,7 @@ def _tw_segment(pol, seg, ctx, cwd):
         if len(inner) != 1:
             return f"{TW_SCOPE}：shell -c 的指令字串無法解析", cwd
         return test_writer_shell(pol, inner[0], ctx, cwd), cwd
-    toks = _tw_strip(uncovered._tokens(body) or [])
+    toks = _tw_lead(_tw_strip(uncovered._tokens(body) or []))
     if not toks:
         return f"{TW_SCOPE}：指令無法解析：{body[:80]}", cwd
     prog, args = os.path.basename(toks[0]), toks[1:]
