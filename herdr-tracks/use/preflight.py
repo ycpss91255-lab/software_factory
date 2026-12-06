@@ -464,6 +464,13 @@ def check_language(add, cfg):
     add(True, "產出語言", f"{eff}（default={lang['default']}，external={lang['external']}）")
 
 
+GLOBAL_SKILL_ROW = "全域 skill 不得與 repo 內 skill 同名"
+
+
+def check_global_skills(add, home, env=None):
+    """全域（個人）skill 優先於 repo 內的 skill（#388）：尚未實作。"""
+
+
 REQUIRED_HOOKS = ("gh_explicit_account.py",)
 DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 測試可改成空 tuple 以免讀到真實設定
 
