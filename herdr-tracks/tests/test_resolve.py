@@ -29,7 +29,7 @@ class ResolveAllTest(unittest.TestCase):
         self.assertEqual(r["roles"]["coding"], "codex")
         self.assertEqual(r["accounts"]["reviewer"], "s")  # 回退
         self.assertEqual(r["separation_violations"], [])
-        self.assertEqual(r["start_args"]["codex"], ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(r["start_args"]["codex"], ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
         self.assertEqual(r["start_args"]["claude"], ["--permission-mode", "auto", "-n", "{name}",
                                                   "--settings", '{"promptSuggestionEnabled":false}'])   # #356
         self.assertEqual(r["start_args"]["agy"], [])

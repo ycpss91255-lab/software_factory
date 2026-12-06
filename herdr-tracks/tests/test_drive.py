@@ -76,7 +76,7 @@ class KindTest(unittest.TestCase):
         self.assertEqual(hd.start_args("claude", "n1"), ["--permission-mode", "auto", "-n", "n1", *hd.NO_SUGGEST_ARGS])
 
     def test_start_args_codex_on_request(self):
-        self.assertEqual(hd.start_args("codex", "n1"), ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(hd.start_args("codex", "n1"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
 
     def test_start_args_agy_none(self):
         self.assertEqual(hd.start_args("agy", "n1"), [])
@@ -98,7 +98,7 @@ class KindTest(unittest.TestCase):
     def test_ensure_agent_uses_kind(self):
         c = self._ensure("codex")
         self.assertEqual(c[c.index("--kind") + 1], "codex")
-        self.assertEqual(c[c.index("--") + 1:], ("-s", "workspace-write", "-a", "on-request"))
+        self.assertEqual(c[c.index("--") + 1:], ("-s", "workspace-write", "-a", "on-request", "--no-daemon"))
 
     def test_ensure_agent_default_claude(self):
         c = self._ensure("claude")

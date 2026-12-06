@@ -19,7 +19,7 @@ import test_lead_run  # noqa: E402
 class StartArgsTest(unittest.TestCase):
     def test_codex_gets_add_dir_after_policy_flags(self):
         a = herdr_drive.start_args("codex", "n", add_dirs=["/ws/src/.git"])
-        self.assertEqual(a[:4], ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(a[:5], ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
         self.assertEqual(a[-2:], ["--add-dir", "/ws/src/.git"])
 
     def test_claude_gets_add_dir(self):
@@ -36,7 +36,7 @@ class StartArgsTest(unittest.TestCase):
         self.assertEqual(herdr_drive.start_args("agy", "n"), [])
 
     def test_default_unchanged(self):
-        self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
         self.assertEqual(herdr_drive.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *herdr_drive.NO_SUGGEST_ARGS])
 
     def test_never_adds_bypass_flags(self):
