@@ -77,6 +77,15 @@ class TreeTest(unittest.TestCase):
         res = ghscan.scan_tree(ROOT)
         self.assertEqual(res, [], "\n".join(f"{p}:{n}: {t.strip()}" for p, n, t in res))
 
+    def test_default_scan_covers_skills_moved_to_agents_dir(self):
+        """skill 文件搬到 repo 的 .agents/skills（#388）後仍在預設掃描範圍內，且沒有違規。"""
+        roots = [os.path.realpath(r) for r in ghscan.default_roots()]
+        skills = os.path.realpath(os.path.join(ROOT, "..", ".agents", "skills"))
+        self.assertIn(skills, roots)
+        self.assertTrue(os.path.isfile(os.path.join(skills, "tdd-workflow", "SKILL.md")))
+        res = ghscan.scan_default()
+        self.assertEqual(res, [], "\n".join(f"{p}:{n}: {t.strip()}" for p, n, t in res))
+
 
 class PreflightRowTest(unittest.TestCase):
     def _row(self, scan):

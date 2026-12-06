@@ -7,7 +7,7 @@ import unittest
 
 from init_helpers import FakeItem, WsCase, init
 
-DOCS = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow-init", "references", "init-settings.md")
+DOCS = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow-init", "references", "init-settings.md")
 
 
 class ExtensionPointTest(WsCase):

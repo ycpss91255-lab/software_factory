@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
 
-TEMPLATES = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates")
+TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
 ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
@@ -177,7 +177,7 @@ def _example(mode):
         with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
-        return "(範本不存在：skills/tdd-workflow/templates/" + name + ")"
+        return "(範本不存在：.agents/skills/tdd-workflow/templates/" + name + ")"
 
 
 def main(argv=None):
@@ -213,7 +213,7 @@ def main(argv=None):
     print(f"✗ {a.mode} 描述格式不符：")
     for e in errs:
         print(f"    - {e}")
-    print("\n範例（skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
+    print("\n範例（.agents/skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
     print(_example(a.mode))
     return 1
 

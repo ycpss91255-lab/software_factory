@@ -225,7 +225,7 @@ class BypassTest(Base):
 class DocsTest(unittest.TestCase):
     def test_init_settings_documents_the_item(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-        text = read_text(os.path.join(root, "skills", "tdd-workflow-init", "references", "init-settings.md"))
+        text = read_text(os.path.join(root, "..", ".agents", "skills", "tdd-workflow-init", "references", "init-settings.md"))
         sec = text.split("## 沙箱映像 sandbox-image（#281）", 1)[1].split("\n## ", 1)[0]
         for word in ("sandbox-image", "versions.toml", "herdr-tracks.shared=1", "不隨 issue 清理", "不刪映像", "互動模式", "--apply --yes",
                      "不適用", "0.3.0", "base_image", "Dockerfile.agent", "規則", "版本更新", "agent-image"):

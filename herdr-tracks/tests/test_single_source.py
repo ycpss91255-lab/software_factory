@@ -87,10 +87,10 @@ class SingleSourceTest(unittest.TestCase):
 
     def test_bypass_reference_to_js_entry_is_caught(self):
         with tempfile.TemporaryDirectory() as d:
-            _write(d, "herdr-tracks/skills/a.md", "以 Workflow 工具執行 workflow/" + STALE_REFS[0] + "\n")
+            _write(d, ".agents/skills/a.md", "以 Workflow 工具執行 workflow/" + STALE_REFS[0] + "\n")
             _write(d, "herdr-tracks/tests/t.py", "HARNESS = '" + STALE_REFS[1] + ".js'\n")
             got = {rel for rel, _ in scan_js(d)}
-            self.assertEqual(got, {"herdr-tracks/skills/a.md", "herdr-tracks/tests/t.py"})
+            self.assertEqual(got, {".agents/skills/a.md", "herdr-tracks/tests/t.py"})
 
     def test_bypass_second_handoff_validator_is_caught(self):
         with tempfile.TemporaryDirectory() as d:

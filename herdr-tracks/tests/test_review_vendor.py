@@ -151,7 +151,7 @@ class LeadRunVendorTest(unittest.TestCase):
 
 class DocsTest(unittest.TestCase):
     def test_docs_describe_rule(self):
-        base = os.path.join(HERE, "..", "skills", "tdd-workflow", "references")
+        base = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "references")
         for name in ("config.md", "agents.md"):
             with open(os.path.join(base, name), encoding="utf-8") as fh:
                 text = fh.read()

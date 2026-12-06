@@ -68,7 +68,7 @@ INLINE_CRED = [
 ]
 MENTIONS = [
     'git commit -m "docs: builder 不自行拼 git -c credential.helper，改用 push_branch.py（#295）"',
-    "grep -n 'credential.helper' herdr-tracks/skills/tdd-workflow/references/rules.md",
+    "grep -n 'credential.helper' .agents/skills/tdd-workflow/references/rules.md",
     "grep -rn 'git push' herdr-tracks/skills",
     "git log --oneline --grep push_branch",
 ]

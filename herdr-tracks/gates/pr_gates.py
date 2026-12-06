@@ -4,7 +4,7 @@
 用法：pr_gates.py <snapshot.json> [--config gates.toml] [--checklist]
 結束碼：0 = 沒有閘門失敗（警示不影響）；1 = 至少一個閘門失敗
 
-快照格式（由使用者以 GET 類指令取得後整理成檔案，詳見 skills/tdd-workflow/references/gates.md）：
+快照格式（由使用者以 GET 類指令取得後整理成檔案，詳見 .agents/skills/tdd-workflow/references/gates.md）：
 {"title": str, "body": str,
  "commits": [{"sha": str, "subject": str, "body": str, "files": [{"path": str, "additions": int, "deletions": int}]}],
  "files": [{"path": str, "additions": int, "deletions": int}],

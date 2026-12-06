@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Skills live in the repo (#388): software_factory commits .claude/skills/<name> as relative symlinks to herdr-tracks/skills/<name>.
-Claude Code loads project skills from .claude/skills at the repo root (worktrees carry the committed links), but personal skills
+"""Skills live in the repo (#388, revised by the owner on #382): the skill files are in .agents/skills/<name>/ (the location shared
+across agents), and .claude/skills is one committed relative symlink to ../.agents/skills so Claude Code finds them.
+Claude Code loads project skills from .claude/skills at the repo root (worktrees carry the committed files), but personal skills
 (~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills) take precedence, so a leftover global copy with the same name hides the branch version.
 Read-only; writes nothing."""
 import os
 
 SKILLS = ("tdd-workflow", "tdd-workflow-init")
-LINK_DIR = os.path.join(".claude", "skills")
-SOURCE_DIR = os.path.join("herdr-tracks", "skills")
+SOURCE_DIR = os.path.join(".agents", "skills")
+LINK = os.path.join(".claude", "skills")
+LINK_TARGET = os.path.join("..", ".agents", "skills")     # relative to .claude/
 
 
 def _inside(path, root):
@@ -15,26 +17,27 @@ def _inside(path, root):
 
 
 def check_repo_links(root):
-    """Problems with root/.claude/skills/<name>: each must be a relative symlink that resolves, inside root, to
-    root/herdr-tracks/skills/<name> with a SKILL.md. Returns a list of problem strings (empty = OK)."""
+    """Problems with the repo layout under root: each .agents/skills/<name> must be a real directory with a SKILL.md, and
+    .claude/skills must be a relative symlink that resolves, inside root, to root/.agents/skills. Returns problem strings (empty = OK)."""
     root = os.path.realpath(root)
     out = []
     for n in SKILLS:
-        link = os.path.join(root, LINK_DIR, n)
-        want = os.path.join(root, SOURCE_DIR, n)
-        if not os.path.islink(link):
-            out.append(f"{LINK_DIR}/{n}: " + ("not a symlink" if os.path.lexists(link) else "missing"))
-            continue
-        target = os.readlink(link)
-        real = os.path.realpath(link)
-        if os.path.isabs(target):
-            out.append(f"{LINK_DIR}/{n}: absolute target {target!r}; use a relative link")
-        elif not _inside(real, root):
-            out.append(f"{LINK_DIR}/{n}: points outside the repo ({target!r})")
-        elif real != os.path.realpath(want):
-            out.append(f"{LINK_DIR}/{n}: points to {target!r}, expected {SOURCE_DIR}/{n}")
-        elif not os.path.isfile(os.path.join(real, "SKILL.md")):
-            out.append(f"{LINK_DIR}/{n}: target has no SKILL.md")
+        d = os.path.join(root, SOURCE_DIR, n)
+        if os.path.islink(d) or not os.path.isfile(os.path.join(d, "SKILL.md")):
+            out.append(f"{SOURCE_DIR}/{n}: " + ("is a symlink; the skill files must live here" if os.path.islink(d)
+                                                else "missing or has no SKILL.md"))
+    link = os.path.join(root, LINK)
+    if not os.path.islink(link):
+        out.append(f"{LINK}: " + ("not a symlink (must link to ../.agents/skills)" if os.path.lexists(link) else "missing"))
+        return out
+    target = os.readlink(link)
+    real = os.path.realpath(link)
+    if os.path.isabs(target):
+        out.append(f"{LINK}: absolute target {target!r}; use the relative link {LINK_TARGET!r}")
+    elif not _inside(real, root):
+        out.append(f"{LINK}: points outside the repo ({target!r})")
+    elif real != os.path.realpath(os.path.join(root, SOURCE_DIR)):
+        out.append(f"{LINK}: points to {target!r}, expected {LINK_TARGET!r}")
     return out
 
 

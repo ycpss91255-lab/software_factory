@@ -1,16 +1,16 @@
 # issue 與 PR 模板（#228）
 
-模板是 herdr-tracks skill 的交付物：來源放在 `skills/tdd-workflow/templates/`，由 init 在**目標 repo** 建立；不直接放在 software_factory 或 org 的 `.github`。
+模板是 herdr-tracks skill 的交付物：來源放在 `.agents/skills/tdd-workflow/templates/`，由 init 在**目標 repo** 建立；不直接放在 software_factory 或 org 的 `.github`。
 
 ## 來源檔
 
 | 檔案 | 用途 |
 |---|---|
-| `skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**feature、bug 表單的五個都是必填 textarea；research 表單的 Test seams 免填**（`required: false`，其餘四個仍必填） |
-| `skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/config.yml` | `blank_issues_enabled: false`，不允許空白 issue |
-| `skills/tdd-workflow-init/templates/github/pull_request_template.md` | PR 描述範本（與 `pr.md` 相同）：事件、Commit 對照表、Test seams、未涵蓋、檢查結果 |
-| `skills/tdd-workflow/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
-| `skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`、`commit-msg.sh` | commit 範本與 commit-msg hook 範本（#226） |
+| `.agents/skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/01-feature.yml`、`02-bug.yml`、`03-research.yml` | 網頁用的 YAML issue forms；欄位對應 `issue.md`：任務目標、內容、Test seams、驗收標準、相關，**feature、bug 表單的五個都是必填 textarea；research 表單的 Test seams 免填**（`required: false`，其餘四個仍必填） |
+| `.agents/skills/tdd-workflow-init/templates/github/ISSUE_TEMPLATE/config.yml` | `blank_issues_enabled: false`，不允許空白 issue |
+| `.agents/skills/tdd-workflow-init/templates/github/pull_request_template.md` | PR 描述範本（與 `pr.md` 相同）：事件、Commit 對照表、Test seams、未涵蓋、檢查結果 |
+| `.agents/skills/tdd-workflow/templates/issue.md`、`pr.md` | 給 `--body-file` 用的 markdown 版（`##` 標題），也是 `body_lint.py` 失敗時印出的範例 |
+| `.agents/skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`、`commit-msg.sh` | commit 範本與 commit-msg hook 範本（#226） |
 
 ## 建立前的格式檢查：`gates/body_lint.py`
 

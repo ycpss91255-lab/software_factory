@@ -18,7 +18,7 @@ REQUIRED = (
     ("閘門範圍", "閘門範圍", ("#48",)),
     ("CODEOWNERS 鎖定", "以 CODEOWNERS", ("實際對本 repo 生效的 hook", "#48")),
 )
-RULES_MD = os.path.join(REPO, "herdr-tracks", "skills", "tdd-workflow", "references", "rules.md")
+RULES_MD = os.path.join(REPO, ".agents", "skills", "tdd-workflow", "references", "rules.md")
 
 
 def problems(root):

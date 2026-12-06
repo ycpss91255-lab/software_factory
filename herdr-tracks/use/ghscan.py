@@ -56,9 +56,19 @@ def scan_tree(root):
     return res
 
 
+def default_roots():
+    """預設掃描範圍：herdr-tracks 本身，以及搬到 repo 的 .agents/skills 的 skill 文件（#388）。"""
+    ht = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    return [ht, os.path.join(os.path.dirname(ht), ".agents", "skills")]
+
+
+def scan_default():
+    return [x for r in default_roots() for x in scan_tree(r)]
+
+
 def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    res = scan_tree(root)
+    root = sys.argv[1] if len(sys.argv) > 1 else default_roots()[0]
+    res = scan_tree(root) if len(sys.argv) > 1 else scan_default()
     for p, n, t in res:
         print(f"{os.path.relpath(p, root)}:{n}: {t.strip()}")
     print(f"{len(res)} 處沒帶明確帳號" if res else "0 處違規")

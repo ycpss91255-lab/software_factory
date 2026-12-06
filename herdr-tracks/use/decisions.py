@@ -150,7 +150,7 @@ def format_comment(d, date, basis="", reason=""):
     return "\n".join(lines) + "\n"
 
 
-REFS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "tdd-workflow", "references")
+REFS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".agents", "skills", "tdd-workflow", "references")
 _DECISION_TITLE = re.compile(r"^\S+ (決定|依 owner 回覆執行)（")
 
 

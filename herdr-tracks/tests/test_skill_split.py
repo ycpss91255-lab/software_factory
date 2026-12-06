@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "skills", "tdd-workflow-init"),
-          "tdd-workflow": os.path.join(ROOT, "skills", "tdd-workflow")}
+SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow-init"),
+          "tdd-workflow": os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow")}
 CODE_DIRS = {n: os.path.join(ROOT, n) for n in ("init", "use", "shared")}
 INIT_SIDE = ("init", "init_items", "init_templates", "guided")
 # use 與 shared 的原始碼不得出現的名稱：寫標記、寫設定、套用 init 項目
@@ -77,7 +77,7 @@ class SkillDirsTest(unittest.TestCase):
         self.assertIn("先到 tdd-workflow-init", use_desc)
 
     def test_exactly_two_skills_and_shared_is_not_a_skill(self):
-        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "skills"))), sorted(SKILLS))
+        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "..", ".agents", "skills"))), sorted(SKILLS))
         for d in CODE_DIRS.values():
             self.assertFalse(os.path.exists(os.path.join(d, "SKILL.md")), d)
 

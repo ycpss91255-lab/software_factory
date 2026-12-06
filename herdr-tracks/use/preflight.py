@@ -564,7 +564,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
 
     # 靜態掃描：工具與 skill 內的 gh 呼叫都要帶明確帳號（不依賴 active 帳號，#99）
     root = scan_root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    viol = ghscan.scan_tree(root)
+    viol = ghscan.scan_tree(root) if scan_root else ghscan.scan_default()   # 預設含 .agents/skills 的 skill 文件（#388）
     add(not viol, "gh 呼叫皆帶明確帳號",
         "，".join(f"{os.path.relpath(p, root)}:{n}" for p, n, _ in viol[:3]) + (f" 等 {len(viol)} 處" if len(viol) > 3 else "") if viol else "",
         "改成 GH_TOKEN=$(gh auth token --user <帳號>) gh …；Python 以 run([\"gh\", …], env={\"GH_TOKEN\": 權杖}) 帶入")

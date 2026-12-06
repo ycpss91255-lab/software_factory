@@ -12,7 +12,7 @@ def read(*parts):
 
 class InitDocsTest(unittest.TestCase):
     def test_init_settings_documents_the_framework(self):
-        doc = read("skills", "tdd-workflow-init", "references", "init-settings.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow-init", "references", "init-settings.md")
         self.assertIn("## init 框架與標記（#250）", doc)
         for needle in ("init/init.py", "dry-run", "--apply --yes", "不覆蓋", "init.register", "init.Item", "check", "question",
                        "apply", "init.Status", "done", "missing", "conflict", "ctx.write_text", "ConsentRequired",
@@ -21,13 +21,13 @@ class InitDocsTest(unittest.TestCase):
             self.assertIn(needle, doc, needle)
 
     def test_install_points_to_the_framework(self):
-        doc = read("skills", "tdd-workflow-init", "references", "install.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow-init", "references", "install.md")
         self.assertIn("## init 框架與標記（#250）", doc)
         for needle in ("init/init.py", "--apply --yes", "init-settings.md"):
             self.assertIn(needle, doc, needle)
 
     def test_skill_md_lists_it(self):
-        doc = read("skills", "tdd-workflow", "SKILL.md")
+        doc = read("..", ".agents", "skills", "tdd-workflow", "SKILL.md")
         self.assertIn("init/init.py", doc)
         self.assertIn("init.json", doc)
 

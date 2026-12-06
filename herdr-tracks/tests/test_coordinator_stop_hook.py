@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.abspath(HOOK_DIR))
 import coordinator_stop  # noqa: E402
 
 HOOK = os.path.abspath(os.path.join(HOOK_DIR, "coordinator_stop.py"))
-DOC = os.path.join(os.path.dirname(__file__), "..", "skills", "tdd-workflow", "references", "hooks.md")
+DOC = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow", "references", "hooks.md")
 
 
 def plan_with(ready, deferred=()):

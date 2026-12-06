@@ -1,17 +1,17 @@
 # skill 裝在 repo（#388）
 
-兩個 skill 的唯一來源是 software_factory 的 `herdr-tracks/skills/`，**不再安裝到全域 `~/.claude/skills/`**。Claude Code 從啟動目錄往上到 repo 根的 `.claude/skills/` 載入專案 skill；worktree 內含已 commit 的檔案，所以每個分支、每個 worktree 都用自己那一版。
+兩個 skill 的唯一來源是 software_factory 的 `.agents/skills/`，**不再安裝到全域 `~/.claude/skills/`**。Claude Code 從啟動目錄往上到 repo 根的 `.claude/skills/` 載入專案 skill；worktree 內含已 commit 的檔案，所以每個分支、每個 worktree 都用自己那一版。
 
 | 來源目錄 | repo 內位置 | 指令 | 用途 |
 |---|---|---|---|
-| `herdr-tracks/skills/tdd-workflow-init/` | `.claude/skills/tdd-workflow-init` | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
-| `herdr-tracks/skills/tdd-workflow/` | `.claude/skills/tdd-workflow` | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
+| `.agents/skills/tdd-workflow-init/` | `.claude/skills/tdd-workflow-init` | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
+| `.agents/skills/tdd-workflow/` | `.claude/skills/tdd-workflow` | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
 
 兩個 skill 的 `version` 都等於 `herdr-tracks/VERSION`，由測試強制。
 
 ## software_factory 本身
 
-repo 根的 `.claude/skills/tdd-workflow`、`.claude/skills/tdd-workflow-init` 是已 commit 的相對符號連結，指向 `../../herdr-tracks/skills/<名稱>`。不需要任何安裝步驟：`git fetch` 後切到要用的分支（或該分支的 worktree）即可。連結缺少、不是連結、用絕對路徑、指向 repo 外或指錯 skill，`tests/test_skill_in_repo.py` 會失敗（檢查在 `shared/skill_links.py`）。
+repo 根的 `.claude/skills/tdd-workflow`、`.claude/skills/tdd-workflow-init` 是已 commit 的相對符號連結，指向 `../../.agents/skills/<名稱>`。不需要任何安裝步驟：`git fetch` 後切到要用的分支（或該分支的 worktree）即可。連結缺少、不是連結、用絕對路徑、指向 repo 外或指錯 skill，`tests/test_skill_in_repo.py` 會失敗（檢查在 `shared/skill_links.py`）。
 
 ## 其他目標 repo：init 以 PR 放入
 
@@ -20,7 +20,7 @@ repo 根的 `.claude/skills/tdd-workflow`、`.claude/skills/tdd-workflow-init` �
 1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同。
 2. 使用者同意才加 `--apply`：只寫缺少的檔（保留執行權限），已存在的檔不覆蓋；目標在預設分支時另建 worktree 與分支 `chore/herdr-tracks-skills`（`<ws>/worktree/init/herdr-tracks-skills/`），`--branch` 指到預設分支或分支已存在一律拒絕。
 3. 工具不 commit、不 push、不開 PR，只印下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 目標是 software_factory（含 `herdr-tracks/skills/`）時不寫入，只檢查上面的連結（連結有誤結束碼 1）。
+4. 目標是 software_factory（含 `.agents/skills/`）時不寫入，只檢查上面的連結（連結有誤結束碼 1）。
 
 skill 更新後重跑同一步驟：只會補上新增的檔，內容不同的檔列出來由使用者決定（不覆蓋）。
 
@@ -52,7 +52,7 @@ main session（coordinator）與 lead 一律在 `<ws>/src` 啟動，skill 從 `s
 
 ## init 建立 issue 與 PR 模板（#228）
 
-模板是 skill 的交付物（來源 `skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
+模板是 skill 的交付物（來源 `.agents/skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
 
 1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。

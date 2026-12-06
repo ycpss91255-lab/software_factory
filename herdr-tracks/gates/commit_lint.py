@@ -7,9 +7,9 @@
   其他：主旨要有 issue 引用（#n）。含 Red: 行的 commit 視為綠（例如文件的綠 commit）。
 所有訊息不得含個資（與 pr_gates 同一組規則）。以 # 開頭的行是 git 的註解行，不檢查。
 
-用法：commit_lint.py <訊息檔>                       可直接作 commit-msg hook（見 skills/tdd-workflow/templates/commit-msg.sh）
+用法：commit_lint.py <訊息檔>                       可直接作 commit-msg hook（見 .agents/skills/tdd-workflow/templates/commit-msg.sh）
       commit_lint.py --repo <目錄> --range <base>..<head>   逐一檢查範圍內的 commit（不含 merge）
-結束碼：0 通過；1 有錯誤（輸出錯誤與範例）。範本見 skills/tdd-workflow/templates/commit-*.txt。
+結束碼：0 通過；1 有錯誤（輸出錯誤與範例）。範本見 .agents/skills/tdd-workflow/templates/commit-*.txt。
 """
 import argparse
 import os

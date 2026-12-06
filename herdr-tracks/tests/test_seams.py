@@ -12,7 +12,7 @@ try:
     import seams  # noqa: E402
 except ImportError:  # 紅燈階段：模組尚未存在，個別測試會各自失敗
     seams = None
-TEMPLATE = os.path.join(HERE, "..", "skills", "tdd-workflow", "templates", "issue.md")
+TEMPLATE = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates", "issue.md")
 
 BODY = """## 任務目標
 做 demo

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""init puts the two skills into the target repo (#388). Skills are no longer installed under ~/.claude/skills: Claude Code loads
-project skills from .claude/skills at the repo root, and worktrees carry the committed files, so the repo is the single source.
+"""init puts the two skills into the target repo (#388, revised by the owner on #382). Skills are no longer installed under ~/.claude/skills:
+the skill files live in .agents/skills/<name>/ of the repo (the location shared across agents) and .claude/skills is one relative
+symlink to ../.agents/skills, so Claude Code loads them from the repo root and every worktree carries its own version.
 
-  - Target is software_factory itself (it contains herdr-tracks/skills): nothing is written; the repo commits .claude/skills/<name>
-    as relative symlinks to herdr-tracks/skills/<name>, and this tool only reports problems with those links.
-  - Any other target: the skill directories herdr-tracks/skills/<name>/ of this clone are copied to .claude/skills/<name>/ of the target.
-    Read-only by default (dry-run); only --apply writes. Only missing files are written (file mode kept); an existing file is never
-    overwritten, a differing one is listed for the user to decide. When the target is on its default branch, a separate worktree and
-    branch (default chore/herdr-tracks-skills, at <ws>/worktree/init/<slug>/) is created and written to; on a work branch it writes in place.
-    A --branch equal to the default branch is refused. No commit, no push, no PR: the next step is printed and the change goes in by PR.
+  - Target is software_factory itself (it contains herdr-tracks/VERSION): nothing is written; this tool only reports problems with
+    the committed layout (skill_links.check_repo_links).
+  - Any other target: the skill directories .agents/skills/<name>/ of this clone are copied to .agents/skills/<name>/ of the target,
+    and .claude/skills -> ../.agents/skills is created when it does not exist (an existing .claude/skills is never touched; it is
+    reported as a conflict). Read-only by default (dry-run); only --apply writes. Only missing files are written (file mode kept);
+    an existing file is never overwritten, a differing one is listed for the user to decide. When the target is on its default branch,
+    a separate worktree and branch (default chore/herdr-tracks-skills, at <ws>/worktree/init/<slug>/) is created and written to;
+    on a work branch it writes in place. A --branch equal to the default branch is refused.
+    No commit, no push, no PR: the next step is printed and the change goes in by PR.
 
 Usage: init_skills.py --target <repo directory (usually <ws>/src)> [--apply] [--branch NAME] [--base DEFAULT_BRANCH] [--json]
-Exit codes: 0 success (including dry-run); 1 the target is software_factory and its .claude/skills links are wrong; 2 error (stderr).
+Exit codes: 0 success (including dry-run); 1 the target is software_factory and its skill layout is wrong; 2 error (stderr).
 """
 import argparse
 import json
@@ -27,9 +30,9 @@ import wtlayout  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILLS_SRC = os.path.abspath(os.path.join(HERE, "..", "skills"))
+SKILLS_SRC = os.path.abspath(os.path.join(HERE, "..", "..", ".agents", "skills"))
 DEFAULT_BRANCH_NAME = "chore/herdr-tracks-skills"
-DEST = os.path.join(".claude", "skills")
+DEST = skill_links.SOURCE_DIR
 
 
 class InitError(Exception):
@@ -44,8 +47,27 @@ def _git(repo, *args, check=True):
 
 
 def is_sf(target):
-    """software_factory itself: the skill source lives in the repo, so the committed symlinks are used instead of copies."""
-    return os.path.isdir(os.path.join(target, skill_links.SOURCE_DIR))
+    """software_factory itself: the skill files are already committed there, so nothing is copied."""
+    return os.path.isfile(os.path.join(target, "herdr-tracks", "VERSION"))
+
+
+def link_state(root):
+    """.claude/skills in root: ok (relative link to ../.agents/skills), missing, or conflict (anything else; never touched)."""
+    p = os.path.join(root, skill_links.LINK)
+    if not os.path.lexists(p):
+        return "missing"
+    if os.path.islink(p) and os.readlink(p) == skill_links.LINK_TARGET:
+        return "ok"
+    return "conflict"
+
+
+def _write_link(root, plan):
+    if plan["link"] != "missing":
+        return
+    p = os.path.join(root, skill_links.LINK)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    os.symlink(skill_links.LINK_TARGET, p)
+    plan["link"] = "created"
 
 
 def skill_files(src=SKILLS_SRC):
@@ -104,7 +126,7 @@ def run(target, apply=False, branch=None, base=None, src=None):
     if apply and name == default:
         raise InitError(tr("skills_init.default_branch", default=default))
     plan = {"applied": False, "sf": False, "target": target, "default_branch": default, "branch": current or name,
-            "worktree": None, "files": classify(src, target), "problems": []}
+            "worktree": None, "files": classify(src, target), "link": link_state(target), "problems": []}
     if not apply:
         return plan
     if current and current != default:   # already on a work branch: write in place
@@ -122,7 +144,9 @@ def run(target, apply=False, branch=None, base=None, src=None):
         _git(target, "worktree", "add", "-q", "-b", name, wt, default)
         plan["branch"], plan["worktree"] = name, wt
         plan["files"] = classify(src, wt)
+        plan["link"] = link_state(wt)
     _write_missing(src, plan["worktree"], plan["files"])
+    _write_link(plan["worktree"], plan)
     plan["applied"] = True
     plan["next_steps"] = tr("skills_init.next_steps", wt=plan["worktree"], branch=plan["branch"])
     return plan
@@ -131,6 +155,9 @@ def run(target, apply=False, branch=None, base=None, src=None):
 ICON = {"missing": "+", "created": "+", "identical": "=", "differs": "!"}
 LABEL_KEY = {"missing": "skills_init.label_missing", "created": "skills_init.label_created",
              "identical": "skills_init.label_identical", "differs": "skills_init.label_differs"}
+LINK_ICON = {"missing": "+", "created": "+", "ok": "=", "conflict": "!"}
+LINK_KEY = {"missing": "skills_init.link_missing", "created": "skills_init.label_created",
+            "ok": "skills_init.link_ok", "conflict": "skills_init.link_conflict"}
 
 
 def render(plan):
@@ -140,7 +167,8 @@ def render(plan):
         return "\n".join(lines)
     lines = [tr("skills_init.target", target=plan["target"], default=plan["default_branch"])]
     for it in plan["files"]:
-        lines.append(f"{ICON[it['status']]} .claude/skills/{it['path']}  {tr(LABEL_KEY[it['status']])}")
+        lines.append(f"{ICON[it['status']]} .agents/skills/{it['path']}  {tr(LABEL_KEY[it['status']])}")
+    lines.append(f"{LINK_ICON[plan['link']]} .claude/skills -> ../.agents/skills  {tr(LINK_KEY[plan['link']])}")
     if plan["applied"]:
         lines.append(tr("skills_init.location", worktree=plan["worktree"], branch=plan["branch"]))
         lines.append(plan["next_steps"])
