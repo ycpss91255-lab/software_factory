@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -6,7 +7,11 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths  # noqa: F401
 import no_comment_lint  # noqa: E402
+import policy  # noqa: E402
 import pr_gates  # noqa: E402
+import lead_io  # noqa: E402
+import lead_run  # noqa: E402
+import test_lead_run as tlr  # noqa: E402
 
 
 def new_file(path, text):
@@ -205,6 +210,71 @@ class PrGateTest(unittest.TestCase):
 
     def test_snapshot_without_diff_is_skipped(self):
         self.assertEqual(self.gate(self.snap())["status"], "skip")
+
+
+PY_SRC = 'def f():\n    """說明。"""\n    return 1\n'
+SH_SRC = "#!/bin/sh\necho ok\n"
+PR_DIFF = (new_file("a.py", PY_SRC) + new_file("bin/tool", SH_SRC) + new_file("README.md", "# 標題\n")
+           + "diff --git a/old.py b/old.py\ndeleted file mode 100644\n--- a/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-# 舊\n")
+
+
+class FakeGh:
+    def __init__(self, missing=()):
+        self.calls, self.missing = [], set(missing)
+
+    def gh(self, *a):
+        self.calls.append(a)
+        if a[:2] == ("pr", "view"):
+            return json.dumps({"title": "T", "body": "B", "comments": [], "files": [],
+                               "commits": [{"oid": "c1"}, {"oid": "c2"}]})
+        if a[:2] == ("pr", "diff"):
+            return PR_DIFF
+        if a[:1] == ("api",) and "contents/" in a[-1]:
+            path = a[-1].split("contents/", 1)[1].split("?", 1)[0]
+            if path in self.missing:
+                raise lead_io.GhError("not found")
+            return {"a.py": PY_SRC, "bin/tool": SH_SRC}[path]
+        return json.dumps({"commit": {"message": "feat(x): y（#1）"}, "files": []})
+
+
+class SnapshotSourcesTest(unittest.TestCase):
+    def test_snapshot_carries_diff_and_head_sources_of_code_files(self):
+        g = FakeGh()
+        snap = lead_run.fetch_snapshot(g, "o/r", 12)
+        self.assertEqual(snap.get("diff"), PR_DIFF)
+        self.assertEqual(snap["sources"], {"a.py": PY_SRC, "bin/tool": SH_SRC})
+        fetched = [a[-1] for a in g.calls if a[:1] == ("api",) and "contents/" in a[-1]]
+        self.assertEqual(sorted(fetched), ["repos/o/r/contents/a.py?ref=c2", "repos/o/r/contents/bin/tool?ref=c2"])
+        r = [x for x in pr_gates.evaluate(snap) if x["name"] == "no_functional_comments"]
+        self.assertEqual([x["status"] for x in r], ["fail"])
+        self.assertIn("a.py:2", r[0]["detail"])
+
+    def test_unfetchable_source_makes_the_gate_fail_closed(self):
+        snap = lead_run.fetch_snapshot(FakeGh(missing={"a.py"}), "o/r", 12)
+        self.assertEqual(snap.get("sources"), {"bin/tool": SH_SRC})
+        r = [x for x in pr_gates.evaluate(snap) if x["name"] == "no_functional_comments"]
+        self.assertEqual([x["status"] for x in r], ["fail"])
+        self.assertIn("unreadable", r[0]["detail"])
+
+
+class LeadTaskTextTest(unittest.TestCase):
+    def test_builder_rules_carry_the_no_comment_rule(self):
+        r, _, _ = tlr.make(_paths.tmpdir())
+        text = r.build_task()
+        self.assertTrue("功能說明註解" in text and "no_functional_comments" in text, "builder 任務缺無註解規則")
+
+    def test_standards_review_runs_the_no_comment_gate(self):
+        r, _, _ = tlr.make(_paths.tmpdir())
+        duty = r.review_task("standards", 5).split("面向「Standards」", 1)[-1]
+        self.assertIn("no_comment_lint.py --range", duty)
+        self.assertNotIn("no_comment_lint.py --range", r.review_task("spec", 5).split("面向「Spec」", 1)[-1])
+
+    def test_policy_lets_agent_roles_run_the_gate(self):
+        ctx = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
+        cmd = "python3 -I /s/herdr-tracks/gates/no_comment_lint.py --repo . --range origin/agent..HEAD"
+        for role in ("builder", "lead", "tester", "reviewer"):
+            with self.subTest(role=role):
+                self.assertEqual(policy.decide_command(policy.load(), role, cmd, ctx, ctx["worktree"])[0], "allow")
 
 
 if __name__ == "__main__":
