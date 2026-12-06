@@ -79,15 +79,19 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
                 f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
                 f"{notify}{NO_RETURN}")
-    return (f"你是 issue #{issue} 的 lead。依 herdr-tracks skill 的 references/lead.md，用設定檔 {config_path} "
+    return (f"你是 issue #{issue} 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
             f"完成時留最終交接留言。{notify}{NO_RETURN}")
 
 
 def require_src_cwd(cwd):
-    """lead 的工作目錄必須是 <ws>/src（#388）：尚未實作。"""
-    return cwd
+    """lead（與 main session）一律在 <ws>/src 啟動（#388）：skill 由 repo 內 .claude/skills 提供，在 <ws>（非 git 上層）
+    啟動時載入不到。回傳正規化後的路徑；最後一層不是 src 就丟 ValueError（呼叫端在任何 herdr 呼叫之前檢查）。"""
+    norm = str(cwd or "").rstrip("/\\")        # 只去掉結尾分隔符；遠端 Windows 路徑的反斜線保留原樣
+    if norm.replace("\\", "/").rsplit("/", 1)[-1] != "src":
+        raise ValueError(f"lead 必須在 <ws>/src 啟動（#388），收到的工作目錄是 {cwd!r}")
+    return norm
 
 
 def _soft(herdr):
@@ -106,6 +110,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     sleep：保留給既有呼叫端，不再使用（固定等待改為 shell 就緒標記，#363）。"""
     import roles
     coordinator = roles.require_coordinator(coordinator)   # session message 的收件者必填（#380）：在任何 herdr 呼叫之前
+    cwd = require_src_cwd(cwd)   # lead 在 <ws>/src 啟動（#388）：在任何 herdr 呼叫之前
     herdr = herdr or herdr_drive.herdr
     name = lead_name(issue)
     def run(argv):   # 把注入的 herdr(*args)->dict 轉成 team_layout 的 run(argv)->(rc, out)

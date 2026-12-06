@@ -127,7 +127,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
                 return 0, "{}"
             return fh(argv)
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w", box=box)
+            coordinator.dispatch(7, run, cwd="/w/src", box=box)
             self.assertTrue(os.path.exists(tl.table_path(box, 7)))
         self.assertEqual(len([c for c in fh.calls if c[:2] == ["tab", "create"]]), 1)
         self.assertEqual(fh.split_calls(), [])
@@ -140,7 +140,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
         def run(argv):
             return fh(argv) if argv[2:4] not in (["agent", "start"], ["agent", "prompt"]) else (0, "{}")
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w", machine="Win", box=box)
+            coordinator.dispatch(7, run, cwd="/w/src", machine="Win", box=box)
         self.assertTrue(fh.machines["Win"])
 
 
