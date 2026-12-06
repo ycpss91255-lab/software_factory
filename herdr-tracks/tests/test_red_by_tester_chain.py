@@ -253,5 +253,25 @@ class BuilderTaskTest(unittest.TestCase):
         self.assertNotIn("tests_wrong", t)
 
 
+class StandardsTaskTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def task(self, resolved):
+        r, _, _ = make(self.tmp, resolved=resolved)
+        r.ctx["round"] = 1
+        return r.review_task("standards", 12)
+
+    def test_chain_standards_review_reads_slice_pairs_as_one_red_one_green(self):
+        t = self.task(CHAIN)
+        self.assertIn("紅燈 commit 由寫測試的 tester 集中在前", t)
+        self.assertIn("slice_pairs", t)
+
+    def test_legacy_standards_review_is_unchanged(self):
+        legacy = json.loads(json.dumps(CHAIN))
+        del legacy["accounts"]["test_writer"]
+        self.assertNotIn("紅燈 commit 由寫測試的 tester 集中在前", self.task(legacy))
+
+
 if __name__ == "__main__":
     unittest.main()
