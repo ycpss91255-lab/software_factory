@@ -96,17 +96,11 @@ TW_SCOPE = "寫測試的 tester 的 shell 指令只能寫 worktree 內的測試�
 _TW_PASS = {"env", "nohup", "command", "exec", "time"}
 _TW_WRITERS = uncovered.LOCAL_WRITE | {"sed", "perl", "truncate", "dd"}
 _SH_C = re.compile(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$")
-_TW_HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
 _TW_REDIR = uncovered._REDIR_W | uncovered._REDIR_R
 
 
-def _tw_mask(cmd):
-    cmd = policy._CAT_HEREDOC.sub("<msg>", policy._TOKEN_SUBST.sub("<tok>", cmd))
-    return _TW_HEREDOC.sub(lambda m: "<<heredoc" + m.group(2), cmd)
-
-
 def test_writer_shell(pol, cmd, ctx, cwd):
-    segs, balanced = policy._scan(_tw_mask(cmd))
+    segs, balanced = policy._scan(policy._mask_data(cmd))
     if not balanced:
         return f"{TW_SCOPE}：指令含 $( )、反引號或未結束的引號，看不出寫入目標；請改成單純的指令"
     here = cwd
