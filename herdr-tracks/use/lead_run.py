@@ -787,6 +787,16 @@ class Runner:
                 return
             prev = st["name"]
         self.ctx["tests_written"] = True
+        round_restart.update_state(self.box, self.n, writers_done=cycle)
+
+    def restore_writers(self):
+        if "writer_cycle" in self.ctx:
+            return
+        st = round_restart.read_state(self.box, self.n)
+        cycle = st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1
+        self.ctx["writer_cycle"] = cycle
+        if st.get("writers_done") == cycle:
+            self.ctx["tests_written"] = True
 
     # ---- worktree ----
     def ensure_worktree(self):
@@ -836,6 +846,7 @@ class Runner:
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback)
@@ -903,6 +914,8 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            if self.chain_on():
+                self.restore_writers()
             if self.chain_on() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
                 self._writers()
