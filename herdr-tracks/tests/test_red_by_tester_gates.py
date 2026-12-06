@@ -87,5 +87,19 @@ class BuilderTestFileGateTest(unittest.TestCase):
         self.assertEqual(status(res, "builder_no_red_test_change"), "skip")
 
 
+class RedTestsOnlyGateTest(unittest.TestCase):
+    def test_red_commit_touching_an_implementation_file_fails(self):
+        res = pr_gates.evaluate(snap([red(files=("tests/test_a.py", "src/a.py")), green()]), CFG)
+        self.assertEqual(status(res, "red_tests_only"), "fail")
+
+    def test_red_commit_with_only_test_files_passes(self):
+        res = pr_gates.evaluate(snap([red(files=("tests/test_a.py", "pkg/b_test.go")), green()]), CFG)
+        self.assertEqual(status(res, "red_tests_only"), "pass")
+
+    def test_without_test_writer_accounts_the_gate_skips(self):
+        res = pr_gates.evaluate(snap([red(files=("src/a.py",)), green()]))
+        self.assertEqual(status(res, "red_tests_only"), "skip")
+
+
 if __name__ == "__main__":
     unittest.main()
