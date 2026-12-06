@@ -2,12 +2,16 @@ import json
 import os
 import subprocess
 import sys
+import types
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
+import herdr_drive as hd  # noqa: E402
 
 AGENT = "i7-claude-test-writer-r2"
 HASH = "0123456789abcdef"
+EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks", "edit_scope_guard.py")
 
 
@@ -67,6 +71,38 @@ class HookTest(unittest.TestCase):
         self.blocked(self.hook("not json"))
         self.blocked(self.hook({"tool_name": "Write", "tool_input": {}}))
         self.blocked(self.hook({"tool_name": "Edit", "tool_input": "x"}))
+
+
+def settings_of(argv):
+    argv = list(argv)
+    vals = [argv[i + 1] for i, x in enumerate(argv[:-1]) if x == "--settings"]
+    return [json.loads(v) for v in vals]
+
+
+class StartArgsTest(unittest.TestCase):
+    CMD = "python3 -I /s/herdr-tracks/hooks/edit_scope_guard.py --role test_writer --worktree /w"
+
+    def test_claude_gets_the_guard_in_the_single_settings_object(self):
+        [st] = settings_of(hd.start_args("claude", "n", edit_guard=self.CMD))
+        self.assertIs(st["promptSuggestionEnabled"], False)
+        [entry] = st["hooks"]["PreToolUse"]
+        self.assertEqual(set(entry["matcher"].split("|")), EDIT_TOOLS)
+        self.assertEqual(entry["hooks"], [{"type": "command", "command": self.CMD}])
+
+    def test_without_a_guard_the_settings_are_unchanged(self):
+        self.assertEqual(hd.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *hd.NO_SUGGEST_ARGS])
+
+    def test_ensure_agent_passes_the_guard_to_claude(self):
+        a = types.SimpleNamespace(name=AGENT, kind="claude", use_pane="p1", tab=None, split_in=None, gh_user="u",
+                                  cwd="/w", workspace="w1", model=None, effort=None, edit_guard=self.CMD)
+        calls = []
+        with mock.patch.object(hd, "agent_status", return_value=None), \
+                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd.time, "sleep"):
+            hd.ensure_agent(a)
+        start = [c for c in calls if c[:2] == ("agent", "start")][0]
+        [st] = settings_of(start[start.index("--") + 1:])
+        self.assertEqual(st["hooks"]["PreToolUse"][0]["hooks"][0]["command"], self.CMD)
 
 
 if __name__ == "__main__":
