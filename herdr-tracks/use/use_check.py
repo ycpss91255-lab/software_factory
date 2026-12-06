@@ -124,7 +124,7 @@ def _agents_md_warnings(ws, entry):
     return []
 
 
-def gate(ws, cfg, err=None):
+def gate(ws, cfg, err=None, home=None, env=None):
     """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
     cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
     res = check(ws, outdated_mode(cfg))

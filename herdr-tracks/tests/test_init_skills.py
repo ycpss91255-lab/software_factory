@@ -1,6 +1,7 @@
-"""init 把 skill 放進目標 repo（#388）：目標 repo 不是 software_factory 時，把 tdd-workflow／tdd-workflow-init 複製到
-目標 repo 的 .claude/skills/（另建 worktree 與分支，不改預設分支、不 commit、不 push，由 PR 送出）；不再安裝到全域。
-目標就是 software_factory（含 herdr-tracks/skills）時不寫任何東西，只檢查已 commit 的連結。以臨時 git repo 測試，不連 GitHub。"""
+"""init 把 skill 放進目標 repo（#388，#382 owner 修正決定）：目標 repo 不是 software_factory 時，把 tdd-workflow／tdd-workflow-init
+複製到目標 repo 的 .agents/skills/，並建立 .claude/skills → ../.agents/skills 的相對連結（另建 worktree 與分支，不改預設分支、
+不 commit、不 push，由 PR 送出）；不再安裝到全域。目標就是 software_factory（含 herdr-tracks/VERSION）時不寫任何東西，只檢查佈局。
+以臨時 git repo 測試，不連 GitHub。"""
 import os
 import stat
 import subprocess
@@ -14,7 +15,7 @@ import skill_links  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "init", "init_skills.py")
-SKILLS_SRC = os.path.join(HERE, "..", "skills")
+SKILLS_SRC = os.path.join(HERE, "..", "..", ".agents", "skills")
 
 
 def sh(*cmd):
@@ -63,7 +64,9 @@ class InitSkillsTest(unittest.TestCase):
         self.assertFalse(plan["sf"])
         self.assertEqual(skill_files(), sorted(f["path"] for f in plan["files"]))
         self.assertTrue(all(f["status"] == "missing" for f in plan["files"]))
+        self.assertEqual("missing", plan["link"])
         self.assertFalse(os.path.exists(os.path.join(self.src, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
         self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
 
     def test_apply_writes_into_new_worktree_branch_without_commit(self):
@@ -74,22 +77,27 @@ class InitSkillsTest(unittest.TestCase):
         self.assertEqual(init_skills.DEFAULT_BRANCH_NAME, plan["branch"])
         self.assertEqual(tip, git(self.src, "rev-parse", "main"))           # 預設分支不動
         self.assertEqual(tip, git(wt, "rev-parse", "HEAD"))                 # 不 commit
-        self.assertFalse(os.path.exists(os.path.join(self.src, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
         for rel in skill_files():
-            dest = os.path.join(wt, ".claude", "skills", rel)
+            dest = os.path.join(wt, ".agents", "skills", rel)
             with open(dest, "rb") as a, open(os.path.join(SKILLS_SRC, rel), "rb") as b:
                 self.assertEqual(b.read(), a.read(), rel)
         self.assertTrue(all(f["status"] == "created" for f in plan["files"]))
+        lnk = os.path.join(wt, ".claude", "skills")
+        self.assertTrue(os.path.islink(lnk))
+        self.assertEqual(os.path.join("..", ".agents", "skills"), os.readlink(lnk))
+        self.assertEqual("created", plan["link"])
+        self.assertEqual([], skill_links.check_repo_links(wt))
         self.assertIn("PR", plan["next_steps"])
 
     def test_apply_keeps_executable_bit(self):
         wt = init_skills.run(self.src, apply=True)["worktree"]
-        hook = os.path.join(wt, ".claude", "skills", "tdd-workflow", "templates", "commit-msg.sh")
+        hook = os.path.join(wt, ".agents", "skills", "tdd-workflow", "templates", "commit-msg.sh")
         self.assertTrue(os.stat(hook).st_mode & stat.S_IXUSR)
 
     def test_existing_differing_file_is_not_overwritten(self):
         git(self.src, "checkout", "-q", "-b", "chore/x")
-        dest = os.path.join(self.src, ".claude", "skills", "tdd-workflow", "SKILL.md")
+        dest = os.path.join(self.src, ".agents", "skills", "tdd-workflow", "SKILL.md")
         os.makedirs(os.path.dirname(dest))
         with open(dest, "w") as f:
             f.write("mine\n")
@@ -100,20 +108,32 @@ class InitSkillsTest(unittest.TestCase):
         st = {f["path"]: f["status"] for f in plan["files"]}
         self.assertEqual("differs", st["tdd-workflow/SKILL.md"])
 
+    def test_existing_claude_skills_directory_is_left_alone(self):
+        git(self.src, "checkout", "-q", "-b", "chore/y")
+        own = os.path.join(self.src, ".claude", "skills", "my-skill")
+        os.makedirs(own)
+        plan = init_skills.run(self.src, apply=True)
+        self.assertEqual("conflict", plan["link"])
+        self.assertFalse(os.path.islink(os.path.join(self.src, ".claude", "skills")))
+        self.assertTrue(os.path.isdir(own))
+
     def test_branch_equal_to_default_is_refused(self):
         with self.assertRaises(init_skills.InitError):
             init_skills.run(self.src, apply=True, branch="main")
-        self.assertFalse(os.path.exists(os.path.join(self.src, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
 
     def test_sf_target_writes_nothing_and_checks_links(self):
-        os.makedirs(os.path.join(self.src, "herdr-tracks", "skills"))
+        os.makedirs(os.path.join(self.src, "herdr-tracks"))
+        with open(os.path.join(self.src, "herdr-tracks", "VERSION"), "w") as f:
+            f.write("0.0.0\n")
         before = self.state()
         plan = init_skills.run(self.src, apply=True)
         self.assertEqual(before, self.state())
         self.assertTrue(plan["sf"])
         self.assertFalse(plan["applied"])
-        self.assertEqual(2, len(plan["problems"]))          # 兩個連結都缺
+        self.assertEqual(3, len(plan["problems"]))          # 兩個 source 與 .claude/skills 連結都缺
         self.assertFalse(os.path.exists(os.path.join(self.src, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.src, ".agents")))
 
     def test_cli_dry_run_exit_zero(self):
         p = subprocess.run([sys.executable, "-I", TOOL, "--target", self.src], capture_output=True, text=True)
