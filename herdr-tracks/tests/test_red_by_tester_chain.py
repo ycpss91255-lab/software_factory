@@ -4,6 +4,7 @@ import unittest
 
 import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
+import lead_run  # noqa: E402
 from test_lead_run import GOOD_BUILD, RESOLVED, FakeDrive, finding, make, ok  # noqa: E402
 
 CHAIN = json.loads(json.dumps(RESOLVED))
@@ -90,6 +91,34 @@ class WriterStageTest(unittest.TestCase):
         del legacy["accounts"]["test_writer"]
         _, d, _, _ = self.run_chain(resolved=legacy)
         self.assertEqual(names(d)[0], "i7-codex-builder")
+
+
+class BuilderTaskTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def task(self, resolved=CHAIN):
+        r, _, _ = make(self.tmp, resolved=resolved)
+        return r.build_task()
+
+    def test_chain_builder_starts_from_green_and_never_touches_the_red_tests(self):
+        t = self.task()
+        self.assertIn("不得修改紅燈 commit 的測試檔", t)
+        self.assertIn("Red:", t)
+        self.assertIn("（REFACTOR）", t)
+        self.assertIn("tests_wrong", t)
+        self.assertNotIn("每個行為先寫會失敗的測試並 commit", t)
+        self.assertNotIn("先寫一個會失敗的測試", t)
+
+    def test_builder_schema_accepts_tests_wrong(self):
+        self.assertIn("tests_wrong", lead_run.BUILD_SCHEMA["properties"]["status"]["enum"])
+
+    def test_legacy_builder_task_is_unchanged(self):
+        legacy = json.loads(json.dumps(CHAIN))
+        del legacy["accounts"]["test_writer"]
+        t = self.task(legacy)
+        self.assertIn("每個行為先寫會失敗的測試並 commit", t)
+        self.assertNotIn("tests_wrong", t)
 
 
 if __name__ == "__main__":
