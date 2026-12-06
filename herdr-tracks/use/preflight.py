@@ -191,7 +191,7 @@ def check_ruleset_bypass(add, f, gh):
 
 
 def check_merge_policy(add, f, gh):
-    """唯讀：只用 GET。合併只准 merge commit；base 分支（預設 main）須受保護（需 PR、禁 force push）。
+    """唯讀：只用 GET。合併只准 merge commit；整合分支（f["base"]，#404）須受保護（需 PR、禁 force push）。
     預檢只回報，不修改任何 repo 設定；補法由 owner 自己決定是否採用。"""
     repo, base = f["repo"], f.get("base", "main")
     name = "合併方式：只允許 merge commit"
@@ -666,7 +666,9 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                     rc, out, _ = run(["gh", "repo", "view", f["repo"], "--json", "viewerPermission"], env={"GH_TOKEN": tokens[who]})
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
-                    check_merge_policy(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
+                    # 分支保護與 merge queue 檢查整合分支（#404）：[forge] base、設定檔 [workspace] default_branch、repo 預設分支
+                    base = f.get("base") or resolve_default_branch(cfg, run) or "main"
+                    check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                 for role, acct in f.get("accounts", {}).items():
