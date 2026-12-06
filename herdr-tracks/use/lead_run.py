@@ -1580,6 +1580,10 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"鏈路角色與 builder 同廠牌（#414）：{v}；最後把關須與 coding 不同廠牌，test_writers 至少一位"
                                    "與 coding 不同廠牌，請在設定檔 [roles] 修正"}, ensure_ascii=False))
         return 1
+    if not resolved["accounts"].get("test_writer"):
+        print(json.dumps({"error": "設定檔缺 [forge.accounts] test_writer（#428）：紅燈一律由寫測試的 tester 以這個帳號提交，"
+                                   "不再退回 builder 自寫紅燈的舊流程；請設定與 builder 不同的帳號"}, ensure_ascii=False))
+        return 1
     try:
         legacy = body_lint.legacy_config_problem(cfg)
         if legacy:
