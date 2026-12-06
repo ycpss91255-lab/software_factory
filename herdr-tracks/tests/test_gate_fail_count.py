@@ -1,16 +1,10 @@
-"""閘門失敗計數（#364）：同一個 head 上同一則不合格的交接留言只計一次失敗，重跑不重複累加 fix_rounds。
-
-- 同一則不合格留言重跑三次（三個全新的 Runner 共用同一個狀態檔）：fix_rounds 只加 1；
-- 繞過：不同的不合格留言各自計數；換 head 後同一則留言再計一次；
-- 同一行程內已處理過同一則不合格留言、閘門仍失敗：回傳 blocker（不無限迴圈）。
-"""
 import json
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import pr_gates  # noqa: E402
@@ -18,7 +12,7 @@ import test_lead_run as tlr  # noqa: E402
 
 HEAD = "66aac5bba55c4e74697f0b5d0176f73bbdead719"
 TESTER = {"phase": "test", "role": "tester", "id": "tester-r3", "issue": 7, "pr": 12, "head_sha": HEAD,
-          "status": "ok", "decisions": [], "blockers": [], "next": "lead 判定"}   # 多了 id、少了 task_hash
+          "status": "ok", "decisions": [], "blockers": [], "next": "lead 判定"}
 
 
 def cmt(block, author="tst", prose="## tester-r3 獨立驗證"):
@@ -44,7 +38,6 @@ class Runs:
         return r
 
     def rerun(self, s):
-        """一次重跑：全新的 Runner 驗收；閘門退回就交給 fix，再驗收一次（同一行程）。回傳最後的 verify 結果。"""
         r = self.runner(s)
         res = r.verify(7)
         if res.get("gates_ok") is False:

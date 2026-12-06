@@ -1,11 +1,10 @@
-"""#161：預檢唯讀顯示操作邊界政策，並檢查必要的 hook 已安裝（只讀，不修改任何設定）。"""
 import json
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 NAME = "操作邊界政策"

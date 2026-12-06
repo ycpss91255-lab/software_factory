@@ -1,4 +1,3 @@
-"""不得編輯的明文禁令（#224）：rules.md、boundaries.md、SKILL.md、hooks.md 都要寫明，並說明 hook 的安裝與限制。"""
 import os
 import unittest
 

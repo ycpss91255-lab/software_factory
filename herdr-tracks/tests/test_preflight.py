@@ -4,12 +4,10 @@ import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import isolation  # noqa: E402
 import preflight  # noqa: E402
 
-# 不讀真實的 Claude 設定檔（#161 的 hook 檢查）：改用內含必要 hook 的臨時設定檔，讓測試不受執行環境影響
-# 其他測試模組也 import 本檔，故在整個執行結束、空資料夾檢查之前刪除（#385：atexit 太晚）
 _SETTINGS = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
 _SETTINGS.write(json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"command": "python3 -I x/hooks/gh_explicit_account.py"}]}]}}))
 _SETTINGS.close()
@@ -27,10 +25,6 @@ MACHINE = {"label": "Win", "ssh_target": "u@h", "ssh_key": "/k"}
 
 def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, read:org",
              remote_perms=None, calls=None, remote_logged_out=(), panes=None, remote_status=""):
-    """fail: 命令字串含有其中任一片段就回傳失敗。
-    perms: 帳號 → 對目標 repo 的 viewerPermission（預設對齊 #53：admin=ADMIN、builder=WRITE、其餘 TRIAGE）。
-    rulesets: ruleset 清單（每項含 id 與 bypass_actors）；None 代表 API 讀不到。
-    scopes: X-OAuth-Scopes 標頭內容；None 代表回應沒有該標頭。calls: 若給串列，記錄 (cmd, env)。"""
     perms = {"a1": "ADMIN", "a2": "WRITE", "a3": "TRIAGE", **(perms or {})}
     rulesets = [] if rulesets is None else rulesets
     rperms = {**perms, **(remote_perms or {})}
@@ -39,12 +33,12 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
 
     def gh(args, acct, pm):
         if args[:2] == ["repo", "view"] and "isFork" in args[-1]:
-            return 1, "", "not found"   # fork 不再是需求（#112）；若還有人查，視為找不到
+            return 1, "", "not found"
         if args[:2] == ["repo", "view"] and "defaultBranchRef" in args:
-            return 0, "main", ""   # 真的 gh 帶 --jq 只輸出分支名；預檢以此決定整合分支（#404）
+            return 0, "main", ""
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": pm.get(acct, "READ")}), ""
-        if args[:1] == ["api"] and args[1:2] != ["-i"]:   # #96 合併方式與 main 保護（唯讀 GET）
+        if args[:1] == ["api"] and args[1:2] != ["-i"]:
             if args[1].endswith("/rulesets"):
                 return (0, json.dumps([{"id": r["id"]} for r in rulesets]), "") if rulesets is not False else (1, "", "403")
             if "/rulesets/" in args[1]:
@@ -53,7 +47,7 @@ def fake_run(fail=(), machines=None, perms=None, rulesets=None, scopes="repo, re
             if args[1].endswith("/rules/branches/main"):
                 return 0, json.dumps([{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}},
                                       {"type": "non_fast_forward"},
-                                      {"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]), ""   # #313
+                                      {"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]), ""
             return 0, json.dumps({"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False}), ""
         if args[0] == "api":
             head = "HTTP/2.0 200 OK\r\n" + (f"X-Oauth-Scopes: {scopes}\r\n" if scopes is not None else "")
@@ -93,7 +87,7 @@ class PreflightTest(unittest.TestCase):
         rows = preflight.collect(CFG, run=fake_run(), which=lambda c: None if c == "herdr" else "/bin/" + c)
         bad = [r for r in rows if not r[0] and r[1] == "herdr 已安裝"]
         self.assertEqual(len(bad), 1)
-        self.assertTrue(bad[0][3])  # 有補法
+        self.assertTrue(bad[0][3])
 
     def test_only_needed_agent_clis_checked(self):
         rows = preflight.collect({"roles": {"coding": "codex"}}, run=fake_run(), which=lambda c: "/bin/" + c)
@@ -321,8 +315,6 @@ class PermissionTest(unittest.TestCase):
 
 
 class RemotePaneTest(unittest.TestCase):
-    """#103：遠端 gh 檢查在 herdr 遠端 pane（互動 session）內執行，不經 SSH。"""
-
     def _go(self, **kw):
         panes = FakePanes(lambda a, acct: (0, json.dumps({"viewerPermission": "READ"}), ""),
                           **{k: kw.pop(k) for k in ("logged_out", "split_fail", "never_end", "garble", "status") if k in kw})

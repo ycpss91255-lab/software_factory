@@ -1,4 +1,3 @@
-"""init 項目註冊表（#250）：每項有檢查函式、引導問題、寫入動作、版本號；註冊規則、順序與 dry-run 計畫。"""
 import os
 import unittest
 

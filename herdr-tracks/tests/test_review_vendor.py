@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 import roles  # noqa: E402
 

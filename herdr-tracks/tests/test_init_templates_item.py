@@ -1,5 +1,3 @@
-"""init 的模板項目（#250）：issue 表單與 PR 模板經 PR 進 repo（沿用 init_templates，不 commit、不 push），
-是唯一寫進 repo 的項目；src 的預設分支不被動到，重跑冪等（分支已建立不當作缺少）。以臨時 git repo 測試。"""
 import os
 import subprocess
 import unittest
@@ -36,7 +34,7 @@ class TemplatesItemTest(WsCase):
         git(self.src, "commit", "-q", "-m", "init")
         git(self.src, "push", "-q", "origin", "main")
         sh("git", "-C", self.src, "remote", "set-head", "origin", "main")
-        self.wt = os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates")   # 沒有 issue：第一層用途名 init（#238）
+        self.wt = os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates")
 
     def go(self, **kw):
         return init.run(self.ws, home=self.home, only=[NAME], **kw)
@@ -57,14 +55,14 @@ class TemplatesItemTest(WsCase):
         tip = git(self.src, "rev-parse", "main")
         plan = self.go(dry_run=False, consent=True)
         self.assertEqual(row(plan)["state"], "done")
-        self.assertIn(BRANCH, row(plan)["detail"])                           # 標明：已在工作分支，待以 PR 提交
-        self.assertEqual(git(self.src, "rev-parse", "main"), tip)             # 不 commit
-        self.assertEqual(git(self.src, "status", "--porcelain"), "")           # src 工作樹乾淨
+        self.assertIn(BRANCH, row(plan)["detail"])
+        self.assertEqual(git(self.src, "rev-parse", "main"), tip)
+        self.assertEqual(git(self.src, "status", "--porcelain"), "")
         changed = git(self.wt, "status", "--porcelain", "-uall").splitlines()
         self.assertTrue(changed)
         self.assertTrue(all(ln[3:].startswith(".github/") for ln in changed), changed)
-        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), tip)              # 工作分支也沒有 commit
-        self.assertEqual(git(self.src, "ls-remote", "origin", BRANCH), "")    # 不 push
+        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), tip)
+        self.assertEqual(git(self.src, "ls-remote", "origin", BRANCH), "")
 
     def test_second_run_changes_nothing_and_does_not_error_on_existing_branch(self):
         self.go(dry_run=False, consent=True)

@@ -1,4 +1,3 @@
-"""issue team 版面的文件（#271）：team-layout.md 的版面圖與規則，lead.md、coordinator.md、SKILL.md 使用「issue team」用詞。"""
 import os
 import re
 import unittest

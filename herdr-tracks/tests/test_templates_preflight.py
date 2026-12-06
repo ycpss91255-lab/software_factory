@@ -1,4 +1,3 @@
-"""預檢：目標 repo 是否已有 issue／PR 模板（#228）。只提示、不阻擋，全程唯讀。"""
 import os
 import shutil
 import sys
@@ -6,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 TPL = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow-init", "templates", "github")

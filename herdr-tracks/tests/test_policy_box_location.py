@@ -1,20 +1,13 @@
-"""「不得執行 .box 下的自製腳本」只看工作區／worktree 內的 .box（#392）：repo 放在哪裡不影響判定。
-
-coordinator 的驗證 clone 依 #382 放在某個工作區的 .box 內；skill（含 commit_tdd.py、lead_run.py）的實際路徑因此可能
-含上層的 .box。政策要擋的是 agent 在 <ws>/.box 或 worktree 內的 .box 自己寫的腳本，不是上層目錄剛好叫 .box。
-全部是字串路徑（realpath 對不存在的路徑也可用），不碰檔案系統。
-"""
 import os
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 WS = "/w/demo_ws"
 WT = f"{WS}/worktree/7/demo"
 CTX = {"worktree": WT, "box": f"{WS}/.box", "ws": WS}
 
-# 三種 checkout 位置：上層含 .box、/tmp 下、家目錄下（家目錄執行期組出，不寫死）
 ROOTS = ("/x/sf_ws/.box/coord/v", "/tmp/sf-checkout/v", os.path.join(os.path.expanduser("~"), "sf-checkout", "v"))
 
 
@@ -45,8 +38,6 @@ class CheckoutLocationTest(unittest.TestCase):
 
 
 class WorkspaceBoxStillDeniedTest(unittest.TestCase):
-    """真正在 <ws>/.box 或 worktree 內 .box 的腳本仍擋；檔名冒充合法入口（commit_tdd.py、lead_run.py）也一樣。"""
-
     def setUp(self):
         self.pol = policy.load()
 
@@ -78,7 +69,6 @@ class WorkspaceBoxStillDeniedTest(unittest.TestCase):
             self.assertDenied(cmd)
 
     def test_unknown_location_stays_conservative(self):
-        # 沒有 ctx（判不出工作區）或相對路徑沒有工作目錄：任何 .box 路徑都擋，不因修正而放寬
         self.assertDenied("python3 /x/.box/mk.py", ctx={}, cwd=None)
         self.assertDenied("python3 .box/mk.py", cwd=None)
         self.assertDenied("python3 $WS/.box/mk.py")

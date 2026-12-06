@@ -1,4 +1,3 @@
-"""lead_run 任務文字補齊原本只在 JS 流程腳本的提示（#316）：決策記錄、大型整理另開 issue、refactor_check.py、不 fork。"""
 import os
 import shutil
 import sys
@@ -6,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401,E402
 sys.path.insert(0, HERE)
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402

@@ -1,5 +1,3 @@
-"""續跑偵測只認「同一次工作」的 PR（#216）：head 分支名等於本次分支才算；--ignore-pr 明確放棄已關閉未合併的舊 PR。
-全部以假 gh 測試，不連 GitHub。"""
 import io as _io
 import json
 import os
@@ -9,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
@@ -67,7 +65,7 @@ class PrStateByBranchTest(unittest.TestCase):
         run = FakeRun()
         run.on("gh", "pr", "list", out=json.dumps([pr(194, "CLOSED", "feat/7-old"), pr(200, "OPEN", BRANCH)]))
         run.on("gh", "pr", "merge", out="")
-        sha = "abc1234def5678" + "0" * 26   # 合併綁定完整 head SHA（#313）
+        sha = "abc1234def5678" + "0" * 26
         run.on("gh", "pr", "view", seq=[(0, json.dumps({"state": "OPEN", "baseRefName": "agent", "headRefOid": sha})),
                                         (0, json.dumps({"state": "MERGED", "headRefOid": sha}))])
         io, _ = mk(run)
@@ -151,7 +149,7 @@ class RunnerWiringTest(unittest.TestCase):
         r.resume_state(7)
         self.assertIn(194, io.ignore_prs)
 
-    def test_same_branch_closed_pr_tears_the_team_down_unless_ignored(self):   # #243：取代原本的 blocked 與 --ignore-pr 提示
+    def test_same_branch_closed_pr_tears_the_team_down_unless_ignored(self):
         r, io = self.mk(dict(OPEN, state="CLOSED"))
         self.assertEqual(r.resume_state(7)["stage"], "closed")
 

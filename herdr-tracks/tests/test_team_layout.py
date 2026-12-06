@@ -1,4 +1,3 @@
-"""issue team 版面腳本（#271）：以假 herdr 測切法順序、重啟補回原位、冪等、位置表損毀、研究類、非 i<n> tab、遠端。"""
 import json
 import os
 import sys
@@ -6,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 

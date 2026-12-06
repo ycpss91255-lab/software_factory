@@ -1,8 +1,3 @@
-"""信任範圍（#389）：全域信任只寫 <ws> 與 <ws>/src，記在 init.json，預檢比對；寫入前的備份放工作區內。
-
-實測（#389，codex-cli 0.173.0，拋棄式 CODEX_HOME）：codex 與 claude 一樣以 git repo 根為信任單位，信任 src 即涵蓋其
-linked worktree，所以這兩個 CLI 不再逐一寫入 worktree。agy 無法在不碰真實全域狀態下實測（登入畫面先於信任提示，
-設定目錄只能靠覆寫 HOME 搬移），維持逐一寫入 worktree、清理時移除。全部用臨時 HOME 與臨時 ws，不碰真實設定檔。"""
 import json
 import os
 import shutil
@@ -29,7 +24,6 @@ def write(path, text):
 
 
 def baks(root):
-    """root 底下所有 .bak-* 檔（相對路徑）。"""
     out = []
     for base, _, files in os.walk(root):
         out += [os.path.relpath(os.path.join(base, f), root) for f in files if ".bak-" in f]
@@ -66,8 +60,6 @@ class InitTrustScopeTest(WsCase):
 
 
 class LeadWorktreeKindsTest(unittest.TestCase):
-    """lead 角色寫 worktree 信任：claude／codex 由 src 涵蓋，不寫；只有 agy 逐一寫入。"""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -97,8 +89,6 @@ class LeadWorktreeKindsTest(unittest.TestCase):
 
 
 class PreflightTrustScopeTest(unittest.TestCase):
-    """預檢比對：全域須有 <ws> 與 <ws>/src、不得有該工作區多餘的紀錄、init.json 須記錄這兩筆。"""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -139,7 +129,7 @@ class PreflightTrustScopeTest(unittest.TestCase):
         return [r for r in self.rows() if not r[0]]
 
     def test_clean_scope_passes(self):
-        self.trust_all(agy=[self.wt])         # agy 逐一寫入 worktree 是允許的
+        self.trust_all(agy=[self.wt])
         self.assertEqual(self.failed(), [])
 
     def test_manual_claude_worktree_record_fails(self):

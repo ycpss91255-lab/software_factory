@@ -1,7 +1,3 @@
-"""builder 的 commit 只經固定參數的 commit_tdd.py（#303）：只收 --worktree 與 --message-file；
-訊息檔必須在 <ws>/.box 底下（<ws> 由 worktree 的 git 共用目錄 <ws>/src/.git 推得），先過 commit_lint 才 commit；
-身分固定為 pane 預設的 noreply 信箱；不帶 --amend、--no-verify、-a、--allow-empty，只提交已 git add 的內容。
-以假 git 測參數、訊息與身分；另以真實 git 跑一次多行紅綠訊息的完整提交。"""
 import contextlib
 import io
 import json
@@ -11,10 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
 
-AT = "@"   # 拆開寫，避免被隱私掃描當成信箱
+AT = "@"
 NAME = "builder-a"
 EMAIL = "42+builder-a@users.noreply.github.com"
 IDENT = {"PATH": "/usr/bin", "GIT_AUTHOR_NAME": NAME, "GIT_AUTHOR_EMAIL": EMAIL,
@@ -239,9 +235,6 @@ class RefuseTest(Base):
 
 @unittest.skipUnless(shutil.which("git"), "需要 git")
 class IdentityRecordTest(Base):
-    """身分記錄（#408）：codex 互動模式的指令可能看不到 pane 的 GIT_AUTHOR_*（指令由共用的 app-server daemon 執行）。
-    lead 在 builder 不能寫的 <ws>/.herdr-tracks/identity/i<issue>-builder.json 記下身分與設定檔路徑；
-    commit_tdd 以記錄為準，並與設定檔的 builder 帳號比對；環境變數只做一致性檢查。"""
     NOENV = {"PATH": "/usr/bin"}
 
     def setUp(self):
@@ -271,10 +264,10 @@ class IdentityRecordTest(Base):
 
     def test_record_not_matching_config_account_refused(self):
         other = "42+other-b@users.noreply.github.com"
-        for over in ({"login": "other-b", "name": "other-b", "email": other},   # 竄改成設定檔以外的帳號
-                     {"email": "42+other-b@users.noreply.github.com"},          # 信箱不是記錄的帳號
-                     {"name": "other-b"},                                       # 名稱與帳號不符
-                     {"email": "x" + AT + "example.com"}):                       # 不是 noreply
+        for over in ({"login": "other-b", "name": "other-b", "email": other},
+                     {"email": "42+other-b@users.noreply.github.com"},
+                     {"name": "other-b"},
+                     {"email": "x" + AT + "example.com"}):
             with self.subTest(over=over):
                 self.record(**over)
                 run = FakeRun(self.ws)
@@ -320,8 +313,6 @@ class IdentityRecordTest(Base):
 
 
 class RealGitTest(unittest.TestCase):
-    """真實 git：<ws>/src 主 repo、<ws>/worktree/303/x 的 linked worktree，多行紅綠訊息經腳本提交。"""
-
     def setUp(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
@@ -361,7 +352,7 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(self.git(self.wt, "log", "-1", "--format=%an <%ae>|%cn <%ce>").strip(),
                          f"{NAME} <{EMAIL}>|{NAME} <{EMAIL}>")
         rc, out = self.commit(GREEN, "green.txt")
-        self.assertEqual(rc, 2, out)          # 沒有暫存內容：不建立空 commit
+        self.assertEqual(rc, 2, out)
         self.assertEqual(self.git(self.wt, "rev-list", "--count", "HEAD").strip(), "2")
 
 

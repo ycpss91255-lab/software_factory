@@ -1,9 +1,3 @@
-"""規則與強制機制對照表（#310）：每條硬性規則都要列出強制機制與至少一個繞過測試，引用的測試必須存在。
-
-對照表在 .agents/skills/tdd-workflow/references/enforcement-map.md。這裡的檢查只讀檔案與 AST，不匯入被引用的測試模組。
-抓得到：新增硬性規則卻未列入對照表、硬性規則缺強制機制或繞過測試、引用不存在的檔案／字串／測試、
-規則被改寫措辭（錨點對不上）。抓不到：強制機制本身是否足夠。
-"""
 import ast
 import os
 import re
@@ -15,7 +9,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAP_REL = "../.agents/skills/tdd-workflow/references/enforcement-map.md"
 LEVELS = ("硬性", "未強制", "非規則")
 HEADER = ("ID", "規則", "錨點", "等級", "強制機制", "繞過測試", "後續")
-# 標為硬性規則的寫法：含 LINE_MARKERS 的行；表頭或表前一行含 TABLE_MARKERS 的表格的每一列；標題含 MARKER 的段落的每一行
 MARKER = "強制"
 LINE_MARKERS = ("強制", "政策 deny")
 TABLE_MARKERS = ("強制", "禁止")
@@ -28,10 +21,9 @@ def read(p):
 
 
 def doc_paths(root):
-    """受掃描的規則文件：兩個 skill 的 SKILL.md 與 references/*.md（對照表本身除外），鍵是錨點用的短名。"""
     out = {}
     for skill in ("tdd-workflow", "tdd-workflow-init"):
-        base = os.path.join(root, "..", ".agents", "skills", skill)   # root 是 herdr-tracks；skill 在 repo 的 .agents/skills（#388）
+        base = os.path.join(root, "..", ".agents", "skills", skill)
         if os.path.isfile(os.path.join(base, "SKILL.md")):
             out[f"{skill}/SKILL.md"] = os.path.join(base, "SKILL.md")
         ref = os.path.join(base, "references")
@@ -54,7 +46,6 @@ def _is_sep(cells):
 
 
 def parse_map(text):
-    """回傳 (rows, errors)。rows 是表頭為 HEADER 的表格的每一列。"""
     lines = text.splitlines()
     rows, errors = [], []
     for i, ln in enumerate(lines):
@@ -83,7 +74,6 @@ def parse_map(text):
 
 
 def missing_test_error(root, ref):
-    """ref 形如 tests/test_x.py::Class::test_method（相對 herdr-tracks）；以 AST 確認類別與方法存在。"""
     parts = ref.split("::")
     if len(parts) != 3:
         return f"測試名稱格式應為 <檔案>::<類別>::<方法>：{ref}"
@@ -102,7 +92,6 @@ def missing_test_error(root, ref):
 
 
 def mechanism_error(root, ref):
-    """ref 形如 <路徑> 或 <路徑>#<必須出現的字串>（相對 herdr-tracks）。"""
     path, _, needle = ref.partition("#")
     full = os.path.normpath(os.path.join(root, path))
     if not os.path.exists(full):
@@ -155,7 +144,6 @@ def check_rows(rows, root, docs):
 
 
 def marked_lines(text):
-    """文件中標為硬性規則的行：[(行號, 內容)]。標題列、表頭與分隔列本身不算。"""
     lines = text.splitlines()
     out, in_fence = [], False
     heading_level, heading_marked = 0, False
@@ -179,7 +167,6 @@ def marked_lines(text):
         if cells is not None:
             if _is_sep(cells) or (i + 1 < len(lines) and _is_sep(_cells(lines[i + 1]))):
                 continue
-            # 找這張表的表頭與表前一行
             k = i
             while k > 0 and _cells(lines[k - 1]) is not None:
                 k -= 1
@@ -206,7 +193,6 @@ def coverage_errors(rows, docs):
 
 
 def check(root):
-    """整體檢查，回傳錯誤清單（空＝通過）。"""
     path = os.path.join(root, MAP_REL)
     if not os.path.isfile(path):
         return [f"對照表不存在：{MAP_REL}"]
@@ -260,12 +246,10 @@ FIXTURE_MAP = """# 對照表
 
 
 class CheckerBypassTest(unittest.TestCase):
-    """繞過測試：以臨時目錄的假文件、假政策與假測試驗證檢查會失敗。"""
-
     def setUp(self):
         top = tempfile.mkdtemp(prefix="enfmap-")
         self.addCleanup(shutil.rmtree, top, True)
-        self.root = os.path.join(top, "herdr-tracks")     # 假的 herdr-tracks；skill 文件在上一層的 .agents/skills（#388）
+        self.root = os.path.join(top, "herdr-tracks")
         os.makedirs(self.root)
         self.write("../.agents/skills/tdd-workflow/SKILL.md", "# skill\n")
         self.write("../.agents/skills/tdd-workflow/references/rules.md", FIXTURE_DOC)

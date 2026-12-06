@@ -1,12 +1,9 @@
-"""複合指令與多段落指令的核准判定（#222）：逐段判斷，任一段未涵蓋就整體上報；不得只檢查截斷後的前綴。
-全部以假畫面與政策判定測試，不連真實 herdr。builder 的 commit 自 #303 起改經 commit_tdd.py，
-這裡以仍可直接 git commit 的 lead 驗證逐段判斷（builder 的拒絕見 test_policy_commit_script.py）。"""
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import policy  # noqa: E402
 
@@ -28,8 +25,6 @@ MULTI = 'git add a.py && git commit -m "subject line\n\nRed: abc1234" && git pus
 
 
 class PromptReadsWholeCommandTest(unittest.TestCase):
-    """畫面上的指令含空行（多段落 commit 訊息）時，必須讀到選項行為止，不得在第一個空行截斷。"""
-
     def screen(self, cmd):
         return CODEX_SCREEN.format(cmd=cmd.replace("\n\n", "\n\n  "))
 
@@ -47,7 +42,6 @@ class PromptReadsWholeCommandTest(unittest.TestCase):
         self.assertIn("push", why)
 
     def test_unbalanced_quote_rejected_not_escalated(self):
-        # #305：引號不平衡無法判定，非重大 → 送 esc 讓 agent 以完整寫法重試，不交給人
         pol = policy.load()
         v, _ = approvals.decide(pol, ROLE, {"type": "command", "command": 'git commit -m "abc'}, CTX, CWD)
         self.assertEqual(v, "reject")
@@ -60,8 +54,6 @@ class PromptReadsWholeCommandTest(unittest.TestCase):
 
 
 class CompoundCommandTest(unittest.TestCase):
-    """git add <paths> && git commit … 這類複合指令逐段判斷（#222）。"""
-
     def setUp(self):
         self.pol = policy.load()
 

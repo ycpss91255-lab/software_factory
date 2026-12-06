@@ -1,6 +1,3 @@
-"""init_launch（#292，A 流程）：唯讀算出完整的 init 指令，印成單行，或放進 herdr `init` tab 新 pane 的輸入列但不按 Enter。
-強制方式（程式）：指令不含 --apply／--yes 與換行；送出的 herdr 呼叫只有 send-text（沒有 pane run、send-keys），內容不含換行或控制字元；
-不搶焦點；同意仍只來自使用者在終端機按 Enter。以 fake herdr 測試，不碰任何真實 tab。"""
 import io
 import json
 import os
@@ -11,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init_launch  # noqa: E402
 import policy  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
@@ -29,7 +26,6 @@ def calls_with(h, *prefix):
 
 def run_main(argv, h=None, env=None):
     out, err = io.StringIO(), io.StringIO()
-    # 訊息語系取自 --config 的 [init] lang（#298）；這裡的 /w/c.toml 不存在，斷言是英文，所以固定以 en 執行
     with mock.patch.object(init_launch, "current_lang", lambda config=None, env=None: "en"):
         rc = init_launch.main(argv, run=h, env=env if env is not None else {"HERDR_WORKSPACE_ID": "w1"}, out=out, err=err)
     return rc, out.getvalue(), err.getvalue()
@@ -67,7 +63,7 @@ class BuildCommandTest(unittest.TestCase):
                 cmd = init_launch.build_command(ws, ws + "/c f.toml")
                 self.assertEqual(shlex.split(cmd)[3:], ["--ws", ws, "--config", ws + "/c f.toml"])
                 tail = cmd.split(" -I ", 1)[1]
-                p = subprocess.run(["sh", "-c", "printf '%s\\n' " + tail], capture_output=True, text=True)    # 真的 shell 解析後必須逐字還原
+                p = subprocess.run(["sh", "-c", "printf '%s\\n' " + tail], capture_output=True, text=True)
                 self.assertEqual(p.stdout.split("\n")[:-1], [INIT_PY, "--ws", ws, "--config", ws + "/c f.toml"])
 
     def test_command_never_contains_apply_yes_or_newlines(self):
@@ -152,7 +148,7 @@ class HerdrModeTest(unittest.TestCase):
 
     def test_existing_init_tab_is_reused_in_a_new_pane_not_recreated(self):
         h = FakeHerdr()
-        tid, p0 = h.add_tab("\U000f0e36 init")            # herdr 會在標籤前加圖示
+        tid, p0 = h.add_tab("\U000f0e36 init")
         rc, out, err = self.go(h)
         self.assertEqual(rc, 0, err)
         self.assertEqual(calls_with(h, "tab", "create"), [])
@@ -161,7 +157,7 @@ class HerdrModeTest(unittest.TestCase):
         self.assertEqual(len(split), 1)
         self.assertIn("--no-focus", split[0])
         self.assertEqual(len(h.texts), 1)
-        self.assertNotEqual(h.texts[0][0], p0)             # 不把指令打進既有 pane（那可能是使用者或 agent 的 pane）
+        self.assertNotEqual(h.texts[0][0], p0)
         self.assertEqual(h._tab_of(h.texts[0][0]), tid)
 
     def test_similar_labels_are_not_treated_as_the_init_tab(self):

@@ -1,5 +1,3 @@
-"""issue 內文缺漏以追加留言補充（#312）：內文建立後不編輯，lead 的 Test seams 與格式閘門接受信任作者（lead、admin）
-留言中的同名段落；builder、reviewer 等其他作者的留言不算。只經 body_lint.with_supplements 與 Runner.verify／build_task 測試。"""
 import os
 import sys
 import tempfile

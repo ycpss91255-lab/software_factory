@@ -1,4 +1,3 @@
-"""lead_run 啟動前的 use 預檢（#251）：init 沒完成就不啟動、不碰 GitHub、不開任何 agent；沒有任何繞過旗標。"""
 import io
 import json
 import os
@@ -10,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
@@ -41,7 +40,7 @@ class Env(unittest.TestCase):
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG + self.EXTRA_CFG)
         self.started = mock.Mock(side_effect=AssertionError("init 未完成卻啟動了 workflow"))
-        self.io = mock.MagicMock()          # 預檢通過後才會被建立；被擋下時必須沒有被呼叫
+        self.io = mock.MagicMock()
         for target, m in (("run_issue_safe", self.started),):
             p = mock.patch.object(lead, target, m)
             p.start()
@@ -95,7 +94,6 @@ class BlockedTest(Env):
         self.assertEqual(json.loads(out)["missing"], [name])
 
     def test_no_bypass_flag_or_env_unblocks(self):
-        """既有的每個旗標與可能的環境變數，都不能讓缺標記的啟動過關。"""
         combos = [["--no-behavior"], ["--skip-issue-lint"], ["--skip-issue-lint", "因為測試"], ["--ignore-pr", "5"],
                   ["--base", "main"], ["--box", os.path.join(self.tmp, "box")], ["--dry-run", "--no-behavior"],
                   ["--max-failures", "99"], ["--branch-type", "fix"]]
@@ -134,7 +132,7 @@ class PassTest(Env):
         complete_marker(self.ws, skill_version="0.0.1")
         rc, out, err = self.run_main("--dry-run")
         self.assertEqual(rc, 0)
-        json.loads(out)                       # stdout 仍是單純的 JSON
+        json.loads(out)
         self.assertIn("rerun init", err)
 
 

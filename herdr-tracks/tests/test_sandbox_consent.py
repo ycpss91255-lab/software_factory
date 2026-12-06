@@ -1,8 +1,3 @@
-"""rootless 同意記錄（#280）：格式、與 docker 設定綁定、答案驗證。
-硬規則：非 rootless 的同意由程式讀記錄檢查，記錄只能由 init 互動模式寫入。
-這裡驗證「讀」的那一半（無記錄、格式被動過、daemon 不符、符號連結都被擋，並說明原因）；
-「寫」只能經 TTY 的那一半見 test_init_sandbox。限制：同一個使用者身分、完全照格式偽造的檔案，程式分辨不出來，
-靠 agent 環境的政策（deny_write .herdr-tracks）與日後的容器隔離（#154）擋；與既有的偽 TTY 限制同級。"""
 import json
 import os
 import unittest

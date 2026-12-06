@@ -1,5 +1,3 @@
-"""每輪 review 重啟（#247）：Runner.verify 每輪重啟 tester、reviewer-spec、reviewer-standards，builder 沿用。
-herdr 與 herdr_drive 都是假的：LayoutDrive 依 herdr_drive 的做法（agent 不在就 team_layout.ensure_slot 再啟動）操作假 herdr。"""
 import json
 import os
 import sys
@@ -7,7 +5,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import report  # noqa: E402
@@ -21,8 +19,6 @@ ORDER = ["builder", "tester", "reviewer-spec", "reviewer-standards"]
 
 
 class LayoutDrive(FakeDrive):
-    """FakeDrive + 假 herdr_drive 的 agent 啟動：名稱對應的 agent 不存在就 ensure_slot 補位再啟動；存在就沿用。"""
-
     def __init__(self, fh, box, happy=True):
         super().__init__()
         self.fh, self.box = fh, box
@@ -232,7 +228,6 @@ class RerunTest(unittest.TestCase):
             s.r.verify(7)
         closes, posted = len(s.closes()), len(s.io.posted)
         started = list(s.drive.started)
-        # 重跑：新的 lead_run 行程，續跑判定把輪次設回 fix_rounds（resume_state），verify 再加 1 = 同一輪
         s2, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, clock=lambda: 999.0)
         s2.ctx.update(pr=12, built=True, round=s2.fix_rounds())
         s.drive.on("review-spec", ok(finding("spec")))
@@ -284,11 +279,9 @@ class RestartFailureTest(unittest.TestCase):
 
 
 class EscalationTest(unittest.TestCase):
-    """關不掉舊 agent 的上報要走完整的 lead.run_issue：交接區塊合格（不含 CLI 名稱）、原因沒有被換成泛用訊息、加 needs-coordinator（#367）。"""
-
     def test_restart_failure_is_escalated_with_a_valid_block_and_the_real_reason(self):
         s = Setup()
-        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"   # blocker 要附屬於本 PR 的重現證據才擋（#306）
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
         s.io.snap = dict(s.io.snap, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
                                               "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}])
         spec_bad = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker",
@@ -304,7 +297,7 @@ class EscalationTest(unittest.TestCase):
             def fix(self, issue, feedback):
                 self.log.append(("fix", feedback))
                 runner.fix(issue, feedback)
-                s.fh.fail.add("pane close")   # 退回修正之後，下一輪的舊 agent 關不掉
+                s.fh.fail.add("pane close")
 
         io = IO([])
         res = lead.run_issue(7, io, max_failures=3)
@@ -329,7 +322,7 @@ class RoundCommentTest(unittest.TestCase):
         marks = rr.parse_markers(s.io.posted)
         self.assertEqual([m[0] for m in marks], [1, 2])
         self.assertEqual(marks[1][1], {"spec": "spec-r2", "standards": "standards-r2", "tester": "tester-r2"})
-        self.assertEqual([m[2] for m in marks], [12, 12])   # 標記綁 PR
+        self.assertEqual([m[2] for m in marks], [12, 12])
         self.assertIn("i7-claude-review-spec", s.io.posted[1])
         self.assertIn("closed", s.io.posted[1])
         from handoff import check_comment
@@ -340,19 +333,19 @@ class RoundCommentTest(unittest.TestCase):
         return rr.round_comment(7, rnd, {a: rr.agent_name(7, "claude", a, rnd) for a in rr.AXES}, [], pr)
 
     def test_markers_left_by_an_older_pr_do_not_block_the_new_pr(self):
-        s = Setup(comments=[self.comment_of(k, 5) for k in (1, 2, 3)])   # --ignore-pr 換新 PR 重做：舊 PR 的 r1 到 r3
+        s = Setup(comments=[self.comment_of(k, 5) for k in (1, 2, 3)])
         self.assertEqual(s.r.verify(7)["review"], "pass")
         self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 1)
         self.assertEqual([m[0] for m in rr.parse_markers(s.io.posted)], [1])
 
     def test_a_lost_state_file_resumes_from_the_issue_markers_and_never_goes_backwards(self):
-        s = Setup(comments=[self.comment_of(2, 12)])   # 狀態檔遺失，但同一個 PR 的第 2 輪標記還在 issue 上
+        s = Setup(comments=[self.comment_of(2, 12)])
         res = s.r.verify(7)
         self.assertEqual(res["review"], "pass")
         self.assertEqual(s.r.ctx["round"], 2)
         self.assertEqual(s.drive.started.count("i7-claude-review-spec-r2"), 1)
         self.assertEqual(s.drive.started.count("i7-claude-review-spec"), 0)
-        self.assertEqual(s.io.posted, [])   # 這一輪已有標記：不重貼
+        self.assertEqual(s.io.posted, [])
         self.assertEqual(rr.read_state(s.box, 7)["rounds"]["2"]["agents"]["spec"]["id"], "spec-r2")
         s.r.fix(7, "x")
         s.r.verify(7)

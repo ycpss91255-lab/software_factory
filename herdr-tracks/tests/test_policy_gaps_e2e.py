@@ -1,5 +1,3 @@
-"""#295 的三種判定走到真正的入口：policy.py check-command 的結束碼（0 放行、2 拒絕、3 未涵蓋），
-以及 approvals.handle 對 codex 核准提示的回應（放行送 y、拒絕送 esc，不上報）。"""
 import contextlib
 import io
 import os
@@ -7,7 +5,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 import approvals  # noqa: E402
 import policy  # noqa: E402
@@ -66,7 +64,6 @@ class ApprovalsTest(unittest.TestCase):
                 self.assertEqual(keys, [("p9", "esc")])
 
     def test_unverifiable_basis_keeps_policy_file_pointer(self):
-        # #305：無法判定的指令不上報，送 esc；理由仍在 120 字內指向政策檔
         cmd = "frobnicate --input /w/demo_ws/worktree/1/x/data/fixtures/very-long-file-name.json --output /w/demo_ws/.box/out"
         res, keys = self.handle(cmd)
         self.assertEqual(res["action"], "rejected")

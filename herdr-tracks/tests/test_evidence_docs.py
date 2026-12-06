@@ -1,4 +1,3 @@
-"""證據記錄在 commit 訊息的文件與 PR 範本（#226）。"""
 import os
 import sys
 import unittest

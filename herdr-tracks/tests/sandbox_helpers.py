@@ -1,11 +1,10 @@
-"""沙箱測試共用夾具（#280）：臨時 ws（src 內有含 devel stage 的 Dockerfile）、設定、同意記錄寫入。"""
 import json
 import os
 import shutil
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import dockerenv  # noqa: E402
 import sandbox  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess, info_json  # noqa: E402,F401
@@ -19,7 +18,6 @@ def consent_file(ws):
 
 
 def write_consent(ws, value=None, raw=None, **overrides):
-    """直接寫同意記錄（測試夾具，模擬 init 互動模式寫出的檔案或被人動過的檔案）。value 預設是該 daemon 的正確值。"""
     path = consent_file(ws)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     body = {"key": sandbox.CONSENT_KEY, "value": value}

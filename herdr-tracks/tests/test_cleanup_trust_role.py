@@ -1,10 +1,9 @@
-"""清理時移除信任記錄的步驟以 lead 角色執行（#180）。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from test_cleanup import mkplan  # noqa: E402
 
 

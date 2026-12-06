@@ -1,4 +1,3 @@
-"""#196：被擋時讀取畫面改用 visible 來源（Windows 的 recent-unwrapped 幾乎全空白）。"""
 import io
 import json
 import os
@@ -8,7 +7,7 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator as co  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 

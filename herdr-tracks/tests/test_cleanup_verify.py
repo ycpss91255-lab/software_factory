@@ -1,9 +1,8 @@
-"""#197：刪除後必須驗證路徑已消失，不可只看結束碼（Windows 資料夾被 pane 占用時 rmdir 回 0 卻沒刪掉）。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 from test_cleanup import mkplan  # noqa: E402
 
@@ -15,8 +14,6 @@ def plan_remote():
 
 
 class FakeRun:
-    """rmdir 的結束碼永遠 0；驗證指令（if exist）依 gone 序列回報路徑是否已消失。"""
-
     def __init__(self, gone):
         self.gone = list(gone)
         self.calls = []

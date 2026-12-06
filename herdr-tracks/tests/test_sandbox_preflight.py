@@ -1,6 +1,3 @@
-"""沙箱預檢（#280）：用假 docker 驗證每個檢查項目與「預檢失敗一律不通過、不降級」。
-項目：devel stage 的 Dockerfile、docker 可連、rootless 與同意、devel 映像基底是 glibc、daemon 與工作環境的路徑一致性。
-關閉（預設）時略過一切：不呼叫 docker、不寫任何檔案。"""
 import inspect
 import os
 import unittest
@@ -12,8 +9,6 @@ from fake_docker import info_json  # noqa: F401
 
 
 class Exploding:
-    """關閉時被呼叫就失敗的 runner。"""
-
     def __call__(self, argv):
         raise AssertionError(f"沙箱關閉卻呼叫了 docker：{argv}")
 
@@ -60,7 +55,7 @@ class HappyPathTest(SandboxCase):
                 self.assertTrue(any(need in a for a in argv), f"{need} 不在 {argv}")
             self.assertEqual(argv[argv.index("--network") + 1], "none")
             self.assertIn("proj:devel", argv)
-        self.assertEqual({c[0] for c in fake.calls}, {"info", "run", "image"})        # 只有唯讀 info、拋棄式 run 與唯讀 image inspect，沒有 pull、build、rmi、prune
+        self.assertEqual({c[0] for c in fake.calls}, {"info", "run", "image"})
         self.assertTrue(all(c[1] == "inspect" for c in fake.calls if c[0] == "image"))
 
     def test_probe_dir_is_under_box_and_removed_afterwards(self):
@@ -143,7 +138,7 @@ class RootlessConsentTest(SandboxCase):
         self.assertEqual(bad["name"], "rootless")
         self.assertIn("init.py", bad["fix"])
         self.assertIn("interactive", bad["fix"])
-        self.assertEqual(fake.runs(), [])        # 沒同意的 root daemon 上不跑任何容器
+        self.assertEqual(fake.runs(), [])
 
     def test_non_rootless_with_matching_consent_passes_but_still_warns(self):
         write_consent(self.ws, valid_value())
@@ -276,8 +271,6 @@ class PathConsistencyTest(SandboxCase):
 
 
 class NoDegradeTest(SandboxCase):
-    """硬規則：已啟用但預檢失敗一律不通過；沒有任何旗標或環境變數可以降級或略過。"""
-
     def test_preflight_has_no_skip_or_degrade_parameter(self):
         self.assertEqual(sorted(inspect.signature(sandbox.preflight).parameters), ["cfg", "env", "run", "ws"])
         self.assertEqual(sorted(inspect.signature(sandbox.gate).parameters), ["cfg", "err", "run", "ws"])

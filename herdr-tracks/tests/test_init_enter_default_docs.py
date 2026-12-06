@@ -1,4 +1,3 @@
-"""Enter 預設的文件（#290）：init-settings.md 互動模式章節與 install.md 的提示格式、explicit_consent 例外、Enter 只在 TTY 生效。"""
 import os
 import unittest
 

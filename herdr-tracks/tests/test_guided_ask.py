@@ -1,5 +1,3 @@
-"""引導式問答（#252）：有 TTY 時逐題詢問（每題附說明與預設），答案先預覽寫入內容與位置、經同意才寫入 <ws>/.herdr-tracks/settings/。
-輸入以假 TTY（isatty 為真的串流）代替；真的 TTY 由 test_guided_cli 的 pty 測試涵蓋。"""
 import io
 import json
 import os
@@ -47,7 +45,6 @@ class AskTest(AskBase):
         self.assertEqual(sorted(os.path.basename(p) for p in res["written"]), ["key_a.json", "key_b.json"])
         for needle in ("問題甲", "說明甲", "問題乙", "說明乙", "Default: dflt"):
             self.assertIn(needle, out)
-        # 預覽（內容與位置）要出現在同意提示之前
         self.assertIn(guided.settings_path(self.ws, "key_a"), out)
         self.assertLess(out.index(guided.settings_path(self.ws, "key_a")), out.rindex("Write these changes?"))
 
@@ -88,7 +85,7 @@ class ValidationAndSkipTest(AskBase):
         res, out = self.run_session("BAD VALUE\nabc\nxyz\ny\n")
         self.assertEqual(self.value("key_a"), "abc")
         self.assertIn("只能是小寫英數", out)
-        self.assertEqual(out.count("問題甲"), 1)      # 題目只顯示一次，錯了只提示原因並重問
+        self.assertEqual(out.count("問題甲"), 1)
         self.assertEqual(res["answered"], ["qa", "qb"])
 
     def test_empty_answer_without_default_is_asked_again(self):
@@ -98,7 +95,7 @@ class ValidationAndSkipTest(AskBase):
 
     def test_invalid_answers_never_reach_disk_even_if_the_user_gives_up(self):
         before = snapshot(self.tmp)
-        res, _ = self.run_session("BAD\nBAD\n")       # EOF：放棄
+        res, _ = self.run_session("BAD\nBAD\n")
         self.assertEqual(res["written"], [])
         self.assertEqual(snapshot(self.tmp), before)
 
@@ -107,7 +104,7 @@ class ValidationAndSkipTest(AskBase):
         self.assertEqual(res["skipped"], ["qa"])
         self.assertEqual(res["answered"], ["qb"])
         self.assertEqual(self.value("key_b"), "xyz")
-        self.assertFalse(os.path.exists(guided.settings_path(self.ws, "key_a")))   # 預設值不會因為跳過而被寫入
+        self.assertFalse(os.path.exists(guided.settings_path(self.ws, "key_a")))
         self.assertEqual(guided.status(init.Context(self.ws, self.home), [QA, QB]).state, "missing")
 
     def test_skipped_question_is_asked_again_on_the_next_run(self):
@@ -126,4 +123,4 @@ class ValidationAndSkipTest(AskBase):
     def test_eof_marks_the_remaining_questions_as_skipped(self):
         res, _ = self.run_session("abc\n")
         self.assertEqual(res["skipped"], ["qb"])
-        self.assertEqual(res["written"], [])      # 沒有同意的輸入，不寫
+        self.assertEqual(res["written"], [])

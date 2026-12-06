@@ -1,4 +1,3 @@
-"""use_check.py 命令列（#251）：單獨執行預檢，結束碼 0 放行、6 擋下、1 設定錯誤；唯讀；沒有略過旗標。"""
 import json
 import os
 import subprocess

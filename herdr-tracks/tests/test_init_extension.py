@@ -1,5 +1,3 @@
-"""後續 issue 掛入 init 項目的唯一入口（#250）：在自己的模組提供「回傳 Item 清單的函式」，加進 init_items.PROVIDERS；
-掛入後 init.items() 與命令列都看得到，不改框架。"""
 import contextlib
 import io
 import os
@@ -33,7 +31,7 @@ class ExtensionPointTest(WsCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = init.main(["--ws", self.ws, "--home", self.home, "--only", "memory-setting"])
-        self.assertEqual(rc, 3)          # 無 TTY：只 dry-run 並列待回答清單（#275）
+        self.assertEqual(rc, 3)
         self.assertIn("memory-setting", out.getvalue())
 
     def test_provider_with_duplicate_name_is_rejected(self):

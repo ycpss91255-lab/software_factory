@@ -1,9 +1,8 @@
-"""lead 的提示與文件不得叫 agent 自己合併、開 issue（#254）：合併由 lead_run 內部呼叫，開 issue 只有 admin。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 
 REF = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow", "references")

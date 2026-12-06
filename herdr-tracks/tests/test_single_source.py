@@ -1,26 +1,16 @@
-"""流程規則單一來源（#316）：JS 流程腳本已移除，規則與交接驗證只在 Python 核心各有一份。
-
-掃描（強制方式）：
-- herdr-tracks/ 底下不得有 JS／TS 腳本（規則文字不得再有第二份）；
-- 文件、程式、設定不得再引用 codex-herdr-tracks.js 或 workflow_harness（已不是入口）；
-- 交接區塊的欄位與狀態列舉只定義在 use/handoff.py（其他檔一律呼叫 handoff.validate）。
-抓不到：repo 外仍有人手動保留或呼叫舊的 JS 副本。
-"""
 import os
 import re
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))   # repo 根目錄
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 SCAN_EXT = (".py", ".md", ".toml", ".sh", ".txt", ".yml", ".yaml", ".json")
 SKIP_DIRS = {".git", "__pycache__", "node_modules"}
 SELF = os.path.basename(__file__)
-# 以片段組合，避免本檔自己命中
 STALE_REFS = ("codex-herdr-tracks" + ".js", "workflow" + "_harness")
 HANDOFF_OWNER = os.path.join("herdr-tracks", "use", "handoff.py")
-# 交接欄位 tuple（"phase", "role", "issue", "pr", "head_sha" … 依序）或狀態列舉（"ok", "blocked", "failed"）的定義
 HANDOFF_DEF = re.compile(
     r"""["']phase["']\s*,\s*["']role["']\s*,\s*["']issue["']\s*,\s*["']pr["']\s*,"""
     r"""|\(\s*["']ok["']\s*,\s*["']blocked["']\s*,\s*["']failed["']\s*\)""")
@@ -38,7 +28,6 @@ def _files(root):
 
 
 def scan_js(root):
-    """JS 流程腳本與其引用：回傳違規清單 [(相對路徑, 原因)]；空清單表示沒有第二份規則。"""
     out = []
     top = os.path.join(root, "herdr-tracks")
     for d, dirs, files in os.walk(top):
@@ -54,7 +43,6 @@ def scan_js(root):
 
 
 def scan_handoff(root):
-    """交接欄位與狀態列舉只定義在 use/handoff.py：回傳違規清單 [(相對路徑, 原因)]。"""
     return [(rel, "另行定義交接欄位或狀態（應呼叫 use/handoff.py）") for rel, text in _files(root)
             if rel.endswith(".py") and rel != HANDOFF_OWNER and HANDOFF_DEF.search(text)]
 

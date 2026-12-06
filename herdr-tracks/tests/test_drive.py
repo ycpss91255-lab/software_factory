@@ -3,7 +3,7 @@ import sys
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 
 

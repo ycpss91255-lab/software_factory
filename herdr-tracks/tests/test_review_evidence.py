@@ -1,12 +1,6 @@
-"""審查發現的重現證據閘門（#306）：以假 reviewer／tester 輸出經 Runner.verify 與 lead.run_issue 測試。
-
-必須修正（blocker、major）的發現要附重現證據（指令、輸出摘要、執行時的 commit SHA，且 SHA 屬於本 PR）才擋；
-缺任一項、SHA 不屬於本 PR、只貼結論沒有指令 → 降為建議，不擋。在 base 上同樣重現的發現記為既有問題，不擋，
-列入最終交接留言待開後續 issue。程式只能檢查欄位與 SHA 歸屬，無法驗證輸出是否真實（列在未涵蓋）。
-"""
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 from test_lead import FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_run import FakeDrive, FakeIO, GOOD_BUILD, SNAP, finding, make, ok  # noqa: E402

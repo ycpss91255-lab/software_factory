@@ -1,10 +1,9 @@
-"""lead 的命令列入口與 verify／fix／cleaner（#164）：全部用假的 herdr_drive、假的 gh、假的 worktree 指令測試，不連 GitHub 與 herdr。"""
 import json
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
@@ -20,7 +19,7 @@ RESOLVED = {
 
 PASS_CHECKS = {
     "spec": [{"id": i, "pass": True, "reason": "ok"} for i in ("requirements_met", "single_event")] + [
-        {"id": "evidence_verified", "pass": True, "reason": "ok", "rerun": {   # 重跑產物（#315）
+        {"id": "evidence_verified", "pass": True, "reason": "ok", "rerun": {
             "red": {"command": "python3 -I -m unittest", "exit_code": 1, "output": "FAILED"},
             "green": {"command": "python3 -I -m unittest", "exit_code": 0, "output": "OK"}}}],
     "standards": [{"id": i, "pass": True, "reason": "ok"} for i in
@@ -38,12 +37,10 @@ SNAP = {"title": "t", "body": GOOD_BODY, "commits": [], "files": [], "comments":
 
 
 class FakeDrive:
-    """假的 herdr_drive：依 name 前綴回傳 (rc, stdout JSON)。記錄每次呼叫的 argv 與任務內容。"""
-
     def __init__(self):
         self.calls = []
         self.tasks = {}
-        self.script = {}   # name 子字串 → list[(rc, obj)]（依序取用，最後一個重複）
+        self.script = {}
 
     def on(self, key, *items):
         self.script[key] = list(items)
@@ -70,8 +67,6 @@ def finding(axis, findings=(), checks=None):
 
 
 class FakeIO:
-    """LeadIO 的最小替身：只提供 lead_run 需要的唯讀 gh 方法。"""
-
     def __init__(self, body=None, snap=None):
         self.body = body if body is not None else GOOD_ISSUE
         self.snap = snap if snap is not None else SNAP
@@ -100,7 +95,7 @@ def make(tmp, **kw):
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
                prune="/t/worktree-prune.sh", add="/t/worktree-add.sh")
     cfg.update(kw)
-    cfg.setdefault("herdr_run", FakeHerdr())   # 每輪重啟（#247）要呼叫 herdr：測試一律用假的，絕不碰真實 herdr
+    cfg.setdefault("herdr_run", FakeHerdr())
     io = cfg.pop("io", None) or FakeIO()
     r = lead_run.Runner(io=io, drive=drive, sh=sh, snapshot=io.pr_snapshot, **cfg)
     return r, drive, cmds
@@ -133,7 +128,7 @@ class ReviewResultTest(unittest.TestCase):
 
     def test_major_finding_returns(self):
         f = {"file": "a.py", "issue": "壞了", "fix": "修", "severity": "major",
-             "repro": {"command": "python3 -I a.py", "output": "KeyError", "sha": "abc1234"}}   # 附本 PR 的重現證據才擋（#306）
+             "repro": {"command": "python3 -I a.py", "output": "KeyError", "sha": "abc1234"}}
         ok_, fb = lead_run.review_result([finding("spec", [f]), finding("standards")], pr_shas=["abc1234def"])
         self.assertFalse(ok_)
         self.assertIn("a.py", fb)
@@ -274,7 +269,7 @@ class VerifyTest(unittest.TestCase):
 
     def test_review_major_returns_feedback(self):
         d = self.happy_drive()
-        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"   # blocker 要附屬於本 PR 的重現證據才擋（#306）
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
         f = {"file": "x.py", "issue": "邏輯錯", "fix": "改", "severity": "blocker",
              "repro": {"command": "python3 -I x.py", "output": "AssertionError", "sha": sha[:7]}}
         d.on("review-spec", ok(finding("spec", [f])))
@@ -297,7 +292,7 @@ class VerifyTest(unittest.TestCase):
         r, d, _ = make(self.tmp, drive=self.happy_drive())
         r.verify(7)
         r.verify(7)
-        t1, t2 = d.tasks["i7-claude-review-spec"], d.tasks["i7-claude-review-spec-r2"]   # 每輪是全新 agent（#247）
+        t1, t2 = d.tasks["i7-claude-review-spec"], d.tasks["i7-claude-review-spec-r2"]
         self.assertEqual((len(t1), len(t2)), (1, 1))
         self.assertNotEqual(t1[0], t2[0])
 
@@ -391,7 +386,7 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(snap["commits"][0]["subject"], "feat: x")
         self.assertEqual(snap["commits"][0]["body"], "本文")
         self.assertEqual(snap["commits"][0]["files"][0]["path"], "a.py")
-        self.assertEqual(snap["comments"], [{"body": "c", "author": None}])   # 作者欄位（#316）；此處假回應沒有 author
+        self.assertEqual(snap["comments"], [{"body": "c", "author": None}])
 
 
 class MainTest(unittest.TestCase):
@@ -444,7 +439,6 @@ class MainTest(unittest.TestCase):
 
 
 class BaseResolveTest(unittest.TestCase):
-    """--base 沒給時取 repo 預設分支（#176）：設定檔 default_branch 優先，其次 gh 查詢，查不到報錯；--base 明確指定則以指定為準。"""
     CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
            '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 

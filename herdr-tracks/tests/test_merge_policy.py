@@ -3,14 +3,13 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 F = {"repo": "o/r", "base": "main"}
 
 
 def make_gh(settings=None, rules=None, classic=None, calls=None):
-    """settings: repo 的 allow_*；rules: ruleset 規則 type 清單；classic: 傳統分支保護 JSON（None 代表沒有）。"""
     def gh(args):
         if calls is not None:
             calls.append(args)

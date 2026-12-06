@@ -1,5 +1,3 @@
-"""init 的 trust 項目（#250）：掛入註冊表，沿用 trust.py 的邏輯與 init 角色的範圍（只信任 ws 與 ws/src）。
-全部用臨時 HOME，不碰真實的 claude／codex／agy 設定。"""
 import json
 import os
 import unittest

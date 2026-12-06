@@ -1,4 +1,3 @@
-"""補建標籤腳本（#237）：只新增、不修改；描述與顏色取自 base；預設 dry-run。全部用假 gh，不連 GitHub。"""
 import json
 import os
 import sys
@@ -6,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import label_sync  # noqa: E402
 
 BASE = "org/base"

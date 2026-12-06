@@ -1,18 +1,17 @@
-"""trust.py 依角色分權（#180）：init 信任工作區根與 src；lead 只管自己 worktree；其他角色不可寫。全部用臨時 HOME。"""
 import json
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import trust  # noqa: E402
 from test_trust import AGY, CLAUDE, mkhome, read, write  # noqa: E402
 
 
 class TrustMainRoleTest(unittest.TestCase):
     def setUp(self):
-        self.ws = os.path.join(_paths.tmpdir(), "proj_ws")   # 寫入前備份放在 <ws>/.herdr-tracks/backups（#389），ws 要可寫
+        self.ws = os.path.join(_paths.tmpdir(), "proj_ws")
 
     def run_main(self, argv):
         out = []
@@ -20,7 +19,6 @@ class TrustMainRoleTest(unittest.TestCase):
         return rc, "\n".join(out)
 
     def test_lead_writes_worktree_and_backs_up(self):
-        """lead 只為 agy 寫 worktree 信任（claude、codex 由 src 涵蓋，#389）；備份放工作區內，不在家目錄。"""
         h = mkhome()
         write(h, AGY, json.dumps({"theme": "x"}))
         rc, _ = self.run_main(["--path", self.ws + "/worktree/1/feat", "--role", "lead", "--ws", self.ws, "--home", h, "--apply"])
@@ -75,7 +73,6 @@ class TrustMainRoleTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
 
     def test_legacy_call_without_role_still_works_as_init(self):
-        """沒給 --role 仍視為 owner（不限路徑），但寫入要 --ws 決定工作區內的備份位置（#389）。"""
         h = mkhome()
         rc, _ = self.run_main(["--path", self.ws, "--home", h, "--apply"])
         self.assertEqual(rc, 2)

@@ -1,5 +1,3 @@
-"""commit 訊息格式檢查與範本（#226）：紅、綠、整理三種 commit 的主旨與必填本文；SHA 引用。
-全部以字串與臨時 repo 測試，不連 GitHub。"""
 import os
 import subprocess
 import sys
@@ -53,7 +51,6 @@ Green: {SHA}
 
 
 def drop(text, marker):
-    """移除含 marker 的那一行，其下一行起到下一個空行為止的內容也移除。"""
     out, skip = [], False
     for ln in text.splitlines():
         if marker in ln:

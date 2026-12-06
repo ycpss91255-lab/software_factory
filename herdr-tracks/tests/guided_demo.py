@@ -1,10 +1,8 @@
-"""引導式設定的示範項目 guided-demo（#252）：只存在於測試，不在內建 init_items.PROVIDERS
-（內建若有「需要使用者回答」的項目，#251 use 預檢會永遠擋下）。測試以 demo_item() 注入。"""
 import os
 import re
 import sys
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import guided  # noqa: E402
 
 

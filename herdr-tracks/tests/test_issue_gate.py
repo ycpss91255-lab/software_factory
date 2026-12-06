@@ -1,4 +1,3 @@
-"""建立前格式檢查接進流程（#228）：lead 啟動前檢查 issue 內文、builder 開 PR 前檢查描述、政策放行檢查指令。"""
 import os
 import sys
 import tempfile
@@ -6,7 +5,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 

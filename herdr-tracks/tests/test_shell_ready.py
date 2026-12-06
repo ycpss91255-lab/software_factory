@@ -1,5 +1,3 @@
-"""shell 就緒才啟動 agent（#361）：初始化指令末尾印唯一標記，畫面出現標記才 agent start；逾時關閉 pane 並回報。
-lead_run 在 herdr_drive 輸出不是 JSON 時附上（遮蔽後的）stderr 尾端。以假 herdr／假 subprocess 驅動，虛擬時鐘模擬 shell 延遲就緒。"""
 import io
 import json
 import os
@@ -11,20 +9,17 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 import lead_run  # noqa: E402
 
-READY_AT = 10.0   # 模擬高負載：shell 10 秒後才就緒
+READY_AT = 10.0
 
 
 class SlowShellHerdr:
-    """虛擬時鐘的假 herdr：pane run 送出的文字立刻回顯在畫面上（tty 回顯）；shell 在 READY_AT 才就緒、執行指令並輸出。
-    wait-output 依畫面內容判定，逾時就推進時鐘並回錯（同真實 herdr 結束碼非 0）。"""
-
     def __init__(self, ready_at=READY_AT, executes=True):
         self.now, self.ready_at, self.executes = 0.0, ready_at, executes
-        self.calls, self.typed = [], []   # typed: (送出時間, 指令文字)
+        self.calls, self.typed = [], []
 
     def sleep(self, s):
         self.now += s
@@ -32,14 +27,13 @@ class SlowShellHerdr:
     def screen(self, at):
         out = [cmd for _, cmd in self.typed]
         if at >= self.ready_at:
-            out.insert(0, "~ > ")   # 提示字元
+            out.insert(0, "~ > ")
             if self.executes:
                 out += [self.printed(cmd) for _, cmd in self.typed]
         return "\n".join(out)
 
     @staticmethod
     def printed(cmd):
-        """模擬 shell 執行初始化指令後的輸出（只認 printf／PowerShell 字串相加兩種標記寫法）。"""
         m = re.search(r"printf '%s%s\\n' (\S+) (\S+)$", cmd)
         if m:
             return m.group(1) + m.group(2)
@@ -109,7 +103,7 @@ class ShellReadyTest(unittest.TestCase):
         for remote in (False, True):
             c = hd.pane_init_cmd("u", "/w", remote=remote, marker="HTRDY_abc123")
             self.assertNotIn("\n", c)
-            self.assertNotIn("HTRDY_abc123", c)   # 回顯的指令本身不能就符合標記
+            self.assertNotIn("HTRDY_abc123", c)
             self.assertEqual(SlowShellHerdr.printed(c), "HTRDY_abc123")
 
     def test_marker_is_fresh_per_launch(self):
@@ -165,7 +159,7 @@ class DriveStderrTest(unittest.TestCase):
         self.assertIn("結束碼 1", msg)
         self.assertIn("timed out waiting for agent startup", msg)
         self.assertNotIn(self.TOKEN, msg)
-        self.assertNotIn("line0\n", msg)   # 只附尾端數行
+        self.assertNotIn("line0\n", msg)
 
     def test_two_tuple_drive_still_supported(self):
         with self.assertRaises(lead_run.DriveFailed) as cm:

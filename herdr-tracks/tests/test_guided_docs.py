@@ -1,4 +1,3 @@
-"""references/init-settings.md 同步（#252）：引導式設定的流程、題目註冊介面、強制點與結束碼；舊的「由 #252 實作」說法要移除。"""
 import os
 import unittest
 

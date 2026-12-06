@@ -1,4 +1,3 @@
-"""核准政策的接線（#205）：啟動參數、policy 禁止手動 send-keys、lead 的稽核段落、blocked 時給 lead 的指令。"""
 import json
 import os
 import sys
@@ -7,7 +6,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
@@ -28,7 +27,6 @@ class StartArgsTest(unittest.TestCase):
         self.assertEqual(a[a.index("--add-dir") + 1], "/ws/src/.git")
 
     def test_agy_gets_add_dir_for_box(self):
-        # agy 1.5.25 起有 --add-dir（可重複）：builder 寫 <ws>/.box 不再跳「outside workspace」核准畫面（#410）
         a = herdr_drive.start_args("agy", "n", add_dirs=["/ws/src/.git", "/ws/.box"])
         self.assertEqual(a, ["--add-dir", "/ws/src/.git", "--add-dir", "/ws/.box"])
 
@@ -85,7 +83,7 @@ class PolicyDeniesManualKeysTest(unittest.TestCase):
 
     def test_other_herdr_commands_still_allowed(self):
         pol = policy.load()
-        ctx = {**self.CTX, "issue": "1"}   # herdr 指令的範圍由 HERDR_TRACKS_ISSUE 約定判定（#254）
+        ctx = {**self.CTX, "issue": "1"}
         v, _ = policy.decide_command(pol, "lead", "herdr agent list", ctx, ctx["worktree"])
         self.assertEqual(v, "allow")
 
@@ -164,7 +162,7 @@ class RunnerWiringTest(unittest.TestCase):
         self.assertEqual(r.audit_file, os.path.join(r.box, "approvals-7.jsonl"))
         io = test_lead_run.FakeIO()
         r.bind(io)
-        self.assertEqual(io.audit_section(7), "")   # 沒有紀錄檔 → 空字串
+        self.assertEqual(io.audit_section(7), "")
 
 
 class MainOutputTest(unittest.TestCase):

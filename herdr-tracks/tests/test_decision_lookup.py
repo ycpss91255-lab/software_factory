@@ -1,8 +1,3 @@
-"""問使用者之前先查已決議內容（#377）：decisions.py lookup 搜尋 skill references/、已關閉 issue 與決策留言；
-relay_to_user 轉給使用者的問題必須附 lookup 結果（「已查：…」），沒有、空的、或與問題沒有關鍵字交集就拒絕。
-
-抓得到：漏搜 references 或已關閉 issue、缺 lookup 結果仍送出、空的「已查」、lookup 與問題無關鍵字交集。
-抓不到：語意相近但用詞不同的決議、查詢是否用對關鍵字。"""
 import io
 import json
 import os
@@ -11,7 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import decisions  # noqa: E402
 import forge_state  # noqa: E402
@@ -133,7 +128,7 @@ class RelayLookupTest(unittest.TestCase):
     def test_bypass_empty_lookup_is_refused(self):
         for lk in ({}, looked(keywords=()), looked(keywords=("  ",)), {"keywords": ["紅綠分開"], "hits": []},
                    dict(looked(), sources={"references": 0, "issues": 10}), dict(looked(), sources={"references": 3}),
-                   dict(looked(), sources={"references": 3, "issues": 0})):   # 以空的 issue 快照跳過已關閉 issue
+                   dict(looked(), sources={"references": 3, "issues": 0})):
             with self.subTest(lk=lk):
                 with self.assertRaises(ValueError):
                     coordinator.relay_to_user(f"ready-for-human #7 {URL}", question=self.Q, lookup=lk)
@@ -144,7 +139,7 @@ class RelayLookupTest(unittest.TestCase):
 
     def test_needs_coordinator_without_question_stays_internal(self):
         self.assertIn(coordinator.COORDINATOR_ASK, coordinator.relay_to_user(f"needs-coordinator #7 {URL}"))
-        with self.assertRaises(ValueError):   # contract 決定不了、轉給使用者時同樣要附 lookup
+        with self.assertRaises(ValueError):
             coordinator.relay_to_user(f"needs-coordinator #7 {URL}", question=self.Q)
 
     def test_cli_relay_refuses_without_matching_lookup(self):

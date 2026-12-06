@@ -1,10 +1,9 @@
-"""label 詞彙（#237）：上報原因 → 標籤的單一對應表、舊標籤相容讀取、lead 依原因套用。全部用假 io，不連 GitHub。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead  # noqa: E402
 import report  # noqa: E402
 from test_lead import BAD, OK, FakeIO  # noqa: E402

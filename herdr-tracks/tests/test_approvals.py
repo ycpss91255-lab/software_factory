@@ -1,5 +1,3 @@
-"""核准提示處理（#205）：lead 只能依 policy.decide_command／decide_path 判定，沒有無條件批准的路徑，且每次都留稽核紀錄。
-全部以假 pane 與假 herdr 測試，不連真實 herdr。"""
 import io
 import json
 import os
@@ -10,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive  # noqa: E402
 import policy  # noqa: E402
@@ -44,8 +42,6 @@ CLAUDE_TRUST_SCREEN = """Quick safety check: Is this a project you created or on
 
 
 class FakeHerdr:
-    """記錄呼叫；pane read 回傳 screen；agent list 回傳一個 agent。"""
-
     def __init__(self, screen):
         self.screen, self.calls = screen, []
 
@@ -104,7 +100,6 @@ class DecideTest(unittest.TestCase):
         self.assertIn("push", why)
 
     def test_uncovered_non_major_rejected_major_escalates(self):
-        # #305：非重大（對外讀取、無法判定）送 esc 讓 agent 自行改做法；只有重大清單上報
         self.assertEqual(self.d("curl -sI https://example.com")[0], "reject")
         self.assertEqual(self.d("sudo ls")[0], "escalate")
 
@@ -181,7 +176,6 @@ class HandleTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.audit))
 
     def test_never_sends_permanent_approval_keys(self):
-        """永遠允許（codex 的 p、claude 的 1、2）與 Enter 在任何情況都不送出。"""
         for scr, kind in ((CODEX_SCREEN.format(cmd="python3 -m unittest"), "codex"),
                           (CODEX_SCREEN.format(cmd="git push origin main"), "codex"),
                           (CLAUDE_READ_SCREEN.format(path="/w/demo_ws/src/a"), "claude"),
@@ -212,13 +206,12 @@ class SendGuardTest(unittest.TestCase):
         self.assertEqual(h.keys(), [])
 
     def test_send_keys_only_in_approvals_module(self):
-        """沒有無條件批准的程式路徑：其他 tools 的原始碼不得自己送 send-keys。"""
         for fn, path in _paths.code_files():
             if fn == "approvals.py":
                 continue
             src = open(path, encoding="utf-8").read()
             code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
-            if fn == "herdr_drive.py":   # 唯一例外（#356）：prompt_agent 送訊息前清空輸入框，只送 CLEAR_INPUT_KEY
+            if fn == "herdr_drive.py":
                 self.assertEqual(code.count("send-keys"), 1, "herdr_drive 只有 prompt_agent 可以送按鍵")
                 self.assertEqual(set(herdr_drive.CLEAR_INPUT_KEY.values()), {"ctrl+u"})
                 continue

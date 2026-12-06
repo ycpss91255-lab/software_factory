@@ -1,4 +1,3 @@
-"""coordinator 的命令列入口（#164）：dispatch、status、watch、report。以假的 herdr 與假的 launcher 測試。"""
 import io
 import json
 import os
@@ -6,7 +5,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import coordinator  # noqa: E402
 import report  # noqa: E402
@@ -35,7 +34,7 @@ class Env(unittest.TestCase):
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
         self.state = os.path.join(self.tmp, "s.json")
-        complete_marker(self.tmp)                      # 啟動前須 init 完成（#251）：預設的 ws 都有完整標記
+        complete_marker(self.tmp)
         complete_marker(self.tmp + "/p_ws")
 
 
@@ -76,8 +75,6 @@ class DispatchTest(Env):
 
 
 class ReportTest(Env):
-    """report --line 已移除（#371）：lead 不回傳 coordinator，任何回報行都拒絕、不動狀態表、不關閉。"""
-
     def test_report_lines_are_refused_and_table_untouched(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
@@ -153,8 +150,6 @@ class SourceTest(unittest.TestCase):
 
 
 class DispatchPassThroughTest(Env):
-    """#169：branch-type 與 no-behavior 要傳給 lead_run.py，純文件 issue 才不會用 feat 且要求 Test seams。"""
-
     def _cmd(self, extra):
         seen = {}
 
@@ -183,8 +178,6 @@ class DispatchPassThroughTest(Env):
 
 
 class FakeHerdr:
-    """記錄呼叫的假 herdr；agent／tab 清單可預設。"""
-
     def __init__(self, agents=(), tabs=()):
         self.calls = []
         self.agents, self.tabs = list(agents), list(tabs)
@@ -268,8 +261,6 @@ class DispatchFailureTest(Env):
 
 
 class ScreenHerdr(FakeHerdr):
-    """pane read 回傳預設畫面；記錄 read 與 close 的順序。"""
-
     def __init__(self, screen="", **kw):
         super().__init__(**kw)
         self.screen = screen
@@ -283,7 +274,6 @@ class ScreenHerdr(FakeHerdr):
 
 
 class DispatchClassifyTest(Env):
-    """啟動失敗時先讀 pane，用 classify_block 歸類實際原因（#177）。"""
     ARGV = DispatchFailureTest.ARGV
     argv = DispatchFailureTest.argv
     failing = DispatchFailureTest.failing

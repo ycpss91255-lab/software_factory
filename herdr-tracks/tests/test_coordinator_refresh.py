@@ -1,5 +1,3 @@
-"""coordinator 狀態表隨 lead 結束更新（#187、#371）：結論只來自 forge（注入的假 forge），herdr 的 lead 狀態只判斷
-進行中與異常；lead 畫面上的回報行不再採信。以假 herdr 測試。"""
 import io
 import json
 import os
@@ -7,15 +5,13 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
 
 
 class FakeHerdr:
-    """agent list／agent read／agent wait 的假 herdr；記下所有 argv 供檢查。"""
-
     def __init__(self, agents=None, read_out=None, read_rc=0, list_rc=0, wait=None):
         self.agents, self.read_out, self.read_rc, self.list_rc, self.wait = agents or [], read_out, read_rc, list_rc, wait
         self.calls = []
@@ -72,7 +68,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(coordinator.refresh(7, h, None, t, 200), "abnormal")
         self.assertEqual(t.rows[7]["state"], "疑似異常")
         self.assertEqual(t.pop_notification(), "#7 疑似異常")
-        coordinator.refresh(7, h, None, t, 300)   # 再刷新不重複通知
+        coordinator.refresh(7, h, None, t, 300)
         self.assertIsNone(t.pop_notification())
 
     def test_report_for_another_issue_is_ignored(self):

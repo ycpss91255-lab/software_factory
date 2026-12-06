@@ -1,4 +1,3 @@
-"""init 與 use 共用的契約（#287）：必備項目表與 init 註冊表一致，版本比較與標記讀取唯讀。"""
 import os
 import sys
 import tempfile

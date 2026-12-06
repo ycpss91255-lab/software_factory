@@ -1,4 +1,3 @@
-"""gates/ 腳本從 repo 外執行不得 ImportError（#340）：python -I 不含腳本目錄，每支都要自己把目錄加入 sys.path。"""
 import os
 import subprocess
 import sys
@@ -9,7 +8,6 @@ GATES = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 def import_failures(gates_dir):
-    """以 python3 -I 從暫存目錄執行 gates_dir 下每支 .py 的 --help，回傳出現 ImportError 的 (檔名, 輸出)。"""
     bad = []
     with tempfile.TemporaryDirectory() as cwd:
         for name in sorted(f for f in os.listdir(gates_dir) if f.endswith(".py")):

@@ -1,4 +1,3 @@
-"""紅綠閘門的文件判定改為白名單路徑（#315）：執行期資產放進 docs/、改副檔名為 .txt 仍要求紅綠鏈。全部用假 PR 快照。"""
 import os
 import sys
 import unittest

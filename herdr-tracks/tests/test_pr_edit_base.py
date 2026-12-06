@@ -1,11 +1,10 @@
-"""gh pr edit --base（基底不算內容）放行，其他編輯旗標維持禁止（#231）：no_edit_guard hook 與政策檔一致。以子行程餵 hook、以政策判定，不連 GitHub。"""
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 from test_no_edit_guard import run_hook  # noqa: E402
 from test_policy_no_edit import CTX, TOK  # noqa: E402
@@ -29,8 +28,8 @@ BASE_MIXED_DENIED = [
     "gh pr edit 3 --body x --base agent",
 ]
 BASE_NOT_ALLOWED = [
-    "gh issue edit 5 --base agent",   # issue 沒有基底
-    "gh api -X PATCH repos/o/r/pulls/3 -f base=agent",   # 改基底只走 gh pr edit --base
+    "gh issue edit 5 --base agent",
+    "gh api -X PATCH repos/o/r/pulls/3 -f base=agent",
 ]
 
 

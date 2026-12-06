@@ -1,4 +1,3 @@
-"""REFACTOR commit：不新增獨立角色，改為第三種 commit；不得改變行為、不得改測試（#120）。"""
 import os
 import subprocess
 import sys
@@ -6,11 +5,11 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, HERE)
 try:
     import refactor_check as rc  # noqa: E402
-except ImportError:  # 紅燈階段：模組尚未存在，個別測試會各自失敗
+except ImportError:
     rc = None
 
 AUTH = ["-c", "user.name=t", "-c", "user.email=1+t@users.noreply.github.com"]

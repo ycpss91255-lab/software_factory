@@ -1,4 +1,3 @@
-"""worktree 佈局共用規則（#238）：<ws>/worktree/<issue>/<slug>，與 worktree-add.sh 的推導一致；舊的 .worktree/<分支> 仍可定位。"""
 import os
 import subprocess
 import sys
@@ -6,7 +5,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import wtlayout  # noqa: E402
 
 ADD = os.path.abspath(os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
@@ -58,8 +57,6 @@ class PathTest(unittest.TestCase):
 
 
 class ParityWithAddScriptTest(unittest.TestCase):
-    """Python 的推導必須與 worktree-add.sh 完全一致（同一規則的兩個實作）。"""
-
     def test_paths_match_the_script(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws, src, remote = (os.path.join(tmp, "p_ws"), os.path.join(tmp, "p_ws", "src"), os.path.join(tmp, "r.git"))

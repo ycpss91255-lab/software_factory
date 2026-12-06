@@ -1,11 +1,10 @@
-"""預檢：專案符合 <name>_ws/src 加 worktree/<issue>/<slug> 佈局（#105、#238）。全程唯讀。"""
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 G = ["git", "-c", "user.name=t", "-c", "user.email=1+t@users.noreply.github.com", "-c", "init.defaultBranch=main"]
@@ -105,7 +104,7 @@ class LayoutTest(unittest.TestCase):
         layout_rows(self.ws)
         after = subprocess.run([*G, "-C", os.path.join(self.ws, "src"), "status", "--porcelain=v2", "--branch"], capture_output=True, text=True).stdout
         self.assertEqual(before, after)
-        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))  # 不替使用者建立目錄
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
 
 
 class CollectLayoutTest(unittest.TestCase):
@@ -145,8 +144,6 @@ def fake_run(default="agent", token_ok=True, view_ok=True, calls=None):
 
 
 class DefaultBranchTest(unittest.TestCase):
-    """#165：預設分支以設定檔 default_branch 優先，否則以 admin 帳號查 gh repo view；查不到回 None。"""
-
     def test_config_wins_and_no_gh_call(self):
         calls = []
         r = preflight.resolve_default_branch({"workspace": {"default_branch": "agent"}}, fake_run("main", calls=calls))

@@ -1,5 +1,3 @@
-"""隱私掃描：repo 內不得出現內網 IP、登入名稱路徑、真實信箱、Windows 登入名（#95）。
-規則字串以片段組合，避免本檔自己命中。"""
 import os
 import re
 import unittest
@@ -17,7 +15,7 @@ PATTERNS = {
 }
 
 
-SKILLS = os.path.abspath(os.path.join(ROOT, "..", ".agents", "skills"))   # skill 文件搬到 repo 的 .agents/skills（#388），一併掃描
+SKILLS = os.path.abspath(os.path.join(ROOT, "..", ".agents", "skills"))
 
 
 def tracked_files():

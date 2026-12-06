@@ -1,5 +1,3 @@
-"""Spec 審查的重跑須附產物（#315）：evidence_verified 通過時要有紅、綠各一次重跑的指令、退出碼與輸出摘要，缺則不算通過。
-全部用假的 reviewer 輸出與假 PR 快照，不連 GitHub 與 herdr。"""
 import copy
 import os
 import shutil
@@ -108,8 +106,6 @@ class RerunArtifactTest(unittest.TestCase):
 
 
 class VerifyRerunTest(unittest.TestCase):
-    """verify 依 PR 快照判定是否改到行為：改到行為才要求重跑產物，純文件 PR 不要求。"""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)

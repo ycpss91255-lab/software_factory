@@ -1,5 +1,3 @@
-"""init/init.py 命令列（#250）：預設 dry-run；--apply 必須搭配明確同意 --yes，缺少就拒絕並附修正範例；
-重跑冪等；ws 在 git 工作樹內拒絕。以子行程執行，驗證腳本入口與結束碼。"""
 import json
 import os
 import subprocess
@@ -20,7 +18,7 @@ class CliTest(WsCase):
 
     def test_default_is_dry_run_listing_every_item_and_writes_nothing(self):
         before = snapshot(self.tmp)
-        out = self.go(expect=3)       # 無 TTY：只 dry-run，有缺少的項目結束碼 3（#275）
+        out = self.go(expect=3)
         self.assertEqual(snapshot(self.tmp), before)
         for name in ("trust", "issue-pr-templates"):
             self.assertIn(name, out)

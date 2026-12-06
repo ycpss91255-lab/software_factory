@@ -1,10 +1,9 @@
-"""#402：必要的 Claude Code hook 由 repo 的 .claude/settings.json 提供；預檢只看專案設定，不看全域。"""
 import json
 import os
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 
 HOOK = "必要 hook：gh_explicit_account.py"

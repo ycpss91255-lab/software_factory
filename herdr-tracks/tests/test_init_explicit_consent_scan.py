@@ -1,11 +1,9 @@
-"""explicit_consent 掃描（#290）：註冊表與原始碼中所有「同意詞型」的題目與項目都必須設 explicit_consent=True，
-忘了設就失敗，才不會有人新增高風險同意卻被 Enter 預設放行。同意詞型：名稱、id、鍵、提示或驗證函式提到 consent、agree、PHRASE、同意詞。"""
 import ast
 import os
 import re
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init  # noqa: E402
 import guided  # noqa: E402
 

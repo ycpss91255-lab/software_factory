@@ -1,6 +1,3 @@
-"""Enter 預設的 CLI 與真 pty 端到端（#290）：真 TTY 的 Enter 採 y、n、s、亂打重問、最終確認 Enter、高風險 Enter 被拒；
-agent 環境與非 TTY 仍被拒；--apply --yes 規則不變。以子行程執行 run_with_enter_demo.py（內建程式沒有注入入口）。
-預設流程改為一次確認（#400）後，逐項流程的測試先輸入 e（ITEMWISE）進入逐項流程，斷言不變。"""
 import os
 import pty
 import select
@@ -12,7 +9,7 @@ import unittest
 from init_helpers import WsCase, snapshot
 
 TOOL = os.path.join(os.path.dirname(__file__), "run_with_enter_demo.py")
-ITEMWISE = "e\n"        # 一次確認畫面（#400）輸入 e 進入逐項流程
+ITEMWISE = "e\n"
 
 
 def env_with(extra=None):
@@ -22,7 +19,6 @@ def env_with(extra=None):
 
 
 def run_pty(args, text, env=None, timeout=30):
-    """在真實 pty 內執行：stdin 與 stdout 都是 TTY；輸入一次寫入（tty 緩衝）。回傳 (結束碼, 輸出)。"""
     master, slave = pty.openpty()
     p = subprocess.Popen([sys.executable, "-I", TOOL, *args], stdin=slave, stdout=slave, stderr=slave,
                          env=env_with(env), close_fds=True)
@@ -87,7 +83,7 @@ class PtyTest(Base):
         self.assertEqual(rc, 3, out)
         self.assertNotIn("press Enter to use it", out)
         self.assertEqual(snapshot(self.tmp), before)
-        rc, out = run_pty(self.args("enter-hard"), "\n\ns\n")           # Enter 被拒重問，最後跳過；不寫入
+        rc, out = run_pty(self.args("enter-hard"), "\n\ns\n")
         self.assertEqual(rc, 3, out)
         self.assertFalse(self.has("enter_hard.txt"))
         rc, out = run_pty(self.args("enter-risky"), "i-agree\n" + ITEMWISE + "i-agree\n\n")

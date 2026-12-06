@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 import test_preflight as tp  # noqa: E402
 
@@ -36,7 +36,7 @@ class TrustCheckTest(unittest.TestCase):
                       agy=json.dumps({"trustedWorkspaces": [WS]}))
         rows = rows_for(h)
         self.assertEqual([r[0] for r in rows], [True, True, True])
-        self.assertEqual([r[1] for r in rows], ["資料夾信任：agy", "資料夾信任：claude", "資料夾信任：codex"])   # 依名稱排序
+        self.assertEqual([r[1] for r in rows], ["資料夾信任：agy", "資料夾信任：claude", "資料夾信任：codex"])
 
     def test_untrusted_fails_with_init_fix(self):
         rows = rows_for(home_with())

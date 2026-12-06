@@ -1,10 +1,9 @@
-"""預檢的 SSH 私鑰檢查（#199）：登入成功時不判失敗，ssh_key 可省略。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import test_preflight as tp  # noqa: E402  （同時載入隱藏設定檔的 hook 替身）
+import test_preflight as tp  # noqa: E402
 preflight = tp.preflight
 
 SAVED = [{"label": "Win", "enabled": True}]

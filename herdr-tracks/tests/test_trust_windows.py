@@ -1,11 +1,10 @@
-"""#198：trust.py 在 Windows 的輸出編碼與路徑 key 形式。測試全用臨時 HOME，不碰真實設定檔。"""
 import json
 import os
 import subprocess
 import sys
 import unittest
 
-import _paths  # noqa: F401  (#385: tmpdir 與測試隔離)
+import _paths  # noqa: F401
 
 TOOLS = os.path.join(os.path.dirname(__file__), "..", "shared")
 sys.path.insert(0, TOOLS)
@@ -33,8 +32,6 @@ def read(home, rel):
 
 
 class StdoutEncodingTest(unittest.TestCase):
-    """cp950 的 stdout 印 ✓／✗ 會 UnicodeEncodeError（成功路徑也會）。"""
-
     def run_cli(self, args, enc="cp950"):
         env = dict(os.environ, PYTHONIOENCODING=enc)
         return subprocess.run([sys.executable, os.path.join(TOOLS, "trust.py")] + args,

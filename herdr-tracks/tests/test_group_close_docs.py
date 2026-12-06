@@ -1,4 +1,3 @@
-"""agent 整組關閉的文件（#233）：收尾順序、例外（blocked、needs-decision、放棄 issue）、退回修正沿用同一個 builder、不做階段性關閉。"""
 import os
 import unittest
 

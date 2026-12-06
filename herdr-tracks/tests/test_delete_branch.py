@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 import test_preflight as tp  # noqa: E402
 
@@ -13,7 +13,6 @@ NAME = "merge 後自動刪除分支"
 
 
 def make_gh(body=None, rc=0, calls=None):
-    """body: repos/o/r 的 JSON（dict）；rc 非 0 代表讀不到。"""
     def gh(args):
         if calls is not None:
             calls.append(args)
@@ -42,7 +41,7 @@ class DeleteBranchTest(unittest.TestCase):
         self.assertIn("預檢不會修改", r[3])
 
     def test_missing_key_is_undeterminable_not_failure(self):
-        r = row_of(body={"allow_merge_commit": True})   # 權限不足時 API 不回這個欄位
+        r = row_of(body={"allow_merge_commit": True})
         self.assertTrue(r[0])
         self.assertIn("無法判定", r[2])
 
@@ -54,7 +53,7 @@ class DeleteBranchTest(unittest.TestCase):
     def test_only_get_calls(self):
         calls = []
         row_of(body={"delete_branch_on_merge": False}, calls=calls)
-        self.assertEqual(calls, [["api", "repos/o/r"]])   # 單一 GET，沒有 -X、沒有 -f／-F
+        self.assertEqual(calls, [["api", "repos/o/r"]])
 
 
 class CollectWiringTest(unittest.TestCase):

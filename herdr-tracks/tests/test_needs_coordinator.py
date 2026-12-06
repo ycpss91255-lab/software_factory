@@ -1,9 +1,3 @@
-"""needs-coordinator（#367）：lead_run 內建停止點改標 needs-coordinator，ready-for-human 只留給真正需要人的事。
-
-抓得到：內建停止點（達上限、head 未變、驅動失敗、重啟失敗）仍標 ready-for-human、重大清單誤標 needs-coordinator、
-needs-coordinator 的通知寫成需要人處理、lead_run 新增停止點卻沒有指定原因。抓不到：coordinator 的判斷品質、通知送達。
-全部用假 io 與假 herdr，不連 GitHub。
-"""
 import ast
 import json
 import os
@@ -12,7 +6,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
@@ -42,8 +36,6 @@ def escalated_label(res, fails=0):
 
 
 class ReasonLabelTest(unittest.TestCase):
-    """原因 → 標籤對照（純函式）。"""
-
     def test_coordinator_decision_maps_to_needs_coordinator(self):
         self.assertEqual(report.REASON_LABELS["coordinator_decision"], COORD)
         self.assertEqual(report.label_for(esc(kind="coordinator_decision")), COORD)
@@ -72,8 +64,6 @@ class ReasonLabelTest(unittest.TestCase):
 
 
 class NotifyTextTest(unittest.TestCase):
-    """通知文字組裝：needs-coordinator 不寫成需要人處理。"""
-
     def test_lead_notify_line_carries_the_label(self):
         self.assertEqual(report.format_notify(esc(kind="coordinator_decision")), f"{COORD} #7 {URL}")
 
@@ -85,7 +75,7 @@ class NotifyTextTest(unittest.TestCase):
         self.assertIn(URL, text)
 
     def test_ready_for_human_relay_is_unchanged(self):
-        lookup = {"keywords": ["權限"], "sources": {"references": 3, "issues": 5}, "hits": []}   # #377：須附 lookup 結果
+        lookup = {"keywords": ["權限"], "sources": {"references": 3, "issues": 5}, "hits": []}
         self.assertIn("需要你處理", coordinator.relay_to_user(f"{HUMAN} #7 {URL}", question="需要 repo 權限", lookup=lookup))
 
     def test_handoff_next_step_does_not_ask_a_human(self):
@@ -96,8 +86,6 @@ class NotifyTextTest(unittest.TestCase):
 
 
 class LeadStopPointTest(unittest.TestCase):
-    """lead 的停止點：達上限標 needs-coordinator；builder 自己回報的阻礙（可能是登入、權限）仍是 ready-for-human。"""
-
     def test_failures_over_the_limit_are_needs_coordinator(self):
         a = lead.judge(BAD, 3, max_failures=3)
         self.assertEqual(a["escalation"]["kind"], "coordinator_decision")
@@ -106,7 +94,6 @@ class LeadStopPointTest(unittest.TestCase):
         self.assertEqual(labels(io), [COORD])
 
     def test_an_unexpected_exception_is_needs_coordinator(self):
-        """未預期的例外是工具缺陷，由 coordinator 分流，不交給人（#367）。"""
         class Boom(LeadFakeIO):
             def verify(self, issue):
                 raise RuntimeError("boom")
@@ -122,8 +109,6 @@ class LeadStopPointTest(unittest.TestCase):
 
 
 class RunnerStopPointTest(unittest.TestCase):
-    """lead_run 的內建停止點：驅動失敗、重啟失敗、head 未變。"""
-
     def setUp(self):
         self.tmp = _paths.tmpdir()
 
@@ -155,7 +140,7 @@ class RunnerStopPointTest(unittest.TestCase):
 
     def test_head_unchanged_after_fix_is_needs_coordinator(self):
         p = returned_once()
-        p.s.drive.on("builder", ok(GOOD_BUILD))   # builder 回報修正完成，但 head 不變
+        p.s.drive.on("builder", ok(GOOD_BUILD))
         res = p.process()
         self.assertEqual(res["status"], "blocked")
         self.assertIn(("label", COORD), p.io.log)
@@ -170,9 +155,6 @@ class RunnerStopPointTest(unittest.TestCase):
 
 
 def reasonless_stops(source):
-    """lead_run 的停止點必須指定原因：回傳違規行號。
-    規則：含 "blocker" 鍵的 dict 字面值必須同時有 "reason" 鍵（值為 None 的初始值除外）；
-    ctx["blocker"] 只能在 Runner._hold 內指定。"""
     bad = []
     tree = ast.parse(source)
     holders = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "_hold" for n in ast.walk(f)}
@@ -185,7 +167,7 @@ def reasonless_stops(source):
                     bad.append(node.lineno)
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
         flat = []
-        while targets:   # 拆開 a, b = … 的多重指定
+        while targets:
             t = targets.pop()
             targets += t.elts if isinstance(t, (ast.Tuple, ast.List)) else []
             flat.append(t)
@@ -197,8 +179,6 @@ def reasonless_stops(source):
 
 
 class StopPointsNeedAReasonTest(unittest.TestCase):
-    """強制方式：lead_run 每個停止點都要指定原因（程式掃描）。"""
-
     def test_every_stop_point_in_lead_run_names_its_reason(self):
         with open(LEAD_RUN, encoding="utf-8") as f:
             self.assertEqual(reasonless_stops(f.read()), [])
@@ -221,8 +201,6 @@ class StopPointsNeedAReasonTest(unittest.TestCase):
 
 
 class StatusLabelExclusivityTest(unittest.TestCase):
-    """needs-coordinator 是狀態標籤：與 ready-for-human 互斥，缺標籤時沿用既有的先建立再重試。"""
-
     def test_needs_coordinator_replaces_ready_for_human_in_one_edit(self):
         r = FakeRun()
         r.on("gh", "issue", "view", out=json.dumps([HUMAN]))
@@ -243,13 +221,11 @@ class StatusLabelExclusivityTest(unittest.TestCase):
 
 
 class CoordinatorStateTest(unittest.TestCase):
-    """coordinator 狀態表（dashboard 照原樣顯示）分開顯示 needs-coordinator 與 ready-for-human，兩者都整組保留。"""
-
     def test_the_two_labels_get_distinct_kept_states(self):
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.dispatched(8, 1)
-        t.on_forge(7, {"kind": COORD, "handoff_url": URL}, 2)   # forge 的上報標籤（#371）
+        t.on_forge(7, {"kind": COORD, "handoff_url": URL}, 2)
         t.on_forge(8, {"kind": HUMAN, "handoff_url": URL}, 2)
         s7, s8 = t.rows[7]["state"], t.rows[8]["state"]
         self.assertNotEqual(s7, s8)
@@ -284,8 +260,6 @@ class CoordinatorStateTest(unittest.TestCase):
 
 
 class DashboardShowsBothTest(test_dashboard.Base):
-    """forge 上是上報標籤時（#371），看板（coordinator.refresh）也分開顯示兩種狀態，不被 herdr 狀態蓋成進行中。"""
-
     def board(self, line):
         h = test_dashboard.FakeHerdr()
         self.tick(h, 1100)

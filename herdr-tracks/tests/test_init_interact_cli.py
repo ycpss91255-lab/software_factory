@@ -1,9 +1,3 @@
-"""init.py 命令列的同意來源（#275）：同意只能來自終端機。
-- 有 TTY（stdin 與 stdout 皆是）且非 agent 環境：不帶旗標進入互動模式（真 pty 端到端）
-- 無 TTY：只 dry-run 並列待回答清單，結束碼 3，管線輸入被忽略
-- --apply／--yes 只保留給非互動腳本：HERDR_TRACKS_AGENT 下一律結束碼 2（附原因與正確做法），旗標縮寫也不能繞過
-以子行程執行 run_with_demo.py init（注入示範項目 guided-demo；內建程式沒有注入入口）。
-預設流程改為一次確認（#400）後，逐項流程的 pty 測試先以 ITEMWISE（Enter 採用示範題建議值、再輸入 e）進入逐項流程，斷言不變。"""
 import json
 import os
 import pty
@@ -16,7 +10,7 @@ import unittest
 from init_helpers import WsCase, snapshot
 
 TOOL = os.path.join(os.path.dirname(__file__), "run_with_demo.py")
-ITEMWISE = "\ne\n"      # 一次確認畫面（#400）：Enter 採用建議值，e 進入逐項流程
+ITEMWISE = "\ne\n"
 
 
 def env_with(extra=None):
@@ -26,7 +20,6 @@ def env_with(extra=None):
 
 
 def run_pty(args, text, env=None, timeout=30):
-    """在真實 pty 內執行 init.py：stdin 與 stdout 都是 TTY；輸入一次寫入（tty 緩衝）。回傳 (結束碼, 輸出)。"""
     master, slave = pty.openpty()
     p = subprocess.Popen([sys.executable, "-I", TOOL, "init", *args], stdin=slave, stdout=slave, stderr=slave,
                          env=env_with(env), close_fds=True)
@@ -83,7 +76,7 @@ class AgentFlagRefusalTest(Base):
             p = self.go(*flags, env={"HERDR_TRACKS_AGENT": "1"})
             self.assertEqual(p.returncode, 2, flags)
         for flags in (["--app", "--ye"], ["--apply", "--y"]):
-            self.assertEqual(self.go(*flags).returncode, 2, flags)         # 縮寫一律不認得，連非 agent 也一樣
+            self.assertEqual(self.go(*flags).returncode, 2, flags)
         self.assertEqual(snapshot(self.tmp), before)
 
     def test_agent_env_unset_zero_or_false_is_not_an_agent_so_scripts_still_work(self):
@@ -153,7 +146,7 @@ class PtyEndToEndTest(Base):
             self.assertEqual(json.load(f)["value"], "my-ws")
         self.assertEqual({k: v["state"] for k, v in self.marker().items()}, {"trust": "done", "guided-demo": "done"})
         before = snapshot(self.tmp)
-        rc, out = run_pty(self.args(), "")                       # 重跑：不問、不變
+        rc, out = run_pty(self.args(), "")
         self.assertEqual(rc, 0, out)
         self.assertEqual(snapshot(self.tmp), before)
 

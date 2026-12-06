@@ -1,12 +1,8 @@
-"""builder 的 commit 只經 commit_tdd.py（#303）：多行 git commit -m 在核准畫面會被截斷成「[… 16 lines]」，
-approvals 看不到完整指令只能上報。政策對 builder 的直接 git commit（-m、-F、--amend、串接、包在 bash -c 裡）一律拒絕並指向腳本；
-腳本只收 --worktree 與 --message-file，夾帶旗標或以環境變數前綴改身分都拒絕；拒絕理由的指引在 approvals 截短的 120 字內。
-lead 等其他角色的 git commit 與提到這些字的訊息不受影響。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, os.path.dirname(__file__))
 import approvals  # noqa: E402
 import policy  # noqa: E402
@@ -24,7 +20,6 @@ ALLOWED = [
     f"git add herdr-tracks/use/a.py && {SCRIPT}",
     f"cd {WT} && git add a.py b.py && {SCRIPT}",
 ]
-# Pilot 7 的實際畫面：codex 把多行 -m 摺成「[… 16 lines]」，引號不平衡
 PILOT = ("git commit -m 'test(policy): red — 拒絕 sed -i（#303）' -m '指令：\n"
          "  python3 -I -m unittest discover -s herdr-tracks/tests\n[… 16 lines]")
 RAW_COMMIT = [
@@ -61,7 +56,7 @@ SCRIPT_EXTRA = [
     f"GIT_AUTHOR_EMAIL=x {SCRIPT}",
     f"env GIT_AUTHOR_NAME=x {SCRIPT}",
 ]
-MENTIONS = [   # 角色 lead：提到 git commit／commit_tdd.py 的訊息與唯讀查詢不被誤擋
+MENTIONS = [
     'git commit -m "docs: builder 改用 commit_tdd.py，不直接 git commit --amend（#303）"',
     "git commit -m x",
     "git log --oneline --grep 'git commit'",
@@ -112,8 +107,6 @@ class CommitPolicyTest(unittest.TestCase):
 
 
 class PilotApprovalTest(unittest.TestCase):
-    """Pilot 7 的截斷畫面走 approvals.handle：拒絕送 esc（不上報），依據保留腳本指引。"""
-
     def handle(self, cmd):
         h = FakeHerdr(CODEX_SCREEN.format(cmd=cmd))
         return approvals.handle(policy.load(), "builder", "codex", "i7-codex-builder", CTX, WT, h, None), h.keys()

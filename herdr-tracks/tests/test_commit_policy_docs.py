@@ -1,5 +1,3 @@
-"""文件與政策同步（#303）：rules.md、boundaries.md、lead.md、gates.md 改寫 builder 的 commit 方式（commit_tdd.py，
-訊息檔在 <ws>/.box、先過 commit_lint），並寫明 sed -i／perl -i、改寫 worktree 檔案與輸出到 /tmp 被拒絕、改用 apply_patch 與 <ws>/.box。"""
 import os
 import unittest
 

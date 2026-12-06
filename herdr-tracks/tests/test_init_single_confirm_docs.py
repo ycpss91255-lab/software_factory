@@ -1,5 +1,3 @@
-"""一次確認的文件（#400）：init-settings.md 互動模式章節、install.md 與 SKILL.md 說明預設是一次確認（全部套用？[y/N]），
-e 進入逐項流程，數值在同一輪回答，衝突與手動項目不算在全部套用裡。"""
 import os
 import unittest
 

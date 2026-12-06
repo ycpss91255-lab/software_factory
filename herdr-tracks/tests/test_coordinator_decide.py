@@ -1,12 +1,6 @@
-"""coordinator 的決定要記錄到 issue／PR（#377）：使用者與 coordinator 在對話中討論，決定後由 coordinator 以 decide
-記錄到相關 issue／PR，標明實際決定者（owner 或 coordinator）；--decision 轉給 lead 的決定預設標成 coordinator 決定，
-只有明確 --decided-by owner 才標成 owner 決定。
-
-抓得到：標題或角色錯誤、缺依據、沒指定就標成 owner、決定改了卻沿用審查結果。
-抓不到：GitHub 寫入延遲、標成 owner 的決定是否真的來自使用者。"""
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import decisions  # noqa: E402
 import lead_run  # noqa: E402
@@ -17,8 +11,6 @@ URL = "https://github.com/o/r/issues/7"
 
 
 class FakeIO:
-    """記下留言；issue_comment_records 回預設的留言（作者與內文）。"""
-
     def __init__(self, records=(), user=LEAD):
         self.records = list(records)
         self.gh_user = user
@@ -60,7 +52,6 @@ class CoordinatorCommentTest(unittest.TestCase):
                     decisions.coordinator_comment(kind, "依 contract", "合併", "2026-12-05")
 
     def test_coordinator_authority(self):
-        """沿用既有權限表（#121：seam 變更由 admin 同意）：coordinator 只能 approve、reject、return。"""
         for kind in ("approve", "reject", "return"):
             self.assertTrue(decisions.can_decide("coordinator", kind), kind)
         for kind in ("skip", "scope_change", "seam_change", "destructive", "merge"):
@@ -77,7 +68,6 @@ class CoordinatorCommentTest(unittest.TestCase):
                 self.assertTrue(io.posted[0][2].startswith("owner 決定（"))
 
     def test_marker_matches_the_forwarded_decision(self):
-        """decide 與 --decision 轉給 lead 的同一段文字用同一個標記，lead 不會重貼。"""
         body = decisions.coordinator_comment("approve", "依 contract", "允許改用 docker run", "2026-12-05")
         self.assertIn(decisions.marker(decisions.coordinator_id("允許改用 docker run")), body)
 
@@ -170,8 +160,6 @@ class LeadRunCommandTest(unittest.TestCase):
 
 
 class DecisionKeyTest(unittest.TestCase):
-    """決定綁進輪次（#358）：標記改成 coordinator- 之後，coordinator 的決定同樣要讓同一個 head 重開審查。"""
-
     def test_coordinator_decision_changes_the_key(self):
         c = [(1, decisions.coordinator_id("只改 PR 對照表"), "coordinator 決定：只改 PR 對照表")]
         self.assertIsNotNone(rr.decision_key(c))

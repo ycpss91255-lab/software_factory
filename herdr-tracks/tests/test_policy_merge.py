@@ -1,9 +1,8 @@
-"""合併只允許 lead_run 內部呼叫與 admin（#254）：agent 角色（含 lead、supervisor 的 Bash）一律 deny。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}

@@ -1,9 +1,8 @@
-"""只有 admin 可以關閉 issue 與 PR（#254）：gh pr close、gh issue close 與 gh api 以 state 關閉，其他角色一律 deny。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}

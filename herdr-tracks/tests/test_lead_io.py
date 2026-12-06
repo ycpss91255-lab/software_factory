@@ -1,11 +1,10 @@
-"""lead 的真實 io（#151）：以假的 gh 與假的 herdr 測試，不連 GitHub、不連 herdr。"""
 import json
 import os
 import sys
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import lead_io  # noqa: E402
 import report  # noqa: E402
 
@@ -14,8 +13,6 @@ REPO = "org/repo"
 
 
 class FakeRun:
-    """依指令前綴回傳預先設定的 (rc, out)；記錄每次的 (cmd, env 中的 GH_TOKEN)。"""
-
     def __init__(self, user="lead-acct", token=SECRET):
         self.calls = []
         self.rules = []
@@ -24,7 +21,7 @@ class FakeRun:
     def on(self, *prefix, rc=0, out="", seq=None):
         self.rules.append({"prefix": list(prefix), "rc": rc, "out": out, "seq": list(seq) if seq else None})
 
-    def __call__(self, cmd, env=None, stdin=None):   # stdin：留言內文改經 stdin 傳給 gh（#390）
+    def __call__(self, cmd, env=None, stdin=None):
         self.calls.append((list(cmd), (env or {}).get("GH_TOKEN")))
         if cmd[:3] == ["gh", "auth", "token"]:
             return (0, self.token) if cmd[-1] == self.user else (1, "no such account")
@@ -130,8 +127,6 @@ class LabelTest(unittest.TestCase):
 
 
 class StatusLabelTest(unittest.TestCase):
-    """同一 issue 只留一個狀態標籤（#237）：套用上報標籤時一併移除其他狀態標籤；直接再套第二個會被移除舊的或被拒絕，並附原因。"""
-
     def run_with(self, present, label):
         r = FakeRun()
         r.on("gh", "issue", "view", out=json.dumps(present))
@@ -203,8 +198,6 @@ class StatusLabelTest(unittest.TestCase):
 
 
 class SingleEntryPointTest(unittest.TestCase):
-    """狀態標籤只能經 LeadIO.add_label 套用：tools 內其他檔案不得自行呼叫 gh 加標籤。"""
-
     def test_only_lead_io_adds_labels(self):
         import _paths
         offenders = []
@@ -226,7 +219,7 @@ class CommentTest(unittest.TestCase):
         cmd = [c for c in r.cmds() if c[:3] == ["gh", "issue", "comment"]][0]
         self.assertIn("--body-file", cmd)
         self.assertNotIn("內容", " ".join(cmd))
-        self.assertFalse(os.path.exists(cmd[cmd.index("--body-file") + 1]))   # 暫存檔用完即刪
+        self.assertFalse(os.path.exists(cmd[cmd.index("--body-file") + 1]))
 
     def test_comment_failure_raises(self):
         r = FakeRun()
@@ -236,7 +229,7 @@ class CommentTest(unittest.TestCase):
             io.comment(7, "x")
 
 
-FULL = "abc1234def" + "0" * 30   # 合併綁定完整 head SHA（#313）
+FULL = "abc1234def" + "0" * 30
 
 
 def bind(pr=12, sha=FULL):
@@ -344,8 +337,6 @@ class DecisionTest(unittest.TestCase):
 
 
 class NoNotifyTest(unittest.TestCase):
-    """#371：lead 不回傳 coordinator；LeadIO 沒有 notify，給了 box 也不寫任何事件檔。"""
-
     def test_no_notify_and_box_writes_nothing(self):
         box = _paths.tmpdir()
         io, _ = mk(FakeRun(), box=box)

@@ -1,10 +1,9 @@
-"""rm 不得指向 worktree 根或含 .git 檔的目錄（#254）：移除 worktree 一律用 git worktree remove；換寫法也擋。"""
 import os
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 
@@ -20,7 +19,7 @@ class RmWorktreeTest(unittest.TestCase):
             os.makedirs(d)
         with open(os.path.join(self.wt, ".git"), "w") as f:
             f.write("gitdir: /elsewhere/.git/worktrees/feat-1-x\n")
-        with open(os.path.join(self.wt, "nested", ".git"), "w") as f:   # 內嵌的另一個 checkout
+        with open(os.path.join(self.wt, "nested", ".git"), "w") as f:
             f.write("gitdir: /elsewhere/.git/worktrees/nested\n")
         with open(os.path.join(self.wt, "a.txt"), "w") as f:
             f.write("x")

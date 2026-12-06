@@ -1,5 +1,3 @@
-"""引導式設定的題目註冊介面（#252）：項目以 Item(questions=…) 宣告題目（id、說明、驗證函式、預設、目的設定鍵）；
-註冊時驗證宣告，壞宣告一律拒絕；示範項目 guided-demo 只在測試（run_with_demo.py 注入），init 只列出、不代答、不寫入。"""
 import json
 import os
 import subprocess
@@ -85,7 +83,7 @@ class DemoItemTest(WsCase):
         plan = json.loads(self.go("--json", "--only", "guided-demo", expect=3))
         row = plan["items"][0]
         self.assertEqual((row["name"], row["state"], row["action"]), ("guided-demo", "missing", "ask"))
-        self.assertIn("init.py --ws", self.go("--only", "guided-demo", expect=3))     # 引導式項目改由互動模式回答（#275）
+        self.assertIn("init.py --ws", self.go("--only", "guided-demo", expect=3))
         self.go("--apply", "--yes", "--only", "guided-demo")
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings")))
         row = json.loads(self.go("--json", "--only", "guided-demo", expect=3))["items"][0]

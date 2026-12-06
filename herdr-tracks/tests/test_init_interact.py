@@ -1,6 +1,3 @@
-"""init 互動模式（#275）：在 TTY 先顯示整份計畫，逐項詢問（y／n／跳過），引導式題目沿用 guided 的驗證與重問，
-最後預覽「將寫入的位置與內容」，輸入 y 才寫入並更新 <ws>/.herdr-tracks/init.json；跳過的項目記為 missing。
-輸入以假 TTY（isatty 為真的串流）代替；真的 TTY 由 test_init_interact_cli 的 pty 測試涵蓋。"""
 import io
 import json
 import os
@@ -62,7 +59,7 @@ class FlowTest(Base):
     def test_whole_plan_is_shown_before_the_first_question_and_each_item_question_is_asked(self):
         _, out = self.go("y\ny\ny\n")
         self.assertIn("alpha", out)
-        first = out.index("[alpha]")                  # 逐項詢問的標頭；整份計畫（列出每個項目）要先於它
+        first = out.index("[alpha]")
         self.assertLess(out.index("alpha v1"), first)
         self.assertLess(out.index("beta v1"), first)
         self.assertIn("[beta] 要建立 beta.txt 嗎？", out)
@@ -70,7 +67,7 @@ class FlowTest(Base):
     def test_preview_of_location_and_content_comes_before_the_consent_and_nothing_is_written_before_it(self):
         _, out = self.go("y\ny\ny\n")
         preview = out.index("Will write:")
-        self.assertIn("[alpha] alpha.txt", out[preview:])          # 項目的 check 說明（位置與內容）
+        self.assertIn("[alpha] alpha.txt", out[preview:])
         self.assertIn(init.marker_path(self.ws), out[preview:])
         self.assertLess(preview, out.rindex("Write these changes?"))
 
@@ -92,7 +89,7 @@ class FlowTest(Base):
 
     def test_declining_the_final_consent_writes_nothing(self):
         before = snapshot(self.tmp)
-        for ans in ("n\n", "maybe\n", "yes please\n", ""):      # Enter 現在等同 y（#290），見 test_init_enter_default
+        for ans in ("n\n", "maybe\n", "yes please\n", ""):
             res, _ = self.go("y\ny\n" + ans)
             self.assertFalse(res["written"], ans)
             self.assertEqual(snapshot(self.tmp), before, ans)
@@ -106,7 +103,7 @@ class FlowTest(Base):
         self.assertEqual(res["code"], 3)
 
     def test_invalid_choice_is_asked_again_and_is_not_consent(self):
-        res, out = self.go("maybe\ny\ns\ny\n")        # 亂打不算同意，重問；alpha 才回答 y（Enter 等同 y 見 #290）
+        res, out = self.go("maybe\ny\ns\ny\n")
         self.assertTrue(self.exists(self.a))
         self.assertFalse(self.exists(self.b))
         self.assertIn("Please enter", out)
@@ -154,9 +151,9 @@ class GuidedQuestionsTest(Base):
 
     def test_guided_questions_follow_with_validation_default_and_one_consent(self):
         res, out = self.go("y\ny\nBAD VALUE\n\ny\n", registry=self.reg(True))
-        self.assertIn("只能是小寫英數", out)               # 驗證失敗只提示並重問
+        self.assertIn("只能是小寫英數", out)
         self.assertEqual(out.count("問題甲"), 1)
-        self.assertEqual(self.value("key_a"), "dflt")       # Enter 採用預設（只在 TTY）
+        self.assertEqual(self.value("key_a"), "dflt")
         self.assertEqual(out.count("Write these changes?"), 1)
         self.assertEqual(self.marker()["pair"]["state"], "done")
 
@@ -165,7 +162,7 @@ class GuidedQuestionsTest(Base):
         self.assertFalse(os.path.exists(guided.settings_path(self.ws, "key_a")))
         self.assertEqual(res["code"], 3)
         self.assertEqual(self.marker()["pair"]["state"], "missing")
-        res, out = self.go("abc\ny\n", registry=self.reg(True))     # 重跑只問還缺的題目
+        res, out = self.go("abc\ny\n", registry=self.reg(True))
         self.assertNotIn("要建立 alpha.txt", out)
         self.assertEqual(self.value("key_a"), "abc")
         self.assertEqual(res["code"], 0)

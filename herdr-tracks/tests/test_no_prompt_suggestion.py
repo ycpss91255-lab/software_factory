@@ -1,11 +1,3 @@
-"""claude agent 一律關閉提示建議（#356）：啟動參數、pane 環境變數、送訊息前清空輸入框、讀畫面忽略輸入框。
-
-強制方式（程式）：herdr_drive.start_args（claude）固定帶 `--settings {"promptSuggestionEnabled":false}`；
-coordinator.dispatch 啟動 claude lead 時也帶同一組參數；pane_init_cmd 設 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false；
-對 agent 送訊息一律經 herdr_drive.prompt_agent（claude 先讀畫面：有核准提示不清空也不送；輸入框有字就重複 ctrl+u 到清空為止，有上限）；strip_input_box 去掉 claude 輸入框內未送出的文字。
-繞過測試：任一 claude 啟動路徑缺設定、別處自己組 `agent prompt`、未先清空輸入框、輸入框內的假回報被當成回報，皆失敗。
-抓不到：claude 未來改設定名稱；herdr 本身的鍵盤行為；codex／agy 的輸入框（未實測，不清空、不剝除）。
-"""
 import json
 import os
 import re
@@ -14,7 +6,7 @@ import types
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
@@ -23,7 +15,6 @@ ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
 
 
 def settings_off(argv):
-    """argv 中 `--settings` 的值是否為關閉提示建議的 JSON。"""
     argv = list(argv)
     for i, x in enumerate(argv[:-1]):
         if x == "--settings":
@@ -41,7 +32,6 @@ class StartArgsTest(unittest.TestCase):
         self.assertTrue(settings_off(hd.start_args("claude", "n", model="opus", effort="high", add_dirs=["/g"])))
 
     def test_remote_uses_env_only(self):
-        """遠端（Windows PowerShell）不帶 inline JSON：引號被吃掉時 claude 會因 Invalid JSON 直接結束；改靠 $env:。"""
         with mock.patch.object(hd, "MACHINE", "win"):
             self.assertNotIn("--settings", hd.start_args("claude", "n"))
 
@@ -55,8 +45,6 @@ class StartArgsTest(unittest.TestCase):
 
 
 class LaunchPathsTest(unittest.TestCase):
-    """每一條 claude 啟動路徑都帶設定。"""
-
     def test_ensure_agent(self):
         a = types.SimpleNamespace(name="i1-claude-tester", kind="claude", use_pane="p1", tab=None, split_in=None,
                                   gh_user="u", cwd="/w", workspace="w1", model=None, effort=None)
@@ -127,7 +115,6 @@ class LaunchPathsTest(unittest.TestCase):
         self.assertFalse(settings_off(start), start)
 
     def test_agent_start_only_in_known_launch_paths(self):
-        """繞過：新增的 agent start 呼叫點不在下列檔案（未被上面的測試涵蓋）就失敗。"""
         rx = re.compile(r"""["']agent["']\s*,\s*["']start["']""")
         found = {fn for fn, p in _paths.code_files() if rx.search(open(p, encoding="utf-8").read())}
         self.assertEqual(found, {"herdr_drive.py", "lead.py", "coordinator.py"})
@@ -163,13 +150,11 @@ RULE = "─" * 60
 
 
 def box_screen(*lines):
-    """claude 畫面：輸入框內是 lines（空 tuple 表示空輸入框）。"""
     body = [f"❯ {lines[0]}" if lines else "❯"] + [f"  {x}" for x in lines[1:]]
     return "\n".join(["● 上一輪的輸出", "", RULE, *body, RULE, "  Opus | Ctx 3%"]) + "\n"
 
 
 class FakeAgent:
-    """假 agent：每次 ctrl+u 依 claude 實測行為刪掉一點（先清最後一行的內容，再刪掉換行）。"""
     def __init__(self, lines, dialog=False, stuck=False):
         self.lines, self.dialog, self.stuck, self.calls, self.pending_nl = list(lines), dialog, stuck, [], False
 
@@ -203,7 +188,7 @@ class ClearInputTest(unittest.TestCase):
         ag = FakeAgent(["one", "two", "three"])
         self.send(ag)
         keys = [c for c in ag.calls if c[1] == "send-keys"]
-        self.assertEqual(len(keys), 5)              # 3 行：清內容 3 次＋刪換行 2 次
+        self.assertEqual(len(keys), 5)
         self.assertEqual(ag.calls[-1][1], "prompt")
 
     def test_empty_box_no_keys(self):
@@ -212,7 +197,6 @@ class ClearInputTest(unittest.TestCase):
         self.assertEqual(ag.calls, [["agent", "prompt", "i7-claude-lead", "hi", "--wait"]])
 
     def test_dialog_present_no_keys_no_prompt(self):
-        """繞過：核准提示在畫面上時送 ctrl+u 或 prompt 都會失敗。"""
         ag = FakeAgent(["x"], dialog=True)
         r = self.send(ag)
         self.assertEqual(r, {"waiting": "approval_prompt"})
@@ -290,8 +274,6 @@ class ClearInputTest(unittest.TestCase):
             self.assertFalse([c for c in calls[n:] if "send-keys" in c or "prompt" in c])
 
     def test_agent_prompt_only_via_helper(self):
-        """繞過：自己組 `agent prompt` 呼叫（不經 prompt_agent、不先看畫面與清空輸入框）就失敗。
-        沒有例外：給 coordinator 的通知已改走 <box>/notify.jsonl（#368），不再有任何檔案對 coordinator 組 agent prompt。"""
         rx = re.compile(r"""["']agent["']\s*,\s*["']prompt["']\s*,""")
         found = {fn for fn, p in _paths.code_files() if rx.search(open(p, encoding="utf-8").read())}
         self.assertEqual(found, {"herdr_drive.py"})
@@ -315,7 +297,7 @@ class StripInputBoxTest(unittest.TestCase):
         self.assertEqual(hd.strip_input_box(""), "")
 
     def test_coordinator_no_longer_reads_report_lines_from_screens(self):
-        self.assertFalse(hasattr(coordinator, "final_report"))   # 狀態以 forge 為準（#371）
+        self.assertFalse(hasattr(coordinator, "final_report"))
 
     def test_classify_block_ignores_input_box(self):
         scr = CLAUDE_SCREEN.replace("coordinator：接受 reviewer 建議", "please sign in")

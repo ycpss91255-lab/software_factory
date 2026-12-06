@@ -1,7 +1,3 @@
-"""builder 推送自己的 feature 分支（#295）：固定參數的 push_branch.py。
-只收 --config 與 --worktree；分支取自 worktree 的 HEAD，只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>，
-不推 agent／main／預設分支，不 force、不刪除、不 mirror／all／tags；帳號取自設定檔的 builder，
-token 只在子行程環境變數，不出現在參數、輸出或錯誤訊息；不改全域設定、不切換 active 帳號。"""
 import contextlib
 import io
 import json
@@ -9,11 +5,11 @@ import os
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import push_branch  # noqa: E402
 
 TOKEN = "ghs_FAKEtoken0123456789abcdef"
-AT = "@"   # URL 內的帳號分隔字（拆開寫，避免被隱私掃描當成信箱）
+AT = "@"
 WT = "/w/demo_ws/worktree/295/policy-gaps"
 CFG = """
 [forge]
@@ -121,7 +117,7 @@ class HappyPathTest(Base):
             self.assertNotIn(k, env)
         self.assertEqual(env.get("GIT_TERMINAL_PROMPT"), "0")
         tok_env = run.token_fetches()[0]["env"]
-        self.assertNotIn("GH_TOKEN", tok_env)       # 取 token 時不讓外層 GH_TOKEN 蓋過 --user
+        self.assertNotIn("GH_TOKEN", tok_env)
         self.assertNotIn("GITHUB_TOKEN", tok_env)
 
     def test_push_failure_output_is_redacted(self):
@@ -136,7 +132,7 @@ class RefuseTest(Base):
         self.assertEqual(rc, 2, out + err)
         self.assertEqual(run.pushes(), [])
         if not fetched:
-            self.assertEqual(run.token_fetches(), [])   # 拒絕時不取 token
+            self.assertEqual(run.token_fetches(), [])
         self.assertNotIn(TOKEN, out + err)
 
     def test_refuses_protected_and_malformed_branches(self):
@@ -195,7 +191,7 @@ class FixedArgsTest(Base):
                 self.assertEqual(rc, 2)
                 self.assertEqual(run.calls, [])
         run = FakeRun()
-        rc, _, _ = self.run_main(run, ["--conf", self.cfg, "--wor", WT])   # 不接受縮寫
+        rc, _, _ = self.run_main(run, ["--conf", self.cfg, "--wor", WT])
         self.assertEqual(rc, 2)
         self.assertEqual(run.calls, [])
 

@@ -1,12 +1,10 @@
-"""相對角色帳號分離只能加嚴（#314）：大小寫不同、舊別名 supervisor、自訂清單移除配對或給空清單，
-roles.check_separation、preflight.collect、lead_run 入口三處都要失敗；tester 與 reviewer 共用帳號不算違規。"""
 import contextlib
 import io
 import json
 import os
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import roles  # noqa: E402
 import lead_run  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
@@ -23,7 +21,6 @@ def cfg(accounts, separation=None):
 
 GOOD = {"admin": "adm", "lead": "led", "builder": "bld", "reviewer": "rev", "tester": "tst"}
 
-# 每個案例：(說明, accounts, separation, 必須出現的違規配對)
 BYPASS = [
     ("大小寫不同", dict(GOOD, reviewer="BLD"), None, ("builder", "reviewer")),
     ("大小寫不同（lead 對 reviewer）", dict(GOOD, reviewer="Led"), None, ("lead", "reviewer")),
@@ -60,7 +57,6 @@ class CheckSeparationStrictTest(unittest.TestCase):
                 roles.check_separation(cfg(GOOD, bad))
 
     def test_tester_and_reviewer_may_share_an_account(self):
-        # owner 的設定：tester、reviewer、researcher 共用一個帳號；兩者都檢查 builder，彼此不是相對角色
         accts = {"admin": "adm", "lead": "led", "builder": "bld", "tester": "chk", "reviewer": "chk", "researcher": "chk"}
         self.assertEqual(roles.check_separation(cfg(accts)), [])
 

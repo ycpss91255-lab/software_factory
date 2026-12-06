@@ -1,10 +1,9 @@
-"""dispatch 的 --base（#183）：沒給時不傳給 lead（由 lead_run.py 解析預設分支，#176）；明確給時才原樣傳遞。"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 

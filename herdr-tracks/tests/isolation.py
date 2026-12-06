@@ -1,18 +1,3 @@
-"""Test isolation guard (#329), installed once by _paths in the outermost test process.
-
-Every test run through unittest.TestCase.run is checked:
-- os.environ and the cwd must be the same after the test (cleanups included) as before; a difference is a failure and is undone,
-  so one test can never change what the next one sees (order dependence).
-- No write (open for writing, os.open with write flags, mkdir, rename/replace/link/symlink target) may land in the shared temp
-  dir or HOME, except inside this process's private temp dir (tempfile.tempdir points there) or the repo checkout. The write is
-  refused with IsolationError and reported as a failure even if the test swallows the error.
-- Temp cleanup (#385): child processes inherit the private temp dir through TMPDIR. Every entry that is in the private temp dir
-  after a test (cleanups included) but was not there before is a failure (own mkdtemp/mkstemp, a dir or git repo made by a child
-  process, a cleanup that failed and was swallowed) and is removed. When the outermost run ends (TestResult.stopTestRun, after
-  class and module teardowns, then the callbacks given to on_run_end) the private temp dir must be empty; leftovers are an
-  error and are removed.
-Not covered: writes done by child processes outside the temp dir (they do not run this hook), children started with an env
-that drops TMPDIR, leftovers of a run that is killed."""
 import atexit
 import os
 import shutil
@@ -26,12 +11,12 @@ SHARED_TMP = os.path.realpath(tempfile.gettempdir())
 PRIVATE_TMP = None
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _TARGET_EVENTS = {"os.mkdir": 0, "os.rename": 1, "os.replace": 1, "os.link": 1, "os.symlink": 1}
-_frames = []                    # one list of violations per test currently running (nested runs push another)
+_frames = []
 _tl = threading.local()
 _orig_run = None
 _orig_stop = None
-_running = []                   # tests whose run is in progress (innermost last); tmpdir() registers its cleanup on the last
-_run_end = []                   # (fn, args) run when the outermost run ends, before the empty check (shared module fixtures)
+_running = []
+_run_end = []
 
 
 class IsolationError(AssertionError):
@@ -54,7 +39,6 @@ def _inside(path, root):
 
 
 def shared_write(path):
-    """True when writing path would touch a shared location (temp dir or HOME) outside the private temp dir and the repo."""
     if _inside(path, REPO) or (PRIVATE_TMP and _inside(path, PRIVATE_TMP)):
         return False
     return any(_inside(path, r) for r in _ROOTS)
@@ -107,7 +91,6 @@ def _entries():
 
 
 def _remove(path):
-    """Remove a leftover even when it holds read-only dirs; return an error text when it is still there (Python 3.11+)."""
     try:
         if os.path.isdir(path) and not os.path.islink(path):
             for d, _dirs, _files in os.walk(path):
@@ -133,7 +116,6 @@ def _leftovers(names, when):
 
 
 def tmpdir(**kw):
-    """mkdtemp in the private temp dir, removed by a cleanup of the test that is running now (helpers need no test object)."""
     if not _running:
         raise RuntimeError("isolation.tmpdir() needs a running test; use tempfile.TemporaryDirectory elsewhere (#385)")
     d = tempfile.mkdtemp(**kw)
@@ -142,12 +124,10 @@ def tmpdir(**kw):
 
 
 def on_run_end(fn, *args):
-    """Run fn(*args) when the outermost run ends, before the empty check: for module-level fixtures other modules import."""
     _run_end.append((fn, args))
 
 
 def check_run_end(result):
-    """The private temp dir must be empty when the outermost run ends; leftovers are reported on result and removed."""
     while _run_end:
         fn, args = _run_end.pop()
         try:
@@ -213,7 +193,6 @@ _ROOTS = set()
 
 
 def install():
-    """Idempotent: private temp dir for this process, TestCase.run wrapper, audit hook (hooks cannot be removed, so only once)."""
     global _orig_run, _orig_stop, PRIVATE_TMP, _ROOTS
     if _orig_run is not None:
         return
@@ -221,7 +200,7 @@ def install():
     PRIVATE_TMP = os.path.realpath(tempfile.mkdtemp(prefix="ht-tests-"))
     atexit.register(_remove, PRIVATE_TMP)
     tempfile.tempdir = PRIVATE_TMP
-    os.environ["TMPDIR"] = PRIVATE_TMP      # child processes create their temp entries here too (#385)
+    os.environ["TMPDIR"] = PRIVATE_TMP
     _orig_run = unittest.TestCase.run
     unittest.TestCase.run = _guarded_run
     _orig_stop = unittest.TestResult.stopTestRun

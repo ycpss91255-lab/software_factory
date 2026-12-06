@@ -1,11 +1,10 @@
-"""issue lead（#143）：以假 herdr 與假 io 測試通過、退回、上報三種路徑。不連 GitHub。"""
 import os
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import handoff  # noqa: E402
 import lead  # noqa: E402
 import report  # noqa: E402
@@ -82,7 +81,7 @@ class LaunchTest(unittest.TestCase):
             lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=h, model="m", effort="high",
                         sleep=lambda s: None, box=box)
         c = h.calls
-        create = next(x for x in c if x[:2] == ("tab", "create"))   # 由 team_layout 建立（#271）
+        create = next(x for x in c if x[:2] == ("tab", "create"))
         self.assertIn("i7", create)
         run = next(x for x in c if x[:2] == ("pane", "run"))
         self.assertIn("GH_TOKEN", run[-1])
@@ -104,7 +103,6 @@ class LaunchTest(unittest.TestCase):
             self.assertIn(label, p)
 
     def test_prompt_has_no_home_path_wherever_checkout_lives(self):
-        # checkout 放在家目錄下（實際工作區皆然）時，prompt 不得帶出模組的絕對路徑（#380）
         home_like = os.path.join("/home", "someone", "ws", "herdr-tracks", "use")
         with mock.patch.object(lead, "HERE", home_like):
             for p in (lead.prompt(7, "cfg.toml"), lead.prompt(7, "cfg.toml", cmd="python3 -I lead_run.py")):
@@ -172,7 +170,7 @@ class RunTest(unittest.TestCase):
         io = FakeIO([OK])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "done")
-        self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment"])   # 不呼叫 notify（#371）
+        self.assertEqual(io.log, ["verify", "merge", "cleanup", "comment"])
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertEqual(report.parse_report(r["report"])["handoff_url"], CMT)
         self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
@@ -199,7 +197,7 @@ class RunTest(unittest.TestCase):
         io = FakeIO([{**OK, "decision": d}])
         r = lead.run_issue(7, io)
         self.assertEqual(r["status"], "needs-decision")
-        self.assertEqual(io.log[-1], ("label", "needs-info"))   # 不呼叫 notify（#371）
+        self.assertEqual(io.log[-1], ("label", "needs-info"))
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
         self.assertNotIn("merge", io.log)
         self.assertNotIn("cleanup", io.log)
@@ -216,7 +214,7 @@ class RunTest(unittest.TestCase):
         for res in ([OK], [{"blocker": "x"}], [{**OK, "conflict": 9}]):
             io = FakeIO(res)
             r = lead.run_issue(7, io)
-            self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+            self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
             self.assertNotIn("notify", r.get("incomplete", []))
             self.assertIn("comment", io.log)
 

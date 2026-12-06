@@ -1,5 +1,3 @@
-"""issue 與 PR 模板來源（#228）：YAML issue forms 三種、config.yml、pull_request_template.md，欄位對應 issue.md。
-模板由 init 建立到目標 repo；這裡只驗證來源檔的結構，不連 GitHub。"""
 import os
 import sys
 import unittest
@@ -42,7 +40,7 @@ class FormsTest(unittest.TestCase):
             self.assertEqual(sorted(by_id), sorted(FIELDS), name)
             for fid, title in FIELDS.items():
                 self.assertEqual(by_id[fid]["attributes"]["label"], title, (name, fid))
-                exempt = name == "03-research.yml" and fid == "seams"   # research 類的 Test seams 免填（#228 追加）
+                exempt = name == "03-research.yml" and fid == "seams"
                 self.assertIs(by_id[fid]["validations"]["required"], not exempt, (name, fid))
 
     def test_seams_field_explains_the_line_format(self):
@@ -54,7 +52,6 @@ class FormsTest(unittest.TestCase):
             self.assertIn("抓不到：", text, name)
 
     def test_rendered_form_passes_body_lint(self):
-        """網頁 forms 把每個欄位渲染成「### 標籤」加內容；渲染結果要通過 issue_lint。"""
         sample = {"goal": "讓 demo 支援空輸入。", "content": "新增解析函式。",
                   "seams": "- demo.run(x)｜抓得到：輸入輸出對應｜抓不到：效能", "acceptance": "- [ ] 空輸入回傳空清單",
                   "related": "- 上層：#141"}

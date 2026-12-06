@@ -1,6 +1,3 @@
-"""init 項目 agents-md（#333）：目標 repo 的 src/AGENTS.md 是自行判斷的原則來源，CLAUDE.md 依 layout 慣例是指向它的符號連結。
-缺少或不合格一律 missing（提示以 PR 補上），init 不寫 repo；init 把 AGENTS.md 的雜湊記入 init.json，
-use 預檢讀取目前雜湊比對，內容改變只警告、不擋下。"""
 import io
 import json
 import os

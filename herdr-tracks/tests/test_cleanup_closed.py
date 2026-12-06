@@ -1,5 +1,3 @@
-"""cleanup.py --closed-unmerged（#217）：PR 已關閉未合併的 worktree 清理。
-放行條件：本機 tip 已在遠端、worktree 無未提交內容；否則整份拒絕並說明。"""
 import os
 import subprocess
 import sys
@@ -7,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 from test_cleanup import PRUNE, cmds, mkplan  # noqa: E402
 
@@ -98,8 +96,6 @@ def git(cwd, *a):
 
 
 class RealGitTest(unittest.TestCase):
-    """用本機 bare 倉庫當遠端的真實 git；不連網路。"""
-
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -133,8 +129,6 @@ class RealGitTest(unittest.TestCase):
 
 
 class LegacyLocationTest(RealGitTest):
-    """過渡期：worktree 還在舊位置 .worktree/<分支> 時，未提交內容檢查照樣有效。"""
-
     def setUp(self):
         super().setUp()
         src = os.path.join(self.ws, "src")

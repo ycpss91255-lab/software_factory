@@ -1,15 +1,13 @@
-"""deny 規則換寫法也要擋（#254）：多餘空白、引號、全域旗標 -R、環境變數前綴、絕對路徑的 gh 不得繞過 deny。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
 TOK = "GH_TOKEN=$(gh auth token --user a) "
 
-# 都是「編輯內文」，原本的 deny 只認得標準寫法
 BYPASS = [
     'gh "issue" edit 5 --body x',
     "gh 'pr' edit 3 --title x",

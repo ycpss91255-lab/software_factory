@@ -1,17 +1,10 @@
-"""SF 自己的 devel stage Dockerfile（#344）：讓 Pilot 能啟用 [sandbox]。
-
-- sandbox 預檢的 devel stage 偵測（find_devel_dockerfile）對 SF 的 checkout 判為通過，且找到的是 repo 根目錄的 Dockerfile。
-- devel stage 的基底是 glibc（Debian／Ubuntu），並安裝 python3 與 git。預檢的 libc 檢查要在本機映像內跑（測試不建置映像），
-  所以這裡以靜態方式解析 Dockerfile 的 FROM 鏈；容器內實際執行行為由 Pilot 驗證。
-- 繞過測試：移除 devel stage、或把基底改成 musl（alpine）時，同一組檢查必須失敗。
-"""
 import os
 import re
 import shutil
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import sandbox  # noqa: E402
 
 SF_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -21,7 +14,6 @@ FROM_RX = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*(?:#.*)
 
 
 def stages(text):
-    """[(image, stage name or "")] in order, from the FROM lines."""
     out = []
     for line in text.splitlines():
         m = FROM_RX.match(line)
@@ -31,7 +23,6 @@ def stages(text):
 
 
 def devel_base(text):
-    """The external image the devel stage is built on (following FROM <earlier stage>); None if there is no devel stage."""
     st = stages(text)
     by_name = {name: image for image, name in st if name}
     if "devel" not in by_name:
@@ -44,7 +35,6 @@ def devel_base(text):
 
 
 def is_glibc_base(image):
-    """Static libc judgement of a base image reference: only Debian / Ubuntu without an alpine/musl tag counts as glibc."""
     if not image or "$" in image:
         return False
     ref = image.split("@", 1)[0]
@@ -54,7 +44,6 @@ def is_glibc_base(image):
 
 
 def devel_run_text(text):
-    """All RUN instructions (continuations joined) of the stages from the devel base chain up to the devel stage."""
     runs, cur = {}, None
     joined = re.sub(r"\\\n", " ", text)
     for line in joined.splitlines():
@@ -95,8 +84,6 @@ class SfDockerfileTest(unittest.TestCase):
 
 
 class BypassTest(unittest.TestCase):
-    """Removing the devel stage or switching to a musl base must fail the same checks."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))

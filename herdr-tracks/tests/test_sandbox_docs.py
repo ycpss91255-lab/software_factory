@@ -1,11 +1,9 @@
-"""沙箱預檢的文件與範例設定（#280）：config.md、config.example.toml、init-settings.md、preflight.md 記錄 [sandbox] 各鍵、預設、
-硬規則（預檢失敗不降級、同意只能經 init 互動模式、agent 容器不取得 docker socket、不設資源上限）與結束碼 7。"""
 import os
 import re
 import tomllib
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import sandbox  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -57,7 +55,7 @@ class ExampleConfigTest(unittest.TestCase):
         for key in sandbox.ALLOWED_KEYS:
             self.assertRegex(self.text, rf"(?m)^# {key}\s*=")
         cfg = tomllib.loads(self.text)
-        self.assertNotIn("sandbox", cfg)                  # 範例預設不啟用
+        self.assertNotIn("sandbox", cfg)
         self.assertEqual(sandbox.load_config(cfg)["enabled"], False)
 
     def test_uncommented_example_values_validate(self):

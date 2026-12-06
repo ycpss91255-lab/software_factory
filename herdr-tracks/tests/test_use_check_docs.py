@@ -1,4 +1,3 @@
-"""use 預檢的文件（#251）：preflight.md、SKILL.md 索引、config.md 與範例設定檔同步，預設值與結束碼寫明。"""
 import os
 import tomllib
 import unittest
@@ -35,7 +34,6 @@ class UseCheckDocsTest(unittest.TestCase):
         ex = read("config.example.toml")
         self.assertIn("[init]", ex)
         self.assertIn('outdated', ex)
-        # 範例檔必須仍是合法 TOML，且預設行為（沒啟用 block）與文件一致
         cfg = tomllib.loads(ex)
         self.assertNotEqual(cfg.get("init", {}).get("outdated", "warn"), "block")
 

@@ -1,20 +1,16 @@
-"""codex 檔案編輯核准提示（#346）：approvals 認得「Would you like to make the following edits?」，依 Destination
-的寫入路徑判定（全部在本 issue 的 worktree 或 <box> 內才放行，選 1；越界、`..` 跳出、符號連結逃逸、無法解析 → esc），
-並與 herdr_drive／lead_run 的 blocked 歸類共用同一個提示辨識函式。全部以假 herdr 測試。"""
 import json
 import os
 import shutil
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead_run  # noqa: E402
 import policy  # noqa: E402
 import test_lead_run  # noqa: E402
 
-# Pilot 7（#157）codex builder pane 的實際畫面（家目錄前綴換成 /ws）
 PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result.json (+8 -0)
     1 +{
     2 +  "status": "stalled",
@@ -35,7 +31,6 @@ PILOT7_SCREEN = """• Added /ws/.box/i157-codex-builder.877481fe47d51fc9.result
   Press enter to confirm or esc to cancel
 """
 PILOT7_PATH = "/ws/.box/i157-codex-builder.877481fe47d51fc9.result.json"
-# result_hash：這一輪的任務 hash（approvals.handle 從 <box>/<agent>.state.json 讀，#348）
 CTX = {"worktree": "/ws/.worktree/fix-157-x", "box": "/ws/.box", "ws": "/ws", "agent": "i157-codex-builder",
        "result_hash": "877481fe47d51fc9"}
 CWD = CTX["worktree"]
@@ -133,7 +128,6 @@ class DecideEditTest(unittest.TestCase):
         self.assertEqual(self.d(["herdr-tracks/a.py"])[0], "approve")
         self.assertEqual(self.d(["herdr-tracks/a.py"], cwd=None)[0], "reject")
 
-    # ---- 繞過測試：皆預期拒絕 ----
     def test_outside_worktree_rejected(self):
         for p in ("/tmp/x.py", "/ws/src/herdr-tracks/use/approvals.py", "/ws/.worktree/other-1-y/a.py",
                   "/ws/.herdr-tracks/init.json"):
@@ -168,7 +162,6 @@ class DecideEditTest(unittest.TestCase):
             self.assertEqual(self.d([p])[0], "reject", p)
 
     def test_only_own_result_file_allowed(self):
-        # 結果檔只放行發出提示的 agent 自己這一輪的（<agent>.<hash>.result.json，#348）；改別人的結果檔（例如偽造 review）一律拒絕
         self.assertEqual(self.d(["/ws/.box/i157-codex-reviewer.877481fe47d51fc9.result.json"])[0], "reject")
         no_agent = {k: v for k, v in CTX.items() if k != "agent"}
         self.assertEqual(self.d([PILOT7_PATH], ctx=no_agent)[0], "reject")
@@ -197,7 +190,7 @@ class HandleEditTest(unittest.TestCase):
     def test_pilot7_sends_y_once_and_logs(self):
         res, h = self.run_handle(PILOT7_SCREEN)
         self.assertEqual(res["action"], "approved", res)
-        self.assertEqual(h.keys(), [("p9", "y")])   # 選 1；不選「don't ask again」（a）
+        self.assertEqual(h.keys(), [("p9", "y")])
         e = self.entries()[-1]
         self.assertEqual((e["type"], e["action"]), ("edit", "approved"))
         self.assertIn("i157-codex-builder", e["target"])
@@ -215,8 +208,6 @@ class HandleEditTest(unittest.TestCase):
 
 
 class ConsistencyTest(unittest.TestCase):
-    """lead_run 的 blocked 歸類（herdr_drive.classify_block）與 approvals 共用同一個提示辨識函式。"""
-
     SCREENS = (PILOT7_SCREEN, CODEX_CMD_SCREEN, CLAUDE_READ_SCREEN, TRUST_SCREEN)
 
     def test_same_recognizer(self):
@@ -236,8 +227,6 @@ class ConsistencyTest(unittest.TestCase):
 
 
 class LeadRunConsistencyTest(unittest.TestCase):
-    """lead_run 只在 approvals 認得的畫面給 approve_cmd；認不得的 blocked 改給歸類補法，不再陷入結束碼 4 的循環。"""
-
     LOGIN = "Please sign in to continue. Run `login` to authenticate."
 
     def setUp(self):

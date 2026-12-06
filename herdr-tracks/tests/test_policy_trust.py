@@ -1,9 +1,8 @@
-"""角色的信任寫入範圍（政策檔 [trust]，#180）。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 WS = "/w/proj_ws"
@@ -25,10 +24,10 @@ class PolicyTrustTest(unittest.TestCase):
     def test_lead_may_trust_only_issue_slug_two_levels(self):
         for p in (WS + "/worktree/238/layout", WS + "/worktree/adr-0010/draft", WS + "/worktree/1073/review"):
             self.assertEqual(policy.decide_trust(self.pol, "lead", p, CTX)[0], "allow", p)
-        for p in (WS, WS + "/src", WS + "/worktree", WS + "/worktree/238",          # 只有一層
-                  WS + "/worktree/238/a/b",                                          # 三層
+        for p in (WS, WS + "/src", WS + "/worktree", WS + "/worktree/238",
+                  WS + "/worktree/238/a/b",
                   WS + "/worktree/../src", WS + "/worktree/238/..", WS + "/worktree/*/x",
-                  WS + "/.worktree/feat-1",                                          # 舊結構不再可信任（寫入）
+                  WS + "/.worktree/feat-1",
                   WS + "/other/238/a"):
             v, why = policy.decide_trust(self.pol, "lead", p, CTX)
             self.assertEqual(v, "deny", p)

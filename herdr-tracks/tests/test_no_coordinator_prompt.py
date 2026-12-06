@@ -1,17 +1,9 @@
-"""不以 agent prompt 通知 coordinator（#368）：訊息打進 coordinator 的輸入框，在 coordinator 那端與使用者親自輸入無法區分。
-
-強制方式：原始碼掃描（AST）——任何程式檔對 coordinator 名稱組 `agent prompt`（herdr argv 或 herdr_drive.prompt_agent 的對象）即失敗；
-名稱經變數轉手（含多層賦值、字串拼接、環境變數）也追得到。#371 起 lead 也不回傳 coordinator，狀態以 forge 為準（見 test_forge_source）。
-繞過測試：以變數組出 coordinator 名稱的 prompt 呼叫，預期被掃描擋下。
-抓不到：名稱完全不含 coordinator 字樣、也不經任何含此字樣的來源（例如寫死另一個 agent 名稱）；那類呼叫另由
-test_no_prompt_suggestion 的「agent prompt 只在 herdr_drive.prompt_agent」與 prompt_agent 的呼叫端清單限制。
-"""
 import ast
 import glob
 import os
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 KEY = "coord"
@@ -38,7 +30,6 @@ SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 
 
 def _walk_scope(scope):
-    """scope 內的節點，不進入巢狀的函式或類別（它們各自是一個範圍）。"""
     todo = list(ast.iter_child_nodes(scope))
     while todo:
         n = todo.pop()
@@ -48,7 +39,6 @@ def _walk_scope(scope):
 
 
 def _tainted(scope, inherited=frozenset()):
-    """同一範圍內，含 coordinator 字樣的來源經賦值轉手的變數名（不動點）；巢狀範圍繼承外層（閉包）。"""
     tainted, changed = set(inherited), True
     while changed:
         changed = False
@@ -72,7 +62,6 @@ def _tainted(scope, inherited=frozenset()):
 
 
 def _argv_prompt_targets(seq):
-    """一串引數裡 "agent", "prompt" 之後的那一個（對象）。"""
     out = []
     for i in range(len(seq) - 2):
         a, b = seq[i], seq[i + 1]
@@ -82,7 +71,6 @@ def _argv_prompt_targets(seq):
 
 
 def coordinator_prompts(src, fname="<src>"):
-    """回傳 [(檔名, 行號)]：對 coordinator 名稱組 agent prompt 的位置。"""
     hits = []
 
     def scan(scope, inherited):
@@ -121,7 +109,6 @@ class NoCoordinatorPromptTest(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_scanner_covers_the_known_prompt_sites(self):
-        """掃描本身沒壞：真的有 prompt_agent 呼叫端被看過（lead、coordinator、herdr_drive），只是對象都不是 coordinator。"""
         seen = set()
         for p in program_files():
             tree = ast.parse(open(p, encoding="utf-8").read())

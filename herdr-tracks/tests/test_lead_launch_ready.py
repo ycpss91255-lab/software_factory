@@ -1,5 +1,3 @@
-"""lead 啟動也等 shell 就緒（#363）：lead.launch 與 coordinator.dispatch 共用 herdr_drive.wait_shell_ready（#361），
-標記出現後才 agent start；逾時關閉 pane 並回報 shell 未就緒。原始碼掃描：任何 `agent start` 之前都要經過就緒等待。"""
 import ast
 import json
 import os
@@ -8,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
@@ -20,7 +18,6 @@ READY_CALL = "wait_shell_ready("
 
 
 def unready_starts(src):
-    """回傳沒有先經過 wait_shell_ready 的 `agent start` 所在函式名稱（以最外層函式為單位，就緒等待須寫在 start 之前）。"""
     bad = []
     for node in ast.parse(src).body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -38,7 +35,6 @@ def slot(pane="pL"):
 
 
 def adapt(fake):
-    """SlowShellHerdr（herdr(*args) 介面）轉成 coordinator 的 run(argv)->(rc, out)。"""
     def run(argv):
         argv = list(argv)
         if argv[:1] == ["--machine"]:

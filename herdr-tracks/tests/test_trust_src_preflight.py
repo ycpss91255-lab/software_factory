@@ -1,11 +1,10 @@
-"""預檢：src 與工作區根需由 init 信任（#180）。唯讀，臨時 HOME。"""
 import json
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import preflight  # noqa: E402
 import test_preflight as tp  # noqa: E402
 from test_trust_preflight import home_with  # noqa: E402

@@ -1,11 +1,10 @@
-"""#117：每個角色可指定 model 與 effort；未指定不傳參數；不支援的設定要報錯，不靜默忽略。"""
 import os
 import sys
 import types
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 import preflight  # noqa: E402
 import roles  # noqa: E402
@@ -75,7 +74,7 @@ class LoadAgentSettingsTest(unittest.TestCase):
         s = roles.load_agent_settings({})
         for role in ("coding", "supervise", "review", "triage", "research", "tester"):
             self.assertEqual(s[role], {"model": None, "effort": None})
-        self.assertNotIn("driver", s)   # 薄驅動只屬於已移除的 JS 流程腳本（#316）
+        self.assertNotIn("driver", s)
         self.assertNotIn("driver", roles.AGENT_SETTING_ROLES)
 
     def test_given_values(self):
@@ -84,7 +83,6 @@ class LoadAgentSettingsTest(unittest.TestCase):
         self.assertEqual(s["review"], {"model": None, "effort": None})
 
     def test_unknown_role_warns_one_line_not_error(self):
-        """#316：沒有程式使用的鍵（含移除的 driver）只在標準錯誤警告一行，不是設定錯誤。"""
         import contextlib
         import io
         err = io.StringIO()
@@ -126,7 +124,7 @@ class LoadAgentSettingsTest(unittest.TestCase):
         self.assertEqual(out["research"]["args"], [])
 
     def test_settings_for_unsupported_raises(self):
-        cfg = {"agents": {"coding": {"effort": "high"}}}  # coding 預設是 codex
+        cfg = {"agents": {"coding": {"effort": "high"}}}
         with self.assertRaises(ValueError):
             roles.settings_for(cfg)
 
@@ -154,14 +152,14 @@ class PreflightAgentSettingsTest(unittest.TestCase):
         self.assertTrue(any("review" in r[1] for r in rows))
 
     def test_unsupported_setting_fails_with_fix(self):
-        rows = self._rows({"agents": {"coding": {"effort": "high"}}})  # codex 的 effort 未確認
+        rows = self._rows({"agents": {"coding": {"effort": "high"}}})
         bad = [r for r in rows if not r[0]]
         self.assertEqual(len(bad), 1)
         self.assertIn("coding", bad[0][1])
         self.assertTrue(bad[0][3])
 
     def test_invalid_config_fails(self):
-        rows = self._rows({"agents": {"coding": {"model": 5}}})   # 未知角色已改為警告（#316），以型別錯誤代表無效設定
+        rows = self._rows({"agents": {"coding": {"model": 5}}})
         self.assertFalse(rows[0][0])
 
 

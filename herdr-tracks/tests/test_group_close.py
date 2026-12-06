@@ -1,12 +1,10 @@
-"""agent 整組關閉（#233）：PR 合併或關閉後一次關閉該 issue 所有 i<n>-* 的 agent 與 pane（先於刪 worktree），lead 與 tab 留給 coordinator；
-blocked、needs-decision 整組保留並在狀態表標示。全部以假 herdr 測試，不連 herdr 與 GitHub。"""
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, HERE)
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import cleanup  # noqa: E402
 import coordinator  # noqa: E402
 from test_cleanup import agent, cmds, mkplan, tab  # noqa: E402
@@ -130,7 +128,7 @@ class SweepAndCloseFollowTheRuleTest(unittest.TestCase):
         t.save(state)
         h = StatefulHerdr(*world())
         rc, out = cli(["status", "--state", state, "--refresh"], run=h, now=50,
-                      forge=lambda n: {"kind": "done" if n == 7 else None, "handoff_url": URL})   # forge 判定完成（#371）
+                      forge=lambda n: {"kind": "done" if n == 7 else None, "handoff_url": URL})
         self.assertEqual(rc, 0)
         self.assertEqual([a["name"] for a in h.agents], ["i8-claude-lead"])
         self.assertEqual([t["tab_id"] for t in h.tabs], ["t8", "t9"])

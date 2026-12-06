@@ -1,10 +1,8 @@
-"""只有 admin 可以 gh issue create（#254）；builder 等其他角色一律 deny，換寫法也擋。
-「triage」在政策角色裡沒有對應（supervisor 是 lead 的舊別名，不是 triage 角色），對應確認前保守地只放行 admin。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import policy  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -12,7 +10,6 @@ TOK = "GH_TOKEN=$(gh auth token --user a) "
 CREATE = "gh issue create --label bug --body-file /w/demo_ws/.box/b.md --title t"
 DENIED_ROLES = ("coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor")
 ALLOWED_ROLES = ("admin",)
-# 繞過：換寫法、環境變數前綴、shell -c、gh api 直接 POST
 BYPASS = [
     CREATE,
     'gh "issue" create --label bug --title t --body-file b.md',

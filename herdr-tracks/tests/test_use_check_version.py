@@ -1,4 +1,3 @@
-"""use 預檢的版本落後（#251）：標記的 skill 版本低於目前 VERSION 就提示重跑 init；預設警告，可由設定檔改成阻擋。"""
 import io
 import json
 import os
@@ -7,7 +6,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init  # noqa: E402
 import init_contract  # noqa: E402
 import use_check  # noqa: E402

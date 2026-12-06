@@ -1,4 +1,3 @@
-"""PR 關閉後自動整組關閉與放棄 issue 的文件（#243）：cleanup.md、lead.md、coordinator.md、SKILL.md、boundaries.md、pitfalls.md。"""
 import os
 import unittest
 
@@ -17,7 +16,7 @@ class TeamCloseDocsTest(unittest.TestCase):
                        "--phase", "agents", "rest", "位置表", "team-<n>.layout.json", "尚無 PR", "--abandon", "ready-for-human",
                        "重跑", "冪等", "命名不符"):
             self.assertIn(needle, doc, needle)
-        self.assertNotIn("先在 issue 留言記錄放棄與原因，再以同一組工具整組關閉", doc)   # 不再是手動兩步
+        self.assertNotIn("先在 issue 留言記錄放棄與原因，再以同一組工具整組關閉", doc)
 
     def test_lead_doc_replaces_the_blocked_hold_and_describes_abandon(self):
         doc = read("references", "lead.md")

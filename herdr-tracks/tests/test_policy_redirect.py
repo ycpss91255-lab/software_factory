@@ -1,11 +1,8 @@
-"""輸出導向的目標（#303）：> >> >| &> &>> 與 tee 只能寫到 <ws>/.box（或 /dev/null 這類裝置）。
-寫到 /tmp 等其他位置判拒絕並提示改寫到 <ws>/.box；寫進 worktree（等於改原始碼）判拒絕並提示 CLI 內建的編輯功能（apply_patch）。
-理由的指引在 approvals 截短的 120 字內；2>&1 | tail 與寫進 <ws>/.box 的記錄照常放行；引號內的 > 不算重新導向。"""
 import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 sys.path.insert(0, os.path.dirname(__file__))
 import approvals  # noqa: E402
 import policy  # noqa: E402

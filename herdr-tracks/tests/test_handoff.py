@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import handoff  # noqa: E402
 
 
@@ -89,7 +89,7 @@ class ResumeTest(unittest.TestCase):
 
     def test_last_valid_wins_and_invalid_ignored(self):
         bodies = self.bodies(blk(phase="build", status="blocked"), blk(phase="build", status="ok"))
-        bodies.append(handoff.render(PROSE, blk(status="oops")))   # 不合法，忽略
+        bodies.append(handoff.render(PROSE, blk(status="oops")))
         r = handoff.resume(bodies)
         self.assertEqual((r["action"], r["block"]["status"]), ("continue", "ok"))
 

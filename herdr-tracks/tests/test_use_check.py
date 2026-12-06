@@ -1,4 +1,3 @@
-"""use 預檢（#251）：唯讀讀 init 標記；無標記、損毀、缺項、未完成都擋下，全部完成才放行；任何失敗都 fail-closed。"""
 import json
 import os
 import sys
@@ -6,7 +5,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import init  # noqa: E402
 import init_contract  # noqa: E402
 import use_check  # noqa: E402
@@ -47,7 +46,7 @@ class CheckTest(WsCase):
             r = self.check()
             self.assertTrue(r["blocked"], raw)
             self.assertIn("corrupt", "".join(r["problems"]), raw)
-        self.assertEqual(os.listdir(os.path.dirname(init.marker_path(self.ws))), ["init.json"])   # 沒有備份檔
+        self.assertEqual(os.listdir(os.path.dirname(init.marker_path(self.ws))), ["init.json"])
 
     def test_item_missing_from_marker_is_listed(self):
         names = [i.name for i in init.items()]
@@ -99,7 +98,6 @@ class CheckTest(WsCase):
         self.assertTrue(r["blocked"])
 
     def test_never_runs_item_checks(self):
-        """與完整環境檢查分開：預檢只讀標記，不呼叫任何項目的 check。"""
         complete_marker(self.ws)
         with mock.patch.object(init, "evaluate", side_effect=AssertionError("不得執行項目檢查")), \
                 mock.patch.object(init, "run", side_effect=AssertionError("不得執行 init")):

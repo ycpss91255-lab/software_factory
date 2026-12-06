@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import trust  # noqa: E402
 from test_trust import AGY, CLAUDE, CODEX, bk, mkhome, read, write  # noqa: E402
 
@@ -17,8 +17,8 @@ class StrictTest(unittest.TestCase):
     def test_parent_record_is_not_trust_in_strict_mode(self):
         h = mkhome()
         write(h, CLAUDE, json.dumps({"projects": {WS: {"hasTrustDialogAccepted": True}}}))
-        self.assertEqual(trust.state("claude", h, WT), "trusted")                   # 舊行為（非嚴格）不變
-        self.assertEqual(trust.state("claude", h, WT, strict=True), "untrusted")    # 嚴格：只認路徑本身
+        self.assertEqual(trust.state("claude", h, WT), "trusted")
+        self.assertEqual(trust.state("claude", h, WT, strict=True), "untrusted")
 
     def test_exact_record_is_trusted_in_strict_mode(self):
         h = mkhome()
@@ -44,7 +44,7 @@ class RemoveTest(unittest.TestCase):
         self.assertNotIn("hasTrustDialogAccepted", d["projects"][WT])
         self.assertEqual(d["projects"][WT]["history"], [1])
         self.assertTrue(d["projects"][WT2]["hasTrustDialogAccepted"])
-        self.assertTrue(os.path.exists(os.path.join(bk(h), os.path.basename(CLAUDE) + ".bak-S1")))   # 備份放工作區內（#389）
+        self.assertTrue(os.path.exists(os.path.join(bk(h), os.path.basename(CLAUDE) + ".bak-S1")))
         self.assertFalse(os.path.exists(os.path.join(h, CLAUDE + ".bak-S1")))
 
     def test_remove_claude_drops_empty_entry(self):
@@ -112,7 +112,7 @@ class AutoWorktreeTest(unittest.TestCase):
         rc, _ = self.run_main(["--path", WT, "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
         self.assertEqual(trust.state("agy", h, WT, strict=True), "trusted")
-        for k in trust.REPO_SCOPED:     # claude、codex 由 src 的信任涵蓋 worktree，不逐一寫入（#389）
+        for k in trust.REPO_SCOPED:
             self.assertEqual(trust.state(k, h, WT, strict=True), "untrusted", k)
 
     def test_on_rejects_path_outside_roots(self):
@@ -134,7 +134,7 @@ class AutoWorktreeTest(unittest.TestCase):
         rc, _ = self.run_main(["--path", "/r/worktree/9/a", "--home", h, "--auto-config", c])
         self.assertEqual(rc, 0)
         self.assertEqual(trust.state("agy", h, "/r/worktree/9/a", strict=True), "trusted")
-        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))     # claude 不寫 worktree（#389）
+        self.assertFalse(os.path.exists(os.path.join(h, CLAUDE)))
         self.assertFalse(os.path.exists(os.path.join(h, ".codex")))
 
     def test_remove_flag_dry_run_then_apply(self):
@@ -144,7 +144,7 @@ class AutoWorktreeTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [WT])
         rc, _ = self.run_main(["--path", WT, "--home", h, "--remove", "--kinds", "agy", "--apply"])
-        self.assertEqual(rc, 2)                         # 沒有 --ws 就沒有工作區內的備份位置，拒絕（#389）
+        self.assertEqual(rc, 2)
         self.assertEqual(json.loads(read(h, AGY))["trustedWorkspaces"], [WT])
         ws = os.path.join(_paths.tmpdir(), "proj_ws")
         wt = ws + "/worktree/1/feat"

@@ -1,11 +1,10 @@
-"""暫存（box）不得放在 git 工作樹（src 與 worktree）之內（#211）；預檢提示舊的 src/.cache/agents。"""
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import herdr_drive  # noqa: E402
 import preflight  # noqa: E402
 
@@ -29,7 +28,7 @@ class DefaultBoxTest(unittest.TestCase):
     def test_default_box_under_ws_not_src(self):
         self.assertEqual(herdr_drive.default_box("/w/demo_ws"), os.path.join("/w/demo_ws", ".box"))
 
-    def test_default_box_without_ws_is_refused(self):   # #390 移除家目錄快取的備援位置
+    def test_default_box_without_ws_is_refused(self):
         for ws in (None, ""):
             with self.subTest(ws=ws), self.assertRaises(ValueError):
                 herdr_drive.default_box(ws)
@@ -94,9 +93,9 @@ class PreflightSrcCleanTest(unittest.TestCase):
             self.assertFalse(r[0])
             text = r[2] + r[3]
             self.assertIn(".cache/agents", text)
-            self.assertIn(".box", text)          # 提示新位置
+            self.assertIn(".box", text)
             self.assertIn("不會自動刪除", text)
-            self.assertTrue(os.path.isdir(os.path.join(src, ".cache", "agents")))   # 唯讀：沒有刪
+            self.assertTrue(os.path.isdir(os.path.join(src, ".cache", "agents")))
 
     def test_other_dirty_not_blamed_on_cache(self):
         with tempfile.TemporaryDirectory() as t:

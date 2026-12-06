@@ -1,4 +1,3 @@
-"""lead 上報不得因缺欄位而例外中斷，未預期例外記為 blocked（#186）。以假 io 測試，不連 GitHub。"""
 import io as _io
 import json
 import os
@@ -7,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
@@ -15,7 +14,7 @@ import report  # noqa: E402
 
 URL = "https://example.invalid/org/repo/issues/7"
 CMT = URL + "#issuecomment-9"
-HOME_PATH = "/ho" + "me/someone"  # 拆開寫，避免隱私掃描誤判測試資料
+HOME_PATH = "/ho" + "me/someone"
 
 
 def setUpModule():
@@ -146,7 +145,7 @@ class RunIssueEscalationTest(unittest.TestCase):
         res = lead.run_issue(7, io)
         self.assertEqual(res["status"], "needs-decision")
         self.assertIn(("label", "needs-info"), io.log)
-        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
         self.assertIn("comment", res["incomplete"])
 
 
@@ -170,15 +169,15 @@ class RunIssueSafeTest(unittest.TestCase):
         self.assertIn("RuntimeError", err)
         self.assertEqual(len(io.comments), 1)
         self.assertIn("RuntimeError", io.comments[0])
-        self.assertIn(("label", "needs-coordinator"), io.log)   # 工具缺陷由 coordinator 分流（#367）
-        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])   # lead 不回傳 coordinator（#371）
+        self.assertIn(("label", "needs-coordinator"), io.log)
+        self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
 
     def test_exception_message_with_pii_is_not_posted(self):
         io = FakeIO([RuntimeError("讀不到 " + HOME_PATH + "/x")])
         res, err = self.go(io)
         self.assertEqual(res["status"], "blocked")
         self.assertNotIn(HOME_PATH, "".join(io.comments))
-        self.assertIn(HOME_PATH, err)  # 只留在本機標準錯誤
+        self.assertIn(HOME_PATH, err)
 
     def test_even_when_every_record_step_fails_it_still_returns_blocked(self):
         io = FakeIO([RuntimeError("boom")], fail={"comment", "add_label", "notify", "issue_url"})
@@ -215,7 +214,7 @@ class MainGuardTest(unittest.TestCase):
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
         self.assertEqual(rc, lead_run.exit_code("blocked"))
-        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["status"], "blocked")   # 第二行是 session message（#380）
+        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["status"], "blocked")
         self.assertIn("RuntimeError", err.getvalue())
         self.assertTrue(fake.comments)
 

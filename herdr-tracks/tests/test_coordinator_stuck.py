@@ -1,5 +1,3 @@
-"""coordinator 以副作用判斷 agent 是否卡住（#309）：pane 畫面雜湊、worktree 最後 commit、新交接結果檔；
-核准提示超過時限標「疑似卡住（核准提示）」並通知一次。以假 herdr、假 git 測試；只讀不按鍵。"""
 import importlib
 import io
 import json
@@ -8,7 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import coordinator  # noqa: E402
 
 URL = "https://example.invalid/o/r/issues/7#issuecomment-9"
@@ -22,8 +20,6 @@ def S():
 
 
 class FakeHerdr:
-    """agent list 與 pane read 的假 herdr；畫面可隨時改；記下所有 argv。"""
-
     def __init__(self, screens, list_rc=0):
         self.screens, self.list_rc, self.calls = dict(screens), list_rc, []
 
@@ -62,13 +58,13 @@ class NormalizeTest(unittest.TestCase):
         s = S()
         base = s.screen_hash(WORK)
         for variant in (
-            WORK.replace("> █", "> "),                       # 游標閃動
+            WORK.replace("> █", "> "),
             WORK.replace("> █", "> ▌"),
-            WORK.replace("✻", "✶"),                          # spinner 字元
-            WORK.replace("12:01:05", "12:03:41"),            # 時鐘
-            WORK.replace("32s", "1m 47s"),                   # 經過時間
+            WORK.replace("✻", "✶"),
+            WORK.replace("12:01:05", "12:03:41"),
+            WORK.replace("32s", "1m 47s"),
             WORK.replace("12:01:05", "2026-12-05T12:01:09Z"),
-            "\x1b[2m" + WORK + "\x1b[0m\n\n",                # ANSI 與多餘空行
+            "\x1b[2m" + WORK + "\x1b[0m\n\n",
         ):
             self.assertEqual(s.screen_hash(variant), base, variant)
 
@@ -102,8 +98,6 @@ class NormalizeTest(unittest.TestCase):
 
 
 class StuckTest(unittest.TestCase):
-    """畫面與 commit 都不變超過時限判卡住；任一變化判正常（先紅後綠的核心）。"""
-
     def setUp(self):
         self.s = S()
         self.lim = self.s.limits({"builder": 600, "lead": 900})
@@ -116,20 +110,20 @@ class StuckTest(unittest.TestCase):
 
     def test_unchanged_screen_and_commit_past_threshold_is_stuck_once(self):
         t, h, g = running(), FakeHerdr({"i7-codex-builder": WORK}), FakeGit()
-        self.assertIsNone(self.check(t, h, 0, git=g))                 # 基準
+        self.assertIsNone(self.check(t, h, 0, git=g))
         self.assertIsNone(self.check(t, h, 500, git=g))
         self.assertEqual(self.check(t, h, 700, git=g), "疑似卡住")
         self.assertEqual(t.rows[7]["state"], "疑似卡住")
         self.assertEqual(t.pop_notification(), "#7 疑似卡住")
         self.check(t, h, 900, git=g)
-        self.assertIsNone(t.pop_notification())                       # 不重複通知
+        self.assertIsNone(t.pop_notification())
 
     def test_screen_change_keeps_normal(self):
         t, h = running(), FakeHerdr({"i7-codex-builder": WORK})
         self.check(t, h, 0)
         h.screens["i7-codex-builder"] = WORK + "Ran 3 tests OK\n"
         self.assertIsNone(self.check(t, h, 500))
-        self.assertIsNone(self.check(t, h, 1000))                     # 距離上次變化 500 秒，未超過 600
+        self.assertIsNone(self.check(t, h, 1000))
         self.assertEqual(t.rows[7]["state"], "進行中")
 
     def test_new_commit_keeps_normal(self):
@@ -151,7 +145,7 @@ class StuckTest(unittest.TestCase):
                 f.write("{}")
             self.assertIsNone(self.check(t, h, 500, box=box))
             self.assertIsNone(self.check(t, h, 1000, box=box))
-            with open(os.path.join(box, "i8-codex-builder.abc.result.json"), "w") as f:   # 別的 issue 不算
+            with open(os.path.join(box, "i8-codex-builder.abc.result.json"), "w") as f:
                 f.write("{}")
             self.assertEqual(self.check(t, h, 1200, box=box), "疑似卡住")
 
@@ -178,7 +172,7 @@ class StuckTest(unittest.TestCase):
     def test_per_role_threshold(self):
         t, h = running(), FakeHerdr({"i7-claude-lead": WORK})
         self.check(t, h, 0)
-        self.assertIsNone(self.check(t, h, 700))                      # lead 的時限 900，builder 的 600 不適用
+        self.assertIsNone(self.check(t, h, 700))
         self.assertEqual(self.check(t, h, 1000), "疑似卡住")
 
     def test_any_agent_progress_keeps_issue_normal(self):
@@ -195,7 +189,7 @@ class StuckTest(unittest.TestCase):
         self.assertEqual(self.check(t, h, 700), "疑似卡住（核准提示）")
         self.assertEqual(t.rows[7]["state"], "疑似卡住（核准提示）")
         self.assertEqual(t.pop_notification(), "#7 疑似卡住（核准提示）")
-        t.on_agent_status(7, "working", 750)                           # herdr 狀態把表改回進行中後再判定：不重複通知
+        t.on_agent_status(7, "working", 750)
         self.check(t, h, 800)
         self.assertEqual(t.rows[7]["state"], "疑似卡住（核准提示）")
         self.assertIsNone(t.pop_notification())
@@ -216,7 +210,7 @@ class StuckTest(unittest.TestCase):
         for mark in ("done", "blocked"):
             t = running()
             if mark == "done":
-                t.on_forge(7, {"kind": "done", "handoff_url": URL}, 0)   # forge 判定（#371）
+                t.on_forge(7, {"kind": "done", "handoff_url": URL}, 0)
             else:
                 t.blocked(7, 0)
             t.pop_notification()
@@ -279,7 +273,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([ln for ln in out.splitlines() if ln.startswith("#7 ")], ["#7 疑似卡住（核准提示）"])
         rc, out = self.cli(argv, run=h, now=200, git=FakeGit())
-        self.assertEqual([ln for ln in out.splitlines() if ln.startswith("#7 ")], [])   # 只通知一次
+        self.assertEqual([ln for ln in out.splitlines() if ln.startswith("#7 ")], [])
         self.assertFalse([c for c in h.calls if c[:2] == ["pane", "send-keys"] or "send-keys" in c])
 
     def test_bad_stuck_after_is_rejected(self):
@@ -288,7 +282,7 @@ class CliTest(unittest.TestCase):
             rc, out = self.cli(["status", "--state", self.state, "--stuck", "--refresh", "--stuck-after", bad], run=h, now=0)
             self.assertEqual(rc, 1, bad)
             self.assertIn("error", json.loads(out))
-            self.assertEqual(h.calls, [])   # 格式錯誤時不呼叫 herdr
+            self.assertEqual(h.calls, [])
 
     def test_without_stuck_flag_no_screen_reads(self):
         h = FakeHerdr({"i7-codex-builder": APPROVAL})

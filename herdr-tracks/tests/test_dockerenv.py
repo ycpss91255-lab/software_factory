@@ -1,11 +1,9 @@
-"""docker 環境共用函式（#280）：rootless 判定與 daemon 指紋（#248 的 rootless 檢查重用這份）、唯讀 `docker info`、
-所有 docker 呼叫的唯一入口 call()。全部用假 docker，不呼叫真實 docker。"""
 import json
 import subprocess
 import unittest
 from unittest import mock
 
-import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import _paths  # noqa: F401
 import dockerenv  # noqa: E402
 from fake_docker import FakeDocker, NoRealProcess, info_json  # noqa: E402
 

@@ -1,4 +1,3 @@
-"""留言簡潔、不冗餘、唯一存放處的檢查（#123）。全部用假文字，不連 GitHub。"""
 import os
 import sys
 import tempfile
