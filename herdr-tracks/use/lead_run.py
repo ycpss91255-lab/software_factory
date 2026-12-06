@@ -78,6 +78,17 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+TESTW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "summary": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "red_commits": {"type": "array", "items": {"type": "string"}},
+        "approvals": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "summary", "blockers", "red_commits", "approvals"],
+}
 RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
                                               "output": {"type": "string"}},
              "required": ["command", "exit_code", "output"]}
@@ -384,9 +395,24 @@ class Runner:
         """reviewer／tester 每輪是全新 agent（#247）：第 1 輪 i<n>-<cli>-review-spec，第 2 輪起加 -r<輪次>；builder 名稱不隨輪次變。"""
         return round_restart.agent_name(self.n, self.roles["review"], axis, rnd)
 
+    def chain_on(self):
+        return bool(self.acct.get("test_writer") and (self.R.get("chain") or {}).get("test_writers"))
+
+    def writer_steps(self, cycle=1):
+        if not self.chain_on():
+            return []
+        writers = list(self.R["chain"]["test_writers"])
+        out = []
+        for k, cli in enumerate(writers, 1):
+            seq = (cycle - 1) * len(writers) + k
+            out.append({"name": f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"), "kind": cli,
+                        "gh_user": self.acct["test_writer"], "role": "test_writer", "axis": None, "instance": seq + 1,
+                        "order": k})
+        return out
+
     def steps(self, rnd=1):
-        out = [{"name": self.builder_name(), "kind": self.roles["coding"], "gh_user": self.acct.get("builder"), "role": "coding",
-                "axis": None}]
+        out = self.writer_steps() + [{"name": self.builder_name(), "kind": self.roles["coding"],
+                                      "gh_user": self.acct.get("builder"), "role": "coding", "axis": None}]
         for axis in round_restart.AXES:
             if axis == "tester" and not self.acct.get("tester"):
                 continue
@@ -396,21 +422,26 @@ class Runner:
         return out
 
     # ---- 驅動 ----
-    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480):
+    def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
         os.makedirs(self.box, exist_ok=True)
         task_f, schema_f = os.path.join(self.box, f"{name}.task.md"), os.path.join(self.box, f"{name}.schema.json")
         with open(task_f, "w", encoding="utf-8") as f:
             f.write(task)
         with open(schema_f, "w", encoding="utf-8") as f:
             json.dump(schema, f, ensure_ascii=False)
-        cwd = self.wt_path if role == "coding" else self.cwd
+        writes = role in ("coding", "test_writer")
+        cwd = self.wt_path if writes else self.cwd
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
                 "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s)]
         role_slot = team_layout.role_of_agent(name)   # issue team 版面位置（#271）：由 team_layout 決定，不在這裡 split
+        if role == "test_writer":
+            role_slot = "tester"
         if role_slot:
             argv += ["--role", role_slot]
-        if role == "coding":
+        if instance:
+            argv += ["--instance", str(instance)]
+        if writes:
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             # commit 訊息檔與測試記錄寫在 <ws>/.box（commit_tdd.py 只認這裡）：預先授權，apply_patch 寫入不再逐次核准（#303）
@@ -419,11 +450,13 @@ class Runner:
             if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
                 argv += ["--add-dir", self.box]
             # builder 預設 noreply commit 身分（pane 環境變數，#222）；commit_tdd.py 固定使用這組身分提交（#303）
-            gname, gemail = self.builder_identity()
+            login = self.acct.get("test_writer") if role == "test_writer" else self.acct.get("builder")
+            gname, gemail = self.identity_for(login)
             argv += ["--git-name", gname, "--git-email", gemail]
             # codex 互動模式的指令可能看不到 pane 的環境變數（#408）：另寫 builder 不能寫的身分記錄，commit_tdd.py 以它為準
             if self.config:
-                commit_tdd.write_record(self.ws, self.n, self.acct.get("builder"), gname, gemail, self.config)
+                rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
+                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
         st = self.settings.get(role) or {}
         if st.get("model"):
             argv += ["--model", st["model"]]
@@ -477,8 +510,10 @@ class Runner:
             raise DriveFailed(f"herdr_drive 輸出不是 JSON（結束碼 {rc}）" + (f"；stderr 尾端：\n{tail}" if tail else ""))
 
     def builder_identity(self):
+        return self.identity_for(self.acct.get("builder"))
+
+    def identity_for(self, login):
         """builder 帳號的 (名稱, noreply 信箱)；io 查得到帳號 id 就用 <id>+<login>@…，查不到退回 <login>@…（不含任何真實個資）。"""
-        login = self.acct.get("builder")
         look = getattr(self.io, "git_identity", None)
         if look:
             try:
@@ -683,6 +718,42 @@ class Runner:
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
                                   self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
 
+    def writer_task(self, step, prev, feedback=None):
+        msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
+        commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
+                          ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
+        head = (f"你是 issue #{self.n}（repo {self.repo}）寫測試的 tester（第 {step['order']} 位），帳號 {step['gh_user']}"
+                f"（不是 builder 的帳號）。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
+                f"worktree：{self.wt_path}（分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
+                "只寫測試、不寫實作：只能修改測試檔與自己的結果檔，改到測試檔以外的檔案會被 commit_tdd 與 PR 閘門拒絕。"
+                "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
+                "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
+                f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
+                "（身分固定為 test_writer 帳號的 noreply 信箱；只接受紅燈主旨與測試檔）。")
+        if prev:
+            head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
+                     "是否涵蓋驗收標準；不足就補寫並以紅燈 commit 提交，不修改或刪除前一位的測試。"
+                     "確認結果（通過或補了哪些）寫在交接留言。")
+        else:
+            head += "\n依 issue 的 Test seams 寫測試。"
+        if feedback:
+            head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+        head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
+        task = "\n\n".join(x for x in (self._rules(), head, self._seam_text()) if x)
+        return self._with_handoff(task, "test", "tester", None)
+
+    def _writers(self, cycle=1, feedback=None):
+        prev = None
+        for st in self.writer_steps(cycle):
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
+            if r["status"] != "done":
+                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"]),
+                           "unrecoverable")
+                return
+            prev = st["name"]
+        self.ctx["tests_written"] = True
+
     # ---- worktree ----
     def ensure_worktree(self):
         if os.path.exists(self.wt_path):
@@ -777,6 +848,11 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            if self.chain_on() and not self.ctx["built"] and not self.ctx.get("tests_written"):
+                self.ensure_worktree()
+                self._writers()
+                if self.ctx["blocker"]:
+                    return self._held()
             if not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
@@ -1037,7 +1113,7 @@ class Runner:
         floor = round_restart.latest_round(markers, pr)
         if floor > rnd:
             rnd = self.ctx["round"] = floor
-        steps = self.steps(rnd)[1:]
+        steps = [s for s in self.steps(rnd) if s["axis"]]
         names = {s["axis"]: s["name"] for s in steps}
         problems = round_restart.marker_problems(markers + [(rnd, {a: round_restart.identity(a, rnd) for a in names}, pr)], pr)
         if problems:
