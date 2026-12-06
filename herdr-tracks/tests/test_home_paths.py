@@ -108,8 +108,12 @@ def scan_tree(root=ROOT):
 
 
 def load_allow(text):
-    """解析允許清單：[[allow]] 的 path、line、reason。"""
-    return list(tomllib.loads(text).get("allow", []))
+    """解析允許清單：[[allow]] 的 path、line、reason；任何一條沒有理由就拋 ValueError。"""
+    entries = list(tomllib.loads(text).get("allow", []))
+    for a in entries:
+        if not str(a.get("reason", "")).strip():
+            raise ValueError(f"允許清單項目缺理由：{a.get('path')}：{str(a.get('line'))[:80]}")
+    return entries
 
 
 def read_allow(path=ALLOW_FILE):
