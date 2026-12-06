@@ -172,6 +172,19 @@ class AllowTest(unittest.TestCase):
         self.assertEqual(len(verify(hits, allow)), 1)
         self.assertIn("a.py:9", verify(hits, allow)[0])
 
+    def test_allow_entry_without_reason_is_rejected(self):
+        for body in ('[[allow]]\npath = "a.py"\nline = "x"\n',
+                     '[[allow]]\npath = "a.py"\nline = "x"\nreason = ""\n',
+                     '[[allow]]\npath = "a.py"\nline = "x"\nreason = "  "\n'):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                load_allow(body)
+
+    def test_real_allowlist_entries_all_have_reason(self):
+        entries = read_allow()
+        self.assertTrue(entries)
+        for a in entries:
+            self.assertTrue(str(a.get("reason", "")).strip(), a)
+
     def test_each_allow_entry_covers_one_hit(self):
         hits = [("a.py", 3, "h = x", "x"), ("a.py", 7, "h = x", "x")]
         allow = [{"path": "a.py", "line": "h = x", "reason": "r"}]
