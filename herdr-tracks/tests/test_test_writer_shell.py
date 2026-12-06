@@ -5,6 +5,8 @@ import sys
 import unittest
 
 import _paths  # noqa: F401
+import approvals  # noqa: E402
+import policy  # noqa: E402
 
 AGENT = "i7-claude-test-writer-r2"
 HASH = "0123456789abcdef"
@@ -84,6 +86,27 @@ class ShellHookTest(unittest.TestCase):
         p = subprocess.run(argv, input=json.dumps({"tool_name": "Bash", "tool_input": {}, "cwd": self.wt}),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 2, p.stderr)
+
+
+class CommandPromptTest(unittest.TestCase):
+    setUp = ShellHookTest.setUp
+
+    def prompt(self, cmd, role="test_writer"):
+        ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws, "agent": AGENT, "result_hash": HASH}
+        return approvals.classify_prompt(policy.load(), role, {"type": "command", "command": cmd}, ctx, self.wt)
+
+    def test_codex_test_writer_command_prompts_writing_implementation_files_are_rejected(self):
+        for cmd in ("rm src/impl.py", "mv tests/test_a.py src/impl.py", "mv src/impl.py tests/test_b.py",
+                    "cp tests/test_a.py src/impl.py", "touch src/new.py"):
+            verdict, why, _, rule = self.prompt(cmd)
+            self.assertEqual((verdict, rule), ("reject", "test_writer_scope"), f"{cmd}: {why}")
+
+    def test_codex_test_writer_command_prompts_on_test_files_are_approved(self):
+        for cmd in ("rm tests/test_a.py", "mv tests/test_a.py tests/test_b.py", "cp src/impl.py tests/test_c.py"):
+            self.assertEqual(self.prompt(cmd)[0], "approve", cmd)
+
+    def test_builder_command_prompts_are_unchanged(self):
+        self.assertEqual(self.prompt("rm src/impl.py", role="builder")[0], "approve")
 
 
 if __name__ == "__main__":
