@@ -508,7 +508,7 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
         if it in risky:
             out.write("      " + tr("init.once_risky") + "\n")
     for it in values:
-        out.write(f"  [{it.name}] {tr('init.once_why', question=it.question)}\n")
+        out.write(f"  [{it.name}] {by[it.name]['detail']}\n      {tr('init.once_why', question=it.question)}\n")
         for q in it.questions:
             if guided._load(ws, q)[0] != "absent":
                 continue
@@ -582,6 +582,10 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     res = {"plan": plan, "approved": [i.name for i in approved], "answered": [q.id for q, _ in answers],
            "skipped": sorted(set(skipped)), "written": False}
     if approved or answers or marker_only:
+        if answers:
+            out.write("\n" + tr("init.will_write") + "\n")
+            for q, v in answers:
+                out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
         out.write("\n" + tr("init.once_confirm"))
         out.flush()
         answer = inp.readline().strip().lower()
