@@ -50,7 +50,7 @@ def adapt(fake):
 
 def launch(fake):
     with slot(), tempfile.TemporaryDirectory() as box, mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
-        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", herdr=fake, sleep=fake.sleep, box=box)
+        lead.launch(7, "cfg.toml", "ws1", "/w", "acct", coordinator="coord-main", herdr=fake, sleep=fake.sleep, box=box)
 
 
 def dispatch(fake, machine=None):

@@ -211,7 +211,7 @@ class MainGuardTest(unittest.TestCase):
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
                                 "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
         self.assertEqual(rc, lead_run.exit_code("blocked"))
-        self.assertEqual(json.loads(out.getvalue())["status"], "blocked")
+        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["status"], "blocked")   # 第二行是 session message（#380）
         self.assertIn("RuntimeError", err.getvalue())
         self.assertTrue(fake.comments)
 

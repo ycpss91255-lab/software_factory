@@ -308,7 +308,8 @@ class LeadNoReturnTest(unittest.TestCase):
     def test_lead_prompts_forbid_messaging_the_coordinator(self):
         for text in (lead.prompt(7, "/c.toml"), lead.prompt(7, "/c.toml", cmd="python3 -I x")):
             with self.subTest(text=text[:20]):
-                self.assertIn("不得以 herdr 或任何方式傳訊給 coordinator", text)
+                self.assertIn("不得以 herdr", text)   # #380：上報改以 session message（SendMessage）送出，herdr 仍禁止
+                self.assertIn("SendMessage", text)
                 self.assertNotIn("回報一行狀態", text)
 
 

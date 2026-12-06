@@ -83,7 +83,7 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
     contract（違反 contract 或未涵蓋的非重大，拒絕）、major（固定重大清單，上報）。"""
     t = prompt.get("type")
     if t == "trust":
-        return "escalate", "信任資料夾提示一律由使用者處理（#168、#180），不代按", "major", "trust"
+        return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():

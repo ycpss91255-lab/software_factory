@@ -255,6 +255,19 @@ class LeadIO:
             return any(_is_escalation(r["body"], task_hash) for r in recs[after + 1:])
         return any(_is_escalation(c, task_hash) for c in self.issue_comments(issue))
 
+    def escalation_comment_url(self, issue, task_hash):
+        """同一個 task_hash 的上報留言連結（#380：重跑沒有重貼時，session message 仍要帶留言連結）；只讀。
+        範圍與 has_comment 相同（設了 decision_authors 時只看最新信任決策之後）；取最新一則，沒有回空字串。"""
+        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
+                       "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
+        data = _parse_json(out or "[]", "gh issue view")
+        recs = [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""), "url": str(c.get("url") or "")}
+                for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+        trusted = set(getattr(self, "decision_authors", None) or ())
+        after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0] if trusted else -1
+        hits = [r["url"] for r in recs[after + 1:] if _is_escalation(r["body"], task_hash)]
+        return hits[-1] if hits else ""
+
     def remove_label(self, issue, label):
         self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)
 

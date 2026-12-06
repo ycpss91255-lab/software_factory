@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""lead 的 session message 工具（#380）：組出固定格式一行，並先把內容記錄在 issue。
+
+用法（lead 在自己的 pane 執行；之後以 Claude Code 的 SendMessage 把印出的 message 原樣送給 to）：
+  python3 -I session_message.py --config <設定檔> --issue <自己的 issue> --type <類型> --to <收件者> --text <內容>
+  python3 -I session_message.py --config <設定檔> --issue <n> --type <類型> --to <收件者> --comment-url <既有留言連結>
+
+類型：needs-coordinator、needs-decision、needs-info、ready-for-human（上報，只送 coordinator）、
+      cross-issue（跨 issue，送 coordinator 或其他 issue 的 lead）。done 不送：coordinator 需要時查 forge。
+收件者只能是 coordinator（設定檔 [coordinator] name）或其他 issue 的 lead（i<m>-claude-lead）。
+--text：以 lead 帳號在 issue 留言記錄內容（上報類型同時套用該狀態標籤），訊息只帶留言連結；
+--comment-url：內容已記錄（例如 lead_run 的決策請求），只檢查連結屬於該 issue 的留言。
+本工具不傳訊（lead_run 與本工具都無法呼叫 SendMessage），stdout 第一行是結果 JSON，第二行是要原樣送出的訊息。
+結束碼：0 成功；1 參數、設定或內容不合格（不留言、不輸出訊息）。
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
+import report  # noqa: E402
+import roles  # noqa: E402
+
+_LEAD = re.compile(r"^i(\d+)-claude-lead$")
+
+
+def check_recipient(to, kind, issue, coordinator):
+    """收件者限 coordinator 或其他 issue 的 lead；上報類型只送 coordinator。不合法丟 ValueError。"""
+    m = _LEAD.match(to or "")
+    if m:
+        if int(m.group(1)) == issue:
+            raise ValueError(f"收件者 {to} 是自己")
+        if kind != report.CROSS_ISSUE:
+            raise ValueError(f"{kind} 是上報，只送 coordinator；給其他 issue 的 lead 只能用 {report.CROSS_ISSUE}")
+        return to
+    if not coordinator:
+        raise ValueError("無法確認 coordinator 的 session 名稱（設定檔 [coordinator] name）")
+    if to != coordinator:
+        raise ValueError(f"收件者只能是 coordinator（{coordinator}）或其他 issue 的 lead（i<m>-claude-lead），不能是 {to!r}；"
+                         "builder、tester、reviewer、researcher 與使用者都不是收件者")
+    return to
+
+
+def record_body(kind, to, text, date):
+    return f"lead 訊息（{date}）：{kind}\n\n收件者：{to}（session message 只帶本留言連結）\n\n{text.strip()}\n"
+
+
+def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=None):
+    """檢查後回傳 {"to", "message"}；有 text 就先以 io 在 issue 留言（上報類型再套標籤）。不合法丟 ValueError（不留言）。"""
+    if kind not in report.MESSAGE_TYPES:
+        raise ValueError(f"訊息類型不合法：{kind!r}（可用：{', '.join(report.MESSAGE_TYPES)}；done 不送）")
+    check_recipient(to, kind, issue, coordinator)
+    if (text is None) == (comment_url is None):
+        raise ValueError("--text 與 --comment-url 必須擇一")
+    if comment_url is not None:
+        return {"to": to, "message": report.format_session_message(kind, issue, comment_url)}
+    if not text.strip():
+        raise ValueError("--text 不得空白")
+    errs = report._scan(text)
+    if errs:
+        raise ValueError("內容未通過檢查：" + "；".join(sorted(set(errs))))
+    url = (io.comment(issue, record_body(kind, to, text, date or time.strftime("%Y-%m-%d"))) or "").strip()
+    msg = report.format_session_message(kind, issue, url)
+    if kind in report.ESCALATION_LABELS:
+        io.add_label(issue, kind)
+    return {"to": to, "message": msg}
+
+
+def main(argv=None, io=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--issue", type=int, required=True, help="自己的 issue（內容記錄在這裡）")
+    ap.add_argument("--type", dest="kind", required=True, choices=report.MESSAGE_TYPES)
+    ap.add_argument("--to", required=True, help="coordinator 的 session 名稱，或其他 issue 的 lead（i<m>-claude-lead）")
+    one = ap.add_mutually_exclusive_group(required=True)
+    one.add_argument("--text", help="訊息內容（記錄在 issue，不放進 session message）")
+    one.add_argument("--comment-url", help="已記錄內容的 issue 留言連結")
+    a = ap.parse_args(argv)
+    try:
+        with open(a.config, "rb") as f:
+            cfg = tomllib.load(f)
+        roles.load_roles(cfg)
+        coordinator = roles.coordinator_session(cfg)
+        if io is None and a.text is not None:
+            import lead_io
+            acct = roles.resolve_accounts(cfg).get("lead")
+            repo = (cfg.get("forge") or {}).get("repo")
+            if not acct or not repo:
+                raise ValueError("設定缺少 forge.repo 或 lead 帳號")
+            io = lead_io.LeadIO(repo, acct)
+        out = compose(a.kind, a.issue, a.to, coordinator, io, text=a.text, comment_url=a.comment_url)
+    except (OSError, ValueError, RuntimeError, tomllib.TOMLDecodeError) as e:   # RuntimeError：gh 失敗（lead_io.GhError）
+        print(json.dumps({"error": str(e)[:300]}, ensure_ascii=False))
+        return 1
+    print(json.dumps(out, ensure_ascii=False))
+    print(out["message"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
