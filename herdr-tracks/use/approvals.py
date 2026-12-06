@@ -58,8 +58,7 @@ def _classify_edit(pol, role, paths, ctx, cwd):
     「don't ask again」。"""
     if not paths:
         return "reject", f"解析不出檔案編輯提示的寫入路徑（#346）：{_EDIT_ALT}", "contract", "unverifiable"
-    if role not in uncovered._write_roles(pol):
-        return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
+    writer = role in uncovered._write_roles(pol)
     for raw in paths:
         if re.search(r"[$`*?\[\]{}]", raw) or (raw.startswith("~") and not raw.startswith("~/")):
             return "reject", f"寫入路徑看不出實際位置（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
@@ -69,6 +68,8 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
+        if not (writer or uncovered.own_result(ctx, real)):
+            return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if uncovered.control_file(ctx, real):   # 與指令共用同一個判定，只放行自己這一輪的結果檔（#348）
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
         v, why = policy.decide_path(pol, real, "write", ctx)
