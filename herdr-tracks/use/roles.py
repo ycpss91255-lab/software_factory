@@ -255,7 +255,8 @@ def effective_language(cfg, repo=None):
 
 
 # ---- GitHub 帳號：角色 → 帳號 ----
-ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher")
+ACCOUNT_ROLES = ("admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher",
+                 "test_writer", "acceptance", "final_reviewer")
 # lead 為 issue lead 專用帳號，不回退到其他角色；supervisor 為 lead 的舊別名（未設 lead 時沿用）
 # 未指定時回退到 supervisor 的帳號（admin、lead、builder、tester 不回退）
 FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
@@ -263,7 +264,9 @@ FALLBACK_TO_SUPERVISOR = ("reviewer", "researcher")
 # 對被批准者（builder、reviewer）；tester 與 reviewer 都檢查 builder、彼此不批准，不是相對角色（#314）。
 # [forge.separation] 只能加嚴：自訂配對與預設合併，不能移除預設配對
 DEFAULT_SEPARATION = (("builder", "tester"), ("builder", "reviewer"), ("builder", "supervisor"),
-                      ("builder", "lead"), ("lead", "reviewer"))
+                      ("builder", "lead"), ("lead", "reviewer"),
+                      ("builder", "test_writer"), ("builder", "acceptance"), ("builder", "final_reviewer"),
+                      ("lead", "final_reviewer"))
 
 
 def resolve_accounts(cfg):
