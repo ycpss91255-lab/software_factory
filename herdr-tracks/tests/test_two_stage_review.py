@@ -9,7 +9,8 @@ import lead_run  # noqa: E402
 import role_chain  # noqa: E402
 import roles  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
-from test_lead_run import make  # noqa: E402
+from test_lead_run import PASS_CHECKS, finding, make, ok  # noqa: E402
+from test_round_restart_runner import Setup  # noqa: E402
 from test_red_by_tester_chain import CHAIN  # noqa: E402
 
 TWO = json.loads(json.dumps(CHAIN))
@@ -81,6 +82,67 @@ class StepsTest(unittest.TestCase):
                       [(s["name"], s["kind"], s["gh_user"]) for s in plan["steps"]])
         rc, out = dry_run('coding = "codex"\nreview = "claude"\n')
         self.assertFalse(json.loads(out.splitlines()[0])["two_stage_review"])
+
+
+FINAL_PASS = {"verdict": "pass", "summary": "整個 PR 可合併", "fixes": []}
+FINAL_FIXES = {"verdict": "fixes", "summary": "缺錯誤輸入的處理", "fixes": ["parse() 遇到空字串會丟 IndexError，要回報錯誤"]}
+SPEC_FAIL = [dict(c, **({"pass": False, "reason": "缺驗收項"} if c["id"] == "requirements_met" else {}))
+             for c in PASS_CHECKS["spec"]]
+
+
+def two_stage(final=(FINAL_PASS,), spec=None):
+    s = Setup(resolved=TWO)
+    s.drive.on("test-writer", ok({"status": "done", "summary": "紅燈", "blockers": [], "red_commits": ["a1b2c3d"],
+                                  "approvals": []}))
+    if spec is not None:
+        s.drive.on("review-spec", ok(finding("spec", checks=spec)))
+    s.drive.on("review-final", *[ok(f) for f in final])
+    return s
+
+
+def called(s):
+    return [c[c.index("--name") + 1] for c in s.drive.calls]
+
+
+class FinalStageTest(unittest.TestCase):
+    def test_final_review_runs_only_after_the_code_review_passes(self):
+        s = two_stage()
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        n = called(s)
+        self.assertEqual(n[-1], "i7-claude-review-final")
+        for first in ("i7-codex-review-spec", "i7-codex-review-standards", "i7-claude-tester"):
+            self.assertLess(n.index(first), n.index("i7-claude-review-final"))
+
+    def test_final_task_carries_the_code_review_and_acceptance_results(self):
+        s = two_stage()
+        s.r.verify(7)
+        task = s.drive.tasks["i7-claude-review-final"][0]
+        self.assertIn("最後把關", task)
+        self.assertIn("帳號 fin-acct", task)
+        self.assertIn("requirements_met", task)
+        self.assertIn('"axis": "tester"', task)
+        self.assertIn("final-r1", task)
+
+    def test_failed_code_review_never_reaches_the_final_reviewer(self):
+        s = two_stage(spec=SPEC_FAIL)
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "return")
+        self.assertIn("缺驗收項", res["feedback"])
+        self.assertNotIn("i7-claude-review-final", called(s))
+
+    def test_final_fixes_go_back_to_the_builder_and_restart_from_the_code_review(self):
+        s = two_stage(final=(FINAL_FIXES, FINAL_PASS))
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "return")
+        self.assertIn("parse() 遇到空字串會丟 IndexError", res["feedback"])
+        s.r.fix(7, res["feedback"])
+        self.assertIn("parse() 遇到空字串會丟 IndexError", s.drive.tasks["i7-codex-builder"][-1])
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        n = called(s)
+        self.assertLess(n.index("i7-codex-review-spec-r2"), n.index("i7-claude-review-final-r2"))
+        self.assertIn("i7-codex-review-standards-r2", n)
 
 
 if __name__ == "__main__":
