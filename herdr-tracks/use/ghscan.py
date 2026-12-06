@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import ast
+import io
 import os
 import re
 import sys
+import tokenize
 
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
         "codespace|org|status|browse|alias|extension|ssh-key|gpg-key")
@@ -62,10 +64,23 @@ def _guarded_module(text):
     return bool(calls) and all(id(n) in inside for n in calls)
 
 
+def _code_lines(text):
+    lines = text.splitlines()
+    if len(lines) != len(io.StringIO(text).readlines()):
+        return [line.split("#", 1)[0] for line in lines]
+    try:
+        cuts = {t.start[0]: t.start[1] for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                if t.type == tokenize.COMMENT}
+    except (tokenize.TokenError, SyntaxError):
+        return [line.split("#", 1)[0] for line in lines]
+    return [line[:cuts[n]] if n in cuts else line for n, line in enumerate(lines, 1)]
+
+
 def scan_text(text, kind):
     out, fenced = [], False
     guarded = kind == "py" and _guarded_module(text)
-    for n, line in enumerate(text.splitlines(), 1):
+    code = _code_lines(text) if kind == "py" else text.splitlines()
+    for n, (line, src) in enumerate(zip(text.splitlines(), code), 1):
         if kind == "md":
             if line.lstrip().startswith("```"):
                 fenced = not fenced
@@ -74,9 +89,9 @@ def scan_text(text, kind):
         elif kind == "js":
             hit = JS_CALL.search(line)
         else:
-            m = PY_CALL.search(line)
+            m = PY_CALL.search(src)
             hit = not guarded and m and (m.group("sub") is None or re.fullmatch(SUBS, m.group("sub")))
-        if hit and not _explicit(line):
+        if hit and not _explicit(src):
             out.append((line, n))
     return out
 
