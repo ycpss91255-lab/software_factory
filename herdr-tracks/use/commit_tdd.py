@@ -28,6 +28,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))  # python -I 不含腳本目錄
 import commit_lint  # noqa: E402
+import pr_gates  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
 MAX_BYTES = 64 * 1024
@@ -198,12 +199,25 @@ def commit(wt, msg_file, run, environ):
         raise Refused("沒有暫存的內容：先 git add <paths>，腳本不帶 -a、不建立空 commit")
     if rc != 1:
         raise Refused("無法確認暫存內容（git diff --cached 失敗）")
+    if role == "test_writer":
+        test_writer_scope(wt, msg, run, env)
     rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
     sha = ""
     if rc == 0:
         rc_h, h, _ = run(["git", "-C", wt, "rev-parse", "HEAD"], env=env)
         sha = h.strip() if rc_h == 0 else ""
     return rc, branch, subject, sha, out or "", err or ""
+
+
+def test_writer_scope(wt, msg, run, env):
+    if commit_lint.kind(msg) != "red":
+        raise Refused("寫測試的 tester 只提交紅燈 commit（test(<範圍>): red — …），綠燈與整理由 builder 提交（#426）")
+    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only"], env=env)
+    if rc != 0:
+        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
+    bad = [p for p in out.splitlines() if p.strip() and not pr_gates.TEST_RX.search(p.strip())]
+    if bad:
+        raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
 
 
 class _Parser(argparse.ArgumentParser):
