@@ -120,6 +120,35 @@ class TestsWrongTest(unittest.TestCase):
         self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
 
 
+class AcceptanceTesterTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def resolved(self, cli="agy", account=True):
+        res = json.loads(json.dumps(CHAIN))
+        res["chain"]["acceptance"] = cli
+        if not account:
+            del res["accounts"]["acceptance"]
+        return res
+
+    def test_acceptance_tester_runs_after_green_with_the_acceptance_agent_and_account(self):
+        r, d, _ = make(self.tmp, drive=chain_drive(), resolved=self.resolved())
+        res = r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        n = names(d)
+        self.assertIn("i7-agy-tester", n)
+        self.assertGreater(n.index("i7-agy-tester"), n.index("i7-codex-builder"))
+        call = next(c for c in d.calls if val(c, "--name") == "i7-agy-tester")
+        self.assertEqual((val(call, "--kind"), val(call, "--gh-user")), ("agy", "acc-acct"))
+        self.assertIn("帳號 acc-acct", d.tasks["i7-agy-tester"][0])
+
+    def test_without_acceptance_account_the_tester_account_is_used(self):
+        r, d, _ = make(self.tmp, drive=chain_drive(), resolved=self.resolved(account=False))
+        r.verify(7)
+        call = next(c for c in d.calls if val(c, "--name") == "i7-agy-tester")
+        self.assertEqual(val(call, "--gh-user"), "tst")
+
+
 class BuilderTaskTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
