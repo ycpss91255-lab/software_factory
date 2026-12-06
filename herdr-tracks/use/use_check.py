@@ -23,6 +23,7 @@ Usage: python3 -I use_check.py --ws <ws> [--config <config file>]    when run on
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -50,41 +51,46 @@ def outdated_mode(cfg):
     return v
 
 
-def _init_cmd(ws):
-    return f"python3 herdr-tracks/init/init.py --ws {ws}"
+def _config_arg(config):
+    return f" --config {shlex.quote(os.path.abspath(config))}" if config else ""
 
 
-def _launch_cmd(ws):
-    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws} --herdr"
+def _init_cmd(ws, config=None):
+    return f"python3 herdr-tracks/init/init.py --ws {ws}{_config_arg(config)}"
 
 
-def _result(ws, blocked, problems, warnings, missing=(), outdated=False):
+def _launch_cmd(ws, config=None):
+    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws}{_config_arg(config)} --herdr"
+
+
+def _result(ws, blocked, problems, warnings, missing=(), outdated=False, config=None):
     return {"ok": not blocked, "ws": ws, "blocked": blocked, "problems": list(problems), "missing": list(missing),
             "warnings": list(warnings), "outdated": outdated,
-            "hint": (f"Finish the setup in the tdd-workflow-init skill; do not fix it from inside tdd-workflow. First view the plan (read-only dry-run): {_init_cmd(ws)}; ask the user to run {_init_cmd(ws)} in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview), "
-                     f"or run {_launch_cmd(ws)} to put that command on the input line of the `init` tab (it does not press Enter) and ask the user to switch to that tab and press Enter; "
+            "hint": (f"Finish the setup in the tdd-workflow-init skill; do not fix it from inside tdd-workflow. First view the plan (read-only dry-run): {_init_cmd(ws, config)}; ask the user to run {_init_cmd(ws, config)} in a terminal to enter interactive mode (asks item by item, writes only after you type y at the preview), "
+                     f"or run {_launch_cmd(ws, config)} to put that command on the input line of the `init` tab (it does not press Enter) and ask the user to switch to that tab and press Enter; "
                      "the agent must not consent or pass write flags on the user's behalf, and each missing item is answered by the user (#252, #275), never filled in by the agent") if blocked or outdated else ""}
 
 
-def check(ws, outdated="warn"):
+def check(ws, outdated="warn", config=None):
     """Read-only preflight, returns {ok, blocked, problems, missing, warnings, outdated, hint}; any exception counts as blocked."""
     try:
-        return _check(ws, outdated)
+        return _check(ws, outdated, config)
     except Exception as e:  # noqa: BLE001  fail-closed: an error in the preflight itself must not let it through
-        return _result(ws, True, [f"The preflight could not complete, treating init as not finished: {type(e).__name__}: {e}"], [])
+        return _result(ws, True, [f"The preflight could not complete, treating init as not finished: {type(e).__name__}: {e}"], [],
+                       config=config)
 
 
-def _check(ws, outdated):
+def _check(ws, outdated, config=None):
     import init_contract as contract
     if outdated not in OUTDATED_MODES:
         raise ValueError(f"outdated must be {' or '.join(OUTDATED_MODES)}")
     if not isinstance(ws, str) or not os.path.isdir(ws):
-        return _result(ws, True, [f"ws does not exist: {ws}"], [])
+        return _result(ws, True, [f"ws does not exist: {ws}"], [], config=config)
     m = contract.load_marker(ws)
     if m["status"] == "absent":
-        return _result(ws, True, [f"init marker does not exist: {m['path']}. Run init first"], [])
+        return _result(ws, True, [f"init marker does not exist: {m['path']}. Run init first"], [], config=config)
     if m["status"] != "ok":
-        return _result(ws, True, [f"init marker is corrupt ({m['reason']}), treating init as not finished: {m['path']}"], [])
+        return _result(ws, True, [f"init marker is corrupt ({m['reason']}), treating init as not finished: {m['path']}"], [], config=config)
     problems, missing = [f"Invalid item record in the marker: {p}" for p in m["problems"]], []
     for it in contract.items():
         e = m["items"].get(it.name)
@@ -101,7 +107,7 @@ def _check(ws, outdated):
     cmp = contract.compare_versions(m["skill_version"], cur)
     if cmp is None:
         problems.append(f"Cannot compare versions (marker {m['skill_version']!r}, current {cur!r}), treating init as not finished")
-        return _result(ws, True, problems, [], missing)
+        return _result(ws, True, problems, [], missing, config=config)
     lag = cmp < 0
     warnings = []
     if lag:
@@ -110,11 +116,11 @@ def _check(ws, outdated):
             problems.append(msg + " (config [init] outdated = \"block\", blocking)")
         else:
             warnings.append(msg + " (config [init] outdated = \"warn\", warning only)")
-    warnings += _agents_md_warnings(ws, m["items"].get("agents-md"))
-    return _result(ws, bool(problems), problems, warnings, missing, outdated=lag)
+    warnings += _agents_md_warnings(ws, m["items"].get("agents-md"), config)
+    return _result(ws, bool(problems), problems, warnings, missing, outdated=lag, config=config)
 
 
-def _agents_md_warnings(ws, entry):
+def _agents_md_warnings(ws, entry, config=None):
     """Non-blocking (#333): compare the current AGENTS.md fingerprint with the one init recorded; no recorded fingerprint means nothing to compare."""
     import agents_md
     if not entry or entry["state"] != "done" or not entry.get("fingerprint"):
@@ -122,10 +128,10 @@ def _agents_md_warnings(ws, entry):
     state, code, fp = agents_md.inspect(os.path.join(ws, "src"))
     if state != "done":
         return [f"src/AGENTS.md no longer passes the layout check ({code}) since init confirmed it; "
-                f"fix it by PR, then rerun init to reconfirm: {_init_cmd(ws)} (warning only)"]
+                f"fix it by PR, then rerun init to reconfirm: {_init_cmd(ws, config)} (warning only)"]
     if fp != entry["fingerprint"]:
         return [f"src/AGENTS.md changed since init confirmed it (recorded {entry['fingerprint'][:19]}..., now {fp[:19]}...); "
-                f"review the new principles, then rerun init to reconfirm: {_init_cmd(ws)} (warning only)"]
+                f"review the new principles, then rerun init to reconfirm: {_init_cmd(ws, config)} (warning only)"]
     return []
 
 
@@ -158,10 +164,10 @@ def account_problems(cfg, logged_in=None):
     return problems
 
 
-def gate(ws, cfg, err=None, home=None, env=None, logged_in=None):
+def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
     """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
     cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
-    res = check(ws, outdated_mode(cfg))
+    res = check(ws, outdated_mode(cfg), config)
     import skill_links   # global same-name skills hide the repo's .claude/skills version (#388): block here too, not only in preflight.py
     home = home or os.path.expanduser("~")
     bad = ["~" + p[len(home):] if p.startswith(home + os.sep) else p for p in skill_links.global_conflicts(home, env)]
@@ -194,7 +200,7 @@ def main(argv=None):
         if a.config:
             with open(a.config, "rb") as f:
                 cfg = tomllib.load(f)
-        rc, res = gate(a.ws, cfg, logged_in=gh_logged_in)
+        rc, res = gate(a.ws, cfg, logged_in=gh_logged_in, config=a.config)
     except (OSError, ValueError) as e:       # TOMLDecodeError is a ValueError
         print(json.dumps({"error": f"Config file error: {e}"}, ensure_ascii=False))
         return 1
