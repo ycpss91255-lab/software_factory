@@ -19,6 +19,9 @@ class StagedRun(FakeRun):
         self.names = list(names)
 
     def __call__(self, argv, cwd=None, env=None, input=None):
+        if "log" in argv:
+            self.calls.append({"argv": list(argv), "env": dict(env) if env is not None else None, "input": input})
+            return 0, "", ""
         if "--name-only" in argv and "--cached" in argv:
             self.calls.append({"argv": list(argv), "env": dict(env) if env is not None else None, "input": input})
             return 0, "".join(n + "\n" for n in self.names), ""
@@ -32,7 +35,13 @@ class RoleBase(Base):
                               f'[forge.accounts]\nbuilder = "{BLD}"\ntest_writer = "{TW}"\n')
 
     def role_record(self, role, login, email, config=None):
-        return commit_tdd.write_record(self.ws, 303, login, login, email, config or self.cfg, role=role)
+        path = commit_tdd.write_record(self.ws, 303, login, login, email, config or self.cfg, role=role)
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+        rec["base"] = "agent"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rec, f)
+        return path
 
 
 class TestWriterIdentityTest(RoleBase):
