@@ -65,6 +65,17 @@ def record_path(ws, issue):
     return os.path.join(ws, ".herdr-tracks", "identity", f"i{issue}-builder.json")
 
 
+def write_record(ws, issue, login, name, email, config):
+    """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
+    path = record_path(ws, int(issue))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"login": login, "name": name, "email": email, "config": os.path.abspath(config)}, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    return path
+
+
 def _issue_of(ws, wt):
     rel = os.path.relpath(os.path.realpath(wt), os.path.realpath(os.path.join(ws, "worktree")))
     first = rel.split(os.sep)[0]
