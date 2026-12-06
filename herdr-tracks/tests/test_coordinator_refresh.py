@@ -4,7 +4,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -115,7 +114,7 @@ class RefreshTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def setUp(self):
-        self.state = os.path.join(tempfile.mkdtemp(), "s.json")
+        self.state = os.path.join(_paths.tmpdir(), "s.json")
         t = table_running()
         t.save(self.state)
 

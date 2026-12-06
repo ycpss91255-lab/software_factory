@@ -3,7 +3,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -129,7 +128,7 @@ class ForgeDoneClosesTest(unittest.TestCase):
     """done 後整組關閉只依 forge 判定（#188、#371）：status --refresh 從 forge 讀到完成才關閉 lead 與 tab。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "s.json")
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
@@ -175,7 +174,7 @@ class ForgeDoneClosesTest(unittest.TestCase):
 
 class StatusRefreshClosesDoneTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "s.json")
 
     def test_done_row_not_yet_closed_is_closed_on_refresh(self):
@@ -200,7 +199,7 @@ class StatusRefreshClosesDoneTest(unittest.TestCase):
 
 class SweepTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "s.json")
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
@@ -245,7 +244,7 @@ class PhaseEndKeepsAgentTest(unittest.TestCase):
     """階段結束只寫交接，不關 agent（#233）；整組在 PR 合併或關閉後由收尾一次關閉。退回修正沿用同一個 builder。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def happy(self):
         d = tlr.FakeDrive()

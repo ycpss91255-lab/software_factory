@@ -2,7 +2,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -110,7 +109,7 @@ class TrustMainRoleTest(unittest.TestCase):
 
     def test_auto_config_implies_lead_and_refuses_src(self):
         h = mkhome()
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         c = os.path.join(d, "c.toml")
         open(c, "w", encoding="utf-8").write(f'[workspace]\nws_dir = "{WS}"\n[trust]\nauto_worktrees = true\n')
         rc, _ = self.run_main(["--path", WS + "/src", "--auto-config", c, "--home", h])
@@ -120,7 +119,7 @@ class TrustMainRoleTest(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_default_roots_is_ws_dir(self):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         c = os.path.join(d, "c.toml")
         open(c, "w", encoding="utf-8").write(f'[workspace]\nws_dir = "{WS}"\n[trust]\nauto_worktrees = true\n')
         auto, roots, _ = trust._auto_settings(c)

@@ -25,7 +25,7 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
 class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.ws = os.path.join(self.tmp, "p_ws")
         os.makedirs(self.ws)
         complete_marker(self.ws)

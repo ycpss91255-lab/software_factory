@@ -7,7 +7,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -129,7 +128,7 @@ class CommentIO:
 
 class ResumeAfterDecisionTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.drive = DriveHarness()
         self.drive.results["i7-codex-builder"] = BLOCKED
         for name, axis in (("i7-claude-review-spec", "spec"), ("i7-claude-review-standards", "standards"),
@@ -202,7 +201,7 @@ class LabelOnResumeTest(unittest.TestCase):
     """重跑時有比最新上報更新的信任決定 → 由程式移除上報標籤；沒有就不動（#296）。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.drive = DriveHarness()
         self.drive.results["i7-codex-builder"] = BLOCKED
 
@@ -272,7 +271,7 @@ class NoChurnAnyEscalationTest(unittest.TestCase):
             return "## 任務目標\n做 demo\n"   # 缺 Test seams → needs_decision（seam_change）→ needs-info
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.drive = DriveHarness()
 
     def run_once(self, io):
@@ -388,7 +387,7 @@ class RecordDecisionTest(unittest.TestCase):
     def test_dry_run_shows_decision_without_posting(self):
         from test_lead_run import MainTest
         from init_helpers import complete_marker
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = MainTest.write_cfg(MainTest(), tmp)
         buf = io.StringIO()
         with redirect_stdout(buf):

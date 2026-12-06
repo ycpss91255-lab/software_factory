@@ -9,7 +9,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,7 +48,7 @@ class SkeletonTest(unittest.TestCase):
 
 class TaskSkeletonTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.r, _, _ = tlr.make(self.tmp)
         self.r.ctx.update(pr=12, round=3, head="66aac5bba55c4e74697f0b5d0176f73bbdead719", patch_id="p1")
 

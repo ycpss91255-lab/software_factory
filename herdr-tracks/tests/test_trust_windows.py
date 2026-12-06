@@ -3,8 +3,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
+
+import _paths  # noqa: F401  (#385: tmpdir 與測試隔離)
 
 TOOLS = os.path.join(os.path.dirname(__file__), "..", "shared")
 sys.path.insert(0, TOOLS)
@@ -15,7 +16,7 @@ WIN_SLASH = "C:/proj_ws/.worktree/feat-1"
 
 
 def mkhome():
-    return tempfile.mkdtemp()
+    return _paths.tmpdir()
 
 
 def write(home, rel, text):

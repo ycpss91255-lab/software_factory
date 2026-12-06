@@ -3,7 +3,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -55,7 +54,7 @@ class DriveScreenTest(unittest.TestCase):
 
 class StartBlockedVisibleTest(unittest.TestCase):
     def run_main(self, visible, recent):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
         open(task, "w").write("x")
         json.dump({"type": "object"}, open(schema, "w"))

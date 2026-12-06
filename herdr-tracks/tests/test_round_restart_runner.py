@@ -3,7 +3,6 @@ herdr 與 herdr_drive 都是假的：LayoutDrive 依 herdr_drive 的做法（age
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -68,7 +67,7 @@ class RecIO(FakeIO):
 
 class Setup:
     def __init__(self, resolved=None, comments=(), **kw):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
         self.fh = FakeHerdr()
         self.fh.add_agent("i7-claude-lead", tl.ensure_slot("i7", "lead", self.box, run=self.fh)["pane_id"])

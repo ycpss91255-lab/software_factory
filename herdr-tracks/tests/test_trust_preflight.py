@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -13,7 +12,7 @@ WS = "/w/proj_ws"
 
 
 def home_with(claude=None, codex=None, agy=None):
-    h = tempfile.mkdtemp()
+    h = _paths.tmpdir()
     for rel, text in ((".claude.json", claude), (".codex/config.toml", codex),
                       (".gemini/antigravity-cli/settings.json", agy)):
         if text is not None:

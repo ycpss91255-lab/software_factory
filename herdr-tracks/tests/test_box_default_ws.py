@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
@@ -27,7 +26,7 @@ def git(*a, cwd):
 
 class LeadRunBoxTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
@@ -76,7 +75,7 @@ class LeadRunBoxTest(unittest.TestCase):
 
 class CoordinatorStateWarnTest(unittest.TestCase):
     def test_state_inside_worktree_warns(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(CFG)
@@ -92,7 +91,7 @@ class CoordinatorStateWarnTest(unittest.TestCase):
         self.assertIn("git 工作樹", err.getvalue())
 
     def test_state_outside_worktree_no_warning(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(CFG)

@@ -1,7 +1,6 @@
 """lead 的 worktree 路徑（#238）：<ws>/worktree/<issue>/<slug>；過渡期舊位置已存在就沿用，新建一律用新位置。"""
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -12,7 +11,7 @@ from test_lead_run import make  # noqa: E402
 
 class LeadWorktreePathTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def test_new_layout_path(self):
         r, _, _ = make(self.tmp)

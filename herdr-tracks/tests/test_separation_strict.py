@@ -4,7 +4,6 @@ import contextlib
 import io
 import json
 import os
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -96,7 +95,7 @@ def toml_value(v):
 
 class LeadRunStrictTest(unittest.TestCase):
     def _run(self, accounts, separation=None):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         lines = ['[roles]', 'coding="codex"', 'supervise="claude"', 'review="claude"', 'triage="claude"', 'research="agy"',
                  '[workspace]', 'default_branch="main"', '[forge]', 'repo="o/r"']

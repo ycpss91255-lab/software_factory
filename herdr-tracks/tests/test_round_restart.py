@@ -2,7 +2,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -25,7 +24,7 @@ class Team:
     """一個 i7 team：lead、builder 與第 1 輪的 tester／reviewer-spec／reviewer-standards，各自有 agent。"""
 
     def __init__(self, **kw):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
         self.fh = FakeHerdr(**kw)
         self.panes = {}
@@ -78,7 +77,7 @@ class NamingTest(unittest.TestCase):
 
 class StateTest(unittest.TestCase):
     def test_update_keeps_other_keys(self):
-        box = os.path.join(tempfile.mkdtemp(), "box")
+        box = os.path.join(_paths.tmpdir(), "box")
         rr.update_state(box, 7, fix_rounds=2)
         rr.update_state(box, 7, rounds={"1": {"started": 1}})
         st = rr.read_state(box, 7)
@@ -86,7 +85,7 @@ class StateTest(unittest.TestCase):
         self.assertEqual(st["rounds"], {"1": {"started": 1}})
 
     def test_missing_or_broken_state_reads_as_empty(self):
-        box = os.path.join(tempfile.mkdtemp(), "box")
+        box = os.path.join(_paths.tmpdir(), "box")
         self.assertEqual(rr.read_state(box, 7), {})
         os.makedirs(box)
         with open(rr.state_path(box, 7), "w") as f:
@@ -200,7 +199,7 @@ class StartRoundTest(unittest.TestCase):
         self.assertEqual(sorted(r["name"] for r in res["retired"]), ["i7-claude-review-spec", "i7-claude-review-standards"])
 
     def test_no_tab_yet_means_nothing_to_retire(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         fh = FakeHerdr()
         res = rr.start_round(7, "i7", os.path.join(tmp, "box"), 1, names(1), fh, lambda: 1.0)
         self.assertEqual(res["retired"], [])

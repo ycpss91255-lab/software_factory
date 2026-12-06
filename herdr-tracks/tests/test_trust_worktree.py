@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -87,7 +86,7 @@ class RemoveTest(unittest.TestCase):
 
 class AutoWorktreeTest(unittest.TestCase):
     def cfg(self, text):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         p = os.path.join(d, "cfg.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(text)

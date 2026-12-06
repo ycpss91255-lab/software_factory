@@ -2,7 +2,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -48,7 +47,7 @@ class ClassifyTest(unittest.TestCase):
 
 class StartBlockedTest(unittest.TestCase):
     def run_main(self, pane_text, start_error="herdr agent start n 失敗：agent_not_ready: blocked during startup"):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
         open(task, "w").write("x")
         json.dump({"type": "object"}, open(schema, "w"))
@@ -98,7 +97,7 @@ class StartBlockedTest(unittest.TestCase):
 
 class RunningBlockedTest(unittest.TestCase):
     def test_blocked_during_run_has_reason(self):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
         open(task, "w").write("x")
         json.dump({"type": "object"}, open(schema, "w"))
