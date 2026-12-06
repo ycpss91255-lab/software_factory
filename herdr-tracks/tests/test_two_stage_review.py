@@ -95,7 +95,8 @@ class StepsTest(unittest.TestCase):
         self.assertIn(("i7-claude-review-final", "claude", "fin-acct"),
                       [(s["name"], s["kind"], s["gh_user"]) for s in plan["steps"]])
         rc, out = dry_run('coding = "codex"\nreview = "claude"\n', accounts="")
-        self.assertFalse(json.loads(out.splitlines()[0])["two_stage_review"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("[forge.accounts] final_reviewer", json.loads(out.splitlines()[0])["error"])
 
 
 FINAL_PASS = {"verdict": "pass", "summary": "整個 PR 可合併", "fixes": []}
