@@ -370,14 +370,39 @@ def claude_settings(edit_guard=None, shell_guard=None):
     return ["--settings", guard_settings(edit_guard, shell_guard)]
 
 
-def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None):
+def remote_claude_settings(edit_guard=None, shell_guard=None, settings_file=None):
+    if not (edit_guard or shell_guard):
+        return []
+    if not settings_file:
+        raise ValueError("遠端 claude 的 hook 只能經上傳的設定檔帶入（--settings <檔>）；沒有設定檔就不啟動（#433）")
+    return ["--settings", settings_file]
+
+
+def upload_guard_settings(a, edit_guard, shell_guard):
+    box = getattr(a, "box", None)
+    if not box:
+        raise RuntimeError("遠端 claude 的 hook 設定檔要先寫到 --box 再上傳；沒有 --box 不啟動（#433）")
+    name = f"{a.name}.settings.json"
+    local = os.path.join(box, name)
+    with open(local, "w", encoding="utf-8") as f:
+        f.write(guard_settings(edit_guard, shell_guard))
+    rb = a.remote_box.replace("/", "\\")
+    ssh_run(f"if not exist {rb} mkdir {rb}")
+    scp_put(local, name)
+    return f"{a.remote_home}/{a.remote_box}/{name}"
+
+
+def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
+               settings_file=None):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
     model／effort／add_dirs 未指定時與原行為完全相同。worker（下層 agent）時 claude 另帶 --disallowedTools（#380）；
     --disallowedTools 吃多個值，所以放在 -n 之前，由下一個旗標結束。"""
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
-        base = ["--permission-mode", "auto", *deny, "-n", name, *([] if MACHINE else claude_settings(edit_guard, shell_guard))]
+        hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
+                 else claude_settings(edit_guard, shell_guard))
+        base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"]
     elif kind == "agy":
@@ -486,6 +511,8 @@ def ensure_agent(a):
         return
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
+    guards = (_opt(a, "edit_guard"), _opt(a, "shell_guard"))
+    settings_file = upload_guard_settings(a, *guards) if MACHINE and a.kind == "claude" and any(guards) else None
     if a.use_pane:
         pane = a.use_pane
     elif a.tab:
@@ -508,7 +535,7 @@ def ensure_agent(a):
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
               "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), worker=True,
-                                               edit_guard=_opt(a, "edit_guard"), shell_guard=_opt(a, "shell_guard")))
+                                               edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
