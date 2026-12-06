@@ -251,7 +251,7 @@ def _scan(cmd):
 
 
 # 引號包住分隔字的 heredoc 本文是純資料（不展開）：判斷前先收成一個記號，本文不會被當成指令（#222）
-_HEREDOC = re.compile(r"<<-?\s*'(\w+)'[^\n]*\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
+_HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
 # Claude 的標準寫法 "$(cat <<'EOF' … EOF\n)"：只接受 cat 加引號分隔字的 heredoc
 _CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s*\)", re.S)
 
@@ -259,7 +259,7 @@ _CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s
 def _mask_data(cmd):
     cmd = _TOKEN_SUBST.sub("<tok>", cmd)
     cmd = _CAT_HEREDOC.sub("<msg>", cmd)
-    return _HEREDOC.sub("<<heredoc", cmd)
+    return _HEREDOC.sub(lambda m: "<<heredoc" + m.group(2), cmd)
 
 
 def _split(cmd):
