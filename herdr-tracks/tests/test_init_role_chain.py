@@ -1,0 +1,233 @@
+import contextlib
+import io
+import json
+import os
+import unittest
+from unittest import mock
+
+from init_helpers import WsCase, init, snapshot
+
+import guided
+import init_contract
+import roles
+
+CHAIN = "role-chain"
+OVERRIDE = "same-vendor-override"
+REASON = "tokens ran out this week"
+
+
+class FakeTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class Base(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.cfg_path = os.path.join(self.tmp, "c.toml")
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("HERDR_TRACKS_CONFIG", None)
+        os.environ.pop("HERDR_TRACKS_AGENT", None)
+
+    def config(self, text=""):
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write('[init]\nlang = "en"\n' + text)
+        os.environ["HERDR_TRACKS_CONFIG"] = self.cfg_path
+        import tomllib
+        with open(self.cfg_path, "rb") as f:
+            return tomllib.load(f)
+
+    def item(self, name):
+        return [i for i in init.items() if i.name == name][0]
+
+    def state(self, name):
+        return init.evaluate(self.item(name), init.Context(self.ws, self.home)).state
+
+    def setting(self, key, value):
+        d = os.path.join(self.ws, ".herdr-tracks", "settings")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, key + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"key": key, "value": value}, f)
+
+    def interact(self, text, only, env=None):
+        out = io.StringIO()
+        res = init.interact_all(self.ws, FakeTTY(text), out, home=self.home, only=only, env=env or {})
+        return res, out.getvalue()
+
+
+class RegistryTest(Base):
+    def test_both_items_are_required_by_the_contract(self):
+        names = [i.name for i in init.items()]
+        self.assertIn(CHAIN, names)
+        self.assertIn(OVERRIDE, names)
+        self.assertIn(CHAIN, init_contract.REQUIRED_ITEMS)
+        self.assertIn(OVERRIDE, init_contract.REQUIRED_ITEMS)
+
+    def test_role_chain_asks_one_question_per_chain_key(self):
+        keys = [q.key for q in self.item(CHAIN).questions]
+        self.assertEqual(keys, ["role_test_writers", "role_acceptance", "role_code_review", "role_final_review"])
+
+
+class RoleChainItemTest(Base):
+    def test_without_config_it_is_done(self):
+        self.assertEqual(self.state(CHAIN), "done")
+
+    def test_config_without_roles_table_keeps_the_defaults(self):
+        self.config()
+        self.assertEqual(self.state(CHAIN), "done")
+
+    def test_with_config_it_waits_for_answers(self):
+        self.config("[roles]\n")
+        self.assertEqual(self.state(CHAIN), "missing")
+
+    def test_defaults_follow_the_config(self):
+        self.config("[roles]\n")
+        got = {q.key: guided.default_for(q, self.ws) for q in self.item(CHAIN).questions}
+        self.assertEqual(got, {"role_test_writers": "codex,claude", "role_acceptance": "claude",
+                               "role_code_review": "codex", "role_final_review": "claude"})
+        self.config('[roles]\ncoding = "claude"\nreview = "Codex"\ntest_writers = ["claude", "agy"]\n')
+        got = {q.key: guided.default_for(q, self.ws) for q in self.item(CHAIN).questions}
+        self.assertEqual(got, {"role_test_writers": "claude,agy", "role_acceptance": "codex",
+                               "role_code_review": "codex", "role_final_review": "codex"})
+
+    def test_answers_are_validated(self):
+        qs = {q.key: q for q in self.item(CHAIN).questions}
+        self.assertEqual(qs["role_test_writers"].validate("Claude, codex"), "claude,codex")
+        self.assertEqual(qs["role_test_writers"].validate("agy"), "agy")
+        for bad in ("", "gemini", "codex,codex", "codex,,claude"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    qs["role_test_writers"].validate(bad)
+        self.assertEqual(qs["role_final_review"].validate(" OpenAI "), "codex")
+        for bad in ("", "x", "codex,claude"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    qs["role_final_review"].validate(bad)
+
+    def test_single_confirmation_shows_and_accepts_the_suggested_roles(self):
+        cfg = self.config("[roles]\n")
+        res, out = self.interact("\n\n\n\ny\n", [CHAIN])
+        self.assertTrue(res["written"])
+        self.assertIn("codex,claude", out)
+        self.assertEqual(out.count("Apply all?"), 1)
+        self.assertEqual(self.state(CHAIN), "done")
+        self.assertEqual(roles.load_chain(cfg, self.ws), roles.load_chain(cfg))
+
+    def test_user_can_change_a_role_in_the_same_round(self):
+        cfg = self.config("[roles]\n")
+        res, _ = self.interact("claude\n\n\nagy\ny\n", [CHAIN])
+        self.assertTrue(res["written"])
+        chain = roles.load_chain(cfg, self.ws)
+        self.assertEqual(chain["test_writers"], ["claude"])
+        self.assertEqual(chain["final_review"], "agy")
+
+    def test_declining_writes_nothing(self):
+        self.config("[roles]\n")
+        for answer in ("\n\n\n\nn\n", "\n\n\n\n\n", "\n\n\n\n"):
+            with self.subTest(answer=answer):
+                before = snapshot(self.tmp)
+                res, _ = self.interact(answer, [CHAIN])
+                self.assertFalse(res["written"])
+                self.assertEqual(snapshot(self.tmp), before)
+
+    def test_non_tty_and_agent_are_refused_before_writing(self):
+        self.config("[roles]\n")
+        before = snapshot(self.tmp)
+        with self.assertRaises(guided.NotInteractive):
+            init.interact_all(self.ws, io.StringIO("\n\n\n\ny\n"), io.StringIO(), home=self.home, only=[CHAIN], env={})
+        with self.assertRaises(guided.AgentRefused):
+            init.interact_all(self.ws, FakeTTY("\n\n\n\ny\n"), io.StringIO(), home=self.home, only=[CHAIN],
+                              env={"HERDR_TRACKS_AGENT": "1"})
+        init.run(self.ws, dry_run=False, consent=True, home=self.home, only=[CHAIN])
+        self.assertEqual(self.state(CHAIN), "missing")
+        self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings")))
+        self.assertFalse([k for k in snapshot(self.tmp) if k not in before and "init.json" not in k
+                          and not k.endswith(".herdr-tracks")])
+
+
+class RoleChainRecordTest(Base):
+    def test_record_wins_over_defaults(self):
+        cfg = self.config('[roles]\ncoding = "codex"\n')
+        self.setting("role_test_writers", "claude")
+        self.setting("role_final_review", "agy")
+        chain = roles.load_chain(cfg, self.ws)
+        self.assertEqual((chain["test_writers"], chain["final_review"]), (["claude"], "agy"))
+        self.assertEqual(roles.load_chain(cfg)["test_writers"], ["codex", "claude"])
+
+    def test_record_disagreeing_with_an_explicit_config_key_is_a_conflict(self):
+        cfg = self.config('[roles]\ntest_writers = ["codex", "claude"]\n')
+        for q in self.item(CHAIN).questions:
+            self.setting(q.key, guided.default_for(q, self.ws))
+        self.assertEqual(self.state(CHAIN), "done")
+        self.setting("role_test_writers", "claude")
+        self.assertEqual(self.state(CHAIN), "conflict")
+        with self.assertRaises(ValueError) as cm:
+            roles.load_chain(cfg, self.ws)
+        self.assertIn("test_writers", str(cm.exception))
+
+    def test_bad_record_is_refused(self):
+        cfg = self.config("[roles]\n")
+        self.setting("role_final_review", "gemini")
+        self.assertEqual(self.state(CHAIN), "conflict")
+        with self.assertRaises(ValueError):
+            roles.load_chain(cfg, self.ws)
+
+    def test_vendor_rule_uses_the_record(self):
+        cfg = self.config('[roles]\ncoding = "codex"\n')
+        self.setting("role_final_review", "codex")
+        self.assertEqual([v[0] for v in roles.check_chain_vendor(cfg, self.ws)], ["final_review"])
+        self.assertEqual(roles.resolve_all(cfg, self.ws)["chain_vendor_violations"], [["final_review", "coding", "openai"]])
+
+
+class OverrideItemTest(Base):
+    def test_done_when_not_requested(self):
+        self.assertEqual(self.state(OVERRIDE), "done")
+        self.config('[roles]\ncoding = "codex"\n')
+        self.assertEqual(self.state(OVERRIDE), "done")
+        self.config('[roles]\nallow_same_vendor = false\n')
+        self.assertEqual(self.state(OVERRIDE), "done")
+
+    def test_requested_without_record_is_missing(self):
+        self.config('[roles]\nallow_same_vendor = true\n')
+        self.assertEqual(self.state(OVERRIDE), "missing")
+        self.assertTrue(self.item(OVERRIDE).explicit_consent)
+
+    def test_bad_value_or_record_is_a_conflict(self):
+        self.config('[roles]\nallow_same_vendor = "yes"\n')
+        self.assertEqual(self.state(OVERRIDE), "conflict")
+        self.config('[roles]\nallow_same_vendor = true\n')
+        self.setting("allow_same_vendor", "  ")
+        self.assertEqual(self.state(OVERRIDE), "conflict")
+
+    def test_reason_is_typed_only_and_then_takes_effect(self):
+        cfg = self.config('[roles]\ncoding = "codex"\nfinal_review = "codex"\nallow_same_vendor = true\n')
+        res, out = self.interact(f"\ny\n{REASON}\ny\n", [OVERRIDE])
+        self.assertTrue(res["written"], out)
+        self.assertEqual(self.state(OVERRIDE), "done")
+        self.assertEqual(roles.same_vendor_override(cfg, self.ws), REASON)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(roles.main([self.cfg_path, "--ws", self.ws]), 0)
+
+    def test_enter_or_y_alone_never_consents(self):
+        self.config('[roles]\nallow_same_vendor = true\n')
+        before = snapshot(self.tmp)
+        res, _ = self.interact("\ny\nyes\n", [OVERRIDE])
+        self.assertFalse(res["written"])
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_non_tty_agent_and_flags_never_write(self):
+        self.config('[roles]\nallow_same_vendor = true\n')
+        with self.assertRaises(guided.NotInteractive):
+            init.interact_all(self.ws, io.StringIO(f"{REASON}\ny\n"), io.StringIO(), home=self.home, only=[OVERRIDE], env={})
+        with self.assertRaises(guided.AgentRefused):
+            init.interact_all(self.ws, FakeTTY(f"{REASON}\ny\n"), io.StringIO(), home=self.home, only=[OVERRIDE],
+                              env={"HERDR_TRACKS_AGENT": "1"})
+        init.run(self.ws, dry_run=False, consent=True, home=self.home, only=[OVERRIDE])
+        self.assertEqual(self.state(OVERRIDE), "missing")
+        self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings", "allow_same_vendor.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()
