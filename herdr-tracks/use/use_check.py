@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))  # shared code (#287)
 USE_BLOCKED_EXIT = 6
 OUTDATED_MODES = ("warn", "block")
 DEFAULT_OUTDATED = "warn"
+CHAIN_ACCOUNTS = ("test_writer", "acceptance", "final_reviewer")
 
 
 def outdated_mode(cfg):
@@ -126,6 +127,19 @@ def _agents_md_warnings(ws, entry):
     return []
 
 
+def account_problems(cfg):
+    import roles
+    accts = roles.resolve_accounts(cfg)
+    problems = []
+    missing = [r for r in CHAIN_ACCOUNTS if not accts.get(r)]
+    if missing:
+        problems.append(f"[forge.accounts] is missing the TDD chain account(s) {', '.join(missing)} (#432); "
+                        "set each to a GitHub account different from builder (final_reviewer also different from lead)")
+    for a, b, who in roles.check_separation(cfg):
+        problems.append(f"Opposed roles share one account: {a} and {b} both use {who} (#314, #414); give them different accounts")
+    return problems
+
+
 def gate(ws, cfg, err=None, home=None, env=None):
     """The single call point for launch entries: returns (None, result) to let through or (exit code, result) to block; warnings are printed to err (stderr by default).
     cfg is the already-parsed config file dict; an [init] configuration error raises ValueError, which the caller reports as a configuration error."""
@@ -136,6 +150,10 @@ def gate(ws, cfg, err=None, home=None, env=None):
     if bad:
         res["problems"].append(f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
                                "ask the user to remove it (rm -r); the preflight never deletes it")
+        res["blocked"], res["ok"] = True, False
+    accounts = account_problems(cfg)
+    if accounts:
+        res["problems"] += accounts
         res["blocked"], res["ok"] = True, False
     for w in res["warnings"]:
         print(f"Warning: {w}. {res['hint']}", file=err or sys.stderr)
