@@ -42,6 +42,22 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None)
     return init.marker_path(ws)
 
 
+CHAIN_ACCOUNTS = {"lead": "lead-acct", "builder": "bld", "test_writer": "tw", "acceptance": "acc", "final_reviewer": "fin"}
+CHAIN_CFG = {"forge": {"accounts": dict(CHAIN_ACCOUNTS)}}
+CHAIN_TOML = "[forge.accounts]\n" + "".join(f'{k} = "{v}"\n' for k, v in CHAIN_ACCOUNTS.items())
+FAKE_GH = '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n'
+
+
+def fake_gh_env(root, script=FAKE_GH):
+    d = os.path.join(root, "fake-gh-bin")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, "gh")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(script)
+    os.chmod(p, 0o755)
+    return dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""))
+
+
 class FakeItem:
     """可設定狀態的假項目：done 之後 apply 會把 ws 下的檔案寫出來，check 看檔案是否存在。"""
 

@@ -196,7 +196,7 @@ class OverrideLeadRunTest(WsCase):
         p = os.path.join(self.ws, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding = "codex"\nreview = "claude"\nfinal_review = "codex"\n' + extra +
-                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\ntest_writer = "tw"\nreviewer = "rev"\n')
+                    '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\nbuilder = "bld"\ntest_writer = "tw"\nacceptance = "acc"\nfinal_reviewer = "fin"\nreviewer = "rev"\n')
         complete_marker(self.ws)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -287,7 +287,7 @@ class OverrideCommentTest(unittest.TestCase):
 class OverrideDispatchTest(WsCase):
     ROLES = '[roles]\ncoding="codex"\nfinal_review="codex"\n'
     REST = ('[coordinator]\nname="coord-main"\n'
-            '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
+            '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n')
 
     def dispatch(self, extra=""):
         import coordinator

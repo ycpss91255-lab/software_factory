@@ -25,13 +25,13 @@ TWO["accounts"].update(final_reviewer="fin-acct")
 CODEX_REVIEW = {"coding": "codex", "review": "codex", "final_review": "claude"}
 
 
-def dry_run(roles_toml, accounts=""):
+def dry_run(roles_toml, accounts='final_reviewer = "fin-acct"\n'):
     tmp = _paths.tmpdir()
     ws = os.path.join(tmp, "p_ws")
     p = os.path.join(tmp, "c.toml")
     with open(p, "w", encoding="utf-8") as f:
         f.write("[roles]\n" + roles_toml + '[forge]\nrepo = "o/r"\n[forge.accounts]\nadmin = "adm"\nlead = "led"\n'
-                'builder = "bld"\ntest_writer = "tw"\nreviewer = "rev"\n' + accounts)
+                'builder = "bld"\ntest_writer = "tw"\nacceptance = "acc"\nreviewer = "rev"\n' + accounts)
     complete_marker(ws)
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -94,7 +94,7 @@ class StepsTest(unittest.TestCase):
         self.assertTrue(plan["two_stage_review"])
         self.assertIn(("i7-claude-review-final", "claude", "fin-acct"),
                       [(s["name"], s["kind"], s["gh_user"]) for s in plan["steps"]])
-        rc, out = dry_run('coding = "codex"\nreview = "claude"\n')
+        rc, out = dry_run('coding = "codex"\nreview = "claude"\n', accounts="")
         self.assertFalse(json.loads(out.splitlines()[0])["two_stage_review"])
 
 
