@@ -9,6 +9,10 @@ supervise = "claude"    # 監督實作中的 agent
 review    = "claude"    # PR review
 triage    = "claude"    # issue / PR 審核
 research  = "agy"       # 研究查詢
+# test_writers = ["codex", "claude"]   # 新鏈路角色（#414），可省略；說明見「新 TDD 鏈路的角色」
+# acceptance   = "claude"
+# code_review  = "codex"
+# final_review = "claude"
 
 # [agents.review]       # 可省略；各角色的 model／effort，沒寫或空字串 = 該 agent 的預設值（#117）
 # model  = "opus"
@@ -32,6 +36,9 @@ builder    = "..."      # 實作、push feature branch 到主 repo、開 PR（wr
 # tester     = "..."    # 可選：獨立測試；必須與 builder 不同帳號
 # reviewer   = "..."    # 可選：PR review；未設定時回退到 supervisor
 # researcher = "..."    # 可選：研究留言；未設定時回退到 supervisor
+# test_writer    = "..."  # 可選（#414）：寫測試的 tester；與 builder 不同帳號
+# acceptance     = "..."  # 可選（#414）：驗收 tester；與 builder 不同帳號
+# final_reviewer = "..."  # 可選（#414）：最後把關；與 builder、lead 不同帳號
 
 [forge.min_permission]  # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN" # 預設
@@ -70,6 +77,17 @@ remote_home = "C:/Users/<user>"
 - `lead_run.py` 依解析結果以 `herdr_drive.py --kind` 啟動各角色的 agent。
 - **lead 與 coordinator 限 claude（#380，暫定）**：`supervise`（lead 的 CLI）與 `[coordinator] cli`（可省略，預設 claude）不是 claude 就是設定錯誤（`roles.load_roles` 丟出原因：兩者以 Claude Code 的 session message 溝通，其他 CLI 不支援），lead_run、coordinator dispatch、預檢都拒絕。日後支援其他 CLI 再放寬。
 - `[coordinator] name`：coordinator 的 session 名稱（以 `claude -n <name>` 啟動；lead 的 session message 收件者）。**派工與啟動 lead 時必填**（`dispatch`、`lead.launch` 沒有就是設定錯誤，訊息指名 `[coordinator] name`；不猜預設名稱，猜錯會把訊息送到不存在的 session）；英數開頭、只能有英數與 `. _ -`、不得以 `i<編號>` 開頭（那是 issue team 的名稱），否則是設定錯誤。dispatch 把名稱寫進 lead 的任務文字。`[coordinator]` 只收 `name`、`cli`。
+
+## 新 TDD 鏈路的角色（#414）
+
+依 #141 owner 決定（2026-12-07）重組的鏈路：寫測試的 tester 提交紅燈 → builder 綠燈與 refactor → 驗收 tester → code reviewer → 最後把關 → lead 合併。本節只定義設定與驗證；`lead_run` 的派工流程尚未改用這些鍵（#413 的後續 sub-issue），現行流程仍以 `review` 派 spec／standards reviewer 與 tester。
+
+- **鍵**（`[roles]`，皆可省略）：`test_writers`（清單，依序、1 位以上、不可重複）、`acceptance`、`code_review`、`final_review`；agent 名稱規則同上（別名、去空白、轉小寫），不合法時 `roles.load_chain` 以鍵名說明錯誤。
+- **預設**：`test_writers = ["codex", "claude"]`、`acceptance = "claude"`、`code_review = "codex"`、`final_review = "claude"`（#141 的預設鏈路）。
+- **舊設定的對應**：只有 `coding`、`review` 等舊鍵時照常讀取；`acceptance` 與 `final_review` 沒寫時沿用 `review` 的 agent（`review` 預設 claude，所以什麼都沒寫就是預設鏈路），`test_writers`、`code_review` 用預設值。不沿用 `review` 鍵當 code reviewer：`review` 仍是現行流程的 reviewer／tester，改它的預設會直接改變派工。
+- **廠牌規則**：`final_review` 與 `coding` 不得同廠牌；`test_writers` 至少一位與 `coding` 不同廠牌。違反時預檢「廠牌分離：final_review≠coding」「廠牌分離：test_writers≠coding」為 ✗ 並附 `[roles]` 補法；`roles.py` 輸出 `chain_vendor_violations`，非空時結束碼 1，`lead_run.py` 拒絕執行（連 `--dry-run`）。#308 的 `coding≠review` 在現行流程退場前照舊檢查。
+- **init 記錄**：設定檔有 `[roles]` 時，init 的 `role-chain` 項目在一次確認中列出四個角色的建議值（由設定檔算出），使用者按 Enter 採用或輸入修改，答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`。有工作區時（`roles.py --ws`、`lead_run`、預檢的 `[workspace] ws_dir`）以記錄為準；記錄與設定檔**明確寫的**鍵不同時是設定錯誤（不猜哪個對：移除設定檔的鍵，或刪除記錄後重跑 init），記錄不合法也拒絕。
+- **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目列出違規，使用者親手輸入原因（Enter、y、yes 不算），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋 #308 與本節的廠牌規則。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
 
 ## model 與 effort（#117）
 
@@ -134,7 +152,7 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 - 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
-- **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
+- **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，以及新鏈路（#414）的 `builder≠test_writer`、`builder≠acceptance`、`builder≠final_reviewer`、`lead≠final_reviewer`（三個新帳號鍵不回退，沒設定就不比對；寫測試的 tester 不論幾位共用 `test_writer`，code reviewer 沿用 `reviewer`），`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
 - **可 import 的介面**（供 workflow 使用）：`use/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
 - agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。
@@ -144,9 +162,9 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 workflow 不自己實作角色與帳號規則，只讀 `use/roles.py` 的輸出：
 
 ```
-python3 -I use/roles.py <設定檔>      # 輸出 JSON：roles、accounts、separation_violations、vendor_violations、start_args
+python3 -I use/roles.py <設定檔> [--ws <ws>]   # 輸出 JSON：roles、chain、accounts、separation_violations、vendor_violations、chain_vendor_violations、same_vendor_override、vendor_warnings、start_args
 ```
 
-- 結束碼：0 正常、1 有相對角色共用帳號或 review 與 coding 同廠牌（`vendor_violations`，#308）、2 設定有誤（stdout 為 `{"error": ...}`）。
+- 結束碼：0 正常、1 有相對角色共用帳號或同廠牌違規（`vendor_violations`，#308；`chain_vendor_violations`，#414；`same_vendor_override` 生效時不算）、2 設定有誤（stdout 為 `{"error": ...}`）。`--ws` 讓角色記錄與同廠牌覆寫的 init 記錄生效。
 - 把輸出整份放進 workflow 的 `args.resolved`；`separation_violations` 非空時 workflow 會拒絕執行，連 dry-run 也一樣。
 - `start_args` 內的 `{name}` 由 workflow 代入 agent 名稱。

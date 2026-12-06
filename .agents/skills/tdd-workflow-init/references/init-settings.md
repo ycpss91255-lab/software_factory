@@ -266,6 +266,16 @@ agent 自行判斷（#305）的原則來源是目標 repo 的 `AGENTS.md`。layo
 - **版本契約**：新增必備項目 `agents-md`（`shared/init_contract.py` 的 `REQUIRED_ITEMS`），skill 版本升為 0.4.0（#389 的 trust 項目 v2 再升為 0.5.0：舊標記沒有 `paths`，要重跑 init）；舊標記沒有這一項，use 預檢會擋下，目標 repo 沒有 `AGENTS.md` 時要先以 PR 補上再重跑 init。
 - **不含**：`AGENTS.md` 的內容品質（只檢查存在、非空與連結）。
 
+## 角色鏈路 role-chain 與同廠牌覆寫 same-vendor-override（#414）
+
+依 #141 owner 決定的新 TDD 鏈路（鍵與規則見 tdd-workflow 的 `references/config.md`「新 TDD 鏈路的角色」）。程式在 `init/init_roles.py`，文字在 i18n 的 `[roles_item]`、`[override_item]`。
+
+- **項目 `role-chain` v1**：引導式項目，設定檔（`--config`）有 `[roles]` 時才詢問，沒有設定檔或沒有 `[roles]` 時為 done（沿用預設鏈路）。四題：`role_test_writers`（逗號分隔、依序、不重複）、`role_acceptance`、`role_code_review`、`role_final_review`；建議值由設定檔算出（含舊 `review` 鍵的對應）。在互動模式的一次確認（#400）中與其他數值一起列出，Enter 採用、輸入即修改，最後只問一次「全部套用」。答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`，不覆蓋既有記錄；記錄不合法或與設定檔明確寫的鍵不同時為 conflict（init 不猜，請使用者移除設定檔的鍵或刪除記錄後重跑）。
+- **項目 `same-vendor-override` v1**：設定檔有 `[roles]`、角色鏈路已回答、且目前有角色組違反廠牌分離時才詢問（細節列出違規，例如 `final_review≠coding`），其他情況 done；`explicit_consent`：原因只能親手輸入（至少 4 字，Enter、y、yes 不算，沒有預設值）。記錄寫到 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`，內容是原因、當時的違規清單（`waive`）與 `[roles]` 的指紋。設定檔出現 `[roles] allow_same_vendor`、記錄損壞、或記錄與目前設定不符（指紋不同或沒涵蓋目前的違規）都是 conflict，init 不覆蓋，請使用者刪除後重跑。
+- **強制方式**：兩者都是引導式項目，`apply` 一律拒絕；`init.run`、`--apply --yes` 不寫；agent 環境與非 TTY 在任何讀寫前就被拒絕；政策禁止 agent 寫入 `<ws>/.herdr-tracks`。`use/roles.py` 只認點名目前違規、綁定目前 `[roles]` 的 init 記錄；設定檔的 `allow_same_vendor` 一律是設定錯誤，旗標永遠不能開啟例外。
+- **版本契約**：新增必備項目 `role-chain`、`same-vendor-override`，skill 版本升為 0.6.0；舊標記沒有這兩項，use 預檢會擋下並要求重跑 init 一次。
+- **不含**：`lead_run` 依新鏈路派工（#413 的後續 sub-issue）。
+
 ## use 預檢（#251）
 
 init 完成後，issue team 啟動前由 `use/use_check.py` 唯讀讀取上述標記，缺項就停下；與 `init.py` 的分工、結束碼與 `[init] outdated` 設定見 tdd-workflow skill 的 `references/preflight.md`「use 預檢」。

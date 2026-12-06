@@ -17,7 +17,7 @@ class BuiltinRegistryTest(WsCase):
         init.reset_registry()
         self.addCleanup(init.reset_registry)
 
-    REAL_GUIDED = ["issue-lint-since", "sandbox-consent"]     # 引導式（答案只來自 TTY）的真實項目
+    REAL_GUIDED = ["issue-lint-since", "sandbox-consent", "role-chain", "same-vendor-override"]
     ASKED_WITHOUT_CONFIG = ["issue-lint-since"]               # sandbox-consent 沒有設定檔（沒啟用沙箱）時算完成，不會被問
 
     def test_builtin_guided_items_are_only_the_real_ones_and_no_demo(self):
