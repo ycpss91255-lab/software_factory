@@ -220,6 +220,19 @@ def gate_red_author(pr, cfg):
                 "；".join(errs) or "紅燈由 test_writer 帳號提交，其餘由 builder 帳號提交")
 
 
+def gate_builder_tests(pr, cfg):
+    if not any(cfg.get("test_writer_accounts") or ()):
+        return _res("builder_no_red_test_change", "gate", "skip", "沒有設定 test_writer 帳號")
+    cl = _commit_lint()
+    own = _own_commits(pr)
+    reds = [c for c in own if cl.kind(_full(c)) == "red"]
+    locked = {f["path"] for c in reds for f in c.get("files", [])}
+    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
+                  for f in c.get("files", []) if f["path"] in locked})
+    return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
+                ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
+
+
 def gate_privacy(pr):
     texts = [("title", pr.get("title", "")), ("body", pr.get("body", ""))]
     texts += [(f"comment[{i}]", c.get("body", "")) for i, c in enumerate(pr.get("comments", []))]
@@ -312,7 +325,7 @@ def evaluate(pr, config=None):
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
-             gate_red_author(pr, cfg)]
+             gate_red_author(pr, cfg), gate_builder_tests(pr, cfg)]
     return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
 
 
