@@ -93,6 +93,11 @@ def _bad_record(why):
 
 
 def recorded_identity(ws, wt):
+    got = recorded(ws, wt)
+    return got[:2] if got else None
+
+
+def recorded(ws, wt):
     """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。記錄壞掉、名稱或信箱不屬於記錄的帳號、
     或帳號不是設定檔 [forge.accounts] builder，一律拒絕（不退回環境變數）。"""
     issue = _issue_of(ws, wt)
@@ -123,7 +128,7 @@ def recorded_identity(ws, wt):
     want = ((cfg.get("forge") or {}).get("accounts") or {}).get(role)
     if want != login:
         raise _bad_record(f"的帳號與設定檔 [forge.accounts] {role} 不符")
-    return name, email
+    return name, email, rec.get("role")
 
 
 def check_env(environ, name, email):
@@ -173,12 +178,15 @@ def commit(wt, msg_file, run, environ):
     env["GIT_TERMINAL_PROMPT"] = "0"
     ws = ws_of(wt, run, env)
     box = os.path.join(ws, ".box")
-    rec = recorded_identity(ws, wt)
+    rec = recorded(ws, wt)
     if rec:
-        check_env(environ, *rec)
-    name, email = rec or identity(environ)
+        check_env(environ, *rec[:2])
+    name, email = rec[:2] if rec else identity(environ)
+    role = rec[2] if rec else None
     env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
+    if role == "builder" and commit_lint.kind(msg) == "red":
+        raise Refused("新鏈路的紅燈由寫測試的 tester 提交，builder 不提交紅燈 commit；認為測試有誤就回報 blocked（#426）")
     rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
     branch = branch.strip() if rc == 0 else ""
     if not branch:
