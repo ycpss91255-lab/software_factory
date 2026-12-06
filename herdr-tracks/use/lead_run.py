@@ -1021,6 +1021,8 @@ class Runner:
                                             workspace=self.workspace)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap))
+            if final:
+                round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
             if o["ok"] and final:
                 o = self._final_review(final, rnd, results, o)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
@@ -1039,11 +1041,17 @@ class Runner:
         round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
+        round_restart.record_stage(self.box, self.n, rnd, "final", r["verdict"])
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
         fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
         return dict(o, ok=False, feedback=fb)
+
+    def merge_guard(self, issue, binding=None):
+        if not self.two_stage():
+            return None
+        return round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
 
     def final_vendor_problem(self):
         if not self.two_stage() or self.R.get("same_vendor_override") is not None:
@@ -1452,6 +1460,7 @@ class Runner:
         io.begin_close, io.close_agents = self.begin_close, self.close_agents   # 整組關閉掛鉤（#243）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
         io.decision_authors = sorted(self.trusted_authors())   # 上報去重只算最新決定之後的上報（#296）
+        io.merge_guard = self.merge_guard
         return io
 
 

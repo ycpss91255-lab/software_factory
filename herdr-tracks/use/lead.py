@@ -239,6 +239,10 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             continue
         if act["action"] != "merge":
             break
+        why = _hook(io, "merge_guard", None, issue, act.get("binding"))
+        if why:
+            act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"合併閘門拒絕：{why}"}}
+            break
         try:
             if not recorded:
                 for d in act["decisions"]:

@@ -390,6 +390,39 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
     return rec
 
 
+def record_stage(box, issue, rnd, stage, result):
+    state = read_state(box, issue)
+    rounds = dict(_rounds(state))
+    rec = dict(round_record(state, rnd))
+    stages = dict(rec.get("stages") or {})
+    if stages.get(stage) not in (None, result):
+        raise RoundImmutable(f"第 {rnd} 輪的 {stage} 結果已是 {stages[stage]}，不得改成 {result}")
+    stages[stage] = result
+    rec["stages"] = stages
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return rec
+
+
+def two_stage_problem(state, head=None):
+    done = sorted((int(k) for k, v in _rounds(state).items()
+                   if k.isdigit() and isinstance(v, dict) and isinstance(v.get("verdict"), dict)), reverse=True)
+    if head:
+        done = [k for k in done if round_record(state, k).get("head") == head]
+    if not done:
+        return f"沒有 head {str(head or '')[:12]} 的審查紀錄，第一段與最後把關都未通過，不合併"
+    rnd, seen = done[0], set()
+    while round_record(state, rnd).get("reused_from") is not None and rnd not in seen:
+        seen.add(rnd)
+        rnd = round_record(state, rnd)["reused_from"]
+    rec = round_record(state, rnd)
+    st = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
+    if (rec.get("verdict") or {}).get("review") == "pass" and st.get("code_review") == "pass" and st.get("final") == "pass":
+        return None
+    return (f"第 {rnd} 輪缺兩段審查的 pass 紀錄（第一段 {st.get('code_review') or '無'}、"
+            f"最後把關 {st.get('final') or '無'}），不合併")
+
+
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):
     """沿用上一輪結果時的交接留言：說明 patch-id 相同、沿用哪一輪、結果為何，結尾附機器標記與交接區塊。
     標記是 review-reuse（不是 review-round）：這一輪沒有啟動 agent，不列入重啟輪次標記。"""
