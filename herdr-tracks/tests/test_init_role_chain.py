@@ -9,6 +9,7 @@ from init_helpers import WsCase, init, snapshot
 
 import guided
 import init_contract
+import role_chain
 import roles
 
 CHAIN = "role-chain"
@@ -230,6 +231,33 @@ class OverrideItemTest(Base):
         self.assertEqual(roles.same_vendor_override(cfg, self.ws), REASON)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(roles.main([self.cfg_path, "--ws", self.ws]), 0)
+
+    def listed(self, extra):
+        self.config(SAME + extra)
+        self.answer_chain()
+        res, out = self.interact(f"{REASON}\ny\n", [OVERRIDE])
+        self.assertTrue(res["written"], out)
+        before = out.split("Apply all?")[0]
+        plan = before.split("Answer below")[0]
+        confirm = before.split("Will write:")[1] if "Will write:" in before else ""
+        return self.record()["waive"], plan, confirm
+
+    def assert_lists_exactly(self, waive, plan, confirm):
+        self.assertTrue(waive)
+        for rule in role_chain.VIOLATION_IDS:
+            self.assertEqual(rule in plan, rule in waive, (rule, plan))
+            self.assertEqual(rule in confirm, rule in waive, (rule, confirm))
+        self.assertIn(REASON, confirm)
+
+    def test_single_confirmation_lists_the_one_rule_written_as_waived(self):
+        waive, plan, confirm = self.listed("")
+        self.assertEqual(waive, ["final_review≠coding"])
+        self.assert_lists_exactly(waive, plan, confirm)
+
+    def test_single_confirmation_lists_every_rule_written_as_waived(self):
+        waive, plan, confirm = self.listed('test_writers = ["codex"]\n')
+        self.assertEqual(waive, ["final_review≠coding", "test_writers≠coding"])
+        self.assert_lists_exactly(waive, plan, confirm)
 
     def test_record_stops_covering_after_the_config_changes(self):
         self.config(SAME)
