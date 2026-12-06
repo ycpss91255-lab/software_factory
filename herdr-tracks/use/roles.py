@@ -49,7 +49,7 @@ def load_roles(cfg):
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
-        if role in role_chain.CHAIN_KEYS:
+        if role in role_chain.CHAIN_KEYS or role == role_chain.OVERRIDE_KEY:
             continue
         if role not in DEFAULT_ROLES:
             raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join((*DEFAULT_ROLES, *role_chain.CHAIN_KEYS))}")
@@ -160,6 +160,35 @@ def check_chain_vendor(cfg):
     if all(VENDOR[w] == builder for w in chain["test_writers"]):
         out.append(("test_writers", "coding", builder))
     return out
+
+
+INIT_COMMAND = "python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>"
+
+
+def same_vendor_override(cfg, ws=None):
+    flag = ((cfg or {}).get("roles") or {}).get(role_chain.OVERRIDE_KEY, False)
+    if not isinstance(flag, bool):
+        raise ValueError(f"[roles] allow_same_vendor 必須是 true 或 false，目前是 {flag!r}")
+    if not flag:
+        return None
+    why = (f"[roles] allow_same_vendor = true 只有在使用者經 init 於終端機確認並寫下原因後才生效，agent 不得自行設定；"
+           f"請使用者在終端機執行 {INIT_COMMAND}")
+    if not ws:
+        raise ValueError(f"{why}（檢查需要工作區 ws 才讀得到 init 的確認記錄）")
+    state, value = role_chain.read_override(ws)
+    if state == "absent":
+        raise ValueError(f"{why}（找不到 init 的確認記錄 {value}）")
+    if state == "bad":
+        raise ValueError(f"{why}（init 的確認記錄 {value} 損壞或原因空白；請使用者刪除後重跑 init）")
+    return value
+
+
+def vendor_warnings(cfg, ws=None):
+    reason = same_vendor_override(cfg, ws)
+    if reason is None:
+        return []
+    hits = check_vendor(cfg) + check_chain_vendor(cfg)
+    return [f"{a}≠{b} 未分離（都是 {v}）：使用者經 init 明確允許同廠牌，原因：{reason}" for a, b, v in hits]
 
 
 def kind_for(role, roles):
@@ -322,7 +351,7 @@ def check_separation(cfg):
     return out
 
 
-def resolve_all(cfg):
+def resolve_all(cfg, ws=None):
     """workflow 用的一次解析：角色→agent、角色→帳號（含回退）、相對角色違規、各 agent 的啟動參數。
     {name} 為 agent 名稱的佔位，由呼叫端代入。設定有誤時丟 ValueError。"""
     import os
@@ -339,6 +368,8 @@ def resolve_all(cfg):
         "vendor_violations": [list(v) for v in check_vendor(cfg)],
         "chain": load_chain(cfg),
         "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg)],
+        "same_vendor_override": same_vendor_override(cfg, ws),
+        "vendor_warnings": vendor_warnings(cfg, ws),
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
@@ -352,17 +383,22 @@ def main(argv=None):
     import sys
     import tomllib
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        print(json.dumps({"error": "用法：roles.py <config.toml>"}, ensure_ascii=False))
+    if len(argv) == 3 and argv[1] == "--ws":
+        ws = argv[2]
+    elif len(argv) == 1:
+        ws = None
+    else:
+        print(json.dumps({"error": "用法：roles.py <config.toml> [--ws <ws>]"}, ensure_ascii=False))
         return 2
     try:
         with open(argv[0], "rb") as f:
-            out = resolve_all(tomllib.load(f))
+            out = resolve_all(tomllib.load(f), ws)
     except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    return 1 if out["separation_violations"] or out["vendor_violations"] or out["chain_vendor_violations"] else 0
+    vendor = (out["vendor_violations"] or out["chain_vendor_violations"]) and out["same_vendor_override"] is None
+    return 1 if out["separation_violations"] or vendor else 0
 
 
 if __name__ == "__main__":

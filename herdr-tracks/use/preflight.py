@@ -408,7 +408,20 @@ def check_agent_settings(add, cfg):
             f"{out['kind']} model={st['model'] or '預設'} effort={st['effort'] or '預設'}")
 
 
-def check_roles(add, cfg):
+def _override(add, cfg, ws):
+    try:
+        return roles.same_vendor_override(cfg, ws), True
+    except ValueError as e:
+        add(False, "同廠牌覆寫（allow_same_vendor）", str(e),
+            f"移除 [roles] allow_same_vendor，或請使用者在終端機執行 {roles.INIT_COMMAND} 確認並寫下原因")
+        return None, False
+
+
+def _warn(reason):
+    return f"⚠ 使用者經 init 明確允許同廠牌（原因：{reason}）"
+
+
+def check_roles(add, cfg, ws=None):
     """角色分配（#88、#308）：[roles] 設定有誤為 ✗；review 與 coding 同廠牌為 ✗（reviewer 與 builder 的盲點會重疊）。"""
     try:
         kinds = roles.load_roles(cfg)
@@ -416,17 +429,24 @@ def check_roles(add, cfg):
     except ValueError as e:
         add(False, "角色分配", str(e), "修正 [roles] 的角色名稱與 agent（claude、codex、agy；見 references/config.md）")
         return
+    reason = None
+    if bad:
+        reason, ok = _override(add, cfg, ws)
+        if not ok:
+            return
     for a, b in roles.VENDOR_SEPARATION:
         name = f"廠牌分離：{a}≠{b}"
         hit = [v for v in bad if v[:2] == (a, b)]
-        if hit:
+        if hit and reason is not None:
+            add(True, name, f"{a} 與 {b} 都是 {kinds[a]}（{hit[0][2]}）；{_warn(reason)}")
+        elif hit:
             add(False, name, f"{a} 與 {b} 都是 {kinds[a]}（{hit[0][2]}），reviewer 與 builder 的盲點會重疊",
                 f"在 [roles] 把 {b} 改成與 {a} 不同廠牌的 agent（例：{a} = \"codex\" 時 {b} = \"claude\" 或 \"agy\"）")
         else:
             add(True, name, f"{kinds[a]} ≠ {kinds[b]}")
 
 
-def check_chain(add, cfg):
+def check_chain(add, cfg, ws=None):
     fix = "修正 [roles] 的 test_writers、acceptance、code_review、final_review（見 references/config.md）"
     try:
         builder = roles.load_roles(cfg)["coding"]
@@ -435,15 +455,24 @@ def check_chain(add, cfg):
     except ValueError as e:
         add(False, "鏈路角色", str(e), fix)
         return
+    reason, ok = _override(add, cfg, ws)
+    if not ok:
+        return
+    if reason is not None:
+        add(True, "同廠牌覆寫（allow_same_vendor）", _warn(reason) + "；廠牌分離是預設，只限使用者明確指定")
     name = "廠牌分離：final_review≠coding"
-    if "final_review" in bad:
+    if "final_review" in bad and reason is not None:
+        add(True, name, f"final_review 與 coding 都是 {builder}；{_warn(reason)}")
+    elif "final_review" in bad:
         add(False, name, f"final_review 與 coding 都是 {builder}（{bad['final_review']}），最後把關與 builder 的盲點會重疊",
             f"在 [roles] 把 final_review 改成與 coding 不同廠牌的 agent（例：coding = \"codex\" 時 final_review = \"claude\"）")
     else:
         add(True, name, f"{chain['final_review']} ≠ {builder}")
     name = "廠牌分離：test_writers≠coding"
     writers = ", ".join(chain["test_writers"])
-    if "test_writers" in bad:
+    if "test_writers" in bad and reason is not None:
+        add(True, name, f"test_writers（{writers}）全都與 coding（{builder}）同廠牌；{_warn(reason)}")
+    elif "test_writers" in bad:
         add(False, name, f"test_writers（{writers}）全都與 coding（{builder}，{bad['test_writers']}）同廠牌",
             f"在 [roles] test_writers 加入至少一位與 coding 不同廠牌的 agent（例：[\"codex\", \"claude\"]）")
     else:
@@ -698,8 +727,9 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
         add(rc == 0, "herdr server 可連線", "" if rc == 0 else err[:80], "啟動 herdr 並確認在 herdr pane 內（HERDR_ENV=1）")
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
-    check_roles(add, cfg)
-    check_chain(add, cfg)
+    role_ws = os.path.expanduser(wsc["ws_dir"]) if wsc.get("ws_dir") else None
+    check_roles(add, cfg, role_ws)
+    check_chain(add, cfg, role_ws)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
     src = os.path.join(os.path.expanduser(wsc["ws_dir"]), "src") if wsc.get("ws_dir") else REPO_ROOT
@@ -709,7 +739,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
         given = cfg.get("roles") or {}
         writers = given.get("test_writers")
-        need = ({roles.canonical_agent(r, a) for r, a in given.items() if r != "test_writers"}
+        need = ({roles.canonical_agent(r, a) for r, a in given.items() if r not in ("test_writers", "allow_same_vendor")}
                 | {roles.canonical_agent("test_writers", a) for a in (writers if isinstance(writers, list) else [])}
                 | {"claude"})
     except ValueError:   # 已由 check_roles 列為 ✗；這裡只檢查一定會用到的 claude

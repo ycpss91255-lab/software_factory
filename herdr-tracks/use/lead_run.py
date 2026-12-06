@@ -1260,6 +1260,16 @@ def apply_lint_exempt(io, issue, since):
     return None
 
 
+def apply_same_vendor_warning(io, issue, resolved):
+    if resolved.get("same_vendor_override") is None or not resolved.get("vendor_warnings"):
+        return None
+    try:
+        io.record_same_vendor(issue, resolved["same_vendor_override"], resolved["vendor_warnings"])
+    except lead_io.GhError as e:
+        return str(e)
+    return None
+
+
 def apply_decision(io, issue, text, by="coordinator"):
     """--decision（#296）：記錄 coordinator 轉述的決定；標題與標記寫實際決定者（#377）：預設 coordinator，
     只有明確 --decided-by owner 才記成 owner 決定。lead 帳號已留過同一個標記（含 coordinator.py decide 記下的）就不重貼。
@@ -1388,7 +1398,7 @@ def main(argv=None, run=None, home=None):
     try:
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
-        resolved = roles.resolve_all(cfg)
+        resolved = roles.resolve_all(cfg, a.ws)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -1396,12 +1406,13 @@ def main(argv=None, run=None, home=None):
         v = "、".join(f"{x[0]}≠{x[1]}（共用 {x[2]}）" for x in resolved["separation_violations"])
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
-    if resolved["vendor_violations"]:   # #308：唯一入口強制（原本只在已移除的 JS 流程腳本，#316）
+    waived = resolved["same_vendor_override"] is not None
+    if resolved["vendor_violations"] and not waived:   # #308：唯一入口強制（原本只在已移除的 JS 流程腳本，#316）
         v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["vendor_violations"])
         print(json.dumps({"error": f"review 與 coding 同廠牌（#308）：{v}；請在設定檔 [roles] 改成不同廠牌的 agent"},
                          ensure_ascii=False))
         return 1
-    if resolved["chain_vendor_violations"]:
+    if resolved["chain_vendor_violations"] and not waived:
         v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["chain_vendor_violations"])
         print(json.dumps({"error": f"鏈路角色與 builder 同廠牌（#414）：{v}；最後把關須與 coding 不同廠牌，test_writers 至少一位"
                                    "與 coding 不同廠牌，請在設定檔 [roles] 修正"}, ensure_ascii=False))
@@ -1416,6 +1427,8 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"設定有誤：{e}"}, ensure_ascii=False))
         return 1
     lint_warning = body_lint.MISSING_WARNING if lint_since is None else None
+    for w in resolved["vendor_warnings"]:
+        print("警告：" + w, file=sys.stderr)
     skip_reason = None if a.skip_issue_lint is None else (a.skip_issue_lint or DEFAULT_SKIP_REASON)
     acct = resolved["accounts"]
     missing = [r for r in ("lead", "builder", "reviewer") if not acct.get(r)]
@@ -1461,6 +1474,8 @@ def main(argv=None, run=None, home=None):
         exempt = body_lint.is_exempt(a.issue, lint_since)
         out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
                              "warning": lint_warning}
+        if resolved["vendor_warnings"]:
+            out["same_vendor"] = {"reason": resolved["same_vendor_override"], "warnings": resolved["vendor_warnings"]}
         if a.abandon is not None:
             out["abandon"] = a.abandon
         if a.decision is not None:
@@ -1475,6 +1490,10 @@ def main(argv=None, run=None, home=None):
         return 1
     if lint_warning:
         print("警告：" + lint_warning, file=sys.stderr)
+    err = apply_same_vendor_warning(io, a.issue, resolved)
+    if err:
+        print(json.dumps({"error": f"同廠牌警告留言失敗：{err}"}, ensure_ascii=False))
+        return 1
     err = apply_lint_exempt(io, a.issue, lint_since)
     if err:
         print(json.dumps({"error": f"既有 issue 豁免記錄留言失敗：{err}"}, ensure_ascii=False))

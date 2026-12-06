@@ -81,6 +81,10 @@ def lint_exempt_marker(since):
     return f"<!-- herdr-tracks:lint-exempt:{int(since)} -->"
 
 
+def same_vendor_marker(reason):
+    return f"<!-- herdr-tracks:same-vendor:{hashlib.sha256(reason.encode('utf-8')).hexdigest()[:12]} -->"
+
+
 def ignored_prs(comments):
     """issue 留言中記錄過的「已放棄的舊 PR」編號集合（#216）。"""
     return {int(m.group(1)) for c in comments for m in _IGNORE_RE.finditer(str(c))}
@@ -370,6 +374,16 @@ class LeadIO:
             return False
         self.comment(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
                             "新 issue（編號大於或等於門檻）照常檢查；門檻只能由 init 寫入，agent 不得修改。\n\n" + marker + "\n")
+        return True
+
+    def record_same_vendor(self, issue, reason, warnings):
+        marker = same_vendor_marker(reason)
+        if any(marker in c for c in self.issue_comments(issue)):
+            return False
+        lines = "\n".join(f"- {w}" for w in warnings)
+        self.comment(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
+                            f"原因：{reason}\n\n{lines}\n\n盲點可能重疊；廠牌分離是預設，agent 不得自行設定此例外。\n\n"
+                            + marker + "\n")
         return True
 
     # ---- 合併 ----
