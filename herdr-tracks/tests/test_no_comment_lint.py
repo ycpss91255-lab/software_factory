@@ -97,5 +97,38 @@ class BypassTest(unittest.TestCase):
         self.assertEqual(kinds(run("a.py", "# 這段 coding: utf-8 處理\nx = 1\n")), [(1, "comment")])
 
 
+class ShellTest(unittest.TestCase):
+    def test_line_and_trailing_comments_fail(self):
+        text = "#!/usr/bin/env bash\n# 安裝\nset -e  # 出錯就停\necho ok\n"
+        self.assertEqual(kinds(run("a.sh", text)), [(2, "comment"), (3, "comment")])
+
+    def test_hash_that_is_not_a_comment_passes(self):
+        text = ("echo \"# 不是\" '# 也不是' a#b $# ${#x} ${x#y} \\#z\n"
+                "cat <<EOF\n# heredoc 內容\nEOF\n"
+                "cat <<-'END'\n\t# 內容\n\tEND\n"
+                "echo $(echo '#')\n")
+        self.assertEqual(run("a.sh", text), [])
+
+    def test_quote_spanning_lines_is_not_a_comment(self):
+        self.assertEqual(run("a.sh", "msg='第一行\n# 第二行'\necho \"$msg\"\n"), [])
+
+    def test_shellcheck_and_env_markers_pass(self):
+        text = ("# shellcheck disable=SC2034,SC2154\nx=1\n# shellcheck source=lib.sh shell=bash\n"
+                "y=2  # env: linux\n")
+        self.assertEqual(run("a.sh", text), [])
+
+    def test_shellcheck_smuggling_fails(self):
+        self.assertEqual(kinds(run("a.sh", "# shellcheck disable=SC2034 因為沒用到\nx=1\n")), [(1, "comment")])
+
+    def test_colon_noop_comment_fails(self):
+        text = "x=1\n: '說明 x'\n: <<'NOTE'\n說明\nNOTE\n: \"${y:=1}\"\n"
+        self.assertEqual(kinds(run("a.sh", text)), [(2, "comment"), (3, "comment")])
+
+    def test_shebang_detects_extensionless_script(self):
+        self.assertEqual(kinds(run("bin/tool", "#!/bin/sh\n# 說明\n")), [(2, "comment")])
+        self.assertEqual(kinds(run("bin/tool", "#!/usr/bin/env python3\n# 說明\n")), [(2, "comment")])
+        self.assertEqual(run("Makefile", "# 說明\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
