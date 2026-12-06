@@ -26,7 +26,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 
 ## 步驟
 
-0. **use 預檢（唯讀）**：`python3 -I herdr-tracks/use/use_check.py --ws <ws> [--config <設定檔>]`（`lead_run`、`coordinator dispatch` 啟動時也會自動跑同一個判定）。結束碼 6＝init 沒完成、標記損毀或版本不一致（`[init] outdated = warn|block`）：**停下**，請使用者到 `tdd-workflow-init` 在終端機自行完成設定；本 skill 不做任何設定、不代為同意、不自行修正版本。
+0. **use 預檢（唯讀）**：`python3 -I herdr-tracks/use/use_check.py --ws <ws> --config <設定檔>`（`lead_run`、`coordinator dispatch` 啟動時也會自動跑同一個判定）。結束碼 6＝init 沒完成、標記損毀、版本不一致（`[init] outdated = warn|block`），或新鏈路帳號缺少、未登入、與相對角色共用（#432）：**停下**，請使用者到 `tdd-workflow-init` 在終端機自行完成設定；本 skill 不做任何設定、不代為同意、不自行修正版本。
 1. **設定檔**：找專案內的 `herdr-tracks.toml`；沒有就以 `config.example.toml` 為底，與使用者確認角色分配、forge 帳號、是否用遠端機器（欄位見 `references/config.md`）。設定檔只存帳號名稱，絕不存 token。
 2. **預檢（唯讀）**：`python3 -I use/preflight.py <config.toml>`。有 ✗ 就把「→」後的補法列給使用者，由使用者決定；不得自行改 SSH 授權、shell 設定或登入帳號。全過才往下（失敗項補法見 `references/preflight.md`）。
 3. **確認 issue**：一個 workflow 只負責一個 issue。大型 issue 先由 owner 帳號拆成 parent／sub-issue，每個 sub-issue 各啟動一個 workflow、各開一個 PR（規則見 `references/rules.md`）。
