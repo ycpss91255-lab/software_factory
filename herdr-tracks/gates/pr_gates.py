@@ -32,6 +32,8 @@ DEFAULTS = {
     "max_pr_commits": 20,
     "require_handoff": False,
     "trusted_authors": None,   # None = 不過濾；lead_run 傳設定檔的帳號（#316）
+    "test_writer_accounts": None,
+    "builder_account": None,
 }
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
@@ -192,6 +194,32 @@ def gate_refactor(pr):
                 "REFACTOR 未動測試檔（檔案層級的代理判斷；斷言層級仍由 reviewer 檢查）")
 
 
+def commit_author(c):
+    m = re.match(r"^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$", str(c.get("author_email") or "").strip())
+    return m.group(1).lower() if m else None
+
+
+def _own_commits(pr):
+    return [c for c in pr.get("commits", []) if not c.get("subject", "").startswith("Merge ")]
+
+
+def gate_red_author(pr, cfg):
+    writers = {str(a).lower() for a in cfg.get("test_writer_accounts") or () if a}
+    if not writers:
+        return _res("red_by_test_writer", "gate", "skip", "沒有設定 test_writer 帳號")
+    cl = _commit_lint()
+    builder = str(cfg.get("builder_account") or "").lower()
+    errs = []
+    for c in _own_commits(pr):
+        who, red = commit_author(c), cl.kind(_full(c)) == "red"
+        if red and who not in writers:
+            errs.append(f"紅燈 commit {c.get('sha', '')[:7]} 的作者 {who or '不明'} 不是 test_writer 帳號")
+        elif not red and who != builder:
+            errs.append(f"commit {c.get('sha', '')[:7]} 的作者 {who or '不明'} 不是 builder 帳號")
+    return _res("red_by_test_writer", "gate", "fail" if errs else "pass",
+                "；".join(errs) or "紅燈由 test_writer 帳號提交，其餘由 builder 帳號提交")
+
+
 def gate_privacy(pr):
     texts = [("title", pr.get("title", "")), ("body", pr.get("body", ""))]
     texts += [(f"comment[{i}]", c.get("body", "")) for i, c in enumerate(pr.get("comments", []))]
@@ -283,7 +311,8 @@ def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
-             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr)]
+             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
+             gate_red_author(pr, cfg)]
     return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
 
 
