@@ -32,7 +32,8 @@ class RoundImmutable(RestartFailed):
 
 
 AXES = ("spec", "standards", "tester")
-_CORE = {"spec": "review-spec", "standards": "review-standards", "tester": "tester"}
+FINAL = "final"
+_CORE = {"spec": "review-spec", "standards": "review-standards", "tester": "tester", FINAL: "review-final"}
 MARKER_RX = re.compile(r"<!--\s*herdr-tracks:review-round:(\d+)(?:\s+pr=(\d+))?((?:\s+[a-z]+=[a-z]+-r\d+)+)\s*-->")
 _CLI = re.compile(r"\b(claude|codex|agy|antigravity|gemini)\b", re.I)
 
@@ -43,8 +44,8 @@ def _plain(text):
 
 
 def layout_role(axis):
-    if axis not in AXES:
-        raise ValueError(f"不合法的 review 面向：{axis!r}（可用：{', '.join(AXES)}）")
+    if axis not in AXES + (FINAL,):
+        raise ValueError(f"不合法的 review 面向：{axis!r}（可用：{', '.join(AXES + (FINAL,))}）")
     return "tester" if axis == "tester" else f"reviewer-{axis}"
 
 

@@ -398,9 +398,18 @@ class Runner:
     def kind_of(self, axis):
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
+        if axis == round_restart.FINAL:
+            return self.R["chain"]["final_review"]
+        if self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
+            return self.R["chain"]["code_review"]
         return self.roles["review"]
 
+    def two_stage(self):
+        return bool(self.acct.get("final_reviewer") and (self.R.get("chain") or {}).get("final_review"))
+
     def account_of(self, axis):
+        if axis == round_restart.FINAL:
+            return self.acct.get("final_reviewer")
         if axis != "tester":
             return self.acct.get("reviewer")
         if self.chain_on() and self.acct.get("acceptance"):
@@ -431,6 +440,10 @@ class Runner:
             user = self.account_of(axis)
             out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
+        if self.two_stage():
+            fin = round_restart.FINAL
+            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin), "gh_user": self.account_of(fin),
+                        "role": "final_review", "axis": fin})
         return out
 
     # ---- 驅動 ----
@@ -1387,7 +1400,7 @@ class Runner:
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "two_stage_review": runner.two_stage(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
 DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"
