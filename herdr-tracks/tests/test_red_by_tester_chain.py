@@ -1,0 +1,96 @@
+import json
+import os
+import unittest
+
+import _paths  # noqa: F401
+import commit_tdd  # noqa: E402
+from test_lead_run import GOOD_BUILD, RESOLVED, FakeDrive, finding, make, ok  # noqa: E402
+
+CHAIN = json.loads(json.dumps(RESOLVED))
+CHAIN["accounts"].update(test_writer="tw-acct", acceptance="acc-acct")
+CHAIN["chain"] = {"test_writers": ["codex", "claude"], "acceptance": "claude", "code_review": "codex",
+                  "final_review": "claude"}
+WROTE = {"status": "done", "summary": "已提交紅燈", "blockers": [], "red_commits": ["a1b2c3d"], "approvals": []}
+
+
+def names(drive):
+    return [c[c.index("--name") + 1] for c in drive.calls]
+
+
+def val(argv, flag):
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def chain_drive(builder=None):
+    d = FakeDrive()
+    d.on("test-writer", ok(WROTE))
+    d.on("builder", *(builder or [ok(GOOD_BUILD)]))
+    d.on("review-spec", ok(finding("spec")))
+    d.on("review-standards", ok(finding("standards")))
+    d.on("tester", ok(finding("tester")))
+    return d
+
+
+class WriterStageTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def run_chain(self, drive=None, resolved=CHAIN):
+        r, d, _ = make(self.tmp, drive=drive or chain_drive(), resolved=resolved)
+        recs = []
+        orig = commit_tdd.write_record
+
+        def spy(*a, **kw):
+            recs.append((a[2], kw.get("role")))
+            return orig(*a, **kw)
+        commit_tdd.write_record = spy
+        try:
+            r.config = os.path.join(self.tmp, "cfg.toml")
+            res = r.verify(7)
+        finally:
+            commit_tdd.write_record = orig
+        return r, d, res, recs
+
+    def test_writers_run_in_order_before_the_builder(self):
+        _, d, res, _ = self.run_chain()
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(names(d)[:3], ["i7-codex-test-writer", "i7-claude-test-writer-r2", "i7-codex-builder"])
+
+    def test_each_writer_is_a_fresh_agent_with_its_own_pane_and_account(self):
+        _, d, _, _ = self.run_chain()
+        w = [c for c in d.calls if "test-writer" in val(c, "--name")]
+        self.assertEqual(len({val(c, "--name") for c in w}), 2)
+        self.assertEqual([val(c, "--kind") for c in w], ["codex", "claude"])
+        self.assertEqual({val(c, "--gh-user") for c in w}, {"tw-acct"})
+        self.assertEqual({val(c, "--role") for c in w}, {"tester"})
+        self.assertEqual([val(c, "--instance") for c in w], ["2", "3"])
+        self.assertEqual({val(c, "--git-name") for c in w}, {"tw-acct"})
+        self.assertTrue(all(val(c, "--cwd").endswith("worktree/7/demo") for c in w))
+
+    def test_identity_record_names_the_role_before_each_stage(self):
+        _, _, _, recs = self.run_chain()
+        self.assertEqual(recs, [("tw-acct", "test_writer"), ("tw-acct", "test_writer"), ("bld", "builder")])
+
+    def test_later_writers_confirm_the_previous_tests(self):
+        _, d, _, _ = self.run_chain()
+        first, second = d.tasks["i7-codex-test-writer"][0], d.tasks["i7-claude-test-writer-r2"][0]
+        self.assertIn("Test seams", first)
+        self.assertIn("確認前一位", second)
+        self.assertIn("紅燈", second)
+
+    def test_writer_blocked_stops_before_the_builder(self):
+        d = chain_drive()
+        d.on("test-writer", ok(dict(WROTE, status="blocked_real", blockers=["seam 不清楚"])))
+        _, d, res, _ = self.run_chain(drive=d)
+        self.assertIn("seam 不清楚", res["blocker"])
+        self.assertNotIn("i7-codex-builder", names(d))
+
+    def test_without_test_writer_account_the_builder_starts_first(self):
+        legacy = json.loads(json.dumps(CHAIN))
+        del legacy["accounts"]["test_writer"]
+        _, d, _, _ = self.run_chain(resolved=legacy)
+        self.assertEqual(names(d)[0], "i7-codex-builder")
+
+
+if __name__ == "__main__":
+    unittest.main()
