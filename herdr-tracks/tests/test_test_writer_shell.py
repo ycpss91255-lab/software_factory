@@ -1,0 +1,90 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+import _paths  # noqa: F401
+
+AGENT = "i7-claude-test-writer-r2"
+HASH = "0123456789abcdef"
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks", "edit_scope_guard.py")
+
+
+class ShellHookTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(_paths.tmpdir())
+        self.ws = os.path.join(self.tmp, "p_ws")
+        self.box = os.path.join(self.ws, ".box")
+        self.wt = os.path.join(self.ws, "worktree", "7", "demo")
+        os.makedirs(self.box)
+        os.makedirs(os.path.join(self.wt, "tests"))
+        os.makedirs(os.path.join(self.wt, "src"))
+        for rel in ("src/impl.py", "tests/test_a.py"):
+            open(os.path.join(self.wt, rel), "w").close()
+        with open(os.path.join(self.box, f"{AGENT}.state.json"), "w") as f:
+            json.dump({"hash": HASH, "phase": "submitted", "fixes": 0}, f)
+
+    def bash(self, cmd, role="test_writer", cwd=None):
+        argv = [sys.executable, "-I", HOOK, "--role", role, "--worktree", self.wt, "--box", self.box,
+                "--ws", self.ws, "--agent", AGENT]
+        data = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd or self.wt}
+        p = subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stderr
+
+    def blocked(self, cmd, **kw):
+        rc, err = self.bash(cmd, **kw)
+        self.assertEqual(rc, 2, f"{cmd}: {err}")
+        self.assertTrue(err.startswith("已擋下"), err)
+
+    def allowed(self, cmd, **kw):
+        rc, err = self.bash(cmd, **kw)
+        self.assertEqual(rc, 0, f"{cmd}: {err}")
+
+    def test_shell_writes_to_an_implementation_file_are_blocked(self):
+        for cmd in ("echo x > src/impl.py", "echo x >> src/impl.py", "sed -i s/a/b/ src/impl.py",
+                    "sed -e s/a/b/ -i.bak src/impl.py", "perl -pi -e s/a/b/ src/impl.py",
+                    "mv tests/test_a.py src/impl.py", "rm src/impl.py", "rm -f -- src/impl.py",
+                    "cp tests/test_a.py src/impl.py", "echo x | tee src/impl.py", "touch src/new.py",
+                    "truncate -s 0 src/impl.py", "dd if=/dev/zero of=src/impl.py"):
+            self.blocked(cmd)
+
+    def test_moving_an_implementation_file_into_tests_is_blocked(self):
+        self.blocked("mv src/impl.py tests/test_b.py")
+
+    def test_writes_hidden_behind_cd_wrappers_or_chains_are_blocked(self):
+        for cmd in ("cd src && rm impl.py", "ls; rm src/impl.py", "bash -c 'rm src/impl.py'",
+                    "env A=1 rm src/impl.py", "find . -name impl.py -delete", "ls src | xargs rm",
+                    f"rm {self.wt}/src/../src/impl.py", "rm src/*.py", "rm $(ls src)"):
+            self.blocked(cmd)
+
+    def test_shell_writes_to_test_files_and_own_box_files_are_allowed(self):
+        for cmd in ("rm tests/test_a.py", "mv tests/test_a.py tests/test_b.py", "cp src/impl.py tests/test_c.py",
+                    "echo x > tests/test_a.py", "touch tests/test_new.py",
+                    f"echo '{{}}' > {self.box}/{AGENT}.{HASH}.result.json",
+                    f"python3 -I -m unittest discover -s tests > {self.box}/i7-red.log 2>&1"):
+            self.allowed(cmd)
+
+    def test_box_control_files_and_outside_paths_are_blocked(self):
+        self.blocked(f"echo x > {self.box}/{AGENT}.state.json")
+        self.blocked(f"rm {self.ws}/src/a.py")
+        self.blocked(f"echo x > {self.tmp}/elsewhere.txt")
+
+    def test_read_only_commands_pass(self):
+        for cmd in ("ls src", "cat src/impl.py", "git diff", "grep -n x src/impl.py 2>/dev/null",
+                    "python3 -I -m unittest discover -s tests 2>&1 | tail -n 20", "sed -n 1,5p src/impl.py"):
+            self.allowed(cmd)
+
+    def test_other_roles_are_not_restricted_by_the_shell_check(self):
+        self.allowed("rm src/impl.py", role="builder")
+
+    def test_missing_command_is_blocked(self):
+        argv = [sys.executable, "-I", HOOK, "--role", "test_writer", "--worktree", self.wt, "--box", self.box,
+                "--ws", self.ws, "--agent", AGENT]
+        p = subprocess.run(argv, input=json.dumps({"tool_name": "Bash", "tool_input": {}, "cwd": self.wt}),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
