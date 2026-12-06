@@ -72,6 +72,13 @@ class StepsTest(unittest.TestCase):
         self.assertEqual((fin["name"], fin["kind"], fin["gh_user"], fin["role"]),
                          ("i7-claude-review-final", "claude", "fin-acct", "final_review"))
 
+    def test_acceptance_tester_keeps_its_own_agent_without_the_test_writer_chain(self):
+        res = json.loads(json.dumps(TWO))
+        del res["accounts"]["test_writer"]
+        st = self.steps(res)
+        self.assertEqual(st["tester"]["kind"], "claude")
+        self.assertEqual(st["spec"]["kind"], "codex")
+
     def test_final_reviewer_is_a_new_agent_every_round(self):
         self.assertEqual(self.steps(TWO, 2)["final"]["name"], "i7-claude-review-final-r2")
 
