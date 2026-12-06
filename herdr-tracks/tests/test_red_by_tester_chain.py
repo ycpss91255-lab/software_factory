@@ -291,10 +291,12 @@ class MainChainSwitchTest(unittest.TestCase):
                                 "--dry-run"])
         return rc, json.loads(out.getvalue().splitlines()[0]), err.getvalue()
 
-    def test_without_test_writer_account_the_plan_says_old_flow(self):
-        rc, plan, _ = self.go("")
-        self.assertEqual(rc, 0)
-        self.assertFalse(plan["red_by_test_writer"])
+    def test_without_test_writer_account_lead_run_refuses_even_a_dry_run(self):
+        rc, res, _ = self.go("")
+        self.assertEqual(rc, 1)
+        self.assertNotIn("steps", res)
+        self.assertIn("[forge.accounts] test_writer", res["error"])
+        self.assertIn("#428", res["error"])
 
     def test_with_test_writer_account_the_plan_starts_with_the_writers(self):
         rc, plan, _ = self.go('test_writer="tw-acct"\n')

@@ -400,7 +400,7 @@ class MainTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
                     '[workspace]\ndefault_branch="main"\n'
-                    '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+                    '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
         return p
 
     def test_missing_args_exit_1(self):
@@ -422,7 +422,8 @@ class MainTest(unittest.TestCase):
         plan = json.loads(buf.getvalue())
         self.assertTrue(plan["dry_run"])
         self.assertEqual(plan["branch"], "feat/7-demo")
-        self.assertEqual([s["name"] for s in plan["steps"]][0], "i7-codex-builder")
+        self.assertEqual([s["name"] for s in plan["steps"]][:3],
+                         ["i7-codex-test-writer", "i7-claude-test-writer-r2", "i7-codex-builder"])
         self.assertEqual(plan["lead"], "lead-acct")
 
     def test_bad_slug_exit_1(self):
@@ -445,7 +446,7 @@ class MainTest(unittest.TestCase):
 class BaseResolveTest(unittest.TestCase):
     """--base 沒給時取 repo 預設分支（#176）：設定檔 default_branch 優先，其次 gh 查詢，查不到報錯；--base 明確指定則以指定為準。"""
     CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
-           '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
+           '%s[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nreviewer="rev"\n')
 
     def go(self, extra_ws, extra_args=(), run=None):
         import io as _io

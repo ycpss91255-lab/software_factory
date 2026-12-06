@@ -153,6 +153,10 @@ reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；
 # ---- commit（#303）：builder 的 commit 只經固定參數的 commit_tdd.py（訊息檔在 <ws>/.box、先過 commit_lint、身分固定 noreply、
 # 不帶 --amend／--no-verify／-a）。多行 git commit -m 在核准畫面會被截斷，看不到完整指令，所以 builder 一律不直接 git commit ----
 [[commands.deny]]
+pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:reset|checkout|restore|rm|mv|stash|clean|switch|merge|pull|rebase|cherry-pick|revert|am|apply|worktree)\b'
+reason = "寫測試的 tester 不得以 git reset／checkout／restore／rm／mv／stash／clean／switch／merge／pull 等指令改動歷史或工作樹，以免丟掉前一位寫測試者的紅燈 commit 或他人的變更（#428）；只用 CLI 內建編輯新增與修改測試檔、git add 測試檔、執行測試，再以 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔> 提交紅燈"
+roles = ["test_writer"]
+[[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+commit\b'
 reason = "builder 的 commit 只用 commit_tdd.py（政策檔 herdr-tracks/policy.default.toml，#303）：先 git add <paths>，訊息寫進 <ws>/.box 的檔案（範本 templates/commit-*.txt），再執行 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>；不直接 git commit（-m 多行訊息在核准畫面會被截斷）"
 roles = ["builder", "test_writer"]
@@ -176,7 +180,10 @@ reason = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claud
 pattern = '^git\s+(?:status|diff|log|show|branch|rev-parse|rev-list|ls-files|ls-remote|fetch|blame|grep|remote\s+-v|worktree\s+list)\b'
 [[commands.allow]]
 pattern = '^git\s+(?:add|commit|checkout|switch|merge|pull|stash|restore|mv|rm|push|reset|clean|worktree\s+(?:add|remove|prune))\b'
-roles = ["lead", "builder", "tester", "test_writer", "supervisor", "admin"]
+roles = ["lead", "builder", "tester", "supervisor", "admin"]
+[[commands.allow]]
+pattern = '^git\s+add\b'
+roles = ["test_writer"]
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]

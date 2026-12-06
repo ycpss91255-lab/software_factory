@@ -475,6 +475,8 @@ class Runner:
             argv += ["--role", role_slot]
         if instance:
             argv += ["--instance", str(instance)]
+        if role == "test_writer" and kind == "claude":
+            argv += ["--edit-guard", self.edit_guard_cmd(name)]
         if writes:
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
@@ -490,7 +492,8 @@ class Runner:
             # codex 互動模式的指令可能看不到 pane 的環境變數（#408）：另寫 builder 不能寫的身分記錄，commit_tdd.py 以它為準
             if self.config:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
-                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
+                commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role,
+                                       base=self.base if rec_role else None)
         st = self.settings.get(role) or {}
         if st.get("kind") not in (None, kind):
             st = {}
@@ -570,6 +573,13 @@ class Runner:
         if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
+
+    def edit_guard_cmd(self, name):
+        parts = ["python3", "-I", os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py")),
+                 "--role", "test_writer", "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
+        if self.policy_file:
+            parts += ["--policy", self.policy_file]
+        return " ".join(shlex.quote(x) for x in parts)
 
     # ---- 任務文字 ----
     def _rules(self):
@@ -1648,6 +1658,10 @@ def main(argv=None, run=None, home=None):
         v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["chain_vendor_violations"])
         print(json.dumps({"error": f"鏈路角色與 builder 同廠牌（#414）：{v}；最後把關須與 coding 不同廠牌，test_writers 至少一位"
                                    "與 coding 不同廠牌，請在設定檔 [roles] 修正"}, ensure_ascii=False))
+        return 1
+    if not resolved["accounts"].get("test_writer"):
+        print(json.dumps({"error": "設定檔缺 [forge.accounts] test_writer（#428）：紅燈一律由寫測試的 tester 以這個帳號提交，"
+                                   "不再退回 builder 自寫紅燈的舊流程；請設定與 builder 不同的帳號"}, ensure_ascii=False))
         return 1
     try:
         legacy = body_lint.legacy_config_problem(cfg)

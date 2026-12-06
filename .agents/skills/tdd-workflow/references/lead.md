@@ -36,13 +36,13 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
-設定檔有 `[forge.accounts] test_writer` 時，`lead_run` 改走新鏈路（#413 第一步）；沒有這個帳號時維持 builder 自寫紅燈的舊流程。
+`[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
 
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
 - **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。
 - **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查見「兩段審查（#429）」。
-- **程式把關（新鏈路由 commit_tdd、PR 閘門與政策強制，#426）：** `commit_tdd` 依身分記錄的角色拒絕 builder 的紅燈、寫測試 tester 的非紅燈與測試檔以外的暫存檔。PR 閘門的 `red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only` 由 `lead_run` 帶入帳號後生效。政策角色 `test_writer` 的檔案編輯只放行測試檔與 `<box>`。
+- **程式把關（新鏈路由 commit_tdd、PR 閘門與政策強制，#426）：** `commit_tdd` 依身分記錄的角色拒絕 builder 的紅燈、寫測試 tester 的非紅燈與測試檔以外的暫存檔。PR 閘門的 `red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only` 由 `lead_run` 帶入帳號後生效。政策角色 `test_writer` 的檔案編輯只放行測試檔與 `<box>`。動作當下即拒絕（#428）：政策不讓 `test_writer` 執行 `git reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等指令（只留 `git add`、執行測試與 `commit_tdd.py`）；claude 寫測試者以 `hooks/edit_scope_guard.py` 啟動（`herdr_drive --edit-guard` 併入 `--settings`），Write／Edit 套用與 codex 編輯提示相同的判定；builder 以 `commit_tdd` 提交時，暫存檔與身分記錄 `base` 以來紅燈 commit 的檔案重疊就拒絕，不等 PR 閘門。
 
 ## 兩段審查（#429）
 設定檔有 `[forge.accounts] final_reviewer` 時，審查分兩段；沒有這個帳號時維持單段（spec、standards 用 `[roles] review`）。dry-run 計畫以 `two_stage_review` 標示。

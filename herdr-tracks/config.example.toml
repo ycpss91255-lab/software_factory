@@ -57,11 +57,11 @@ repo = "owner/repo"
 admin      = "ycpss91255"
 lead       = "ycpss91255-agent"      # issue lead 專用帳號（supervisor 為其舊別名）；不得與 builder、reviewer 同帳號
 builder    = "ycpss91256-agent"
+# test_writer = "..."   # 必填（#428）：寫測試的 tester（#414），與 builder 不同帳號、不回退；沒設定時 lead_run 拒絕執行（含 --dry-run）
 # 可選；lead 不回退到其他角色；reviewer、researcher 未設定時回退到 supervisor 的帳號（舊設定），tester 不設就不啟用
 # tester     = "..."    # 獨立測試；必須與 builder 不同帳號
 # reviewer   = "..."    # PR review；必須與 builder 不同帳號
 # researcher = "..."    # 研究留言
-# test_writer    = "..."  # 寫測試的 tester（#414）；必須與 builder 不同帳號，不回退
 # acceptance     = "..."  # 驗收 tester（#414）；必須與 builder 不同帳號，不回退
 # final_reviewer = "..."  # 最後把關（#414）；必須與 builder、lead 不同帳號，不回退
 

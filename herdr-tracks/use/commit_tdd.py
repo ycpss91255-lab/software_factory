@@ -69,7 +69,7 @@ def record_path(ws, issue):
 ROLES = ("builder", "test_writer")
 
 
-def write_record(ws, issue, login, name, email, config, role=None):
+def write_record(ws, issue, login, name, email, config, role=None, base=None):
     """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
     path = record_path(ws, int(issue))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -78,6 +78,8 @@ def write_record(ws, issue, login, name, email, config, role=None):
         rec = {"login": login, "name": name, "email": email, "config": os.path.abspath(config)}
         if role:
             rec["role"] = role
+        if base:
+            rec["base"] = base
         json.dump(rec, f, ensure_ascii=False)
     os.replace(tmp, path)
     return path
@@ -129,7 +131,7 @@ def recorded(ws, wt):
     want = ((cfg.get("forge") or {}).get("accounts") or {}).get(role)
     if want != login:
         raise _bad_record(f"的帳號與設定檔 [forge.accounts] {role} 不符")
-    return name, email, rec.get("role")
+    return name, email, rec.get("role"), rec.get("base")
 
 
 def check_env(environ, name, email):
@@ -184,6 +186,7 @@ def commit(wt, msg_file, run, environ):
         check_env(environ, *rec[:2])
     name, email = rec[:2] if rec else identity(environ)
     role = rec[2] if rec else None
+    base = rec[3] if rec else None
     env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
     if role == "builder" and commit_lint.kind(msg) == "red":
@@ -201,6 +204,8 @@ def commit(wt, msg_file, run, environ):
         raise Refused("無法確認暫存內容（git diff --cached 失敗）")
     if role == "test_writer":
         test_writer_scope(wt, msg, run, env)
+    if role == "builder":
+        builder_red_lock(wt, base, run, env)
     rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
     sha = ""
     if rc == 0:
@@ -218,6 +223,35 @@ def test_writer_scope(wt, msg, run, env):
     bad = [p for p in out.splitlines() if p.strip() and not pr_gates.TEST_RX.search(p.strip())]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
+
+
+BASE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+
+def red_files(wt, base, run, env):
+    if not isinstance(base, str) or not BASE_RX.match(base) or ".." in base:
+        raise Refused("身分記錄沒有合法的 base，無法確認本分支的紅燈 commit，拒絕提交；請 lead 重新派工（#428）")
+    rc, out, _ = run(["git", "-C", wt, "log", "--no-merges", "--no-renames", "--name-only",
+                      "--format=%x1e%B%x1f", f"origin/{base}..HEAD"], env=env)
+    if rc != 0:
+        raise Refused(f"讀不到本分支自 origin/{base} 以來的紅燈 commit（git log 失敗），拒絕提交（#428）")
+    locked = set()
+    for entry in out.split("\x1e")[1:]:
+        body, _, files = entry.partition("\x1f")
+        if commit_lint.kind(body) == "red":
+            locked.update(p.strip() for p in files.splitlines() if p.strip())
+    return locked
+
+
+def builder_red_lock(wt, base, run, env):
+    locked = red_files(wt, base, run, env)
+    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
+    if rc != 0:
+        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
+    bad = sorted({p.strip() for p in out.splitlines() if p.strip() in locked})
+    if bad:
+        raise Refused("builder 不得修改紅燈 commit 的測試檔：" + "、".join(bad)
+                      + "；認為測試有誤就回報 blocked（tests_wrong），由寫測試的 tester 修正（#428）")
 
 
 class _Parser(argparse.ArgumentParser):
