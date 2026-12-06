@@ -17,7 +17,7 @@
 | 拒絕按鍵 | `Esc`；`3` 為「No, ask again next time」 | `Esc`（會要求 codex 改做法） | — |
 | 絕對不要按 | ② 的 `1`（永遠允許）與 `2`（永遠封鎖）；Enter 預設落在 `1` | `p` | — |
 
-- 廠牌：claude 為 Anthropic、codex 為 OpenAI、agy 為 Google。**reviewer 與 builder 須使用不同廠牌**（`[roles] review` ≠ `coding` 的廠牌，#308），讓盲點不重疊；預檢與 `roles.py` 強制，規則見 `config.md`「角色分配」。
+- 廠牌：claude 為 Anthropic、codex 為 OpenAI、agy 為 Google。**reviewer 與 builder 須使用不同廠牌**：#308 的 `coding≠review` 已由 #429 退場，改為最後把關 `final_review` 與 `coding` 不同廠牌、`test_writers` 至少一位不同（#414），第一段 code reviewer 可與 builder 同廠牌；預檢與 `roles.py` 強制，規則見 `config.md`「新 TDD 鏈路的角色（#414）」。
 
 ## 實測輸出摘要
 
