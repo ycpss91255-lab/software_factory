@@ -19,7 +19,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 可寫 | 該 issue 的 `worktree/<issue>/<slug>`、該任務的暫存目錄（`<box>`） | 一個 issue 一個 worktree，改動只留在自己的範圍 |
 | 可讀（不可寫） | `<name>_ws/src`、skill 目錄、設定檔所在目錄 | `src` 只放 main，只能經 PR 變更 |
 | 寫入禁止 | `<name>_ws/src` | 不得在 main 的工作樹直接改 |
-| 寫入禁止 | `<name>_ws/.herdr-tracks` | init 與引導式設定寫入的位置（`init.json`、`settings/issue_lint_since.json`…）；agent 不得改，只有使用者經 init／`guided.py` 能寫（#242）。寫入類指令（重導向、tee、cp、mv、sed、rm…）指向該目錄也 deny，讀取不受影響。`init.py` 帶 `--apply` 或 `--yes` 的指令對所有 agent 角色 deny（同意只能來自使用者在終端機的互動輸入，#275），dry-run 與 `--help` 放行 |
+| 寫入禁止 | `<name>_ws/.herdr-tracks` | init 與引導式設定寫入的位置（`init.json`、`settings/issue_lint_since.json`…）；agent 不得改，只有使用者經 init／`guided.py` 能寫（#242）。例外：`lead_run` 程式在啟動 builder 前寫 `identity/i<issue>-builder.json`（#408），agent 指令仍不得寫。寫入類指令（重導向、tee、cp、mv、sed、rm…）指向該目錄也 deny，讀取不受影響。`init.py` 帶 `--apply` 或 `--yes` 的指令對所有 agent 角色 deny（同意只能來自使用者在終端機的互動輸入，#275），dry-run 與 `--help` 放行 |
 | 讀寫都禁止 | `~/.ssh`、`~/.gnupg`、`~/.claude`、`~/.codex`、`~/.config/gh`、`~/.config/agy`、`~/.aws` | 金鑰與各 CLI 的登入、設定 |
 | 未涵蓋 | 其他 issue 的 worktree、家目錄其他位置、系統目錄 | 上報 |
 
@@ -80,7 +80,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
   1. `git add <paths>` 暫存要提交的內容；
   2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
   3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
-- `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分固定為 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
+- `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分以 `lead_run` 啟動 builder 前寫入的身分記錄 `<ws>/.herdr-tracks/identity/i<issue>-builder.json` 為準（帳號、noreply 信箱、設定檔路徑；帳號須等於設定檔 `[forge.accounts] builder`，記錄壞掉或不符就拒絕；codex 互動模式的指令可能看不到 pane 環境變數，#408），此時 pane 的 `GIT_AUTHOR_*`／`GIT_COMMITTER_*` 只做一致性檢查，有設定而不符就拒絕；沒有記錄才用 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
 - builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
 - **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本；`.box` 只放訊息檔與記錄）。一個 commit 一次 `git add` 加一次 `commit_tdd.py`。
