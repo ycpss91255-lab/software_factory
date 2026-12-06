@@ -1,10 +1,10 @@
 # lead 與 coordinator 的回報與上報（#145）
 
 兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
-**lead 不回傳 coordinator（#371）：** 完成與上報只寫到 forge（最終交接留言、決策請求留言、狀態標籤），不以 herdr 或任何方式傳訊給 coordinator；coordinator 以 `status --refresh` 從 forge 讀取（`coordinator.md`「狀態來源：forge」）。
+**lead 不回傳 coordinator（#371）：** 完成只寫到 forge（最終交接留言），不通知 coordinator；上報寫到 forge（決策請求留言、狀態標籤）後，只以 session message 送一行固定格式提醒（#380，見 `lead.md`「session message」）；不以 herdr 傳訊給 coordinator。coordinator 以 `status --refresh` 從 forge 讀取狀態（`coordinator.md`「狀態來源：forge」）。
 
 ## 完成回報
-lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位）留一行；不送給 coordinator：
+lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位）留一行；這一行不送給 coordinator（上報另有 session message，見下方「上報三步」）：
 
 ```
 <status> #<issue> <最終交接留言連結>
@@ -47,7 +47,7 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 上報三步：
 1. 在 issue 依上表加標籤。
 2. 留一則決策請求留言：問題、選項、各選項影響、lead 的建議（`needs_decision` 必填選項與建議）。格式依 #16 與 #122。
-3. 結果 JSON 的 `report` 欄位為 `<標籤> #7 <留言連結>`（例如 `needs-info #7 <留言連結>`），只留在 lead 自己的輸出；coordinator 從 forge 的標籤得知（#371）。
+3. `lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #7 <決策請求留言連結>`（例如 `needs-info #7 https://…/issues/7#issuecomment-…`），lead 以 SendMessage 原樣送給 coordinator session，不加其他內容（session message 固定格式（#380，程式強制））；留言失敗沒有連結就不印。done 不送。狀態仍以 forge 的標籤為準（#371），session message 只是提醒。
 
 ## 補建標籤
 software_factory 缺少的 `needs-decision`、`needs-info`、`ready-for-human`、`needs-triage`、`wontfix`，用 `use/label_sync.py` 補建，描述與顏色取自 base，不自行改寫：

@@ -107,15 +107,15 @@ def screen(name, lines=80):
 BLOCK_RULES = [
     ("trust_folder",
      re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace", re.I),
-     "資料夾尚未被該 CLI 信任：用 trust.py（init 的信任步驟，需使用者同意）信任該路徑，或由使用者在 pane 內確認；driver 不會代按"),
+     "資料夾尚未被該 CLI 信任：下層 pane 需要人介入屬規則或工具缺陷，以 needs-coordinator 上報，由 coordinator 修正信任設定（trust.py、[trust] auto_worktrees）；不請使用者在下層 pane 確認，driver 不會代按（#380）"),
     ("outside_cwd",
      re.compile(r"outside (of )?(the |your )?(working|current) director|outside the cwd|read.{0,40}outside", re.I),
-     "agent 想讀取工作目錄之外的檔案：把檔案放到 agent 的 cwd 底下（例如 --remote-box），或由使用者單次批准"),
+     "agent 想讀取工作目錄之外的檔案：把檔案放到 agent 的 cwd 底下（例如 --remote-box）；仍需要就以 needs-coordinator 上報，不請使用者在下層 pane 批准（#380）"),
     ("login_required",
      re.compile(r"sign in|log ?in|authenticate|not logged in|oauth|api key", re.I),
-     "該 CLI 尚未登入或授權：由使用者在該機器上完成登入後，以相同參數重跑"),
+     "該 CLI 尚未登入或授權：以 needs-coordinator 上報，由 coordinator 安排在該機器完成登入後重跑；不請使用者操作下層 pane（#380）"),
 ]
-INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：請在 pane 內清空輸入框後以相同參數重跑"
+INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：以相同參數重跑；仍清不掉就以 needs-coordinator 上報，不請使用者操作下層 pane（#380）"
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
@@ -342,12 +342,19 @@ def strip_input_box(text):
     return "\n".join(x for k, x in enumerate(lines) if k not in drop)
 
 
-def start_args(kind, name, model=None, effort=None, add_dirs=None):
+# 下層 agent（本檔啟動的 builder、tester、reviewer、researcher）不得傳 session message（#380）：只透過自己的 lead 溝通。
+# claude 以 --disallowedTools 拿掉 SendMessage；codex、agy 沒有 session message 機制。lead 由 lead.launch 啟動，不受影響
+WORKER_DISALLOWED = ("SendMessage",)
+
+
+def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False):
     """各 agent 啟動時帶的參數（接在 herdr agent start 的 -- 之後）。
     claude 維持原行為；codex 以 on-request 讓每個指令都要批准；agy 實測不需額外參數。
-    model／effort／add_dirs 未指定時與原行為完全相同。"""
+    model／effort／add_dirs 未指定時與原行為完全相同。worker（下層 agent）時 claude 另帶 --disallowedTools（#380）；
+    --disallowedTools 吃多個值，所以放在 -n 之前，由下一個旗標結束。"""
     if kind == "claude":
-        base = ["--permission-mode", "auto", "-n", name, *([] if MACHINE else NO_SUGGEST_ARGS)]
+        deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
+        base = ["--permission-mode", "auto", *deny, "-n", name, *([] if MACHINE else NO_SUGGEST_ARGS)]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request"]
     elif kind == "agy":
@@ -476,7 +483,7 @@ def ensure_agent(a):
                      close=not a.use_pane)
     try:
         herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None)))
+              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), worker=True))
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise

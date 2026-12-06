@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
 import handoff  # noqa: E402
@@ -78,7 +79,7 @@ class LaunchTest(unittest.TestCase):
     def test_launch_uses_herdr_in_issue_tab(self):
         h = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", herdr=h, model="m", effort="high",
+            lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=h, model="m", effort="high",
                         sleep=lambda s: None, box=box)
         c = h.calls
         create = next(x for x in c if x[:2] == ("tab", "create"))   # 由 team_layout 建立（#271）
@@ -101,6 +102,15 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(report._scan({"p": p}), [])
         for label in report.ESCALATION_LABELS:
             self.assertIn(label, p)
+
+    def test_prompt_has_no_home_path_wherever_checkout_lives(self):
+        # checkout 放在家目錄下（實際工作區皆然）時，prompt 不得帶出模組的絕對路徑（#380）
+        home_like = os.path.join("/home", "someone", "ws", "herdr-tracks", "use")
+        with mock.patch.object(lead, "HERE", home_like):
+            for p in (lead.prompt(7, "cfg.toml"), lead.prompt(7, "cfg.toml", cmd="python3 -I lead_run.py")):
+                self.assertEqual(report._scan({"p": p}), [])
+                self.assertNotIn("/home/", p)
+                self.assertIn("herdr-tracks/use/session_message.py", p)
 
 
 class JudgeTest(unittest.TestCase):
