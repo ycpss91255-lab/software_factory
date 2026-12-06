@@ -129,7 +129,7 @@ REQUIRED_CHECKS = {
 }
 
 
-_IDENTITY = re.compile(r"\b(spec|standards|tester)-r(\d+)\b")   # 留言內文的本輪識別（#364）
+_IDENTITY = re.compile(r"\b(spec|standards|tester|final)-r(\d+)\b")
 _BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
 
 
@@ -1102,7 +1102,7 @@ class Runner:
         rnd_now = last or self.ctx.get("round") or 1
         targets, unknown = [], []
         for f in pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors())):
-            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards") if f["role"] == "reviewer" else ()
+            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards", "final") if f["role"] == "reviewer" else ()
             m = next((x for x in _IDENTITY.finditer(_BLOCK_RE.sub("", f["body"] or "")) if x.group(1) in axes), None)
             if f["role"] == "builder":
                 t = {"axis": None, "round": None}
@@ -1123,11 +1123,13 @@ class Runner:
         tester = axis == "tester"
         ident = round_restart.identity(axis, rnd)
         acct = self.account_of(axis)
+        fill = ("結果檔 verdict、fixes、summary 沿用原本的結論（pass 或 fixes）。" if axis == round_restart.FINAL
+                else "結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
                 "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
-                "結尾區塊照下面骨架填寫。結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
+                "結尾區塊照下面骨架填寫。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
                                   head, ident)
 
@@ -1136,9 +1138,10 @@ class Runner:
         rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
         name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
         tester = axis == "tester"
+        final = axis == round_restart.FINAL
         self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
-                   self.account_of(axis), "tester" if tester else "review",
-                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
+                   self.account_of(axis), "tester" if tester else "final_review" if final else "review",
+                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FINAL_SCHEMA if final else FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
     def patch_id(self):
