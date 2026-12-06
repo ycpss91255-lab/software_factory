@@ -61,7 +61,7 @@ _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
-        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong"]},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
@@ -551,7 +551,7 @@ class Runner:
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
 - 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
-- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。
+{self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
 - 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo .。
@@ -563,6 +563,22 @@ class Runner:
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
 - 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
+
+    def _tdd_line(self):
+        if self.chain_on():
+            return ("- TDD（新鏈路，#426）：紅燈由寫測試的 tester 以 test_writer 帳號提交（只改測試檔），builder 從綠燈開始；"
+                    "證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。")
+        return ("- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；"
+                "證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。")
+
+    def _chain_evidence(self):
+        return """【新鏈路：builder 從綠燈開始（#426）】
+- 紅燈 commit 已由寫測試的 tester 提交在本分支（git log 可見，作者為 test_writer 帳號）；不得修改紅燈 commit 的測試檔，也不得自己提交紅燈 commit（commit_tdd 與 PR 閘門都會拒絕）。
+- 對每個紅燈寫最小實作讓測試通過，提交綠燈 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <對應紅燈 commit SHA>。
+- 綠燈後可整理：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
+- 認為測試有誤（預期值錯、超出 seam、與 issue 不符）或需要新的測試時：不自行修改，結果檔 status 填 tests_wrong，在 summary 與 blockers 寫明哪個測試、為什麼；lead 會退回給寫測試的 tester。
+- PR 描述在建立時一次寫好：Closes #n，加上 ## 事件、## Commit 對照表（每個行為的紅／綠／整理 SHA）、## Test seams、## 未涵蓋、## 檢查結果；描述建立後不得編輯。先以 commit_lint 與 body_lint 檢查。
+- 宣告完成前，必須在本機實際跑過全部相關測試；結果檔的 evidence 欄位要如實填寫（red、pairs 指本 PR 的紅綠 commit 對）。"""
 
     def _evidence(self):
         return """【TDD 證據記錄在 commit 訊息，PR 描述只放對照表】
@@ -679,7 +695,8 @@ class Runner:
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), self._evidence()) if x)
+        evidence = self._chain_evidence() if self.chain_on() else self._evidence()
+        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def review_task(self, axis, pr):
