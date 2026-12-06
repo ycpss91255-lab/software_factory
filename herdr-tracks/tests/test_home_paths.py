@@ -99,6 +99,13 @@ class ScanTest(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertTrue(scan_source(snippet), snippet)
 
+    def test_concatenated_home_paths_are_flagged(self):
+        for snippet in ("p = '~/' + '.claude'\n", "p = '/ho' + 'me/alice/x'\n",
+                        "import os\np = os.path.join('~', '.codex', 'config.toml')\n",
+                        "p = f\"~/.{'gemini'}/x\"\n", "import os\nh = os.path.expanduser('~' + '')\n"):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(scan_source(snippet), snippet)
+
     def test_relative_and_runtime_paths_are_not_flagged(self):
         self.assertEqual(scan_source("import os\np = os.path.join(home, '.claude.json')\nq = '.claude/skills'\n"
                                      "r = os.path.expanduser(path)\ns = os.environ.get('HOME')\n"), [])
