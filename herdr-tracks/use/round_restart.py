@@ -32,7 +32,8 @@ class RoundImmutable(RestartFailed):
 
 
 AXES = ("spec", "standards", "tester")
-_CORE = {"spec": "review-spec", "standards": "review-standards", "tester": "tester"}
+FINAL = "final"
+_CORE = {"spec": "review-spec", "standards": "review-standards", "tester": "tester", FINAL: "review-final"}
 MARKER_RX = re.compile(r"<!--\s*herdr-tracks:review-round:(\d+)(?:\s+pr=(\d+))?((?:\s+[a-z]+=[a-z]+-r\d+)+)\s*-->")
 _CLI = re.compile(r"\b(claude|codex|agy|antigravity|gemini)\b", re.I)
 
@@ -43,8 +44,8 @@ def _plain(text):
 
 
 def layout_role(axis):
-    if axis not in AXES:
-        raise ValueError(f"不合法的 review 面向：{axis!r}（可用：{', '.join(AXES)}）")
+    if axis not in AXES + (FINAL,):
+        raise ValueError(f"不合法的 review 面向：{axis!r}（可用：{', '.join(AXES + (FINAL,))}）")
     return "tester" if axis == "tester" else f"reviewer-{axis}"
 
 
@@ -195,6 +196,17 @@ def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine
     rounds[str(rnd)] = rec
     update_state(box, issue, rounds=rounds)
     return agents[axis]
+
+
+def confirm_distinct(box, issue, rnd, axis, others):
+    agents = _agent_records(round_record(read_state(box, issue), rnd))
+    mine = (agents.get(axis) or {}).get("session")
+    if not mine:
+        return
+    for other in others:
+        if other != axis and (agents.get(other) or {}).get("session") == mine:
+            raise RestartFailed(f"{identity(axis, rnd)} 的 session 與本輪的 {identity(other, rnd)} 相同，"
+                                "沿用了第一段的 agent；最後把關必須是全新的 agent，不採用這個結果")
 
 
 # ---- 輪次與識別不得與上一輪相同 ----
@@ -376,6 +388,39 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
     rounds[str(rnd)] = rec
     update_state(box, issue, rounds=rounds)
     return rec
+
+
+def record_stage(box, issue, rnd, stage, result):
+    state = read_state(box, issue)
+    rounds = dict(_rounds(state))
+    rec = dict(round_record(state, rnd))
+    stages = dict(rec.get("stages") or {})
+    if stages.get(stage) not in (None, result):
+        raise RoundImmutable(f"第 {rnd} 輪的 {stage} 結果已是 {stages[stage]}，不得改成 {result}")
+    stages[stage] = result
+    rec["stages"] = stages
+    rounds[str(rnd)] = rec
+    update_state(box, issue, rounds=rounds)
+    return rec
+
+
+def two_stage_problem(state, head=None):
+    done = sorted((int(k) for k, v in _rounds(state).items()
+                   if k.isdigit() and isinstance(v, dict) and isinstance(v.get("verdict"), dict)), reverse=True)
+    if head:
+        done = [k for k in done if round_record(state, k).get("head") == head]
+    if not done:
+        return f"沒有 head {str(head or '')[:12]} 的審查紀錄，第一段與最後把關都未通過，不合併"
+    rnd, seen = done[0], set()
+    while round_record(state, rnd).get("reused_from") is not None and rnd not in seen:
+        seen.add(rnd)
+        rnd = round_record(state, rnd)["reused_from"]
+    rec = round_record(state, rnd)
+    st = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
+    if (rec.get("verdict") or {}).get("review") == "pass" and st.get("code_review") == "pass" and st.get("final") == "pass":
+        return None
+    return (f"第 {rnd} 輪缺兩段審查的 pass 紀錄（第一段 {st.get('code_review') or '無'}、"
+            f"最後把關 {st.get('final') or '無'}），不合併")
 
 
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):

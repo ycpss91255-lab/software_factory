@@ -41,8 +41,18 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
 - **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。
-- **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查仍是現行 reviewer，兩段審查在下一個 sub-issue。
+- **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查見「兩段審查（#429）」。
 - **程式把關（新鏈路由 commit_tdd、PR 閘門與政策強制，#426）：** `commit_tdd` 依身分記錄的角色拒絕 builder 的紅燈、寫測試 tester 的非紅燈與測試檔以外的暫存檔。PR 閘門的 `red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only` 由 `lead_run` 帶入帳號後生效。政策角色 `test_writer` 的檔案編輯只放行測試檔與 `<box>`。動作當下即拒絕（#428）：政策不讓 `test_writer` 執行 `git reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等指令（只留 `git add`、執行測試與 `commit_tdd.py`）；claude 寫測試者以 `hooks/edit_scope_guard.py` 啟動（`herdr_drive --edit-guard` 併入 `--settings`），Write／Edit 套用與 codex 編輯提示相同的判定；builder 以 `commit_tdd` 提交時，暫存檔與身分記錄 `base` 以來紅燈 commit 的檔案重疊就拒絕，不等 PR 閘門。
+
+## 兩段審查（#429）
+設定檔有 `[forge.accounts] final_reviewer` 時，審查分兩段；沒有這個帳號時維持單段（spec、standards 用 `[roles] review`）。dry-run 計畫以 `two_stage_review` 標示。
+
+- **第一段：** spec、standards 改用 `[roles] code_review`（預設 codex）、reviewer 帳號，與驗收 tester 同時派出（#317 不變），照現行 `review_outcome` 判讀；不通過照舊退回 builder，不派最後把關。
+- **第二段（最後把關）：** 第一段通過後才派 `[roles] final_review`（預設 claude）、`final_reviewer` 帳號的全新 agent，名稱 `i<n>-<agent>-review-final`（第 2 輪起加 `-r<輪次>`），識別 `final-r<輪次>`，版面槽位 `reviewer-final`。任務附第一段與驗收 tester 的結構化結果，看整個 PR（diff、紅綠鏈、驗收結果、第一段結論），結果檔 `verdict` 為 `pass` 或 `fixes`。
+- **退回：** 最後把關給 `fixes` 時本輪記為退回，回饋逐條交給 builder；下一輪以全新 agent 從第一段重跑。次數上限沿用 `--max-failures`，超過以 `coordinator_decision` 上報。
+- **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
+- **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
+- #308 的 `coding≠review` 已退場：第一段可與 builder 同廠牌，廠牌分離由 `final_review≠coding` 負責（`config.md`）。
 
 ## 每輪重啟（#247）
 reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 agent**（新 session，不帶上一輪對話，避免被上一輪判斷錨定）；包含退回修正後的下一輪。builder 沿用同一個 agent 與 session（續跑，保留實作 context）。這由 `lead_run.py` 的程式強制（`use/round_restart.py`），沒有續用上一輪 reviewer 或 tester 的路徑，不靠文字約定。
@@ -77,7 +87,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 
 ## 啟動（全部用 herdr）
-一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards；重啟時補回原位（`references/team-layout.md`）。
+一個 issue 開啟的所有 agent 稱為「issue team」：同一個 `i<n>` tab，左側 lead 佔滿高度，右側由上到下 researcher（研究類）、builder、tester、reviewer-spec、reviewer-standards、reviewer-final（兩段審查時）；重啟時補回原位（`references/team-layout.md`）。
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
 1. 以 `use/team_layout.py`（`ensure_slot(tab, "lead")`）建立 `i<n>` tab，取得 lead 的根 pane；整個 issue team 的版面由它決定，見 `references/team-layout.md`，agent 不得自己 `herdr pane split`／`tab create`（政策擋下）
 2. `herdr pane run` 以 lead 專屬帳號設定 `GH_TOKEN`（`gh auth token --user <lead>`；不用 `gh auth switch`，token 不落地）

@@ -70,9 +70,9 @@ class OverrideReadTest(WsCase):
         self.assertIn("final_review≠coding", str(cm.exception))
 
     def test_record_must_cover_every_current_violation(self):
-        record(self.ws, table={**TABLE, "review": "codex"})
+        record(self.ws, table={**TABLE, "test_writers": ["codex"]})
         with self.assertRaises(ValueError):
-            roles.same_vendor_override(same(review="codex"), self.ws)
+            roles.same_vendor_override(same(test_writers=["codex"]), self.ws)
 
     def test_record_for_a_different_config_is_refused(self):
         record(self.ws, table={**TABLE, "research": "claude"})
@@ -118,8 +118,8 @@ class OverrideResolveTest(WsCase):
         out = roles.resolve_all(same(review="codex"), self.ws)
         self.assertEqual(out["same_vendor_override"], REASON)
         self.assertEqual(out["chain_vendor_violations"], [["final_review", "coding", "openai"]])
-        self.assertEqual(out["vendor_violations"], [["coding", "review", "openai"]])
-        self.assertEqual(len(out["vendor_warnings"]), 2)
+        self.assertNotIn("vendor_violations", out)
+        self.assertEqual(len(out["vendor_warnings"]), 1)
         self.assertTrue(all(REASON in w for w in out["vendor_warnings"]))
 
     def test_resolve_all_without_override_has_no_warnings(self):
@@ -161,7 +161,7 @@ def rows(fn, cfg, ws):
 class OverridePreflightTest(WsCase):
     def test_override_turns_failures_into_warnings(self):
         record(self.ws, table={**TABLE, "review": "codex"}, waive=("coding≠review", "final_review≠coding"))
-        for fn in (preflight.check_chain, preflight.check_roles):
+        for fn in (preflight.check_chain,):
             with self.subTest(fn=fn.__name__):
                 r = rows(fn, same(review="codex"), self.ws)
                 self.assertTrue(all(x[0] for x in r), r)

@@ -1,8 +1,3 @@
-"""#308：reviewer 與 builder 須使用不同廠牌的 CLI。
-
-兩位 reviewer（spec、standards）與 tester 都沿用 [roles] review 的 agent，所以「至少一位不同」與「兩位都不同」
-在目前的設定形狀下是同一個判斷：review 的廠牌 ≠ coding 的廠牌。
-"""
 import os
 import tempfile
 import unittest
@@ -16,7 +11,8 @@ HERE = os.path.dirname(__file__)
 
 def rows(cfg):
     out = []
-    preflight.check_roles(lambda ok, name, detail="", fix="": out.append((ok, name, detail, fix)), cfg)
+    for fn in (preflight.check_roles, preflight.check_chain):
+        fn(lambda ok, name, detail="", fix="": out.append((ok, name, detail, fix)), cfg)
     return out
 
 
@@ -28,32 +24,31 @@ class VendorCheckTest(unittest.TestCase):
     def test_same_vendor_is_violation(self):
         for kind in roles.AGENTS:
             with self.subTest(kind=kind):
-                v = roles.check_vendor(cfg_of(kind, kind))
+                v = roles.check_chain_vendor(cfg_of(kind, kind))
                 self.assertEqual(len(v), 1)
-                self.assertEqual(v[0][:2], ("coding", "review"))
+                self.assertEqual(v[0][:2], ("final_review", "coding"))
 
     def test_different_vendor_passes(self):
-        self.assertEqual(roles.check_vendor({}), [])                      # 預設 codex／claude
-        self.assertEqual(roles.check_vendor(cfg_of("codex", "claude")), [])
-        self.assertEqual(roles.check_vendor(cfg_of("codex", "agy")), [])
-        self.assertEqual(roles.check_vendor(cfg_of("agy", "codex")), [])
+        self.assertEqual(roles.check_chain_vendor({}), [])
+        self.assertEqual(roles.check_chain_vendor(cfg_of("codex", "claude")), [])
+        self.assertEqual(roles.check_chain_vendor(cfg_of("codex", "agy")), [])
+        self.assertEqual(roles.check_chain_vendor(cfg_of("agy", "codex")), [])
 
     def test_pilot_shape_passes(self):
         cfg = {"roles": {"coding": "codex", "supervise": "claude", "review": "claude",
                          "triage": "claude", "research": "agy"}}
-        self.assertEqual(roles.check_vendor(cfg), [])
+        self.assertEqual(roles.check_chain_vendor(cfg), [])
         self.assertTrue(all(r[0] for r in rows(cfg)))
 
     def test_default_review_against_claude_coding_is_caught(self):
-        # 只改 coding、review 沿用預設 claude：回退造成的同廠牌也要抓到
-        self.assertEqual(len(roles.check_vendor({"roles": {"coding": "claude"}})), 1)
+        self.assertEqual(len(roles.check_chain_vendor({"roles": {"coding": "claude"}})), 1)
 
     def test_bypass_case_whitespace_and_alias_still_same_vendor(self):
         for coding, review in (("codex", "Codex"), ("CODEX", " codex "), ("codex", "openai"),
                                ("claude", "Claude-Code"), ("anthropic", "claude"),
                                ("agy", "Antigravity"), ("google", "AGY")):
             with self.subTest(coding=coding, review=review):
-                self.assertEqual(len(roles.check_vendor(cfg_of(coding, review))), 1)
+                self.assertEqual(len(roles.check_chain_vendor(cfg_of(coding, review))), 1)
 
     def test_load_roles_canonicalizes(self):
         r = roles.load_roles({"roles": {"coding": " Codex ", "review": "claude-code"}})
@@ -63,9 +58,9 @@ class VendorCheckTest(unittest.TestCase):
         for bad in ("", "  ", None, 1, ["codex"], {"k": "codex"}, "gemini"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
-                    roles.check_vendor(cfg_of("codex", bad))
+                    roles.check_chain_vendor(cfg_of("codex", bad))
                 with self.assertRaises(ValueError):
-                    roles.check_vendor(cfg_of(bad, "claude"))
+                    roles.check_chain_vendor(cfg_of(bad, "claude"))
                 r = rows(cfg_of("codex", bad))
                 self.assertTrue(r and not any(x[0] for x in r))
 
@@ -76,7 +71,7 @@ class PreflightRowTest(unittest.TestCase):
         bad = [x for x in r if not x[0]]
         self.assertEqual(len(bad), 1)
         self.assertIn("coding", bad[0][2])
-        self.assertIn("review", bad[0][2])
+        self.assertIn("final_review", bad[0][2])
         self.assertIn("claude", bad[0][2])
         self.assertIn("[roles]", bad[0][3])
 
@@ -102,8 +97,8 @@ class PreflightRowTest(unittest.TestCase):
 class ResolveAllTest(unittest.TestCase):
     def test_resolve_all_reports_vendor_violations(self):
         out = roles.resolve_all(cfg_of("codex", "codex"))
-        self.assertEqual(out["vendor_violations"], [["coding", "review", "openai"]])
-        self.assertEqual(roles.resolve_all({})["vendor_violations"], [])
+        self.assertEqual(out["chain_vendor_violations"], [["final_review", "coding", "openai"]])
+        self.assertEqual(roles.resolve_all({})["chain_vendor_violations"], [])
 
     def test_main_exits_1_on_same_vendor(self):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
@@ -115,8 +110,6 @@ class ResolveAllTest(unittest.TestCase):
 
 
 class LeadRunVendorTest(unittest.TestCase):
-    """#316：JS 流程腳本移除後，廠牌分離改由唯一入口 lead_run.py 拒絕（連 --dry-run 也一樣）。"""
-
     def run_lead(self, review):
         import contextlib
         import io
