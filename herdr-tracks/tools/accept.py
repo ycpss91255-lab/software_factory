@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""檢出目標提交並執行驗收。"""
+__doc__ = """檢出目標提交並執行驗收。"""
 
 import argparse
 import json
