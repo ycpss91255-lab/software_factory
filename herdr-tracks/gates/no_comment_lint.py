@@ -3,7 +3,12 @@ import ast
 import io
 import os
 import re
+import subprocess
+import sys
 import tokenize
+
+USAGE = ("用法：no_comment_lint.py --range <base>..<head> [--repo <目錄>]\n"
+         "結束碼：0 = 新增或修改的行沒有功能說明註解；1 = 有違規；2 = 參數或 git 錯誤")
 
 ENV_TOKEN = r"(?:linux|macos|windows|wsl|posix|docker|ci|python>=\d+(?:\.\d+)*|bash>=\d+(?:\.\d+)*)"
 ENV_MARKER = r"env:\s*" + ENV_TOKEN + r"(?:\s*,\s*" + ENV_TOKEN + r")*"
@@ -174,3 +179,54 @@ def check_diff(diff, read):
         elif lang == "shell":
             out += check_shell(path, text, lines)
     return sorted(out, key=lambda v: (v["path"], v["line"], v["kind"]))
+
+
+def _git(repo, *args):
+    p = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout, p.stderr
+
+
+def check_range(repo, rng):
+    head = re.split(r"\.\.\.?", rng)[-1] or "HEAD"
+    rc, diff, err = _git(repo, "diff", "--no-color", "--no-ext-diff", "-U0", rng)
+    if rc != 0:
+        raise RuntimeError(err.strip() or f"git diff {rng} 失敗")
+
+    def read(path):
+        code, out, _ = _git(repo, "show", f"{head}:{path}")
+        return out if code == 0 else None
+    return check_diff(diff, read)
+
+
+def render(found):
+    return "\n".join(f"{v['path']}:{v['line']} [{v['kind']}] {v['text']}" for v in found)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    opts = {"--repo": "."}
+    while argv:
+        key = argv.pop(0)
+        if key not in ("--range", "--repo") or not argv:
+            print(USAGE)
+            return 2
+        opts[key] = argv.pop(0)
+    if "--range" not in opts:
+        print(USAGE)
+        return 2
+    try:
+        found = check_range(opts["--repo"], opts["--range"])
+    except RuntimeError as e:
+        print(f"no_comment_lint：{e}", file=sys.stderr)
+        return 2
+    if found:
+        print("程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；以下新增或修改的行違規：")
+        print(render(found))
+        return 1
+    print("新增或修改的行沒有功能說明註解")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
