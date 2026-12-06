@@ -9,7 +9,7 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 | 本機 worktree 與本機分支 | 呼叫 `worktree-prune.sh <ws> --issue <n>`（同 issue 整個資料夾一次清理，含過渡期舊結構中屬於該 issue 的 worktree；分支不依 `<type>/<n>-…` 命名或 `--closed-unmerged` 時改用 `--branch <分支>`）：已併入預設分支才刪；有未提交變更或未推送提交的保留並警告；`worktree/<n>/` 空了就以 `rmdir` 移除並驗證路徑已不存在（#238） | #35、#36 |
 | herdr tab（標籤 `i<n>`） | `herdr tab close`；tab 內有 lead（它正在執行本工具）或非本 issue 的 agent 時不關 tab，只關其餘 agent 的 pane，並記為未清理；lead 與 tab 由 coordinator 在 `done` 後關閉（#233） | 一個 issue 一個 tab |
 | herdr pane 與 agent | 名稱符合 `i<n>-<agent>-<任務>` 的非 lead agent，整組關閉其 pane；`i7` 不會誤中 `i70` | agent 命名規則、#233 |
-| 資料夾信任記錄 | 加 `--trust-script <trust.py>` 時，worktree 刪除之後呼叫 `trust.py --path <ws>/worktree/<issue>/<slug> --remove --apply`（舊位置存在時另移除舊路徑的記錄，過渡期）：只移除該 worktree 精確路徑的記錄（寫前備份），不動上層與其他路徑；失敗不中止其餘清理 | #168 |
+| 資料夾信任記錄 | 加 `--trust-script <trust.py>` 時，worktree 刪除之後呼叫 `trust.py --path <ws>/worktree/<issue>/<slug> --remove --apply`（舊位置存在時另移除舊路徑的記錄，過渡期）：只移除該 worktree 精確路徑的記錄（寫前備份到 `<ws>/.herdr-tracks/backups/`），不動上層與其他路徑；失敗不中止其餘清理。#389 起只有 agy 會寫 worktree 紀錄，claude、codex 由 `src` 涵蓋，這一步仍會清掉舊版留下的紀錄 | #168、#389 |
 | 遠端機器 | `herdr --machine <標籤>` 同樣關 tab 與 pane；刪除遠端暫存目錄中的 `i<n>-*` 檔（只刪本 issue 的）；以 `--remote-worktree` 指定時，用 `rmdir /s /q` 刪遠端 `worktree\<issue>\<slug>` 的 worktree（刪後以非遞迴 `rmdir` 盡力移除空的 issue 資料夾，同 issue 還有別的 worktree 時保留、不算失敗；過渡期也接受舊的 `.worktree` 底下；其他路徑一律拒絕，絕不動 `src`） | #86、#151 |
 | driver 的 state、result、task 檔 | 只有 **issue 已關閉**才刪本 issue 的 `<box>/i<n>-*`（含目錄；符號連結只刪連結本身、不跟隨，單項失敗不中止其餘，#373）；未關閉就保留並記為未清理 | `herdr_drive.py` |
 
