@@ -27,6 +27,16 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 5. **issue 建立**：必須帶 `--label` 與 `--body-file`（org #70）。
 6. **建立後不編輯（#224）**：issue、PR、留言建立後**一律不編輯**。明文禁止：`gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言。寫錯就關閉另開（關閉由 admin 執行，agent 不能 `gh pr close`／`gh issue close`），補充用新的留言。基底不算內容（#231）：`gh pr edit --base <分支>`（或 `-B`）只改目標分支，允許（疊 PR 時上一個合併後把基底改到預設分支用），但不得與 `--title`、`--body` 等內容旗標混用；`gh api` 改 PR 仍禁止。標籤、狀態、指派、里程碑不在此限（`--add-label`、`--remove-label`、`--add-assignee` 等仍允許，lead 需要）。強制方式：`policy.default.toml` 的 deny 規則與 `hooks/no_edit_guard.py`（見 `hooks.md`）。
 
+### 程式內不寫功能說明註解（#415）
+
+依 owner 決定（#141，2026-12-07）：程式碼內不寫功能說明註解（含 docstring），說明寫在 commit 訊息。
+
+- 範圍：PR 新增或修改的行；刪除註解不算違規。既有註解不在此清除，另開 issue 處理。支援 Python（`.py` 與 shebang 為 python 的檔案）與 shell（`.sh`、`.bash` 與 shebang 為 sh、bash、dash、ksh、zsh 的檔案）；其他語言未涵蓋。
+- 違規：`#` 註解（整行或行尾）、docstring 與任何只有字串的運算式敘述、shell 以 `: '…'`、`: <<…`、`: "…"`（不以 `$` 開頭）夾帶說明。字串、heredoc、`$#`、`${#x}`、`a#b` 裡的 `#` 不算。
+- 允許清單：第 1 行的 shebang；前兩行的編碼宣告（`# -*- coding: utf-8 -*-`、`# coding: utf-8`、`# vim: set fileencoding=utf-8 :`）；`# noqa`、`# noqa: E402, F401`；`# type: ignore`、`# type: ignore[attr-defined]`；`# pragma: no cover`、`# pragma: no branch`；`# fmt: off`／`on`／`skip`；`# pylint: disable=<名稱>`；`# shellcheck disable=SC1234`（或 `enable=`、`source=<路徑>`、`shell=sh|bash|dash|ksh`）；`# env: <詞彙>`（標明平台或環境限制，詞彙只限 `linux`、`macos`、`windows`、`wsl`、`posix`、`docker`、`ci`、`python>=X.Y`、`bash>=N`，以逗號分隔）。
+- 整段註解只能由上述標記組成，可用 `#` 串接（`# noqa: E402  # type: ignore`）；標記後夾帶任何說明文字（`# noqa: E402 載入 handoff`、`# env: 讀設定檔`）即違規。
+- 無註解規則由 PR 閘門強制（#415）：`lead_run` 跑的 `gates/pr_gates.py` 有 `no_functional_comments` 閘門，以 `gates/no_comment_lint.py` 檢查 PR diff 的新增行與 head 的檔案內容，取不到程式檔內容或無法解析一律失敗；本機用 `python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/agent..HEAD`，Standards reviewer 也跑同一指令並確認標記沒有夾帶說明。
+
 ## TDD：先紅後綠（與 #82 規則 4 的例外）
 
 org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附「## Red evidence」。herdr-tracks 的 agent 流程刻意不同：

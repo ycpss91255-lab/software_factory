@@ -207,7 +207,7 @@ pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*te
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/(?:init|use|shared)/\S+\.py\b'
 [[commands.allow]]
-pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint)\.py\b'
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint|no_comment_lint)\.py\b'
 # herdr 只限自己 issue 的 tab、pane、agent（#254）：範圍由 policy.py 依 HERDR_TRACKS_ISSUE 判定（見 [herdr]），
 # coordinator 與 admin 管理所有 issue；其餘角色只能用 tab／pane／agent 子命令
 [[commands.allow]]
