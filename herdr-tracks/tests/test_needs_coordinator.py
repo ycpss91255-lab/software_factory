@@ -125,8 +125,7 @@ class RunnerStopPointTest(unittest.TestCase):
     """lead_run 的內建停止點：驅動失敗、重啟失敗、head 未變。"""
 
     def setUp(self):
-        import tempfile
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def test_drive_failure_is_needs_coordinator(self):
         d = FakeDrive()
@@ -210,7 +209,7 @@ class StopPointsNeedAReasonTest(unittest.TestCase):
         self.assertEqual(reasonless_stops('def fix(self):\n    self.ctx["blocker"], y = "x", 1\n'), [2])
 
     def test_the_holder_rejects_an_unknown_reason(self):
-        r, _, _ = make(__import__("tempfile").mkdtemp(), drive=FakeDrive())
+        r, _, _ = make(_paths.tmpdir(), drive=FakeDrive())
         with self.assertRaises(ValueError):
             r._hold("x", "needs_decision")
         with self.assertRaises(ValueError):
@@ -271,9 +270,8 @@ class CoordinatorStateTest(unittest.TestCase):
 
     def test_status_refresh_records_the_coordinator_state_from_forge(self):
         import io as _io
-        import tempfile
         from contextlib import redirect_stdout
-        state = os.path.join(tempfile.mkdtemp(), "s.json")
+        state = os.path.join(_paths.tmpdir(), "s.json")
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(state)

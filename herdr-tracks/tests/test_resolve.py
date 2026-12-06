@@ -2,8 +2,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
+
+import _paths  # noqa: F401  (#385: tmpdir 與測試隔離)
 
 TOOLS = os.path.join(os.path.dirname(__file__), "..", "use")
 sys.path.insert(0, TOOLS)
@@ -45,7 +46,7 @@ class ResolveAllTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def run_cli(self, toml):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         p = os.path.join(d, "c.toml")
         with open(p, "w") as f:
             f.write(toml)

@@ -3,7 +3,6 @@ import io as _io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -197,7 +196,7 @@ class MainGuardTest(unittest.TestCase):
            '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\nreviewer="rev"\n')
 
     def test_main_never_exits_1_silently_on_unexpected_exception(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = os.path.join(tmp, "c.toml")
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(self.CFG)
@@ -219,7 +218,7 @@ class MainGuardTest(unittest.TestCase):
 class SeamMessageTest(unittest.TestCase):
     def test_missing_seams_message_has_error_detail_and_format_example(self):
         import test_lead_run as t
-        r, d, _ = t.make(tempfile.mkdtemp(), io=t.FakeIO(body="沒有欄位"))
+        r, d, _ = t.make(_paths.tmpdir(), io=t.FakeIO(body="沒有欄位"))
         res = r.verify(7)
         q = res["decision"]["question"]
         self.assertIn("缺少「## Test seams」欄位", q)
@@ -229,7 +228,7 @@ class SeamMessageTest(unittest.TestCase):
 
     def test_malformed_seam_message_lists_the_bad_line(self):
         import test_lead_run as t
-        r, d, _ = t.make(tempfile.mkdtemp(), io=t.FakeIO(body="## Test seams\n- 只有介面\n"))
+        r, d, _ = t.make(_paths.tmpdir(), io=t.FakeIO(body="## Test seams\n- 只有介面\n"))
         q = r.verify(7)["decision"]["question"]
         self.assertIn("只有介面", q)
         self.assertIn("｜抓得到：", q)

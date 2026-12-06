@@ -4,7 +4,6 @@
 缺任一項、SHA 不屬於本 PR、只貼結論沒有指令 → 降為建議，不擋。在 base 上同樣重現的發現記為既有問題，不擋，
 列入最終交接留言待開後續 issue。程式只能檢查欄位與 SHA 歸屬，無法驗證輸出是否真實（列在未涵蓋）。
 """
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -35,7 +34,7 @@ def run(spec_findings=(), tester_findings=()):
     d.on("review-spec", ok(finding("spec", spec_findings)))
     d.on("review-standards", ok(finding("standards")))
     d.on("tester", ok(finding("tester", tester_findings)))
-    r, _, _ = make(tempfile.mkdtemp(), drive=d, io=FakeIO(snap=SNAP_WITH_COMMIT))
+    r, _, _ = make(_paths.tmpdir(), drive=d, io=FakeIO(snap=SNAP_WITH_COMMIT))
     return r.verify(7)
 
 

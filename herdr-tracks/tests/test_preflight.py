@@ -1,4 +1,3 @@
-import atexit
 import json
 import os
 import sys
@@ -6,14 +5,16 @@ import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
+import isolation  # noqa: E402
 import preflight  # noqa: E402
 
 # 不讀真實的 Claude 設定檔（#161 的 hook 檢查）：改用內含必要 hook 的臨時設定檔，讓測試不受執行環境影響
+# 其他測試模組也 import 本檔，故在整個執行結束、空資料夾檢查之前刪除（#385：atexit 太晚）
 _SETTINGS = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
 _SETTINGS.write(json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"command": "python3 -I x/hooks/gh_explicit_account.py"}]}]}}))
 _SETTINGS.close()
-atexit.register(os.unlink, _SETTINGS.name)
 preflight.DEFAULT_SETTINGS = (_SETTINGS.name,)
+isolation.on_run_end(os.unlink, _SETTINGS.name)
 from fake_pane import FakePanes  # noqa: E402
 
 CFG = {

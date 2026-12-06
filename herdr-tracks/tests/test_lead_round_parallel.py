@@ -5,7 +5,6 @@
 """
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -47,7 +46,7 @@ def events(d):
 
 class ParallelRoundTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def test_all_three_are_dispatched_before_any_wait(self):
         d = PollDrive()

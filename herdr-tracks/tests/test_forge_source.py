@@ -218,7 +218,7 @@ class RefreshFromForgeTest(unittest.TestCase):
 
 class StatusCliTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "state.json")
         t = running()
         t.save(self.state)
@@ -436,7 +436,7 @@ class MissingConfigWarningTest(unittest.TestCase):
     """舊狀態檔的列沒有記設定檔：不讀 forge 時要明說，不能靜默把完成的 lead 當成疑似異常。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "state.json")
         t = running()
         t.save(self.state)
@@ -468,7 +468,7 @@ class DeadChannelRemovedTest(unittest.TestCase):
 
     def test_watch_notify_subcommand_is_gone(self):
         with redirect_stderr(_io.StringIO()), self.assertRaises(SystemExit):
-            coordinator.main(["watch-notify", "--ws", tempfile.mkdtemp(), "--iterations", "1"])
+            coordinator.main(["watch-notify", "--ws", _paths.tmpdir(), "--iterations", "1"])
 
     def test_lead_run_writes_no_report_file(self):
         import inspect

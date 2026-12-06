@@ -261,7 +261,7 @@ class StuckTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.state = os.path.join(self.tmp, "s.json")
         running().save(self.state)
 

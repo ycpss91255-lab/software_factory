@@ -124,8 +124,7 @@ class SweepAndCloseFollowTheRuleTest(unittest.TestCase):
         self.assertEqual([t["tab_id"] for t in h.tabs], ["t31"])
 
     def test_done_report_still_closes_lead_and_tab_after_the_group(self):
-        import tempfile
-        state = os.path.join(tempfile.mkdtemp(), "s.json")
+        state = os.path.join(_paths.tmpdir(), "s.json")
         t = coordinator.StatusTable()
         t.dispatched(7, 1)
         t.save(state)

@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -12,7 +11,7 @@ SUB = "/w/proj_ws/.worktree/feat-1"
 
 
 def mkhome():
-    d = tempfile.mkdtemp()
+    d = _paths.tmpdir()
     return d
 
 

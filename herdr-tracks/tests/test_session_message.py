@@ -11,7 +11,6 @@
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -110,7 +109,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(roles.resolve_all({"coordinator": {"name": "main"}})["coordinator"], "main")
 
     def run_lead_run(self, extra):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG.replace('supervise="claude"', extra) % "")
@@ -128,7 +127,7 @@ class ConfigTest(unittest.TestCase):
 
 class DispatchTest(unittest.TestCase):
     def go(self, coord_table):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % coord_table)
@@ -158,13 +157,13 @@ class DispatchTest(unittest.TestCase):
     def test_launch_without_name_refuses_before_herdr(self):
         calls = []
         with self.assertRaises(ValueError) as cm:
-            lead.launch(7, "cfg.toml", "w1", "/w", "acct", herdr=lambda *a: calls.append(a) or {}, box=tempfile.mkdtemp())
+            lead.launch(7, "cfg.toml", "w1", "/w", "acct", herdr=lambda *a: calls.append(a) or {}, box=_paths.tmpdir())
         self.assertIn("[coordinator] name", str(cm.exception))
         self.assertEqual(calls, [])
 
     def test_deprecated_coordinator_flag_points_to_config_key(self):
         from contextlib import redirect_stderr
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % '[coordinator]\nname="main"\n')
@@ -272,7 +271,7 @@ class MainEndToEndTest(unittest.TestCase):
     def run_main(self, outcome):
         from contextlib import redirect_stderr
         from unittest import mock
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % '[workspace]\ndefault_branch="main"\n')
@@ -342,7 +341,7 @@ class ToolTest(unittest.TestCase):
                 self.compose(**kw)
 
     def test_cli_prints_json_and_line(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(BASE_CFG % '[coordinator]\nname="main"\n')
@@ -405,7 +404,7 @@ class WorkerTest(unittest.TestCase):
 
     def runner(self, screens, reason="unknown"):
         r = lead_run.Runner.__new__(lead_run.Runner)
-        r.box, r.n, r.ws, r.cwd, r.wt_path = tempfile.mkdtemp(), 7, "/w", "/w", "/w/wt"
+        r.box, r.n, r.ws, r.cwd, r.wt_path = _paths.tmpdir(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}
         r.now = 1000.0
         r.clock = lambda: r.now

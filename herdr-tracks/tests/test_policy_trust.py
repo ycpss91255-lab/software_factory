@@ -1,7 +1,6 @@
 """角色的信任寫入範圍（政策檔 [trust]，#180）。"""
 import os
 import sys
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -59,13 +58,13 @@ class PolicyTrustTest(unittest.TestCase):
         self.assertEqual(policy.decide_trust(self.pol, "nobody", WS, CTX)[0], "deny")
 
     def test_load_rejects_unknown_role_in_trust_table(self):
-        p = os.path.join(tempfile.mkdtemp(), "p.toml")
+        p = os.path.join(_paths.tmpdir(), "p.toml")
         open(p, "w", encoding="utf-8").write('version = 1\n[trust]\nhacker = ["{ws}"]\n')
         with self.assertRaises(ValueError):
             policy.load(p)
 
     def test_load_rejects_unknown_role_in_trust_remove_table(self):
-        p = os.path.join(tempfile.mkdtemp(), "p.toml")
+        p = os.path.join(_paths.tmpdir(), "p.toml")
         open(p, "w", encoding="utf-8").write('version = 1\n[trust_remove]\nhacker = ["{ws}"]\n')
         with self.assertRaises(ValueError):
             policy.load(p)
@@ -76,7 +75,7 @@ class PolicyTrustTest(unittest.TestCase):
         self.assertIn("{ws}/worktree/*/*", text)
 
     def test_load_rejects_non_list_trust_entry(self):
-        p = os.path.join(tempfile.mkdtemp(), "p.toml")
+        p = os.path.join(_paths.tmpdir(), "p.toml")
         open(p, "w", encoding="utf-8").write('version = 1\n[trust]\nlead = "{ws}"\n')
         with self.assertRaises(ValueError):
             policy.load(p)

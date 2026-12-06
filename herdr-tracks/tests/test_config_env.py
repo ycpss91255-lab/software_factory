@@ -1,7 +1,6 @@
 """設定檔路徑傳遞（#174）：lead 啟動、worktree 建立與清理都要帶入同一個 --config，讓自動信任生效。只傳路徑，不傳 token。"""
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -24,7 +23,7 @@ class LeadCommandEnvTest(unittest.TestCase):
 
 class RunnerConfigEnvTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def test_worktree_add_gets_config_env(self):
         r, d, cmds = make(self.tmp, config="/c/c.toml")
@@ -84,7 +83,7 @@ class RunnerWtBaseEnvTest(unittest.TestCase):
     """#185：建立 worktree 時把解析後的 base 以 WT_BASE 傳給 worktree-add.sh。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def _add(self, **kw):
         r, d, cmds = make(self.tmp, **kw)

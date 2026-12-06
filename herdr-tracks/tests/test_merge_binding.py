@@ -1,7 +1,6 @@
 """合併綁定驗收對象（#313）：驗收記下 repo、PR 編號、base、完整 head SHA；合併前全部比對，任一不符回到驗收；
 合併帶 --match-head-commit；預檢檢查目標分支的 ruleset 要求 merge queue 與 merge commit。以假 gh 測試，不連 GitHub。"""
 import json
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -201,19 +200,19 @@ class RunnerBindingTest(unittest.TestCase):
         return tlr.VerifyTest.happy_drive(None)
 
     def test_pass_carries_binding(self):
-        r, _, _ = tlr.make(tempfile.mkdtemp(), drive=self.drive(), io=self.IO(head_ref="feat/7-demo"))
+        r, _, _ = tlr.make(_paths.tmpdir(), drive=self.drive(), io=self.IO(head_ref="feat/7-demo"))
         res = r.verify(7)
         self.assertEqual(res["review"], "pass")
         self.assertEqual(res["binding"], {"repo": "o/r", "pr": 12, "base": "agent", "head_sha": SHA})
 
     def test_wrong_base_returns(self):
-        r, d, _ = tlr.make(tempfile.mkdtemp(), drive=self.drive(), io=self.IO(base="main"))
+        r, d, _ = tlr.make(_paths.tmpdir(), drive=self.drive(), io=self.IO(base="main"))
         res = r.verify(7)
         self.assertNotEqual(res.get("review"), "pass")
         self.assertIn("base", res["feedback"])
 
     def test_wrong_head_branch_returns(self):
-        r, d, _ = tlr.make(tempfile.mkdtemp(), drive=self.drive(), io=self.IO(head_ref="feat/7-other"))
+        r, d, _ = tlr.make(_paths.tmpdir(), drive=self.drive(), io=self.IO(head_ref="feat/7-other"))
         res = r.verify(7)
         self.assertNotEqual(res.get("review"), "pass")
 

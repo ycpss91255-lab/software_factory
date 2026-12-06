@@ -6,7 +6,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
@@ -57,7 +56,7 @@ class FakeHerdr:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.ws = tempfile.mkdtemp()
+        self.ws = _paths.tmpdir()
         self.box = os.path.join(self.ws, ".box")
         os.makedirs(os.path.join(self.box, "reports"))
         self.state = os.path.join(self.box, "state.json")

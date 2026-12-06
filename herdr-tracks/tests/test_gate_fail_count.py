@@ -7,7 +7,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,7 +31,7 @@ def snap(*comments, head=HEAD):
 
 class Runs:
     def __init__(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
         self.box = os.path.join(self.tmp, "box")
 
     def runner(self, s):

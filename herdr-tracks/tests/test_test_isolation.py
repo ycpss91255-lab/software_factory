@@ -253,6 +253,46 @@ class TempCleanupTest(unittest.TestCase):
             isolation.check_run_end(res)
         self.assertTrue(res.wasSuccessful())
 
+    def test_paths_tmpdir_is_removed_and_passes_the_guard(self):
+        made = []
+        res = run_sample(lambda _t: made.append(_paths.tmpdir(prefix="ht-385-")))
+        self.assertEqual(problems(res), [])
+        self.assertTrue(made[0].startswith(isolation.PRIVATE_TMP + os.sep), made)
+        self.assertFalse(os.path.exists(made[0]))
+
+    def test_paths_tmpdir_needs_a_running_test(self):
+        saved = list(isolation._running)
+        isolation._running.clear()
+        try:
+            with self.assertRaises(RuntimeError):
+                _paths.tmpdir()
+        finally:
+            isolation._running[:] = saved
+
+    def test_run_end_cleanup_runs_before_the_empty_check(self):
+        fake = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, fake, True)
+        shared = os.path.join(fake, "tmpshared.json")
+        open(shared, "w").close()
+        res = unittest.TestResult()
+        with mock.patch.object(isolation, "PRIVATE_TMP", fake), mock.patch.object(isolation, "_run_end", []):
+            isolation.on_run_end(os.unlink, shared)
+            isolation.check_run_end(res)
+        self.assertEqual(problems(res), [])
+        self.assertEqual(os.listdir(fake), [])
+
+    def test_run_end_cleanup_that_fails_still_leaves_a_reported_leftover(self):
+        fake = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, fake, True)
+        left = os.path.join(fake, "tmpleft.json")
+        open(left, "w").close()
+        res = unittest.TestResult()
+        with mock.patch.object(isolation, "PRIVATE_TMP", fake), mock.patch.object(isolation, "_run_end", []):
+            isolation.on_run_end(os.unlink, os.path.join(fake, "missing"))
+            isolation.check_run_end(res)
+        self.assertTrue(any(left in p and "#385" in p for p in problems(res)), problems(res))
+        self.assertEqual(os.listdir(fake), [])
+
     def test_run_end_check_is_wired_to_stop_test_run(self):
         self.assertIs(unittest.TestResult.stopTestRun, isolation._guarded_stop)
 

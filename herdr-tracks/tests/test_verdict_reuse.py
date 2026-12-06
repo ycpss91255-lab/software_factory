@@ -99,8 +99,7 @@ class ReusableVerdictTest(unittest.TestCase):
 
 class RecordVerdictImmutableTest(unittest.TestCase):
     def setUp(self):
-        import tempfile
-        self.box = tempfile.mkdtemp()
+        self.box = _paths.tmpdir()
 
     def test_an_existing_round_cannot_be_rewritten(self):
         rr.update_state(self.box, 7, **shape_a_pre())

@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -69,7 +68,7 @@ class StopHookTest(unittest.TestCase):
         self.assertIn("--state", err)
 
     def test_real_script_without_queue_allows(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = subprocess.run([sys.executable, "-I", HOOK, "--state", os.path.join(tmp, "s.json")], input="{}",
                            capture_output=True, text=True, timeout=60)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)

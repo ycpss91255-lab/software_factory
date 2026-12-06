@@ -3,7 +3,6 @@ import io as _io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -18,7 +17,7 @@ CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="cl
 
 
 def go(home, extra=()):
-    tmp = tempfile.mkdtemp()
+    tmp = _paths.tmpdir()
     p = os.path.join(tmp, "c.toml")
     open(p, "w", encoding="utf-8").write(CFG)
     ws = tmp + "/p_ws"

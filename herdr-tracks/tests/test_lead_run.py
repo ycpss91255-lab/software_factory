@@ -2,7 +2,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -165,7 +164,7 @@ class ReviewResultTest(unittest.TestCase):
 
 class VerifyTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def happy_drive(self):
         d = FakeDrive()
@@ -305,7 +304,7 @@ class VerifyTest(unittest.TestCase):
 
 class FixTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = _paths.tmpdir()
 
     def test_fix_drives_builder_with_feedback_and_requirements(self):
         d = FakeDrive()
@@ -332,7 +331,7 @@ class FixTest(unittest.TestCase):
 
 class BuilderTaskTest(unittest.TestCase):
     def test_task_contains_required_rules(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         d = FakeDrive()
         d.on("builder", ok(GOOD_BUILD))
         d.on("review-spec", ok(finding("spec")))
@@ -347,7 +346,7 @@ class BuilderTaskTest(unittest.TestCase):
 
 class CleanerTest(unittest.TestCase):
     def test_cleanup_runs_cleanup_py_and_posts_comment(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         io = FakeIO()
         r, d, cmds = make(tmp, io=io)
         r.ctx["pr"] = 12
@@ -369,7 +368,7 @@ class CleanerTest(unittest.TestCase):
         self.assertIn(("comment", 7), io.calls)
 
     def test_cleanup_without_pr_raises(self):
-        r, d, _ = make(tempfile.mkdtemp())
+        r, d, _ = make(_paths.tmpdir())
         with self.assertRaises(RuntimeError):
             r.cleanup(7)
 
@@ -410,7 +409,7 @@ class MainTest(unittest.TestCase):
         self.assertNotEqual(cm.exception.code, 0)
 
     def test_dry_run_prints_plan_and_runs_nothing(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = self.write_cfg(tmp)
         import io as _io
         from contextlib import redirect_stdout
@@ -427,13 +426,13 @@ class MainTest(unittest.TestCase):
         self.assertEqual(plan["lead"], "lead-acct")
 
     def test_bad_slug_exit_1(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         cfg = self.write_cfg(tmp)
         rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "Bad Slug", "--ws", tmp, "--cwd", tmp, "--dry-run"])
         self.assertEqual(rc, 1)
 
     def test_separation_violation_exit_1(self):
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -451,7 +450,7 @@ class BaseResolveTest(unittest.TestCase):
     def go(self, extra_ws, extra_args=(), run=None):
         import io as _io
         from contextlib import redirect_stdout
-        tmp = tempfile.mkdtemp()
+        tmp = _paths.tmpdir()
         p = os.path.join(tmp, "c.toml")
         with open(p, "w", encoding="utf-8") as f:
             f.write(self.CFG % extra_ws)

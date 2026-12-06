@@ -3,7 +3,6 @@
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -23,7 +22,7 @@ class Repo:
     """暫存 git repo：agent 是基底分支（以 refs/remotes/origin/agent 代表遠端），f 是 PR 分支。"""
 
     def __init__(self):
-        self.path = tempfile.mkdtemp()
+        self.path = _paths.tmpdir()
         self.git("init", "-q", "-b", "agent")
         self.write("base.txt", "base\n")
         self.commit("base")
@@ -123,7 +122,7 @@ class PatchIdTest(unittest.TestCase):
         r = Repo()
         self.assertIsNone(r.pid())                                   # diff 為空
         self.assertIsNone(rr.patch_id(r.path, "origin/nope"))       # 找不到基底
-        self.assertIsNone(rr.patch_id(tempfile.mkdtemp(), "origin/agent"))   # 不是 git repo
+        self.assertIsNone(rr.patch_id(_paths.tmpdir(), "origin/agent"))   # 不是 git repo
         self.assertIsNone(rr.patch_id(os.path.join(r.path, "missing"), "origin/agent"))
         self.assertIsNone(rr.patch_id(r.path, None))
 
@@ -171,7 +170,7 @@ class ReusableVerdictTest(unittest.TestCase):
         self.assertIsNone(rr.reusable_verdict(state(), 1, 12, "p1"))
 
     def test_record_verdict_merges_into_the_round_record(self):
-        box = tempfile.mkdtemp()
+        box = _paths.tmpdir()
         rr.update_state(box, 7, fix_rounds=1, rounds={"1": {"restarted": True, "agents": {"spec": {"id": "spec-r1"}}}})
         rr.record_verdict(box, 7, 1, 12, "p1", False, RETURN)
         st = rr.read_state(box, 7)

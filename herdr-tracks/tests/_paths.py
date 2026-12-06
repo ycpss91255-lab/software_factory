@@ -34,3 +34,9 @@ def code_files():
         base = os.path.abspath(os.path.join(_ROOT, d))
         out += [(f, os.path.join(base, f)) for f in os.listdir(base) if f.endswith(".py")]
     return sorted(out)
+
+
+def tmpdir(**kw):
+    """Temp dir removed when the running test ends (#385); for helpers too, so no mkdtemp is left behind."""
+    import isolation
+    return isolation.tmpdir(**kw)

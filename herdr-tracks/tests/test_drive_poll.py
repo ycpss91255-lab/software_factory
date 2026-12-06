@@ -2,7 +2,6 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -13,7 +12,7 @@ import herdr_drive as hd  # noqa: E402
 
 class PollTest(unittest.TestCase):
     def run_main(self, extra, wait_result, status="working"):
-        d = tempfile.mkdtemp()
+        d = _paths.tmpdir()
         task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
         open(task, "w").write("x")
         json.dump({"type": "object"}, open(schema, "w"))

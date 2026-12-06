@@ -2,7 +2,6 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -348,7 +347,7 @@ class NoNotifyTest(unittest.TestCase):
     """#371：lead 不回傳 coordinator；LeadIO 沒有 notify，給了 box 也不寫任何事件檔。"""
 
     def test_no_notify_and_box_writes_nothing(self):
-        box = tempfile.mkdtemp()
+        box = _paths.tmpdir()
         io, _ = mk(FakeRun(), box=box)
         self.assertFalse(hasattr(io, "notify"))
         self.assertEqual(os.listdir(box), [])
