@@ -745,6 +745,9 @@ class Runner:
                     f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
                     "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+            if self.chain_on():
+                duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
+                         "slice_pairs 檢查每個行為恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit。")
         else:
             duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
