@@ -80,7 +80,7 @@ remote_home = "C:/Users/<user>"
 
 ## 新 TDD 鏈路的角色（#414）
 
-依 #141 owner 決定（2026-12-07）重組的鏈路：寫測試的 tester 提交紅燈 → builder 綠燈與 refactor → 驗收 tester → code reviewer → 最後把關 → lead 合併。`test_writers` 與 `acceptance` 在設定 `test_writer` 帳號時生效（#426）；`code_review` 與 `final_review` 在設定 `final_reviewer` 帳號時生效，審查分兩段（#429，見 `lead.md`「兩段審查（#429）」）；沒有這些帳號時以 `review` 派 spec／standards reviewer 與 tester。
+依 #141 owner 決定（2026-12-07）重組的鏈路：寫測試的 tester 提交紅燈 → builder 綠燈與 refactor → 驗收 tester → code reviewer → 最後把關 → lead 合併。`test_writers` 與 `acceptance` 一律生效（#426；`test_writer` 帳號必填，#428）；`code_review` 與 `final_review` 在設定 `final_reviewer` 帳號時生效，審查分兩段（#429，見 `lead.md`「兩段審查（#429）」）；沒有這些帳號時以 `review` 派 spec／standards reviewer 與 tester。
 
 - **鍵**（`[roles]`，皆可省略）：`test_writers`（清單，依序、1 位以上、不可重複）、`acceptance`、`code_review`、`final_review`；agent 名稱規則同上（別名、去空白、轉小寫），不合法時 `roles.load_chain` 以鍵名說明錯誤。
 - **預設**：`test_writers = ["codex", "claude"]`、`acceptance = "claude"`、`code_review = "codex"`、`final_review = "claude"`（#141 的預設鏈路）。
