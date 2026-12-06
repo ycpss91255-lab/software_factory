@@ -31,6 +31,43 @@ class PyTest(unittest.TestCase):
         self.assertEqual(ghscan.scan_text(src, "py"), [])
 
 
+GUARDED = (
+    "import os\nimport subprocess\n\n\n"
+    "def run_command(cmd):\n"
+    "    env = os.environ.copy()\n"
+    "    if cmd[0] == \"gh\":\n"
+    "        if not env.get(\"GH_TOKEN\"):\n"
+    "            raise ValueError(\"need token\")\n"
+    "    return subprocess.run(cmd, env=env)\n\n\n"
+    "def view(run=run_command):\n"
+    "    return run([\"gh\", \"pr\", \"view\", \"1\"])\n"
+)
+
+
+class GuardedRunnerTest(unittest.TestCase):
+    def test_module_whose_only_runner_requires_token_passes(self):
+        self.assertEqual(ghscan.scan_text(GUARDED, "py"), [])
+
+    def test_runner_that_does_not_raise_is_flagged(self):
+        src = GUARDED.replace("raise ValueError(\"need token\")", "pass")
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [14])
+
+    def test_runner_without_gh_branch_is_flagged(self):
+        src = GUARDED.replace("cmd[0] == \"gh\"", "cmd[0] == \"git\"")
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [14])
+
+    def test_second_subprocess_call_outside_runner_is_flagged(self):
+        for extra in ("subprocess.run(cmd)", "subprocess.Popen(cmd)", "subprocess.check_output(cmd)",
+                      "os.system(\"gh pr list\")", "os.execvp(\"gh\", cmd)"):
+            with self.subTest(extra=extra):
+                src = GUARDED + f"\n\ndef other(cmd):\n    return {extra}\n"
+                self.assertEqual(lines(ghscan.scan_text(src, "py")), [14])
+
+    def test_gh_call_without_account_and_no_runner_is_flagged(self):
+        src = "import subprocess\n\n\ndef view():\n    return subprocess.run([\"gh\", \"pr\", \"view\", \"1\"])\n"
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [5])
+
+
 class MdTest(unittest.TestCase):
     def test_fenced_call_without_account_flagged_with_line_number(self):
         md = "說明\n```\ngh api repos/o/r/issues/1\n```\n"
