@@ -5,7 +5,7 @@ import unittest
 import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
 import lead_run  # noqa: E402
-from test_lead_run import GOOD_BUILD, RESOLVED, FakeDrive, finding, make, ok  # noqa: E402
+from test_lead_run import GOOD_BODY, GOOD_BUILD, RESOLVED, FakeDrive, FakeIO, finding, make, ok  # noqa: E402
 
 CHAIN = json.loads(json.dumps(RESOLVED))
 CHAIN["accounts"].update(test_writer="tw-acct", acceptance="acc-acct")
@@ -147,6 +147,37 @@ class AcceptanceTesterTest(unittest.TestCase):
         r.verify(7)
         call = next(c for c in d.calls if val(c, "--name") == "i7-agy-tester")
         self.assertEqual(val(call, "--gh-user"), "tst")
+
+
+def built_snap(red_author):
+    red_msg = "指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
+    green_msg = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + "a" * 40 + "\n"
+    return {"title": "t", "body": GOOD_BODY, "comments": [], "diff": "",
+            "files": [{"path": "src/a.py", "additions": 1, "deletions": 0}],
+            "commits": [{"sha": "a" * 40, "subject": "test(x): red — 新行為（#7）", "body": red_msg,
+                         "author_email": f"9+{red_author}@users.noreply.github.com",
+                         "files": [{"path": "tests/test_a.py", "additions": 1, "deletions": 0}]},
+                        {"sha": "b" * 40, "subject": "feat(x): 新行為（#7）", "body": green_msg,
+                         "author_email": "8+bld@users.noreply.github.com",
+                         "files": [{"path": "src/a.py", "additions": 1, "deletions": 0}]}]}
+
+
+class ChainGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+
+    def test_red_committed_by_the_builder_is_returned_by_the_pr_gate(self):
+        r, _, _ = make(self.tmp, drive=chain_drive(), resolved=CHAIN, io=FakeIO(snap=built_snap("bld")))
+        res = r.verify(7)
+        self.assertFalse(res["gates_ok"])
+        self.assertIn("red_by_test_writer", res["feedback"])
+
+    def test_red_committed_by_the_test_writer_passes_the_role_gates(self):
+        r, _, _ = make(self.tmp, drive=chain_drive(), resolved=CHAIN, io=FakeIO(snap=built_snap("tw-acct")))
+        res = r.verify(7)
+        self.assertNotIn("red_by_test_writer", res.get("feedback", ""))
+        self.assertNotIn("builder_no_red_test_change", res.get("feedback", ""))
+        self.assertNotIn("red_tests_only", res.get("feedback", ""))
 
 
 class BuilderTaskTest(unittest.TestCase):
