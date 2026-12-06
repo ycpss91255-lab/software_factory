@@ -1,10 +1,15 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
+import guided  # noqa: E402
+import init  # noqa: E402
 from init_helpers import CHAIN_TOML, WsCase, fake_gh_env  # noqa: E402
 from test_use_check_coordinator import Env as DispatchEnv  # noqa: E402
 from test_use_check_lead_run import Env as LeadEnv  # noqa: E402
@@ -53,6 +58,49 @@ class DispatchHintTest(HintCarriesConfig, DispatchEnv):
         rc, out, _ = self.dispatch()
         self.assertEqual(rc, 6, out)
         self.assert_hint_has_config(json.loads(out.splitlines()[0])["hint"], self.ws, self.cfg)
+
+
+class InitCommandHintTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.cfg = os.path.join(self.tmp, "c.toml")
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write('[workspace]\ndefault_branch = "main"\n')
+        env = {k: v for k, v in os.environ.items() if k not in ("HERDR_TRACKS_CONFIG", guided.AGENT_ENV)}
+        p = mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def call(self, main, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--ws", self.ws, "--home", self.home, *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_init_dry_run_answer_command_carries_the_config_file(self):
+        _, out, _ = self.call(init.main, "--config", self.cfg, "--json")
+        self.assertIn(f"init.py --ws {self.ws} --config {os.path.abspath(self.cfg)}", json.loads(out)["answer_with"])
+
+    def test_init_pending_footer_carries_the_config_file(self):
+        _, out, _ = self.call(init.main, "--config", self.cfg)
+        self.assertIn(f"init.py --ws {self.ws} --config {os.path.abspath(self.cfg)}", out)
+
+    def test_init_agent_flag_refusal_command_carries_the_config_file(self):
+        os.environ[guided.AGENT_ENV] = "1"
+        rc, _, err = self.call(init.main, "--config", self.cfg, "--apply", "--yes")
+        self.assertEqual(rc, 2)
+        self.assertIn(f"init.py --ws {self.ws} --config {os.path.abspath(self.cfg)}", err)
+
+    def test_guided_answer_command_carries_the_config_file(self):
+        _, out, _ = self.call(guided.main, "--config", self.cfg, "--json")
+        self.assertIn(f"guided.py --ws {self.ws} --config {os.path.abspath(self.cfg)}", json.loads(out)["answer_with"])
+
+    def test_without_config_the_init_commands_have_no_config_flag(self):
+        _, out, _ = self.call(init.main, "--json")
+        self.assertNotIn("--config", json.loads(out)["answer_with"])
+        os.environ[guided.AGENT_ENV] = "1"
+        _, _, err = self.call(init.main, "--apply", "--yes")
+        self.assertNotIn("--config", err)
 
 
 if __name__ == "__main__":
