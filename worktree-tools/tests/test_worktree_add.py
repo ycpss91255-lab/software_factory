@@ -79,7 +79,7 @@ class WorktreeAddTest(WsCase):
 
     def test_slug_conflict_exits_nonzero(self):
         self.assertEqual(self.script("worktree-add.sh", self.ws, "feat/3-foo").returncode, 0)
-        p = self.script("worktree-add.sh", self.ws, "fix/3-foo")   # 不同分支、同 issue 同 slug
+        p = self.script("worktree-add.sh", self.ws, "fix/3-foo")
         self.assertEqual(p.returncode, 2)
         self.assertIn("衝突", p.stderr)
         self.assertEqual(len(self.worktrees()), 2)
@@ -124,8 +124,6 @@ class WorktreeAddTest(WsCase):
 
 
 class WorktreeAddCheckPathTest(WsCase):
-    """--check-path：硬規則的強制點（供 hook 與其他腳本重用）；不符合一律結束碼 4，訊息含原因與修正範例。"""
-
     def check(self, path):
         return self.script("worktree-add.sh", self.ws, "--check-path", path)
 
@@ -134,12 +132,12 @@ class WorktreeAddCheckPathTest(WsCase):
             self.assertEqual(self.check(os.path.join(self.ws, rel)).returncode, 0, rel)
 
     def test_non_conforming_paths_are_refused_with_reason_and_example(self):
-        bad = [".worktree/feat-238-x",           # 舊結構
-               "worktree/238",                  # 只有一層
-               "worktree/238/a/b",              # 三層
-               "worktree/238/../x",             # 含 ..
+        bad = [".worktree/feat-238-x",
+               "worktree/238",
+               "worktree/238/a/b",
+               "worktree/238/../x",
                "worktree//238/a",
-               "elsewhere/238/a",               # 不在 worktree 底下
+               "elsewhere/238/a",
                "src/worktree/238/a",
                "worktree/ a/b"]
         for rel in bad:
@@ -159,7 +157,6 @@ class WorktreeAddCheckPathTest(WsCase):
 
 class WorktreeAddPrTest(WsCase):
     def _fake_gh(self, branch="feat/238-from-pr"):
-        """假的 gh：pr view 回傳 head 分支名；pr checkout 在目前目錄建立並切到該分支。"""
         d = os.path.join(self.root, "bin")
         os.makedirs(d)
         gh = os.path.join(d, "gh")

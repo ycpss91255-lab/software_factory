@@ -1,4 +1,3 @@
-"""測試輔助：在臨時目錄建立假的 <name>_ws（src 為 main 的 clone）與本機 bare remote，不連 GitHub。"""
 import os
 import subprocess
 import tempfile
@@ -27,8 +26,6 @@ def git(cwd, *args, **kw):
 
 
 class WsCase(unittest.TestCase):
-    """setUp 建立：remote.git（bare）、demo_ws/src（main 的 clone）、demo_ws/worktree/（空）。"""
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -42,12 +39,10 @@ class WsCase(unittest.TestCase):
         git(self.src, "checkout", "-q", "-b", "main")
         self.commit(self.src, "README", "init")
         git(self.src, "push", "-q", "-u", "origin", "main")
-        git(self.src, "remote", "set-head", "origin", "main")   # 預設分支由 origin/HEAD 決定（#185）
+        git(self.src, "remote", "set-head", "origin", "main")
         os.makedirs(os.path.join(self.ws, "worktree"))
 
     def make_tree(self, branch, issue=None, slug=None, legacy=False):
-        """直接以 git 在指定佈局建立 worktree（不經 worktree-add.sh）。新佈局 <ws>/worktree/<issue>/<slug>，
-        舊佈局 <ws>/.worktree/<分支 / 換成 ->。回傳路徑。"""
         if legacy:
             path = os.path.join(self.ws, ".worktree", branch.replace("/", "-"))
         else:
@@ -66,7 +61,6 @@ class WsCase(unittest.TestCase):
         return run(["bash", os.path.join(SCRIPTS, name), *args], env=env, check=False)
 
     def advance_remote(self):
-        """另一個 clone 對 remote 的 main 推一個新 commit，讓 src 的本機 main 落後。"""
         other = os.path.join(self.root, "other")
         run(["git", "clone", "-q", self.remote, other])
         self.commit(other, "NEW", "remote-ahead")

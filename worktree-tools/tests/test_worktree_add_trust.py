@@ -22,7 +22,7 @@ class WorktreeAddTrustTest(WsCase):
         line = open(log, encoding="utf-8").read().strip()
         self.assertIn(f"--path {target}", line)
         self.assertIn("--auto-config /cfg.toml", line)
-        self.assertEqual(p.stdout.strip(), target)          # stdout 仍只有路徑
+        self.assertEqual(p.stdout.strip(), target)
 
     def test_calls_trust_as_lead_role(self):
         tp, log, _ = self.fake_trust()

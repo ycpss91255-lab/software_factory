@@ -1,4 +1,3 @@
-"""預設分支不寫死 main（#185）：沒有 WT_BASE 時取 origin/HEAD；取不到報錯；WT_BASE 可覆寫。"""
 import os
 import re
 import unittest
@@ -7,8 +6,6 @@ from helpers import SCRIPTS, WsCase, git, run
 
 
 class AgentDefaultCase(WsCase):
-    """遠端預設分支為 agent，且完全沒有 main（模擬 software_factory）。"""
-
     def setUp(self):
         super().setUp()
         git(self.src, "checkout", "-q", "-b", "agent")
