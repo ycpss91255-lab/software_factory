@@ -508,7 +508,7 @@ def check_global_skills(add, home, env=None):
 
 
 REQUIRED_HOOKS = ("gh_explicit_account.py",)
-DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 測試可改成空 tuple 以免讀到真實設定
+DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")   # 只用來提示與專案重複註冊（#402）；測試可改成空 tuple
 
 
 def check_templates(add, src):
@@ -540,16 +540,12 @@ def check_templates(add, src):
     add(True, "目標 repo 的 issue／PR 模板", "；".join([detail] + notes))
 
 
-def check_policy(add, cfg, settings_files=None):
-    """操作邊界政策（#161）：顯示目前生效的政策摘要；檢查必要的 hook 是否已寫進 Claude 設定。
-    唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（安裝由使用者自己決定，見 references/hooks.md）。"""
-    pf = (cfg.get("policy") or {}).get("file")
-    try:
-        pol = policy.load(policy.config_file(cfg))
-        add(True, "操作邊界政策", f"{'自訂' if pf else '預設'}政策；{policy.summary(pol)}")
-    except (ValueError, OSError) as e:
-        add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
-    files = settings_files if settings_files is not None else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
+PROJECT_SETTINGS = os.path.join(".claude", "settings.json")   # 必要 hook 由 repo 提供（#402）
+REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+_PROJECT_HOOK = re.compile(r"""["']?\$(?:\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR)["']?/([^\s"']+)""")
+
+
+def _read_text(files):
     text = ""
     for f in files:
         try:
@@ -557,9 +553,75 @@ def check_policy(add, cfg, settings_files=None):
                 text += fh.read()
         except OSError:
             continue
+    return text
+
+
+def _bash_pretool_commands(path):
+    """專案設定中 hooks.PreToolUse、matcher 涵蓋 Bash 的 command 清單；讀不到或格式錯誤時丟 ValueError。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError:
+        raise ValueError(f"{PROJECT_SETTINGS} 不存在")
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{PROJECT_SETTINGS} 不是合法 JSON：{e.msg}")
+    out = []
+    for entry in ((data.get("hooks") or {}).get("PreToolUse") or []) if isinstance(data, dict) else []:
+        if not isinstance(entry, dict) or entry.get("matcher", "") not in ("Bash", "", "*"):
+            continue
+        out += [h.get("command", "") for h in entry.get("hooks") or [] if isinstance(h, dict)]
+    return out
+
+
+def check_project_hook(src, hook, commands):
+    """回傳 (ok, 細節)：commands 中有一筆以 $CLAUDE_PROJECT_DIR 指到 src 內存在的 herdr-tracks/hooks/<hook>。"""
+    named = [c for c in commands if isinstance(c, str) and hook in c]
+    if not named:
+        return False, f"{PROJECT_SETTINGS} 的 PreToolUse（matcher Bash）沒有註冊"
+    root = os.path.realpath(src)
+    why = "路徑不在 repo 內（須以 $CLAUDE_PROJECT_DIR 開頭）"
+    for c in named:
+        for rel in _PROJECT_HOOK.findall(c):
+            if os.path.basename(rel) != hook:
+                continue
+            target = os.path.realpath(os.path.join(root, rel))
+            if not target.startswith(root + os.sep):
+                why = f"路徑跑出 repo：$CLAUDE_PROJECT_DIR/{rel}"
+            elif not os.path.isfile(target):
+                why = f"hook 檔不存在：$CLAUDE_PROJECT_DIR/{rel}"
+            else:
+                return True, f"$CLAUDE_PROJECT_DIR/{rel}"
+    return False, why
+
+
+def check_policy(add, cfg, settings_files=None, src=None, global_files=None):
+    """操作邊界政策（#161）：顯示目前生效的政策摘要；檢查必要的 hook 是否已寫進專案的 .claude/settings.json（#402）。
+    src 為目標 repo 的 checkout（collect 傳 <ws>/src，沒設 ws_dir 時是本 repo）；全域設定只用來提示重複註冊，不再是必要條件。
+    唯讀：只讀政策檔與設定檔，不修改、不安裝 hook（見 references/hooks.md）。"""
+    pf = (cfg.get("policy") or {}).get("file")
+    try:
+        pol = policy.load(policy.config_file(cfg))
+        add(True, "操作邊界政策", f"{'自訂' if pf else '預設'}政策；{policy.summary(pol)}")
+    except (ValueError, OSError) as e:
+        add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
+    project = os.path.join(src, PROJECT_SETTINGS) if src else None
+    files = settings_files if settings_files is not None else [project or os.path.join(REPO_ROOT, PROJECT_SETTINGS)]
+    text = _read_text(files)
+    fix = (f"在目標 repo 的 {PROJECT_SETTINGS} 以 \"$CLAUDE_PROJECT_DIR\"/herdr-tracks/hooks/<hook> 註冊到 PreToolUse"
+           "（matcher Bash；範本見 references/hooks.md；預檢不會替你安裝）")
     for hook in REQUIRED_HOOKS:
-        add(hook in text, f"必要 hook：{hook}", "" if hook in text else "設定檔內找不到",
-            f"自行把 herdr-tracks/hooks/{hook} 加進 Claude 設定的 PreToolUse（步驟見 references/hooks.md；預檢不會替你安裝）")
+        add(hook in text, f"必要 hook：{hook}", "" if hook in text else "設定檔內找不到", fix)
+        if not src:
+            continue
+        try:
+            ok, detail = check_project_hook(src, hook, _bash_pretool_commands(project))
+        except ValueError as e:
+            ok, detail = False, str(e)
+        add(ok, f"必要 hook 路徑：{hook}", detail, "" if ok else fix)
+        glob_files = global_files if global_files is not None else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
+        if ok and hook in _read_text(glob_files):
+            add(True, f"必要 hook：{hook} 全域重複註冊（警告）", "全域設定與專案設定都註冊了，同一個指令會執行兩次",
+                f"從全域設定移除 {hook}，只保留專案的 {PROJECT_SETTINGS}")
 
 
 def _home_masked(path):
@@ -611,7 +673,8 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     check_roles(add, cfg)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
-    check_policy(add, cfg, settings_files)
+    src = os.path.join(os.path.expanduser(wsc["ws_dir"]), "src") if wsc.get("ws_dir") else REPO_ROOT
+    check_policy(add, cfg, settings_files, src=src)
     check_global_skills(add, os.path.expanduser("~"))
     # agent CLIs
     try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
