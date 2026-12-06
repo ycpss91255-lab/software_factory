@@ -96,3 +96,21 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 ```
 
 `--state` 與 `dispatch`、`expand` 用同一個狀態表路徑。只是範本，不會自動安裝。
+
+# hook：edit_scope_guard 限制 claude 寫測試者的檔案編輯（#428）
+
+`hooks/edit_scope_guard.py` 是 Claude Code 的 PreToolUse hook。claude 以 `--permission-mode auto` 執行，檔案編輯不出核准提示，approvals 看不到；這個 hook 讓 claude 寫測試者在 Write、Edit、MultiEdit、NotebookEdit 時套用與 codex 編輯提示相同的判定（`approvals._classify_edit`）。
+
+| 情況 | 結果 |
+|---|---|
+| 寫入 worktree 內的測試檔（`pr_gates.TEST_RX`）、自己這一輪的結果檔、`<ws>/.box` 的 commit 訊息檔 | 放行 |
+| 寫入實作檔、worktree 與 `<box>` 以外的路徑、`<box>` 的控制檔 | 擋下，結束碼 2，stderr 以「已擋下」開頭 |
+| 其他工具（Bash、Read 等） | 放行 |
+| 輸入不是 JSON、格式不符、沒有寫入路徑 | 擋下（fail-closed） |
+
+## 安裝（由程式做）
+不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit`）併入既有關閉提示建議的同一個 `--settings` JSON。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`，不依賴環境變數。
+
+## 限制
+- 遠端（`--machine`）啟動的 claude 不帶 `--settings`，這個 hook 不會載入；遠端寫測試者的實作檔修改仍由 `commit_tdd` 與 PR 閘門擋下。
+- 只攔 claude 內建的編輯工具；以 Bash 寫檔（`tee`、重導向）不在範圍，由政策與 `commit_tdd` 的測試檔限制處理。
