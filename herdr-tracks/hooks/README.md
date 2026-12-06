@@ -28,7 +28,7 @@
 }
 ```
 
-移除這筆 command 即可停用。可與 [明確帳號 hook](../../.agents/skills/tdd-workflow/references/hooks.md) 並用。Builder 的分支推送仍須使用 `push_branch.py`。
+移除這筆 command 即可停用。可與 [明確帳號 hook](../../.agents/skills/tdd-workflow/references/hooks.md) 並用；明確帳號 hook 已由 repo 的 `.claude/settings.json` 以 `"$CLAUDE_PROJECT_DIR"/herdr-tracks/hooks/…` 註冊（#402），本 hook 不在其中。Builder 的分支推送仍須使用 `push_branch.py`。
 
 ## 限制
 

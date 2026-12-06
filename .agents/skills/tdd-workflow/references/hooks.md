@@ -1,6 +1,6 @@
 # hook 範本：agent pane 內缺明確帳號的 gh 一律擋下（#101）
 
-**只是範本**：這個 skill 不會替你安裝，也不修改你的任何 Claude 設定檔；要不要啟用由你決定。
+**由 repo 提供（#402）**：本 hook 已註冊在 repo 的 `.claude/settings.json`，在 `<ws>/src` 與其 worktree 啟動的 Claude Code 都會載入；不需要、也不應該加進全域 `~/.claude/settings.json`。這個 skill 不修改你的任何全域 Claude 設定檔。
 
 ## 做什麼
 `hooks/gh_explicit_account.py` 是 Claude Code 的 PreToolUse hook。只在 agent 角色的 pane 生效（`herdr_drive.py` 啟動 pane 時設 `HERDR_TRACKS_AGENT=1`），其他 session 不受影響：
@@ -15,32 +15,36 @@
 
 擋下時結束碼 2、說明寫到 stderr。
 
-## 安裝（由你自己做）
-在你的 `~/.claude/settings.json`（或專案的 `.claude/settings.json`）加入：
+## 註冊位置（repo 的 `.claude/settings.json`，#402）
+repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設成啟動的 checkout 根目錄）開頭，所以 `src` 與每個 worktree 各自執行自己 checkout 內的 hook，不寫死絕對路徑：
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I <repo>/herdr-tracks/hooks/gh_explicit_account.py" } ] }
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/herdr-tracks/hooks/gh_explicit_account.py" } ] }
     ]
   }
 }
 ```
 
-`<repo>` 換成本 repo 的實際路徑。可與既有的全域 hook 並存（例如 `gh issue create` 必須帶 `--label` 與 `--body-file` 的檢查）：各自獨立判斷，任何一個擋下就會擋下。
+可與既有的全域 hook 並存（例如 `gh issue create` 必須帶 `--label` 與 `--body-file` 的檢查）：各自獨立判斷，任何一個擋下就會擋下。
+
+預檢以專案設定為準（#402，程式強制：`preflight.check_project_hook`）：`<ws>/src/.claude/settings.json` 的 PreToolUse（matcher `Bash`）沒有註冊、路徑不以 `$CLAUDE_PROJECT_DIR` 開頭或跑出 repo、hook 檔不存在都是 ✗；只裝在全域不算；全域與專案重複註冊時只給警告（同一個指令會執行兩次），由使用者自行從全域移除。
+
+非 SF 的目標 repo 沒有 `herdr-tracks/`，如何提供 hook 與工具路徑由 #397 處理。
 
 ## 停用
-- 移除上面那段設定；或
+- 從 repo 的 `.claude/settings.json` 移除那一筆（走 PR；移除後預檢會 ✗）；或
 - 暫時不想擋：不要在該 pane 設 `HERDR_TRACKS_AGENT`（這個變數只由 `herdr_drive.py` 啟動的 pane 設定）。
 
 ## 限制
 - 以指令文字判斷，行內引號中的 `gh …` 也可能被當成呼叫（偏保守）
 - 只攔 Bash 工具；其他方式（例如腳本內部呼叫 gh）要靠預檢的 `ghscan` 掃描
-- 只在本機 Claude session 生效；遠端電腦要在遠端自己安裝
+- 只在 Claude session 生效；遠端電腦的 checkout 同樣帶有 repo 的 `.claude/settings.json`，不用另外安裝
 
 ## 與操作邊界政策的關係（#161）
-這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已安裝（唯讀）。
+這個 hook 只擋「缺明確帳號的 gh」。更完整的允許與禁止範圍（push 主線、`--admin`、改 repo 設定、`rm` 的範圍等）由 `boundaries.md` 的政策檔定義；hook 要套用政策時，呼叫 `policy.decide_command(...)`，或用命令列 `python3 -I shared/policy.py check-command --role <角色> "<指令>"`（結束碼 0＝允許、2＝禁止、3＝未涵蓋）。預檢會檢查本 hook 是否已註冊在專案的 `.claude/settings.json`（唯讀）。
 
 # hook 範本：no_edit_guard 擋下編輯與刪除 issue、PR、留言（#224）
 
