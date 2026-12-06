@@ -193,7 +193,7 @@ def check_ruleset_bypass(add, f, gh):
 def check_merge_policy(add, f, gh):
     """唯讀：只用 GET。合併只准 merge commit；整合分支（f["base"]，#404）須受保護（需 PR、禁 force push）。
     預檢只回報，不修改任何 repo 設定；補法由 owner 自己決定是否採用。"""
-    repo, base = f["repo"], f.get("base", "main")
+    repo, base = f["repo"], f.get("base")
     name = "合併方式：只允許 merge commit"
     rc, out, _ = gh(["api", f"repos/{repo}"])
     d = _json(out) if rc == 0 else None
@@ -205,6 +205,10 @@ def check_merge_policy(add, f, gh):
         detail = "merge commit 已開、squash 與 rebase 已關" if ok else (
             ("仍允許 " + "、".join(label for label in ("squash", "rebase") if f"allow_{label}_merge" in on)) if on else "merge commit 未開")
         add(ok, name, detail, f"請 owner 到 {repo} 的 Settings → General → Pull Requests：只勾 Allow merge commits，取消 squash 與 rebase（預檢不會修改設定）")
+    if not base:   # 查不到整合分支：判定失敗，不退回檢查 main（#404）
+        add(False, "整合分支受保護與 merge queue", "無法判定整合分支（設定檔沒有 default_branch，也查不到 repo 預設分支）",
+            "在設定檔 [workspace] 設定 default_branch（整合分支，例如 agent），或讓 admin 帳號可讀 repo 的預設分支")
+        return
     pname = f"{base} 受保護：需 PR、禁 force push"
     rc, out, _ = gh(["api", f"repos/{repo}/rules/branches/{base}"])
     rules = _json(out) if rc == 0 else None
@@ -667,7 +671,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
                 add(rc == 0, f"repo 可存取：{f['repo']}", out if rc == 0 else "", "確認 admin 帳號已登入且對該 repo 有權限")
                 if adm in tokens:
                     # 分支保護與 merge queue 檢查整合分支（#404）：[forge] base、設定檔 [workspace] default_branch、repo 預設分支
-                    base = f.get("base") or resolve_default_branch(cfg, run) or "main"
+                    base = f.get("base") or resolve_default_branch(cfg, run)
                     check_merge_policy(add, {**f, "base": base}, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_delete_branch(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
                     check_ruleset_bypass(add, f, lambda a: run(["gh", *a], env={"GH_TOKEN": tokens[adm]}))
