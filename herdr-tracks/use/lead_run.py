@@ -1387,7 +1387,7 @@ class Runner:
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
 DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"
