@@ -1,0 +1,65 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
+import pr_gates  # noqa: E402
+
+R = "a1b2c3d4" * 5
+G = "e5f6a7b8" * 5
+RED_MSG = "指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
+GREEN_MSG = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + R + "\n"
+CFG = {"test_writer_accounts": ["tw-acct"], "builder_account": "bld-acct"}
+
+
+def noreply(login, uid="1001"):
+    return f"{uid}+{login}@users.noreply.github.com"
+
+
+def red(author="tw-acct", files=("tests/test_a.py",), sha=R):
+    return {"sha": sha, "subject": "test(x): red — 新行為（#7）", "body": RED_MSG, "author_email": noreply(author),
+            "files": [{"path": p, "additions": 3, "deletions": 0} for p in files]}
+
+
+def green(author="bld-acct", files=("src/a.py",), sha=G, subject="feat(x): 實作新行為（#7）", body=GREEN_MSG):
+    return {"sha": sha, "subject": subject, "body": body, "author_email": noreply(author),
+            "files": [{"path": p, "additions": 3, "deletions": 0} for p in files]}
+
+
+def snap(commits):
+    return {"title": "t", "body": "Closes #7", "commits": commits, "comments": [],
+            "files": [{"path": "src/a.py", "additions": 3, "deletions": 0}]}
+
+
+def status(res, name):
+    return next((r["status"] for r in res if r["name"] == name), "missing")
+
+
+class RedAuthorGateTest(unittest.TestCase):
+    def test_red_by_test_writer_and_green_by_builder_passes(self):
+        res = pr_gates.evaluate(snap([red(), green()]), CFG)
+        self.assertEqual(status(res, "red_by_test_writer"), "pass")
+
+    def test_red_committed_by_builder_fails(self):
+        res = pr_gates.evaluate(snap([red(author="bld-acct"), green()]), CFG)
+        self.assertEqual(status(res, "red_by_test_writer"), "fail")
+
+    def test_green_committed_by_test_writer_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(author="tw-acct")]), CFG)
+        self.assertEqual(status(res, "red_by_test_writer"), "fail")
+
+    def test_red_with_unknown_or_missing_author_fails(self):
+        c = red()
+        del c["author_email"]
+        res = pr_gates.evaluate(snap([c, green()]), CFG)
+        self.assertEqual(status(res, "red_by_test_writer"), "fail")
+        res = pr_gates.evaluate(snap([red(author="someone"), green()]), CFG)
+        self.assertEqual(status(res, "red_by_test_writer"), "fail")
+
+    def test_without_test_writer_accounts_the_gate_skips(self):
+        res = pr_gates.evaluate(snap([red(author="bld-acct"), green()]))
+        self.assertEqual(status(res, "red_by_test_writer"), "skip")
+
+
+if __name__ == "__main__":
+    unittest.main()
