@@ -85,6 +85,11 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
             f"完成時留最終交接留言。{notify}{NO_RETURN}")
 
 
+def require_src_cwd(cwd):
+    """lead 的工作目錄必須是 <ws>/src（#388）：尚未實作。"""
+    return cwd
+
+
 def _soft(herdr):
     """注入的 herdr(*args) 失敗時丟 RuntimeError：轉成 wait_shell_ready 需要的含 error 的 dict。"""
     def call(*args):
