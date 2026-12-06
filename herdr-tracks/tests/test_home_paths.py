@@ -189,6 +189,13 @@ class AllowTest(unittest.TestCase):
         for a in entries:
             self.assertTrue(str(a.get("reason", "")).strip(), a)
 
+    def test_unused_allow_entry_is_reported(self):
+        hits = [("a.py", 3, "h = x", "x")]
+        allow = [{"path": "a.py", "line": "h = x", "reason": "r"}, {"path": "a.py", "line": "gone", "reason": "r"}]
+        problems = verify(hits, allow)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("gone", problems[0])
+
     def test_each_allow_entry_covers_one_hit(self):
         hits = [("a.py", 3, "h = x", "x"), ("a.py", 7, "h = x", "x")]
         allow = [{"path": "a.py", "line": "h = x", "reason": "r"}]
