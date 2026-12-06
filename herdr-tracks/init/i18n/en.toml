@@ -3,7 +3,7 @@
 
 [init]
 consent_help = "init: no user consent, refusing to write anything. Reason: writing requires explicit user consent. Example fix: the user runs python3 herdr-tracks/init/init.py --ws <ws> in a terminal to enter interactive mode; only non-interactive scripts (CI, automation) use --apply --yes"
-agent_flag_help = "init: refusing --apply/--yes: HERDR_TRACKS_AGENT detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); a flag can be passed by any process, so it does not count as consent; --apply --yes is kept for non-interactive scripts (CI, automation) only. Example fix: ask the user to run python3 -I herdr-tracks/init/init.py --ws {ws} (interactive mode) in a terminal; an agent may only run a dry-run without --apply (without a TTY, or with --json) to view the plan"
+agent_flag_help = "init: refusing --apply/--yes: HERDR_TRACKS_AGENT detected (agent environment). Reason: consent to write can only be typed by the user in a terminal (TTY); a flag can be passed by any process, so it does not count as consent; --apply --yes is kept for non-interactive scripts (CI, automation) only. Example fix: ask the user to run {command} (interactive mode) in a terminal; an agent may only run a dry-run without --apply (without a TTY, or with --json) to view the plan"
 not_under_ws = "Refusing to write {path}: not under ws ({ws}). The skill's settings and state live only under <ws>"
 exists_no_overwrite = "{path} already exists, not overwriting (idempotent: only fill in what is missing)"
 bad_item_name = "Item name must be lowercase alphanumerics, - or _ and start with a letter: {name!r}"

@@ -22,6 +22,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -96,8 +97,8 @@ def consent_help():
     return tr("init.consent_help")
 
 
-def agent_flag_help(ws):
-    return tr("init.agent_flag_help", ws=ws)
+def agent_flag_help(ws, config=None):
+    return tr("init.agent_flag_help", command=interactive_command(ws, config))
 
 
 def require_consent(consent):
@@ -423,15 +424,15 @@ def _preview(out, plan, items, answers, ws):
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
 
 
-def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
+def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
     """Interactive mode (#275): consent can only come from TTY input. Agent environments and non-TTY input are always refused (before any read or write).
     Flow: show the whole plan -> ask each item y/n/skip (guided questions are asked one by one, reusing guided's validation and re-asking) -> preview write locations and contents -> write only after y.
     Returns {plan, approved, answered, skipped, written, code}; code: 0 all done, 1 an item failed to write, 3 items still missing."""
     import guided
     if guided.is_agent(env):
-        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws)))
+        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws, config)))
     if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws)))
+        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws, config)))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -533,16 +534,16 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
         out.write(tr("init.once_done", n=done) + "\n")
 
 
-def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None):
+def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
     """Interactive mode entry (#400): consent can only come from TTY input; agent environments and non-TTY input are refused before any read or write.
     Flow: show the compact plan once -> ask the values (Enter takes the suggestion) and the high-risk items (typed only) in the same round
     -> ask once "Apply all? [y/N]": only y/yes writes; Enter, N, EOF or anything else writes nothing; e switches to the item-by-item flow (interact).
     Returns the same dict and exit codes as interact."""
     import guided
     if guided.is_agent(env):
-        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws)))
+        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws, config)))
     if not _is_tty(inp):
-        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws)))
+        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws, config)))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -592,7 +593,8 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         out.write("\n")
         if answer == "e":
             out.write(tr("init.once_item_by_item") + "\n")
-            return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now)
+            return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now,
+                            config=config)
         if answer in ("y", "yes"):
             options = dict(options or {}, interactive=True)       # only this path (TTY, not an agent) marks the run interactive
             ctx = Context(ws, home, True, options)
@@ -612,8 +614,12 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     return res
 
 
-def interactive_command(ws):
-    return f"python3 -I herdr-tracks/init/init.py --ws {ws}"
+def config_arg(config):
+    return f" --config {shlex.quote(os.path.abspath(config))}" if config else ""
+
+
+def interactive_command(ws, config=None):
+    return f"python3 -I herdr-tracks/init/init.py --ws {ws}{config_arg(config)}"
 
 
 def _pending_rows(ws, home, only):
@@ -649,7 +655,7 @@ def main(argv=None):
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(a.config)
     import guided
     if (a.apply or a.yes) and guided.is_agent():
-        print(agent_flag_help(os.path.abspath(a.ws)), file=sys.stderr)
+        print(agent_flag_help(os.path.abspath(a.ws), a.config), file=sys.stderr)
         return 2
     if a.apply and not a.yes:
         print(consent_help(), file=sys.stderr)
@@ -661,7 +667,7 @@ def main(argv=None):
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
             return 1 if plan.get("failed") else 0
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
-            res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options)
+            res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options, config=a.config)
             return res["code"]
         plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
         rows = _pending_rows(plan["ws"], a.home, a.only)
@@ -670,11 +676,11 @@ def main(argv=None):
         print(f"init: {e}", file=sys.stderr)
         return 2
     if a.json:
-        print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"])), ensure_ascii=False))
+        print(json.dumps(dict(plan, pending=rows, exit_code=code, answer_with=interactive_command(plan["ws"], a.config)), ensure_ascii=False))
     else:
         text = render(plan)
         if rows:
-            text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"]))
+            text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"], a.config))
         print(text)
     return code
 

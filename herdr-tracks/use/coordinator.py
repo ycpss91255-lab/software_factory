@@ -791,7 +791,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": f"設定檔有誤：{e}"})
             return 1
         try:    # use 預檢（#251）：與 lead_run 共用同一個 gate，在任何 herdr 呼叫與狀態表寫入之前；沒有略過旗標
-            rc, pre = use_check.gate(a.ws, cfg, logged_in=use_check.gh_logged_in)
+            rc, pre = use_check.gate(a.ws, cfg, logged_in=use_check.gh_logged_in, config=a.config)
         except ValueError as e:
             _emit({"error": f"設定檔有誤：{e}"})
             return 1
