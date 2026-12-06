@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import os
 import re
 import sys
@@ -10,14 +11,60 @@ MD_CALL = re.compile(rf"(?:^|[\s(;&|])gh\s+(?:{SUBS})\b")
 JS_CALL = re.compile(rf"^\s*(?:\$\s+)?(?:GH_TOKEN=\S+\s+)?gh\s+(?:{SUBS})\b")
 SKIP_DIRS = {"tests", "__pycache__", ".git", "node_modules"}
 KIND = {".py": "py", ".md": "md", ".js": "js"}
+OS_EXEC = re.compile(r"system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*")
 
 
 def _explicit(line):
     return "GH_TOKEN" in line or "--user" in line or "env=" in line
 
 
+def _is_gh_branch(test):
+    return (isinstance(test, ast.Compare) and isinstance(test.left, ast.Subscript)
+            and isinstance(test.left.slice, ast.Constant) and test.left.slice.value == 0
+            and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+            and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value == "gh")
+
+
+def _mentions_token(node):
+    return any(isinstance(n, ast.Constant) and n.value == "GH_TOKEN" for n in ast.walk(node))
+
+
+def _requires_token(fn):
+    for branch in ast.walk(fn):
+        if isinstance(branch, ast.If) and _is_gh_branch(branch.test):
+            for inner in (n for stmt in branch.body for n in ast.walk(stmt)):
+                if (isinstance(inner, ast.If) and _mentions_token(inner.test)
+                        and any(isinstance(n, ast.Raise) for stmt in inner.body for n in ast.walk(stmt))):
+                    return True
+    return False
+
+
+def _is_exec(node):
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    owner = node.func.value
+    if not isinstance(owner, ast.Name):
+        return False
+    return owner.id == "subprocess" or (owner.id == "os" and OS_EXEC.fullmatch(node.func.attr) is not None)
+
+
+def _guarded_module(text):
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return False
+    if any(isinstance(n, ast.ImportFrom) and n.module in ("subprocess", "os") for n in ast.walk(tree)):
+        return False
+    runners = [n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _requires_token(n)]
+    inside = {id(n) for r in runners for n in ast.walk(r) if _is_exec(n)}
+    calls = [n for n in ast.walk(tree) if _is_exec(n)]
+    return bool(calls) and all(id(n) in inside for n in calls)
+
+
 def scan_text(text, kind):
     out, fenced = [], False
+    guarded = kind == "py" and _guarded_module(text)
     for n, line in enumerate(text.splitlines(), 1):
         if kind == "md":
             if line.lstrip().startswith("```"):
@@ -28,7 +75,7 @@ def scan_text(text, kind):
             hit = JS_CALL.search(line)
         else:
             m = PY_CALL.search(line)
-            hit = m and (m.group("sub") is None or re.fullmatch(SUBS, m.group("sub")))
+            hit = not guarded and m and (m.group("sub") is None or re.fullmatch(SUBS, m.group("sub")))
         if hit and not _explicit(line):
             out.append((line, n))
     return out
