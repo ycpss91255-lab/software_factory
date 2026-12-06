@@ -63,6 +63,14 @@ class GuardedRunnerTest(unittest.TestCase):
                 src = GUARDED + f"\n\ndef other(cmd):\n    return {extra}\n"
                 self.assertEqual(lines(ghscan.scan_text(src, "py")), [14])
 
+    def test_aliased_subprocess_outside_runner_is_flagged(self):
+        src = GUARDED + "\n\nimport subprocess as sp\n\n\ndef other():\n    return sp.run([\"gh\", \"pr\", \"list\"])\n"
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [14, 21])
+
+    def test_gh_call_to_imported_runner_is_flagged(self):
+        src = GUARDED + "\n\nfrom helpers import run_gh\n\n\ndef other():\n    return run_gh([\"gh\", \"pr\", \"list\"])\n"
+        self.assertEqual(lines(ghscan.scan_text(src, "py")), [14, 21])
+
     def test_gh_call_without_account_and_no_runner_is_flagged(self):
         src = "import subprocess\n\n\ndef view():\n    return subprocess.run([\"gh\", \"pr\", \"view\", \"1\"])\n"
         self.assertEqual(lines(ghscan.scan_text(src, "py")), [5])
