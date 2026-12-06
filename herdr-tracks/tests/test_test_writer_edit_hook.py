@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import types
@@ -8,6 +9,8 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_lead_run import make  # noqa: E402
+from test_red_by_tester_chain import CHAIN, chain_drive, val  # noqa: E402
 
 AGENT = "i7-claude-test-writer-r2"
 HASH = "0123456789abcdef"
@@ -103,6 +106,31 @@ class StartArgsTest(unittest.TestCase):
         start = [c for c in calls if c[:2] == ("agent", "start")][0]
         [st] = settings_of(start[start.index("--") + 1:])
         self.assertEqual(st["hooks"]["PreToolUse"][0]["hooks"][0]["command"], self.CMD)
+
+
+class LeadWiringTest(unittest.TestCase):
+    def test_claude_test_writer_is_started_with_the_edit_guard(self):
+        tmp = _paths.tmpdir()
+        r, d, _ = make(tmp, drive=chain_drive(), resolved=CHAIN)
+        r.verify(7)
+        calls = {val(c, "--name"): c for c in d.calls}
+        guard = val(calls["i7-claude-test-writer-r2"], "--edit-guard")
+        self.assertTrue(guard)
+        argv = shlex.split(guard)
+        self.assertEqual(os.path.realpath(argv[2]), os.path.realpath(HOOK))
+        self.assertEqual(val(argv, "--role"), "test_writer")
+        self.assertEqual(val(argv, "--worktree"), r.wt_path)
+        self.assertEqual(val(argv, "--box"), r.box)
+        self.assertEqual(val(argv, "--ws"), r.ws)
+        self.assertEqual(val(argv, "--agent"), "i7-claude-test-writer-r2")
+
+    def test_codex_writer_and_builder_get_no_claude_guard(self):
+        tmp = _paths.tmpdir()
+        r, d, _ = make(tmp, drive=chain_drive(), resolved=CHAIN)
+        r.verify(7)
+        calls = {val(c, "--name"): c for c in d.calls}
+        self.assertIsNone(val(calls["i7-codex-test-writer"], "--edit-guard"))
+        self.assertIsNone(val(calls["i7-codex-builder"], "--edit-guard"))
 
 
 if __name__ == "__main__":
