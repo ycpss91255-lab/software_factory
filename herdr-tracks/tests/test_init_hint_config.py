@@ -61,6 +61,11 @@ class DispatchHintTest(HintCarriesConfig, DispatchEnv):
         self.assert_hint_has_config(json.loads(out.splitlines()[0])["hint"], self.ws, self.cfg)
 
 
+class TTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
 class InitCommandHintTest(WsCase):
     def setUp(self):
         super().setUp()
@@ -95,6 +100,20 @@ class InitCommandHintTest(WsCase):
     def test_guided_answer_command_carries_the_config_file(self):
         _, out, _ = self.call(guided.main, "--config", self.cfg, "--json")
         self.assertIn(f"guided.py --ws {self.ws} --config {os.path.abspath(self.cfg)}", json.loads(out)["answer_with"])
+
+    def call_tty(self, main, *args):
+        out, err = TTY(), io.StringIO()
+        with mock.patch.object(sys, "stdin", TTY()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--ws", self.ws, "--home", self.home, *args])
+        return rc, err.getvalue()
+
+    def test_interactive_refusal_in_an_agent_environment_carries_the_config_file(self):
+        os.environ[guided.AGENT_ENV] = "1"
+        for main, tool in ((init.main, "init.py"), (guided.main, "guided.py")):
+            with self.subTest(tool=tool):
+                rc, err = self.call_tty(main, "--config", self.cfg)
+                self.assertEqual(rc, 2, err)
+                self.assertIn(f"{tool} --ws {self.ws} --config {os.path.abspath(self.cfg)}", err)
 
     def test_without_config_the_init_commands_have_no_config_flag(self):
         _, out, _ = self.call(init.main, "--json")
