@@ -1,12 +1,18 @@
 import json
 import os
 import subprocess
+import shlex
 import sys
+import types
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
 import approvals  # noqa: E402
+import herdr_drive as hd  # noqa: E402
 import policy  # noqa: E402
+from test_lead_run import make  # noqa: E402
+from test_red_by_tester_chain import CHAIN, chain_drive, val  # noqa: E402
 
 AGENT = "i7-claude-test-writer-r2"
 HASH = "0123456789abcdef"
@@ -107,6 +113,47 @@ class CommandPromptTest(unittest.TestCase):
 
     def test_builder_command_prompts_are_unchanged(self):
         self.assertEqual(self.prompt("rm src/impl.py", role="builder")[0], "approve")
+
+
+def pre_tool_use(argv):
+    argv = list(argv)
+    [raw] = [argv[i + 1] for i, x in enumerate(argv[:-1]) if x == "--settings"]
+    return json.loads(raw)["hooks"]["PreToolUse"]
+
+
+class ShellGuardStartTest(unittest.TestCase):
+    CMD = "python3 -I /s/herdr-tracks/hooks/edit_scope_guard.py --role test_writer --worktree /w"
+
+    def test_claude_gets_a_bash_entry_when_a_shell_guard_is_given(self):
+        entries = pre_tool_use(hd.start_args("claude", "n", edit_guard=self.CMD, shell_guard=self.CMD))
+        bash = [e for e in entries if e["matcher"] == "Bash"]
+        self.assertEqual(bash, [{"matcher": "Bash", "hooks": [{"type": "command", "command": self.CMD}]}])
+        self.assertTrue(any("Write" in e["matcher"].split("|") for e in entries))
+
+    def test_ensure_agent_passes_the_shell_guard_to_claude(self):
+        a = types.SimpleNamespace(name=AGENT, kind="claude", use_pane="p1", tab=None, split_in=None, gh_user="u",
+                                  cwd="/w", workspace="w1", model=None, effort=None, edit_guard=self.CMD,
+                                  shell_guard=self.CMD)
+        calls = []
+        with mock.patch.object(hd, "agent_status", return_value=None), \
+                mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
+                mock.patch.object(hd.time, "sleep"):
+            hd.ensure_agent(a)
+        start = [c for c in calls if c[:2] == ("agent", "start")][0]
+        entries = pre_tool_use(start[start.index("--") + 1:])
+        self.assertIn("Bash", [e["matcher"] for e in entries])
+
+    def test_lead_starts_the_claude_test_writer_with_the_shell_guard(self):
+        r, d, _ = make(_paths.tmpdir(), drive=chain_drive(), resolved=CHAIN)
+        r.verify(7)
+        calls = {val(c, "--name"): c for c in d.calls}
+        claude = calls["i7-claude-test-writer-r2"]
+        guard = val(claude, "--shell-guard")
+        self.assertTrue(guard)
+        self.assertEqual(guard, val(claude, "--edit-guard"))
+        self.assertEqual(val(shlex.split(guard), "--role"), "test_writer")
+        self.assertIsNone(val(calls["i7-codex-test-writer"], "--shell-guard"))
+        self.assertIsNone(val(calls["i7-codex-builder"], "--shell-guard"))
 
 
 if __name__ == "__main__":
