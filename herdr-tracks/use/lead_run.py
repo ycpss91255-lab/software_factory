@@ -696,6 +696,10 @@ class Runner:
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
         evidence = self._chain_evidence() if self.chain_on() else self._evidence()
+        cycle = self.ctx.get("writer_cycle", 1)
+        if self.chain_on() and cycle > 1:
+            body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
+                     "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -794,6 +798,9 @@ class Runner:
         self.ensure_worktree()
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
+        if r["status"] == "tests_wrong" and self.chain_on():
+            self._tests_wrong(r, feedback)
+            return
         if r["status"] != "done":
             ids = self.ctx.get("decision_ids") or []
             # 依決定重新派工後仍受阻：問題文字帶決定 id，上報去重（#218）才會留新的上報留言，而不是沿用決定之前的那則
@@ -807,6 +814,18 @@ class Runner:
             self.ctx["pr"] = pr
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
+
+    def _tests_wrong(self, r, feedback):
+        cycle = self.ctx.get("writer_cycle", 1)
+        why = "；".join(r["blockers"]) or r["summary"] or "未說明"
+        if cycle >= 2:
+            self._hold(f"builder 第 {cycle} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+                       "coordinator_decision")
+            return
+        self.ctx["writer_cycle"] = cycle + 1
+        self._writers(cycle + 1, why)
+        if not self.ctx["blocker"]:
+            self._builder(feedback)
 
     def lint_applies(self):
         """issue 格式閘門是否套用：既有 issue 豁免（body_lint.is_exempt）或 --skip-issue-lint 都不套用。"""
