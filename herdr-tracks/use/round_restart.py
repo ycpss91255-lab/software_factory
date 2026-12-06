@@ -198,6 +198,17 @@ def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine
     return agents[axis]
 
 
+def confirm_distinct(box, issue, rnd, axis, others):
+    agents = _agent_records(round_record(read_state(box, issue), rnd))
+    mine = (agents.get(axis) or {}).get("session")
+    if not mine:
+        return
+    for other in others:
+        if other != axis and (agents.get(other) or {}).get("session") == mine:
+            raise RestartFailed(f"{identity(axis, rnd)} 的 session 與本輪的 {identity(other, rnd)} 相同，"
+                                "沿用了第一段的 agent；最後把關必須是全新的 agent，不採用這個結果")
+
+
 # ---- 輪次與識別不得與上一輪相同 ----
 def sequence_problems(state):
     """依狀態檔的輪次記錄檢查：相鄰兩輪同一面向的名稱、識別、session 不得相同。回傳問題清單。"""

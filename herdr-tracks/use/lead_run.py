@@ -994,6 +994,9 @@ class Runner:
             reused = self.reuse_round(self.ctx["round"], binding, pid)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
             if reused:
                 return reused
+            vendor = self.final_vendor_problem()
+            if vendor:
+                return self._stop(vendor, "coordinator_decision")
             rnd, steps = self.start_round(self.ctx["round"])
             final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
             steps = [s for s in steps if s["axis"] != round_restart.FINAL]
@@ -1035,11 +1038,21 @@ class Runner:
                        FINAL_SCHEMA)
         round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
+        round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
         fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
         return dict(o, ok=False, feedback=fb)
+
+    def final_vendor_problem(self):
+        if not self.two_stage() or self.R.get("same_vendor_override") is not None:
+            return None
+        kind, builder = self.kind_of(round_restart.FINAL), self.roles["coding"]
+        if roles.VENDOR[kind] != roles.VENDOR[builder]:
+            return None
+        return (f"final_review（{kind}）與 builder（{builder}）同廠牌，且沒有使用者經 init 確認的同廠牌記錄；"
+                f"不派最後把關、不合併。請在設定檔 [roles] final_review 改成不同廠牌，或請使用者在終端機執行 {roles.INIT_COMMAND}")
 
     def final_task(self, rnd, results, o):
         pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
