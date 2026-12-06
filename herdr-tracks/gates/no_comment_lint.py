@@ -8,7 +8,8 @@ import sys
 import tokenize
 
 USAGE = ("用法：no_comment_lint.py --range <base>..<head> [--repo <目錄>]\n"
-         "結束碼：0 = 新增或修改的行沒有功能說明註解；1 = 有違規；2 = 參數或 git 錯誤")
+         "      no_comment_lint.py --all [--rev <revision>] [--repo <目錄>]\n"
+         "結束碼：0 = 新增或修改的行（--all 為該版本的全部檔案）沒有功能說明註解；1 = 有違規；2 = 參數或 git 錯誤")
 
 ENV_TOKEN = r"(?:linux|macos|windows|wsl|posix|docker|ci|python>=\d+(?:\.\d+)*|bash>=\d+(?:\.\d+)*)"
 ENV_MARKER = r"env:\s*" + ENV_TOKEN + r"(?:\s*,\s*" + ENV_TOKEN + r")*"
@@ -162,22 +163,25 @@ def needs_source(path):
     return language(path) is not None or "." not in os.path.basename(path)
 
 
+def check_file(path, lines, read):
+    if not needs_source(path):
+        return []
+    text = read(path)
+    if text is None:
+        return [_violation(path, 0, "unreadable", "取不到檔案內容")] if language(path) else []
+    lines = set(range(1, len(text.split("\n")) + 1)) if lines is None else lines
+    lang = language(path, text)
+    if lang == "python":
+        return check_python(path, text, lines)
+    if lang == "shell":
+        return check_shell(path, text, lines)
+    return []
+
+
 def check_diff(diff, read):
     out = []
     for path, lines in sorted(added_lines(diff).items()):
-        known = language(path)
-        if not needs_source(path):
-            continue
-        text = read(path)
-        if text is None:
-            if known:
-                out.append(_violation(path, 0, "unreadable", "取不到檔案內容"))
-            continue
-        lang = language(path, text)
-        if lang == "python":
-            out += check_python(path, text, lines)
-        elif lang == "shell":
-            out += check_shell(path, text, lines)
+        out += check_file(path, lines, read)
     return sorted(out, key=lambda v: (v["path"], v["line"], v["kind"]))
 
 
@@ -199,6 +203,23 @@ def check_range(repo, rng):
     return check_diff(diff, read)
 
 
+def check_all(repo, rev="HEAD"):
+    rc, tree, err = _git(repo, "ls-tree", "-r", "-z", rev)
+    if rc != 0:
+        raise RuntimeError(err.strip() or f"git ls-tree {rev} 失敗")
+
+    def read(path):
+        code, out, _ = _git(repo, "show", f"{rev}:{path}")
+        return out if code == 0 else None
+    out = []
+    for entry in tree.split("\0"):
+        meta, _, path = entry.partition("\t")
+        if not path or meta.split(" ")[0] in ("120000", "160000"):
+            continue
+        out += check_file(path, None, read)
+    return sorted(out, key=lambda v: (v["path"], v["line"], v["kind"]))
+
+
 def render(found):
     return "\n".join(f"{v['path']}:{v['line']} [{v['kind']}] {v['text']}" for v in found)
 
@@ -208,23 +229,31 @@ def main(argv=None):
     opts = {"--repo": "."}
     while argv:
         key = argv.pop(0)
-        if key not in ("--range", "--repo") or not argv:
+        if key == "--all":
+            opts[key] = True
+            continue
+        if key not in ("--range", "--repo", "--rev") or not argv:
             print(USAGE)
             return 2
         opts[key] = argv.pop(0)
-    if "--range" not in opts:
+    full = opts.get("--all", False)
+    if full == ("--range" in opts) or ("--rev" in opts and not full):
         print(USAGE)
         return 2
     try:
-        found = check_range(opts["--repo"], opts["--range"])
+        if full:
+            found = check_all(opts["--repo"], opts.get("--rev", "HEAD"))
+        else:
+            found = check_range(opts["--repo"], opts["--range"])
     except RuntimeError as e:
         print(f"no_comment_lint：{e}", file=sys.stderr)
         return 2
+    scope = "全部檔案" if full else "新增或修改的行"
     if found:
-        print("程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；以下新增或修改的行違規：")
+        print(f"程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；以下{scope}違規：")
         print(render(found))
         return 1
-    print("新增或修改的行沒有功能說明註解")
+    print(f"{scope}沒有功能說明註解")
     return 0
 
 
