@@ -23,13 +23,9 @@ DEFAULT_ROLES = {
 }
 
 
-# 廠牌（#308）：reviewer 與 builder 不得同廠牌，讓盲點不重疊
 VENDOR = role_chain.VENDOR
 # 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
 ALIASES = role_chain.ALIASES
-# 須不同廠牌的角色組：兩位 reviewer（spec、standards）與 tester 都沿用 review 的 agent，
-# 所以「至少一位不同」與「兩位都不同」目前是同一個判斷
-VENDOR_SEPARATION = (("coding", "review"),)
 
 
 def canonical_agent(role, agent):
@@ -158,12 +154,6 @@ def require_coordinator(name):
     return validate_session_name(name)
 
 
-def check_vendor(cfg):
-    """回傳同廠牌違規清單 [(角色A, 角色B, 廠牌)]（含預設值造成的相同）；設定有誤丟 ValueError。"""
-    roles = load_roles(cfg)
-    return [(a, b, VENDOR[roles[a]]) for a, b in VENDOR_SEPARATION if VENDOR[roles[a]] == VENDOR[roles[b]]]
-
-
 def check_chain_vendor(cfg, ws=None):
     builder = VENDOR[load_roles(cfg)["coding"]]
     chain = load_chain(cfg, ws)
@@ -184,7 +174,7 @@ FLAG_REFUSED = ("設定檔不得寫 [roles] allow_same_vendor：同廠牌例外�
 
 
 def violation_ids(cfg, ws=None):
-    return sorted(f"{a}≠{b}" for a, b, _ in check_vendor(cfg) + check_chain_vendor(cfg, ws))
+    return sorted(f"{a}≠{b}" for a, b, _ in check_chain_vendor(cfg, ws))
 
 
 def same_vendor_override(cfg, ws=None):
@@ -211,7 +201,7 @@ def vendor_warnings(cfg, ws=None):
     reason = same_vendor_override(cfg, ws)
     if reason is None:
         return []
-    hits = check_vendor(cfg) + check_chain_vendor(cfg, ws)
+    hits = check_chain_vendor(cfg, ws)
     return [f"{a}≠{b} 未分離（都是 {v}）：使用者經 init 明確允許同廠牌，原因：{reason}" for a, b, v in hits]
 
 
@@ -389,7 +379,6 @@ def resolve_all(cfg, ws=None):
         "coordinator": coordinator_session(cfg),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
-        "vendor_violations": [list(v) for v in check_vendor(cfg)],
         "chain": load_chain(cfg, ws),
         "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg, ws)],
         "same_vendor_override": same_vendor_override(cfg, ws),
@@ -401,8 +390,6 @@ def resolve_all(cfg, ws=None):
 
 
 def main(argv=None):
-    """python3 use/roles.py <config.toml> → 印出 resolve_all 的 JSON。
-    結束碼：0 正常、1 有相對角色共用帳號或 review 與 coding 同廠牌、2 設定有誤。"""
     import json
     import sys
     import tomllib
@@ -421,7 +408,7 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    vendor = (out["vendor_violations"] or out["chain_vendor_violations"]) and out["same_vendor_override"] is None
+    vendor = out["chain_vendor_violations"] and out["same_vendor_override"] is None
     return 1 if out["separation_violations"] or vendor else 0
 
 
