@@ -68,6 +68,7 @@ python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <labe
 python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
 python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
+- **啟動位置（#388，程式強制）：** coordinator（main session）與 lead 一律在 `<ws>/src` 啟動，skill 從 `src` 的 `.claude/skills` 載入（在 `<ws>` 載入不到）。`dispatch` 依 `--ws` 把 lead 的 pane 開在 `<ws>/src`，`--cwd` 只交給 `lead_run.py` 當 reviewer／tester 的工作目錄；`lead.launch` 與 `coordinator.dispatch` 在任何 herdr 呼叫之前檢查工作目錄是 `src`，不是就拒絕。
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
   - **`--coordinator` 已不使用（#301 → #371）：** lead 不回傳 coordinator，名稱沒有用途；給了只在標準錯誤警告一次，不查 `herdr agent list`、不傳給 `lead_run.py`，照常派工。`lead_run.py --coordinator` 同樣只警告（舊指令照跑，不會因未知參數被當成上報而停住）。`dispatch` 把 `--config` 記在狀態表，供 forge 讀取。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。

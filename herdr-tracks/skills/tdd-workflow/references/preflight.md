@@ -16,6 +16,7 @@ python3 -I use/preflight.py herdr-tracks.toml
 | gh 帳號 `<角色>=<帳號>` | 使用者自己 `gh auth login` 登入該帳號（不用 `gh auth switch`） |
 | repo 可存取 | 確認 admin 帳號對 repo 有權限；repo 名稱是否正確 |
 | 操作邊界政策 | 政策檔格式錯誤（版本、正規表示式、deny 缺 reason、未知角色）。修正 `[policy] file` 指定的檔案，或移除該設定改用預設政策；格式見 `boundaries.md` |
+| 全域 skill 不得與 repo 內 skill 同名 | `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）留有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）。全域 skill 優先於 repo 內 `.claude/skills` 的版本，會蓋過分支上的 skill（#388）。由使用者自行 `rm -r` 該項目（預檢不刪）；skill 改由 repo 提供，見 tdd-workflow-init 的 `references/install.md` |
 | 必要 hook：gh_explicit_account.py | 這個 hook 沒有出現在 `~/.claude/settings.json` 或 `settings.local.json`。預檢不會替你安裝；步驟見 `hooks.md`（唯讀檢查，只讀設定檔） |
 | 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
