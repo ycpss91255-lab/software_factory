@@ -453,6 +453,8 @@ class Runner:
             argv += ["--role", role_slot]
         if instance:
             argv += ["--instance", str(instance)]
+        if role == "test_writer" and kind == "claude":
+            argv += ["--edit-guard", self.edit_guard_cmd(name)]
         if writes:
             # builder 在 worktree 內 commit 會寫共用的 .git 目錄（在 worktree 之外）：預先授權，避免逐次核准（#205）
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
@@ -547,6 +549,13 @@ class Runner:
         if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
+
+    def edit_guard_cmd(self, name):
+        parts = ["python3", "-I", os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py")),
+                 "--role", "test_writer", "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
+        if self.policy_file:
+            parts += ["--policy", self.policy_file]
+        return " ".join(shlex.quote(x) for x in parts)
 
     # ---- 任務文字 ----
     def _rules(self):
