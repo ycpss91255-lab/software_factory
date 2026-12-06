@@ -32,6 +32,11 @@
 - 測試真的要改或刪時，另開 issue／PR／commit 並寫明原因；唯一例外是 issue 本身明確列出由該 issue 移除前提而一併刪除的測試（#82）。
 - 純文件／規範修改標示為文件變更並說明實際核對方式，不偽造紅燈或無意義的字串測試；涉及可執行契約時仍依 TDD（#9）。
 
+## 程式碼註解
+
+- 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告，以及固定格式的工具與環境標記（`# noqa`、`# type: ignore`、`# pragma`、`# shellcheck`、`# env:` 等，清單見 `.agents/skills/tdd-workflow/references/rules.md`）（#141 owner 決定，2026-12-07；#415）。
+- 由 PR 閘門 `no_functional_comments`（`herdr-tracks/gates/no_comment_lint.py`）檢查 PR 新增或修改的行，不靠 prompt；既有註解不在此清除，另開 issue 處理（#141、#415）。
+
 ## 分支模型與閘門
 
 - 任務 PR 由 agent 在 CI 護欄通過後自行合併；所有 merge 都必須通過 CI 護欄（#46）。

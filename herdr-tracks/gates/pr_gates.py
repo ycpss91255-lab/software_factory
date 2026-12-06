@@ -19,6 +19,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))  # 交接驗證唯一實作 use/handoff.py（#316）
 import handoff  # noqa: E402
+import no_comment_lint  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
@@ -245,6 +246,18 @@ def gate_handoff(pr, cfg):
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 
+def gate_no_comments(pr):
+    if "diff" not in pr:
+        return _res("no_functional_comments", "gate", "skip", "快照沒有 diff")
+    found = no_comment_lint.check_diff(pr["diff"], (pr.get("sources") or {}).get)
+    if not found:
+        return _res("no_functional_comments", "gate", "pass", "新增或修改的程式行沒有功能說明註解")
+    shown = "；".join(f"{v['path']}:{v['line']} [{v['kind']}] {v['text'][:80]}" for v in found[:10])
+    more = f"；另有 {len(found) - 10} 處" if len(found) > 10 else ""
+    return _res("no_functional_comments", "gate", "fail",
+                "程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息：" + shown + more)
+
+
 def _lines(f):
     return f.get("additions", 0) + f.get("deletions", 0)
 
@@ -270,7 +283,7 @@ def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
-             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg)]
+             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr)]
     return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
 
 
