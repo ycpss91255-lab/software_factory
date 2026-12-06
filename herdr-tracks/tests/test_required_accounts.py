@@ -2,12 +2,14 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import unittest
 
 import _paths  # noqa: F401
 import lead_run  # noqa: E402
 import use_check  # noqa: E402
-from init_helpers import CHAIN_CFG, WsCase, complete_marker  # noqa: E402
+from init_helpers import CHAIN_CFG, CHAIN_TOML, WsCase, complete_marker, fake_gh_env  # noqa: E402
 
 ROLES = '[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
 ACCOUNTS = {"admin": "adm", "lead": "lead-acct", "builder": "bld", "test_writer": "tw", "acceptance": "acc",
@@ -96,6 +98,46 @@ class UseCheckAccountsTest(WsCase):
                 rc, res = self.gate(chain_cfg(**override))
                 self.assertEqual(rc, use_check.USE_BLOCKED_EXIT)
                 self.assertTrue(any(all(r in p for r in pair) for p in res["problems"]), res["problems"])
+
+
+NOT_FIN = ('#!/bin/sh\nif [ -n "$GH_TOKEN$GITHUB_TOKEN" ]; then echo env-token; exit 0; fi\n'
+           'if [ "$1 $2" != "auth token" ]; then exit 1; fi\n'
+           'if [ "$4" = "fin" ]; then echo "no oauth token found" >&2; exit 1; fi\necho fake-token\n')
+ONLY_GHE = ('#!/bin/sh\nif [ "$1 $2 $5 $6" = "auth token --hostname ghe.example" ]; then echo fake-token; exit 0; fi\n'
+            'exit 1\n')
+TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use", "use_check.py")
+
+
+class UseCheckLoginTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        complete_marker(self.ws)
+
+    def run_cli(self, extra_env=None, script=NOT_FIN, forge=""):
+        d = _paths.tmpdir()
+        cfg = os.path.join(d, "c.toml")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(forge + CHAIN_TOML)
+        env = dict(fake_gh_env(d, script), **(extra_env or {}))
+        p = subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--config", cfg], capture_output=True, text=True,
+                           env=env)
+        return p.returncode, json.loads(p.stdout)
+
+    def test_cli_blocks_when_an_account_is_not_logged_in(self):
+        rc, res = self.run_cli()
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT, res)
+        self.assertTrue(any("fin" in p and "final_reviewer" in p for p in res["problems"]), res["problems"])
+
+    def test_cli_probe_ignores_a_token_in_the_environment(self):
+        rc, res = self.run_cli({"GH_TOKEN": "x", "GITHUB_TOKEN": "y"})
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT, res)
+
+    def test_cli_probes_the_configured_forge_host(self):
+        rc, res = self.run_cli(script=ONLY_GHE, forge='[forge]\nhost = "ghe.example"\n')
+        self.assertEqual(rc, 0, res)
+        rc, res = self.run_cli(script=ONLY_GHE)
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT, res)
+        self.assertTrue(any("github.com" in p for p in res["problems"]), res["problems"])
 
 
 if __name__ == "__main__":
