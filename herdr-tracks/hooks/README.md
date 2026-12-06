@@ -38,4 +38,4 @@ hook 會檢查 `exec`、`timeout`、`nice`、`stdbuf` 包裝，以及 `eval` 和
 
 未加引號的 Shell 群組與程序替換會被拒絕。動態展開的指令名稱或推送 refspec 同樣會被拒絕。引號中的括號可作為一般參數。
 
-claude 寫測試者的檔案編輯限制（`edit_scope_guard.py`，#428）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard` 在啟動時帶入，見 [hooks.md](../../.agents/skills/tdd-workflow/references/hooks.md)。
+claude 寫測試者的檔案編輯與 shell 寫檔限制（`edit_scope_guard.py`，#428、#433）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard`、`--shell-guard` 在啟動時帶入，見 [hooks.md](../../.agents/skills/tdd-workflow/references/hooks.md)。
