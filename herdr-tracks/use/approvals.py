@@ -32,10 +32,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))  # 共用程式（#287）
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 import herdr_drive  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402,F401  與 herdr_drive.classify_block 共用（#346）
 import policy  # noqa: E402
 import report  # noqa: E402
+import pr_gates  # noqa: E402
 import uncovered  # noqa: E402
 
 ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but ask again next time）", "esc": "拒絕"}
@@ -72,11 +74,21 @@ def _classify_edit(pol, role, paths, ctx, cwd):
             return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if uncovered.control_file(ctx, real):   # 與指令共用同一個判定，只放行自己這一輪的結果檔（#348）
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
+        if role == "test_writer" and not test_writer_may_edit(ctx, real):
+            return "reject", (f"寫測試的 tester 只能改 worktree 內的測試檔（#426）：{raw[:80]} 不是測試檔；"
+                              "實作由 builder 在綠燈階段處理"), "contract", "test_writer_scope"
         v, why = policy.decide_path(pol, real, "write", ctx)
         if v != "allow":
             return "reject", (f"寫入 {raw[:80]} 不在本 issue 的 worktree 或 <box>（#346）：{_EDIT_ALT}"
                               + (f"；{why}" if v == "deny" else "")), "contract", "outside_workspace"
     return "approve", "自動放行（#346）：檔案編輯的寫入路徑全部位於本 issue 的 worktree 或 <box>", "auto", "edit_local"
+
+
+def test_writer_may_edit(ctx, real):
+    wt = policy._real(ctx.get("worktree") or "")
+    if not wt or not policy._under(real, wt):
+        return True
+    return bool(pr_gates.TEST_RX.search(os.path.relpath(real, wt).replace(os.sep, "/")))
 
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):

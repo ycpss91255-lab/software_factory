@@ -58,22 +58,22 @@ reason = "禁止 force push"
 [[commands.deny]]
 pattern = '''^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:-c\s*["']?credential\.|--config-env\b)|^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+config\b.*\bcredential\.|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_ASKPASS|SSH_ASKPASS)='''
 reason = "不得自行拼 credential helper 或以 -c credential.*、--config-env、GIT_CONFIG_*／GIT_ASKPASS 環境變數、git config credential.* 注入憑證。builder 推送自己的 feature 分支請用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b'
 reason = "push_branch.py 以設定檔的 builder 帳號推送，只有 builder 可以執行；其他角色不得以 builder 帳號推送。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
-roles = ["coordinator", "lead", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
 reason = "session_message.py 只給 lead：builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔），不傳 session message 給 coordinator、其他 lead 或使用者（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
-roles = ["coordinator", "builder", "tester", "reviewer", "researcher"]
+roles = ["coordinator", "builder", "tester", "test_writer", "reviewer", "researcher"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b(?=.*\s(?:-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$))\S*|[+:]\S*))'
 reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>：分支取自 worktree 的 HEAD，沒有 force、刪除、mirror、all、tags 或指定帳號的參數。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 [[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+push\b'
 reason = "builder 不直接 git push：推送自己的 feature 分支一律用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>（帳號取自設定檔的 builder、只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>、不 force、不刪除），不得自行拼 credential helper。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
-roles = ["builder"]
+roles = ["builder", "test_writer"]
 # ---- 測試指令（#295）：全套測試照原樣跑，不得隱藏警告；-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings 一律拒絕 ----
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*PYTHONWARNINGS=|^(?:\S*/)?python[\d.]*(?=\s.*\s-m\s*(?:unittest|pytest)\b).*?\s-[A-Za-z]*W|^(?:(?:\S*/)?python[\d.]*\s+(?:\S+\s+)*?-m\s*pytest|(?:\S*/)?pytest)\b.*(?:\s-[A-Za-z]*W|\s-p\s*no:warnings|\s--disable-warnings|filterwarnings)'
@@ -82,24 +82,24 @@ reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b.*\s--pr?(?=[\s=]|$)'
 reason = "builder 不得執行 accept.py --pr：它會對真實 PR 操作，PR 的驗收不由 builder 執行。builder 只在本機跑測試（python3 -I -m unittest discover -s <測試目錄> [-q]）；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
-roles = ["builder"]
+roles = ["builder", "test_writer"]
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
 reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+(?:issue|pr)\s+close\b'
 reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
 reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
 pattern = '^gh\s+pr\s+merge\b|^gh\s+api\s+graphql\b.*\b(?:merge|enable)PullRequest(?:AutoMerge)?\b'
 reason = "合併只允許 lead_run 內部呼叫與 admin；agent 不自己下 gh pr merge，達成閘門後由 lead_run 合併，或上報由 admin 合併（#254）"
-roles = ["coordinator", "lead", "builder", "tester", "reviewer", "researcher", "supervisor"]
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
 reason = "只允許 --merge 經 merge queue，禁止 --admin、--squash、--rebase"
@@ -155,7 +155,7 @@ reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；
 [[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+commit\b'
 reason = "builder 的 commit 只用 commit_tdd.py（政策檔 herdr-tracks/policy.default.toml，#303）：先 git add <paths>，訊息寫進 <ws>/.box 的檔案（範本 templates/commit-*.txt），再執行 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>；不直接 git commit（-m 多行訊息在核准畫面會被截斷）"
-roles = ["builder"]
+roles = ["builder", "test_writer"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b(?=.*\s-(?!-worktree(?:=|\s|$)|-message-file(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
 reason = "commit_tdd.py 只收 --worktree 與 --message-file（政策檔 herdr-tracks/policy.default.toml，#303）：沒有 --amend、--no-verify、-a、--allow-empty、-m 或指定作者的參數，也不得以環境變數前綴改身分"
@@ -176,12 +176,12 @@ reason = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claud
 pattern = '^git\s+(?:status|diff|log|show|branch|rev-parse|rev-list|ls-files|ls-remote|fetch|blame|grep|remote\s+-v|worktree\s+list)\b'
 [[commands.allow]]
 pattern = '^git\s+(?:add|commit|checkout|switch|merge|pull|stash|restore|mv|rm|push|reset|clean|worktree\s+(?:add|remove|prune))\b'
-roles = ["lead", "builder", "tester", "supervisor", "admin"]
+roles = ["lead", "builder", "tester", "test_writer", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:view|list|diff|checks|status)\b'
 [[commands.allow]]
 pattern = '^gh\s+(?:pr|issue)\s+(?:comment|review)\b|^gh\s+pr\s+create\b'
-roles = ["lead", "builder", "tester", "reviewer", "researcher", "supervisor", "admin"]
+roles = ["lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor", "admin"]
 # 開 issue 只有 admin；builder 等其他角色不開 issue（#254）。triage 角色在政策角色裡沒有對應
 # （supervisor 是 lead 的舊別名），對應確認前不放行；確認後在這裡與下面的 deny 各加一個角色即可
 [[commands.allow]]
@@ -219,4 +219,4 @@ roles = ["coordinator", "admin"]
 pattern = '^(?:ls|cat|head|tail|wc|grep|rg|diff|sort|uniq|pwd|echo|test|true|date|which|stat|file|tree)\b'
 [[commands.allow]]
 pattern = '^(?:mkdir|touch|cp|mv|rm|rmdir|tee)\b'
-roles = ["lead", "builder", "tester", "supervisor", "admin"]
+roles = ["lead", "builder", "tester", "test_writer", "supervisor", "admin"]

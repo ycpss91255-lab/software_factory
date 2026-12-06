@@ -538,10 +538,11 @@ class Runner:
 
     def approve_cmd(self, name, kind, role):
         """給 lead 處理核准提示的指令（#205）：依政策判定後才回應，並留稽核紀錄；不含 token。"""
-        argrole = "builder" if role == "coding" else ("tester" if role == "tester" else "reviewer")
+        argrole = {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
-                 "--cwd", self.wt_path if role == "coding" else self.cwd, "--repo", self.repo, "--audit-file", self.audit_file]
+                 "--cwd", self.wt_path if role in ("coding", "test_writer") else self.cwd, "--repo", self.repo,
+                 "--audit-file", self.audit_file]
         if self.policy_file:   # 與預檢讀同一份政策（#311）；沒帶時 approvals.py 用預設政策
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
