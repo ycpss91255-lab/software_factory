@@ -113,6 +113,15 @@ FIND_SCHEMA = {
     },
     "required": ["axis", "findings", "checks"],
 }
+FINAL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fixes"]},
+        "summary": {"type": "string"},
+        "fixes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "summary", "fixes"],
+}
 REQUIRED_CHECKS = {
     "spec": ("requirements_met", "evidence_verified", "single_event"),
     "standards": ("seam_only", "no_internal_mock", "independent_expected", "red_reason_match", "slice_pairs"),
@@ -120,7 +129,7 @@ REQUIRED_CHECKS = {
 }
 
 
-_IDENTITY = re.compile(r"\b(spec|standards|tester)-r(\d+)\b")   # 留言內文的本輪識別（#364）
+_IDENTITY = re.compile(r"\b(spec|standards|tester|final)-r(\d+)\b")
 _BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
 
 
@@ -398,9 +407,18 @@ class Runner:
     def kind_of(self, axis):
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
+        if axis == round_restart.FINAL:
+            return self.R["chain"]["final_review"]
+        if axis in ("spec", "standards") and self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
+            return self.R["chain"]["code_review"]
         return self.roles["review"]
 
+    def two_stage(self):
+        return bool(self.acct.get("final_reviewer") and (self.R.get("chain") or {}).get("final_review"))
+
     def account_of(self, axis):
+        if axis == round_restart.FINAL:
+            return self.acct.get("final_reviewer")
         if axis != "tester":
             return self.acct.get("reviewer")
         if self.chain_on() and self.acct.get("acceptance"):
@@ -431,6 +449,10 @@ class Runner:
             user = self.account_of(axis)
             out.append({"name": self.reviewer_name(axis, rnd), "kind": self.kind_of(axis), "gh_user": user,
                         "role": "tester" if axis == "tester" else "review", "axis": axis})
+        if self.two_stage():
+            fin = round_restart.FINAL
+            out.append({"name": self.reviewer_name(fin, rnd), "kind": self.kind_of(fin), "gh_user": self.account_of(fin),
+                        "role": "final_review", "axis": fin})
         return out
 
     # ---- 驅動 ----
@@ -470,6 +492,8 @@ class Runner:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
                 commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role)
         st = self.settings.get(role) or {}
+        if st.get("kind") not in (None, kind):
+            st = {}
         if st.get("model"):
             argv += ["--model", st["model"]]
         if st.get("effort"):
@@ -972,7 +996,12 @@ class Runner:
             reused = self.reuse_round(self.ctx["round"], binding, pid)   # patch-id 與上一輪相同就沿用結果，不重開 reviewer 與 tester（#307）
             if reused:
                 return reused
-            rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
+            vendor = self.final_vendor_problem()
+            if vendor:
+                return self._stop(vendor, "coordinator_decision")
+            rnd, steps = self.start_round(self.ctx["round"])
+            final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
+            steps = [s for s in steps if s["axis"] != round_restart.FINAL]
             # 同時派出（#317）：先逐一交派（poll 0，只交派不等），三位都在跑之後才逐一等結果；交派仍依序，避免同時改版面
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
             done, blocked = {}, []
@@ -994,6 +1023,10 @@ class Runner:
                                             workspace=self.workspace)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap))
+            if final:
+                round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
+            if o["ok"] and final:
+                o = self._final_review(final, rnd, results, o)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"))
@@ -1003,6 +1036,53 @@ class Runner:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:   # 舊 agent 關不掉或偵測到沿用上一輪：不派工，judge 上報 coordinator_decision（needs-coordinator，#367）
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
+
+    def _final_review(self, step, rnd, results, o):
+        r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], self.final_task(rnd, results, o),
+                       FINAL_SCHEMA)
+        round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
+                                    workspace=self.workspace)
+        round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
+        round_restart.record_stage(self.box, self.n, rnd, "final", r["verdict"])
+        if r["verdict"] == "pass":
+            return o
+        items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
+        fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
+        return dict(o, ok=False, feedback=fb)
+
+    def merge_guard(self, issue, binding=None):
+        if not self.two_stage():
+            return None
+        return round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
+
+    def final_vendor_problem(self):
+        if not self.two_stage() or self.R.get("same_vendor_override") is not None:
+            return None
+        kind, builder = self.kind_of(round_restart.FINAL), self.roles["coding"]
+        if roles.VENDOR[kind] != roles.VENDOR[builder]:
+            return None
+        return (f"final_review（{kind}）與 builder（{builder}）同廠牌，且沒有使用者經 init 確認的同廠牌記錄；"
+                f"不派最後把關、不合併。請在設定檔 [roles] final_review 改成不同廠牌，或請使用者在終端機執行 {roles.INIT_COMMAND}")
+
+    def final_task(self, rnd, results, o):
+        pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
+        ident = round_restart.identity(round_restart.FINAL, rnd)
+        task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
+                f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
+                "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
+                "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
+                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；完成後以 gh pr review --comment 送出，"
+                "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n")
+        if self.ctx.get("head"):
+            task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
+                     "PR head 已不是它就停止並回報。\n")
+        if self.ctx.get("review_context"):
+            task += self.ctx["review_context"] + "\n"
+        task += ("【第一段審查與驗收 tester 的結果】\n"
+                 + "\n".join(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in results))
+        if o.get("suggestions"):
+            task += "\n【第一段降為建議的發現】\n" + "\n".join(f"- {x}" for x in o["suggestions"])
+        return self._with_handoff(task, "review", "reviewer", pr, self.ctx.get("head") or "", ident)
 
     @staticmethod
     def _snap_head(snap, binding=None):
@@ -1024,7 +1104,7 @@ class Runner:
         rnd_now = last or self.ctx.get("round") or 1
         targets, unknown = [], []
         for f in pr_gates.handoff_failures(snap, dict(pr_gates.DEFAULTS, trusted_authors=self.handoff_authors())):
-            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards") if f["role"] == "reviewer" else ()
+            axes = ("tester",) if f["role"] == "tester" else ("spec", "standards", "final") if f["role"] == "reviewer" else ()
             m = next((x for x in _IDENTITY.finditer(_BLOCK_RE.sub("", f["body"] or "")) if x.group(1) in axes), None)
             if f["role"] == "builder":
                 t = {"axis": None, "round": None}
@@ -1045,11 +1125,13 @@ class Runner:
         tester = axis == "tester"
         ident = round_restart.identity(axis, rnd)
         acct = self.account_of(axis)
+        fill = ("結果檔 verdict、fixes、summary 沿用原本的結論（pass 或 fixes）。" if axis == round_restart.FINAL
+                else "結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
                 "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
-                "結尾區塊照下面骨架填寫。結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
+                "結尾區塊照下面骨架填寫。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
                                   head, ident)
 
@@ -1058,9 +1140,10 @@ class Runner:
         rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("agents") or {}
         name = (rec.get(axis) or {}).get("name") if isinstance(rec.get(axis), dict) else None
         tester = axis == "tester"
+        final = axis == round_restart.FINAL
         self._step(name or self.reviewer_name(axis, rnd), self.kind_of(axis),
-                   self.account_of(axis), "tester" if tester else "review",
-                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FIND_SCHEMA)
+                   self.account_of(axis), "tester" if tester else "final_review" if final else "review",
+                   self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FINAL_SCHEMA if final else FIND_SCHEMA)
 
     # ---- 審查結果綁定 patch-id（#307）----
     def patch_id(self):
@@ -1382,12 +1465,13 @@ class Runner:
         io.begin_close, io.close_agents = self.begin_close, self.close_agents   # 整組關閉掛鉤（#243）
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)   # 核准紀錄附在最終交接（#205）
         io.decision_authors = sorted(self.trusted_authors())   # 上報去重只算最新決定之後的上報（#296）
+        io.merge_guard = self.merge_guard
         return io
 
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "two_stage_review": runner.two_stage(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
 DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"
@@ -1560,11 +1644,6 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
     waived = resolved["same_vendor_override"] is not None
-    if resolved["vendor_violations"] and not waived:
-        v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["vendor_violations"])
-        print(json.dumps({"error": f"review 與 coding 同廠牌（#308）：{v}；請在設定檔 [roles] 改成不同廠牌的 agent"},
-                         ensure_ascii=False))
-        return 1
     if resolved["chain_vendor_violations"] and not waived:
         v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["chain_vendor_violations"])
         print(json.dumps({"error": f"鏈路角色與 builder 同廠牌（#414）：{v}；最後把關須與 coding 不同廠牌，test_writers 至少一位"

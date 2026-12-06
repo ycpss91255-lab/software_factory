@@ -2,7 +2,7 @@
 [roles]
 coding    = "codex"    # 實作
 supervise = "claude"   # 監督實作中的 agent（issue lead）；限 claude（#380）
-review    = "claude"   # PR review；須與 coding 不同廠牌，同廠牌預檢失敗（#308）
+review    = "claude"   # PR review（單段審查）；最後把關 final_review 沒寫時沿用它，須與 coding 不同廠牌（#414、#429）
 triage    = "claude"   # issue / PR 審核
 research  = "agy"      # 研究查詢
 # 新 TDD 鏈路的角色（#414）；可省略，沒寫就是下列預設（#141）。init 的 role-chain 項目會列出並可修改，答案記在 <ws>/.herdr-tracks/settings/

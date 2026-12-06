@@ -23,7 +23,7 @@ i<n> tab
 | 項目 | 規則 |
 |---|---|
 | 左側 | lead，佔滿高度，是 tab 的根 pane（`herdr tab create` 的 root pane） |
-| 右側順序 | researcher（`--research` 才有）、builder、tester、reviewer-spec、reviewer-standards，由上到下固定 |
+| 右側順序 | researcher（`--research` 才有）、builder、tester、reviewer-spec、reviewer-standards、reviewer-final（兩段審查的最後把關，#429），由上到下固定 |
 | 額外槽位 | 同角色多實例（例如不同輪次或並行的 tester）以 `<角色>#<序號>` 往下追加在最底，不重排既有 pane；`--instance <序號>` 指定 |
 | 數量 | 右側不限；單一 pane 高度不做下限檢查；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
 | 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；之後每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高 |

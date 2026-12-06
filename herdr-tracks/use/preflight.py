@@ -422,28 +422,12 @@ def _warn(reason):
 
 
 def check_roles(add, cfg, ws=None):
-    """角色分配（#88、#308）：[roles] 設定有誤為 ✗；review 與 coding 同廠牌為 ✗（reviewer 與 builder 的盲點會重疊）。"""
     try:
         kinds = roles.load_roles(cfg)
-        bad = roles.check_vendor(cfg)
     except ValueError as e:
         add(False, "角色分配", str(e), "修正 [roles] 的角色名稱與 agent（claude、codex、agy；見 references/config.md）")
         return
-    reason = None
-    if bad:
-        reason, ok = _override(add, cfg, ws)
-        if not ok:
-            return
-    for a, b in roles.VENDOR_SEPARATION:
-        name = f"廠牌分離：{a}≠{b}"
-        hit = [v for v in bad if v[:2] == (a, b)]
-        if hit and reason is not None:
-            add(True, name, f"{a} 與 {b} 都是 {kinds[a]}（{hit[0][2]}）；{_warn(reason)}")
-        elif hit:
-            add(False, name, f"{a} 與 {b} 都是 {kinds[a]}（{hit[0][2]}），reviewer 與 builder 的盲點會重疊",
-                f"在 [roles] 把 {b} 改成與 {a} 不同廠牌的 agent（例：{a} = \"codex\" 時 {b} = \"claude\" 或 \"agy\"）")
-        else:
-            add(True, name, f"{kinds[a]} ≠ {kinds[b]}")
+    add(True, "角色分配", "、".join(f"{r}={k}" for r, k in kinds.items()))
 
 
 def check_chain(add, cfg, ws=None):

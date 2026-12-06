@@ -190,14 +190,11 @@ def chain_answered(ws):
 
 def violation_ids(table, ws):
     coding = canonical(table.get("coding", "codex"))
-    review = canonical(table.get("review", LEGACY_REVIEW_DEFAULT))
     chain = effective_chain(table, ws)
-    if coding is None or review is None or chain is None:
+    if coding is None or chain is None:
         return None
     builder = VENDOR[coding]
     out = []
-    if VENDOR[review] == builder:
-        out.append("coding≠review")
     if VENDOR[chain["final_review"]] == builder:
         out.append("final_review≠coding")
     if all(VENDOR[w] == builder for w in chain["test_writers"]):

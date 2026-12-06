@@ -29,7 +29,7 @@ import tempfile
 import time
 
 LEAD = "lead"
-RIGHT_ROLES = ("researcher", "builder", "tester", "reviewer-spec", "reviewer-standards")
+RIGHT_ROLES = ("researcher", "builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
 ROLES = (LEAD,) + RIGHT_ROLES
 DEFAULT_RATIO = 0.5
 DEFAULT_WARN_PANES = 8

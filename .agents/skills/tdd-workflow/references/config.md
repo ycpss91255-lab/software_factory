@@ -71,7 +71,7 @@ remote_home = "C:/Users/<user>"
 - 預設：codex 實作、claude 監督與 review／issue 審核、agy 研究。
 - 使用者可改，例如 agy 實作、codex review、claude 審核 issue／PR；沒寫的角色用預設值。
 - 角色名只能是 `coding`、`supervise`、`review`、`triage`、`research`；agent 只能是 `claude`、`codex`、`agy`，否則 `use/roles.py` 的 `load_roles` 丟出清楚的錯誤。agent 名稱先去頭尾空白、轉小寫並解析別名（`claude-code`、`anthropic` → `claude`；`codex-cli`、`openai` → `codex`；`antigravity`、`google` → `agy`）；空值與非字串一律是設定錯誤（#308）。
-- **reviewer 與 builder 須使用不同廠牌的 CLI（#308）**：`review` 與 `coding` 解析後同廠牌（含沒寫 `review` 而沿用預設 `claude`、`coding` 又設成 `claude` 的情況）時，預檢「廠牌分離：coding≠review」為 ✗ 並說明兩者都是哪個 agent；`roles.py` 的輸出多一個 `vendor_violations`，非空時結束碼 1、`lead_run.py` 拒絕執行（連 `--dry-run` 也一樣，結束碼 1）。兩位 reviewer（spec、standards）與 tester 都沿用 `review` 的 agent，所以「至少一位不同」與「兩位都不同」目前是同一個判斷；日後若開放各 reviewer 分別指定 agent，建議兩位都須與 builder 不同廠牌。
+- **#308 的 `coding≠review` 已退場（#429）**：廠牌分離改由下節的 `final_review≠coding` 與 `test_writers≠coding` 負責；`final_review` 沒寫時沿用 `review`，所以只有舊鍵、`review` 與 `coding` 同廠牌的設定仍被拒（違規改報 `final_review≠coding`）。`roles.py` 不再輸出 `vendor_violations`，預檢的「角色分配」只驗設定。
 - `herdr_drive.py --kind <claude|codex|agy>` 依角色啟動對應 agent（預設 claude，行為不變）；各 agent 的啟動參數、批准按鍵與 blocked 特徵見 `agents.md`。
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - `lead_run.py` 依解析結果以 `herdr_drive.py --kind` 啟動各角色的 agent。
@@ -80,14 +80,14 @@ remote_home = "C:/Users/<user>"
 
 ## 新 TDD 鏈路的角色（#414）
 
-依 #141 owner 決定（2026-12-07）重組的鏈路：寫測試的 tester 提交紅燈 → builder 綠燈與 refactor → 驗收 tester → code reviewer → 最後把關 → lead 合併。本節只定義設定與驗證；`lead_run` 的派工流程尚未改用這些鍵（#413 的後續 sub-issue），現行流程仍以 `review` 派 spec／standards reviewer 與 tester。
+依 #141 owner 決定（2026-12-07）重組的鏈路：寫測試的 tester 提交紅燈 → builder 綠燈與 refactor → 驗收 tester → code reviewer → 最後把關 → lead 合併。`test_writers` 與 `acceptance` 在設定 `test_writer` 帳號時生效（#426）；`code_review` 與 `final_review` 在設定 `final_reviewer` 帳號時生效，審查分兩段（#429，見 `lead.md`「兩段審查（#429）」）；沒有這些帳號時以 `review` 派 spec／standards reviewer 與 tester。
 
 - **鍵**（`[roles]`，皆可省略）：`test_writers`（清單，依序、1 位以上、不可重複）、`acceptance`、`code_review`、`final_review`；agent 名稱規則同上（別名、去空白、轉小寫），不合法時 `roles.load_chain` 以鍵名說明錯誤。
 - **預設**：`test_writers = ["codex", "claude"]`、`acceptance = "claude"`、`code_review = "codex"`、`final_review = "claude"`（#141 的預設鏈路）。
 - **舊設定的對應**：只有 `coding`、`review` 等舊鍵時照常讀取；`acceptance` 與 `final_review` 沒寫時沿用 `review` 的 agent（`review` 預設 claude，所以什麼都沒寫就是預設鏈路），`test_writers`、`code_review` 用預設值。不沿用 `review` 鍵當 code reviewer：`review` 仍是現行流程的 reviewer／tester，改它的預設會直接改變派工。
-- **廠牌規則**：`final_review` 與 `coding` 不得同廠牌；`test_writers` 至少一位與 `coding` 不同廠牌。違反時預檢「廠牌分離：final_review≠coding」「廠牌分離：test_writers≠coding」為 ✗ 並附 `[roles]` 補法；`roles.py` 輸出 `chain_vendor_violations`，非空時結束碼 1，`lead_run.py` 拒絕執行（連 `--dry-run`）。#308 的 `coding≠review` 在現行流程退場前照舊檢查。
+- **廠牌規則**：`final_review` 與 `coding` 不得同廠牌；`test_writers` 至少一位與 `coding` 不同廠牌。違反時預檢「廠牌分離：final_review≠coding」「廠牌分離：test_writers≠coding」為 ✗ 並附 `[roles]` 補法；`roles.py` 輸出 `chain_vendor_violations`，非空時結束碼 1，`lead_run.py` 拒絕執行（連 `--dry-run`）。#308 的 `coding≠review` 已退場（#429）。
 - **init 記錄**：設定檔有 `[roles]` 時，init 的 `role-chain` 項目在一次確認中列出四個角色的建議值（由設定檔算出），使用者按 Enter 採用或輸入修改，答案寫到 `<ws>/.herdr-tracks/settings/role_<鍵>.json`。有工作區時（`roles.py --ws`、`lead_run`、預檢的 `[workspace] ws_dir`）以記錄為準；記錄與設定檔**明確寫的**鍵不同時是設定錯誤（不猜哪個對：移除設定檔的鍵，或刪除記錄後重跑 init），記錄不合法也拒絕。
-- **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目列出違規，使用者親手輸入原因（Enter、y、yes 不算），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋 #308 與本節的廠牌規則。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
+- **同廠牌例外（owner 決定，token 不足等）**：廠牌分離是預設，例外**只由 init 記錄**生效。使用者明確需要時，**在終端機**執行 `python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>`：有角色組違反廠牌分離時，`same-vendor-override` 項目列出違規，使用者親手輸入原因（Enter、y、yes 不算），init 寫入 `<ws>/.herdr-tracks/settings/allow_same_vendor.json`（政策禁止 agent 寫入），內容為原因、被放行的違規清單（`waive`，例如 `final_review≠coding`）與 `[roles]` 表的指紋。`roles.same_vendor_override` 只在記錄格式正確、指紋等於目前的 `[roles]`、且 `waive` 涵蓋目前每一個違規時放行；記錄損壞、屬於不同設定或沒涵蓋目前違規都是設定錯誤（請刪除記錄後重跑 init）；沒有記錄就照常以同廠牌拒絕。設定檔的 `[roles] allow_same_vendor` 不論值為何都是設定錯誤：旗標永遠不能開啟例外，agent 加回旗標即被拒。生效時違規照列，另有 `vendor_warnings`：`roles.py --ws` 結束碼 0、預檢違規列改為 ✓ 並附「⚠ 使用者經 init 明確允許同廠牌（原因：…）」、`lead_run` 在 stderr 與 dry-run 輸出（`same_vendor`）警告，實際執行時在 issue 留一次警告留言。例外涵蓋本節的廠牌規則（舊記錄的 `waive` 含 `coding≠review` 仍視為格式正確）。讀得到記錄的入口：`lead_run.py`、`coordinator.py dispatch`（皆以 `--ws`）、`roles.py --ws`、預檢（`[workspace] ws_dir`）；預檢沒有設定 `ws_dir` 時讀不到記錄，同廠牌違規照常列為 ✗。
 
 ## model 與 effort（#117）
 
@@ -165,6 +165,6 @@ workflow 不自己實作角色與帳號規則，只讀 `use/roles.py` 的輸出�
 python3 -I use/roles.py <設定檔> [--ws <ws>]   # 輸出 JSON：roles、chain、accounts、separation_violations、vendor_violations、chain_vendor_violations、same_vendor_override、vendor_warnings、start_args
 ```
 
-- 結束碼：0 正常、1 有相對角色共用帳號或同廠牌違規（`vendor_violations`，#308；`chain_vendor_violations`，#414；`same_vendor_override` 生效時不算）、2 設定有誤（stdout 為 `{"error": ...}`）。`--ws` 讓角色記錄與同廠牌覆寫的 init 記錄生效。
+- 結束碼：0 正常、1 有相對角色共用帳號或同廠牌違規（`chain_vendor_violations`，#414；`same_vendor_override` 生效時不算）、2 設定有誤（stdout 為 `{"error": ...}`）。`--ws` 讓角色記錄與同廠牌覆寫的 init 記錄生效。
 - 把輸出整份放進 workflow 的 `args.resolved`；`separation_violations` 非空時 workflow 會拒絕執行，連 dry-run 也一樣。
 - `start_args` 內的 `{name}` 由 workflow 代入 agent 名稱。
