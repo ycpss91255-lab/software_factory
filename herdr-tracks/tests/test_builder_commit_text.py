@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401  (shared、init、use 加入 sys.path，#287)
@@ -19,7 +20,9 @@ class CommitTextTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         self.r, _, _ = tlr.make(self.tmp)
-        self.t = self.r.build_task()
+        # skill 路徑用測試自己的固定值，不取 checkout 實際位置（#392：放在 .box 底下時結果不得不同）
+        with mock.patch.object(tlr.lead_run, "HERE", "/s/herdr-tracks/use"):
+            self.t = self.r.build_task()
 
     def commit_line(self):
         m = re.search(r"python3 -I \S*commit_tdd\.py --worktree \S+ --message-file \S+", self.t)

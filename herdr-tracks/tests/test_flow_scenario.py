@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import _paths  # noqa: F401,E402  (shared、init、use 加入 sys.path，#287)
@@ -45,7 +46,8 @@ class FlowScenarioTest(unittest.TestCase):
             self.assertIn("lead_run", why)
 
         # 3. 改走合法入口：coordinator 組出的 lead_run 指令，政策放行
-        cmd = coordinator.lead_run_command("/c/config.toml", 7, "demo", WS, f"{WS}/src")
+        with mock.patch.object(coordinator, "HERE", "/s/herdr-tracks/use"):   # 不取 checkout 實際位置（#392）
+            cmd = coordinator.lead_run_command("/c/config.toml", 7, "demo", WS, f"{WS}/src")
         self.assertIn("lead_run.py", cmd)
         self.assertEqual(policy.decide_command(pol, "lead", cmd, CTX, WT)[0], "allow")
 
