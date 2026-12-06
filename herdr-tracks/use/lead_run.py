@@ -1407,7 +1407,7 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"相對角色共用同一個帳號：{v}"}, ensure_ascii=False))
         return 1
     waived = resolved["same_vendor_override"] is not None
-    if resolved["vendor_violations"] and not waived:   # #308：唯一入口強制（原本只在已移除的 JS 流程腳本，#316）
+    if resolved["vendor_violations"] and not waived:
         v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["vendor_violations"])
         print(json.dumps({"error": f"review 與 coding 同廠牌（#308）：{v}；請在設定檔 [roles] 改成不同廠牌的 agent"},
                          ensure_ascii=False))
