@@ -305,7 +305,9 @@ def fetch_snapshot(io, repo, pr):
         if not msg.strip():
             raise RuntimeError(f"取不到 commit {c['oid']} 的完整訊息（repos/{repo}/commits 回應沒有 commit.message），不使用被截斷的 messageHeadline")
         subject, _, body = msg.partition("\n")
+        author = (detail.get("commit") or {}).get("author") or {}
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
+                        "author_email": str(author.get("email") or ""),
                         "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                                   for f in detail.get("files", [])]})
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
