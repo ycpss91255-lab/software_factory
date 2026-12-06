@@ -468,7 +468,16 @@ GLOBAL_SKILL_ROW = "全域 skill 不得與 repo 內 skill 同名"
 
 
 def check_global_skills(add, home, env=None):
-    """全域（個人）skill 優先於 repo 內的 skill（#388）：尚未實作。"""
+    """全域（個人）skill 優先於 repo 內的 skill（#388）：`~/.claude/skills/`（有設 CLAUDE_CONFIG_DIR 時是它底下的 skills/）
+    留有 tdd-workflow／tdd-workflow-init（含壞掉的連結）就 ✗，會蓋過分支上的版本。唯讀，不替使用者刪除。"""
+    import skill_links
+    bad = skill_links.global_conflicts(home, env)
+    if not bad:
+        add(True, GLOBAL_SKILL_ROW, f"{skill_links.personal_skills_dir('~', env)} 沒有同名 skill")
+        return
+    shown = ["~" + p[len(home):] if home and p.startswith(home + os.sep) else _home_masked(p) for p in bad]
+    add(False, GLOBAL_SKILL_ROW, f"全域有同名 skill：{', '.join(shown)}（全域優先，會蓋過 repo 內 .claude/skills 的版本）",
+        "由使用者自行移除（確認裡面沒有自己加的檔）：" + "；".join(f"rm -r {p}" for p in shown))
 
 
 REQUIRED_HOOKS = ("gh_explicit_account.py",)
@@ -576,6 +585,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     check_agent_settings(add, cfg)
     check_language(add, cfg)
     check_policy(add, cfg, settings_files)
+    check_global_skills(add, os.path.expanduser("~"))
     # agent CLIs
     try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
         need = {roles.canonical_agent(r, a) for r, a in (cfg.get("roles") or {}).items()} | {"claude"}
