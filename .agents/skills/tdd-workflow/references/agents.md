@@ -7,7 +7,7 @@
 | 項目 | claude | codex | agy |
 |---|---|---|---|
 | `--kind` | `claude` | `codex` | `agy` |
-| 啟動參數（`herdr_drive.py` 的 `start_args`） | `--permission-mode auto -n <name> --settings {"promptSuggestionEnabled":false}` | `-s workspace-write -a on-request` | 無 |
+| 啟動參數（`herdr_drive.py` 的 `start_args`） | `--permission-mode auto -n <name> --settings {"promptSuggestionEnabled":false}` | `-s workspace-write -a on-request --no-daemon` | 無 |
 | 啟動後狀態 | `idle` | `idle` | `idle` |
 | `prompt --wait` 完成狀態 | `done` | `done` | `done` |
 | 完成偵測 | `agent wait` 或 `get` 回 `done`／`idle` | 同左 | 同左 |
@@ -58,9 +58,10 @@
 | 沙箱 | 未見獨立沙箱旗標 | `-s, --sandbox <read-only｜workspace-write｜danger-full-access>` | `--sandbox`（終端機限制） |
 | 略過所有核准（**本工具一律不用**） | `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` |
 | 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | `--add-dir <DIR>`（可重複；1.5.25 實查，#410） |
-| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request`（+ `--add-dir`） | 無（+ `--add-dir`） |
+| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request --no-daemon`（+ `--add-dir`） | 無（+ `--add-dir`） |
 
 - codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
+- codex 一律帶 `--no-daemon`（#417）：不帶 `-c` 也不帶 `--no-daemon` 的互動 codex 會接上機器上已在執行的共用 app-server daemon（可能由別的 shell 啟動、版本不同），工具指令繼承 daemon 的環境而不是 pane 的，`GH_TOKEN`、`HERDR_TRACKS_AGENT`、`HERDR_TRACKS_ISSUE`、`GIT_*` 都傳不進去：gh 可能以錯誤帳號執行，依環境變數判定範圍的政策也會失效（#408 查出）。`--no-daemon` 讓 codex 在本程序執行 app-server。實測（codex-cli 0.173.0，2026-12-07，丟棄式非 git 目錄，pane 先設好三個變數，只印 set／unset）：帶 `--no-daemon` → 三個都 `set`，rollout 記為 `cli_version 0.173.0`、`source cli`；不帶 → 三個都 `unset`，rollout 記為 `cli_version 0.174.0`、`source vscode`（即共用 daemon）。codex 更新後 daemon 行為若改變，測試抓不到，以此實測方式重驗。
 - agy 未帶 `--add-dir` 時，寫入工作區外（例如 `<ws>/.box`）會跳「Reason: outside workspace／Allow creation of this file?」；帶 `--add-dir <dir>` 後寫入該目錄不再提示（1.5.25 實測，#410）。
 - agy 的批准機制與按鍵沒有實測確認，`approvals.py` 不代 agy 按鍵（遇到只上報）；日後實測後把畫面特徵與按鍵補進 `approvals.py` 的 `APPROVE_KEY` 與此表。
 

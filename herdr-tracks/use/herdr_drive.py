@@ -361,7 +361,7 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False)
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         base = ["--permission-mode", "auto", *deny, "-n", name, *([] if MACHINE else NO_SUGGEST_ARGS)]
     elif kind == "codex":
-        base = ["-s", "workspace-write", "-a", "on-request"]
+        base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"]
     elif kind == "agy":
         base = []
     else:
