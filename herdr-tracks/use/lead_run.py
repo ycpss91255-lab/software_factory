@@ -116,9 +116,10 @@ _BLOCK_RE = re.compile(r"```json\s*\n.*?\n\s*```", re.S)
 class Waiting(Exception):
     """驅動中的 agent 需要處理（blocked）或還在工作（running）；lead 處理後重跑同一個指令即可接續。"""
 
-    def __init__(self, reason, detail="", approve_cmd=None):
+    def __init__(self, reason, detail="", approve_cmd=None, approve_cmds=None):
         super().__init__(f"{reason}: {detail}")
         self.reason, self.detail, self.approve_cmd = reason, detail, approve_cmd
+        self.approve_cmds = list(approve_cmds) if approve_cmds is not None else ([approve_cmd] if approve_cmd else [])
 
 
 class DriveFailed(RuntimeError):
@@ -825,14 +826,17 @@ class Runner:
             rnd, steps = self.start_round(self.ctx["round"])   # 重啟檢查：舊的 reviewer／tester 先關閉並驗證無殘留，通過才派工（#247）
             # 同時派出（#317）：先逐一交派（poll 0，只交派不等），三位都在跑之後才逐一等結果；交派仍依序，避免同時改版面
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
-            done = {}
+            done, blocked = {}, []
             for s in steps:
                 try:
                     done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                                  poll_s=0)
                 except Waiting as w:
                     if w.reason != "running":
-                        raise
+                        blocked.append(w)
+            if blocked:
+                cmds = [c for w in blocked for c in w.approve_cmds]
+                raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
             results = []
             for s in steps:
                 results.append(done[s["name"]] if s["name"] in done else
@@ -1516,6 +1520,8 @@ def main(argv=None, run=None, home=None):
         out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
         if w.approve_cmd:
             out["approve_cmd"] = w.approve_cmd
+        if w.approve_cmds:
+            out["approve_cmds"] = w.approve_cmds
         print(json.dumps(out, ensure_ascii=False))
         return 4
     emit_result(res)
