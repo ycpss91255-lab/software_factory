@@ -6,6 +6,7 @@ import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
 from test_commit_roles import BLD, BLD_EMAIL, NOENV, TW, TW_EMAIL, RoleBase, StagedRun  # noqa: E402
 from test_commit_tdd import GREEN, RED  # noqa: E402
+import test_red_by_tester_chain as chain  # noqa: E402
 
 RED_MSG = "test(x): red — a（#303）\n\n本文\n"
 GREEN_MSG = "feat(x): a（#303）\n\nRed: abc1234\n"
@@ -93,6 +94,17 @@ class BuilderRedLockTest(RoleBase):
         run = LogRun(self.ws, ("herdr-tracks/tests/test_x.py",), log=self.log)
         rc, out, err = self.run_main(run, environ=NOENV)
         self.assertEqual(rc, 0, out + err)
+
+
+class LeadRecordsBaseTest(unittest.TestCase):
+    def test_lead_records_the_base_branch_in_the_identity_record(self):
+        t = chain.WriterStageTest()
+        t.tmp = _paths.tmpdir()
+        r, _, _, _ = t.run_chain()
+        with open(commit_tdd.record_path(r.ws, r.n), encoding="utf-8") as f:
+            rec = json.load(f)
+        self.assertEqual((rec["role"], rec.get("base")), ("builder", r.base))
+        self.assertTrue(r.base)
 
 
 if __name__ == "__main__":
