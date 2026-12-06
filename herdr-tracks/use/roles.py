@@ -24,7 +24,7 @@ DEFAULT_ROLES = {
 
 
 # 廠牌（#308）：reviewer 與 builder 不得同廠牌，讓盲點不重疊
-VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
+VENDOR = role_chain.VENDOR
 # 別名（比對前一律去頭尾空白、轉小寫）：廠牌名與 CLI 常見全名都視為同一個 agent
 ALIASES = role_chain.ALIASES
 # 須不同廠牌的角色組：兩位 reviewer（spec、standards）與 tester 都沿用 review 的 agent，
@@ -49,7 +49,9 @@ def load_roles(cfg):
     given = (cfg or {}).get("roles", {})
     roles = dict(DEFAULT_ROLES)
     for role, agent in given.items():
-        if role in role_chain.CHAIN_KEYS or role == role_chain.OVERRIDE_KEY:
+        if role == role_chain.OVERRIDE_KEY:
+            raise ValueError(FLAG_REFUSED)
+        if role in role_chain.CHAIN_KEYS:
             continue
         if role not in DEFAULT_ROLES:
             raise ValueError(f"未知的角色 {role!r}；可用角色：{', '.join((*DEFAULT_ROLES, *role_chain.CHAIN_KEYS))}")
@@ -176,22 +178,33 @@ def check_chain_vendor(cfg, ws=None):
 INIT_COMMAND = "python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>"
 
 
+FLAG_REFUSED = ("設定檔不得寫 [roles] allow_same_vendor：同廠牌例外只由使用者經 init 在終端機確認的記錄"
+                "（<ws>/.herdr-tracks/settings/allow_same_vendor.json）表達，設定檔旗標永遠不能開啟它，agent 不得自行設定；"
+                f"請移除該鍵，需要例外時請使用者在終端機執行 {INIT_COMMAND}")
+
+
+def violation_ids(cfg, ws=None):
+    return sorted(f"{a}≠{b}" for a, b, _ in check_vendor(cfg) + check_chain_vendor(cfg, ws))
+
+
 def same_vendor_override(cfg, ws=None):
-    flag = ((cfg or {}).get("roles") or {}).get(role_chain.OVERRIDE_KEY, False)
-    if not isinstance(flag, bool):
-        raise ValueError(f"[roles] allow_same_vendor 必須是 true 或 false，目前是 {flag!r}")
-    if not flag:
+    load_roles(cfg)
+    current = violation_ids(cfg, ws)
+    if not current or not ws:
         return None
-    why = (f"[roles] allow_same_vendor = true 只有在使用者經 init 於終端機確認並寫下原因後才生效，agent 不得自行設定；"
-           f"請使用者在終端機執行 {INIT_COMMAND}")
-    if not ws:
-        raise ValueError(f"{why}（檢查需要工作區 ws 才讀得到 init 的確認記錄）")
-    state, value = role_chain.read_override(ws)
+    state, rec = role_chain.read_override(ws)
     if state == "absent":
-        raise ValueError(f"{why}（找不到 init 的確認記錄 {value}）")
+        return None
+    fix = f"請使用者刪除該記錄後在終端機重跑 init：{INIT_COMMAND}"
     if state == "bad":
-        raise ValueError(f"{why}（init 的確認記錄 {value} 損壞或原因空白；請使用者刪除後重跑 init）")
-    return value
+        raise ValueError(f"init 的同廠牌確認記錄 {rec} 損壞或格式不符；{fix}")
+    table = (cfg or {}).get("roles") or {}
+    if rec["roles"] != role_chain.roles_fingerprint(table):
+        raise ValueError(f"init 的同廠牌確認記錄屬於不同的 [roles] 設定（設定在確認後改過），不得沿用；{fix}")
+    missing = [v for v in current if v not in rec["waive"]]
+    if missing:
+        raise ValueError(f"init 的同廠牌確認記錄只放行 {'、'.join(rec['waive'])}，沒有涵蓋目前的 {'、'.join(missing)}；{fix}")
+    return rec["reason"]
 
 
 def vendor_warnings(cfg, ws=None):

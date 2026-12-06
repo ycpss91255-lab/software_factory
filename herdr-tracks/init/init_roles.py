@@ -46,10 +46,23 @@ def _validate_one(raw):
     return value
 
 
+_SEEN = {"ws": None}
+
+
 def _validate_reason(raw):
+    if isinstance(raw, str) and raw.strip().startswith("{"):
+        rec = role_chain.parse_record(raw)
+        if rec is None:
+            raise ValueError(tr("override_item.bad_stored"))
+        return role_chain.format_record(rec["reason"], rec["waive"], rec["roles"])
     if role_chain.reason_problem(raw):
         raise ValueError(tr("override_item.bad_reason", n=role_chain.MIN_REASON))
-    return raw.strip()
+    table = _table()
+    ws = _SEEN["ws"]
+    waive = role_chain.violation_ids(table, ws) if table is not None and ws else None
+    if not waive:
+        raise ValueError(tr("override_item.nothing_to_waive"))
+    return role_chain.format_record(raw, waive, role_chain.roles_fingerprint(table))
 
 
 def _default(key):
@@ -100,23 +113,31 @@ def _chain_check(questions):
 
 
 def _override_check(ctx):
+    _SEEN["ws"] = ctx.ws
     try:
         table = _table()
     except (OSError, ValueError) as e:
         return init.Status("conflict", tr("roles_item.bad_config", error=e))
     if table is None:
         return init.Status("done", tr("override_item.no_config"))
-    flag = table.get(role_chain.OVERRIDE_KEY, False)
-    if not isinstance(flag, bool):
-        return init.Status("conflict", tr("override_item.bad_flag", value=repr(flag)))
-    if not flag:
-        return init.Status("done", tr("override_item.not_requested"))
-    state, value = role_chain.read_override(ctx.ws)
-    if state == "ok":
-        return init.Status("done", tr("override_item.confirmed", reason=value))
+    if role_chain.OVERRIDE_KEY in table:
+        return init.Status("conflict", tr("override_item.flag_refused"))
+    if not role_chain.chain_answered(ctx.ws):
+        return init.Status("done", tr("override_item.chain_first"))
+    waive = role_chain.violation_ids(table, ctx.ws)
+    if waive is None:
+        return init.Status("conflict", tr("override_item.bad_roles"))
+    if not waive:
+        return init.Status("done", tr("override_item.nothing_violated"))
+    state, rec = role_chain.read_override(ctx.ws)
     if state == "absent":
-        return init.Status("missing", tr("override_item.needs_reason"))
-    return init.Status("conflict", tr("override_item.bad_record", path=value))
+        return init.Status("missing", tr("override_item.needs_reason", waive=", ".join(waive)))
+    if state == "bad":
+        return init.Status("conflict", tr("override_item.bad_record", path=rec))
+    if rec["roles"] != role_chain.roles_fingerprint(table) or any(v not in rec["waive"] for v in waive):
+        return init.Status("conflict", tr("override_item.stale_record", waive=", ".join(waive),
+                                          recorded=", ".join(rec["waive"]), path=role_chain.override_path(ctx.ws)))
+    return init.Status("done", tr("override_item.confirmed", reason=rec["reason"], waive=", ".join(rec["waive"])))
 
 
 def role_items():

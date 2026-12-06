@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 
@@ -22,6 +23,8 @@ def canonical(value):
     return key if key in AGENTS else None
 
 
+VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
+VIOLATION_IDS = ("coding≠review", "final_review≠coding", "test_writers≠coding")
 OVERRIDE_KEY = "allow_same_vendor"
 OVERRIDE_SETTING = "allow_same_vendor"
 MIN_REASON = 4
@@ -41,6 +44,31 @@ def override_path(ws):
     return os.path.join(ws, ".herdr-tracks", "settings", OVERRIDE_SETTING + ".json")
 
 
+def roles_fingerprint(table):
+    text = json.dumps(table or {}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def parse_record(text):
+    try:
+        d = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or set(d) != {"reason", "waive", "roles"}:
+        return None
+    if reason_problem(d["reason"]) or not isinstance(d["roles"], str) or not d["roles"].startswith("sha256:"):
+        return None
+    waive = d["waive"]
+    if not isinstance(waive, list) or not waive or not all(isinstance(w, str) and w in VIOLATION_IDS for w in waive):
+        return None
+    return {"reason": d["reason"].strip(), "waive": sorted(set(waive)), "roles": d["roles"]}
+
+
+def format_record(reason, waive, fingerprint):
+    return json.dumps({"reason": reason.strip(), "waive": sorted(set(waive)), "roles": fingerprint},
+                      sort_keys=True, ensure_ascii=False)
+
+
 def read_override(ws):
     path = override_path(ws)
     if not os.path.exists(path):
@@ -50,9 +78,8 @@ def read_override(ws):
             d = json.load(f)
     except (OSError, ValueError):
         return "bad", path
-    if not isinstance(d, dict) or d.get("key") != OVERRIDE_SETTING or reason_problem(d.get("value")):
-        return "bad", path
-    return "ok", d["value"].strip()
+    rec = parse_record(d.get("value")) if isinstance(d, dict) and d.get("key") == OVERRIDE_SETTING else None
+    return ("ok", rec) if rec else ("bad", path)
 
 
 def parse_writers(text):
@@ -133,4 +160,46 @@ def record_conflicts(ws, table):
         cfg = config_value(key, table)
         if state == "ok" and cfg is not None and cfg != value:
             out.append(key)
+    return out
+
+
+def effective_chain(table, ws):
+    out = {}
+    for key in CHAIN_KEYS:
+        state, value, _ = read_chain_record(ws, key) if ws else ("absent", None, None)
+        if state == "bad":
+            return None
+        if state == "ok":
+            out[key] = value
+            continue
+        if key in table:
+            out[key] = config_value(key, table)
+        elif key in LEGACY_SOURCE:
+            out[key] = canonical(table.get(LEGACY_SOURCE[key], LEGACY_REVIEW_DEFAULT))
+        else:
+            d = DEFAULT_CHAIN[key]
+            out[key] = list(d) if key == "test_writers" else d
+        if out[key] is None:
+            return None
+    return out
+
+
+def chain_answered(ws):
+    return all(read_chain_record(ws, key)[0] != "absent" for key in CHAIN_KEYS)
+
+
+def violation_ids(table, ws):
+    coding = canonical(table.get("coding", "codex"))
+    review = canonical(table.get("review", LEGACY_REVIEW_DEFAULT))
+    chain = effective_chain(table, ws)
+    if coding is None or review is None or chain is None:
+        return None
+    builder = VENDOR[coding]
+    out = []
+    if VENDOR[review] == builder:
+        out.append("coding≠review")
+    if VENDOR[chain["final_review"]] == builder:
+        out.append("final_review≠coding")
+    if all(VENDOR[w] == builder for w in chain["test_writers"]):
+        out.append("test_writers≠coding")
     return out
