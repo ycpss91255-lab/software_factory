@@ -186,7 +186,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 - 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
 - 每次判定**追加**一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`（`<box>` 預設 `<ws>/.box`）：時間、角色、類型、動作、判定（`allow`／`auto`／`deny`／`uncovered`）、分類（`policy`／`auto`／`contract`／`major`）與規則 id、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落，含一行「自動判定：自動放行 a、拒絕 b、上報 c（各規則次數）」（只寫角色，不寫 agent 名稱）。這個檔是 `<box>` 的控制檔，agent 寫入、覆寫、移除一律拒絕（`control_file`）。
-- **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（codex、claude 都支援），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
+- **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（claude、codex、agy 都支援，agy 見 #410），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
 - 這是以指令文字判斷的輔助防線（見上），不能取代伺服器端保護與沙箱（#154）。
 
 ## 未涵蓋指令的程式分類（#305）

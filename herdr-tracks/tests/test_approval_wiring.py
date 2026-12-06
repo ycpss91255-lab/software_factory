@@ -27,8 +27,13 @@ class StartArgsTest(unittest.TestCase):
         self.assertIn("--add-dir", a)
         self.assertEqual(a[a.index("--add-dir") + 1], "/ws/src/.git")
 
-    def test_agy_has_no_known_flag_so_no_add_dir(self):
-        self.assertEqual(herdr_drive.start_args("agy", "n", add_dirs=["/x"]), [])
+    def test_agy_gets_add_dir_for_box(self):
+        # agy 1.5.25 起有 --add-dir（可重複）：builder 寫 <ws>/.box 不再跳「outside workspace」核准畫面（#410）
+        a = herdr_drive.start_args("agy", "n", add_dirs=["/ws/src/.git", "/ws/.box"])
+        self.assertEqual(a, ["--add-dir", "/ws/src/.git", "--add-dir", "/ws/.box"])
+
+    def test_agy_default_has_no_args(self):
+        self.assertEqual(herdr_drive.start_args("agy", "n"), [])
 
     def test_default_unchanged(self):
         self.assertEqual(herdr_drive.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request"])
@@ -40,6 +45,9 @@ class StartArgsTest(unittest.TestCase):
             self.assertNotIn("dangerously", a)
             self.assertNotIn("bypass", a)
             self.assertNotIn("never", a.split())
+            self.assertNotIn("yolo", a)
+            self.assertNotIn("skip-permissions", a)
+            self.assertNotIn("--mode", a.split())
 
     def test_cli_has_repeatable_add_dir(self):
         src = open(os.path.join(HERE, "..", "use", "herdr_drive.py"), encoding="utf-8").read()

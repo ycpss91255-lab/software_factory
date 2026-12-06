@@ -245,8 +245,8 @@ def settings_args(kind, model=None, effort=None):
     return args
 
 
-# 可額外授權的目錄旗標（#205）：codex 與 claude 都支援 --add-dir；agy 沒有查到對應旗標（未知），不產生參數
-ADD_DIR_FLAG = {"claude": "--add-dir", "codex": "--add-dir"}
+# 可額外授權的目錄旗標（#205）：claude、codex、agy 都支援 --add-dir（agy 1.5.25 起，可重複，#410）
+ADD_DIR_FLAG = {"claude": "--add-dir", "codex": "--add-dir", "agy": "--add-dir"}
 
 
 def approval_args(kind, add_dirs=None):
