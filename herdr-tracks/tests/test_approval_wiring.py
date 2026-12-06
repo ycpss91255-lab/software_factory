@@ -49,6 +49,19 @@ class StartArgsTest(unittest.TestCase):
             self.assertNotIn("skip-permissions", a)
             self.assertNotIn("--mode", a.split())
 
+    def test_codex_always_runs_without_daemon(self):
+        for kw in ({}, {"model": "gpt-5"}, {"add_dirs": ["/ws/src/.git", "/ws/.box"]}, {"worker": True}):
+            a = herdr_drive.start_args("codex", "n", **kw)
+            self.assertIn("--no-daemon", a, kw)
+            self.assertEqual(a.count("--no-daemon"), 1, kw)
+            self.assertEqual(a[a.index("-a") + 1], "on-request", kw)
+            self.assertEqual(a[a.index("-s") + 1], "workspace-write", kw)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", a, kw)
+
+    def test_no_daemon_only_for_codex(self):
+        for kind in ("claude", "agy"):
+            self.assertNotIn("--no-daemon", herdr_drive.start_args(kind, "n", add_dirs=["/x"]))
+
     def test_cli_has_repeatable_add_dir(self):
         src = open(os.path.join(HERE, "..", "use", "herdr_drive.py"), encoding="utf-8").read()
         self.assertIn('"--add-dir"', src)
