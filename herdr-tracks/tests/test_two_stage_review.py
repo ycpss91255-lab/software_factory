@@ -90,8 +90,8 @@ SPEC_FAIL = [dict(c, **({"pass": False, "reason": "缺驗收項"} if c["id"] == 
              for c in PASS_CHECKS["spec"]]
 
 
-def two_stage(final=(FINAL_PASS,), spec=None):
-    s = Setup(resolved=TWO)
+def two_stage(final=(FINAL_PASS,), spec=None, resolved=TWO):
+    s = Setup(resolved=resolved)
     s.drive.on("test-writer", ok({"status": "done", "summary": "紅燈", "blockers": [], "red_commits": ["a1b2c3d"],
                                   "approvals": []}))
     if spec is not None:
@@ -143,6 +143,42 @@ class FinalStageTest(unittest.TestCase):
         n = called(s)
         self.assertLess(n.index("i7-codex-review-spec-r2"), n.index("i7-claude-review-final-r2"))
         self.assertIn("i7-codex-review-standards-r2", n)
+
+
+def same_vendor_final(override=None):
+    res = json.loads(json.dumps(TWO))
+    res["chain"]["final_review"] = "codex"
+    res["same_vendor_override"] = override
+    return res
+
+
+class FinalBypassTest(unittest.TestCase):
+    def test_final_reviewer_with_the_builder_vendor_and_no_init_record_is_refused(self):
+        s = two_stage(resolved=same_vendor_final())
+        res = s.r.verify(7)
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertIn("final_review", res["blocker"])
+        self.assertFalse(any("review" in n for n in called(s)), called(s))
+
+    def test_init_recorded_same_vendor_override_lets_the_final_reviewer_run(self):
+        s = two_stage(resolved=same_vendor_final("token 不足，使用者在 init 確認"))
+        res = s.r.verify(7)
+        self.assertEqual(res["review"], "pass")
+        call = next(c for c in s.drive.calls if c[c.index("--name") + 1] == "i7-codex-review-final")
+        self.assertEqual(call[call.index("--kind") + 1], "codex")
+
+    def test_final_review_by_a_first_stage_agent_is_refused(self):
+        s = two_stage()
+
+        def reuse_spec_session(name):
+            if name.startswith("i7-claude-review-final"):
+                spec = next(a for a in s.fh.agents if a["name"] == "i7-codex-review-spec")
+                s.fh.agents[-1]["agent_session"] = dict(spec["agent_session"])
+        s.drive.after_start = reuse_spec_session
+        res = s.r.verify(7)
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertIn("final-r1", res["blocker"])
+        self.assertNotEqual(res.get("review"), "pass")
 
 
 if __name__ == "__main__":
