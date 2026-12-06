@@ -31,7 +31,7 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 0 | done | 結束 |
 | 2 | blocked（已上報） | stdout 第二行若有 `<標籤> #<n> <留言連結>`，以 SendMessage 原樣送給 coordinator session（見「上報」）；結束 |
 | 3 | needs-decision（已上報） | 同上；結束，等決定 |
-| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
+| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；有 `approve_cmds` 就逐一執行其中全部指令（#422）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 
@@ -163,6 +163,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 核准提示（#205）
 
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
+- 驗收輪的 reviewer 與 tester 同時停在核准提示時，stdout 另帶 `approve_cmds`：每位停住的角色各一個指令（已含 `approve_cmd`），逐一全部執行再重跑。lead_run 每次重跑都先查過每一位角色，tester 等後面的角色不會被前一位反覆卡住而無人處理（approvals 接線由測試強制，#422）。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3 依「上報」處理：重大清單交給人（`ready-for-human`）；信任資料夾等下層 pane 需要人介入的提示屬規則或工具缺陷，以 `needs-coordinator` 上報（`session_message.py --type needs-coordinator`），不請使用者操作下層 pane（#380）。
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。
