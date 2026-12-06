@@ -4,7 +4,9 @@
 `~/.gemini`、`/home/<名稱>`、`expanduser("~")`；確實需要的用法列在 tests/home_paths_allow.toml，每條以「檔案 + 該行文字」
 對應一處，並註明理由。
 抓不到：執行期才組出的路徑（例如由環境變數、設定值或變數拼出）。"""
+import ast
 import os
+import posixpath
 import re
 import tomllib
 import unittest
@@ -27,13 +29,65 @@ def match_text(value):
     return [why for rx, why in PATTERNS if rx.search(value)]
 
 
+def _fold(node):
+    """把只由字串常數組成的運算式折成字串（+、f-string、os.path.join）；含變數或其他運算時回傳 None。"""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold(node.left), _fold(node.right)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for v in node.values:
+            if isinstance(v, ast.FormattedValue):
+                if v.conversion != -1 or v.format_spec is not None:
+                    return None
+                v = v.value
+            s = _fold(v)
+            if s is None:
+                return None
+            parts.append(s)
+        return "".join(parts)
+    if isinstance(node, ast.Call) and _name(node.func) == "join" and node.args and not node.keywords:
+        parts = [_fold(a) for a in node.args]
+        return None if None in parts else posixpath.join(*parts)
+    return None
+
+
+def _name(func):
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return None
+
+
+def _scan_ast(text, path):
+    """拼接組出的常數：折疊後再比對；expanduser 的參數折疊後是 "~" 也算。"""
+    out = []
+    try:
+        tree = ast.parse(text, path)
+    except SyntaxError:
+        return out
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
+            value = _fold(node)
+            if value is not None:
+                out += [(node.lineno, why) for why in match_text(value)]
+        if isinstance(node, ast.Call) and _name(node.func) == "expanduser" and node.args and _fold(node.args[0]) == "~":
+            out.append((node.lineno, '寫死 expanduser("~")'))
+    return out
+
+
 def scan_source(text, path="<snippet>"):
-    """回傳 [(行號, 原因)]：逐行文字比對寫死的家目錄與全域設定路徑。"""
+    """回傳 [(行號, 原因)]：逐行文字比對寫死的家目錄與全域設定路徑；.py 另以 AST 抓拼接組出的路徑。"""
     out = []
     for n, line in enumerate(text.splitlines(), 1):
         for why in match_text(line):
             out.append((n, why))
-    return out
+    if path == "<snippet>" or path.endswith(".py"):
+        out += _scan_ast(text, path)
+    return sorted(set(out))
 
 
 def scan_tree(root=ROOT):
