@@ -14,7 +14,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I 不含腳本目錄
@@ -57,8 +56,8 @@ BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def _default_run(cmd, env=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+def _default_run(cmd, env=None, stdin=None):
+    p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env={**os.environ, **(env or {})})
     # 成功時只回 stdout：gh 會在 stderr 印 hint（gh event listen…），混進去會讓 json.loads 失敗（#204）。
     # 失敗時才合併 stderr，供錯誤訊息使用。
@@ -111,7 +110,7 @@ def _is_escalation(body, task_hash):
 
 class LeadIO:
     def __init__(self, repo, gh_user, run=None, sleep=None, clock=None, merge_timeout=900, poll_s=10,
-                 verifier=None, fixer=None, cleaner=None, box=None, tmpdir=None):
+                 verifier=None, fixer=None, cleaner=None, box=None):
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
         self._sleep = sleep or time.sleep
@@ -119,7 +118,6 @@ class LeadIO:
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box   # 只留給呼叫端參考；lead 不回傳 coordinator（#371），完成與上報只寫到 forge
-        self._tmpdir = tmpdir
         self._env = None
         # 同一次工作（#216）：設了 branch 就只認 head 分支名等於它的 PR；ignore_prs 是已明確放棄的舊 PR 編號。
         # 沒設 branch 時維持舊行為（只看 Closes #n）。
@@ -138,8 +136,9 @@ class LeadIO:
             self._env = env
         return self._env
 
-    def _gh(self, *args, check=True):
-        rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]})
+    def _gh(self, *args, check=True, stdin=None):
+        kw = {"stdin": stdin} if stdin is not None else {}   # 只有送內文時才多傳 stdin（#390）
+        rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
         if check and rc != 0:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
         return rc, out
@@ -175,14 +174,8 @@ class LeadIO:
         return self._comment("pr", pr, body)
 
     def _comment(self, kind, n, body):
-        fd, path = tempfile.mkstemp(dir=self._tmpdir, suffix=".md")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(body)
-            _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", path)
-        finally:
-            if os.path.exists(path):
-                os.remove(path)
+        # 內文經 stdin（--body-file -）傳給 gh，不落地成暫存檔（#390：不用系統暫存區），也不放進參數列
+        _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body)
         return out.strip().splitlines()[-1] if out.strip() else ""
 
     def add_label(self, issue, label):

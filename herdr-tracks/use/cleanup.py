@@ -55,13 +55,14 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir, phase="all", merge_problems=()):
+         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None):
     """組出清理計畫（不執行任何東西）。agents／tabs 是 herdr 的 JSON 清單。
     closed_unmerged（#217）：PR 已關閉未合併時，明確加旗標且 tip_problems 為空才放行，worktree 以 --closed-unmerged 刪除。
     放棄 issue（#243）：尚無 PR（pr_state 為 NONE）同樣要明確加旗標並符合相同條件。
     phase（#243）：agents 只含 tab／pane 的關閉，rest 只含其餘項目（worktree、信任、位置表…），all 為全部；
     lead 在兩階段之間插入掛鉤（例如 docker 資源清理），所以順序是 agents → 掛鉤 → rest。
-    merge_problems（#372）：PR 已合併時 merge_problems() 的結果；非空就不刪 worktree 與分支（記為失敗並附原因），也不移除信任記錄，其餘照常。"""
+    merge_problems（#372）：PR 已合併時 merge_problems() 的結果；非空就不刪 worktree 與分支（記為失敗並附原因），也不移除信任記錄，其餘照常。
+    tmp_files（#390）：<box>/tmp 的檔名；本 issue 的 i<n>-* 執行期暫存殘留一併刪除，正在寫的清理留言（comment_out）除外。"""
     closing = False
     if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
@@ -159,6 +160,13 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
                               "paths": [f"{box}/{f}" for f in mine_files], "command": None})
         elif mine_files:
             skipped.append({"what": f"driver 檔案 i{issue}-*（{len(mine_files)} 個）", "reason": "issue 尚未關閉，保留 state 與 result 檔"})
+    if box and tmp_files:
+        tmp = os.path.join(box, "tmp")
+        live = os.path.abspath(comment_out) if comment_out else None
+        left = [os.path.join(tmp, f) for f in sorted(tmp_files)
+                if f.startswith(f"i{issue}-") and os.path.abspath(os.path.join(tmp, f)) != live]
+        if left:
+            items.append({"kind": "local_files", "id": tmp, "name": f"tmp/i{issue}-*", "paths": left, "command": None})
     if phase == "agents":
         items = [i for i in items if i["kind"] in ("tab", "pane")]
         skipped = tab_skipped + skipped
@@ -447,9 +455,11 @@ def main(argv=None):
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
     agents, tabs = collect(_json_run, a.machine)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
+    tmp = os.path.join(a.box, "tmp") if a.box else None
+    tmp_files = sorted(os.listdir(tmp)) if tmp and os.path.isdir(tmp) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
              a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase,
-             merge_problems=merged_problems)
+             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1

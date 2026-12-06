@@ -1186,7 +1186,9 @@ class Runner:
         raise lead_io.GhError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
 
     def cleanup(self, issue):
-        fd, out = tempfile.mkstemp(prefix="cleanup-", suffix=".md")
+        tmp = herdr_drive.tmp_dir(self.box)   # 工作區內（<ws>/.box/tmp），不用系統暫存區；殘留由 cleanup.py 清除（#390）
+        os.makedirs(tmp, exist_ok=True)
+        fd, out = tempfile.mkstemp(dir=tmp, prefix=f"i{issue}-cleanup-", suffix=".md")
         os.close(fd)
         try:
             # 已先關閉 agent（close_agents）就只做其餘項目，並把先前關閉的結果併入同一則清理留言；否則維持一次做完

@@ -26,13 +26,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from approval_prompt import parse_prompt  # noqa: E402  與 approvals.py 共用同一個核准提示辨識（#346）
 import team_layout  # noqa: E402
 
-BOX_DEFAULT = os.path.expanduser("~/.cache/herdr-tracks/agents")
-
-
 def default_box(ws=None):
-    """暫存（任務檔、結果檔、狀態檔）的預設位置（#211）：有 <ws> 就放 <ws>/.box（<ws> 本身不是 git 工作樹），
-    否則放使用者快取。絕不放在 src 或 worktree 之內，避免弄髒「只放預設分支」的 src。"""
-    return os.path.join(ws, ".box") if ws else BOX_DEFAULT
+    """暫存（任務檔、結果檔、狀態檔）的預設位置（#211）：<ws>/.box（<ws> 本身不是 git 工作樹）。
+    絕不放在 src 或 worktree 之內，避免弄髒「只放預設分支」的 src。沒有 <ws> 就丟 ValueError：
+    執行期暫存一律在工作區內，不退回家目錄快取（#390）。"""
+    if not ws:
+        raise ValueError("需要工作區（--ws 或 --box）：暫存一律放在 <ws>/.box，不放家目錄或系統暫存區（#390）")
+    return os.path.join(ws, ".box")
+
+
+def tmp_dir(box):
+    """執行期暫存檔的位置（#390）：<box>/tmp，即 <ws>/.box/tmp；不用系統暫存區。"""
+    return os.path.join(box, "tmp")
 
 
 def box_in_worktree(box):
@@ -470,7 +475,7 @@ def ensure_agent(a):
         role = _opt(a, "role") or team_layout.role_of_agent(a.name)
         if not role:
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
-        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or BOX_DEFAULT, workspace=a.workspace,
+        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None), workspace=a.workspace,
                                        machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))["pane_id"]
     else:
         target, direction = pick_pane(a.split_in)
@@ -520,7 +525,7 @@ def main():
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
     ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")
-    ap.add_argument("--box", default=BOX_DEFAULT)
+    ap.add_argument("--box", help="任務檔、結果檔、狀態檔目錄（必填，<ws>/.box；沒有家目錄備援，#211、#390）")
     ap.add_argument("--machine", help="herdr 已存 SSH machine 的 label；有值就在遠端執行 agent")
     ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 <user>@<host>（用 scp 同步 task／schema／結果）")
     ap.add_argument("--ssh-key", help="免密碼登入用的私鑰路徑")
@@ -538,6 +543,8 @@ def main():
             sys.exit("--machine 需搭配 --ssh-target 與 --remote-home")
         MACHINE = a.machine
         SSH.update(target=a.ssh_target, key=a.ssh_key, box=a.remote_box)
+    if not a.box:
+        sys.exit("需要 --box <ws>/.box：暫存一律放在工作區內，不放家目錄或系統暫存區（#390）")
     if box_in_worktree(a.box):
         print(f"警告：--box {a.box} 在 git 工作樹內，會弄髒 src 或 worktree（#211）；"
               f"請改用 <ws>/.box（herdr_drive.default_box）", file=sys.stderr)
