@@ -61,5 +61,31 @@ class RedAuthorGateTest(unittest.TestCase):
         self.assertEqual(status(res, "red_by_test_writer"), "skip")
 
 
+class BuilderTestFileGateTest(unittest.TestCase):
+    def test_builder_commit_touching_a_red_test_file_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(files=("src/a.py", "tests/test_a.py"))]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+
+    def test_refactor_commit_touching_a_red_test_file_fails(self):
+        ref = green(sha="c" * 40, subject="refactor(x): （REFACTOR）整理（#7）", files=("tests/test_a.py",),
+                    body="指令：\n  t\n\n整理前後測試：\n  綠到綠\n\n未改行為與測試檔：\n  確認\n\nGreen: " + G + "\n")
+        res = pr_gates.evaluate(snap([red(), green(), ref]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+
+    def test_builder_commits_outside_red_test_files_pass(self):
+        res = pr_gates.evaluate(snap([red(), green(files=("src/a.py", "tests/test_other.py"))]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+
+    def test_merge_commit_is_not_counted(self):
+        merge = green(sha="d" * 40, subject="Merge remote-tracking branch 'origin/agent' into feat/7-x",
+                      files=("tests/test_a.py",), body="")
+        res = pr_gates.evaluate(snap([red(), green(), merge]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+
+    def test_without_test_writer_accounts_the_gate_skips(self):
+        res = pr_gates.evaluate(snap([red(), green(files=("tests/test_a.py",))]))
+        self.assertEqual(status(res, "builder_no_red_test_change"), "skip")
+
+
 if __name__ == "__main__":
     unittest.main()
