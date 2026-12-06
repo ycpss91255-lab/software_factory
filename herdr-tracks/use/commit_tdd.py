@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))  # python -I 不含腳本目錄
@@ -70,15 +71,48 @@ def _issue_of(ws, wt):
     return first if first.isdigit() else None
 
 
+def _bad_record(why):
+    return Refused(f"身分記錄（<ws>/.herdr-tracks/identity/i<issue>-builder.json）{why}；不提交，請由 lead 重新啟動 builder")
+
+
 def recorded_identity(ws, wt):
-    """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。"""
+    """有身分記錄就回傳 (名稱, 信箱)；沒有記錄回傳 None。記錄壞掉、名稱或信箱不屬於記錄的帳號、
+    或帳號不是設定檔 [forge.accounts] builder，一律拒絕（不退回環境變數）。"""
     issue = _issue_of(ws, wt)
     path = record_path(ws, issue) if issue else None
     if not path or not os.path.lexists(path):
         return None
-    with open(path, encoding="utf-8") as f:
-        rec = json.load(f)
-    return identity({"GIT_AUTHOR_NAME": rec.get("name"), "GIT_AUTHOR_EMAIL": rec.get("email")})
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError) as e:
+        raise _bad_record(f"讀不到或不是 JSON（{type(e).__name__}）")
+    if not isinstance(rec, dict) or not all(isinstance(rec.get(k), str) and rec.get(k)
+                                             for k in ("login", "name", "email", "config")):
+        raise _bad_record("缺少 login、name、email 或 config")
+    login, name, email = rec["login"], rec["name"], rec["email"]
+    m = NOREPLY.match(email)
+    local = email.split("@", 1)[0].split("+", 1)[-1] if m else ""
+    if name != login or local != login:
+        raise _bad_record("的名稱或信箱不屬於記錄的帳號（信箱須為 <id>+<帳號>@users.noreply.github.com）")
+    try:
+        with open(rec["config"], "rb") as f:
+            cfg = tomllib.load(f)
+    except (OSError, ValueError) as e:
+        raise _bad_record(f"指向的設定檔讀不到或格式錯誤（{type(e).__name__}）")
+    builder = ((cfg.get("forge") or {}).get("accounts") or {}).get("builder")
+    if builder != login:
+        raise _bad_record("的帳號與設定檔 [forge.accounts] builder 不符")
+    return name, email
+
+
+def check_env(environ, name, email):
+    """環境變數只做一致性檢查（#408）：有設定就必須與記錄相同，不能以環境變數冒用其他帳號。"""
+    for k, want in (("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email),
+                    ("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)):
+        got = (environ.get(k) or "").strip()
+        if got and got != want:
+            raise Refused(f"環境變數 {k} 與身分記錄不符（不得以環境變數改用其他身分）；不提交")
 
 
 def ws_of(wt, run, env):
@@ -119,7 +153,10 @@ def commit(wt, msg_file, run, environ):
     env["GIT_TERMINAL_PROMPT"] = "0"
     ws = ws_of(wt, run, env)
     box = os.path.join(ws, ".box")
-    name, email = recorded_identity(ws, wt) or identity(environ)
+    rec = recorded_identity(ws, wt)
+    if rec:
+        check_env(environ, *rec)
+    name, email = rec or identity(environ)
     env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
     rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
