@@ -220,12 +220,12 @@ def is_agent(env=None):
     return environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false")
 
 
-def session(ws, inp, out, home=None, items=None, only=None, env=None):
+def session(ws, inp, out, home=None, items=None, only=None, env=None, config=None):
     """Guided TTY Q&A: ask question by question, preview what will be written and where, write only with consent. Returns {answered, skipped, written}."""
     if is_agent(env):
-        raise AgentRefused(tr("guided.agent", env=AGENT_ENV, command=answer_command(ws)))
+        raise AgentRefused(tr("guided.agent", env=AGENT_ENV, command=answer_command(ws, config)))
     if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise NotInteractive(tr("guided.not_tty", command=answer_command(ws)))
+        raise NotInteractive(tr("guided.not_tty", command=answer_command(ws, config)))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
@@ -307,7 +307,7 @@ def main(argv=None):
             else:
                 print(render_pending(ws, rows, answer_command(ws, a.config)))
             return code
-        res = session(ws, sys.stdin, sys.stdout, home=a.home, items=items)
+        res = session(ws, sys.stdin, sys.stdout, home=a.home, items=items, config=a.config)
     except init.InitError as e:
         print(f"guided: {e}", file=sys.stderr)
         return EXIT_REFUSED
