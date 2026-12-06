@@ -1,0 +1,101 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
+import _paths  # noqa: F401
+import no_comment_lint  # noqa: E402
+
+
+def new_file(path, text):
+    lines = text.splitlines()
+    head = f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n"
+    return head + "".join("+" + ln + "\n" for ln in lines)
+
+
+def run(path, text):
+    return no_comment_lint.check_diff(new_file(path, text), {path: text}.get)
+
+
+def kinds(found):
+    return sorted((v["line"], v["kind"]) for v in found)
+
+
+class PythonCommentTest(unittest.TestCase):
+    def test_added_hash_comment_fails(self):
+        self.assertEqual(kinds(run("a.py", "x = 1\n# 設定 x\ny = 2\n")), [(2, "comment")])
+
+    def test_hash_inside_string_is_not_a_comment(self):
+        self.assertEqual(run("a.py", 'x = "# 不是註解"\ny = f"{x}#"\n'), [])
+
+    def test_modified_line_with_comment_fails_but_context_comment_does_not(self):
+        text = "import os\n# 舊的說明\nx = 1  # 新說明\n"
+        diff = ("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,3 @@\n"
+                " import os\n # 舊的說明\n-x = 0\n+x = 1  # 新說明\n")
+        self.assertEqual(kinds(no_comment_lint.check_diff(diff, {"a.py": text}.get)), [(3, "comment")])
+
+    def test_deleted_comment_is_not_a_violation(self):
+        text = "x = 1\n"
+        diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,1 @@\n-# 說明\n x = 1\n"
+        self.assertEqual(no_comment_lint.check_diff(diff, {"a.py": text}.get), [])
+
+    def test_shebang_and_encoding_are_allowed(self):
+        self.assertEqual(run("a.py", "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nx = 1\n"), [])
+
+    def test_shebang_below_first_line_fails(self):
+        self.assertEqual(kinds(run("a.py", "x = 1\n#!/usr/bin/env python3\n")), [(2, "comment")])
+
+    def test_tool_markers_are_allowed(self):
+        text = ("import a  # noqa\nimport b  # noqa: E402\nimport c  # noqa: E402, F401\n"
+                "d = 1  # type: ignore\ne = 1  # type: ignore[attr-defined]\n"
+                "if d:  # pragma: no cover\n    pass\nf = 1  # noqa: E402  # type: ignore\n"
+                "g = 1  # env: linux, wsl\nh = 1  # env: python>=3.11\n")
+        self.assertEqual(run("a.py", text), [])
+
+    def test_non_python_files_are_ignored(self):
+        self.assertEqual(run("README.md", "# 標題\n"), [])
+
+    def test_unreadable_python_file_fails_closed(self):
+        diff = new_file("a.py", "x = 1\n")
+        self.assertEqual(kinds(no_comment_lint.check_diff(diff, {}.get)), [(0, "unreadable")])
+
+
+class PythonDocstringTest(unittest.TestCase):
+    def test_function_and_class_docstrings_fail(self):
+        text = 'def f():\n    """說明 f。"""\n    return 1\n\n\nclass C:\n    "說明 C"\n'
+        self.assertEqual(kinds(run("a.py", text)), [(2, "docstring"), (7, "docstring")])
+
+    def test_module_docstring_spanning_lines_fails_once(self):
+        self.assertEqual(kinds(run("a.py", '"""模組說明\n\n第二段。\n"""\nx = 1\n')), [(1, "docstring")])
+
+    def test_bare_string_statement_fails(self):
+        self.assertEqual(kinds(run("a.py", 'x = 1\nf"說明 {x}"\n')), [(2, "docstring")])
+
+    def test_string_values_and_arguments_pass(self):
+        text = 'x = """多行\n值"""\nprint(\n    "參數",\n)\n'
+        self.assertEqual(run("a.py", text), [])
+
+    def test_unparsable_python_fails_closed(self):
+        self.assertEqual(kinds(run("a.py", "def f(:\n")), [(1, "unparsable")])
+
+
+class BypassTest(unittest.TestCase):
+    def test_docstring_fails(self):
+        self.assertEqual(kinds(run("a.py", 'def f():\n    """回傳 1。"""\n    return 1\n')), [(2, "docstring")])
+
+    def test_trailing_comment_fails(self):
+        self.assertEqual(kinds(run("a.py", "x = 1  # 預設值\n")), [(1, "comment")])
+
+    def test_allowed_prefix_smuggling_fails(self):
+        for marker in ("# noqa: E402 載入 handoff", "# noqa 說明", "# type: ignore 因為型別",
+                       "# pragma: no cover 測不到", "# env: linux 只在這裡跑", "# env: 讀設定檔",
+                       "# noqa: E402  # 說明"):
+            with self.subTest(marker=marker):
+                self.assertEqual(kinds(run("a.py", f"x = 1  {marker}\n")), [(1, "comment")])
+
+    def test_encoding_lookalike_fails(self):
+        self.assertEqual(kinds(run("a.py", "# 這段 coding: utf-8 處理\nx = 1\n")), [(1, "comment")])
+
+
+if __name__ == "__main__":
+    unittest.main()
