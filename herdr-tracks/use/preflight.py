@@ -426,6 +426,30 @@ def check_roles(add, cfg):
             add(True, name, f"{kinds[a]} ≠ {kinds[b]}")
 
 
+def check_chain(add, cfg):
+    fix = "修正 [roles] 的 test_writers、acceptance、code_review、final_review（見 references/config.md）"
+    try:
+        builder = roles.load_roles(cfg)["coding"]
+        chain = roles.load_chain(cfg)
+        bad = {v[0]: v[2] for v in roles.check_chain_vendor(cfg)}
+    except ValueError as e:
+        add(False, "鏈路角色", str(e), fix)
+        return
+    name = "廠牌分離：final_review≠coding"
+    if "final_review" in bad:
+        add(False, name, f"final_review 與 coding 都是 {builder}（{bad['final_review']}），最後把關與 builder 的盲點會重疊",
+            f"在 [roles] 把 final_review 改成與 coding 不同廠牌的 agent（例：coding = \"codex\" 時 final_review = \"claude\"）")
+    else:
+        add(True, name, f"{chain['final_review']} ≠ {builder}")
+    name = "廠牌分離：test_writers≠coding"
+    writers = ", ".join(chain["test_writers"])
+    if "test_writers" in bad:
+        add(False, name, f"test_writers（{writers}）全都與 coding（{builder}，{bad['test_writers']}）同廠牌",
+            f"在 [roles] test_writers 加入至少一位與 coding 不同廠牌的 agent（例：[\"codex\", \"claude\"]）")
+    else:
+        add(True, name, f"{writers}；至少一位 ≠ {builder}")
+
+
 def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=None):
     """各 agent 對資料夾的信任（#160、#168）；唯讀。嚴格比對：只認該路徑本身有記錄，
     上層有記錄不算已信任（實測 claude 的信任不涵蓋子資料夾）。
@@ -675,6 +699,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     else:
         add(False, "herdr 已安裝", "", "安裝 herdr")
     check_roles(add, cfg)
+    check_chain(add, cfg)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
     src = os.path.join(os.path.expanduser(wsc["ws_dir"]), "src") if wsc.get("ws_dir") else REPO_ROOT
@@ -682,7 +707,11 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     check_global_skills(add, os.path.expanduser("~"))
     # agent CLIs
     try:   # 只檢查設定有寫到的 agent（加上 claude），名稱先正規化（#308）
-        need = {roles.canonical_agent(r, a) for r, a in (cfg.get("roles") or {}).items()} | {"claude"}
+        given = cfg.get("roles") or {}
+        writers = given.get("test_writers")
+        need = ({roles.canonical_agent(r, a) for r, a in given.items() if r != "test_writers"}
+                | {roles.canonical_agent("test_writers", a) for a in (writers if isinstance(writers, list) else [])}
+                | {"claude"})
     except ValueError:   # 已由 check_roles 列為 ✗；這裡只檢查一定會用到的 claude
         need = {"claude"}
     for k in sorted(need):

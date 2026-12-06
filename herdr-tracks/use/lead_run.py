@@ -1401,6 +1401,11 @@ def main(argv=None, run=None, home=None):
         print(json.dumps({"error": f"review 與 coding 同廠牌（#308）：{v}；請在設定檔 [roles] 改成不同廠牌的 agent"},
                          ensure_ascii=False))
         return 1
+    if resolved["chain_vendor_violations"]:
+        v = "、".join(f"{x[0]}≠{x[1]}（都是 {x[2]}）" for x in resolved["chain_vendor_violations"])
+        print(json.dumps({"error": f"鏈路角色與 builder 同廠牌（#414）：{v}；最後把關須與 coding 不同廠牌，test_writers 至少一位"
+                                   "與 coding 不同廠牌，請在設定檔 [roles] 修正"}, ensure_ascii=False))
+        return 1
     try:
         legacy = body_lint.legacy_config_problem(cfg)
         if legacy:

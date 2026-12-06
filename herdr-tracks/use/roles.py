@@ -151,6 +151,17 @@ def check_vendor(cfg):
     return [(a, b, VENDOR[roles[a]]) for a, b in VENDOR_SEPARATION if VENDOR[roles[a]] == VENDOR[roles[b]]]
 
 
+def check_chain_vendor(cfg):
+    builder = VENDOR[load_roles(cfg)["coding"]]
+    chain = load_chain(cfg)
+    out = []
+    if VENDOR[chain["final_review"]] == builder:
+        out.append(("final_review", "coding", builder))
+    if all(VENDOR[w] == builder for w in chain["test_writers"]):
+        out.append(("test_writers", "coding", builder))
+    return out
+
+
 def kind_for(role, roles):
     """角色 → herdr agent kind。"""
     if role not in roles:
@@ -323,6 +334,8 @@ def resolve_all(cfg):
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "vendor_violations": [list(v) for v in check_vendor(cfg)],
+        "chain": load_chain(cfg),
+        "chain_vendor_violations": [list(v) for v in check_chain_vendor(cfg)],
         "start_args": {k: start_args(k, "{name}") for k in AGENTS},
         "agent_settings": settings_for(cfg),
         "language": effective_language(cfg, ((cfg or {}).get("forge") or {}).get("repo")),
@@ -346,7 +359,7 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    return 1 if out["separation_violations"] or out["vendor_violations"] else 0
+    return 1 if out["separation_violations"] or out["vendor_violations"] or out["chain_vendor_violations"] else 0
 
 
 if __name__ == "__main__":
