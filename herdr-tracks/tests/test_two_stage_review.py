@@ -12,9 +12,12 @@ import roles  # noqa: E402
 import round_restart as rr  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 from test_lead_run import PASS_CHECKS, finding, make, ok  # noqa: E402
+import test_gate_fail_count as g  # noqa: E402
 from test_lead import FakeIO as LeadIO  # noqa: E402
+from test_lead_run import FakeDrive, FakeIO  # noqa: E402
 from test_round_restart_runner import Setup  # noqa: E402
 from test_stale_verdict import RUNNING, CachingDrive  # noqa: E402
+from test_tester_approvals import blocked  # noqa: E402
 from test_red_by_tester_chain import CHAIN  # noqa: E402
 
 TWO = json.loads(json.dumps(CHAIN))
@@ -266,6 +269,41 @@ class ResumeTest(unittest.TestCase):
         self.assertNotIn("i7-codex-review-spec-r2", called(s))
         self.assertIn("i7-codex-review-spec", drive.cached_hits)
         self.assertIsNone(second.merge_guard(7, None))
+
+
+class FinalApprovalTest(unittest.TestCase):
+    def test_final_reviewer_stopped_at_an_approval_prompt_gets_its_own_approve_cmd(self):
+        rc, out = blocked("/box/i7-claude-review-final.0123456789abcdef.result.json")
+        s = two_stage(final=((rc, json.loads(out)),))
+        with self.assertRaises(lead_run.Waiting) as cm:
+            s.r.verify(7)
+        w = cm.exception
+        fin = next(st for st in s.r.steps() if st["axis"] == rr.FINAL)
+        hits = [c for c in w.approve_cmds if f"--agent {fin['name']} " in c]
+        self.assertEqual(len(hits), 1, w.approve_cmds)
+        self.assertIn("--role reviewer", hits[0])
+        self.assertIn("--kind claude", hits[0])
+
+
+class FinalHandoffRedoTest(unittest.TestCase):
+    def test_bad_final_handoff_goes_back_to_that_rounds_final_reviewer(self):
+        bad = dict(g.TESTER, phase="review", role="reviewer")
+        d = FakeDrive()
+        d.on("review-final", ok(FINAL_PASS))
+        d.on("builder", ok({}))
+        tmp = _paths.tmpdir()
+        resolved = json.loads(json.dumps(TWO))
+        del resolved["accounts"]["test_writer"]
+        r, d, _ = make(tmp, drive=d, resolved=resolved, box=os.path.join(tmp, "box"),
+                       io=FakeIO(snap=g.snap(g.cmt(bad, author="fin-acct", prose="## final-r2 最後把關"))))
+        r.ctx.update(pr=12, built=True)
+        res = r.verify(7)
+        self.assertNotIn("blocker", res)
+        r.fix(7, res["feedback"])
+        self.assertEqual(called(type("S", (), {"drive": d})), ["i7-claude-review-final-r2"])
+        call = d.calls[-1]
+        self.assertEqual(call[call.index("--gh-user") + 1], "fin-acct")
+        self.assertIn("verdict", d.tasks["i7-claude-review-final-r2"][-1])
 
 
 if __name__ == "__main__":
