@@ -65,13 +65,19 @@ def record_path(ws, issue):
     return os.path.join(ws, ".herdr-tracks", "identity", f"i{issue}-builder.json")
 
 
-def write_record(ws, issue, login, name, email, config):
+ROLES = ("builder", "test_writer")
+
+
+def write_record(ws, issue, login, name, email, config, role=None):
     """lead_run 在啟動 builder 前寫入身分記錄（#408）；先寫暫存檔再改名，不留下半份記錄。"""
     path = record_path(ws, int(issue))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"login": login, "name": name, "email": email, "config": os.path.abspath(config)}, f, ensure_ascii=False)
+        rec = {"login": login, "name": name, "email": email, "config": os.path.abspath(config)}
+        if role:
+            rec["role"] = role
+        json.dump(rec, f, ensure_ascii=False)
     os.replace(tmp, path)
     return path
 
@@ -111,9 +117,12 @@ def recorded_identity(ws, wt):
             cfg = tomllib.load(f)
     except (OSError, ValueError) as e:
         raise _bad_record(f"指向的設定檔讀不到或格式錯誤（{type(e).__name__}）")
-    builder = ((cfg.get("forge") or {}).get("accounts") or {}).get("builder")
-    if builder != login:
-        raise _bad_record("的帳號與設定檔 [forge.accounts] builder 不符")
+    role = rec.get("role", "builder")
+    if role not in ROLES:
+        raise _bad_record(f"的角色 {role!r} 不可提交（只有 {'、'.join(ROLES)}）")
+    want = ((cfg.get("forge") or {}).get("accounts") or {}).get(role)
+    if want != login:
+        raise _bad_record(f"的帳號與設定檔 [forge.accounts] {role} 不符")
     return name, email
 
 
