@@ -2,6 +2,7 @@ import json
 import unittest
 
 import _paths  # noqa: F401
+import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 
 P1, P2, A, M = "1" * 40, "2" * 40, "a" * 40, "m" * 40
@@ -56,6 +57,32 @@ class SnapshotMergeParentsTest(unittest.TestCase):
         g.gh = gh
         m = lead_run.fetch_snapshot(g, "o/r", 3)["commits"][1]
         self.assertEqual(sorted(m["base_files"]), ["src/b.py", "tests/test_a.py", "tests/test_moved.py"])
+
+
+class CompareFailureTest(unittest.TestCase):
+    def snapshot_with_compare(self, compare):
+        g = G()
+        real = g.gh
+
+        def gh(*a):
+            return compare(a) if is_compare(a) else real(*a)
+
+        g.gh = gh
+        return lead_run.fetch_snapshot(g, "o/r", 3)
+
+    def test_compare_failure_leaves_base_files_unknown_instead_of_raising(self):
+        def boom(a):
+            raise lead_io.GhError(f"gh api repos/o/r/compare/{A}...{P2} 失敗：" + '{"url":"https://api.github.com/x","html_url":')
+
+        a, m = self.snapshot_with_compare(boom)["commits"]
+        self.assertEqual(m["parents"], [A, P2])
+        self.assertNotIn("base_files", m)
+        self.assertEqual(m["files"], [{"path": "tests/test_a.py", "additions": 0, "deletions": 0},
+                                      {"path": "src/b.py", "additions": 0, "deletions": 0}])
+
+    def test_unparsable_compare_output_leaves_base_files_unknown(self):
+        m = self.snapshot_with_compare(lambda a: '{"url":"https://api.github.com/x","html_url":')["commits"][1]
+        self.assertNotIn("base_files", m)
 
 
 if __name__ == "__main__":
