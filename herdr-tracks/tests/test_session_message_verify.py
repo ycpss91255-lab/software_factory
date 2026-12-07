@@ -67,3 +67,7 @@ class VerifyTest(unittest.TestCase):
         for kind in ("needs-coordinator", "needs-decision", "needs-info", "ready-for-human"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.verify(f"{kind} #7 {CMT}", forge=ForgeRead(label=kind)), 0)
+
+    def test_accepts_cross_issue_to_other_lead(self):
+        forge = ForgeRead(label="in-progress")
+        self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="i9-claude-lead", forge=forge), 0)
