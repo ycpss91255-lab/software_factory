@@ -117,3 +117,7 @@ class HomePathTest(unittest.TestCase):
     def test_scan_continues_after_format_attribute_error(self):
         source = 'p = "{0.x}".format("a")\nq = "~/" + ".claude"'
         self.assertEqual(self.scan(source, ".py"), [2])
+
+    def test_scan_continues_after_format_index_type_error(self):
+        source = 'p = "{0[x]}".format("a")\nq = "~/" + ".codex"'
+        self.assertEqual(self.scan(source, ".py"), [2])
