@@ -279,6 +279,25 @@ class MinRowsTest(Base):
         self.assertIn("error", json.loads(buf.getvalue()))
         self.assertEqual(self.fh.split_calls(), [])
 
+    def test_swaps_keep_agent_names_and_slot_table_bound_to_the_same_agent(self):
+        p = self.pilot8()
+        names = {k: f"i7-codex-{k.replace('#', '-')}" for k in p}
+        for k, q in p.items():
+            self.fh.add_agent(names[k], q)
+        tl.retire_slot("i7", "tester", self.box, run=self.fh)
+        n = len(self.fh.calls)
+        self.ens("tester")
+        self.assertTrue([c for c in self.fh.calls[n:] if c[:2] == ["pane", "swap"]])
+        agents = {a["name"]: a["pane_id"] for a in self.fh.agents}
+        slots = self.table()["slots"]
+        for k in p:
+            if k != "tester":
+                self.assertEqual(agents[names[k]], p[k], k)
+                self.assertEqual(slots[k], p[k], k)
+        r = self.fh.rects(self.tid())[0]
+        order = sorted((q for q in slots.values() if q != slots["lead"]), key=lambda q: (r[q]["y"], r[q]["x"]))
+        self.assertEqual(order, [slots[k] for k in self.table()["column"]])
+
     def test_overflow_keeps_agents_alive(self):
         p = self.pilot8()
         self.assertEqual(sorted(self.fh._leaves(self.fh.tabs[self.tid()]["root"])), sorted(p.values()))
