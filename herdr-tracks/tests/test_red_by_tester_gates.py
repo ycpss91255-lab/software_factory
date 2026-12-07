@@ -79,6 +79,8 @@ class BuilderTestFileGateTest(unittest.TestCase):
     def test_merge_commit_is_not_counted(self):
         merge = green(sha="d" * 40, subject="Merge remote-tracking branch 'origin/agent' into feat/7-x",
                       files=("tests/test_a.py",), body="")
+        merge["parents"] = [G, "f" * 40]
+        merge["base_files"] = ["tests/test_a.py"]
         res = pr_gates.evaluate(snap([red(), green(), merge]), CFG)
         self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
 
