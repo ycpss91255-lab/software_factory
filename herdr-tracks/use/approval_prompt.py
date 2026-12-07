@@ -11,6 +11,8 @@ _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
 _PATH_START = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/])")
 _END = re.compile(r"^\s*(?:Press enter|Description:)")
 _PIPEFAIL_LINE = re.compile(r"^\s*set\s+-o\s+pipefail\s*$")
+_HEADER = re.compile(r"^\s*•\s+(?:Added|Edited|Deleted)\s+(\S.*)$")
+_COUNTS = re.compile(r"\s*\(\+\d+\s*-\d+\)\s*$")
 _DOLLAR = re.compile(r"^\s*\$\s+")
 _COLLAPSED = re.compile(r"^\s*\[(?:…|\.\.\.)\s*\d+\s+lines?\]")
 
@@ -24,27 +26,58 @@ def _collapsed(lines):
     return False
 
 
-def _edit_paths(lines):
-    out, seen = [], False
+def _header_paths(lines):
+    out = set()
+    for i, ln in enumerate(lines):
+        m = _HEADER.match(ln)
+        if not m:
+            continue
+        text, j = m.group(1).strip(), i + 1
+        while not _COUNTS.search(text) and j < min(len(lines), i + 5) and lines[j].strip() \
+                and not _HEADER.match(lines[j]):
+            text += lines[j].strip()
+            j += 1
+        if _COUNTS.search(text):
+            out.add(re.sub(r"\s+", "", _COUNTS.sub("", text)))
+    return out
+
+
+def _edit_paths(lines, known=frozenset()):
+    items, seen = [], False
     for ln in lines:
         m = _DEST.match(ln)
         if not seen:
             if m:
                 seen = True
                 if m.group(1).strip():
-                    out.append(m.group(1).strip())
+                    items.append([(m.group(1).strip(), False)])
             continue
         s = ln.strip()
         if not s:
-            if out:
+            if items:
                 break
             continue
         if _OPTION.match(ln) or _END.match(ln):
             break
-        if out and not _PATH_START.match(s):
-            out[-1] += s
+        if items and not _PATH_START.match(s):
+            items[-1].append((s, False))
+        elif items and any(k.startswith("".join(t for t, _ in items[-1]) + s) for k in known):
+            items[-1].append((s, True))
         else:
-            out.append(s)
+            items.append([(s, False)])
+    out = []
+    for item in items:
+        whole = "".join(t for t, _ in item)
+        if whole in known or not any(slash for _, slash in item):
+            out.append(whole)
+            continue
+        cur = ""
+        for t, slash in item:
+            if slash:
+                out.append(cur)
+                cur = ""
+            cur += t
+        out.append(cur)
     return out
 
 
@@ -103,7 +136,7 @@ def parse_prompt(screen):
             rest = lines[i + k:]
             if _collapsed(rest):
                 return {"type": "edit", "paths": [], "collapsed": True}
-            return {"type": "edit", "paths": _edit_paths(rest)}
+            return {"type": "edit", "paths": _edit_paths(rest, _header_paths(lines[:i]))}
         k = _question(lines, i, _CODEX_Q)
         if k:
             block = _command_block(lines[i + k:])
