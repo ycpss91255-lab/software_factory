@@ -231,6 +231,9 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         if v == "deny":
             return "reject", why or "政策禁止", ("policy" if rule == "policy" else "contract"), rule
         return "escalate", why, "major", rule
+    if t == "edit" and prompt.get("collapsed"):
+        return "escalate", ("codex 的檔案編輯提示被收合，暫時 zoom 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
+                            "把該 pane 調高（至少 11 行）或取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "edit":
         return _classify_edit(pol, role, prompt.get("paths") or [], ctx, cwd)
     if t == "read_outside":
@@ -294,8 +297,19 @@ def _read_screen(herdr, pane):
     return text
 
 
+def _tab_zoomed(herdr, pane):
+    r = herdr("pane", "layout", "--pane", pane)
+    zoomed = ((r.get("result") or {}).get("layout") or {}).get("zoomed") if isinstance(r, dict) else None
+    return zoomed is not False
+
+
 def _expand_collapsed(herdr, pane):
-    herdr("pane", "zoom", pane, "--on")
+    try:
+        if _tab_zoomed(herdr, pane):
+            return None
+        herdr("pane", "zoom", pane, "--on")
+    except Exception:  # noqa: BLE001
+        return None
     try:
         for _ in range(ZOOM_TRIES):
             _sleep(ZOOM_WAIT_S)
@@ -304,7 +318,10 @@ def _expand_collapsed(herdr, pane):
                 return p
         return None
     finally:
-        herdr("pane", "zoom", pane, "--off")
+        try:
+            herdr("pane", "zoom", pane, "--off")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
