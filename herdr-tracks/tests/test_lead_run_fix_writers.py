@@ -1,0 +1,170 @@
+import os
+import unittest
+
+import _paths  # noqa: F401
+import round_restart as rr  # noqa: E402
+from test_lead_run import GOOD_BUILD, make, ok  # noqa: E402
+from test_lead_run_retire_writers import Base  # noqa: E402
+from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names  # noqa: E402
+
+PR = 533
+FEEDBACK = ("分支沒有新的紅燈 commit：test-writer-r3 沒有 state 與結果檔，似乎沒有實際執行；"
+            "herdr-tracks/tests/test_home_paths.py：matching_lines／constant_text 仍漏報相鄰字串字面值")
+FIX = "由 test_writer 補上相鄰字串字面值的回歸案例，並讓掃描辨識解析器合併後的字串。"
+FIRST = ("coordinator 決定（2026-12-08）\n\n決定：依 #566 重跑：重新建立第 2 輪寫測試 tester\n\n"
+         "[decision:coordinator-e1ac6ecfb3]\n")
+SECOND = ("coordinator 決定（2026-12-08）\n\n決定：依 #514 重開寫測試輪次，補相鄰字串字面值的紅燈樣本\n\n"
+          "[decision:coordinator-7c1d00aa42]\n")
+
+
+def agent(axis, rnd):
+    suffix = "" if rnd == 1 else f"-r{rnd}"
+    return {"id": f"{axis}-r{rnd}", "name": f"i7-claude-review-{axis}{suffix}"}
+
+
+def pilot_b_state(hold=None):
+    rounds = {}
+    for k in (1, 2, 3):
+        rounds[str(k)] = {"started": 100.0 + k, "restarted": True, "pr": PR, "head": "29c61bc6cc37cf5a7145d5693e13e3f0d604e054",
+                          "patch_id": "e1a2ec72d11e0a22b0a00bbafd132c3b92a9c08e",
+                          "agents": {a: agent(a, k) for a in ("spec", "standards", "tester")}, "retired": []}
+    rounds["3"].update(stages={"code_review": "return"},
+                       verdict={"review": "return", "feedback": FIX, "suggestions": [], "pre_existing": []},
+                       fix={"feedback": FIX, "done": False})
+    st = {"branch": "feat/7-demo", "writers_done": 1, "rounds": rounds, "fix_rounds": 1, "writer_cycle": 2,
+          "writer_feedback": FEEDBACK}
+    if hold:
+        st["tests_wrong_hold"] = hold
+    return st
+
+
+class PrIO(RecordsIO):
+    def __init__(self):
+        super().__init__()
+        self.branch = None
+
+    def pr_state(self, issue):
+        return {"number": PR, "state": "OPEN", "headRefOid": "29c61bc6cc37", "headRefName": self.branch}
+
+    def issue_comments(self, issue):
+        return [r["body"] for r in self.records]
+
+
+class PilotBRerunTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.box = os.path.join(self.tmp, "box")
+        self.io = PrIO()
+
+    def rerun(self, builder=None):
+        d = chain_drive(builder=builder)
+        r, d, _ = make(self.tmp, drive=d, resolved=CHAIN, io=self.io)
+        r.bind(self.io)
+        self.assertEqual(r.resume_state(7), {"stage": "verify"})
+        res = r.verify(7)
+        return r, d, res
+
+    def seed(self, hold_on_first=False):
+        self.io.records.append({"author": "lead-acct", "body": FIRST})
+        hold = None
+        if hold_on_first:
+            r, _, _ = make(self.tmp, resolved=CHAIN, io=self.io)
+            hold = {"cycle": 2, "decision": rr.decision_key(r.owner_decisions())}
+        os.makedirs(self.box, exist_ok=True)
+        rr.update_state(self.box, 7, **pilot_b_state(hold))
+
+    def test_pilot_b_rerun_runs_the_unfinished_writer_cycle_before_the_fix_builder(self):
+        self.seed()
+        _, d, _ = self.rerun()
+        order = names(d)
+        self.assertIn("i7-codex-test-writer-r3", order)
+        self.assertLess(order.index("i7-claude-test-writer-r4"), order.index("i7-codex-builder"))
+        self.assertIn("matching_lines", d.tasks["i7-codex-test-writer-r3"][0])
+
+    def test_pilot_b_rerun_records_the_cycle_as_done(self):
+        self.seed()
+        self.rerun()
+        self.assertEqual(rr.read_state(self.box, 7).get("writers_done"), 2)
+
+
+    def writers(self, d):
+        return [n for n in names(d) if "test-writer" in n]
+
+    def test_pilot_b_new_decision_reopens_the_writers_before_the_fix_builder(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, _ = self.rerun()
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6"])
+        self.assertLess(names(d).index("i7-claude-test-writer-r6"), names(d).index("i7-codex-builder"))
+        task = d.tasks["i7-codex-test-writer-r5"][0]
+        self.assertIn("補相鄰字串字面值的紅燈樣本", task)
+        self.assertIn("matching_lines", task)
+
+    def test_pilot_b_reopen_resets_the_strike_count(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        r, d, _ = self.rerun()
+        st = rr.read_state(self.box, 7)
+        self.assertEqual((st.get("writer_cycle"), st.get("writer_base"), st.get("writers_done")), (3, 3, 3))
+        self.assertIsNone(st.get("tests_wrong_hold"))
+        self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", d.tasks["i7-codex-builder"][0])
+
+
+    def test_reopen_without_a_pending_fix_still_sends_the_builder_after_the_writers(self):
+        self.seed(hold_on_first=True)
+        st = rr.read_state(self.box, 7)
+        st["rounds"]["3"]["fix"]["done"] = True
+        rr.update_state(self.box, 7, rounds=st["rounds"])
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, _ = self.rerun()
+        order = names(d)
+        self.assertIn("i7-codex-builder", order)
+        self.assertLess(order.index("i7-claude-test-writer-r6"), order.index("i7-codex-builder"))
+
+    def wrong(self):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["仍漏報 Path 斜線運算"]))
+
+    def test_pilot_b_tests_wrong_after_the_reopen_goes_back_to_the_writers_once(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, res = self.rerun([self.wrong(), ok(GOOD_BUILD)])
+        self.assertNotIn("回報測試有誤", res.get("blocker") or "", res)
+        self.assertEqual(names(d).count("i7-codex-builder"), 2)
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6",
+                                           "i7-codex-test-writer-r7", "i7-claude-test-writer-r8"])
+
+    def test_bypass_finished_writer_cycle_on_rerun_goes_to_the_fix_builder_only(self):
+        self.seed()
+        rr.update_state(self.box, 7, writers_done=2)
+        _, d, _ = self.rerun()
+        self.assertEqual(self.writers(d), [])
+        self.assertIn("i7-codex-builder", names(d))
+
+    def test_bypass_rerun_without_a_new_decision_does_not_reopen_and_escalates(self):
+        self.seed(hold_on_first=True)
+        rr.update_state(self.box, 7, writers_done=2)
+        _, d, res = self.rerun([self.wrong()])
+        self.assertEqual(self.writers(d), [])
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertEqual(rr.read_state(self.box, 7).get("writer_cycle"), 2)
+
+
+class PilotBLayoutTest(Base):
+    def test_pilot_b_184x54_fix_round_writer_gets_a_slot_beside_the_round_three_reviewers(self):
+        self.seed(("builder", "reviewer-spec", "reviewer-standards", "tester"))
+        state = pilot_b_state()
+        state["rounds"]["3"]["pr"] = 12
+        rr.update_state(self.box, 7, **state)
+        r = self.runner()
+        r.ctx.update(pr=12, built=True, round=1)
+        res = r.verify(7)
+        self.assertNotIn("寫測試的 tester", res.get("blocker") or "", res)
+        self.assertNotIn("未建立", self.log())
+        self.assertIn("收掉已完成的 tester#4", self.log())
+        self.assertIn("收掉已完成的 tester#5", self.log())
+        self.assertIn("i7-codex-builder", self.drive.slots_at)
+        self.assertIn("reviewer-spec", self.drive.slots_at["i7-codex-builder"])
+
+
+if __name__ == "__main__":
+    unittest.main()
