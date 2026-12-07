@@ -117,6 +117,17 @@ class CheckoutTests(unittest.TestCase):
         self.assertIn("HEAD", output)
 
 
+class BranchBaseTests(unittest.TestCase):
+    def test_branch_without_base_is_refused_before_any_command(self):
+        def run_command(cmd):
+            self.fail(f"沒有 --base 時不應執行任何指令：{cmd[0]}")
+
+        with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as exit_status:
+            accept(["--branch", "topic"], run_command)
+        self.assertEqual(exit_status.exception.code, 2)
+        self.assertIn("--base", error.getvalue())
+
+
 class ResultTests(unittest.TestCase):
     def assert_successful_scan(self, argv, checkout, expected_range, subject="驗收測試"):
         scanned = []
