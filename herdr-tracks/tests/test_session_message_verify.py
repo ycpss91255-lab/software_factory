@@ -71,3 +71,8 @@ class VerifyTest(unittest.TestCase):
     def test_accepts_cross_issue_to_other_lead(self):
         forge = ForgeRead(label="in-progress")
         self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="i9-claude-lead", forge=forge), 0)
+
+    def test_rejects_recipient_outside_coordinator_and_leads(self):
+        for recipient in ("i9-codex-builder", "user", "other-main"):
+            with self.subTest(recipient=recipient):
+                self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient=recipient), 1)
