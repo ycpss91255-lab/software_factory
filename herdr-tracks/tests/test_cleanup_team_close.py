@@ -37,7 +37,8 @@ class NoPrTest(unittest.TestCase):
     def test_no_local_branch_is_fine_when_there_is_no_pr(self):
         git = FakeGit(local="")
         self.assertEqual(cleanup.check_closed_unmerged("<ws>", "feat/7-demo", git, isdir=lambda p: False, no_pr=True), [])
-        self.assertTrue(cleanup.check_closed_unmerged("<ws>", "feat/7-demo", git, isdir=lambda p: False))
+        self.assertEqual(cleanup.check_closed_unmerged("<ws>", "feat/7-demo", git, isdir=lambda p: False), [])
+        self.assertTrue(cleanup.check_closed_unmerged("<ws>", "feat/7-demo", git, isdir=lambda p: True))
 
     def test_unpushed_branch_without_pr_is_still_refused(self):
         probs = cleanup.check_closed_unmerged("<ws>", "feat/7-demo", FakeGit(remote=""), isdir=lambda p: False, no_pr=True)

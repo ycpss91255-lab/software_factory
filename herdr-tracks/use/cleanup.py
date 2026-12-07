@@ -53,7 +53,7 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None):
+         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None, branch_gone=False):
     closing = False
     if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
@@ -97,7 +97,9 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     else:
         wt_cmd = ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])
     blocked = "；".join(merge_problems) if not closing and merge_problems else ""
-    if blocked:
+    if closing and branch_gone:
+        skipped.append({"what": f"本機 worktree 與分支（{branch}）", "reason": "本機已沒有該分支與 worktree，不需刪除"})
+    elif blocked:
         items.append({"kind": "worktree", "id": branch, "name": branch, "command": None, "blocked": f"不刪除：{blocked}"})
         if trust_script:
             skipped.append({"what": f"資料夾信任記錄（{branch}）", "reason": "worktree 未刪除，保留信任記錄"})
@@ -212,14 +214,23 @@ def _in_remote_base(src, tip, base, run):
     return rc == 0
 
 
+def _local_tip(ws, branch, run):
+    rc, local = run(["git", "-C", f"{ws}/src", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
+    return local.strip() if rc == 0 else ""
+
+
+def local_branch_gone(ws, branch, run, isdir=os.path.isdir):
+    return not _local_tip(ws, branch, run) and not isdir(wtlayout.locate(ws, branch, isdir=isdir))
+
+
 def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, base=None):
     src = f"{ws}/src"
     problems = []
-    rc, local = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
-    local = local.strip() if rc == 0 else ""
+    local = _local_tip(ws, branch, run)
+    wt = wtlayout.locate(ws, branch, isdir=isdir)
     if not local:
-        if not no_pr:
-            problems.append(f"找不到本機分支 {branch}")
+        if not no_pr and isdir(wt):
+            problems.append(f"找不到本機分支 {branch}，但 worktree 還在（可能是分離 HEAD），無法確認提交已推送")
     else:
         rc, out = run(["git", "-C", src, "ls-remote", "--heads", "origin", branch])
         remote = next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [f"refs/heads/{branch}"]), "") if rc == 0 else ""
@@ -227,7 +238,6 @@ def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, bas
             problems.append("查不到遠端分支（無法確認本機 tip 已推送）")
         elif remote != local and not _in_remote_base(src, local, base, run):
             problems.append("本機 tip 不在遠端（遠端沒有同名分支，或 tip 不同）；請先推送，或確認不需要這些提交")
-    wt = wtlayout.locate(ws, branch, isdir=isdir)
     if isdir(wt):
         rc, st = run(["git", "-C", wt, "status", "--porcelain"])
         if rc != 0:
@@ -448,8 +458,10 @@ def main(argv=None):
         pr = {"state": "NONE", "headRefOid": ""}
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    closing = a.closed_unmerged and pr["state"] in ("CLOSED", "NONE")
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
-                if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
+                if closing else ())
+    gone = closing and local_branch_gone(a.ws, a.branch, _step_run)
     merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
     try:
@@ -462,7 +474,7 @@ def main(argv=None):
     tmp_files = sorted(os.listdir(tmp)) if tmp and os.path.isdir(tmp) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
              a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase,
-             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out)
+             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out, branch_gone=gone)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1

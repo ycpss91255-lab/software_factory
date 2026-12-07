@@ -39,8 +39,9 @@ PR 關閉但未合併（例如決定改用乾淨分支重做）時，worktree �
 - 該 PR 的狀態是 `CLOSED`（開著的 PR 即使加旗標也拒絕；已合併的照一般流程，不需要旗標）
 - 本機分支 tip 已在遠端：`git ls-remote --heads origin <分支>` 的 tip 等於本機 tip；或本機 tip 已包含在遠端 base 分支（`git merge-base --is-ancestor <tip> origin/<base>`，base 取 PR 的目標分支，尚無 PR 時取 `origin/HEAD`），例如沒有自己 commit 的空分支（#446）。查不到遠端、取不到 base，或 tip 有任何不在遠端的 commit，都視為不符，不猜
 - worktree 沒有未提交內容（`git status --porcelain` 為空）
+- 本機分支已不存在時：worktree 資料夾也不存在就沒有可遺失的內容，放行；worktree 還在（例如分離 HEAD）就拒絕（#505）
 
-任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（唯一用 `branch -D` 的情形，prune 自己仍檢查未提交與未推送），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
+任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（唯一用 `branch -D` 的情形，prune 自己仍檢查未提交與未推送）；本機分支與 worktree 都已不存在時不執行 prune，該項列為未清理並說明不需刪除（#505），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
 
 ```bash
 python3 -I use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged            # 先 dry-run
