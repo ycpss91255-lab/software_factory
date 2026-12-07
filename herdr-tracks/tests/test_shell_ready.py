@@ -170,6 +170,13 @@ class DriveStderrTest(unittest.TestCase):
         self.assertIn('File "~/ws/herdr_drive.py"', msg)
         self.assertIn("timed out waiting for agent startup", msg)
 
+    def test_drive_error_message_masks_home_path(self):
+        for exc in (lead_run.DriveFailed, lead_run.WorkerNeedsHuman):
+            msg = str(exc("讀不到 /ho" + "me/alice/ws/.box/i7.task.md；token " + self.TOKEN))
+            self.assertNotIn("/ho" + "me/alice", msg)
+            self.assertNotIn(self.TOKEN, msg)
+            self.assertIn("讀不到 ~/ws/.box/i7.task.md", msg)
+
     def test_two_tuple_drive_still_supported(self):
         with self.assertRaises(lead_run.DriveFailed) as cm:
             lead_run.Runner.parse_drive(1, "not json")
