@@ -281,10 +281,20 @@ def _step(name, fn, incomplete):
         return None
 
 
+def _redacted(v):
+    if isinstance(v, str):
+        return herdr_drive.redact(v)
+    if isinstance(v, dict):
+        return {k: _redacted(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_redacted(x) for x in v]
+    return v
+
+
 def _escalate(issue, io, escalation):
     incomplete = []
     url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
-    e = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
+    e = _redacted(report.fill_escalation_defaults({**escalation, "issue": issue, "url": url}))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
     try:
