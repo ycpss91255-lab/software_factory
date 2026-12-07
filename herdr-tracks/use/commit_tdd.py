@@ -211,7 +211,7 @@ def commit(wt, msg_file, run, environ):
 def test_writer_scope(wt, msg, run, env):
     if commit_lint.kind(msg) != "red":
         raise Refused("寫測試的 tester 只提交紅燈 commit（test(<範圍>): red — …），綠燈與整理由 builder 提交（#426）")
-    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only"], env=env)
+    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
     bad = [p for p in out.splitlines() if p.strip() and not pr_gates.TEST_RX.search(p.strip())]
