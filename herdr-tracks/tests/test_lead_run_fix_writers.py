@@ -86,5 +86,28 @@ class PilotBRerunTest(unittest.TestCase):
         self.assertEqual(rr.read_state(self.box, 7).get("writers_done"), 2)
 
 
+    def writers(self, d):
+        return [n for n in names(d) if "test-writer" in n]
+
+    def test_pilot_b_new_decision_reopens_the_writers_before_the_fix_builder(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, _ = self.rerun()
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6"])
+        self.assertLess(names(d).index("i7-claude-test-writer-r6"), names(d).index("i7-codex-builder"))
+        task = d.tasks["i7-codex-test-writer-r5"][0]
+        self.assertIn("補相鄰字串字面值的紅燈樣本", task)
+        self.assertIn("matching_lines", task)
+
+    def test_pilot_b_reopen_resets_the_strike_count(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        r, d, _ = self.rerun()
+        st = rr.read_state(self.box, 7)
+        self.assertEqual((st.get("writer_cycle"), st.get("writer_base"), st.get("writers_done")), (3, 3, 3))
+        self.assertIsNone(st.get("tests_wrong_hold"))
+        self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", d.tasks["i7-codex-builder"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
