@@ -48,6 +48,28 @@ def allowed(comment, line, markers, encoding=False):
     return bool(parts) and all(any(m.fullmatch(p) for m in markers) for p in parts)
 
 
+GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+OCTAL = re.compile(r"[0-3][0-7]{2}")
+
+
+def git_path(p):
+    if len(p) < 2 or p[0] != '"' or p[-1] != '"':
+        return p
+    body, out, i = p[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and OCTAL.match(body, i + 1):
+            out.append(int(body[i + 1:i + 4], 8))
+            i += 4
+        elif c == "\\" and body[i + 1:i + 2] in GIT_ESCAPES:
+            out.append(GIT_ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            out += c.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
 def added_lines(diff):
     out, path, new, old_left, new_left = {}, None, 0, 0, 0
     for raw in (diff or "").splitlines():
@@ -72,7 +94,7 @@ def added_lines(diff):
         elif raw.startswith("diff --git "):
             path = None
         elif raw.startswith("+++ "):
-            p = raw[4:].strip()
+            p = git_path(raw[4:].strip())
             path = None if p == "/dev/null" else (p[2:] if p.startswith("b/") else p)
     return out
 
