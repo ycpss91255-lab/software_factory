@@ -429,8 +429,16 @@ def marker_cmd(marker, remote=False):
 
 def wait_shell_ready(call, pane, init_cmd, close=True):
     call("pane", "wait-output", pane, "--regex", r"\S", "--source", "visible", "--timeout", str(SHELL_PROMPT_TIMEOUT_MS))
+    _run_until_marker(call, pane, init_cmd, close)
+
+
+def settle_shell(call, pane, remote=False, close=True):
+    _run_until_marker(call, pane, lambda m: marker_cmd(m, remote), close)
+
+
+def _run_until_marker(call, pane, line, close):
     marker = ready_marker()
-    sent = call("pane", "run", pane, init_cmd(marker))
+    sent = call("pane", "run", pane, line(marker))
     if isinstance(sent, dict) and "error" in sent:
         raise RuntimeError(f"herdr pane run 失敗：{sent['error']}")
     got = call("pane", "wait-output", pane, "--match", marker, "--source", "visible",
@@ -460,22 +468,29 @@ _RETRYABLE_TEXT = re.compile(r"failed to connect|not running or cannot be reache
 _PANE_BUSY_TEXT = re.compile(r"is not an available shell", re.I)
 
 
+def _pane_busy(text):
+    code = herdr_code(text)
+    return code == PANE_BUSY_CODE or (not code and bool(_PANE_BUSY_TEXT.search(text)))
+
+
 def start_retryable(text, new_pane=False):
     if "not_ready" in text or "blocked during startup" in text:
         return False
-    code = herdr_code(text)
-    if code == PANE_BUSY_CODE or (not code and _PANE_BUSY_TEXT.search(text)):
+    if _pane_busy(text):
         return new_pane
+    code = herdr_code(text)
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None):
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
             if attempt == START_ATTEMPTS or not start_retryable(str(e), new_pane):
                 raise
+            if settle is not None and _pane_busy(str(e)):
+                settle()
         (sleep or time.sleep)(START_RETRY_S)
         if exists is not None and exists():
             return None
@@ -512,7 +527,8 @@ def ensure_agent(a):
                                        "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
                                                          getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
                                                          shell_guard=guards[1], settings_file=settings_file)),
-                         new_pane=new_pane, exists=lambda: agent_status(a.name) is not None)
+                         new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
+                         settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE)))
         return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
