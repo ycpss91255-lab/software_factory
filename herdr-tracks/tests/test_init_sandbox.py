@@ -209,7 +209,7 @@ class FlagBypassTest(Base):
         with mock.patch.dict(os.environ, {"HERDR_TRACKS_AGENT": ""}), mock.patch("sys.stdout", new=io.StringIO()):
             rc = init.main(["--ws", self.ws, "--home", self.home, "--only", NAME, "--apply", "--yes"])
         self.assertFalse(self.record())
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 3)
 
     def test_agent_environment_refuses_the_flags(self):
         with mock.patch.dict(os.environ, {"HERDR_TRACKS_AGENT": "builder"}), mock.patch("sys.stderr", new=io.StringIO()):

@@ -601,7 +601,7 @@ def main(argv=None):
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
-            return exit_code(plan, pending=("conflict",))
+            return exit_code(plan)
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
             res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options, config=a.config)
             return res["code"]

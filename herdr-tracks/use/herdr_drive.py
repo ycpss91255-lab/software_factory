@@ -486,18 +486,50 @@ def start_retryable(text, new_pane=False):
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None):
+def idle_shell(info):
+    pi = (info.get("result") or {}).get("process_info") if isinstance(info, dict) else None
+    if not isinstance(pi, dict):
+        return False
+    fg = pi.get("foreground_processes")
+    if not isinstance(fg, list) or not all(isinstance(p, dict) for p in fg):
+        return False
+    shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
+    return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
+
+
+def process_info(call, pane):
+    return call("pane", "process-info", "--pane", pane)
+
+
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, idle=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
-            if attempt == START_ATTEMPTS or not start_retryable(str(e), new_pane):
+            owned = new_pane or (idle is not None and _pane_busy(str(e)) and idle())
+            if attempt == START_ATTEMPTS or not start_retryable(str(e), owned):
                 raise
             if settle is not None and _pane_busy(str(e)):
                 settle()
         (sleep or time.sleep)(START_RETRY_S)
         if exists is not None and exists():
             return None
+
+
+SUPERSEDE_TRIES = 10
+SUPERSEDE_WAIT_S = 1
+
+
+def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
+    import approvals
+    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name, role, audit_file)
+    if p is None:
+        return None
+    for _ in range(SUPERSEDE_TRIES):
+        (sleep or time.sleep)(SUPERSEDE_WAIT_S)
+        if agent_status(name) != "blocked":
+            break
+    return p
 
 
 def ensure_agent(a):
@@ -532,7 +564,9 @@ def ensure_agent(a):
                                                          getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
                                                          shell_guard=guards[1], settings_file=settings_file)),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
-                         settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE)))
+                         settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
+                                                     close=new_pane),
+                         idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
         return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
@@ -569,6 +603,7 @@ def run():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
@@ -663,10 +698,17 @@ def run():
                 "reason": "input_not_cleared", "hint": INPUT_HINT}
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
+        if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
+            scr = redact(screen(a.name))
+            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
     if state.get("hash") != h:
+        if state.get("hash") and agent_status(a.name) == "blocked":
+            issue = issue_from_tab(a.tab)
+            reject_superseded_prompt(a.name, _opt(a, "audit_role"),
+                                     os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
         if os.path.exists(result_path):
             os.remove(result_path)
         submit()

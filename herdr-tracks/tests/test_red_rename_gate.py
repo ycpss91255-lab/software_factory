@@ -41,6 +41,14 @@ class RedRenameGateTest(unittest.TestCase):
         res = pr_gates.evaluate(snap([r, green()]), CFG)
         self.assertEqual(status(res, "red_tests_only"), "pass")
 
+    def test_builder_commit_renaming_a_red_test_file_away_fails(self):
+        g = green(files=("tests/test_moved.py",))
+        g["files"][0]["previous_filename"] = "tests/test_a.py"
+        res = pr_gates.evaluate(snap([red(), g]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+        detail = next(x["detail"] for x in res if x["name"] == "builder_no_red_test_change")
+        self.assertIn("tests/test_a.py", detail)
+
     def test_snapshot_keeps_previous_filename_of_renamed_files(self):
         files = lead_run.fetch_snapshot(G(), "o/r", 3)["commits"][0]["files"]
         self.assertEqual(files[0]["path"], "tests/a.py")

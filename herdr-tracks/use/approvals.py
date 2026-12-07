@@ -243,6 +243,9 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
                 return "reject", r["reason"] or "政策禁止", "policy", "policy"
         return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
                             "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
+    if t == "command" and prompt.get("ambiguous"):
+        return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
+                            "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():
@@ -406,6 +409,21 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
     return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+
+
+def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
+    pane = _pane_of(herdr, agent)
+    if not pane:
+        return None
+    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
+    if prompt is None or prompt.get("type") not in ("command", "edit"):
+        return None
+    _send(herdr, pane, REJECT_KEY)
+    target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
+    _log(audit_file, {"ts": now or _now(), "role": role or "", "type": prompt["type"], "action": "rejected",
+                      "verdict": "deny", "class": "contract", "rule": "superseded", "target": _mask(target),
+                      "basis": "任務內容已改變，舊任務的核准提示被新任務取代：送 esc 拒絕（不批准）後交派新任務（#535）"})
+    return prompt
 
 
 def _entries(path):

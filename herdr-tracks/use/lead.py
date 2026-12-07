@@ -103,7 +103,8 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
-                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane))
+                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
+                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
                                     name, prompt(issue, config_path, cmd, coordinator))

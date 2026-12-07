@@ -314,7 +314,8 @@ def fetch_snapshot(io, repo, pr):
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
             cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
-            commits[-1]["base_files"] = [f["filename"] for f in cmp.get("files", [])]
+            commits[-1]["base_files"] = [p for f in cmp.get("files", [])
+                                         for p in (f["filename"], f.get("previous_filename")) if p]
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
@@ -476,6 +477,7 @@ class Runner:
             argv += ["--role", role_slot]
         if instance:
             argv += ["--instance", str(instance)]
+        argv += ["--audit-role", self.approval_role(role)]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if role == "coding" and kind == "claude":
@@ -559,8 +561,12 @@ class Runner:
                 pass
         return login, f"{login}@users.noreply.github.com"
 
+    @staticmethod
+    def approval_role(role):
+        return {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+
     def approve_cmd(self, name, kind, role):
-        argrole = {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+        argrole = self.approval_role(role)
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
                  "--cwd", self.wt_path if role in ("coding", "test_writer") else self.cwd, "--repo", self.repo,
@@ -1350,14 +1356,18 @@ class Runner:
             cand = self.root_branch if k == 1 else f"{self.root_branch}-r{k}"
             self.io.branch = cand
             pr = self.io.pr_state(self.n)
-            if not (pr and pr.get("state") == "CLOSED" and pr.get("number") in finished):
+            if pr:
+                used = {pr["number"]} if pr.get("state") == "CLOSED" and pr.get("number") in finished else set()
+            else:
+                used = self.io.ignored_on_branch(self.n) if self.io.ignore_prs else set()
+            if not used:
                 break
-            if pr["number"] in seen:
+            if used <= seen:
                 cand = self.root_branch
                 self.io.branch = cand
                 pr = self.io.pr_state(self.n)
                 break
-            seen.add(pr["number"])
+            seen |= used
             k += 1
         self._switch_branch(cand)
         if k > 1:
