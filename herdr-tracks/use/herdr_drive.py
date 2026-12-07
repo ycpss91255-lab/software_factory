@@ -504,9 +504,9 @@ SUPERSEDE_TRIES = 10
 SUPERSEDE_WAIT_S = 1
 
 
-def reject_superseded_prompt(name, sleep=None):
+def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
     import approvals
-    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name)
+    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name, role, audit_file)
     if p is None:
         return None
     for _ in range(SUPERSEDE_TRIES):
@@ -687,7 +687,9 @@ def run():
 
     if state.get("hash") != h:
         if state.get("hash") and agent_status(a.name) == "blocked":
-            reject_superseded_prompt(a.name)
+            issue = issue_from_tab(a.tab)
+            reject_superseded_prompt(a.name, _opt(a, "role"),
+                                     os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
         if os.path.exists(result_path):
             os.remove(result_path)
         submit()

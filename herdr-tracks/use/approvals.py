@@ -408,7 +408,7 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
 
 
-def reject_superseded(herdr, agent):
+def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
     pane = _pane_of(herdr, agent)
     if not pane:
         return None
@@ -416,6 +416,10 @@ def reject_superseded(herdr, agent):
     if prompt is None or prompt.get("type") not in ("command", "edit"):
         return None
     _send(herdr, pane, REJECT_KEY)
+    target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
+    _log(audit_file, {"ts": now or _now(), "role": role or "", "type": prompt["type"], "action": "rejected",
+                      "verdict": "deny", "class": "contract", "rule": "superseded", "target": _mask(target),
+                      "basis": "任務內容已改變，舊任務的核准提示被新任務取代：送 esc 拒絕（不批准）後交派新任務（#535）"})
     return prompt
 
 
