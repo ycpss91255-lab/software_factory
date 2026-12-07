@@ -748,7 +748,7 @@ class Runner:
         head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
         return (f"完成後以 python3 -I {script} --pr {pr} --head {head} --body-file <留言檔> 送出 review："
                 "它先確認 PR head 等於 --head，相符才以 gh pr review --comment --body-file <留言檔> 送出並印出 review 網址；"
-                "不符就拒絕（結束碼 2），此時停止並回報，不沿用先前的結果。不要自己串接 gh pr view、test、rg 與 gh pr review"
+                "不符就拒絕（結束碼 2），此時停止並回報，不沿用先前的結果；結束碼 1 且附 commit 表示 review 已送出但送出前 PR 有新的 push，不要再送一次，在交接留言回報。不要自己串接 gh pr view、test、rg 與 gh pr review"
                 "（複合指令會讓核准提示收合又硬切，政策拒絕，#558）。")
 
     def review_task(self, axis, pr):
