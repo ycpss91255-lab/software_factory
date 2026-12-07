@@ -448,6 +448,19 @@ def _identity(a):
     return (n, e) if n and e else None
 
 
+START_ATTEMPTS = 4
+START_RETRY_S = 5
+RETRYABLE_CODES = ("server_unavailable",)
+_RETRYABLE_TEXT = re.compile(r"failed to connect|not running or cannot be reached|connection refused", re.I)
+
+
+def start_retryable(text):
+    if "not_ready" in text or "blocked during startup" in text:
+        return False
+    code = herdr_code(text)
+    return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -473,9 +486,18 @@ def ensure_agent(a):
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
                      close=not a.use_pane)
     try:
-        herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), worker=True,
-                                               edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
+        for attempt in range(1, START_ATTEMPTS + 1):
+            try:
+                herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
+                      "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None),
+                                        worker=True, edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
+                return
+            except RuntimeError as e:
+                if attempt == START_ATTEMPTS or not start_retryable(str(e)):
+                    raise
+            time.sleep(START_RETRY_S)
+            if agent_status(a.name) is not None:
+                return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
