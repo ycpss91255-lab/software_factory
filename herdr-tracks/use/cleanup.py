@@ -269,10 +269,10 @@ def _kept_count(out):
 
 
 def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
-    results, skipped, kept = [], list(p["skipped"]), False
+    results, skipped = [], list(p["skipped"])
     for it in p["items"]:
         base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
-        if it["kind"] == "trust" and kept:
+        if it["kind"] == "trust" and not dry_run and exists(it["id"]):
             skipped.append({"what": f"資料夾信任記錄（{it['name']}）", "reason": "worktree 未刪除，保留信任記錄"})
             continue
         if it.get("blocked"):
@@ -321,8 +321,6 @@ def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
                         out = "；".join(ln[len("警告："):] for ln in out.splitlines() if ln.startswith("警告：")) or out
         except Exception as e:
             rc, out = 1, f"{type(e).__name__}：{e}"
-        if it["kind"] == "worktree" and rc != 0:
-            kept = True
         results.append({**base, "status": "done" if (rc == 0 or it.get("best_effort")) else "failed", "output": out})
     return {"results": results, "skipped": skipped}
 
