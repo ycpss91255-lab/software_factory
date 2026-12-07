@@ -377,6 +377,7 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
             f"必須符合 JSON Schema {schema_ref}。"
             f"GitHub 留言、review 與開 PR 時要送出的文字，先以同樣的方式存成 {comment_ref}，"
             f"再以 --body-file {comment_ref} 送出（路徑照抄字面值）；不得用 --body／-b 或 stdin 帶行內文字（政策拒絕，#530）。"
+            f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
             f"{extra}最後只回覆 DONE。")
 
 
@@ -413,7 +414,15 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+
+
+QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+                "function fish_right_prompt; end'")
+
+
+def shell_ready_cmd(marker, remote=False):
+    return marker_cmd(marker, remote) if remote else f"{QUIET_PROMPT}; {marker_cmd(marker)}"
 
 
 def _mark(marker, remote):

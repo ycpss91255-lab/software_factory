@@ -343,12 +343,20 @@ def _moved(before, after):
     return sum(abs(after[k] - before[k]) for k in before if k in after)
 
 
-def _grow_and_read(herdr, pane):
+def _collapsed_prompt(p):
+    return p is not None and bool(p.get("collapsed"))
+
+
+def _ambiguous_prompt(p):
+    return p is not None and bool(p.get("ambiguous"))
+
+
+def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
             return None
-        nb = ((herdr("pane", "neighbor", "--direction", "up", "--pane", pane).get("result") or {})
+        nb = ((herdr("pane", "neighbor", "--direction", grow, "--pane", pane).get("result") or {})
               .get("neighbor") or {}).get("neighbor_pane_id")
     except Exception:  # noqa: BLE001
         return None
@@ -358,21 +366,21 @@ def _grow_and_read(herdr, pane):
     after = before
     try:
         for _ in range(GROW_STEPS):
-            after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", "up",
+            after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", grow,
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
                 p = parse_prompt(_read_screen(herdr, pane))
-                if p is None or not p.get("collapsed"):
+                if p is None or not unreadable(p):
                     return p
         return None
     except Exception:  # noqa: BLE001
         return None
     finally:
-        back = round(_moved(before, after), 6)
-        if back > 0:
+        moved = round(_moved(before, after), 6)
+        if moved > 0:
             try:
-                herdr("pane", "resize", "--pane", nb, "--direction", "down", "--amount", str(back))
+                herdr("pane", "resize", "--pane", nb, "--direction", back, "--amount", str(moved))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -382,8 +390,10 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
-    if prompt is not None and prompt.get("collapsed"):
+    if _collapsed_prompt(prompt):
         prompt = _grow_and_read(herdr, pane) or prompt
+    elif _ambiguous_prompt(prompt):
+        prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
