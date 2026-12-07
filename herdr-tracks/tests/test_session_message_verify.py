@@ -1,0 +1,43 @@
+import io
+import os
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from test_session_message import BASE_CFG, CMT, _paths, session_message
+
+
+class ForgeRead:
+    def __init__(self, author="lead-acct", label="needs-info", comment_url=CMT):
+        self.author = author
+        self.label = label
+        self.comment_url = comment_url
+
+    def issue_comment_records(self, issue):
+        if issue == 7:
+            return [{"author": self.author, "url": self.comment_url, "body": "請補充驗收條件"}]
+        return []
+
+    def labels(self, issue):
+        return [self.label] if issue == 7 else []
+
+    def has_label(self, issue, label):
+        return label in self.labels(issue)
+
+
+class VerifyTest(unittest.TestCase):
+    def verify(self, message, recipient="main", forge=None):
+        cfg = os.path.join(_paths.tmpdir(), "config.toml")
+        with open(cfg, "w", encoding="utf-8") as config:
+            config.write(BASE_CFG % '[coordinator]\nname="main"\n')
+        stderr = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            try:
+                return session_message.main(
+                    ["verify", "--config", cfg, "--to", recipient, "--message", message],
+                    io=forge if forge is not None else ForgeRead(),
+                )
+            except SystemExit as exc:
+                self.fail(f"verify 未回傳驗證結果（CLI 結束碼 {exc.code}）\n{stderr.getvalue()}")
+
+    def test_accepts_verified_escalation(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}"), 0)
