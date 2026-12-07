@@ -144,5 +144,31 @@ class DispatchedAtTest(unittest.TestCase):
         self.assertNotIn(["tab", "close", "t1"], h.calls)
 
 
+class RedispatchTest(unittest.TestCase):
+    def test_redispatch_after_done_restarts_the_clock_and_forgets_the_old_close(self):
+        t = running()
+        t._set(7, "完成", 500)
+        t.on_closed(7, 600, ["tab t1"], [])
+        t.dispatched(7, 2000)
+        self.assertEqual(t.rows[7]["dispatched_at"], 2000)
+        self.assertNotIn("closed", t.rows[7])
+
+    def test_repeated_dispatch_of_a_live_row_keeps_the_first_time(self):
+        t = running()
+        t.dispatched(7, 2000)
+        self.assertEqual(t.rows[7]["dispatched_at"], 100)
+
+    def test_new_round_done_after_redispatch_closes_the_team(self):
+        t = running()
+        t._set(7, "完成", 500)
+        t.on_closed(7, 600, ["tab t1"], [])
+        t.dispatched(7, 2000)
+        coordinator.refresh(7, FakeHerdr([lead_agent()]), None, t, 3100,
+                            forge=lambda n: {"kind": "done", "handoff_url": None, "pr": 430, "pr_state": "MERGED", "final_at": 3000})
+        h = FakeHerdr([lead_agent()], [{"tab_id": "t1", "label": "i7"}])
+        self.assertIsNotNone(coordinator.close_and_record(7, h, None, t, 3200))
+        self.assertIn(["tab", "close", "t1"], h.calls)
+
+
 if __name__ == "__main__":
     unittest.main()
