@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 import _paths  # noqa: F401
@@ -83,6 +84,33 @@ class CompareFailureTest(unittest.TestCase):
     def test_unparsable_compare_output_leaves_base_files_unknown(self):
         m = self.snapshot_with_compare(lambda a: '{"url":"https://api.github.com/x","html_url":')["commits"][1]
         self.assertNotIn("base_files", m)
+
+
+FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare_diverged_fixture.json")
+
+
+class CompareRequestTest(unittest.TestCase):
+    def test_compare_requests_one_commit_page_and_only_file_names(self):
+        g = G()
+        lead_run.fetch_snapshot(g, "o/r", 3)
+        call = next(a for a in g.calls if is_compare(a))
+        self.assertTrue(call[1].endswith("?per_page=1"), call)
+        self.assertIn("--jq", call)
+        jq = call[call.index("--jq") + 1]
+        self.assertIn("filename", jq)
+        self.assertIn("previous_filename", jq)
+        self.assertNotIn("patch", jq)
+
+    def test_real_diverged_compare_response_is_parsed(self):
+        with open(FIXTURE, encoding="utf-8") as f:
+            raw = f.read()
+        body = json.loads(raw)
+        self.assertEqual(body["status"], "diverged")
+        g = G()
+        real = g.gh
+        g.gh = lambda *a: raw if is_compare(a) else real(*a)
+        m = lead_run.fetch_snapshot(g, "o/r", 3)["commits"][1]
+        self.assertEqual(m["base_files"], [f["filename"] for f in body["files"]])
 
 
 if __name__ == "__main__":

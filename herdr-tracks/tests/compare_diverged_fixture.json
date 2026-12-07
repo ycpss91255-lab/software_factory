@@ -1,0 +1,89 @@
+{
+ "url": "https://api.github.com/repos/ycpss91255-lab/software_factory/compare/33486ebd32368006b9a5ed948d326b488b3a16aa...29f033a8b1aa797666c5579101f12dde0de10e66",
+ "html_url": "https://github.com/ycpss91255-lab/software_factory/compare/33486ebd32368006b9a5ed948d326b488b3a16aa...29f033a8b1aa797666c5579101f12dde0de10e66",
+ "permalink_url": "https://github.com/ycpss91255-lab/software_factory/compare/ycpss91255-lab:33486eb...ycpss91255-lab:29f033a",
+ "diff_url": "https://github.com/ycpss91255-lab/software_factory/compare/33486ebd32368006b9a5ed948d326b488b3a16aa...29f033a8b1aa797666c5579101f12dde0de10e66.diff",
+ "patch_url": "https://github.com/ycpss91255-lab/software_factory/compare/33486ebd32368006b9a5ed948d326b488b3a16aa...29f033a8b1aa797666c5579101f12dde0de10e66.patch",
+ "base_commit": {
+  "sha": "33486ebd32368006b9a5ed948d326b488b3a16aa",
+  "parents": [
+   {
+    "sha": "51f6d5d5c0f7dd8dbd0779a9ca1079d2fa4c05c6"
+   }
+  ]
+ },
+ "merge_base_commit": {
+  "sha": "aa80238f1fed1ed997059caf7f7532bd35023292",
+  "parents": [
+   {
+    "sha": "7409bb910f33f71456dd0c60619bffb76a42c54b"
+   },
+   {
+    "sha": "069adb2cae3cf9ae23498f6479f02a08780e353e"
+   }
+  ]
+ },
+ "status": "diverged",
+ "ahead_by": 384,
+ "behind_by": 22,
+ "total_commits": 384,
+ "commits": [
+  {
+   "sha": "b60c562678edf476b8377a51f707240fb62be3cd",
+   "parents": [
+    {
+     "sha": "d0afb9045d3ab01db1fcc480a1de2215be7e72b1"
+    }
+   ]
+  },
+  {
+   "sha": "b529e0c0524c3bc9e2912b5fa23d6f4414ff7aec",
+   "parents": [
+    {
+     "sha": "b60c562678edf476b8377a51f707240fb62be3cd"
+    },
+    {
+     "sha": "d534850eda702ffb81fd619b8766e68b35c879fa"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "sha": "315f6ec611183f7dbb883d8d35f4df7bd5be9fa5",
+   "filename": ".agents/skills/tdd-workflow-init/references/init-settings.md",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 7,
+   "changes": 14,
+   "blob_url": "https://github.com/ycpss91255-lab/software_factory/blob/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow-init%2Freferences%2Finit-settings.md",
+   "raw_url": "https://github.com/ycpss91255-lab/software_factory/raw/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow-init%2Freferences%2Finit-settings.md",
+   "contents_url": "https://api.github.com/repos/ycpss91255-lab/software_factory/contents/.agents%2Fskills%2Ftdd-workflow-init%2Freferences%2Finit-settings.md?ref=29f033a8b1aa797666c5579101f12dde0de10e66",
+   "patch": "@@ -78,7 +78,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任\n \n ## init 框架與標記（#250）\n \n-init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（do"
+  },
+  {
+   "sha": "e171d9ed3ad0e5963bba6a4f0070a33dbf3a9c6d",
+   "filename": ".agents/skills/tdd-workflow/references/agents.md",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "changes": 2,
+   "blob_url": "https://github.com/ycpss91255-lab/software_factory/blob/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fagents.md",
+   "raw_url": "https://github.com/ycpss91255-lab/software_factory/raw/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fagents.md",
+   "contents_url": "https://api.github.com/repos/ycpss91255-lab/software_factory/contents/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fagents.md?ref=29f033a8b1aa797666c5579101f12dde0de10e66",
+   "patch": "@@ -31,7 +31,7 @@\n \n - **按鍵一律經 `approvals.py`（#205）**：上表的按鍵是實測紀錄；lead 不得手動送，由 `approvals.py` 依政策判定後只送 `y`、`4`、`esc`，見 `boundaries.md`。\n \n-- **claude 一律關閉提示建議（#3"
+  },
+  {
+   "sha": "b9b5bc73c62377dcadd75d4aa2ab0a7934c6f81a",
+   "filename": ".agents/skills/tdd-workflow/references/boundaries.md",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 5,
+   "changes": 12,
+   "blob_url": "https://github.com/ycpss91255-lab/software_factory/blob/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fboundaries.md",
+   "raw_url": "https://github.com/ycpss91255-lab/software_factory/raw/29f033a8b1aa797666c5579101f12dde0de10e66/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fboundaries.md",
+   "contents_url": "https://api.github.com/repos/ycpss91255-lab/software_factory/contents/.agents%2Fskills%2Ftdd-workflow%2Freferences%2Fboundaries.md?ref=29f033a8b1aa797666c5579101f12dde0de10e66",
+   "patch": "@@ -51,6 +51,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴\n | `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |\n | `gh issue edit`／`gh pr edit` 改內文或標題（`"
+  }
+ ]
+}
