@@ -140,6 +140,27 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertIn(("label", "ready-for-human"), io.log)
         self.assertTrue(res["report"].startswith("ready-for-human"))
 
+    def test_home_path_in_question_is_masked_and_reason_kept(self):
+        io = FakeIO([{"blocker": "路徑 " + HOME_PATH + "/secret 不存在"}])
+        res = lead.run_issue(7, io)
+        self.assertEqual(res["status"], "blocked")
+        body = io.comments[0]
+        self.assertNotIn(HOME_PATH, body)
+        self.assertIn("問題：路徑 ~/secret 不存在", body)
+        self.assertNotIn("泛用訊息", body)
+
+    def test_home_path_in_options_is_masked_and_reason_kept(self):
+        opts = [{"name": "改設定", "impact": "要動 " + HOME_PATH + "/cfg.toml"}, "維持現狀"]
+        io = FakeIO([decision("scope_change", "要不要改 " + HOME_PATH + "/cfg.toml", opts,
+                              "建議改 " + HOME_PATH + "/cfg.toml")])
+        res = lead.run_issue(7, io)
+        self.assertEqual(res["status"], "needs-decision")
+        body = io.comments[0]
+        self.assertNotIn(HOME_PATH, body)
+        self.assertIn("問題：要不要改 ~/cfg.toml", body)
+        self.assertIn("- 改設定：要動 ~/cfg.toml", body)
+        self.assertIn("建議：建議改 ~/cfg.toml", body)
+
     def test_failing_comment_does_not_stop_label(self):
         io = FakeIO([decision("seam_change")], fail={"comment"})
         res = lead.run_issue(7, io)
