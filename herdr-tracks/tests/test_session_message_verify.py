@@ -47,3 +47,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_unknown_type(self):
         self.assertEqual(self.verify(f"done #7 {CMT}"), 1)
+
+    def test_rejects_foreign_comment(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT.replace('/issues/7', '/issues/8')}"), 1)
