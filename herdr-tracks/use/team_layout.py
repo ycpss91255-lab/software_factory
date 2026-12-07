@@ -4,7 +4,9 @@ __doc__ = """issue team 版面腳本（#271）：一個 issue 開啟的所有 he
 版面：左側 lead 佔滿高度；右側由上到下依角色槽位固定排列：
   researcher（研究類才有）、builder、tester、reviewer-spec、reviewer-standards。
 同角色的額外實例（key 為 `<角色>#<序號>`，例如第二個 tester）往下追加在最底，不重排既有 pane。
-右側不限數量；pane 數超過警示門檻（預設 8）只印警告，仍然建立，單一 pane 高度不做下限檢查。
+每個 worker pane 至少 15 行（#522）：依 lead 高度算每欄容量（高度 // 15），超過就由 lead 向右開新欄，
+依 column 順序由左而右、由上而下排成多欄（只用 split／swap／close，不關既有 agent pane）；
+tab 矮於 15 行時不建立、寫入 layout log 並結束碼 1。pane 數超過警示門檻（預設 8）只印警告，仍然建立。
 
 位置表 `<box>/team-<n>.layout.json`：角色 key → pane id，與右側由上到下的順序；重啟時重用同一位置：
 舊 pane 還在就回傳它（同 pane 重新 start），已消失就依順序補在原位；表損毀就從 herdr 現況重建並記錄。
@@ -17,7 +19,7 @@ __doc__ = """issue team 版面腳本（#271）：一個 issue 開啟的所有 he
       team_layout.py retire --tab i7 --role tester --box <box> [--instance N]   關閉該位置的 pane（重啟前先關舊的）
       team_layout.py forget --issue 7 --box <box>                              刪除位置表（整組關閉時，#233）
       team_layout.py show   --tab i7 --box <box>
-結束碼：0 成功（stdout 為 JSON）；1 錯誤（非 i<n> tab、不合法角色、lead 位消失等）。
+結束碼：0 成功（stdout 為 JSON）；1 錯誤（非 i<n> tab、不合法角色、lead 位消失、tab 矮於 15 行等）。
 """
 import argparse
 import json
