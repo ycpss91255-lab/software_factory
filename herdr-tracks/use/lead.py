@@ -93,11 +93,13 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
             return 0, json.dumps(herdr(*argv))
         except RuntimeError as e:
             return 1, str(e)
-    pane = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
-                                   cwd=cwd, run=run)["pane_id"]
+    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                  cwd=cwd, run=run)
+    pane = got["pane_id"]
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
-    herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
-          "--", *herdr_drive.start_args("claude", name, model, effort))
+    herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
+                                               "--", *herdr_drive.start_args("claude", name, model, effort)),
+                                 new_pane=bool(got.get("created")), sleep=sleep)
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
                                     name, prompt(issue, config_path, cmd, coordinator))
