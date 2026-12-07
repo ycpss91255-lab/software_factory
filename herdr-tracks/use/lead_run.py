@@ -484,6 +484,10 @@ class Runner:
         if rc == 3:
             scr = data.get("screen", "")
             if approvals.parse_prompt(scr) is not None:
+                if kind not in approvals.APPROVE_KEY:
+                    raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
+                                           f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
+                                           f"需要 coordinator 處理（#484）\n{scr[-800:]}")
                 raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
             reason, hint = data.get("reason") or "unknown", data.get("hint", "")
             since = self._screen_seen(name, scr)
