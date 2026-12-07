@@ -35,7 +35,7 @@ RIGHT_ROLES = ("researcher", "builder", "tester", "reviewer-spec", "reviewer-sta
 ROLES = (LEAD,) + RIGHT_ROLES
 DEFAULT_RATIO = 0.5
 DEFAULT_WARN_PANES = 8
-MIN_ROWS = 15
+MIN_ROWS = 16
 VERSION = 1
 
 
