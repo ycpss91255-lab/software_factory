@@ -714,7 +714,10 @@ class Runner:
         cycle = self.ctx.get("writer_cycle", 1)
         if self.writes_red() and cycle > 1:
             body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
-                     "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
+                     "重新讀取分支上的紅燈 commit 後繼續；"
+                     + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
+                        if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
+                        "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
