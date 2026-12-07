@@ -85,7 +85,7 @@ def _join_command(block):
         elif _PIPEFAIL_LINE.match(cmd.rsplit("\n", 1)[-1]):
             cmd += "\n" + s
         else:
-            if prev and not re.search(r"\s", prev) and len(prev_raw.rstrip()) >= width:
+            if prev and (prev.endswith(("-", "/")) or not re.search(r"\s", prev) and len(prev_raw.rstrip()) >= width):
                 ambiguous = True
             cmd += ("" if cmd.endswith("\n") or not cmd else " ") + s
         prev_raw, prev = raw, s
