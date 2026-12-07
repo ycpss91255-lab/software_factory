@@ -51,6 +51,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
 | `gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言 | 建立後不編輯（#224）：寫錯就關閉另開，補充用新的留言；標籤、狀態、指派不在此限 |
 | `git push --force`、`-f`、`+ref` | 禁止 force push |
+| `gh issue／pr comment`、`gh pr review`、`gh issue／pr create` 帶行內 `--body`、`--body=`、`-b`（含 `-cb` 這類短旗標組合），或 `--body-file -`／`-F -`（stdin）；admin 以外的角色 | 送出文字一律帶檔（#530）：多行文字會讓 codex 核准提示收合到讀不到；先存成派工訊息指定的留言檔 `<box>/<agent>.<hash>.comment.md`，再 `--body-file <字面路徑>`。收合提示的可見前綴看得到這些旗標時（含 `--body="…`、`-b"…` 引號緊貼旗標），approvals 依此拒絕送 esc，不上報 |
 | `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
 | `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |
 | 沒有明確帳號的 `gh` 資源指令 | 不依賴 active 帳號（#99、#101） |
@@ -101,7 +102,7 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 
 - `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`、`test_writer`，未知角色丟 `ValueError`。
-- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔；以 `final_reviewer` 帳號留審查與交接留言。
+- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔與留言檔；以 `final_reviewer` 帳號留審查與交接留言（`--body-file` 帶留言檔，#530）。
 - `test_writer`（寫測試的 tester，#426）：可 `git add`、以 `commit_tdd.py` 提交紅燈、留言；不得 push、`git commit`、合併、開或關 issue、傳 session message。codex 檔案編輯提示只放行 worktree 內的測試檔（與 PR 閘門共用 `pr_gates.TEST_RX`）與 `<box>`（自己的結果檔、commit 訊息檔），實作檔一律拒絕；claude 寫測試者由 `hooks/edit_scope_guard.py` 在 Write／Edit 時套用同一判定（#428）。shell 寫檔（重新導向、`tee`、`rm`、`mv`、`cp`、`touch`、`sed -i` 等）的目標同樣只能是測試檔或 `<box>`：codex 的指令核准提示與 claude 的 Bash hook 共用 `approvals.test_writer_shell`（#433）。`git` 只允許 `add` 與唯讀指令，`reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等一律拒絕（#428）。
 - 命令列：`python3 -I shared/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -207,9 +208,9 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | 規則 | 條件 |
 |---|---|
 | `policy` | 政策檔的 deny 規則 |
-| `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔；唯讀角色（reviewer、researcher）的檔案編輯只放行自己這一輪的結果檔，其他路徑仍拒絕（#411） |
+| `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔；唯讀角色（reviewer、researcher）的檔案編輯只放行自己這一輪的結果檔與留言檔 `<box>/<agent>.<hash>.comment.md`（#530），其他路徑仍拒絕（#411） |
 | `deny_path` | 寫入 `<ws>/src`、`<ws>/.herdr-tracks`，或讀寫金鑰與 CLI 設定 |
-| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348） |
+| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348）。留言檔 `<agent>.<hash>.comment.md` 不是控制檔（#530） |
 | `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
 
 **未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 加 `commit_tdd.py`（builder，#303）或 `git commit`（其他可寫角色）、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。
