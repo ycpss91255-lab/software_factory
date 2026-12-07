@@ -39,6 +39,20 @@ class SnapshotMergeParentsTest(unittest.TestCase):
         self.assertEqual(m["parents"], [A, P2])
         self.assertEqual(m["base_files"], ["src/b.py", "docs/c.md"])
 
+    def test_merge_base_files_include_the_old_name_of_files_renamed_on_the_base_side(self):
+        g = G()
+        real = g.gh
+
+        def gh(*a):
+            if a == ("api", f"repos/o/r/compare/{A}...{P2}"):
+                return json.dumps({"files": [{"filename": "tests/test_moved.py", "previous_filename": "tests/test_a.py",
+                                              "status": "renamed"}, {"filename": "src/b.py"}]})
+            return real(*a)
+
+        g.gh = gh
+        m = lead_run.fetch_snapshot(g, "o/r", 3)["commits"][1]
+        self.assertEqual(sorted(m["base_files"]), ["src/b.py", "tests/test_a.py", "tests/test_moved.py"])
+
 
 if __name__ == "__main__":
     unittest.main()
