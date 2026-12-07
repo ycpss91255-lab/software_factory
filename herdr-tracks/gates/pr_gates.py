@@ -178,6 +178,8 @@ def gate_messages(pr):
     cl = _commit_lint()
     errs = []
     for c in pr.get("commits", []):
+        if c.get("subject", "").startswith("Merge ") and not is_merge(c):
+            errs.append(f"{c.get('sha', '')[:7]} 主旨以 Merge 開頭但不是 merge commit（parent 少於 2）")
         for e in cl.check(_full(c)):
             errs.append(f"{c.get('sha', '')[:7]} {e}")
     return _res("commit_messages", "gate", "fail" if errs else "pass", "；".join(errs) or "commit 訊息格式正確")
@@ -211,8 +213,12 @@ def commit_author(c):
     return m.group(1).lower() if m else None
 
 
+def is_merge(c):
+    return len(c.get("parents") or ()) >= 2
+
+
 def _own_commits(pr):
-    return [c for c in pr.get("commits", []) if not c.get("subject", "").startswith("Merge ")]
+    return [c for c in pr.get("commits", []) if not is_merge(c)]
 
 
 def gate_red_author(pr, cfg):
