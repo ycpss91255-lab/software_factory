@@ -607,6 +607,7 @@ class Runner:
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
 - 送出文字一律帶檔（#530）：GitHub 留言、review 與開 PR 時要送出的文字，先用 CLI 內建的編輯功能存成派工訊息指定的留言檔 <box>/<agent>.<hash>.comment.md，再以 --body-file <留言檔字面路徑> 送出；不得用 --body／-b 或 stdin 帶行內文字（多行文字會讓核准提示收合到讀不到，政策拒絕）。
+- 指令避免過長的單一字詞（#547）：核准提示會依 pane 寬度換行，超過換行寬度的單一字詞（長 URL、長路徑）會被硬切而無法判讀並上報；gh api 的長路徑改用 -f／-F 帶欄位或先放進環境變數，長路徑先 cd 到所在目錄再用相對路徑。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
