@@ -168,5 +168,33 @@ class ReplayRejectTest(unittest.TestCase):
         self.assert_rejected(r, "無法重跑", "不是本分支")
 
 
+class ReplayHeadTest(unittest.TestCase):
+    def test_branch_moved_away_from_the_reviewed_head_is_refused_before_any_snapshot(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        reviewed = r.green(red)
+        r.write("README.md", "x\n", r.wt)
+        r.commit("docs: 說明（#1）", r.wt)
+        before = r.state()
+
+        status, out = r.replay("--head", reviewed)
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("已不是審查對象", out)
+        self.assertNotIn("紅 退出碼", out)
+        self.assertEqual(os.listdir(r.box), [])
+        self.assertEqual(r.state(), before)
+
+    def test_branch_at_the_reviewed_head_is_replayed(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        reviewed = r.green(red)
+
+        status, out = r.replay("--head", reviewed)
+
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"目標提交：{reviewed}", out)
+
+
 if __name__ == "__main__":
     unittest.main()
