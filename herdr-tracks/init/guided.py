@@ -41,6 +41,7 @@ class Question:
     validate: Callable
     default: Optional[Union[str, Callable]] = None
     explicit_consent: bool = False
+    choices: tuple = ()
 
 
 def _text(v):
@@ -169,16 +170,26 @@ SKIP = "/skip"
 SKIPPED = object()
 
 
+def _ask_line(q, default):
+    parts = [q.prompt]
+    if default is not None:
+        parts.append(tr("guided.ask_default", default=default))
+    if q.choices:
+        parts.append(tr("guided.ask_choices", choices="/".join(q.choices)))
+    if q.explicit_consent:
+        parts.append(tr("guided.ask_typed"))
+    return "".join(parts) + " > "
+
+
+def skip_once():
+    return tr("guided.skip_once", skip=SKIP)
+
+
 def _ask_one(q, inp, out, default=None):
-    out.write(f"\n{q.prompt}\n  {tr('guided.help', help=q.help)}\n")
     if q.explicit_consent:
         default = None
-        out.write("  " + tr("guided.typed_only") + "\n")
-    if default is not None:
-        out.write("  " + tr("guided.default", default=default) + "\n")
-    out.write("  " + tr("guided.skip_hint", skip=SKIP) + "\n")
     while True:
-        out.write("  > ")
+        out.write(_ask_line(q, default))
         out.flush()
         line = inp.readline()
         if line == "":
@@ -191,7 +202,7 @@ def _ask_one(q, inp, out, default=None):
         try:
             return q.validate(line)
         except ValueError as e:
-            out.write("  " + tr("guided.invalid", error=e, skip=SKIP) + "\n")
+            out.write("  " + tr("guided.invalid", error=e, help=q.help) + "\n")
 
 
 def is_agent(env=None):
@@ -207,7 +218,10 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
-    for it, q in _pending(ws, home, init.items() if items is None else items):
+    pending = _pending(ws, home, init.items() if items is None else items)
+    if pending:
+        out.write(skip_once() + "\n")
+    for it, q in pending:
         value = _ask_one(q, inp, out, default_for(q, ws))
         if value is SKIPPED:
             skipped.append(q.id)

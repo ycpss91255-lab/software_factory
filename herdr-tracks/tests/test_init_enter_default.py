@@ -104,7 +104,7 @@ class GuidedQuestionUnchangedTest(Base):
         reg = [self.a.item(), guided.question_item("pair", 1, [self.QA], "要回答嗎？")]
         res, out = self.go("\nBAD VALUE\n\n\n", registry=reg)
         self.assertIn("只能是小寫英數", out)
-        self.assertIn("press Enter to use it", out)
+        self.assertIn("問題甲 [dflt] > ", out)
         with open(guided.settings_path(self.ws, "key_a")) as f:
             self.assertEqual(json.load(f)["value"], "dflt")
         self.assertTrue(self.exists(self.a))
@@ -134,7 +134,8 @@ class ExplicitConsentTest(Base):
         self.assertIsNone(guided.default_for(q, self.ws))
         out = io.StringIO()
         self.assertEqual(guided._ask_one(q, io.StringIO("\n\niagree\n"), out, guided.default_for(q, self.ws)), "iagree")
-        self.assertNotIn("press Enter to use it", out.getvalue())
+        self.assertNotIn("[iagree]", out.getvalue())
+        self.assertIn("輸入同意詞 (type it by hand; Enter is not consent) > ", out.getvalue())
         self.assertEqual(out.getvalue().count("Invalid format"), 2)
 
     def test_registering_an_explicit_question_with_a_default_is_refused(self):
