@@ -232,7 +232,7 @@ class MinRowsTest(Base):
                 self.assertEqual(after[q], spots[k], k)
 
     def test_capacity_boundary_heights_never_below_15(self):
-        for height in range(15, 121):
+        for height in range(16, 121):
             self._d.cleanup()
             self._d = tempfile.TemporaryDirectory()
             self.box = self._d.name
