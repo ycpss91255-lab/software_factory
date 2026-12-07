@@ -113,5 +113,51 @@ class NewAttemptTest(unittest.TestCase):
         self.assertTrue(r.already_reported(7, 409))
 
 
+class StaleStateTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+
+    def mk(self):
+        io = BranchIO({ROOT: closed(409, ROOT)}, [final(409)])
+        r, drive, cmds = make(self.d.name, io=io)
+        r.bind(io)
+        return r
+
+    def seed(self, r, **extra):
+        round_restart.update_state(r.box, 7, fix_rounds=2, rounds={"1": {"restarted": True, "pr": 409, "agents": {}}},
+                                   **extra)
+
+    def test_old_attempt_state_is_kept_aside_and_the_new_round_starts_from_zero(self):
+        r = self.mk()
+        self.seed(r)
+        r.resume_state(7)
+        self.assertEqual(r.fix_rounds(7), 0)
+        self.assertNotIn("1", round_restart.read_state(r.box, 7).get("rounds") or {})
+        kept = [f for f in os.listdir(r.box) if f.startswith("lead-7.") and f != "lead-7.state.json"]
+        self.assertEqual(len(kept), 1, kept)
+        with open(os.path.join(r.box, kept[0]), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["fix_rounds"], 2)
+
+    def test_rerun_of_the_new_round_keeps_its_own_state(self):
+        r = self.mk()
+        self.seed(r)
+        r.resume_state(7)
+        round_restart.update_state(r.box, 7, fix_rounds=1)
+        r2 = self.mk()
+        r2.resume_state(7)
+        self.assertEqual(r2.fix_rounds(7), 1)
+        self.assertEqual(len([f for f in os.listdir(r.box) if f.startswith("lead-7.")]), 2)
+
+    def test_first_attempt_state_is_left_alone(self):
+        io = BranchIO({}, [])
+        r, drive, cmds = make(self.d.name, io=io)
+        r.bind(io)
+        self.seed(r)
+        r.resume_state(7)
+        self.assertEqual(r.fix_rounds(7), 2)
+        self.assertEqual(r.branch, ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()
