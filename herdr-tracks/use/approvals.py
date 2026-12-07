@@ -207,10 +207,27 @@ def _tw_target(pol, raw, ctx, cwd):
     return None
 
 
+def _balanced_head(text):
+    words = text.split(" ")
+    for k in range(len(words), 0, -1):
+        head = " ".join(words[:k]).strip()
+        if head and policy._scan(policy._mask_data(head))[1]:
+            return head
+    return ""
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "trust":
         return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
+    if t == "command" and prompt.get("collapsed"):
+        head = _balanced_head(prompt.get("visible") or "")
+        if head:
+            r = uncovered.classify(pol, role, head, ctx, cwd)
+            if r["verdict"] == "deny" and r["rule"] == "policy":
+                return "reject", r["reason"] or "政策禁止", "policy", "policy"
+        return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
+                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():
