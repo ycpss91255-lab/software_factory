@@ -477,6 +477,7 @@ class Runner:
             argv += ["--role", role_slot]
         if instance:
             argv += ["--instance", str(instance)]
+        argv += ["--audit-role", self.approval_role(role)]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if role == "coding" and kind == "claude":
@@ -560,8 +561,12 @@ class Runner:
                 pass
         return login, f"{login}@users.noreply.github.com"
 
+    @staticmethod
+    def approval_role(role):
+        return {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+
     def approve_cmd(self, name, kind, role):
-        argrole = {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+        argrole = self.approval_role(role)
         parts = ["python3", "-I", os.path.join(HERE, "approvals.py"), "handle", "--agent", name, "--kind", kind,
                  "--role", argrole, "--worktree", self.wt_path, "--ws", self.ws, "--box", self.box,
                  "--cwd", self.wt_path if role in ("coding", "test_writer") else self.cwd, "--repo", self.repo,
