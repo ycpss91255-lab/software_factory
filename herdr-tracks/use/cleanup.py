@@ -263,10 +263,18 @@ def remove_entry(path):
         os.remove(path)
 
 
+def _kept_count(out):
+    m = re.search(r"保留 (\d+) 個", out or "")
+    return int(m.group(1)) if m else 0
+
+
 def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
-    results = []
+    results, skipped, kept = [], list(p["skipped"]), False
     for it in p["items"]:
         base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
+        if it["kind"] == "trust" and kept:
+            skipped.append({"what": f"資料夾信任記錄（{it['name']}）", "reason": "worktree 未刪除，保留信任記錄"})
+            continue
         if it.get("blocked"):
             results.append({**base, "status": "failed", "output": it["blocked"]})
             continue
@@ -308,10 +316,15 @@ def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
                     still = _worktree_gone(out, exists)
                     if still:
                         rc, out = 1, "；".join(f"{x} {STILL_EXISTS}" for x in still)
+                    elif _kept_count(out):
+                        rc = 1
+                        out = "；".join(ln[len("警告："):] for ln in out.splitlines() if ln.startswith("警告：")) or out
         except Exception as e:
             rc, out = 1, f"{type(e).__name__}：{e}"
+        if it["kind"] == "worktree" and rc != 0:
+            kept = True
         results.append({**base, "status": "done" if (rc == 0 or it.get("best_effort")) else "failed", "output": out})
-    return {"results": results, "skipped": p["skipped"]}
+    return {"results": results, "skipped": skipped}
 
 
 def _rel(text, ws):
@@ -339,6 +352,8 @@ def render_comment(issue, pr, head_sha, result, ws):
                     lines.append(f"- {_rel(str(r['name']), ws)}")
     left = [f"- {s['what']}：{s['reason']}" for s in result["skipped"]]
     for r in result["results"]:
+        if r["status"] == "failed":
+            continue
         left += [f"- {_rel(ln[len('警告：'):], ws)}" for ln in r["output"].splitlines() if ln.startswith("警告：")]
     left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
     lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
