@@ -240,6 +240,22 @@ class MinRowsTest(Base):
             hs = self.fh.heights(self.tid(), self.workers(p))
             self.assertGreaterEqual(min(hs), 15, (height, hs))
 
+    def test_every_worker_at_least_16_visible_rows(self):
+        for height in range(16, 121):
+            self._d.cleanup()
+            self._d = tempfile.TemporaryDirectory()
+            self.box = self._d.name
+            p = self.pilot8(height=height, extra=(("reviewer-final", 1), ("tester", 3), ("tester", 4)))
+            hs = self.fh.heights(self.tid(), self.workers(p))
+            self.assertGreaterEqual(min(hs), 16, (height, hs))
+
+    def test_15_row_tab_refuses_without_split(self):
+        self.fh = FakeHerdr(width=184, height=15)
+        self.ens("lead")
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("builder")
+        self.assertEqual(self.fh.split_calls(), [])
+
     def test_short_tab_refuses_without_split_and_records(self):
         self.fh = FakeHerdr(width=184, height=12)
         self.ens("lead")
