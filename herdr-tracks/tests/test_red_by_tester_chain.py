@@ -348,6 +348,11 @@ class BuilderTaskTest(unittest.TestCase):
         self.assertNotIn("每個行為先寫會失敗的測試並 commit", t)
         self.assertNotIn("先寫一個會失敗的測試", t)
 
+    def test_chain_builder_may_list_several_reds_in_one_green(self):
+        t = self.task()
+        self.assertIn("一個綠燈 commit 可帶多行 Red:", t)
+        self.assertIn("每個紅燈 commit 至少被一個綠燈", t)
+
     def test_builder_schema_accepts_tests_wrong(self):
         self.assertIn("tests_wrong", lead_run.BUILD_SCHEMA["properties"]["status"]["enum"])
 
@@ -372,6 +377,12 @@ class StandardsTaskTest(unittest.TestCase):
         t = self.task(CHAIN)
         self.assertIn("紅燈 commit 由寫測試的 tester 集中在前", t)
         self.assertIn("slice_pairs", t)
+
+    def test_chain_standards_review_lets_one_green_cover_several_reds(self):
+        t = self.task(CHAIN)
+        self.assertIn("一個綠燈 commit 可帶多行 Red:", t)
+        self.assertIn("每個紅燈 commit 至少被一個綠燈", t)
+        self.assertNotIn("恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit", t)
 
     def test_legacy_standards_review_is_unchanged(self):
         legacy = json.loads(json.dumps(CHAIN))

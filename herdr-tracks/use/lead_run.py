@@ -623,7 +623,7 @@ class Runner:
     def _chain_evidence(self):
         return """【新鏈路：builder 從綠燈開始（#426）】
 - 紅燈 commit 已由寫測試的 tester 提交在本分支（git log 可見，作者為 test_writer 帳號）；不得修改紅燈 commit 的測試檔，也不得自己提交紅燈 commit（commit_tdd 與 PR 閘門都會拒絕）。
-- 對每個紅燈寫最小實作讓測試通過，提交綠燈 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <對應紅燈 commit SHA>。
+- 對每個紅燈寫最小實作讓測試通過，提交綠燈 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <對應紅燈 commit SHA>。同一個實作讓多個紅燈通過時，一個綠燈 commit 可帶多行 Red:（一行一個 SHA，每個都要是本分支上在它之前的紅燈 commit）；每個紅燈 commit 至少被一個綠燈引用（#555）。
 - 綠燈後可整理：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
 - 認為測試有誤（預期值錯、超出 seam、與 issue 不符）或需要新的測試時：不自行修改，結果檔 status 填 tests_wrong，在 summary 與 blockers 寫明哪個測試、為什麼；lead 會退回給寫測試的 tester。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件、## Commit 對照表（每個行為的紅／綠／整理 SHA）、## Test seams、## 未涵蓋、## 檢查結果；描述建立後不得編輯。先以 commit_lint 與 body_lint 檢查。
@@ -782,7 +782,8 @@ class Runner:
                     "axis 填 standards。" + self._post_review(pr))
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
-                         "slice_pairs 檢查每個行為恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit。")
+                         "slice_pairs 檢查每個紅燈 commit 至少被一個綠燈 commit 的 Red: 行引用；一個綠燈 commit 可帶多行 Red:（一行一個），"
+                         "每一行都要指向本分支上在它之前的紅燈 commit（#555）。")
         else:
             duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")

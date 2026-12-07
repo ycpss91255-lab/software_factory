@@ -79,12 +79,12 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 | 種類 | 主旨 | 本文必填 |
 |---|---|---|
 | 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam |
-| 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>` |
+| 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>`；同一實作讓多個紅燈通過時可寫多行 `Red:`（一行一個，#555） |
 | 整理（可選） | `refactor(<範圍>): （REFACTOR）<整理>（#n）` | 整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 `Green: <綠 commit SHA>` |
 
-- pr_gates 核對：每個行為有紅綠對且順序正確、綠引用的紅 SHA 存在於此 PR 歷史、描述中的 SHA 都存在、對照表涵蓋所有紅綠整理 commit、REFACTOR 沒動測試檔。
+- pr_gates 核對：每個紅 commit 至少被一個綠 commit 的 `Red:` 行引用；綠 commit 的每一行 `Red:` 都要指向此 PR 歷史中、位於它之前的紅 commit，任何一行不合格即失敗，沒有 `Red:` 的綠 commit 也失敗（#555）；描述中的 SHA 都存在、對照表涵蓋所有紅綠整理 commit、REFACTOR 沒動測試檔。
 - 紅燈若靠修改程式或 fixture 製造，在紅 commit 本文附 `diff` 證明修改確實生效；輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
-- 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。
+- 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。新鏈路（#426）的紅燈由寫測試的 tester 集中在前，builder 的一個實作若同時讓多個紅燈通過，以一個綠 commit 帶多行 `Red:` 如實對應，不為了配對拆出空的綠 commit（#555）。
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
 - **PR 描述**在建立時一次寫好（範本 `.agents/skills/tdd-workflow/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
 - **之後的補充一律用留言**：tester 在拋棄式 worktree 檢出紅 SHA 確認失敗、再檢出綠 SHA 確認通過；Spec／Standards reviewer 的結論；退回修正新增的 commit 對照。
@@ -97,7 +97,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 | 面向 | 看什麼 | 必答檢查項（`checks`，是／否加一句理由） |
 |---|---|---|
 | Spec（issue 的每個視角各一個） | 實作是否符合 issue 需求與驗收標準 | `requirements_met`、`evidence_verified`（自己重跑紅 commit 確認它會失敗，不看自述；改到行為的 PR 在此項附 `rerun`，`red`、`green` 各填 `command`、`exit_code`（紅非 0、綠為 0）、`output` 輸出摘要，缺則由 `lead_run` 轉為 major，#315）、`single_event` |
-| Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit） |
+| Standards（固定一個） | repo 規範與慣例、測試與程式碼品質；以 code smell 清單當判斷題，repo 規範優先 | `seam_only`（只透過約定的公開介面）、`no_internal_mock`（不 mock 自己的模組，只在系統邊界 mock）、`independent_expected`（期望值來自獨立來源、非同義反覆）、`red_reason_match`（紅燈原因吻合）、`slice_pairs`（一個行為一組紅綠 commit；新鏈路可一個綠 commit 帶多行 `Red:`，#555） |
 
 - tester 面向沿用既有流程，`checks` 為空陣列。
 - **每一輪都是全新 agent（#247）：** reviewer（Spec、Standards 各一）與 tester 在每一輪 review（含退回修正後的下一輪）都由 lead 先關閉上一輪的、再啟動全新 agent（新 session，不帶上一輪對話），builder 沿用同一個 agent。由 `lead_run` 的 `round_restart` 程式強制，輪次與 agent 識別不得與上一輪相同；細節見 `lead.md`「每輪重啟（#247）」。
