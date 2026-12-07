@@ -201,7 +201,17 @@ def merge_problems(ws, branch, pr, run, fast_forward=True):
     return []
 
 
-def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False):
+def _in_remote_base(src, tip, base, run):
+    if not base:
+        rc, ref = run(["git", "-C", src, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+        base = ref.strip().removeprefix("origin/") if rc == 0 else ""
+    if not base:
+        return False
+    rc, _ = run(["git", "-C", src, "merge-base", "--is-ancestor", tip, f"refs/remotes/origin/{base}"])
+    return rc == 0
+
+
+def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, base=None):
     src = f"{ws}/src"
     problems = []
     rc, local = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
@@ -214,7 +224,7 @@ def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False):
         remote = next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [f"refs/heads/{branch}"]), "") if rc == 0 else ""
         if rc != 0:
             problems.append("查不到遠端分支（無法確認本機 tip 已推送）")
-        elif remote != local:
+        elif remote != local and not _in_remote_base(src, local, base, run):
             problems.append("本機 tip 不在遠端（遠端沒有同名分支，或 tip 不同）；請先推送，或確認不需要這些提交")
     wt = wtlayout.locate(ws, branch, isdir=isdir)
     if isdir(wt):
@@ -414,7 +424,7 @@ def main(argv=None):
         pr = {"state": "NONE", "headRefOid": ""}
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
-    problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE")
+    problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
                 if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
     merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
