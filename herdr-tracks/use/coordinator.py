@@ -551,6 +551,9 @@ def expand_plan(state, gh=None, resources=None):
 def run_expand(a, run, launcher, ts, gh, resources):
     import expand
     if a.cmd == "dispatch":
+        if a.machine:
+            _emit({"error": MACHINE_UNSUPPORTED})
+            return 1
         try:
             specs = expand.parse_specs(a.issues)
         except ValueError as e:
