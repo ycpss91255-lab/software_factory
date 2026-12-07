@@ -402,6 +402,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
     out.write(render(plan, footer=False) + "\n")
     by_name = {i.name: i for i in items(registry)}
     approved, answers, skipped = [], [], []
+    hinted = False
     for row in plan["items"]:
         if row["state"] != "missing":
             continue
@@ -409,6 +410,9 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
         if item.manual_only:
             continue
         if item.questions:
+            if not hinted:
+                out.write("\n" + guided.skip_once())
+                hinted = True
             out.write(f"\n[{item.name}] {item.question}\n")
             for q in item.questions:
                 if guided._load(ws, q)[0] != "absent":
