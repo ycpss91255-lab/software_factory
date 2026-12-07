@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
@@ -77,6 +78,65 @@ class MinColsTest(Base):
         self.grow(184, 54, WORKERS, ratio=0.3)
         self.assertEqual(len(self.worker_widths()), 5)
         self.assertGreaterEqual(min(self.worker_widths()), 60)
+
+
+class LeadShrinkTest(Base):
+    def lead_width(self):
+        t = tl.load_table(self.box, 7)[0]
+        tid = next(iter(self.fh.tabs))
+        return self.fh.rects(tid)[0][t["slots"]["lead"]]["width"]
+
+    def test_184x54_six_workers_succeed_by_shrinking_the_lead(self):
+        self.grow(184, 54, SIX)
+        self.assertEqual(len(self.worker_widths()), 6)
+        self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
+        self.assertGreaterEqual(self.lead_width(), 40)
+        self.assertLess(self.lead_width(), 92)
+
+    def test_three_columns_at_the_limit_with_the_minimum_lead_succeed(self):
+        self.grow(227, 54, SIX + ("tester#3",))
+        self.assertEqual(len(self.worker_widths()), 7)
+        self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
+        self.assertGreaterEqual(self.lead_width(), 40)
+
+    def test_single_column_shrinks_the_lead_instead_of_refusing(self):
+        self.grow(118, 54, ("builder",))
+        self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
+        self.assertGreaterEqual(self.lead_width(), 40)
+
+    def test_lead_is_never_narrower_than_40(self):
+        for width in range(150, 250, 3):
+            with self.subTest(width=width):
+                self.setUp()
+                self.fh = FakeHerdr(width=width, height=54)
+                self.ens("lead")
+                for r in SIX + ("tester#3",):
+                    role, _, inst = r.partition("#")
+                    try:
+                        self.ens(role, instance=int(inst or 1))
+                    except tl.TeamLayoutError:
+                        break
+                self.assertGreaterEqual(self.lead_width(), 40)
+                self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
+
+    def test_existing_narrow_team_is_rebalanced_on_the_next_ensure(self):
+        with mock.patch.object(tl, "MIN_COLS", 40):
+            self.grow(184, 54, SIX)
+        self.assertLess(min(self.worker_widths()), 60)
+        r = self.ens("builder")
+        self.assertFalse(r["created"])
+        self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
+        self.assertGreaterEqual(self.lead_width(), 40)
+
+    def test_restarted_slot_in_a_narrow_team_is_rebalanced(self):
+        with mock.patch.object(tl, "MIN_COLS", 40):
+            self.grow(184, 54, SIX)
+        tl.retire_slot("i7", "reviewer-spec", self.box, run=self.fh)
+        try:
+            self.ens("reviewer-spec")
+        except tl.TeamLayoutError as e:
+            self.fail(f"重啟的 reviewer-spec 應可建立：{e}")
+        self.assertGreaterEqual(min(self.worker_widths()), 60, self.worker_widths())
 
 
 if __name__ == "__main__":
