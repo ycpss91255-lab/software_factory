@@ -351,7 +351,11 @@ def _ambiguous_prompt(p):
     return p is not None and bool(p.get("ambiguous"))
 
 
-def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt):
+def _unreadable_prompt(p):
+    return _collapsed_prompt(p) or _ambiguous_prompt(p)
+
+
+def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -372,7 +376,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                 _sleep(READ_WAIT_S)
                 p = parse_prompt(_read_screen(herdr, pane))
                 if p is None or not unreadable(p):
-                    return p
+                    return then() if then and _ambiguous_prompt(p) else p
         return None
     except Exception:  # noqa: BLE001
         return None
@@ -391,7 +395,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
     if _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane) or prompt
+        prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
+                                                                          _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
         prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
