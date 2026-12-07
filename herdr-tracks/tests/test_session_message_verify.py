@@ -62,3 +62,8 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_invalid_recipient(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}", recipient="i8-claude-lead"), 1)
+
+    def test_accepts_every_escalation_type_matching_label(self):
+        for kind in ("needs-coordinator", "needs-decision", "needs-info", "ready-for-human"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.verify(f"{kind} #7 {CMT}", forge=ForgeRead(label=kind)), 0)
