@@ -246,8 +246,8 @@ def _red_locked(pr):
 
 
 def _merge_red_touches(pr, locked):
-    return [(c, f["path"]) for c in pr.get("commits", []) if is_merge(c)
-            for f in c.get("files", []) if f["path"] in locked]
+    return [(c, p) for c in pr.get("commits", []) if is_merge(c)
+            for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked]
 
 
 def warn_merge_overlap(pr, cfg):
