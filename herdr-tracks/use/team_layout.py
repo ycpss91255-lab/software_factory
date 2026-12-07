@@ -328,6 +328,11 @@ def reflow(h, lead, order, slots, new_key, ncols, current, cwd=None, env=()):
     return final
 
 
+def _refuse(box, n, msg):
+    record(box, n, msg)
+    raise TeamLayoutError(msg)
+
+
 def _rebuild(h, n, box, tab_id, research, ratio, reason):
     t = new_table(n, tab_id, h.workspace, h.machine, research, ratio)
     live = set(h.tab_panes(tab_id))
@@ -396,7 +401,10 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     idx = plan_insert(column, key)
     lead = t["slots"][LEAD]
     rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
-    cap = max(1, rects[lead]["height"] // MIN_ROWS)
+    tab_h = rects[lead]["height"]
+    cap = tab_h // MIN_ROWS
+    if cap < 1:
+        _refuse(box, n, f"i{n} tab 只有 {tab_h} 行，放不下至少 {MIN_ROWS} 行的 {key} pane；未建立，請放大終端機後重試")
     ncols = -(-(len(column) + 1) // cap)
     current = columns_of(rects, [t["slots"][k] for k in column])
     if ncols == 1 and len(current) <= 1:
