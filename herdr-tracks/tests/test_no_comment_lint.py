@@ -175,6 +175,14 @@ class CliTest(unittest.TestCase):
         p = self.cli("--repo", d, "--range", base + "..HEAD")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
 
+    def test_range_finds_comment_in_a_git_quoted_path(self):
+        d, put = self.repo()
+        base = put("a.py", "x = 1\n")
+        put("lib\tname.py", "y = 2  # 新說明\n")
+        p = self.cli("--repo", d, "--range", base + "..HEAD")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lib\tname.py:1", p.stdout)
+
     def test_missing_range_exits_2_with_usage(self):
         p = self.cli()
         self.assertEqual(p.returncode, 2)
@@ -280,6 +288,11 @@ class PrGateTest(unittest.TestCase):
     def test_missing_source_for_changed_python_file_fails(self):
         r = self.gate(self.snap(diff=new_file("a.py", "x = 1\n"), sources={}))
         self.assertEqual(r["status"], "fail")
+
+    def test_missing_source_for_changed_extensionless_script_fails(self):
+        r = self.gate(self.snap(diff=new_file("bin/tool", "#!/bin/sh\necho ok  # 說明\n"), sources={}))
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("bin/tool", r["detail"])
 
     def test_snapshot_without_diff_is_skipped(self):
         self.assertEqual(self.gate(self.snap())["status"], "skip")
