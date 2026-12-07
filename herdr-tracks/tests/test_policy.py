@@ -115,6 +115,24 @@ class CommandTest(unittest.TestCase):
             with self.subTest(role=role, cmd=cmd):
                 self.assertEqual(self.d(cmd, role), verdict)
 
+    def test_coordinator_verify_allowed_only_as_subcommand(self):
+        message = "'needs-info #7 https://github.com/o/r/issues/7#issuecomment-123'"
+        tail = f"--config /c/config.toml --to main --message {message}"
+        send_args = "--config /c/config.toml --issue 7 --type needs-info --to main --text"
+        relative = "python3 -I herdr-tracks/use/session_message.py"
+        absolute = "python3 -I /s/skill/herdr-tracks/use/session_message.py"
+        cases = [
+            ("coordinator", f"{relative} verify {tail}", "allow"),
+            ("coordinator", f"{absolute} verify {tail}", "allow"),
+            ("lead", f"{absolute} verify {tail}", "allow"),
+            ("coordinator", f"{relative} {send_args} verify", "deny"),
+            ("coordinator", f"{relative} send {send_args} verify", "deny"),
+            ("coordinator", f"{relative} verify {tail} && {relative} {send_args} x", "deny"),
+        ]
+        for role, cmd, verdict in cases:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.d(cmd, role), verdict)
+
     def test_allowed_everyday_commands(self):
         self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")
         for c in ("git status", "git add herdr-tracks/tools/x.py",
