@@ -213,6 +213,9 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                        f"驗收後 PR 連續 {failures} 次變動，超過上限 {max_failures}，未合併：{e}"}}
                 break
             continue
+        except lead_io.ChecksPendingError as e:
+            act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
+            break
         except lead_io.ClosedUnmergedError as e:
             return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:

@@ -40,6 +40,10 @@ class StaleVerificationError(MergeError):
     pass
 
 
+class ChecksPendingError(MergeError):
+    pass
+
+
 BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
@@ -382,19 +386,31 @@ class LeadIO:
         raise GhError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
 
     def _require_checks(self, n):
+        deadline = self._clock() + self.merge_timeout
+        while True:
+            pending = self._checks_pending(n)
+            if not pending:
+                return
+            if self._clock() >= deadline:
+                raise ChecksPendingError(f"PR #{n} 的必要 CI 在 {self.merge_timeout} 秒內仍未跑完（{'、'.join(pending)}），不合併")
+            self._sleep(self.poll_s)
+
+    def _checks_pending(self, n):
         rc, out = self._gh("pr", "checks", str(n), "-R", self.repo, "--required", "--json", "name,bucket", check=False)
         text = (out or "").strip()
         if rc != 0 and _NO_CHECKS.search(text):
-            return
+            return []
         try:
             items = _parse_json(text, "gh pr checks")
         except GhError:
             items = None
         if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
             raise MergeError(f"PR #{n} 讀不到必要 CI 的結果（結束碼 {rc}）：{self._scrub(text)[:200]}；不合併")
-        bad = [f"{c.get('name') or '?'}={c.get('bucket') or '?'}" for c in items if c.get("bucket") not in ("pass", "skipping")]
+        bad = [f"{c.get('name') or '?'}={c.get('bucket') or '?'}" for c in items
+               if c.get("bucket") not in ("pass", "skipping", "pending")]
         if bad:
             raise MergeError(f"PR #{n} 的必要 CI 未全部通過（{'、'.join(bad)}），不合併")
+        return [f"{c.get('name') or '?'}=pending" for c in items if c.get("bucket") == "pending"]
 
     def merge(self, issue, binding=None):
         if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
