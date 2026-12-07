@@ -793,6 +793,10 @@ class Runner:
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
 
+    def writer_feedback(self):
+        fb = round_restart.read_state(self.box, self.n).get("writer_feedback")
+        return fb if isinstance(fb, str) and fb else None
+
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
             return
@@ -846,7 +850,7 @@ class Runner:
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback)
@@ -910,7 +914,7 @@ class Runner:
                 self.restore_writers()
             if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
-                self._writers()
+                self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
             if not self.ctx["built"]:
