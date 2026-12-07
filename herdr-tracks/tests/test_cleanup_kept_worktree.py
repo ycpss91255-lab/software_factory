@@ -50,5 +50,21 @@ class KeptWorktreeTest(unittest.TestCase):
         self.assertNotIn("已清理的 資料夾信任記錄", body)
 
 
+@unittest.skipUnless(os.path.exists(PRUNE), "需要 worktree-tools")
+class GoneWorktreeTest(unittest.TestCase):
+    def test_trust_is_still_removed_on_rerun_after_the_worktree_is_already_gone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, _ = make_ws(tmp)
+            gone = os.path.join(ws, "worktree", "7", "demo")
+            trust = os.path.join(tmp, "trust.py")
+            with open(trust, "w") as f:
+                f.write("import sys\nopen(sys.argv[0] + '.ran', 'w').close()\n")
+            p = cleanup.plan(7, "MERGED", [], [], ws, "feat/7-demo", PRUNE, trust_script=trust)
+            res = cleanup.execute(p, cleanup._run, dry_run=False)
+            self.assertFalse(os.path.exists(gone))
+            self.assertTrue(os.path.exists(trust + ".ran"))
+            self.assertEqual([r["status"] for r in res["results"] if r["kind"] == "trust"], ["done"])
+
+
 if __name__ == "__main__":
     unittest.main()
