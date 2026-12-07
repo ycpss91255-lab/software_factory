@@ -297,6 +297,7 @@ def _snapshot_file(f):
     return out
 
 
+COMPARE_FILE_LIMIT = 300
 COMPARE_JQ = "{files: [.files[]? | {filename, previous_filename}]}"
 
 
@@ -305,7 +306,10 @@ def _base_files(io, repo, parents):
         cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}?per_page=1", "--jq", COMPARE_JQ))
     except (lead_io.GhError, ValueError):
         return None
-    return [p for f in cmp.get("files", []) for p in (f["filename"], f.get("previous_filename")) if p]
+    files = cmp.get("files", [])
+    if len(files) >= COMPARE_FILE_LIMIT:
+        return None
+    return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
 
 
 def fetch_snapshot(io, repo, pr):
