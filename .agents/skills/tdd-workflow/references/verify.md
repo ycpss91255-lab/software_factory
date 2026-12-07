@@ -2,10 +2,10 @@
 
 ## 一鍵驗收
 
-從乾淨的 linked worktree 根目錄執行。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。預設比較基底為本機的 `origin/agent`，PR 則使用 `refs/remotes/origin/<基底分支>`。驗收前請更新基底 ref，或以 `--base <ref>` 指定比較基底。
+從乾淨的 linked worktree 根目錄執行。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。`--branch` 必須以 `--base <ref>` 指定比較基底（PR 的目標分支，例如 `origin/agent` 或 `origin/milestone/vX.Y.0`），沒給就以參數錯誤拒絕；`--pr` 使用 `refs/remotes/origin/<基底分支>`，也可用 `--base` 覆寫。驗收前請更新基底 ref。
 
 ```sh
-python3 -I herdr-tracks/tools/accept.py --branch '<分支>'
+python3 -I herdr-tracks/tools/accept.py --branch '<分支>' --base 'origin/<PR 目標分支>'
 ```
 
 有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
