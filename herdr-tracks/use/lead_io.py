@@ -268,7 +268,8 @@ class LeadIO:
                 for c in data if isinstance(c, dict)] if isinstance(data, list) else []
 
     def _issue_prs(self, issue):
-        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100",
+        head = ["--head", self.branch] if self.branch else []
+        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
                           "--json", "number,state,body,headRefOid,headRefName")
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
         hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
