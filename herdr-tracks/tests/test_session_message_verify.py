@@ -41,3 +41,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_accepts_verified_escalation(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}"), 0)
+
+    def test_rejects_malformed_line(self):
+        self.assertEqual(self.verify(f"請處理 needs-info #7 {CMT}"), 1)
