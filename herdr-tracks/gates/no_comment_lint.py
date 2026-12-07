@@ -190,7 +190,7 @@ def check_file(path, lines, read):
         return []
     text = read(path)
     if text is None:
-        return [_violation(path, 0, "unreadable", "取不到檔案內容")] if language(path) else []
+        return [_violation(path, 0, "unreadable", "取不到檔案內容")]
     lines = set(range(1, len(text.split("\n")) + 1)) if lines is None else lines
     lang = language(path, text)
     if lang == "python":
