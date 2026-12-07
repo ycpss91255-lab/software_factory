@@ -972,7 +972,7 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
-            if self.writes_red() and not self.ctx["built"]:
+            if self.writes_red():
                 self.reopen_writers()
             done = None
             if self.writes_red():
