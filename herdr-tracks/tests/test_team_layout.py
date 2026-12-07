@@ -179,6 +179,64 @@ class SplitOrderTest(Base):
         self.assertEqual(len(self.warns), 1)
 
 
+class MinRowsTest(Base):
+    def workers(self, p):
+        return [p[k] for k in p if k != "lead"]
+
+    def pilot8(self, height=54, width=184, extra=()):
+        self.fh = FakeHerdr(width=width, height=height)
+        p = self.team()
+        for role, inst in (("tester", 2),) + tuple(extra):
+            p[f"{role}#{inst}" if inst > 1 else role] = self.ens(role, instance=inst)["pane_id"]
+        return p
+
+    def test_pilot8_five_workers_in_54_rows_each_at_least_15_rows(self):
+        p = self.pilot8()
+        hs = self.fh.heights(self.tid(), self.workers(p))
+        self.assertGreaterEqual(min(hs), 15, hs)
+
+    def test_more_workers_still_at_least_15_rows(self):
+        p = self.pilot8(extra=(("reviewer-final", 1), ("tester", 3)))
+        hs = self.fh.heights(self.tid(), self.workers(p))
+        self.assertEqual(len(hs), 7)
+        self.assertGreaterEqual(min(hs), 15, hs)
+
+    def test_overflow_keeps_lead_full_height_and_width_and_workers_right_of_lead(self):
+        p = self.pilot8()
+        r = self.fh.rects(self.tid())[0]
+        self.assertEqual(r[p["lead"]], {"x": 0, "y": 0, "width": 92, "height": 54})
+        cols = sorted({r[q]["x"] for q in self.workers(p)})
+        self.assertGreater(len(cols), 1)
+        self.assertGreaterEqual(min(cols), 92)
+        ws = {r[q]["width"] for q in self.workers(p)}
+        self.assertLessEqual(max(ws) - min(ws), 1, ws)
+        self.assertEqual(sum(next(r[q]["width"] for q in self.workers(p) if r[q]["x"] == x) for x in cols), 184 - 92)
+
+    def test_overflow_reading_order_follows_column_order(self):
+        p = self.pilot8()
+        r = self.fh.rects(self.tid())[0]
+        order = sorted(self.workers(p), key=lambda q: (r[q]["y"], r[q]["x"]))
+        self.assertEqual(order, [self.table()["slots"][k] for k in self.table()["column"]])
+        self.assertEqual(self.table()["column"], list(RIGHT) + ["tester#2"])
+
+    def test_overflow_restart_returns_to_same_place(self):
+        p = self.pilot8()
+        before = self.fh.rects(self.tid())[0]
+        spots = {k: before[q] for k, q in p.items()}
+        tl.retire_slot("i7", "reviewer-spec", self.box, run=self.fh)
+        new = self.ens("reviewer-spec")["pane_id"]
+        after = self.fh.rects(self.tid())[0]
+        self.assertEqual(after[new], spots["reviewer-spec"])
+        for k, q in p.items():
+            if k != "reviewer-spec":
+                self.assertEqual(after[q], spots[k], k)
+
+    def test_overflow_keeps_agents_alive(self):
+        p = self.pilot8()
+        self.assertEqual(sorted(self.fh._leaves(self.fh.tabs[self.tid()]["root"])), sorted(p.values()))
+        self.assertEqual([c for c in self.fh.calls if c[:2] == ["pane", "close"] and c[2] in p.values()], [])
+
+
 class IdempotentTest(Base):
     def test_same_role_twice_returns_same_pane_no_extra_split(self):
         self.ens("lead")
