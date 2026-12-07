@@ -48,5 +48,14 @@ class CloseLinkedIssueTest(unittest.TestCase):
         self.assertEqual(len(calls(r, "gh", "issue", "close", "7")), 1)
 
 
+    def test_gh_hints_mixed_into_the_answers_are_tolerated(self):
+        hint = "\nhint: a newer version of gh is available\n"
+        io, r = merged_with_issue((0, json.dumps({"state": "CLOSED"}) + hint))
+        r.rules.insert(0, {"prefix": ["gh", "pr", "checks"], "rc": 0, "seq": None,
+                           "out": json.dumps([{"name": "ci", "bucket": "pass"}]) + hint})
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(calls(r, "gh", "issue", "close"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
