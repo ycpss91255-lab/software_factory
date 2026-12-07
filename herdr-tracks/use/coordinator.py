@@ -519,6 +519,9 @@ def _team_box(a):
     return herdr_drive.default_box(ws) if ws else None
 
 
+MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會在本機啟動，遠端派工尚未實作；"
+                       "請拿掉 --machine 在本機派工")
+
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
@@ -745,6 +748,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             for m in notes:
                 print(m)
             return rc
+        if a.machine:
+            _emit({"error": MACHINE_UNSUPPORTED})
+            return 1
         if launcher is None:
             import lead
             launcher = lead.launch
