@@ -37,7 +37,7 @@ _GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|labe
                           r"secret|variable|cache|codespace|org|status)\b")
 
 
-RULE_SCOPES = ("ws_box",)
+RULE_SCOPES = ("ws_box", "compound")
 
 
 def _rules(table, kind):
@@ -57,8 +57,8 @@ def _rules(table, kind):
         if kind == "deny" and not (isinstance(r.get("reason"), str) and r["reason"].strip()):
             raise ValueError(f"commands.deny[{i}] 必須有 reason（擋下時要說明原因）")
         scope = r.get("scope")
-        if scope is not None and (scope not in RULE_SCOPES or "path" not in rx.groupindex):
-            raise ValueError(f"commands.{kind}[{i}] 的 scope 只能是 {', '.join(RULE_SCOPES)}，且 pattern 要有具名群組 path")
+        if scope is not None and (scope not in RULE_SCOPES or (scope == "ws_box" and "path" not in rx.groupindex)):
+            raise ValueError(f"commands.{kind}[{i}] 的 scope 只能是 {', '.join(RULE_SCOPES)}，ws_box 的 pattern 要有具名群組 path")
         out.append({"rx": rx, "pattern": r["pattern"], "reason": r.get("reason", ""), "roles": roles, "scope": scope})
     return out
 
@@ -486,6 +486,8 @@ def _in_ws_box(path, ctx, cwd):
 
 
 def _deny_hit(r, plain, canon, ctx, cwd):
+    if r["scope"] == "compound":
+        return False
     if r["scope"] is None:
         return bool(r["rx"].search(plain) or r["rx"].search(canon))
     return any(_in_ws_box(m.group("path"), ctx, cwd) for text in (plain, canon) for m in r["rx"].finditer(text))
@@ -549,6 +551,17 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
                          f"{POLICY_HINT}")
 
 
+def _compound_deny(pol, role, segs):
+    for r in pol["commands"]["deny"]:
+        if r["scope"] != "compound" or not (r["roles"] is None or role in r["roles"]):
+            continue
+        for seg in segs:
+            plain = _TOKEN_SUBST.sub("<tok>", seg)
+            if r["rx"].search(plain) or r["rx"].search(_canon(plain)):
+                return r["reason"]
+    return None
+
+
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
@@ -558,6 +571,9 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     segs, balanced = _scan(_mask_data(cmd))
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+    compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
+    if compound:
+        return "deny", compound
     for seg in segs:
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
         if rank[v] > rank[worst[0]]:

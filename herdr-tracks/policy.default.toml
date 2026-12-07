@@ -46,6 +46,14 @@ reason = "不得編輯或刪除留言；補充用新的留言"
 pattern = '''(?s)\bgh\s+(?:(?:issue|pr)\s+(?:comment|create)|pr\s+review)\b.*?\s["']?(?:--body(?:[=\s"']|$)|-[acdefrw]*b|(?:--body-file(?:=|\s+)|-[acdefrw]*F\s*)["']?-(?:[\s"']|$))'''
 reason = "不得以行內 --body／-b（或 --body-file -、-F - 從 stdin）送留言、review 或 PR／issue 描述：多行內文會讓核准提示收合到讀不到（#530）。請用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Write）把要送出的文字存成派工訊息指定的留言檔 <box>/<agent>.<hash>.comment.md，再以 --body-file <字面路徑> 送出"
 roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"]
+# ---- reviewer 送出 review 只經 post_review.py（#558）：scope = "compound" 的規則只在指令含兩段以上（&&、||、;、換行、管線，
+# sh -c 的內層同樣判定）時比對各段；reviewer 自己串接 gh pr view／test／rg 與 gh pr review 會讓核准提示收合又硬切而卡住。
+# 單獨一段的 GH_TOKEN=… gh pr review <n> --comment --body-file <留言檔> 不在此限（提示短、可判讀）----
+[[commands.deny]]
+pattern = '^(?:[({!]\s*|(?:then|do|else|elif|if|while|until|exec|command|env|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+review\b'
+scope = "compound"
+reason = "reviewer 送出 PR review 一律用固定入口 python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>：它先確認 PR head 等於 --head，相符才以 gh pr review --comment 送出並印出 review 網址，不符就拒絕。不得把 gh pr review 與 gh pr view、test、rg 等串成複合指令（&&、||、;、換行、管線、sh -c）：核准提示會收合又硬切而無法判讀（#558）。規則見政策檔 herdr-tracks/policy.default.toml"
+roles = ["reviewer"]
 [[commands.deny]]
 pattern = '\bgh\s+api\b(?=.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE)\b)(?=.*(?:issues|pulls|comments|reviews))'
 reason = "不得編輯或刪除 issue、PR 內文與標題及留言（gh api 的 PATCH／PUT／DELETE）"
