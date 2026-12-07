@@ -174,7 +174,8 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 上報與例外不中斷（#186）
 
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
-- 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
+- 上報內容先遮蔽再檢查（#448）：`herdr_drive.redact` 把 token 改為 `<REDACTED>`、Linux／Windows 家目錄改為 `~`，套用在上報的所有欄位、`stderr_tail` 與 `DriveFailed` 訊息；遮蔽後通過就照常上報原因。
+- 遮蔽後仍未通過格式或隱私檢查時，改貼泛用訊息（不貼原文）；原文（只遮 token）與檢查結果寫到 lead 的標準錯誤，並追加一行到 `<box>/escalation-<n>.jsonl`（本機、不上 forge）。
 - 留言、加 label 兩步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤。沒有通知步驟：lead 不回傳 coordinator（#371，程式強制，見 `coordinator.md`「狀態來源：forge」），不寫 `<box>/notify.jsonl`、不 `herdr agent prompt` 給 coordinator（政策擋）。上報只多一行 session message 給 lead 原樣轉送（#380），完成不送。
 - `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-coordinator`（工具缺陷由 coordinator 從 forge 讀到後分流，#367、#371）；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
