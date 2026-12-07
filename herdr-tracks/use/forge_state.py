@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import sys
@@ -14,11 +15,18 @@ class ForgeWriteRefused(RuntimeError):
     pass
 
 
+def _posted_at(comment):
+    try:
+        return datetime.datetime.fromisoformat(str(comment.get("createdAt") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def _final_handoff(block, issue):
     return not handoff.validate(block) and handoff.is_final(block) and block["issue"] == issue
 
 
-def classify(snapshot, issue, trusted, pr_state=None):
+def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_branch=None):
     trusted = set(trusted or ())
     final, url = None, None
     for c in snapshot.get("comments") or []:
@@ -30,10 +38,17 @@ def classify(snapshot, issue, trusted, pr_state=None):
             continue
         url = c.get("url") or url
         if _final_handoff(b, issue):
-            final = (b, c.get("url"))
-    out = {"kind": None, "handoff_url": url, "pr": None, "pr_state": None}
+            final = (b, c.get("url"), _posted_at(c))
+    out = {"kind": None, "handoff_url": url, "pr": None, "pr_state": None, "final_at": final[2] if final else None}
+    if final and current_branch and final[0]["pr"] is not None and str(snapshot.get("state") or "").upper() != "CLOSED":
+        try:
+            head = pr_head(final[0]["pr"]) if pr_head else None
+        except Exception:  # noqa: BLE001
+            head = None
+        if head != current_branch:
+            final = None
     if final:
-        block, furl = final
+        block, furl, _ = final
         out.update(handoff_url=furl or url, pr=block["pr"])
         if str(snapshot.get("state") or "").upper() == "CLOSED" or block["pr"] is None:
             out["kind"] = "done"
@@ -82,8 +97,13 @@ class GitHubForge:
         out = self._read("pr", "view", str(pr), "-R", self.repo, "--json", "state")
         return str((json.loads(out or "{}") or {}).get("state") or "").upper() or None
 
-    def status(self, issue):
-        return classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state)
+    def pr_head(self, pr):
+        out = self._read("pr", "view", str(pr), "-R", self.repo, "--json", "headRefName")
+        return str((json.loads(out or "{}") or {}).get("headRefName") or "") or None
+
+    def status(self, issue, current_branch=None):
+        return classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state, pr_head=self.pr_head,
+                        current_branch=current_branch)
 
     __call__ = status
 

@@ -16,6 +16,7 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
   - 有 builder 的成功交接且 PR 仍開著 → **不得再啟動 builder**，直接進入閘門與審查（verify）。
   - PR 已合併 → 不再驗收、不再合併，只補收尾（清理、最終交接留言、回報）；最終交接留言已存在就不重貼。
   - PR 已關閉但未合併 → **不再 blocked 保留（#243）**，與 PR 已合併一樣由 lead 自動整組關閉 issue team（`lead.close_team`，順序見 `cleanup.md`），留言記錄原因與結果後以 `done` 結束（最終交接留言）；合併途中 PR 被關閉（例如移出 merge queue，`ClosedUnmergedError`）也走同一條路徑。沿用同一個分支名要重做時，必須先以 `--ignore-pr <n>` 放棄舊 PR，否則會被整組關閉。
+  - **上一輪已收尾時開新一輪（#504）：** 已關閉未合併的 PR 若在 issue 上已有帶該 PR 編號的完成回報（交接區塊 `phase=report`、`status=ok`），視為已收尾的上一輪，不再整組關閉；lead 改用下一個分支 `<type>/<n>-<slug>-r2`、`-r3`…（每個候選分支以 `gh pr list --head <分支> --state all` 查，不受最近 PR 筆數限制；取第一個沒有已收尾 PR 的分支，worktree 為 `worktree/<n>/<slug>-r<k>`），重跑時同樣的規則會回到同一個分支。同名分支不重用，因為遠端仍保留舊分支，新提交推送不是快轉。換分支時上一輪的 `<box>/lead-<n>.state.json` 改名為 `lead-<n>.before-r<k>.state.json` 保留，新一輪的修正輪數與審查輪次從零開始。「已回報」只認帶本輪 PR 編號的完成回報；`--abandon` 也以同一規則找本輪分支。`--dry-run` 不查 GitHub，顯示的仍是 `<type>/<n>-<slug>`。
   - **只認同一次工作的 PR（#216）：** PR 必須內文有 `Closes #<n>` **且** head 分支名等於本次分支（`<type>/<n>-<slug>`）才算。舊 PR 已關閉未合併、分支名不同（例如換 slug 或改用乾淨分支重做）→ 視為可新開，不 blocked；合併時同樣只認同分支名的未關閉 PR。
   - **`--ignore-pr <n>`（可重複）：** 同分支名的舊 PR 已關閉未合併、仍要重做時，明確放棄它。只允許已關閉未合併的 PR（開著或已合併的拒絕，結束碼 1）；會在 issue 留言記錄並附機器標記 `<!-- herdr-tracks:ignore-pr:<n> -->`，同一個 PR 不重複記錄；之後重跑讀取標記，不必再帶參數。
   - 同一 issue 同時有兩個以上未關閉的 PR → 無法判定，記為 blocked，不猜。

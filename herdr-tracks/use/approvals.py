@@ -30,6 +30,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -45,6 +46,11 @@ ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but 
 APPROVE_KEY = {"codex": "y", "claude": "4"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
+GROW_STEP = 0.1
+GROW_STEPS = 6
+READ_TRIES = 3
+READ_WAIT_S = 0.3
+_sleep = time.sleep
 
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
@@ -244,6 +250,9 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         if v == "deny":
             return "reject", why or "政策禁止", ("policy" if rule == "policy" else "contract"), rule
         return "escalate", why, "major", rule
+    if t == "edit" and prompt.get("collapsed"):
+        return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
+                            "把該 pane 調高（至少 11 行）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "edit":
         return _classify_edit(pol, role, prompt.get("paths") or [], ctx, cwd)
     if t == "read_outside":
@@ -307,11 +316,62 @@ def _read_screen(herdr, pane):
     return text
 
 
+def _layout(r):
+    if not isinstance(r, dict):
+        return {}
+    res = r.get("result") or {}
+    return res.get("layout") or (res.get("neighbor") or {}).get("layout") or (res.get("resize") or {}).get("layout") or {}
+
+
+def _ratios(layout):
+    return {sp.get("id"): sp.get("ratio") for sp in layout.get("splits") or [] if isinstance(sp.get("ratio"), (int, float))}
+
+
+def _moved(before, after):
+    return sum(abs(after[k] - before[k]) for k in before if k in after)
+
+
+def _grow_and_read(herdr, pane):
+    try:
+        lay = _layout(herdr("pane", "layout", "--pane", pane))
+        if lay.get("zoomed") is not False:
+            return None
+        nb = ((herdr("pane", "neighbor", "--direction", "up", "--pane", pane).get("result") or {})
+              .get("neighbor") or {}).get("neighbor_pane_id")
+    except Exception:  # noqa: BLE001
+        return None
+    if not nb:
+        return None
+    before = _ratios(lay)
+    after = before
+    try:
+        for _ in range(GROW_STEPS):
+            after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", "up",
+                                          "--amount", str(GROW_STEP)))) or after
+            for _ in range(READ_TRIES):
+                _sleep(READ_WAIT_S)
+                p = parse_prompt(_read_screen(herdr, pane))
+                if p is None or not p.get("collapsed"):
+                    return p
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        back = round(_moved(before, after), 6)
+        if back > 0:
+            try:
+                herdr("pane", "resize", "--pane", nb, "--direction", "down", "--amount", str(back))
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     pane = _pane_of(herdr, agent)
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
+    if prompt is not None and prompt.get("collapsed"):
+        prompt = _grow_and_read(herdr, pane) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)

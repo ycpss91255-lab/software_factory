@@ -54,7 +54,10 @@ def parse_prompt(screen):
         return {"type": "trust"}
     for i, ln in enumerate(lines):
         if _CODEX_EDIT_Q.search(ln):
-            return {"type": "edit", "paths": _edit_paths(lines[i + 1:])}
+            rest = lines[i + 1:]
+            if _collapsed(rest):
+                return {"type": "edit", "paths": [], "collapsed": True}
+            return {"type": "edit", "paths": _edit_paths(rest)}
         if _CODEX_Q.search(ln):
             cmd = ""
             started = False
