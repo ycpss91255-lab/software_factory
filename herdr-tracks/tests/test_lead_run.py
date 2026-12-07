@@ -95,7 +95,7 @@ def make(tmp, **kw):
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
                prune="/t/worktree-prune.sh", add="/t/worktree-add.sh")
     cfg.update(kw)
-    cfg.setdefault("herdr_run", FakeHerdr())
+    cfg.setdefault("herdr_run", FakeHerdr(width=400))
     io = cfg.pop("io", None) or FakeIO()
     r = lead_run.Runner(io=io, drive=drive, sh=sh, snapshot=io.pr_snapshot, **cfg)
     return r, drive, cmds
