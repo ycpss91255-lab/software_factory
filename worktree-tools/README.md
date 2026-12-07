@@ -22,7 +22,7 @@ scripts/worktree-add.sh <name_ws> --check-path <路徑>                    # 只
 - 從 src 的最新預設分支建立分支與 worktree，成功時在 stdout 印出路徑
 - 路徑由分支推得：`<type>/<編號>-<描述>` → `worktree/<編號>/<描述>`（描述中的 `/` 轉 `-`；沒有描述如 `fix/42` → `worktree/42/fix`）。分支不含編號時必須明確給 `--issue`（可再給 `--slug`）
 - **硬規則**：路徑必須是 `<name_ws>/worktree/<issue>/<slug>` 恰好兩層；不符合（含 `..`、不合法名稱、`WT_DIR_NAME` 設成 `worktree` 以外的值）一律拒絕，訊息含原因與正確範例
-- 結束碼：`0` 成功；`1` 用法或前置條件錯誤（含分支不含編號又沒給 `--issue`）；`2` 目錄名或分支衝突（同 issue 同 slug 已存在，或過渡期舊位置 `.worktree/<分支>` 已有同分支的 worktree）；`3` src 的本機預設分支落後遠端（請先在 src 執行 `git pull --ff-only`）；`4` 路徑或 issue／slug 不符合佈局
+- 結束碼：`0` 成功；`1` 用法或前置條件錯誤（含分支不含編號又沒給 `--issue`）；`2` 目錄名或分支衝突（同 issue 同 slug 已存在，或過渡期舊位置 `.worktree/<分支>` 已有同分支的 worktree）；`4` 路徑或 issue／slug 不符合佈局。src 的本機預設分支落後遠端時不失敗：改從 `origin/<base>` 建立（新分支不追蹤遠端），在標準錯誤警告，src 不變動（#481）
 - 不符合佈局時結束碼 4（建立前與 `--check-path` 都檢查）
 - 不修改 src 的預設分支，不使用 `--force`
 - `--pr` 會呼叫 `gh`，依 #99 必須帶明確帳號：`GH_TOKEN=$(gh auth token --user <帳號>) scripts/worktree-add.sh <name_ws> --pr 7`
