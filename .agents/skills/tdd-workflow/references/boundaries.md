@@ -51,6 +51,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | `git push` 到 `agent` 或 `main` | 一律經 PR 與 merge queue |
 | `gh issue edit`／`gh pr edit` 改內文或標題（`--title`、`--body`、`--body-file`）、`gh issue／pr comment` 的 `--edit-last`／`--delete-last`、`gh api` 以 PATCH／PUT／DELETE 改 issues／pulls／comments 的內容（含 graphql 的 update／delete mutation）、編輯或刪除任何留言 | 建立後不編輯（#224）：寫錯就關閉另開，補充用新的留言；標籤、狀態、指派不在此限 |
 | `git push --force`、`-f`、`+ref` | 禁止 force push |
+| `gh issue／pr comment`、`gh pr review`、`gh issue／pr create` 帶行內 `--body`、`--body=`、`-b`（含 `-cb` 這類短旗標組合），或 `--body-file -`／`-F -`（stdin）；admin 以外的角色 | 送出文字一律帶檔（#530）：多行文字會讓 codex 核准提示收合到讀不到；先存成派工訊息指定的留言檔 `<box>/<agent>.<hash>.comment.md`，再 `--body-file <字面路徑>`。收合提示的可見前綴看得到這些旗標時（含 `--body="…`、`-b"…` 引號緊貼旗標），approvals 依此拒絕送 esc，不上報 |
 | `gh pr merge --admin／--squash／--rebase`，或沒有 `--merge` | 只允許 merge commit 經 merge queue |
 | `gh auth switch／token／login／logout／refresh`（單獨出現） | 會影響其他 agent，或把 token 印出來；取 token 只准寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …` |
 | 沒有明確帳號的 `gh` 資源指令 | 不依賴 active 帳號（#99、#101） |
@@ -80,6 +81,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
   1. `git add <paths>` 暫存要提交的內容；
   2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
   3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
+- claude builder 的 Bash 由 `hooks/edit_scope_guard.py --role builder` 以政策判定，政策 deny（例如直接 `git commit`）即擋下（#470）。codex builder 沒有 PreToolUse hook，`<ws>/src/.git` 又已預先授權，直接 `git commit` 不一定出現核准提示，這條在 codex 上未強制（#240）；以 merge commit 改紅燈測試（含改名移走，以改名前的檔名比對）由 PR 閘門 `builder_no_red_test_change` 擋（#469、#525）。
 - `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分以 `lead_run` 啟動 builder 前寫入的身分記錄 `<ws>/.herdr-tracks/identity/i<issue>-builder.json` 為準（帳號、noreply 信箱、設定檔路徑；帳號須等於設定檔 `[forge.accounts] builder`，記錄壞掉或不符就拒絕；codex 互動模式的指令可能看不到 pane 環境變數，#408），此時 pane 的 `GIT_AUTHOR_*`／`GIT_COMMITTER_*` 只做一致性檢查，有設定而不符就拒絕；沒有記錄才用 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
 - builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
@@ -100,7 +102,7 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 
 - `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`、`test_writer`，未知角色丟 `ValueError`。
-- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔；以 `final_reviewer` 帳號留審查與交接留言。
+- 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔與留言檔；以 `final_reviewer` 帳號留審查與交接留言（`--body-file` 帶留言檔，#530）。
 - `test_writer`（寫測試的 tester，#426）：可 `git add`、以 `commit_tdd.py` 提交紅燈、留言；不得 push、`git commit`、合併、開或關 issue、傳 session message。codex 檔案編輯提示只放行 worktree 內的測試檔（與 PR 閘門共用 `pr_gates.TEST_RX`）與 `<box>`（自己的結果檔、commit 訊息檔），實作檔一律拒絕；claude 寫測試者由 `hooks/edit_scope_guard.py` 在 Write／Edit 時套用同一判定（#428）。shell 寫檔（重新導向、`tee`、`rm`、`mv`、`cp`、`touch`、`sed -i` 等）的目標同樣只能是測試檔或 `<box>`：codex 的指令核准提示與 claude 的 Bash hook 共用 `approvals.test_writer_shell`（#433）。`git` 只允許 `add` 與唯讀指令，`reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等一律拒絕（#428）。
 - 命令列：`python3 -I shared/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -182,11 +184,11 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|
-| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報 |
+| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報。提示被收合成 `[… N lines] ^a view all`（codex 0.173 的提權提示必帶 `Reason:`，pane 高度 11 以下就會收合）時一律不批准：可見部分（引號與 `$( )` 平衡的最長字首）被政策明確拒絕才送 `esc`，否則不按鍵、上報（`collapsed`，#527）。窄 pane 折行（#536）：問句被折成兩行時接起來比對；`$` 指令的續行以一個空格接回（codex 依空白折行）；前一行去掉縮排與 `$ ` 後沒有空白且長度達到指令區塊最長行（長字詞被硬切），或以 `-`、`/` 結尾（可能在字詞中斷行）時，不猜接法：先比照 #519 暫時向左加寬該 pane（`pane resize --direction left`，每步 0.1、最多 6 步，每步重讀），重讀到可完整判讀就依一般政策判定；仍歧義才不按鍵、上報（`ambiguous`）。tab zoom 中或沒有左側相鄰 pane 時不調整；結束時依量到的比例變化以左側相鄰 pane 還原，不切換焦點、不 zoom（#547） |
 | 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny、可讀範圍外（`outside_read`）或解析不出路徑 → `esc`（#305） |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
-- 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。
+- 只會送出 `y`、`4`、`esc` 三種按鍵；永遠允許（codex 的 `p`、claude 的 `1`、`2`）與 Enter 一律不送。`_send` 會拒絕其他按鍵，其他 tools 的原始碼不得出現 `send-keys`（有測試掃描）。任務內容改變而 agent 停在舊任務的核准提示時，herdr_drive 經 `approvals.reject_superseded` 送 `esc`（同一個 `_send`，規則 `superseded`，#535），不另開送鍵路徑。
 - 每次判定**追加**一行稽核紀錄到 `<box>/approvals-<issue>.jsonl`（`<box>` 預設 `<ws>/.box`）：時間、角色、類型、動作、判定（`allow`／`auto`／`deny`／`uncovered`）、分類（`policy`／`auto`／`contract`／`major`）與規則 id、指令摘要（經 redact、去除家目錄、截斷 120 字元）、依據。完成時 `lead` 把它整理成最終交接留言的「## 核准紀錄」段落，含一行「自動判定：自動放行 a、拒絕 b、上報 c（各規則次數）」（只寫角色，不寫 agent 名稱）。這個檔是 `<box>` 的控制檔，agent 寫入、覆寫、移除一律拒絕（`control_file`）。
 - **預先授權減少提示：** builder 啟動時帶 `--add-dir <ws>/src/.git`（claude、codex、agy 都支援，agy 見 #410），讓 worktree 內的 commit 不必逐次核准；這是啟動參數，不是略過核准，不會加任何 `bypass`、`dangerously`、`-a never`。工作區外的操作仍會提示並由政策判定。
 - 這是以指令文字判斷的輔助防線（見上），不能取代伺服器端保護與沙箱（#154）。
@@ -206,9 +208,9 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 | 規則 | 條件 |
 |---|---|
 | `policy` | 政策檔的 deny 規則 |
-| `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔；唯讀角色（reviewer、researcher）的檔案編輯只放行自己這一輪的結果檔，其他路徑仍拒絕（#411） |
+| `role` | 政策只對其他角色放行（例如 reviewer 的 `mkdir`、`git commit`），或該角色不可寫檔；唯讀角色（reviewer、researcher）的檔案編輯只放行自己這一輪的結果檔與留言檔 `<box>/<agent>.<hash>.comment.md`（#530），其他路徑仍拒絕（#411） |
 | `deny_path` | 寫入 `<ws>/src`、`<ws>/.herdr-tracks`，或讀寫金鑰與 CLI 設定 |
-| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348） |
+| `control_file` | 寫入、覆寫、移除 `<box>` 本身或其控制檔（`approvals-*.jsonl`、`lead-*`、`*.state.json`、`*.result.json`、`*.task.md`、`*.schema.json`、`team-*.layout.*`、`cleanup-*`、`sandbox-image`）；政策已允許的 `rm`、`mv`、重新導向也一樣。唯一例外：發出提示的 agent 自己這一輪的結果檔 `<box>/<agent>.<hash>.result.json`（hash 取自工具寫的 `<agent>.state.json`），不論以編輯、重新導向或 `cp` 寫入都放行；別的 agent、其他輪次、子目錄，或以符號連結、硬連結指向控制檔一律拒絕（#348）。留言檔 `<agent>.<hash>.comment.md` 不是控制檔（#530） |
 | `history_rewrite` | `git rebase`、`filter-branch`、`filter-repo`、`replace`（只用 merge commit，不改寫歷史） |
 
 **未涵蓋但非重大 → 拒絕（送 `esc`），agent 自行改做法（`uncovered.NON_MAJOR`）：** 理由開頭指向政策檔，並列出允許的做法——測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄>`、改檔用 CLI 內建編輯（codex 的 `apply_patch`）、commit 用 `git add <paths>` 加 `commit_tdd.py`（builder，#303）或 `git commit`（其他可寫角色）、推送用 `push_branch.py`、暫存寫到 `<ws>/.box`、GitHub 用政策允許的 `gh` 寫法。

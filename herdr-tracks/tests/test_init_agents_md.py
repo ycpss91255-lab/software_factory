@@ -151,7 +151,7 @@ class RegistryTest(Base):
         p = subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home, "--only", "agents-md",
                             "--apply", "--yes", "--json"], capture_output=True, text=True,
                            env={k: v for k, v in os.environ.items() if k != "HERDR_TRACKS_AGENT"})
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
         self.assertEqual(snapshot(self.src), before)
         row = json.loads(p.stdout)["items"][0]
         self.assertEqual((row["state"], row["action"]), ("missing", "manual"))

@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
 import wtlayout  # noqa: E402
 
@@ -52,7 +53,7 @@ def _herdr(machine):
 
 def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_target=None, ssh_key=None,
          remote_box=None, box=None, box_files=(), issue_closed=False, remote_worktree=None, trust_script=None, closed_unmerged=False, tip_problems=(),
-         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None):
+         isdir=os.path.isdir, phase="all", merge_problems=(), tmp_files=(), comment_out=None, branch_gone=False):
     closing = False
     if pr_state in ("CLOSED", "NONE") and closed_unmerged:
         if tip_problems:
@@ -96,7 +97,9 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     else:
         wt_cmd = ["bash", prune, ws, "--branch", branch] + (["--closed-unmerged"] if closing else [])
     blocked = "；".join(merge_problems) if not closing and merge_problems else ""
-    if blocked:
+    if closing and branch_gone:
+        skipped.append({"what": f"本機 worktree 與分支（{branch}）", "reason": "本機已沒有該分支與 worktree，不需刪除"})
+    elif blocked:
         items.append({"kind": "worktree", "id": branch, "name": branch, "command": None, "blocked": f"不刪除：{blocked}"})
         if trust_script:
             skipped.append({"what": f"資料夾信任記錄（{branch}）", "reason": "worktree 未刪除，保留信任記錄"})
@@ -211,14 +214,23 @@ def _in_remote_base(src, tip, base, run):
     return rc == 0
 
 
+def _local_tip(ws, branch, run):
+    rc, local = run(["git", "-C", f"{ws}/src", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
+    return local.strip() if rc == 0 else ""
+
+
+def local_branch_gone(ws, branch, run, isdir=os.path.isdir):
+    return not _local_tip(ws, branch, run) and not isdir(wtlayout.locate(ws, branch, isdir=isdir))
+
+
 def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, base=None):
     src = f"{ws}/src"
     problems = []
-    rc, local = run(["git", "-C", src, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
-    local = local.strip() if rc == 0 else ""
+    local = _local_tip(ws, branch, run)
+    wt = wtlayout.locate(ws, branch, isdir=isdir)
     if not local:
-        if not no_pr:
-            problems.append(f"找不到本機分支 {branch}")
+        if not no_pr and isdir(wt):
+            problems.append(f"找不到本機分支 {branch}，但 worktree 還在（可能是分離 HEAD），無法確認提交已推送")
     else:
         rc, out = run(["git", "-C", src, "ls-remote", "--heads", "origin", branch])
         remote = next((ln.split()[0] for ln in out.splitlines() if ln.split()[1:] == [f"refs/heads/{branch}"]), "") if rc == 0 else ""
@@ -226,7 +238,6 @@ def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, bas
             problems.append("查不到遠端分支（無法確認本機 tip 已推送）")
         elif remote != local and not _in_remote_base(src, local, base, run):
             problems.append("本機 tip 不在遠端（遠端沒有同名分支，或 tip 不同）；請先推送，或確認不需要這些提交")
-    wt = wtlayout.locate(ws, branch, isdir=isdir)
     if isdir(wt):
         rc, st = run(["git", "-C", wt, "status", "--porcelain"])
         if rc != 0:
@@ -263,10 +274,18 @@ def remove_entry(path):
         os.remove(path)
 
 
+def _kept_count(out):
+    m = re.search(r"保留 (\d+) 個", out or "")
+    return int(m.group(1)) if m else 0
+
+
 def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
-    results = []
+    results, skipped = [], list(p["skipped"])
     for it in p["items"]:
         base = {"kind": it["kind"], "id": it["id"], "name": it["name"], "output": ""}
+        if it["kind"] == "trust" and not dry_run and exists(it["id"]):
+            skipped.append({"what": f"資料夾信任記錄（{it['name']}）", "reason": "worktree 未刪除，保留信任記錄"})
+            continue
         if it.get("blocked"):
             results.append({**base, "status": "failed", "output": it["blocked"]})
             continue
@@ -308,10 +327,13 @@ def execute(p, run, dry_run=True, remove=remove_entry, exists=os.path.exists):
                     still = _worktree_gone(out, exists)
                     if still:
                         rc, out = 1, "；".join(f"{x} {STILL_EXISTS}" for x in still)
+                    elif _kept_count(out):
+                        rc = 1
+                        out = "；".join(ln[len("警告："):] for ln in out.splitlines() if ln.startswith("警告：")) or out
         except Exception as e:
             rc, out = 1, f"{type(e).__name__}：{e}"
         results.append({**base, "status": "done" if (rc == 0 or it.get("best_effort")) else "failed", "output": out})
-    return {"results": results, "skipped": p["skipped"]}
+    return {"results": results, "skipped": skipped}
 
 
 def _rel(text, ws):
@@ -323,7 +345,7 @@ def _rel(text, ws):
 def render_comment(issue, pr, head_sha, result, ws):
     lines = [f"workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
-             "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔"}
+             "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔", "herdr_list": "herdr 清單查詢"}
     failed = [r for r in result["results"] if r["status"] == "failed"]
     for kind, title in names.items():
         rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]
@@ -339,6 +361,8 @@ def render_comment(issue, pr, head_sha, result, ws):
                     lines.append(f"- {_rel(str(r['name']), ws)}")
     left = [f"- {s['what']}：{s['reason']}" for s in result["skipped"]]
     for r in result["results"]:
+        if r["status"] == "failed":
+            continue
         left += [f"- {_rel(ln[len('警告：'):], ws)}" for ln in r["output"].splitlines() if ln.startswith("警告：")]
     left += [f"- {names.get(r['kind'], r['kind'])} {_rel(str(r['name']), ws)}：失敗（{_rel(r['output'].strip(), ws)[:200]}）" for r in failed]
     lines.append("\n未清理的項目與原因：" if left else "\n未清理的項目：無")
@@ -355,16 +379,26 @@ def render_comment(issue, pr, head_sha, result, ws):
              "blockers": [f"{r['kind']} {_rel(str(r['name']), ws)} 清理失敗" for r in failed],
              "next": "人工處理未清理項目後關閉 issue" if (failed or result["skipped"]) else "關閉 issue",
              "task_hash": f"cleanup-i{issue}-pr{pr}" if pr else f"cleanup-i{issue}-nopr"}
-    return handoff.render("\n".join(lines), block)
+    return herdr_drive.redact(handoff.render("\n".join(lines), block))
+
+
+class HerdrListError(RuntimeError):
+    pass
+
+
+def _listing(run, h, kind, key):
+    rc, out = run(h + [kind, "list"])
+    if rc != 0:
+        raise HerdrListError(f"herdr {kind} list 失敗（結束碼 {rc}）：{out.strip()[:120]}")
+    try:
+        return json.loads(out)["result"][key]
+    except (ValueError, KeyError, TypeError):
+        raise HerdrListError(f"herdr {kind} list 輸出無法解析：{out.strip()[:120]}") from None
 
 
 def collect(run, machine=None):
     h = _herdr(machine)
-    rc, out = run(h + ["agent", "list"])
-    agents = json.loads(out)["result"]["agents"] if rc == 0 else []
-    rc, out = run(h + ["tab", "list"])
-    tabs = json.loads(out)["result"]["tabs"] if rc == 0 else []
-    return agents, tabs
+    return _listing(run, h, "agent", "agents"), _listing(run, h, "tab", "tabs")
 
 
 def _run(cmd, env=None, timeout=120, stdout_only=False):
@@ -424,21 +458,30 @@ def main(argv=None):
         pr = {"state": "NONE", "headRefOid": ""}
     rc, out = _run(["gh", "issue", "view", str(a.issue), "-R", a.repo, "--json", "state"], env=env, stdout_only=True)
     closed = rc == 0 and json.loads(out).get("state") == "CLOSED"
+    closing = a.closed_unmerged and pr["state"] in ("CLOSED", "NONE")
     problems = (check_closed_unmerged(a.ws, a.branch, _step_run, no_pr=pr["state"] == "NONE", base=pr.get("baseRefName"))
-                if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
+                if closing else ())
+    gone = closing and local_branch_gone(a.ws, a.branch, _step_run)
     merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
-    agents, tabs = collect(_json_run, a.machine)
+    try:
+        agents, tabs = collect(_json_run, a.machine)
+        list_error = ""
+    except HerdrListError as e:
+        agents, tabs, list_error = [], [], str(e)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     tmp = os.path.join(a.box, "tmp") if a.box else None
     tmp_files = sorted(os.listdir(tmp)) if tmp and os.path.isdir(tmp) else []
     p = plan(a.issue, pr["state"], agents, tabs, a.ws, a.branch, a.prune, a.machine, a.ssh_target, a.ssh_key,
              a.remote_box, a.box, files, closed, a.remote_worktree, a.trust_script, a.closed_unmerged, problems, phase=a.phase,
-             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out)
+             merge_problems=merged_problems, tmp_files=tmp_files, comment_out=a.comment_out, branch_gone=gone)
     if not p["allowed"]:
         print(json.dumps(p, ensure_ascii=False))
         return 1
     result = execute(p, _step_run, dry_run=not a.execute)
+    if list_error and a.phase != "rest":
+        result["results"].append({"kind": "herdr_list", "id": "herdr", "name": "agent／tab 清單", "status": "failed",
+                                  "output": f"{list_error}；無法確認 tab 內有哪些 agent，未關閉任何 tab 或 pane"})
     if a.execute and a.phase == "agents" and a.agents_result:
         with open(a.agents_result, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False)

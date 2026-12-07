@@ -16,7 +16,7 @@
 - **相依（一次唯讀 GraphQL，以 lead 帳號）：** 未關閉的 `Blocked by` → `blocked_by`，取 GitHub 關係與內文「Blocked by」行（issue 模板的「相關」段落，例如 `Blocked by：#280（…）、#236／#250`，該行所有 `#編號`）的聯集；內文列出的 issue 另查狀態，已關閉的不算。自己底下還有未關閉的 sub-issue（parent 等子 issue）→ `sub_issues_open`。**同一 parent 下的順序不算相依**（owner 決定）：sibling 沒有 Blocked by 就同時展開。讀不到關係或內文列出的 issue 查不到狀態 → `relations_unavailable`，延後，不猜成沒有相依。
 - **循環相依：** 排隊中的 issue 互相 Blocked by（關係或內文皆算，含多於兩個的環）時一個都不派，原因 `cycle`，由 owner 在 GitHub 解除其中一條；其他 issue 照常展開。
 - **預估改動檔案：** 只取 issue 標題與內文中的路徑字樣（例如 `use/coordinator.py`，字面比對，不解讀內文；這是 `expand` 唯一讀內文的地方）；與進行中（或本次已選）的 issue 重疊（路徑相同或一方是另一方的結尾）→ `file_overlap`；抓不到任何路徑視為不衝突，合併時以 merge 解衝突。
-- **資源（#80 的 `use/resources.py`）：** 直接呼叫 `resources.collect(cfg)`（本機加設定檔 `[machine]`、`[[resources.hosts]]` 的主機）。**名額只算派工所在的主機**（有 `--machine` 就是該 label，否則本機）：dispatch 目前只派到這一台，其他主機只在 `capacity.hosts` 列出准入結果，名額為 0，直到 dispatch 能指定主機。`recommended_parallel` 依 #80 以目前可用的核心與記憶體計算，已反映執行中的團隊，所以 `can_admit(host, cfg, running=0)` 只當過載閘門（連不上、過載就不准入），准入時名額 = `recommended_parallel`，**不再減去進行中的 issue 數**（避免扣兩次）。結果在 `capacity.slots`。只有 `resources` 匯入失敗或 `collect` 失敗才退回本機估算 `min(總核心數 // 2, 總記憶體 // 4 GiB)`（至少 1）；這是總量，所以要再減進行中數（`source: estimate`）。名額用完 → `capacity`。
+- **資源（#80 的 `use/resources.py`）：** 直接呼叫 `resources.collect(cfg)`（本機加設定檔 `[machine]`、`[[resources.hosts]]` 的主機）。**名額只算派工所在的主機**（本機）：dispatch 目前只派到本機（`dispatch` 暫不支援 `--machine`，#497），其他主機只在 `capacity.hosts` 列出准入結果，名額為 0，直到 dispatch 能指定主機。`recommended_parallel` 依 #80 以目前可用的核心與記憶體計算，已反映執行中的團隊，所以 `can_admit(host, cfg, running=0)` 只當過載閘門（連不上、過載就不准入），准入時名額 = `recommended_parallel`，**不再減去進行中的 issue 數**（避免扣兩次）。結果在 `capacity.slots`。只有 `resources` 匯入失敗或 `collect` 失敗才退回本機估算 `min(總核心數 // 2, 總記憶體 // 4 GiB)`（至少 1）；這是總量，所以要再減進行中數（`source: estimate`）。名額用完 → `capacity`。
 - **Stop hook（`hooks/coordinator_stop.py`，範本）：** 安裝在 coordinator session，`expand` 仍會派工時不允許停下等待，訊息指向 `expand`；安裝見 `hooks.md`。
 - **`--warn-panes` 只警告、不阻擋：** `team_layout` 的 pane 數警示門檻只印警告並照常建立，不得以此為由延後派工或減少同時進行的 issue；真正的上限只有上面的資源名額。
 
@@ -34,6 +34,8 @@
 - **不經輸入框（#368，程式強制）：** 任何程式都不對 coordinator 名稱組 `agent prompt`；原始碼掃描擋下（名稱經變數轉手也追得到）。
 - **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；另有 `issue list`（`decisions.py lookup` 查已決議內容，#377）；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
+  - **只認本輪的完成回報（#517）：** `<box>/lead-<n>.state.json` 記有本輪分支（#504 換到 `-r<k>` 開新一輪時寫入）時，完成回報帶的 PR 須以 `pr view --json headRefName` 確認 head 分支等於本輪分支才算完成；上一輪 PR 的回報不算，避免進行中的新一輪被關閉。回報沒有 PR、issue 已關閉、或沒有本輪分支（第一輪、`status`／`watch` 沒給 `--box` 也沒給 `--ws`）時照舊。
+  - **只認派工之後的完成回報（#517）：** 完成回報留言的時間（`createdAt`）早於狀態表該列的 `dispatched_at` 時不算完成，與本輪分支比對並用，補上 lead_run 寫入本輪分支之前的空窗。重新派工已完成（或已有關閉紀錄）的列時，`dispatched_at` 改記本次時間並清掉舊的關閉紀錄，新一輪完成後照常整組關閉。
   - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
 - **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔（例如 #371 之前派工的舊狀態檔）時，`status --refresh`、`watch`、看板在標準錯誤列出這些 issue 並提示加 `--config`；建立失敗也只警告；兩者都不讀 forge、不判完成。最終交接留言的判斷與 lead_run 的續跑共用 `handoff.is_final`。
@@ -61,8 +63,10 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 
 `--state` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
 
+`dispatch`（單一 `--issue` 與批次 `--issues`）暫不支援 `--machine`：lead 只會在本機啟動，帶 `--machine` 以結束碼 1 拒絕，不啟動、不呼叫 herdr、不寫狀態表與佇列（#497）。`status --refresh`、`watch`、`sweep` 的 `--machine` 不變。
+
 ```
-python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior] [--machine <標籤>]
+python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior]
 python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
 python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
 python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
@@ -73,7 +77,7 @@ python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設�
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。
   - **`--coordinator` 已不使用（#301 → #371）：** lead 不回傳 coordinator，名稱沒有用途；給了只在標準錯誤警告一次，不查 `herdr agent list`、不傳給 `lead_run.py`，照常派工。`lead_run.py --coordinator` 同樣只警告（舊指令照跑，不會因未知參數被當成上報而停住）。`dispatch` 把 `--config` 記在狀態表，供 forge 讀取。
   - `--base` 沒給時**不傳**給 lead，由 `lead_run.py` 解析 repo 預設分支（設定檔 `[workspace] default_branch` 優先，其次 gh 查詢，#176）；明確給時才原樣傳遞（#183）。coordinator 內不寫死 `main`。
-  - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）。
+  - **重派（舊 PR 已關閉未合併，#216、#243）：** lead 只認 head 分支名等於本次分支的 PR。以不同的 `--slug`（不同分支名）重派，舊的已關閉 PR 不會擋路，不必其他處理；**沿用同一個分支名時，lead 會把已關閉未合併的舊 PR 當成「PR 已關閉」而整組關閉剛啟動的 issue team**（不再 blocked），要重做必須先在 lead 的 pane 以 `lead_run.py ... --ignore-pr <舊 PR 編號>` 放棄舊 PR（`dispatch` 不傳 `--ignore-pr`）；放棄後 lead 不重用同一個分支名，新一輪自動改用 `-r<k>` 分支（#521），不必另外改 `--slug`。
   - `--branch-type`、`--no-behavior` 原樣轉給 `lead_run.py`：純文件的 issue 用 `--branch-type docs --no-behavior`，才不會用 `feat` 分支名，也不會被要求 Test seams；沒給就用 `lead_run.py` 的預設。
   - `--skip-issue-lint [原因]`（#228）原樣（原因經 shlex.quote）轉給 `lead_run.py`：明確略過 issue 格式檢查，原因由 lead 留言記錄在 issue；沒給就不傳。編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue 本來就豁免 Test seams 與格式檢查，不需要這個旗標（此旗標只略過格式檢查）。
   - **啟動失敗**（例如 `agent_not_ready`）：狀態記為「被擋」並通知一次，關閉本次為該 issue 開的 tab 與 pane（只依 `i<n>` 命名比對；tab 內有非本 issue 的 agent 時保留 tab，只關本 issue 的 pane），stdout 的第一行 JSON 含 `blocked`（issue 編號）、`reason`、`hint`（補法）、`closed`（已關閉項目）；清理本身失敗時加 `cleanup_error`，不會蓋掉原本的失敗原因。結束碼固定為 5。**原因歸類（#177）：** 關閉前先唯讀讀取本 issue 的 agent pane（最後 80 行，經 `redact` 遮蔽，不按任何鍵），用 `herdr_drive.classify_block` 歸類，`reason` 可能是 `trust_folder`、`outside_cwd`、`login_required`；畫面讀不到或無法歸類時保留通用的 `agent_not_ready` 或 `launch_failed` 與通用補法。處理原因後重新 `dispatch` 即可。

@@ -33,6 +33,7 @@ python3 -I use/preflight.py herdr-tracks.toml
 | 佈局：src 是 git 工作樹 | 有設定 `[workspace] ws_dir` 才檢查。`<name>_ws/src` 不存在或不是 git 工作樹：把 repo clone 到 `<name>_ws/src`（只放預設分支），或修正 `ws_dir` |
 | 佈局：src 在 `<預設分支>` 且沒有未提交變更 | 預設分支以 `[workspace] default_branch` 優先，否則用 admin 帳號查 repo 的預設分支（#165；software_factory 的預設分支是 `agent`，不是 `main`）。src 只放最新預設分支，不在 src 修改或 commit：把變更移到 `worktree/<issue>/<slug>`，src 回到預設分支 |
 | 佈局：src 在預設分支且沒有未提交變更（無法判定） | 查不到預設分支（沒設 `default_branch`，且 admin 帳號讀不到 repo）。不比對分支名，只檢查沒有未提交變更，不算失敗；在 `[workspace]` 設定 `default_branch` 即可消除 |
+| src 的 origin 可供 push_branch 推送 | 有設定 `[workspace] ws_dir` 且 src 是 git 工作樹才檢查（#490）。`git remote get-url --push origin` 必須是 `https://<host>/<repo>(.git)`（host、owner、repo 不分大小寫），不夾帶帳號或 token；SSH clone 會在 builder 第一次 push 才被 `push_branch.py` 拒絕，所以先在這裡擋：`git -C <src> remote set-url origin https://<host>/<repo>.git` |
 | 佈局：worktree 都在 worktree/<issue>/<slug> 底下 | 有 worktree 不在 `<name>_ws/worktree/<issue>/<slug>`（恰好兩層）：用 `worktree-add.sh` 建立，或 `git worktree remove` 移除外面的（#238） |
 | 佈局：worktree 第一層與分支的 issue 編號一致 | 第一層是分支描述裡的編號；用 `worktree-add.sh` 重建 |
 | 佈局：仍有舊結構 .worktree/<分支> 的 worktree（過渡期） | 資訊列，不算失敗：舊結構的 worktree 合併後以 `worktree-prune.sh` 清理，新建一律用新位置 |

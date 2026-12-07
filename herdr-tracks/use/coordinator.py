@@ -41,14 +41,29 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import lead
     import team_layout
     cwd = lead.require_src_cwd(cwd)
-    pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
-                                   machine=machine, cwd=cwd, run=run)["pane_id"]
+    got = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                  machine=machine, cwd=cwd, run=run)
+    pane = got["pane_id"]
     extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
     def call(*args):
         rc, out = run(_h(machine, args))
         return {"error": out} if rc else {}
-    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
-    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
+    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
+    def start():
+        rc, out = run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000",
+                                   *extra]))
+        if rc:
+            raise RuntimeError(f"herdr agent start {lead_name(n)} 失敗：{out}")
+    def read(*args):
+        rc, out = run(_h(machine, args))
+        try:
+            return {"error": out} if rc else json.loads(out)
+        except ValueError:
+            return {}
+    herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
+                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
+                                                                         close=bool(got.get("created"))),
+                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
     if "waiting" in sent:
@@ -108,7 +123,12 @@ class StatusTable:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
 
     def dispatched(self, n, now, config=None):
+        prev = self.rows.get(n) or {}
+        finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
+        if finished:
+            self.rows[n].pop("closed", None)
+            self.rows[n]["dispatched_at"] = now
         self.rows[n].setdefault("dispatched_at", now)
         if config:
             self.rows[n]["config"] = os.path.abspath(config)
@@ -228,16 +248,34 @@ class StatusTable:
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def refresh(n, run, machine, table, now, forge=None):
+def current_branch(box, n):
+    try:
+        with open(os.path.join(box, f"lead-{n}.state.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
+    branch = data.get("branch") if isinstance(data, dict) else None
+    return branch if isinstance(branch, str) and branch else None
+
+
+def stale_final(row, fs):
+    since, at = (row or {}).get("dispatched_at"), fs.get("final_at")
+    return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
+
+
+def refresh(n, run, machine, table, now, forge=None, box=None):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
     fs = None
     if forge is not None:
+        branch = current_branch(box, n) if box else None
         try:
-            fs = forge(n)
+            fs = forge(n, current_branch=branch) if branch else forge(n)
         except Exception:  # noqa: BLE001
             return "unknown"
+    if fs is not None and fs.get("kind") == "done" and stale_final(row, fs):
+        fs = dict(fs, kind=None)
     if fs is not None:
         if table.on_forge(n, fs, now):
             return "reported"
@@ -357,7 +395,9 @@ def _owned_label(n, label):
 def close_issue_resources(n, run, machine=None):
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
-        return json.loads(out)["result"][key] if rc == 0 else []
+        if rc != 0:
+            raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
+        return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
     mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
     closed, closed_panes = [], set()
@@ -512,6 +552,9 @@ def _team_box(a):
     return herdr_drive.default_box(ws) if ws else None
 
 
+MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會在本機啟動，遠端派工尚未實作；"
+                       "請拿掉 --machine 在本機派工")
+
 BATCH_OPTIONS = ("config", "ws", "cwd", "base", "branch_type", "machine", "workspace", "box")
 
 
@@ -541,6 +584,9 @@ def expand_plan(state, gh=None, resources=None):
 def run_expand(a, run, launcher, ts, gh, resources):
     import expand
     if a.cmd == "dispatch":
+        if a.machine:
+            _emit({"error": MACHINE_UNSUPPORTED})
+            return 1
         try:
             specs = expand.parse_specs(a.issues)
         except ValueError as e:
@@ -738,6 +784,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             for m in notes:
                 print(m)
             return rc
+        if a.machine:
+            _emit({"error": MACHINE_UNSUPPORTED})
+            return 1
         if launcher is None:
             import lead
             launcher = lead.launch
@@ -795,7 +844,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             status = None
         fg = forge_for(a.issue)
         if fg is not None or not status:
-            refresh(a.issue, run, a.machine, t, ts, forge=fg)
+            refresh(a.issue, run, a.machine, t, ts, forge=fg, box=_team_box(a))
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
@@ -815,7 +864,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n))
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=_team_box(a))
         for n in sorted(t.rows):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
             if res is not None:

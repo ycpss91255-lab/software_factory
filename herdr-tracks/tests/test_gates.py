@@ -9,6 +9,7 @@ import pr_gates  # noqa: E402
 R = "a1b2c3d4" * 5
 G = "e5f6a7b8" * 5
 F = "0f9e8d7c" * 5
+R2 = "c3d4e5f6" * 5
 RED_MSG = ("指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n")
 GREEN_MSG = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + R + "\n"
 REFACTOR_MSG = ("指令：\n  t\n\n整理前後測試：\n  綠到綠\n\n未改行為與測試檔：\n  確認\n\nGreen: " + G + "\n")
@@ -94,6 +95,43 @@ class GateTest(unittest.TestCase):
         other = commit("docs(x): 說明（#7）", [{"path": "a.md", "additions": 1, "deletions": 0}], R)
         r = pr(commits=[other, green()])
         self.assertEqual(result(pr_gates.evaluate(r), "commit_chain")["status"], "fail")
+
+    def multi(self, refs, commits_before=(), commits_after=()):
+        body = GREEN_MSG.replace("Red: " + R + "\n", "".join("Red: " + s + "\n" for s in refs))
+        return pr(body=BODY.replace(" |\n\n## Test seams", " " + R2 + " |\n\n## Test seams"),
+                  commits=[red(), *commits_before, green(body=body), *commits_after])
+
+    def test_one_green_may_reference_several_earlier_reds(self):
+        r = self.multi([R, R2], commits_before=[red(R2, "test(x): red — 第二個行為（#7）")])
+        res = pr_gates.evaluate(r)
+        self.assertEqual(result(res, "commit_chain")["status"], "pass", result(res, "commit_chain")["detail"])
+        self.assertEqual([x["name"] for x in res if x["level"] == "gate" and x["status"] == "fail"], [])
+
+    def test_extra_red_reference_to_an_unknown_sha_fails(self):
+        res = result(pr_gates.evaluate(self.multi([R, "9" * 40])), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("9" * 7, res["detail"])
+        self.assertIn("不存在", res["detail"])
+
+    def test_extra_red_reference_to_a_non_red_commit_fails(self):
+        other = commit("docs(x): 說明（#7）", [{"path": "a.md", "additions": 1, "deletions": 0}], R2)
+        res = result(pr_gates.evaluate(self.multi([R, R2], commits_before=[other])), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("不是紅 commit", res["detail"])
+
+    def test_extra_red_reference_to_a_later_red_fails(self):
+        g2 = "5e6f7a8b" * 5
+        later = [red(R2, "test(x): red — 第二個行為（#7）"), green(g2, GREEN_MSG.replace(R, R2), "fix(x): 第二個行為（#7）")]
+        res = result(pr_gates.evaluate(self.multi([R, R2], commits_after=later)), "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("順序", res["detail"])
+
+    def test_red_left_out_of_every_green_still_fails(self):
+        res = result(pr_gates.evaluate(self.multi([R], commits_before=[red(R2, "test(x): red — 第二個行為（#7）")])),
+                     "commit_chain")
+        self.assertEqual(res["status"], "fail")
+        self.assertIn(R2[:7], res["detail"])
+        self.assertIn("沒有對應的綠", res["detail"])
 
     def test_abbreviated_sha_reference_is_accepted(self):
         r = pr(commits=[red(), green(body=GREEN_MSG.replace(R, R[:9]))])

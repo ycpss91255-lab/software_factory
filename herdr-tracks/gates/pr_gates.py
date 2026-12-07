@@ -41,6 +41,7 @@ CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", 
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
+CODE_RX = re.compile(r"\.(?:py|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|pl|php|lua|c|h|cc|cpp|hpp|java|kt|swift)$")
 
 PRIVACY = {
     "內網 IP": re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|192\." + "168|10\\.\\d+)\\.\\d+\\.\\d+\\b"),
@@ -100,8 +101,17 @@ def _find(ref, commits):
 NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要求紅燈"
 
 
+def code_files(pr):
+    return sorted({f["path"] for f in pr.get("files", [])
+                   if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
+
+
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
+        code = code_files(pr)
+        if code:
+            return _res("commit_chain", "gate", "fail",
+                        "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
         return _res("commit_chain", "gate", "skip", NO_RED)
     if not is_behavior_change(pr):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
@@ -114,19 +124,20 @@ def gate_chain(pr, cfg=None):
         sha7 = c.get("sha", "")[:7]
         text = _full(c)
         if k == "green":
-            m = cl.RED_REF.search(text)
-            if not m:
+            refs = [m.group(1) for m in cl.RED_REF.finditer(text)]
+            if not refs:
                 errs.append(f"綠 commit {sha7} 缺 Red: SHA")
                 continue
-            hit = _find(m.group(1), commits)
-            if not hit:
-                errs.append(f"綠 commit {sha7} 引用的紅 SHA {m.group(1)} 不存在於此 PR 歷史")
-            elif kinds[hit[0]] != "red":
-                errs.append(f"綠 commit {sha7} 引用的 {m.group(1)} 不是紅 commit")
-            elif hit[0] > i:
-                errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit 之前")
-            else:
-                referenced.add(hit[0])
+            for ref in refs:
+                hit = _find(ref, commits)
+                if not hit:
+                    errs.append(f"綠 commit {sha7} 引用的紅 SHA {ref} 不存在於此 PR 歷史")
+                elif kinds[hit[0]] != "red":
+                    errs.append(f"綠 commit {sha7} 引用的 {ref} 不是紅 commit")
+                elif hit[0] > i:
+                    errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit {ref} 之前")
+                else:
+                    referenced.add(hit[0])
         elif k == "refactor":
             m = cl.GREEN_REF.search(text)
             hit = _find(m.group(1), commits) if m else []
@@ -168,6 +179,8 @@ def gate_messages(pr):
     cl = _commit_lint()
     errs = []
     for c in pr.get("commits", []):
+        if c.get("subject", "").startswith("Merge ") and not is_merge(c):
+            errs.append(f"{c.get('sha', '')[:7]} 主旨以 Merge 開頭但不是 merge commit（parent 少於 2）")
         for e in cl.check(_full(c)):
             errs.append(f"{c.get('sha', '')[:7]} {e}")
     return _res("commit_messages", "gate", "fail" if errs else "pass", "；".join(errs) or "commit 訊息格式正確")
@@ -201,8 +214,12 @@ def commit_author(c):
     return m.group(1).lower() if m else None
 
 
+def is_merge(c):
+    return len(c.get("parents") or ()) >= 2
+
+
 def _own_commits(pr):
-    return [c for c in pr.get("commits", []) if not c.get("subject", "").startswith("Merge ")]
+    return [c for c in pr.get("commits", []) if not is_merge(c)]
 
 
 def gate_red_author(pr, cfg):
@@ -224,6 +241,26 @@ def gate_red_author(pr, cfg):
                 "；".join(errs) or "紅燈由 test_writer 帳號提交，其餘由 builder 帳號提交")
 
 
+def _red_locked(pr):
+    cl = _commit_lint()
+    return {f["path"] for c in _own_commits(pr) if cl.kind(_full(c)) == "red" for f in c.get("files", [])}
+
+
+def _merge_red_touches(pr, locked):
+    return [(c, p) for c in pr.get("commits", []) if is_merge(c)
+            for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked]
+
+
+def warn_merge_overlap(pr, cfg):
+    if not cfg.get("require_red", True) or not any(cfg.get("test_writer_accounts") or ()):
+        return _res("merge_red_test_overlap", "warn", "skip", "不檢查紅燈測試檔")
+    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, _red_locked(pr))
+                  if p in set(c.get("base_files") or ())})
+    return _res("merge_red_test_overlap", "warn", "warn" if hit else "pass",
+                ("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
+                if hit else "merge commit 沒有改到紅燈測試檔")
+
+
 def gate_builder_tests(pr, cfg):
     if not cfg.get("require_red", True):
         return _res("builder_no_red_test_change", "gate", "skip", NO_RED)
@@ -232,9 +269,11 @@ def gate_builder_tests(pr, cfg):
     cl = _commit_lint()
     own = _own_commits(pr)
     reds = [c for c in own if cl.kind(_full(c)) == "red"]
-    locked = {f["path"] for c in reds for f in c.get("files", [])}
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
-                  for f in c.get("files", []) if f["path"] in locked})
+    locked = _red_locked(pr)
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if c not in reds
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked}
+                 | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
+                    if p not in set(c.get("base_files") or ())})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
 
@@ -245,8 +284,8 @@ def gate_red_tests_only(pr, cfg):
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
-                  for f in c.get("files", []) if not TEST_RX.search(f["path"])})
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not TEST_RX.search(p)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
                 ("紅燈 commit 修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈 commit 只修改測試檔")
 
@@ -340,7 +379,7 @@ def evaluate(pr, config=None):
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
-    return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
+    return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)
 
 
 def exit_code(results):

@@ -78,7 +78,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 ## init 框架與標記（#250）
 
-init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`init/guided.py`）；use 預檢標記不在這一版（#251）。
+init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。dry-run 文字輸出每項最多兩行（一行狀態與動作、一行說明，多行說明收成一行），不列原因與 diff，互動模式與指令說明只在結尾列一次；完整內容（question、diff）在 `--json`（#456）。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`init/guided.py`）；use 預檢標記不在這一版（#251）。
 
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
@@ -101,7 +101,7 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 | `name` | 小寫英數、`-`、`_`，以字母開頭；全註冊表唯一（重複拒絕） |
 | `version` | 項目版本號，>= 1 的整數；寫入標記，項目內容改版時遞增 |
 | `check(ctx)` | 只讀，回傳 `init.Status(state, detail, diff)`；`state` 是 `done`／`missing`／`conflict`。丟例外或回傳不認得的狀態一律視為 conflict，絕不當作 done |
-| `question` | 引導問題文字（本版只在 dry-run 顯示；逐項詢問由 #252 實作） |
+| `question` | 引導問題文字（逐項確認流程的單行提問；dry-run 不再逐項列出，#456） |
 | `apply(ctx)` | 寫入動作，只在 `missing` 且使用者同意後被呼叫。寫 `<ws>` 下的檔案一律用 `ctx.write_text(path, text)`（預設不覆蓋，自帶同意與位置檢查）；`ctx` 有 `ws`、`home`、`options` |
 | `questions` | 預設空。非空代表這個項目的值只能由使用者在 TTY 回答：`init.py` 把缺少的列為 `action: ask`、**不呼叫 apply、不代寫**，改由 `guided.py` 詢問（見下一節） |
 | `writes_repo` | 預設 False；只有經 PR 進 repo 的項目（issue-pr-templates）為 True，且它不經 `write_text`，走 `init_templates` 的工作分支 |
@@ -132,12 +132,12 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 
 **逐項確認流程（在「全部套用？」輸入 `e`；`init.interact`）：**
 
-1. 先顯示整份計畫（每個項目是已完成、缺少或衝突）。
+1. 先顯示整份計畫（每個項目是已完成、缺少或衝突），每項最多兩行：一行狀態與動作、一行說明（多行說明收成一行），不列原因與 diff（#456；與 dry-run 相同）。
 2. 逐項詢問缺少的項目（#290）：每項一行 `[項目] Item.question [Y/n/s] > `，選項 y／n／跳過（y 同意、n 不要、s 跳過），**只按 Enter 等同 y**；亂打（不是 y、n、s、空白）不算同意，會連同選項說明重問；輸入結束（EOF）視為跳過。引導式題目（`guided.Question`，含 #242 的 issue-lint-since 預設值函式）接著提問，沿用 guided 的單行提問（#445）、預設（Enter 採用方括號內的值）、驗證與重問、`/skip`（說明在開頭列一次）。
-3. 最後預覽「將寫入的位置與內容」（各項目的寫入說明、`<ws>/.herdr-tracks/settings/<鍵>.json` ← 值、`init.json` 標記），使用者確認才寫入（提示 `[Y/n]`，只按 Enter 或輸入 y 才寫入，其他任何輸入都不寫；EOF 不算）並更新 `init.json`。
+3. 最後預覽「將寫入的位置與內容」（各項目一行寫入說明、不列 diff（#456）、`<ws>/.herdr-tracks/settings/<鍵>.json` ← 值、`init.json` 標記），使用者確認才寫入（提示 `[Y/n]`，只按 Enter 或輸入 y 才寫入，其他任何輸入都不寫；EOF 不算）並更新 `init.json`。
 4. 跳過或不要的項目在標記記為 missing，不阻擋其他項目；全程冪等、不覆蓋既有檔案、遵守 outside-git（沿用 `Context.write_text`、`ensure_outside_git`）。重跑時已完成的項目不再詢問。
 
-結束碼：0 沒有缺少的項目；1 有項目寫入失敗；2 拒絕或錯誤；3 仍有缺少的項目（互動後有跳過或沒同意，或無 TTY 列出待回答清單）。
+結束碼：0 沒有缺少或衝突的項目；1 有項目寫入失敗；2 拒絕或錯誤；3 仍有缺少或衝突的項目（互動後有跳過或沒同意、有衝突待使用者處理，或無 TTY 列出待回答清單）。`--apply --yes` 之後仍有缺少或衝突的項目（需使用者回答、manual、只限互動或衝突）同樣回 3 並列出項目，與 use 預檢一致（#501、#509）。
 
 **Enter 預設與高風險例外（#290）：**
 
@@ -190,7 +190,7 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 1. 固定腳本檢查：每題的答案檔 `<ws>/.herdr-tracks/settings/<設定鍵>.json`（內容 `{"key", "value"}`）是否存在且通過驗證。齊全 → done，不再詢問（冪等）；缺少 → missing；壞檔或值不合格 → conflict，不覆蓋、由使用者處理。
 2. 有 TTY（stdin 與 stdout 都是 TTY）→ 逐題詢問：開頭列一次 Enter 與 `/skip` 的說明，之後每題一行 `題目 [預設]（可選值）> `（#445；角色鏈路題目的可選值是 claude/codex/agy，高風險同意題沒有預設並標註必須親手輸入）。答案經題目的 `validate` 驗證，格式錯誤才連同錯誤顯示該題說明（規則）並重問，不寫入。輸入 `/skip`（或輸入結束 EOF）跳過該題，該題維持缺少，下次再問；預設值不會因為跳過而被寫入。
 3. 全部問完後先顯示「將寫入的檔案與值」，使用者輸入 y 同意才寫入（沿用 init 的同意、不覆蓋、outside-git 規則，經 `Context.write_text`）；不同意或輸入結束就什麼都不寫。
-4. 沒有 TTY → 不猜、不套用預設，輸出「待回答的問題」清單（文字，或 `--json`：`pending`、`exit_code`、`answer_with`）並以**結束碼 3** 結束，由使用者回答後再跑。管線輸入（`echo y | guided.py`）被忽略。
+4. 沒有 TTY → 不猜、不套用預設，輸出「待回答的問題」清單（文字每題一行「- [項目] id: 題目 [預設] → 答案路徑」，預設僅供參考的說明只在清單開頭列一次、題目規則不列（#456）；或 `--json`：`pending`（含 help、default、path）、`exit_code`、`answer_with`）並以**結束碼 3** 結束，由使用者回答後再跑。管線輸入（`echo y | guided.py`）被忽略。
 5. `HERDR_TRACKS_AGENT=1`（agent 環境，`0`、空、未設不算）下，即使有 TTY 也**拒絕互動答題**：結束碼 2，說明原因並指向修正（把問題轉述給使用者，由使用者自己執行）；無 TTY 時仍可列出清單供 agent 轉述。
 
 結束碼：0 設定齊全或本次全部回答並寫入；2 拒絕或錯誤（agent 環境、ws 不存在或在 git 內、項目不存在）；3 仍有待回答的題目（無 TTY 列清單、跳過、或未同意寫入）。
@@ -213,7 +213,7 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 |---|---|
 | `id` | 題目 id；小寫英數、`-`、`_`，以字母開頭；全註冊表唯一 |
 | `key` | 目的設定鍵；同樣的字元限制（不可含路徑）；答案存成 `<ws>/.herdr-tracks/settings/<key>.json`；全註冊表唯一 |
-| `prompt`、`help` | 問題文字與說明；都必填，詢問與待回答清單都會顯示 |
+| `prompt`、`help` | 問題文字與說明；都必填。prompt 在詢問與待回答清單顯示；help 只在答案不合法時顯示，文字清單不列（`--json` 保留）（#445、#456） |
 | `validate(原始字串)` | 驗證函式，回傳正規化後的值；格式錯誤丟 `ValueError`（訊息會顯示給使用者）。寫入前一定再驗證一次 |
 | `default` | 可選預設值，必須通過 `validate`；只在 TTY 詢問時按 Enter 採用 |
 | `explicit_consent` | 預設 false；true 為高風險同意，不接受 Enter、不套預設值（帶 `default` 註冊即拒絕），必須親手輸入（#290） |

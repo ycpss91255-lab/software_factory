@@ -67,8 +67,8 @@ class MajorEscalatesTest(Base):
         ("builder", TOK + "gh repo edit --visibility public", "repo_settings"),
         ("builder", TOK + "gh release delete v1 -y", "remote_delete"),
         ("lead", f"git -C {{wt}} push origin --delete feat/1-x", "remote_delete"),
-        ("builder", TOK + "gh issue comment 3 -R other/repo -b hi", "external_repo"),
-        ("builder", TOK + "gh pr comment 3 --repo=other/repo -b hi", "external_repo"),
+        ("builder", TOK + "gh issue comment 3 -R other/repo --body-file b.md", "external_repo"),
+        ("builder", TOK + "gh pr comment 3 --repo=other/repo --body-file b.md", "external_repo"),
         ("builder", "npm publish", "spend_credentials"),
         ("builder", "ssh-keygen -t ed25519", "spend_credentials"),
         ("builder", "sudo touch x", "system"),
@@ -94,7 +94,7 @@ class MajorEscalatesTest(Base):
             self.assertIn(f"`{rid}`", doc, f"boundaries.md 要列出重大清單 {rid}")
 
     def test_same_repo_comment_still_allowed(self):
-        self.assertEqual(self.cls(TOK + f"gh issue comment 3 -R {REPO} -b hi")["verdict"], "allow")
+        self.assertEqual(self.cls(TOK + f"gh issue comment 3 -R {REPO} --body-file b.md")["verdict"], "allow")
 
 
 class NonMajorDeniedTest(Base):
@@ -172,6 +172,29 @@ class ContractDenyTest(Base):
                     self.assertEqual(self.cls(cmd, role)["verdict"], "deny")
 
 
+class PipefailScreenTest(Base):
+    def screen_verdict(self, *lines):
+        cmd = approvals.parse_prompt(CODEX_SCREEN.format(cmd="\n    ".join(lines)))["command"]
+        return cmd, self.verdict(cmd)
+
+    def test_two_line_pipefail_test_command_on_codex_screen_approved(self):
+        cmd, v = self.screen_verdict("set -o pipefail",
+                                     "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran )'")
+        self.assertTrue(cmd.startswith("set -o pipefail\npython3 "), cmd)
+        self.assertEqual(v, "approve")
+
+    def test_two_line_pipefail_bypass_on_codex_screen_rejected(self):
+        for second in ("rm -rf x", "python3 -I -W ignore -m unittest discover -s herdr-tracks/tests | rg x",
+                       "python3 -I -m unittest discover -s herdr-tracks/tests | rg x > file"):
+            with self.subTest(second=second):
+                self.assertNotEqual(self.screen_verdict("set -o pipefail", second)[1], "approve")
+
+    def test_wrapped_line_still_joined_with_space(self):
+        cmd, _ = self.screen_verdict("set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1",
+                                     "| rg x")
+        self.assertEqual(cmd, "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x")
+
+
 class BypassTest(Base):
     def test_bypasses_never_auto_allowed(self):
         rel = os.path.relpath(self.outside, self.wt)
@@ -244,7 +267,7 @@ class WiringTest(unittest.TestCase):
             rc = approvals.main(["handle", "--agent", "i7-codex-builder", "--kind", "codex", "--role", "builder",
                                  "--worktree", tmp, "--ws", tmp, "--box", tmp, "--cwd", tmp, "--repo", REPO,
                                  "--audit-file", os.path.join(tmp, "a.jsonl")],
-                                herdr=FakeHerdr(CODEX_SCREEN.format(cmd=TOK + "gh pr comment 1 -R x/y -b z")))
+                                herdr=FakeHerdr(CODEX_SCREEN.format(cmd=TOK + "gh pr comment 1 -R x/y --body-file z.md")))
         self.assertEqual(rc, 3, out.getvalue())
 
 

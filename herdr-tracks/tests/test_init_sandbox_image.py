@@ -183,7 +183,7 @@ class BypassTest(Base):
         self.assertEqual(row["state"], "missing")
         self.assertEqual(row["action"], "refused")
         self.assertIn("interactive", row["detail"])
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 3)
 
     def test_run_with_consent_true_but_no_apply_only_does_not_build(self):
         plan = init.run(self.ws, dry_run=False, consent=True, home=self.home, only=[NAME])

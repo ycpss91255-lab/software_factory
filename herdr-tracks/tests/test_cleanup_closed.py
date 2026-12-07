@@ -81,8 +81,11 @@ class CheckClosedUnmergedTest(unittest.TestCase):
         probs = self.check(FakeGit(remote_rc=128))
         self.assertTrue(any("遠端" in x for x in probs))
 
-    def test_missing_local_branch_is_a_problem(self):
-        self.assertTrue(self.check(FakeGit(local="")))
+    def test_missing_local_branch_without_worktree_is_not_a_problem(self):
+        self.assertEqual(self.check(FakeGit(local=""), isdir=False), [])
+
+    def test_missing_local_branch_with_worktree_is_a_problem(self):
+        self.assertTrue(self.check(FakeGit(local=""), isdir=True))
 
     def test_missing_worktree_directory_skips_the_status_check(self):
         g = FakeGit(status=" M a.py")

@@ -1,0 +1,98 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
+import pr_gates  # noqa: E402
+from test_red_by_tester_gates import CFG, G, green, red, snap, status  # noqa: E402
+
+BASE_TIP = "f" * 40
+
+
+def fake_merge(files=("tests/test_a.py",), parents=None):
+    c = green(sha="d" * 40, subject="Merge 調整測試（#7）", files=files, body="")
+    if parents is not None:
+        c["parents"] = parents
+    return c
+
+
+class FakeMergeSubjectTest(unittest.TestCase):
+    def test_single_parent_commit_with_merge_subject_touching_red_test_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(), fake_merge(parents=[G])]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+        self.assertEqual(status(res, "commit_messages"), "fail")
+
+    def test_merge_subject_without_parent_information_is_not_trusted(self):
+        res = pr_gates.evaluate(snap([red(), green(), fake_merge()]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+        self.assertEqual(status(res, "commit_messages"), "fail")
+
+    def test_real_merge_subject_with_two_parents_passes_commit_messages(self):
+        m = fake_merge(files=("src/b.py",), parents=[G, BASE_TIP])
+        m["base_files"] = ["src/b.py"]
+        res = pr_gates.evaluate(snap([red(), green(), m]), CFG)
+        self.assertEqual(status(res, "commit_messages"), "pass")
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+
+
+class EvilMergeTest(unittest.TestCase):
+    def merge(self, files, base_files):
+        m = fake_merge(files=files, parents=[G, BASE_TIP])
+        m["subject"] = "Merge remote-tracking branch 'origin/agent' into feat/7-x"
+        m["base_files"] = list(base_files)
+        return m
+
+    def detail(self, res, name):
+        return next(r for r in res if r["name"] == name)
+
+    def test_merge_changing_a_red_test_file_that_base_did_not_change_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.merge(("tests/test_a.py", "src/b.py"), ("src/b.py",))]), CFG)
+        r = self.detail(res, "builder_no_red_test_change")
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("tests/test_a.py", r["detail"])
+
+    def test_merge_without_base_file_list_changing_a_red_test_file_fails(self):
+        m = self.merge(("tests/test_a.py",), ())
+        del m["base_files"]
+        res = pr_gates.evaluate(snap([red(), green(), m]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+
+    def test_merge_bringing_base_changes_to_a_red_test_file_passes_with_a_warning(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.merge(("tests/test_a.py",), ("tests/test_a.py",))]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+        w = self.detail(res, "merge_red_test_overlap")
+        self.assertEqual((w["level"], w["status"]), ("warn", "warn"))
+        self.assertIn("tests/test_a.py", w["detail"])
+
+    def renamed(self, base_files, additions=0):
+        m = self.merge(("tests/test_moved.py",), base_files)
+        m["files"][0].update(previous_filename="tests/test_a.py", additions=additions, deletions=0)
+        return m
+
+    def test_merge_renaming_a_red_test_file_away_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.renamed(("src/b.py",))]), CFG)
+        r = self.detail(res, "builder_no_red_test_change")
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("tests/test_a.py", r["detail"])
+
+    def test_merge_renaming_a_red_test_file_away_and_editing_it_fails(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.renamed(("src/b.py",), additions=4)]), CFG)
+        r = self.detail(res, "builder_no_red_test_change")
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("tests/test_a.py", r["detail"])
+
+    def test_merge_bringing_the_same_rename_from_base_passes_with_a_warning(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.renamed(("tests/test_moved.py", "tests/test_a.py"))]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+        w = self.detail(res, "merge_red_test_overlap")
+        self.assertEqual(w["status"], "warn")
+        self.assertIn("tests/test_a.py", w["detail"])
+
+    def test_merge_not_touching_red_test_files_has_no_warning(self):
+        res = pr_gates.evaluate(snap([red(), green(), self.merge(("src/b.py",), ("src/b.py",))]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "pass")
+        self.assertEqual(status(res, "merge_red_test_overlap"), "pass")
+
+
+if __name__ == "__main__":
+    unittest.main()

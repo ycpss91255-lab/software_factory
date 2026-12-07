@@ -15,16 +15,17 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
   - 沒有對應 PR，或有 PR 但沒有 builder 的成功交接（`role=builder`、`phase=build|fix`、`status=ok`）→ 從頭開始。
   - 有 builder 的成功交接且 PR 仍開著 → **不得再啟動 builder**，直接進入閘門與審查（verify）。
   - PR 已合併 → 不再驗收、不再合併，只補收尾（清理、最終交接留言、回報）；最終交接留言已存在就不重貼。
-  - PR 已關閉但未合併 → **不再 blocked 保留（#243）**，與 PR 已合併一樣由 lead 自動整組關閉 issue team（`lead.close_team`，順序見 `cleanup.md`），留言記錄原因與結果後以 `done` 結束（最終交接留言）；合併途中 PR 被關閉（例如移出 merge queue，`ClosedUnmergedError`）也走同一條路徑。沿用同一個分支名要重做時，必須先以 `--ignore-pr <n>` 放棄舊 PR，否則會被整組關閉。
+  - PR 已關閉但未合併 → **不再 blocked 保留（#243）**，與 PR 已合併一樣由 lead 自動整組關閉 issue team（`lead.close_team`，順序見 `cleanup.md`），留言記錄原因與結果後以 `done` 結束（最終交接留言）；合併途中 PR 被關閉（例如移出 merge queue，`ClosedUnmergedError`）也走同一條路徑。同一個 issue 要重做時，先以 `--ignore-pr <n>` 放棄舊 PR，否則會被整組關閉；放棄後 lead 不重用該分支名，新一輪改用下一個 `-r<k>` 分支（#521，規則同 #504），因為遠端仍保留舊分支，同名分支推送不是快轉。
+  - **上一輪已收尾時開新一輪（#504）：** 已關閉未合併的 PR 若在 issue 上已有帶該 PR 編號的完成回報（交接區塊 `phase=report`、`status=ok`），視為已收尾的上一輪，不再整組關閉；lead 改用下一個分支 `<type>/<n>-<slug>-r2`、`-r3`…（每個候選分支以 `gh pr list --head <分支> --state all` 查，不受最近 PR 筆數限制；取第一個沒有已收尾 PR 的分支，worktree 為 `worktree/<n>/<slug>-r<k>`），重跑時同樣的規則會回到同一個分支。同名分支不重用，因為遠端仍保留舊分支，新提交推送不是快轉。換分支時上一輪的 `<box>/lead-<n>.state.json` 改名為 `lead-<n>.before-r<k>.state.json` 保留，新一輪的修正輪數與審查輪次從零開始。「已回報」只認帶本輪 PR 編號的完成回報；`--abandon` 也以同一規則找本輪分支。`--dry-run` 不查 GitHub，顯示的仍是 `<type>/<n>-<slug>`。
   - **只認同一次工作的 PR（#216）：** PR 必須內文有 `Closes #<n>` **且** head 分支名等於本次分支（`<type>/<n>-<slug>`）才算。舊 PR 已關閉未合併、分支名不同（例如換 slug 或改用乾淨分支重做）→ 視為可新開，不 blocked；合併時同樣只認同分支名的未關閉 PR。
-  - **`--ignore-pr <n>`（可重複）：** 同分支名的舊 PR 已關閉未合併、仍要重做時，明確放棄它。只允許已關閉未合併的 PR（開著或已合併的拒絕，結束碼 1）；會在 issue 留言記錄並附機器標記 `<!-- herdr-tracks:ignore-pr:<n> -->`，同一個 PR 不重複記錄；之後重跑讀取標記，不必再帶參數。
+  - **`--ignore-pr <n>`（可重複）：** 同分支名的舊 PR 已關閉未合併、仍要重做時，明確放棄它；被放棄的 PR 所在分支視為已用過，lead 依 #504 的規則改用 `<type>/<n>-<slug>-r2`、`-r3`…（取第一個沒有已收尾或被放棄 PR 的分支，worktree 為 `worktree/<n>/<slug>-r<k>`，重跑回到同一個分支），不重用同名分支（#521）。只允許已關閉未合併的 PR（開著或已合併的拒絕，結束碼 1）；會在 issue 留言記錄並附機器標記 `<!-- herdr-tracks:ignore-pr:<n> -->`，同一個 PR 不重複記錄；之後重跑讀取標記，不必再帶參數。
   - 同一 issue 同時有兩個以上未關閉的 PR → 無法判定，記為 blocked，不猜。
   - 退回修正才會重啟 builder，而且一律以新增 commit 修正，不改寫、重排或刪除既有 commit（含紅綠對），不 force push。`<box>` 預設是 `<ws>/.box`（`herdr_drive.default_box(ws)`，`--box` 可覆寫；不再是 `<cwd>/.cache/agents`，lead 在 `src` 啟動時也不會弄髒 `src`，#214）。已用掉的退回輪數存在 `<box>/lead-<n>.state.json`，重跑時計入上限，不會因重跑而重置。
-- **合併後收尾必定完成（#210）：** 合併成功後依序清理、貼最終交接留言、輸出回報行。每一步失敗只記錄並繼續，最後仍以 `done` 結束，最終交接留言與結果的 `incomplete` 欄位列出未完成項（`cleanup`、`comment`）；收尾失敗不再被當成合併失敗而上報。重跑只補做收尾，不會再嘗試合併。
+- **合併後收尾（#210，#466 修訂）：** 合併成功後依序關閉 agent、執行清理掛鉤、清理、貼最終交接留言、輸出回報行。每一步失敗都記錄並繼續做完其餘步驟。清理或掛鉤失敗時不以 `done` 結束、不貼 ok 的最終交接，改上報 blocked（`ready-for-human`，留言列出未完成步驟與原因），coordinator 因此不會關閉 lead；關閉 agent 或貼留言失敗時仍以 `done` 結束，結果的 `incomplete` 欄位列出未完成項。重跑只補做收尾，不會再嘗試合併。
 - 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`（留言含具體錯誤、`介面｜抓得到：…｜抓不到：…` 的格式範例與兩個預設選項；格式見 `issue-scope.md`）。
 - 開工前的 issue 格式檢查（`body_lint.check_issue`，#228）只套用新 issue：編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue，Test seams 檢查（#121）與格式檢查一併豁免，與 `body_lint` 共用 `body_lint.is_exempt` 這一個判斷函式；缺設定就不豁免（stderr 警告，請使用者執行引導式設定），agent 不得自行宣告豁免或修改門檻；豁免時 lead 在 issue 留一則留言記錄（機器標記 `herdr-tracks:lint-exempt:<門檻>`，同一門檻不重複留言，dry-run 不留言）；舊設定檔的 `[gates] issue_lint_since` 會被拒絕；`--skip-issue-lint [原因]` 明確略過，並在 issue 留言記錄原因（機器標記為原因雜湊，同一原因不重複留言）。掛 research 標籤的 issue 不要求 Test seams（與 `body_lint`、03-research 表單一致）。`--skip-issue-lint` 不略過 Test seams。`--dry-run` 的計畫列出 `issue_lint`（門檻、是否套用、是否豁免、是否略過、警告）。
-- `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
-- `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
+- `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`；`--dry-run` 不做 `gh repo view` 查詢，沒有 `--base` 也沒有 `default_branch` 時計畫的 `base` 為 null（#475）。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
+- `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub；需要查 GitHub 才能確定的項目列在計畫的 `unchecked`（`research`：未查 research 標籤，步驟以非研究 issue 列出；`base`：未解析預設分支）（#475）。
 
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
@@ -34,14 +35,16 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；有 `approve_cmds` 就逐一執行其中全部指令（#422）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
+| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
 
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
 
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
-- **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
-- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。
-- **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑。驗收 tester 與兩段審查（含最後把關）照常。
+- **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈；一個實作讓多個紅燈通過時，一個綠燈可帶多行 `Red:`，#555），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
+- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
+- **tests_wrong 上報後的決定（#514）：** 上報時記下 `tests_wrong_hold`（輪次與當時的決定雜湊）。之後以 `--decision` 記下新的可信決定（lead／admin 留言、`[decision:owner-…]` 或 `[decision:coordinator-…]`，雜湊與上報時不同）再重跑：先開新一輪寫測試（序號接續），寫測試 tester 的任務附決定全文與最新的 builder 說明，寫完再派 builder；兩次 `tests_wrong` 的上限從這一輪重新計算（`writer_base`），這一輪的 builder 任務也寫明再回報 `tests_wrong` 會先退回寫測試的 tester 一次、第二次才上報。沒有新決定、作者不可信，或決定不是接在 `tests_wrong` 上報之後（例如 builder 回報 `blocked_real`）時不開寫測試輪次，決定只進 builder 任務。寫測試 tester 的任務一律附已記錄的決定。
+- **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑；但 PR 改到程式檔（.py、.sh 等，測試檔除外）時 `commit_chain` 失敗，須拆出行為 issue（#455）。驗收 tester 與兩段審查（含最後把關）照常。
 - **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查見「兩段審查（#429）」。
 - **程式把關（新鏈路由 commit_tdd、PR 閘門與政策強制，#426）：** `commit_tdd` 依身分記錄的角色拒絕 builder 的紅燈、寫測試 tester 的非紅燈與測試檔以外的暫存檔。PR 閘門的 `red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only` 由 `lead_run` 帶入帳號後生效。政策角色 `test_writer` 的檔案編輯只放行測試檔與 `<box>`。動作當下即拒絕（#428）：政策不讓 `test_writer` 執行 `git reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等指令（只留 `git add`、執行測試與 `commit_tdd.py`）；claude 寫測試者以 `hooks/edit_scope_guard.py` 啟動（`herdr_drive --edit-guard`、`--shell-guard` 併入 `--settings`；遠端改上傳設定檔，#433），Write／Edit 套用與 codex 編輯提示相同的判定，Bash 的寫檔目標只能是測試檔或 `<box>`（#433）；builder 以 `commit_tdd` 提交時，暫存檔與身分記錄 `base` 以來紅燈 commit 的檔案重疊就拒絕，不等 PR 閘門。
 
@@ -175,7 +178,8 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 上報與例外不中斷（#186）
 
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
-- 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
+- 上報內容先遮蔽再檢查（#448）：`herdr_drive.redact` 把 token 改為 `<REDACTED>`、Linux／Windows 家目錄改為 `~`，套用在上報的所有欄位、`stderr_tail` 與 `DriveFailed` 訊息；遮蔽後通過就照常上報原因。
+- 遮蔽後仍未通過格式或隱私檢查時，改貼泛用訊息（不貼原文）；原文（只遮 token）與檢查結果寫到 lead 的標準錯誤，並追加一行到 `<box>/escalation-<n>.jsonl`（本機、不上 forge）。
 - 留言、加 label 兩步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤。沒有通知步驟：lead 不回傳 coordinator（#371，程式強制，見 `coordinator.md`「狀態來源：forge」），不寫 `<box>/notify.jsonl`、不 `herdr agent prompt` 給 coordinator（政策擋）。上報只多一行 session message 給 lead 原樣轉送（#380），完成不送。
 - `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-coordinator`（工具缺陷由 coordinator 從 forge 讀到後分流，#367、#371）；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 
@@ -186,7 +190,11 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 驗收輪的 reviewer 與 tester 同時停在核准提示時，stdout 另帶 `approve_cmds`：每位停住的角色各一個指令（已含 `approve_cmd`），逐一全部執行再重跑。lead_run 每次重跑都先查過每一位角色，tester 等後面的角色不會被前一位反覆卡住而無人處理（approvals 接線由測試強制，#422）。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3 依「上報」處理：重大清單交給人（`ready-for-human`）；信任資料夾等下層 pane 需要人介入的提示屬規則或工具缺陷，以 `needs-coordinator` 上報（`session_message.py --type needs-coordinator`），不請使用者操作下層 pane（#380）。
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
-- codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。
+- 指令中的長字詞（#547）：任務共同規則與交派訊息提醒 agent 避免超過換行寬度的單一字詞（gh api 改用 `-f`／`-F` 或環境變數）；仍被硬切時 approvals 先暫時加寬 pane 重讀（見 `boundaries.md`「核准提示與按鍵」），讀不出完整指令才上報。
+- codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。Destination 路徑折行時，不以 `/` 開頭的續行接回前一段；以 `/` 開頭的續行只在接回後完全等於問句上方「• Added／Edited／Deleted <路徑> (+N -M)」標頭列出的路徑時才接回（#523），沒有佐證就當成另一個路徑（寧可誤拒，不把工作區外的第二個路徑接成工作區內路徑）。
+- 多檔編輯提示（#553）：codex 一次寫多個檔案時，編輯提示的每個 `Destination:` 行各算一個寫入路徑（路徑在同行、下一行或折行皆同），各自判定；agent 一次寫自己本輪的留言檔與結果檔會放行，夾帶其他檔案仍以 role 拒絕。
+- 新任務取代舊提示（#535）：帶新的 `--decision` 等使任務內容改變後重跑時，若同一位 agent 還停在上一個任務的指令或檔案編輯核准提示（含收合提示），`herdr_drive` 先送 `esc` 拒絕（只送 esc，絕不批准），等 agent 離開 blocked 後把新任務交派給同一位 agent，並以規則 `superseded` 記入稽核檔（角色與 `approve_cmd` 相同，由 lead_run 以 `--audit-role` 傳入）；任務沒變、第一次交派或非核准畫面（信任、登入等）不送鍵，照原流程回 blocked。`herdr agent prompt` 被 herdr 以 `agent_blocked` 拒絕時回 blocked、不把新任務記成已送出，下次重跑會再交派。
+- 交派前先記 hash（#550）：`herdr_drive` 在送出交派訊息前就把新任務的 hash 寫入 `<box>/<agent>.state.json`，只有確定沒送出（`agent_blocked`、輸入框清不掉、送出前已有核准提示）才還原舊狀態；送出後回 `agent_prompt_stalled` 或 `--wait` 期間被中止，狀態仍與送達訊息一致，approvals 才能以本輪 hash 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
 - 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
 

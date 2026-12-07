@@ -74,6 +74,12 @@ class Context:
 EXIT_PENDING = 3
 
 
+def exit_code(plan, pending=("missing", "conflict")):
+    if plan.get("failed"):
+        return 1
+    return EXIT_PENDING if any(r["state"] in pending for r in plan["items"]) else 0
+
+
 def consent_help():
     return tr("init.consent_help")
 
@@ -323,16 +329,16 @@ ACTION_KEY = {"skip": "init.action_skip", "write": "init.action_write", "manual"
               "refused": "init.action_refused"}
 
 
+def one_line(text):
+    return "; ".join(ln.strip() for ln in str(text).splitlines() if ln.strip())
+
+
 def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if r["detail"]:
-            lines.append(f"    {r['detail']}")
-        if r["state"] == "missing" and not plan["applied"]:
-            lines.append("    " + tr("init.question", question=r['question']))
-        if r["diff"]:
-            lines += ["    " + ln for ln in r["diff"].splitlines()]
+        if one_line(r["detail"]):
+            lines.append(f"    {one_line(r['detail'])}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -382,9 +388,7 @@ def _preview(out, plan, items, answers, ws):
     by = {r["name"]: r for r in plan["items"]}
     for it in items:
         r = by[it.name]
-        out.write(f"  [{it.name}] {r['detail']}\n")
-        for ln in r["diff"].splitlines():
-            out.write(f"      {ln}\n")
+        out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
         out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
@@ -446,11 +450,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
                               now=now, apply_only={i.name for i in approved})
             res["written"] = True
             out.write(render(res["plan"]) + "\n")
-    final = res["plan"]
-    if final.get("failed"):
-        res["code"] = 1
-    else:
-        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    res["code"] = exit_code(res["plan"])
     return res
 
 
@@ -547,11 +547,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             out.write(render(res["plan"]) + "\n")
         else:
             out.write(tr("init.once_nothing") + "\n")
-    final = res["plan"]
-    if final.get("failed"):
-        res["code"] = 1
-    else:
-        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    res["code"] = exit_code(res["plan"])
     return res
 
 
@@ -605,13 +601,13 @@ def main(argv=None):
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
-            return 1 if plan.get("failed") else 0
+            return exit_code(plan)
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
             res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options, config=a.config)
             return res["code"]
         plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
         rows = _pending_rows(plan["ws"], a.home, a.only)
-        code = EXIT_PENDING if any(r["state"] == "missing" for r in plan["items"]) else 0
+        code = exit_code(plan)
     except InitError as e:
         print(f"init: {e}", file=sys.stderr)
         return 2

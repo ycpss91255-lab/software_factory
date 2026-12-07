@@ -52,24 +52,23 @@ class WrapupTest(unittest.TestCase):
         self.assertNotIn("fix", [x[0] if isinstance(x, tuple) else x for x in io.log])
         self.assertEqual(handoff.check_comment(io.comments[0]), [])
 
-    def test_cleanup_failure_after_resume_is_recorded_and_flow_continues(self):
+    def test_cleanup_failure_after_resume_is_recorded_and_escalated_not_done(self):
         io = FailingCleanup([], resume=MERGED)
         r = lead.run_issue(7, io)
-        self.assertEqual(r["status"], "done")
-        self.assertEqual(r["incomplete"], ["cleanup"])
+        self.assertEqual(r["status"], "blocked")
         self.assertIn("未完成", io.comments[0])
         self.assertIn("cleanup", io.comments[0])
-        self.assertEqual(io.log[-1], "comment")
-        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
+        self.assertFalse(handoff.is_final(handoff.parse(io.comments[0])))
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [("label", "ready-for-human")])
 
-    def test_cleanup_failure_right_after_merge_is_not_an_escalation(self):
+    def test_cleanup_failure_right_after_merge_is_escalated_without_merging_again(self):
         io = FailingCleanup([OK])
         r = lead.run_issue(7, io)
-        self.assertEqual(r["status"], "done")
-        self.assertEqual(r["incomplete"], ["cleanup"])
-        self.assertIn("merge", io.log)
+        self.assertEqual(r["status"], "blocked")
+        self.assertEqual(io.log.count("merge"), 1)
         self.assertIn("未完成", io.comments[0])
-        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [])
+        self.assertIn("不會再合併", io.comments[0])
+        self.assertEqual([x for x in io.log if isinstance(x, tuple) and x[0] == "label"], [("label", "ready-for-human")])
 
     def test_comment_failure_still_reports_done_with_issue_url(self):
         io = FailingComment([], resume=MERGED)
@@ -139,6 +138,9 @@ class ResumeIOForRunner(RunFakeIO):
 
     def pr_state(self, issue):
         return self.pr
+
+    def ignored_on_branch(self, issue):
+        return set()
 
     def issue_comments(self, issue):
         return self.comment_bodies

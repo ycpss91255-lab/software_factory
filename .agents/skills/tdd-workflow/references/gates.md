@@ -16,7 +16,7 @@
 |---|---|---|
 | `closes_exactly_one` | PR 描述恰好 `Closes` 一個 issue（同一個重複出現算一個） | 「單一事件」的客觀代理，不等於真的單一事件 |
 | `pr_description_format` | 描述有 `## 事件`、`## Commit 對照表`、`## Test seams`、`## 未涵蓋`、`## 檢查結果` 五段且非空 | 範本見 `.agents/skills/tdd-workflow/templates/pr.md`；描述建立後不編輯 |
-| `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改白名單文件的 PR 略過：`README.md`、`LICENSE`、`.gitignore`、`skills/<名稱>/SKILL.md`、`skills/<名稱>/references/*.md`（#315）。其他路徑一律要紅綠鏈，包括 `docs/` 下的檔案、`.txt`、模板、i18n、政策檔，因為執行期可能讀取 |
+| `commit_chain` | 改到行為的 PR：每個紅 commit 都有綠 commit 以 `Red: <SHA>` 引用、引用的 SHA 存在於此 PR 歷史且是紅 commit、順序是先紅後綠；一個綠 commit 可帶多行 `Red:`，每一行都照此核對（#555）；REFACTOR 以 `Green: <SHA>` 引用存在且在前的綠 commit | 證據在 commit 訊息（#226）；只改白名單文件的 PR 略過：`README.md`、`LICENSE`、`.gitignore`、`skills/<名稱>/SKILL.md`、`skills/<名稱>/references/*.md`（#315）。其他路徑一律要紅綠鏈，包括 `docs/` 下的檔案、`.txt`、模板、i18n、政策檔，因為執行期可能讀取 |
 | `description_shas` | 描述中的 SHA（7 到 40 位十六進位，含 commit 連結）都存在於此 PR 歷史 | 只看描述；純數字的短字串不當成 SHA |
 | `commit_table` | 每個紅、綠、整理 commit 的 SHA 都出現在描述或留言的對照表 | 退回修正新增的 commit 在留言補充對照 |
 | `pr_description_format`（建立前） | 同上，建立前用 `python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>` 檢查，issue 用 `body_lint.py issue <內文檔>`（#228） | 缺段落就結束碼 1 並印範例；接受 `##` 與 forms 的 `###` 標題；issue 檢查只套用新 issue（`issue_lint_since` 由 init 寫入 `<ws>/.herdr-tracks/settings/`，編號小於它的既有 issue 連 Test seams 一併豁免，缺設定不豁免，#242），research 類 Test seams 免填，細節見 `templates.md` |

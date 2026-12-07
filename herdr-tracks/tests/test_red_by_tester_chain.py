@@ -120,6 +120,96 @@ class TestsWrongTest(unittest.TestCase):
         self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
 
 
+class RecordsIO(FakeIO):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def issue_comment_records(self, issue):
+        return [dict(r) for r in self.records]
+
+
+DECISION = ("coordinator 決定（2026-12-08）\n\n決定：寫測試的 tester 補經 verify CLI 的正向案例\n\n"
+            "[decision:coordinator-0b75151e9c]\n")
+
+
+class DecisionAfterTestsWrongTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.io = RecordsIO()
+
+    def wrong(self):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+
+    def run_once(self, builder):
+        r, d, _ = make(self.tmp, drive=chain_drive(builder=builder), resolved=CHAIN, io=self.io)
+        return r.verify(7), d
+
+    def writers(self, d):
+        return [n for n in names(d) if "test-writer" in n]
+
+    def test_new_decision_after_the_tests_wrong_escalation_reopens_the_writers_with_the_decision(self):
+        res, _ = self.run_once([self.wrong(), self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([ok(GOOD_BUILD)])
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6"])
+        self.assertLess(names(d).index("i7-claude-test-writer-r6"), names(d).index("i7-codex-builder"))
+        self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-test-writer-r5"][0])
+        self.assertIn("缺 CLI 正向案例", d.tasks["i7-codex-test-writer-r5"][0])
+
+    def test_builder_task_after_the_reopen_says_the_next_tests_wrong_goes_back_once(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        _, d = self.run_once([ok(GOOD_BUILD)])
+        task = d.tasks["i7-codex-builder"][0]
+        self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", task)
+        self.assertNotIn("仍認為有誤就再回報 tests_wrong，lead 會上報", task)
+
+    def test_builder_task_in_the_second_cycle_still_says_it_escalates(self):
+        _, d = self.run_once([self.wrong(), ok(GOOD_BUILD)])
+        self.assertIn("仍認為有誤就再回報 tests_wrong，lead 會上報", d.tasks["i7-codex-builder"][1])
+
+    def test_strike_count_restarts_after_the_decision(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([self.wrong(), ok(GOOD_BUILD)])
+        self.assertEqual(res.get("review"), "pass", res)
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6",
+                                           "i7-codex-test-writer-r7", "i7-claude-test-writer-r8"])
+
+    def test_second_tests_wrong_after_the_decision_escalates_again(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([self.wrong(), self.wrong()])
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertEqual(len(self.writers(d)), 4)
+
+    def test_bypass_rerun_without_a_new_decision_still_escalates(self):
+        self.run_once([self.wrong(), self.wrong()])
+        res, d = self.run_once([self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertEqual(self.writers(d), [])
+
+    def test_bypass_untrusted_decision_does_not_reopen_the_writers(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "bld", "body": DECISION})
+        res, d = self.run_once([self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertEqual(self.writers(d), [])
+
+    def test_decision_without_a_tests_wrong_escalation_goes_to_the_builder_only(self):
+        blocked = ok(dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋"]))
+        res, _ = self.run_once([blocked])
+        self.assertEqual(res["reason"], "unrecoverable")
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([ok(GOOD_BUILD)])
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(self.writers(d), [])
+        self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-builder"][0])
+
+
 class RerunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
@@ -163,6 +253,22 @@ class RerunTest(unittest.TestCase):
         self.verify_with_spy(r2)
         self.assertEqual([n for n in names(d2) if "test-writer" in n], [])
         self.assertEqual(d2.tasks["i7-codex-builder"][0], d1.tasks["i7-codex-builder"][1])
+
+    def test_rerun_after_an_interrupted_second_writer_cycle_resumes_that_cycle(self):
+        running = (5, {"status": "running", "agent_status": "working"})
+        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+        d1 = FakeDrive()
+        d1.on("test-writer-r3", running)
+        d1.on("test-writer", ok(WROTE))
+        d1.on("builder", wrong)
+        r1, _ = self.runner(d1)
+        self.verify_with_spy(r1)
+        r2, d2 = self.runner(chain_drive(builder=[running]))
+        self.verify_with_spy(r2)
+        self.assertEqual([n for n in names(d2) if "test-writer" in n],
+                         ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4"])
+        self.assertEqual(d2.tasks["i7-codex-test-writer-r3"][0], d1.tasks["i7-codex-test-writer-r3"][0])
+        self.assertIn("缺 CLI 正向案例", d2.tasks["i7-codex-test-writer-r3"][0])
 
 
 class AcceptanceTesterTest(unittest.TestCase):
@@ -242,6 +348,11 @@ class BuilderTaskTest(unittest.TestCase):
         self.assertNotIn("每個行為先寫會失敗的測試並 commit", t)
         self.assertNotIn("先寫一個會失敗的測試", t)
 
+    def test_chain_builder_may_list_several_reds_in_one_green(self):
+        t = self.task()
+        self.assertIn("一個綠燈 commit 可帶多行 Red:", t)
+        self.assertIn("每個紅燈 commit 至少被一個綠燈", t)
+
     def test_builder_schema_accepts_tests_wrong(self):
         self.assertIn("tests_wrong", lead_run.BUILD_SCHEMA["properties"]["status"]["enum"])
 
@@ -266,6 +377,12 @@ class StandardsTaskTest(unittest.TestCase):
         t = self.task(CHAIN)
         self.assertIn("紅燈 commit 由寫測試的 tester 集中在前", t)
         self.assertIn("slice_pairs", t)
+
+    def test_chain_standards_review_lets_one_green_cover_several_reds(self):
+        t = self.task(CHAIN)
+        self.assertIn("一個綠燈 commit 可帶多行 Red:", t)
+        self.assertIn("每個紅燈 commit 至少被一個綠燈", t)
+        self.assertNotIn("恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit", t)
 
     def test_legacy_standards_review_is_unchanged(self):
         legacy = json.loads(json.dumps(CHAIN))

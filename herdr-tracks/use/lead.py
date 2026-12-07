@@ -57,7 +57,10 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
                 f"指令；有 approve_cmds 就逐一執行其中全部指令（每位停在核准畫面的角色各一個，已含 approve_cmd）（approvals.py，依政策判定後才回應核准提示並留稽核紀錄；結束碼 0 已批准、2 已拒絕、3 上報、4 沒有提示），"
                 f"不要自己手動送按鍵；blocked 但沒有 approve_cmd（下層畫面暫時無法辨識）就稍候再以相同指令重跑，同一畫面持續太久 lead_run 會自己上報；approvals 結束碼 3 就依 references/lead.md 上報：重大清單標 ready-for-human 交給人，信任等下層需要人介入的提示標 needs-coordinator，不請使用者操作下層 pane；running 就直接重跑），"
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
-                f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者。不要自己審查內容或繞過這個指令。"
+                f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
+                f"6 = use 預檢未過（init 未完成，沒有啟動任何 agent）：把 stdout 的缺項與修正指令回報給使用者，由使用者執行 init，結束；"
+                f"7 = 沙箱預檢擋下（沒有啟動任何 agent）：把 stdout JSON 的 report 欄位（blocked #<n> <issue 連結>）以 session message 原樣送給 coordinator，結束。"
+                f"不要自己審查內容或繞過這個指令。"
                 f"{notify}{NO_RETURN}")
     return (f"你是 issue #{issue} 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
@@ -93,11 +96,15 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
             return 0, json.dumps(herdr(*argv))
         except RuntimeError as e:
             return 1, str(e)
-    pane = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
-                                   cwd=cwd, run=run)["pane_id"]
+    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                  cwd=cwd, run=run)
+    pane = got["pane_id"]
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
-    herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
-          "--", *herdr_drive.start_args("claude", name, model, effort))
+    herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
+                                               "--", *herdr_drive.start_args("claude", name, model, effort)),
+                                 new_pane=bool(got.get("created")), sleep=sleep,
+                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
+                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
                                     name, prompt(issue, config_path, cmd, coordinator))
@@ -210,6 +217,9 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                        f"驗收後 PR 連續 {failures} 次變動，超過上限 {max_failures}，未合併：{e}"}}
                 break
             continue
+        except lead_io.ChecksPendingError as e:
+            act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
+            break
         except lead_io.ClosedUnmergedError as e:
             return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:
@@ -231,16 +241,22 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     steps = [("close_agents", lambda: _hook(io, "close_agents", None, issue))]
     steps += [(f"hook:{name}", (lambda f=fn: f(issue, io))) for name, fn in CLEANUP_HOOKS]
     steps.append(("cleanup", lambda: io.cleanup(issue)))
+    details = []
     for name, fn in steps:
         try:
             fn()
         except Exception as e:  # noqa: BLE001
+            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
             if not stop:
                 incomplete.append(name)
+                if name != "close_agents":
+                    details.append(f"{name}：{detail}")
                 continue
-            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
             return _escalate(issue, io, {"kind": "unrecoverable", "question":
                 f"整組關閉在「{name}」失敗，已停在該步，未回報完成：{detail}；排除後重跑同一個指令，會從頭冪等重試"})
+    if details:
+        return _escalate(issue, io, {"kind": "unrecoverable", "question":
+            f"PR #{pr} 已合併，但收尾未完成（{'；'.join(details)}），未回報完成；排除後重跑同一個指令，只補做收尾，不會再合併"})
     url = None
     if not reported:
         if outcome == "merged":
@@ -281,10 +297,36 @@ def _step(name, fn, incomplete):
         return None
 
 
+def _redacted(v, fn=herdr_drive.redact):
+    if isinstance(v, str):
+        return fn(v)
+    if isinstance(v, dict):
+        return {k: _redacted(x, fn) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_redacted(x, fn) for x in v]
+    return v
+
+
+def _keep_original(issue, io, original, error):
+    raw = _redacted(original, herdr_drive.redact_secrets)
+    print(f"#{issue} 上報原文（未上 forge）：{json.dumps(raw, ensure_ascii=False)}；檢查結果：{error}", file=sys.stderr)
+    box = getattr(io, "box", None)
+    if not box:
+        return
+    try:
+        os.makedirs(box, exist_ok=True)
+        with open(os.path.join(box, f"escalation-{issue}.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "issue": issue, "error": error,
+                                "escalation": raw}, ensure_ascii=False) + "\n")
+    except OSError as oe:
+        print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
+
+
 def _escalate(issue, io, escalation):
     incomplete = []
     url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
-    e = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
+    original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
+    e = _redacted(original)
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
     try:
@@ -293,6 +335,7 @@ def _escalate(issue, io, escalation):
     except ValueError as ve:
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
+        _keep_original(issue, io, original, str(ve))
     thash = escalation_hash(e["kind"], question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
