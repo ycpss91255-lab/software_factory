@@ -50,11 +50,15 @@ class PromptDrive:
         return "blocked" if self.blocked else "working"
 
     def herdr(self, *a, check=True):
-        if a[:2] == ("agent", "send-keys"):
+        if a[:2] in (("agent", "send-keys"), ("pane", "send-keys")):
             self.keys.extend(a[3:])
             if "esc" in a[3:] and self.esc_clears:
                 self.blocked = False
             return {}
+        if a[:2] == ("agent", "list"):
+            return {"result": {"agents": [{"name": self.name, "pane_id": "pW"}]}}
+        if a[:2] == ("pane", "read"):
+            return {"result": {"text": self.screen(self.name)}}
         if a[:2] == ("agent", "prompt"):
             if self.blocked:
                 return {"error": BLOCKED}
@@ -66,9 +70,15 @@ class PromptDrive:
             return {"result": {"agent": {"agent_status": self.status(a[2])}}}
         return {}
 
+    def audit_entries(self):
+        if not os.path.exists(self.audit):
+            return []
+        with open(self.audit, encoding="utf-8") as f:
+            return [json.loads(x) for x in f if x.strip()]
+
     def run(self, kind="codex"):
         argv = ["herdr_drive.py", "--name", self.name, "--task-file", self.task, "--schema-file", self.schema,
-                "--tab", "i7", "--kind", kind, "--box", self.box, "--cwd", self.tmp, "--poll-s", "0"]
+                "--tab", "i7", "--kind", kind, "--box", self.box, "--cwd", self.tmp, "--poll-s", "0", "--role", "tester"]
         out, code = io.StringIO(), None
         with mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(hd, "ensure_agent"), \
@@ -109,6 +119,58 @@ class RejectedSubmitTest(unittest.TestCase):
         self.assertEqual(code, 5, data)
         self.assertEqual(d.state()["hash"], d.new)
         self.assertEqual(len(d.prompts), 1)
+
+
+class SupersededPromptTest(unittest.TestCase):
+    def test_new_task_rejects_old_prompt_with_esc_then_submits(self):
+        for kind in ("codex", "claude"):
+            d = PromptDrive(GH_H10)
+            d.prior(OLD)
+            code, data = d.run(kind)
+            self.assertEqual(code, 5, (kind, data))
+            self.assertEqual(d.keys, ["esc"], kind)
+            self.assertEqual(len(d.prompts), 1, kind)
+            self.assertIn(d.task, d.prompts[0])
+            self.assertEqual(d.state()["hash"], d.new, kind)
+
+    def test_still_blocked_after_esc_keeps_old_state(self):
+        d = PromptDrive(GH_H10, esc_clears=False)
+        d.prior(OLD)
+        code, data = d.run()
+        self.assertEqual(code, 3, data)
+        self.assertEqual(d.keys, ["esc"])
+        self.assertEqual(d.prompts, [])
+        self.assertEqual(d.state()["hash"], OLD)
+
+    def test_same_task_blocked_at_prompt_sends_no_key(self):
+        d = PromptDrive(GH_H10)
+        d.prior(d.new)
+        code, data = d.run()
+        self.assertEqual(code, 3, data)
+        self.assertEqual(data["reason"], "approval_prompt")
+        self.assertEqual(d.keys, [])
+        self.assertEqual(d.audit_entries(), [])
+
+    def test_first_task_blocked_at_prompt_sends_no_key(self):
+        d = PromptDrive(GH_H10)
+        code, _ = d.run()
+        self.assertEqual(code, 3)
+        self.assertEqual(d.keys, [])
+
+    def test_non_approval_screen_sends_no_key(self):
+        d = PromptDrive(TRUST)
+        d.prior(OLD)
+        d.run()
+        self.assertEqual(d.keys, [])
+        self.assertEqual(d.audit_entries(), [])
+
+    def test_never_sends_an_approve_key(self):
+        for screen, clears in ((GH_H10, True), (GH_H10, False), (TRUST, True)):
+            for kind in ("codex", "claude"):
+                d = PromptDrive(screen, esc_clears=clears)
+                d.prior(OLD)
+                d.run(kind)
+                self.assertTrue(set(d.keys) <= {"esc"}, (kind, d.keys))
 
 
 if __name__ == "__main__":
