@@ -323,16 +323,16 @@ ACTION_KEY = {"skip": "init.action_skip", "write": "init.action_write", "manual"
               "refused": "init.action_refused"}
 
 
+def one_line(text):
+    return "; ".join(ln.strip() for ln in str(text).splitlines() if ln.strip())
+
+
 def render(plan, footer=True):
     lines = [tr("init.workspace", ws=plan['ws'], version=plan['skill_version'])]
     for r in plan["items"]:
         lines.append(f"{ICON[r['state']]} {r['name']} v{r['version']}  {tr(LABEL_KEY[r['state']])}  → {tr(ACTION_KEY[r['action']])}")
-        if r["detail"]:
-            lines.append(f"    {r['detail']}")
-        if r["state"] == "missing" and not plan["applied"]:
-            lines.append("    " + tr("init.question", question=r['question']))
-        if r["diff"]:
-            lines += ["    " + ln for ln in r["diff"].splitlines()]
+        if one_line(r["detail"]):
+            lines.append(f"    {one_line(r['detail'])}")
     m = plan["marker"]
     if m["status"] == "corrupt":
         lines.append(tr("init.marker_corrupt", path=m['path'], reason=m['reason']))
@@ -382,9 +382,7 @@ def _preview(out, plan, items, answers, ws):
     by = {r["name"]: r for r in plan["items"]}
     for it in items:
         r = by[it.name]
-        out.write(f"  [{it.name}] {r['detail']}\n")
-        for ln in r["diff"].splitlines():
-            out.write(f"      {ln}\n")
+        out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
         out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
