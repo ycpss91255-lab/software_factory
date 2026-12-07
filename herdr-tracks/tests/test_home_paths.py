@@ -99,6 +99,10 @@ class HomePathTest(unittest.TestCase):
         source = 'p = "%s/%s" % ("~", ".codex")\nq = "%s/%s" % (config.home, ".codex")'
         self.assertEqual(matching_lines(source, ".py"), [1])
 
+    def test_str_format(self):
+        source = 'p = "{home}/{}".format(".gemini", home="~")\nq = "{}/{}".format(config.home, ".gemini")'
+        self.assertEqual(matching_lines(source, ".py"), [1])
+
     def test_runtime_paths_are_outside_the_source_scan(self):
         source = 'p = os.path.join(os.environ["HOME"], ".claude")\nq = os.path.expanduser(config.home)'
         self.assertEqual(matching_lines(source, ".py"), [])
