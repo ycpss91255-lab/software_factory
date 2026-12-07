@@ -1,0 +1,104 @@
+[[allow]]
+path = "init/guided.py"
+line = 'ctx = init.Context(ws, home or os.path.expanduser("~"))'
+reason = "未指定 --home 時以執行者的家目錄當預設，用來評估信任紀錄等 init 項目（#382 信任寫入點）；可由 --home 覆寫"
+
+[[allow]]
+path = "init/guided.py"
+line = 'home = home or os.path.expanduser("~")'
+reason = "guided 互動流程未指定 home 時的預設值，對應信任紀錄寫入點（#382）；測試與呼叫端可傳入 home 覆寫"
+
+[[allow]]
+path = "init/guided.py"
+line = 'ap.add_argument("--home", default=os.path.expanduser("~"), help=tr("guided.help_home"))'
+reason = "--home 參數的預設值是執行者家目錄，信任紀錄寫在各 CLI 的家目錄設定（#382 決定維持全域）；使用者可明確覆寫"
+
+[[allow]]
+path = "init/i18n/en.toml"
+line = 'next_steps = "Next step (this tool does not commit or push): review the .agents/skills and .claude/skills changes in {wt}; git add .agents/skills .claude/skills; commit using the commit template in .agents/skills/tdd-workflow/templates; push branch {branch} with the builder account in credential-helper form; run gates/body_lint.py pr <body file> first, then open a PR. Do not change the default branch directly. Remove any same-name skill under ~/.claude/skills (personal skills take precedence over the repo)."'
+reason = "給使用者看的提示文字，提醒移除全域同名 skill（全域優先於 repo，#382 實測）；不讀寫該路徑"
+
+[[allow]]
+path = "init/i18n/zh_TW.toml"
+line = 'next_steps = "下一步（這個工具不 commit 也不 push）：檢查 {wt} 裡 .agents/skills 與 .claude/skills 的變更；git add .agents/skills .claude/skills；用 .agents/skills/tdd-workflow/templates 的 commit 範本 commit；以 builder 帳號用 credential helper 推送分支 {branch}；先跑 gates/body_lint.py pr <內文檔>，再開 PR。不要直接改預設分支。~/.claude/skills 底下若有同名 skill 請移除（全域 skill 優先於 repo）。"'
+reason = "給使用者看的提示文字，提醒移除全域同名 skill（全域優先於 repo，#382 實測）；不讀寫該路徑"
+
+[[allow]]
+path = "init/init.py"
+line = 'ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))'
+reason = "init 未指定 home 時以執行者家目錄評估信任紀錄等項目（#382 信任寫入點）；可由 --home 覆寫"
+
+[[allow]]
+path = "init/init.py"
+line = 'home = home or os.path.expanduser("~")'
+reason = "互動確認流程（interact）未指定 home 時的預設值，對應信任紀錄寫入點（#382）；呼叫端可傳入 home 覆寫"
+
+[[allow]]
+path = "init/init.py"
+line = 'home = home or os.path.expanduser("~")'
+reason = "逐項詢問流程未指定 home 時的預設值，對應信任紀錄寫入點（#382）；呼叫端可傳入 home 覆寫"
+
+[[allow]]
+path = "init/init.py"
+line = 'ap.add_argument("--home", default=os.path.expanduser("~"), help=tr("init.help_home"))'
+reason = "--home 參數的預設值是執行者家目錄，信任紀錄寫在各 CLI 的家目錄設定（#382 決定維持全域）；使用者可明確覆寫"
+
+[[allow]]
+path = "policy.default.toml"
+line = 'deny = ["~/.ssh", "~/.gnupg", "~/.claude", "~/.codex", "~/.config/gh", "~/.config/agy", "~/.aws"]'
+reason = "政策的禁止清單，用來拒絕 agent 讀寫金鑰與各 CLI 登入設定；只是規則，不讀寫這些路徑（#382 盤點）"
+
+[[allow]]
+path = "shared/dockerenv.py"
+line = 'home = environ.get("HOME") or os.path.expanduser("~")'
+reason = "沒有 HOME 環境變數時的後備，用來 stat 使用者的 docker socket，確認 sandbox 不掛載 daemon socket；只讀（#382 列入核准清單）"
+
+[[allow]]
+path = "shared/trust.py"
+line = 'ap.add_argument("--home", default=os.path.expanduser("~"))'
+reason = "信任紀錄寫入點：claude／codex／agy 的資料夾信任存在家目錄設定，#382 決定維持全域；可由 --home 覆寫"
+
+[[allow]]
+path = "use/lead_run.py"
+line = 'blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))'
+reason = "lead 啟動前讀取 src 的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀，可由 home 參數覆寫"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")'
+reason = "預檢讀取 claude 全域設定確認 hook 已註冊（#382 盤點：只讀，寫入由使用者做）；待 hook 移到 <ws> 的子 issue 再移除"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'home = os.path.expanduser("~")'
+reason = "把輸出中的家目錄遮成 <home>，避免個資外洩；只用於字串比對"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'check_global_skills(add, os.path.expanduser("~"))'
+reason = "預檢確認全域沒有同名 skill 蓋過 repo 版本（#382 實測全域優先）；只讀"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'check_trust(add, wsd, need, os.path.expanduser("~"), init_ws=wsd)'
+reason = "預檢讀取 <ws> 的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")'
+reason = "預檢讀取 <ws>/src 的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'check_trust(add, os.path.join(wsd, wtlayout.NEW_DIR), need, os.path.expanduser("~"),'
+reason = "預檢讀取 worktree 目錄的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀"
+
+[[allow]]
+path = "use/preflight.py"
+line = 'check_trust_scope(add, wsd, need, os.path.expanduser("~"))'
+reason = "預檢確認信任範圍只限 <ws> 與 src（#382 決定限縮信任）；讀取家目錄設定，只讀"
+
+[[allow]]
+path = "use/use_check.py"
+line = 'home = home or os.path.expanduser("~")'
+reason = "use 閘門檢查全域同名 skill 衝突（#382 實測全域優先）；只讀，呼叫端可傳入 home 覆寫"
