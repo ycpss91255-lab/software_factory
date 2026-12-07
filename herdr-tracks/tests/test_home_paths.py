@@ -101,3 +101,7 @@ class HomePathTest(unittest.TestCase):
         for reason in ("", 'reason = ""', 'reason = "  "', "reason = 1"):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "缺理由"):
                 allowances(entry + reason)
+
+    def test_string_join(self):
+        source = 'p = "".join(["~/", ".claude"])\nq = "".join([config.home, "/.claude"])'
+        self.assertEqual(self.scan(source, ".py"), [1])
