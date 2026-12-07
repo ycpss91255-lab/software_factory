@@ -78,11 +78,12 @@ class SingleConfirmTest(Base):
         self.assertTrue(res["written"])
         self.assertEqual(res["code"], 0)
 
-    def test_plan_shows_what_where_and_why_before_the_single_prompt(self):
+    def test_plan_shows_what_and_where_on_one_line_per_item_before_the_single_prompt(self):
         _, out = self.go("y\n")
         prompt = out.index(APPLY)
-        for needle in ("[alpha]", "alpha.txt", "要建立 alpha.txt 嗎？", "[beta]", init.marker_path(self.ws)):
+        for needle in ("  [alpha] alpha.txt\n", "  [beta] beta.txt\n", init.marker_path(self.ws)):
             self.assertIn(needle, out[:prompt])
+        self.assertNotIn("要建立 alpha.txt 嗎？", out[:prompt])
 
     def test_value_and_confirmation_happen_in_the_same_round_enter_takes_the_suggestion(self):
         pair = guided.question_item("pair", 1, [QA], "要回答嗎？")

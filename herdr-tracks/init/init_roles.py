@@ -90,7 +90,8 @@ def _questions():
         validate = _validate_writers if key == "test_writers" else _validate_one
         prompt, help_key = TEXT[key]
         out.append(guided.Question("role-" + key.replace("_", "-"), role_chain.SETTING_KEYS[key],
-                                   tr(prompt), tr(help_key, agents=_agents()), validate, default=_default(key)))
+                                   tr(prompt), tr(help_key, agents=_agents()), validate, default=_default(key),
+                                   choices=tuple(role_chain.AGENTS)))
     return tuple(out)
 
 

@@ -104,9 +104,8 @@ INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：�
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
-
-
-_HOME = re.compile(r"/ho" + r"me/(?!<)[A-Za-z0-9_.-]+|[A-Za-z]:[\\/]+Us" + r"ers[\\/]+(?!<)[A-Za-z0-9_.-]+")
+_HERDR_CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b([a-z]+(?:_[a-z]+)+):')
+_HOME = re.compile(r"(?:/ho" + r"me|/Us" + r"ers|[A-Za-z]:[\\/]+Us" + r"ers)[\\/]+(?!<)[A-Za-z0-9_.-]+")
 
 
 def redact_secrets(text):
@@ -115,6 +114,15 @@ def redact_secrets(text):
 
 def redact(text):
     return _HOME.sub("~", redact_secrets(text))
+
+
+def scrub(text):
+    return redact(text)
+
+
+def herdr_code(text):
+    m = _HERDR_CODE.search(text or "")
+    return (m.group(1) or m.group(2)) if m else None
 
 
 def classify_block(text):
@@ -444,6 +452,19 @@ def _identity(a):
     return (n, e) if n and e else None
 
 
+START_ATTEMPTS = 4
+START_RETRY_S = 5
+RETRYABLE_CODES = ("server_unavailable",)
+_RETRYABLE_TEXT = re.compile(r"failed to connect|not running or cannot be reached|connection refused", re.I)
+
+
+def start_retryable(text):
+    if "not_ready" in text or "blocked during startup" in text:
+        return False
+    code = herdr_code(text)
+    return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -469,9 +490,18 @@ def ensure_agent(a):
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
                      close=not a.use_pane)
     try:
-        herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-              "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None), worker=True,
-                                               edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
+        for attempt in range(1, START_ATTEMPTS + 1):
+            try:
+                herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
+                      "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None),
+                                        worker=True, edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
+                return
+            except RuntimeError as e:
+                if attempt == START_ATTEMPTS or not start_retryable(str(e)):
+                    raise
+            time.sleep(START_RETRY_S)
+            if agent_status(a.name) is not None:
+                return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
@@ -487,6 +517,17 @@ def ensure_agent(a):
 
 
 def main():
+    try:
+        run()
+    except Exception as e:  # noqa: BLE001
+        msg = scrub(str(e))
+        code = herdr_code(msg)
+        print(json.dumps({"status": "failed", "reason": "herdr_error" if code else "unexpected_error", "code": code,
+                          "error": f"{type(e).__name__}：{msg}"}, ensure_ascii=False))
+        sys.exit(4)
+
+
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--task-file", required=True)
