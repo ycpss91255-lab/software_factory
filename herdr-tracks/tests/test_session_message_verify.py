@@ -79,3 +79,24 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_cross_issue_to_sender_own_lead(self):
         self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="i7-claude-lead"), 1)
+
+    def test_rejection_writes_nothing_to_forge(self):
+        forge = RecordingForge(author="bld")
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=forge), 1)
+        self.assertEqual(forge.writes, [])
+
+
+class RecordingForge(ForgeRead):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.writes = []
+
+    def comment(self, issue, body):
+        self.writes.append(("comment", issue, body))
+        return CMT
+
+    def add_label(self, issue, label):
+        self.writes.append(("label", issue, label))
+
+    def remove_label(self, issue, label):
+        self.writes.append(("unlabel", issue, label))
