@@ -1350,14 +1350,18 @@ class Runner:
             cand = self.root_branch if k == 1 else f"{self.root_branch}-r{k}"
             self.io.branch = cand
             pr = self.io.pr_state(self.n)
-            if not (pr and pr.get("state") == "CLOSED" and pr.get("number") in finished):
+            if pr:
+                used = {pr["number"]} if pr.get("state") == "CLOSED" and pr.get("number") in finished else set()
+            else:
+                used = self.io.ignored_on_branch(self.n) if self.io.ignore_prs else set()
+            if not used:
                 break
-            if pr["number"] in seen:
+            if used <= seen:
                 cand = self.root_branch
                 self.io.branch = cand
                 pr = self.io.pr_state(self.n)
                 break
-            seen.add(pr["number"])
+            seen |= used
             k += 1
         self._switch_branch(cand)
         if k > 1:
