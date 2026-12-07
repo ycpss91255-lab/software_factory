@@ -53,3 +53,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_unlisted_comment(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(comment_url=CMT.replace("123", "124"))), 1)
+
+    def test_rejects_non_lead_author(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(author="bld")), 1)
