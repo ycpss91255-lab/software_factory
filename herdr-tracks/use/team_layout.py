@@ -363,6 +363,29 @@ def _rebalance(h, t):
     widen(h, lead, [c[0] for c in current], fitted)
 
 
+def rebalance(tab, box, *, workspace=None, machine=None, run=None):
+    n = issue_of_label(tab)
+    if n is None:
+        return False
+    t, _ = load_table(box, n)
+    if not t or LEAD not in t["slots"] or not t["column"]:
+        return False
+    h = Herdr(run, machine, workspace)
+    tab_id = h.find_tab(n)
+    if tab_id is None or tab_id != t.get("tab_id"):
+        return False
+    live = set(h.tab_panes(tab_id))
+    if t["slots"][LEAD] not in live:
+        return False
+    t["column"] = [k for k in t["column"] if t["slots"].get(k) in live]
+    before = t.get("ratio")
+    _rebalance(h, t)
+    if t.get("ratio") == before:
+        return False
+    save_table(box, n, t)
+    return True
+
+
 def _refuse(box, n, msg):
     record(box, n, msg)
     raise TeamLayoutError(msg)
