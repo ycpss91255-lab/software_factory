@@ -289,6 +289,11 @@ class PrGateTest(unittest.TestCase):
         r = self.gate(self.snap(diff=new_file("a.py", "x = 1\n"), sources={}))
         self.assertEqual(r["status"], "fail")
 
+    def test_missing_source_for_changed_extensionless_script_fails(self):
+        r = self.gate(self.snap(diff=new_file("bin/tool", "#!/bin/sh\necho ok  # 說明\n"), sources={}))
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("bin/tool", r["detail"])
+
     def test_snapshot_without_diff_is_skipped(self):
         self.assertEqual(self.gate(self.snap())["status"], "skip")
 
