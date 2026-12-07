@@ -245,6 +245,11 @@ def current_branch(box, n):
     return branch if isinstance(branch, str) and branch else None
 
 
+def stale_final(row, fs):
+    since, at = (row or {}).get("dispatched_at"), fs.get("final_at")
+    return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
+
+
 def refresh(n, run, machine, table, now, forge=None, box=None):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
@@ -256,6 +261,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None):
             fs = forge(n, current_branch=branch) if branch else forge(n)
         except Exception:  # noqa: BLE001
             return "unknown"
+    if fs is not None and fs.get("kind") == "done" and stale_final(row, fs):
+        fs = dict(fs, kind=None)
     if fs is not None:
         if table.on_forge(n, fs, now):
             return "reported"
