@@ -84,7 +84,7 @@ class DemoItemTest(WsCase):
         row = plan["items"][0]
         self.assertEqual((row["name"], row["state"], row["action"]), ("guided-demo", "missing", "ask"))
         self.assertIn("init.py --ws", self.go("--only", "guided-demo", expect=3))
-        self.go("--apply", "--yes", "--only", "guided-demo")
+        self.go("--apply", "--yes", "--only", "guided-demo", expect=3)
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "settings")))
         row = json.loads(self.go("--json", "--only", "guided-demo", expect=3))["items"][0]
         self.assertEqual(row["state"], "missing")
