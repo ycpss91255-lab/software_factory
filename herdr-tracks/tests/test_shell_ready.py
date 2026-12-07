@@ -161,6 +161,15 @@ class DriveStderrTest(unittest.TestCase):
         self.assertNotIn(self.TOKEN, msg)
         self.assertNotIn("line0\n", msg)
 
+    def test_stderr_tail_masks_home_path_and_keeps_reason(self):
+        err = 'File "/ho' + 'me/alice/ws/herdr_drive.py", line 9\nRuntimeError: timed out waiting for agent startup'
+        with self.assertRaises(lead_run.DriveFailed) as cm:
+            lead_run.Runner.parse_drive(1, "", err)
+        msg = str(cm.exception)
+        self.assertNotIn("/ho" + "me/alice", msg)
+        self.assertIn('File "~/ws/herdr_drive.py"', msg)
+        self.assertIn("timed out waiting for agent startup", msg)
+
     def test_two_tuple_drive_still_supported(self):
         with self.assertRaises(lead_run.DriveFailed) as cm:
             lead_run.Runner.parse_drive(1, "not json")
