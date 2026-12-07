@@ -1289,7 +1289,18 @@ class Runner:
             seen.add(pr["number"])
             k += 1
         self._switch_branch(cand)
+        if k > 1:
+            self._own_state(k)
         return pr
+
+    def _own_state(self, k):
+        st = round_restart.read_state(self.box, self.n)
+        if st.get("branch") == self.branch:
+            return
+        path = self._state_path()
+        if os.path.exists(path):
+            os.replace(path, os.path.join(self.box, f"lead-{self.n}.before-r{k}.state.json"))
+        round_restart.update_state(self.box, self.n, branch=self.branch)
 
     def abandon_state(self, issue):
         comments = self._load_ignores()
