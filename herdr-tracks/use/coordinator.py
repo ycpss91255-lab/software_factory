@@ -363,7 +363,9 @@ def _owned_label(n, label):
 def close_issue_resources(n, run, machine=None):
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
-        return json.loads(out)["result"][key] if rc == 0 else []
+        if rc != 0:
+            raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
+        return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
     mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
     closed, closed_panes = [], set()
