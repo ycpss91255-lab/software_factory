@@ -78,11 +78,13 @@ class PromptDrive:
         with open(self.audit, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
 
-    def run(self, kind="codex"):
+    def run(self, kind="codex", audit_role=None):
         argv = ["herdr_drive.py", "--name", self.name, "--task-file", self.task, "--schema-file", self.schema,
                 "--tab", "i7", "--kind", kind, "--box", self.box, "--cwd", self.tmp, "--poll-s", "0", "--role", "tester"]
+        if audit_role:
+            argv += ["--audit-role", audit_role]
         out, code = io.StringIO(), None
-        with mock.patch.object(sys, "argv", argv), \
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stderr", io.StringIO()), \
                 mock.patch.object(hd, "ensure_agent"), \
                 mock.patch.object(hd, "herdr", side_effect=self.herdr), \
                 mock.patch.object(hd, "agent_status", side_effect=self.status), \
@@ -94,7 +96,8 @@ class PromptDrive:
                 hd.main()
             except SystemExit as e:
                 code = e.code
-        return code, json.loads(out.getvalue().strip().splitlines()[-1])
+        lines = out.getvalue().strip().splitlines()
+        return code, json.loads(lines[-1]) if lines else {}
 
 
 class RejectedSubmitTest(unittest.TestCase):
@@ -138,12 +141,12 @@ class SupersededPromptTest(unittest.TestCase):
     def test_rejection_is_audited(self):
         d = PromptDrive(GH_H10)
         d.prior(OLD)
-        d.run()
+        code, _ = d.run(audit_role="test_writer")
         entries = d.audit_entries()
-        self.assertEqual(len(entries), 1, entries)
+        self.assertEqual(len(entries), 1, (code, entries))
         e = entries[0]
         self.assertEqual((e["action"], e["verdict"], e["rule"], e["type"]), ("rejected", "deny", "superseded", "command"))
-        self.assertEqual(e["role"], "tester")
+        self.assertEqual(e["role"], "test_writer")
         for k in ("ts", "class", "basis"):
             self.assertTrue(e.get(k), k)
         self.assertIn("target", e)
