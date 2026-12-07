@@ -102,7 +102,7 @@ class PtyEndToEndTest(WsCase):
         self.assertEqual(self.value(), "my-ws")
         path = os.path.join(self.ws, ".herdr-tracks", "settings", "demo_label.json")
         self.assertTrue(os.path.exists(path))
-        for needle in ("替這個工作區取一個短標籤", "Default: demo", path):
+        for needle in ("替這個工作區取一個短標籤 [demo] > ", path):
             self.assertIn(needle, out)
 
     def test_invalid_then_valid_default_skip_and_idempotent_rerun(self):

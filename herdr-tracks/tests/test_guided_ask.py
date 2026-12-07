@@ -43,8 +43,10 @@ class AskTest(AskBase):
         res, out = self.run_session("abc\nxyz\ny\n")
         self.assertEqual((self.value("key_a"), self.value("key_b")), ("abc", "xyz"))
         self.assertEqual(sorted(os.path.basename(p) for p in res["written"]), ["key_a.json", "key_b.json"])
-        for needle in ("問題甲", "說明甲", "問題乙", "說明乙", "Default: dflt"):
+        for needle in ("問題甲 [dflt] > ", "問題乙 > "):
             self.assertIn(needle, out)
+        for needle in ("說明甲", "說明乙"):
+            self.assertNotIn(needle, out)
         self.assertIn(guided.settings_path(self.ws, "key_a"), out)
         self.assertLess(out.index(guided.settings_path(self.ws, "key_a")), out.rindex("Write these changes?"))
 
@@ -85,7 +87,8 @@ class ValidationAndSkipTest(AskBase):
         res, out = self.run_session("BAD VALUE\nabc\nxyz\ny\n")
         self.assertEqual(self.value("key_a"), "abc")
         self.assertIn("只能是小寫英數", out)
-        self.assertEqual(out.count("問題甲"), 1)
+        self.assertIn("說明甲", out)
+        self.assertEqual(out.count("問題甲"), 2)
         self.assertEqual(res["answered"], ["qa", "qb"])
 
     def test_empty_answer_without_default_is_asked_again(self):

@@ -152,7 +152,7 @@ class GuidedQuestionsTest(Base):
     def test_guided_questions_follow_with_validation_default_and_one_consent(self):
         res, out = self.go("y\ny\nBAD VALUE\n\ny\n", registry=self.reg(True))
         self.assertIn("只能是小寫英數", out)
-        self.assertEqual(out.count("問題甲"), 1)
+        self.assertEqual(out.count("問題甲"), 2)
         self.assertEqual(self.value("key_a"), "dflt")
         self.assertEqual(out.count("Write these changes?"), 1)
         self.assertEqual(self.marker()["pair"]["state"], "done")
