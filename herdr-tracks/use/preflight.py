@@ -5,6 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import ghscan  # noqa: E402
 import policy  # noqa: E402
+import push_branch  # noqa: E402
 import roles  # noqa: E402
 import wtlayout  # noqa: E402
 
@@ -299,6 +300,22 @@ def _legacy_cache_hint(src, st):
         return ("；偵測到舊的 .cache/agents（driver 暫存）：請搬到 <ws>/.box 並改用 "
                 "herdr_drive.default_box，工具不會自動刪除舊資料夾")
     return ""
+
+
+def check_origin(add, src, cfg):
+    if not os.path.exists(os.path.join(src, ".git")):
+        return
+    f = cfg.get("forge") or {}
+    want = f"https://{f.get('host') or 'github.com'}/{f.get('repo') or '<owner>/<repo>'}.git"
+    rc, url = _git(src, "remote", "get-url", "--push", "origin")
+    try:
+        if rc != 0:
+            raise push_branch.Refused("src 沒有 origin remote")
+        push_branch.check_url(url, cfg)
+        add(True, "src 的 origin 可供 push_branch 推送", "")
+    except push_branch.Refused as e:
+        add(False, "src 的 origin 可供 push_branch 推送", str(e),
+            f"git -C {src} remote set-url origin {want}（push_branch 只以 https 與 builder 帳號的 token 推送，不用 SSH）")
 
 
 def check_layout(add, ws, base="main"):
@@ -641,6 +658,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     if wsc.get("ws_dir"):
         check_layout(add, os.path.expanduser(wsc["ws_dir"]), resolve_default_branch(cfg, run))
         check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
+        check_origin(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"), cfg)
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
         add(True, "herdr 已安裝", out)
@@ -763,8 +781,19 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     return rows
 
 
+USAGE = "用法：preflight.py [<config.toml>]\n結束碼：0 = 全部通過；1 = 有未通過的項目；2 = 設定檔無法讀取"
+
+
 def main():
-    cfg = tomllib.load(open(sys.argv[1], "rb")) if len(sys.argv) > 1 else {}
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(USAGE)
+        sys.exit(0)
+    try:
+        cfg = tomllib.load(open(args[0], "rb")) if args else {}
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        print(f"設定檔無法讀取：{args[0]}（{e}）\n{USAGE}", file=sys.stderr)
+        sys.exit(2)
     rows = collect(cfg)
     w = max(len(r[1]) for r in rows)
     for ok, name, detail, fix in rows:

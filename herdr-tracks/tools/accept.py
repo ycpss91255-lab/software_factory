@@ -60,7 +60,7 @@ def checkout(args, run):
             run, ["git", "rev-parse", "--verify", f"refs/heads/{args.branch}^{{commit}}"],
             "無法解析本機分支",
         )
-        base = "origin/agent"
+        base = None
     else:
         payload = require(
             run, ["gh", "pr", "view", str(args.pr), "--json", "headRefOid,baseRefName"],
@@ -134,6 +134,8 @@ def main(argv=None, *, run=run_command):
         parser.error("PR 編號須為正整數")
     if args.base and args.base.startswith("-"):
         parser.error("基底 ref 不得以連字號開頭")
+    if args.branch is not None and not args.base:
+        parser.error("--branch 須同時指定 --base（PR 的目標分支，例如 origin/agent 或 origin/milestone/vX.Y.0）")
     try:
         base = checkout(args, run)
     except (ValueError, OSError) as exc:

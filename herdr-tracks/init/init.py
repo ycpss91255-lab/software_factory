@@ -74,6 +74,12 @@ class Context:
 EXIT_PENDING = 3
 
 
+def exit_code(plan, pending=("missing", "conflict")):
+    if plan.get("failed"):
+        return 1
+    return EXIT_PENDING if any(r["state"] in pending for r in plan["items"]) else 0
+
+
 def consent_help():
     return tr("init.consent_help")
 
@@ -444,11 +450,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
                               now=now, apply_only={i.name for i in approved})
             res["written"] = True
             out.write(render(res["plan"]) + "\n")
-    final = res["plan"]
-    if final.get("failed"):
-        res["code"] = 1
-    else:
-        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    res["code"] = exit_code(res["plan"])
     return res
 
 
@@ -545,11 +547,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             out.write(render(res["plan"]) + "\n")
         else:
             out.write(tr("init.once_nothing") + "\n")
-    final = res["plan"]
-    if final.get("failed"):
-        res["code"] = 1
-    else:
-        res["code"] = 3 if any(r["state"] == "missing" for r in final["items"]) else 0
+    res["code"] = exit_code(res["plan"])
     return res
 
 
@@ -603,13 +601,13 @@ def main(argv=None):
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
-            return 1 if plan.get("failed") else 0
+            return exit_code(plan, pending=("conflict",))
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
             res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options, config=a.config)
             return res["code"]
         plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
         rows = _pending_rows(plan["ws"], a.home, a.only)
-        code = EXIT_PENDING if any(r["state"] == "missing" for r in plan["items"]) else 0
+        code = exit_code(plan)
     except InitError as e:
         print(f"init: {e}", file=sys.stderr)
         return 2

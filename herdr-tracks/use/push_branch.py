@@ -73,7 +73,7 @@ def check_url(url, cfg):
     host, repo = forge.get("host"), forge.get("repo")
     if not host or not repo:
         raise Refused("設定檔缺少 [forge] host 或 repo，無法確認 origin")
-    if url not in (f"https://{host}/{repo}", f"https://{host}/{repo}.git"):
+    if (url or "").lower() not in (f"https://{host}/{repo}".lower(), f"https://{host}/{repo}.git".lower()):
         raise Refused(f"origin 的 push URL 必須是 https://{host}/{repo}(.git)，不得夾帶帳號或 token；目前不符，不推送")
 
 

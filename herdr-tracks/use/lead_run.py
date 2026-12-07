@@ -11,7 +11,8 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
 結束碼：0 done；2 blocked（已上報）；3 needs-decision（已上報）；
         4 waiting（驅動中的 agent 需要處理或仍在工作，stdout 的 reason／detail 說明；處理後以相同參數重跑即可接續，不會重複交派）；
         1 設定或參數錯誤；
-        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
+        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）；
+        7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
 import hashlib
@@ -297,7 +298,7 @@ def _snapshot_file(f):
 
 
 def fetch_snapshot(io, repo, pr):
-    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
+    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
@@ -309,6 +310,11 @@ def fetch_snapshot(io, repo, pr):
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "author_email": str(author.get("email") or ""),
                         "files": [_snapshot_file(f) for f in detail.get("files", [])]})
+        parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
+        commits[-1]["parents"] = parents
+        if len(parents) >= 2:
+            cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
+            commits[-1]["base_files"] = [f["filename"] for f in cmp.get("files", [])]
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
@@ -322,8 +328,14 @@ def fetch_snapshot(io, repo, pr):
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
-            "comments": [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
-                         for c in info.get("comments", [])]}
+            "comments": _comments_and_reviews(info)}
+
+
+def _comments_and_reviews(info):
+    items = [(c.get("createdAt") or "", c) for c in info.get("comments") or []]
+    items += [(r.get("submittedAt") or "", r) for r in info.get("reviews") or [] if (r.get("body") or "").strip()]
+    return [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+            for _, c in sorted(items, key=lambda x: x[0])]
 
 
 def _default_drive(argv):
@@ -492,6 +504,10 @@ class Runner:
         if rc == 3:
             scr = data.get("screen", "")
             if approvals.parse_prompt(scr) is not None:
+                if kind not in approvals.APPROVE_KEY:
+                    raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
+                                           f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
+                                           f"需要 coordinator 處理（#484）\n{scr[-800:]}")
                 raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
             reason, hint = data.get("reason") or "unknown", data.get("hint", "")
             since = self._screen_seen(name, scr)
@@ -708,7 +724,10 @@ class Runner:
         cycle = self.ctx.get("writer_cycle", 1)
         if self.writes_red() and cycle > 1:
             body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
-                     "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
+                     "重新讀取分支上的紅燈 commit 後繼續；"
+                     + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
+                        if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
+                        "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -772,7 +791,7 @@ class Runner:
         if feedback:
             head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
-        task = "\n\n".join(x for x in (self._rules(), head, self._seam_text()) if x)
+        task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
     def _writers(self, cycle=1, feedback=None):
@@ -787,6 +806,21 @@ class Runner:
             prev = st["name"]
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
+
+    def writer_feedback(self):
+        fb = round_restart.read_state(self.box, self.n).get("writer_feedback")
+        return fb if isinstance(fb, str) and fb else None
+
+    def reopen_writers(self):
+        st = round_restart.read_state(self.box, self.n)
+        hold = st.get("tests_wrong_hold")
+        if not isinstance(hold, dict):
+            return
+        key = round_restart.decision_key(self.owner_decisions())
+        if not key or key == hold.get("decision"):
+            return
+        cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -836,12 +870,16 @@ class Runner:
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
-        if cycle >= 2:
-            self._hold(f"builder 第 {cycle} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+        base = round_restart.read_state(self.box, self.n).get("writer_base")
+        strikes = cycle - (base if isinstance(base, int) else 1) + 1
+        if strikes >= 2:
+            round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
+                "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
+            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback)
@@ -901,11 +939,13 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            if self.writes_red() and not self.ctx["built"]:
+                self.reopen_writers()
             if self.writes_red():
                 self.restore_writers()
             if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
-                self._writers()
+                self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
             if not self.ctx["built"]:
@@ -1010,9 +1050,43 @@ class Runner:
         return dict(o, ok=False, feedback=fb)
 
     def merge_guard(self, issue, binding=None):
-        if not self.two_stage():
-            return None
-        return round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
+        if self.two_stage():
+            why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
+            if why:
+                return why
+        return self.handoff_problem((binding or {}).get("pr") or self.ctx.get("pr"),
+                                    (binding or {}).get("head_sha") or self.ctx.get("head"))
+
+    def handoff_problem(self, pr, head=None):
+        if not pr:
+            return "沒有對應的 PR，無法在合併前重檢交接留言，不合併"
+        try:
+            snap = self.snapshot(pr)
+        except Exception as e:  # noqa: BLE001
+            return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言，不合併"
+        g = pr_gates.gate_handoff(snap, dict(pr_gates.DEFAULTS, **self.gate_config()))
+        if g["status"] == "fail":
+            return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
+        final = self._final_handoff(snap) if self.two_stage() and head else None
+        if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
+            return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
+                    f"不是綁定的 PR head {str(head)[:12]}，不合併")
+        return None
+
+    def _final_handoff(self, snap):
+        acct = str(self.account_of(round_restart.FINAL) or "").strip().lower()
+        found = None
+        for c in snap.get("comments") or []:
+            if not acct or str(c.get("author") or "").strip().lower() != acct:
+                continue
+            for raw in handoff.blocks(c.get("body", "")):
+                try:
+                    data = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and data.get("role") == "reviewer":
+                    found = data
+        return found
 
     def final_vendor_problem(self):
         if not self.two_stage() or self.R.get("same_vendor_override") is not None:
@@ -1102,7 +1176,8 @@ class Runner:
     def patch_id(self):
         if self.patch_id_fn:
             return self.patch_id_fn()
-        return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None)
+        return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
+                                      head=self.ctx.get("head") or "HEAD")
 
     def _pick_round(self, head, pid, binding=None):
         if not head:
@@ -1604,8 +1679,11 @@ def main(argv=None, run=None, home=None):
             print(json.dumps(blocked, ensure_ascii=False))
             return exit_code("blocked")
 
-    base = resolve_base(a.base, cfg, run)
-    if not base:
+    if a.dry_run:
+        base = a.base or (cfg.get("workspace") or {}).get("default_branch") or None
+    else:
+        base = resolve_base(a.base, cfg, run)
+    if not base and not a.dry_run:
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
@@ -1617,7 +1695,9 @@ def main(argv=None, run=None, home=None):
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
                     policy_file=policy.config_file(cfg))
     if a.dry_run:
+        runner._research = False
         out = plan(runner, acct["lead"])
+        out["unchecked"] = ["research"] + ([] if base else ["base"])
         exempt = body_lint.is_exempt(a.issue, lint_since)
         out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
                              "warning": lint_warning}

@@ -352,6 +352,9 @@ def main(argv=None):
     import sys
     import tomllib
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["-h"], ["--help"]):
+        print("用法：roles.py <config.toml> [--ws <ws>]")
+        return 0
     if len(argv) == 3 and argv[1] == "--ws":
         ws = argv[2]
     elif len(argv) == 1:
