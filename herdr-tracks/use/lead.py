@@ -99,7 +99,8 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
-                                 new_pane=bool(got.get("created")), sleep=sleep)
+                                 new_pane=bool(got.get("created")), sleep=sleep,
+                                 settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane))
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
                                     name, prompt(issue, config_path, cmd, coordinator))
@@ -233,16 +234,22 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     steps = [("close_agents", lambda: _hook(io, "close_agents", None, issue))]
     steps += [(f"hook:{name}", (lambda f=fn: f(issue, io))) for name, fn in CLEANUP_HOOKS]
     steps.append(("cleanup", lambda: io.cleanup(issue)))
+    details = []
     for name, fn in steps:
         try:
             fn()
         except Exception as e:  # noqa: BLE001
+            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
             if not stop:
                 incomplete.append(name)
+                if name != "close_agents":
+                    details.append(f"{name}：{detail}")
                 continue
-            detail = str(e)[:200] if isinstance(e, lead_io.GhError) else type(e).__name__
             return _escalate(issue, io, {"kind": "unrecoverable", "question":
                 f"整組關閉在「{name}」失敗，已停在該步，未回報完成：{detail}；排除後重跑同一個指令，會從頭冪等重試"})
+    if details:
+        return _escalate(issue, io, {"kind": "unrecoverable", "question":
+            f"PR #{pr} 已合併，但收尾未完成（{'；'.join(details)}），未回報完成；排除後重跑同一個指令，只補做收尾，不會再合併"})
     url = None
     if not reported:
         if outcome == "merged":

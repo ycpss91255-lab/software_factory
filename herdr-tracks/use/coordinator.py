@@ -54,7 +54,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                    *extra]))
         if rc:
             raise RuntimeError(f"herdr agent start {lead_name(n)} 失敗：{out}")
-    herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")))
+    herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
+                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine)))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
     if "waiting" in sent:
@@ -363,7 +364,9 @@ def _owned_label(n, label):
 def close_issue_resources(n, run, machine=None):
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
-        return json.loads(out)["result"][key] if rc == 0 else []
+        if rc != 0:
+            raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
+        return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
     mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
     closed, closed_panes = [], set()
