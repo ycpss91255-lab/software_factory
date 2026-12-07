@@ -44,6 +44,14 @@ class ClassifyTest(unittest.TestCase):
         self.assertNotIn("ghp_" + "a" * 36, s)
         self.assertNotIn("github_pat_", s)
 
+    def test_redacts_home_paths_and_keeps_the_rest(self):
+        tok = "ghp_" + "a" * 36
+        s = hd.redact("讀不到 /ho" + "me/alice/proj/x.py 與 C:\\Us" + "ers\\alice\\y；token " + tok + "；原因保留")
+        self.assertNotIn("/ho" + "me/alice", s)
+        self.assertNotIn("alice", s)
+        self.assertNotIn(tok, s)
+        self.assertIn("讀不到 ~/proj/x.py 與 ~\\y；token <REDACTED>；原因保留", s)
+
 
 class StartBlockedTest(unittest.TestCase):
     def run_main(self, pane_text, start_error="herdr agent start n 失敗：agent_not_ready: blocked during startup"):

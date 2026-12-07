@@ -41,7 +41,7 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
 - **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。
-- **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑。驗收 tester 與兩段審查（含最後把關）照常。
+- **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑；但 PR 改到程式檔（.py、.sh 等，測試檔除外）時 `commit_chain` 失敗，須拆出行為 issue（#455）。驗收 tester 與兩段審查（含最後把關）照常。
 - **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查見「兩段審查（#429）」。
 - **程式把關（新鏈路由 commit_tdd、PR 閘門與政策強制，#426）：** `commit_tdd` 依身分記錄的角色拒絕 builder 的紅燈、寫測試 tester 的非紅燈與測試檔以外的暫存檔。PR 閘門的 `red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only` 由 `lead_run` 帶入帳號後生效。政策角色 `test_writer` 的檔案編輯只放行測試檔與 `<box>`。動作當下即拒絕（#428）：政策不讓 `test_writer` 執行 `git reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等指令（只留 `git add`、執行測試與 `commit_tdd.py`）；claude 寫測試者以 `hooks/edit_scope_guard.py` 啟動（`herdr_drive --edit-guard`、`--shell-guard` 併入 `--settings`；遠端改上傳設定檔，#433），Write／Edit 套用與 codex 編輯提示相同的判定，Bash 的寫檔目標只能是測試檔或 `<box>`（#433）；builder 以 `commit_tdd` 提交時，暫存檔與身分記錄 `base` 以來紅燈 commit 的檔案重疊就拒絕，不等 PR 閘門。
 
@@ -175,7 +175,8 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 上報與例外不中斷（#186）
 
 - 上報缺欄位不丟例外：`report.fill_escalation_defaults` 補上缺漏的問題、選項（`needs_decision` 至少兩個）與 lead 的建議；已完整的欄位原樣保留。`seam_change` 缺選項時用 Test seams 專用的兩個選項。
-- 上報內容未通過格式或隱私檢查時，改貼泛用訊息（不貼原文），詳情只留在本機終端輸出。
+- 上報內容先遮蔽再檢查（#448）：`herdr_drive.redact` 把 token 改為 `<REDACTED>`、Linux／Windows 家目錄改為 `~`，套用在上報的所有欄位、`stderr_tail` 與 `DriveFailed` 訊息；遮蔽後通過就照常上報原因。
+- 遮蔽後仍未通過格式或隱私檢查時，改貼泛用訊息（不貼原文）；原文（只遮 token）與檢查結果寫到 lead 的標準錯誤，並追加一行到 `<box>/escalation-<n>.jsonl`（本機、不上 forge）。
 - 留言、加 label 兩步互不影響：任一步失敗只記入回傳的 `incomplete`，其餘照做。失敗原因（已遮蔽 token）寫到標準錯誤。沒有通知步驟：lead 不回傳 coordinator（#371，程式強制，見 `coordinator.md`「狀態來源：forge」），不寫 `<box>/notify.jsonl`、不 `herdr agent prompt` 給 coordinator（政策擋）。上報只多一行 session message 給 lead 原樣轉送（#380），完成不送。
 - `lead_run.py` 以 `lead.run_issue_safe` 執行：任何未預期的例外都記為 `blocked`（`reason: unexpected_exception`、結束碼 2），盡力留下上報留言與 `needs-coordinator`（工具缺陷由 coordinator 從 forge 讀到後分流，#367、#371）；例外細節只寫標準錯誤，不貼到 GitHub。「等待中」（結束碼 4）的信號會原樣放行，不算例外。不會再出現沒有任何記錄的靜默 exit 1。
 

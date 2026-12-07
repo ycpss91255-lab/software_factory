@@ -139,7 +139,8 @@ class Waiting(Exception):
 
 
 class DriveFailed(RuntimeError):
-    pass
+    def __init__(self, *args):
+        super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
 
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
