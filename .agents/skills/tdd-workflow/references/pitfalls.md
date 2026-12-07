@@ -16,6 +16,7 @@
 - herdr 轉發連線失敗不代表遠端沒套用變更；重試前先檢查遠端狀態。
 - 裸 `herdr`（沒有子命令）會開 TUI，不要拿來探測。
 - agent 完成回報是 `idle`／`done`；啟動 `--wait` 前剛送出時可能仍是 idle，所以用 `prompt --wait` 確認真的開始動作。
+- fish＋Tide 的 prompt worker 殭屍會讓 `herdr agent start` 回 `agent_pane_busy`，只有 pane 收到下一行輸入才會回收（#471）。新建的 pane 一律「busy → 送一行內建 marker（settle）→ 重試」；重用的 slot pane 與 `--use-pane` 只在 `herdr pane process-info` 證實前景全是 shell 本身（shell_pid 在前景、其餘前景行程與 shell 同名）時才 settle 並重試，讀不到或前景有其他程式就不送任何輸入、直接回報；重用 pane settle 失敗不關 pane（#534）。`herdr_drive.ensure_agent`、`lead.launch`、`coordinator.dispatch` 共用 `start_with_retry`。
 
 ## agent 與流程
 
