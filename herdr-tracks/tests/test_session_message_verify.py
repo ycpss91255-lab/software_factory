@@ -44,3 +44,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_malformed_line(self):
         self.assertEqual(self.verify(f"請處理 needs-info #7 {CMT}"), 1)
+
+    def test_rejects_unknown_type(self):
+        self.assertEqual(self.verify(f"done #7 {CMT}"), 1)
