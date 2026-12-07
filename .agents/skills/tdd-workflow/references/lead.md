@@ -193,6 +193,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 指令中的長字詞（#547）：任務共同規則與交派訊息提醒 agent 避免超過換行寬度的單一字詞（gh api 改用 `-f`／`-F` 或環境變數）；仍被硬切時 approvals 先暫時加寬 pane 重讀（見 `boundaries.md`「核准提示與按鍵」），讀不出完整指令才上報。
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。Destination 路徑折行時，不以 `/` 開頭的續行接回前一段；以 `/` 開頭的續行只在接回後完全等於問句上方「• Added／Edited／Deleted <路徑> (+N -M)」標頭列出的路徑時才接回（#523），沒有佐證就當成另一個路徑（寧可誤拒，不把工作區外的第二個路徑接成工作區內路徑）。
 - 新任務取代舊提示（#535）：帶新的 `--decision` 等使任務內容改變後重跑時，若同一位 agent 還停在上一個任務的指令或檔案編輯核准提示（含收合提示），`herdr_drive` 先送 `esc` 拒絕（只送 esc，絕不批准），等 agent 離開 blocked 後把新任務交派給同一位 agent，並以規則 `superseded` 記入稽核檔（角色與 `approve_cmd` 相同，由 lead_run 以 `--audit-role` 傳入）；任務沒變、第一次交派或非核准畫面（信任、登入等）不送鍵，照原流程回 blocked。`herdr agent prompt` 被 herdr 以 `agent_blocked` 拒絕時回 blocked、不把新任務記成已送出，下次重跑會再交派。
+- 交派前先記 hash（#550）：`herdr_drive` 在送出交派訊息前就把新任務的 hash 寫入 `<box>/<agent>.state.json`，只有確定沒送出（`agent_blocked`、輸入框清不掉、送出前已有核准提示）才還原舊狀態；送出後回 `agent_prompt_stalled` 或 `--wait` 期間被中止，狀態仍與送達訊息一致，approvals 才能以本輪 hash 放行 agent 寫自己的結果檔與留言檔（#411、#530）。
 - 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
 - 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
 
