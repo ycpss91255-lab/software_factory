@@ -298,7 +298,7 @@ def _snapshot_file(f):
 
 
 def fetch_snapshot(io, repo, pr):
-    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
+    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
@@ -328,8 +328,14 @@ def fetch_snapshot(io, repo, pr):
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
-            "comments": [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
-                         for c in info.get("comments", [])]}
+            "comments": _comments_and_reviews(info)}
+
+
+def _comments_and_reviews(info):
+    items = [(c.get("createdAt") or "", c) for c in info.get("comments") or []]
+    items += [(r.get("submittedAt") or "", r) for r in info.get("reviews") or [] if (r.get("body") or "").strip()]
+    return [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+            for _, c in sorted(items, key=lambda x: x[0])]
 
 
 def _default_drive(argv):
@@ -1044,9 +1050,43 @@ class Runner:
         return dict(o, ok=False, feedback=fb)
 
     def merge_guard(self, issue, binding=None):
-        if not self.two_stage():
-            return None
-        return round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
+        if self.two_stage():
+            why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
+            if why:
+                return why
+        return self.handoff_problem((binding or {}).get("pr") or self.ctx.get("pr"),
+                                    (binding or {}).get("head_sha") or self.ctx.get("head"))
+
+    def handoff_problem(self, pr, head=None):
+        if not pr:
+            return "沒有對應的 PR，無法在合併前重檢交接留言，不合併"
+        try:
+            snap = self.snapshot(pr)
+        except Exception as e:  # noqa: BLE001
+            return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言，不合併"
+        g = pr_gates.gate_handoff(snap, dict(pr_gates.DEFAULTS, **self.gate_config()))
+        if g["status"] == "fail":
+            return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
+        final = self._final_handoff(snap) if self.two_stage() and head else None
+        if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
+            return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
+                    f"不是綁定的 PR head {str(head)[:12]}，不合併")
+        return None
+
+    def _final_handoff(self, snap):
+        acct = str(self.account_of(round_restart.FINAL) or "").strip().lower()
+        found = None
+        for c in snap.get("comments") or []:
+            if not acct or str(c.get("author") or "").strip().lower() != acct:
+                continue
+            for raw in handoff.blocks(c.get("body", "")):
+                try:
+                    data = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and data.get("role") == "reviewer":
+                    found = data
+        return found
 
     def final_vendor_problem(self):
         if not self.two_stage() or self.R.get("same_vendor_override") is not None:
