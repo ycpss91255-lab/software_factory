@@ -41,6 +41,7 @@ CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", 
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
+CODE_RX = re.compile(r"\.(?:py|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|pl|php|lua|c|h|cc|cpp|hpp|java|kt|swift)$")
 
 PRIVACY = {
     "內網 IP": re.compile(r"\b(?:172\.(?:1[6-9]|2\d|3[01])|192\." + "168|10\\.\\d+)\\.\\d+\\.\\d+\\b"),
@@ -100,8 +101,17 @@ def _find(ref, commits):
 NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要求紅燈"
 
 
+def code_files(pr):
+    return sorted({f["path"] for f in pr.get("files", [])
+                   if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
+
+
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
+        code = code_files(pr)
+        if code:
+            return _res("commit_chain", "gate", "fail",
+                        "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
         return _res("commit_chain", "gate", "skip", NO_RED)
     if not is_behavior_change(pr):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
