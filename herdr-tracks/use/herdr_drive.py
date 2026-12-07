@@ -534,6 +534,11 @@ def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
 
 def ensure_agent(a):
     if agent_status(a.name) is not None:
+        if a.tab and not a.use_pane and getattr(a, "box", None):
+            try:
+                team_layout.rebalance(a.tab, a.box, workspace=a.workspace, machine=MACHINE)
+            except team_layout.TeamLayoutError as e:
+                print(f"警告：{a.tab} 版面重新平衡失敗：{e}", file=sys.stderr)
         return
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
