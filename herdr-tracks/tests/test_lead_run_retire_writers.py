@@ -132,6 +132,19 @@ class ResumeTest(Base):
         self.assertNotIn("tester#2", self.drive.slots_at["i7-codex-test-writer-r3"])
         self.assertNotIn("tester#3", self.drive.slots_at["i7-codex-test-writer-r3"])
 
+    def test_pilot_b_rerun_with_a_pending_fix_retires_finished_writers_before_the_builder(self):
+        self.seed(("tester#2", "tester#3", "builder", "reviewer-spec", "reviewer-standards", "tester"))
+        rounds = {"1": {"pr": 12, "head": "abc", "verdict": {"review": "return", "feedback": "補相鄰字串字面值"},
+                        "fix": {"feedback": "補相鄰字串字面值", "done": False}}}
+        rr.update_state(self.box, 7, writer_cycle=2, writers_done=1, rounds=rounds)
+        r = self.runner()
+        r.ctx.update(pr=12, built=True, round=1)
+        r.verify(7)
+        self.assertIn("i7-codex-builder", self.drive.slots_at)
+        self.assertNotIn("tester#2", self.drive.slots_at["i7-codex-builder"])
+        self.assertNotIn("tester#3", self.drive.slots_at["i7-codex-builder"])
+        self.assertIn("reviewer-spec", self.drive.slots_at["i7-codex-builder"])
+
     def test_bypass_blocked_writer_is_not_closed_and_is_logged(self):
         self.seed(("tester#2", "tester#3"))
         pane = self.table()["slots"]["tester#2"]
