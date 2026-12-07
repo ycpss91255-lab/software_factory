@@ -10,6 +10,8 @@ from unittest import mock
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 from test_collapsed_command_prompt import GH_H10  # noqa: E402
+from test_lead_run import make  # noqa: E402
+from test_red_by_tester_chain import CHAIN, chain_drive, val  # noqa: E402
 
 TRUST = "Quick safety check: Is this a project you created or one you trust?\n  1. Yes, I trust this folder\n  2. No, exit"
 OLD = "0123456789abcdef"
@@ -133,6 +135,20 @@ class SupersededPromptTest(unittest.TestCase):
             self.assertIn(d.task, d.prompts[0])
             self.assertEqual(d.state()["hash"], d.new, kind)
 
+    def test_rejection_is_audited(self):
+        d = PromptDrive(GH_H10)
+        d.prior(OLD)
+        d.run()
+        entries = d.audit_entries()
+        self.assertEqual(len(entries), 1, entries)
+        e = entries[0]
+        self.assertEqual((e["action"], e["verdict"], e["rule"], e["type"]), ("rejected", "deny", "superseded", "command"))
+        self.assertEqual(e["role"], "tester")
+        for k in ("ts", "class", "basis"):
+            self.assertTrue(e.get(k), k)
+        self.assertIn("target", e)
+        self.assertNotIn("/ho" + "me/", json.dumps(e, ensure_ascii=False))
+
     def test_still_blocked_after_esc_keeps_old_state(self):
         d = PromptDrive(GH_H10, esc_clears=False)
         d.prior(OLD)
@@ -171,6 +187,16 @@ class SupersededPromptTest(unittest.TestCase):
                 d.prior(OLD)
                 d.run(kind)
                 self.assertTrue(set(d.keys) <= {"esc"}, (kind, d.keys))
+
+
+class AuditPathTest(unittest.TestCase):
+    def test_drive_audit_path_matches_lead_run_audit_file(self):
+        r, d, _ = make(_paths.tmpdir(), drive=chain_drive(), resolved=CHAIN)
+        r.verify(7)
+        self.assertTrue(d.calls)
+        for argv in d.calls:
+            issue = hd.issue_from_tab(val(argv, "--tab"))
+            self.assertEqual(os.path.join(val(argv, "--box"), f"approvals-{issue}.jsonl"), r.audit_file)
 
 
 if __name__ == "__main__":
