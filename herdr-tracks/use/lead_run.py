@@ -297,6 +297,14 @@ def _snapshot_file(f):
     return out
 
 
+def _base_files(io, repo, parents):
+    try:
+        cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
+    except (lead_io.GhError, ValueError):
+        return None
+    return [p for f in cmp.get("files", []) for p in (f["filename"], f.get("previous_filename")) if p]
+
+
 def fetch_snapshot(io, repo, pr):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
@@ -313,9 +321,9 @@ def fetch_snapshot(io, repo, pr):
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
-            cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
-            commits[-1]["base_files"] = [p for f in cmp.get("files", [])
-                                         for p in (f["filename"], f.get("previous_filename")) if p]
+            base = _base_files(io, repo, parents)
+            if base is not None:
+                commits[-1]["base_files"] = base
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
