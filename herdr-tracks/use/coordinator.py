@@ -115,7 +115,12 @@ class StatusTable:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
 
     def dispatched(self, n, now, config=None):
+        prev = self.rows.get(n) or {}
+        finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
+        if finished:
+            self.rows[n].pop("closed", None)
+            self.rows[n]["dispatched_at"] = now
         self.rows[n].setdefault("dispatched_at", now)
         if config:
             self.rows[n]["config"] = os.path.abspath(config)
