@@ -53,5 +53,31 @@ class MergeGuardHandoffTest(unittest.TestCase):
         self.assertIsNone(s.r.merge_guard(7, None))
 
 
+
+class FinalHandoffHeadTest(unittest.TestCase):
+    def bound(self):
+        s = two_stage()
+        s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": HEAD, "head_ref": "feat/7-demo"}
+        self.assertEqual(s.r.verify(7)["review"], "pass")
+        return s, {"repo": "o/r", "pr": 12, "base": "agent", "head_sha": HEAD}
+
+    def with_final(self, s, head):
+        base = [c for c in s.io.snap.get("comments", []) if c.get("author") != "fin-acct"]
+        s.io.snap = dict(s.io.snap, comments=base + [cmt(dict(GOOD, head_sha=head), author="fin-acct",
+                                                         prose="## final-r1 最後把關")])
+
+    def test_a_final_handoff_for_another_head_blocks_the_merge(self):
+        s, binding = self.bound()
+        self.with_final(s, "d" * 40)
+        why = s.r.merge_guard(7, binding)
+        self.assertIsNotNone(why)
+        self.assertIn("d" * 12, why)
+
+    def test_a_final_handoff_for_the_bound_head_allows_the_merge(self):
+        s, binding = self.bound()
+        self.with_final(s, HEAD)
+        self.assertIsNone(s.r.merge_guard(7, binding))
+
+
 if __name__ == "__main__":
     unittest.main()
