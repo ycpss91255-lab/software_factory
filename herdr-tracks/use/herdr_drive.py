@@ -380,6 +380,15 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
             f"{extra}最後只回覆 DONE。")
 
 
+def restore_state(path, prior):
+    if prior is None:
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    with open(path, "w") as f:
+        json.dump(prior, f)
+
+
 def issue_from_tab(label):
     m = re.fullmatch(r"i(\d+)", label) if isinstance(label, str) else None
     return int(m.group(1)) if m else None
@@ -687,7 +696,7 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
-    def submit(extra=""):
+    def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
             ssh_run(f"if not exist {rb} mkdir {rb}")
@@ -698,12 +707,14 @@ def run():
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", "--timeout", "600000", kind=a.kind)
         if "waiting" in sent:
+            unsent()
             scr = redact(screen(a.name))
             c = classify_block(scr) if sent["waiting"] == "approval_prompt" else {
                 "reason": "input_not_cleared", "hint": INPUT_HINT}
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
+            unsent()
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
@@ -716,9 +727,10 @@ def run():
                                      os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
         if os.path.exists(result_path):
             os.remove(result_path)
-        submit()
+        prior = state if os.path.exists(state_path) else None
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))
+        submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
         emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
