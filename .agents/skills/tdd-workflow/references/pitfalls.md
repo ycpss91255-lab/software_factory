@@ -7,7 +7,7 @@
 - 遠端預設 shell 是 cmd，不是 PowerShell：不能用 `;` 串命令、巢狀 `mkdir` 要用反斜線（driver 已處理）。
 - cmd 輸出是 cp950，Python 解碼需 `errors="replace"`（driver 已處理），否則 `UnicodeDecodeError`。
 - 遠端路徑：scp 用相對家目錄的路徑（`herdr_ctest/.box/x`），給遠端 agent 看的訊息用絕對路徑（`C:/Users/<user>/...`）。
-- agent 啟動被擋（herdr 回 `agent_not_ready`／`blocked during startup`）或執行中 blocked 時，driver 會讀 pane 最後 80 行、遮蔽 token，歸類後以 exit 3 回報 `{"status":"blocked","reason":…,"hint":…,"screen":…}`；driver 只讀不按鍵，不代使用者確認任何提示。
+- agent 啟動被擋（herdr 回 `agent_not_ready`／`blocked during startup`）或執行中 blocked 時，driver 會讀 pane 最後 80 行、遮蔽 token，歸類後以 exit 3 回報 `{"status":"blocked","reason":…,"hint":…,"screen":…}`；driver 只讀不按鍵，不代使用者確認任何提示（唯一例外：任務內容改變而 agent 停在舊任務的核准提示時只送 `esc` 拒絕，絕不批准，見 `lead.md`「核准提示」，#535）。
   - `reason`：`trust_folder`（資料夾未信任，補法見 init 的信任步驟）、`outside_cwd`（讀取工作目錄外）、`login_required`（CLI 未登入）、`unknown`（讀 `screen` 判斷）。
   - 歸類規則集中在 `herdr_drive.BLOCK_RULES`，新增提示樣式只需加一列；處理完後以相同參數重跑即可接續。
 - 讀取被擋畫面的來源（#196）：Windows 上 `agent read --source recent-unwrapped` 常只回空白，同一個 pane 用 `--source visible`（或 `pane read`）才讀得到完整對話框。driver 與 coordinator 都先讀 `visible`，空白才退回 `recent-unwrapped`；兩者都只讀不按鍵，讀到的內容一律先經 `redact`。注意已結束的 agent 另當別論：讀最後回報仍用 `recent-unwrapped`（需要完整對話，`--lines` 要夠大）。
