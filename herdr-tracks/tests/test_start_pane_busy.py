@@ -1,0 +1,101 @@
+import json
+import tempfile
+import unittest
+from unittest import mock
+
+import _paths  # noqa: F401
+import coordinator  # noqa: E402
+import herdr_drive as hd  # noqa: E402
+import lead  # noqa: E402
+import team_layout as tl  # noqa: E402
+from test_shell_ready import SlowShellHerdr, drive_args, run_ensure  # noqa: E402
+
+BUSY = "agent_pane_busy"
+OTHER = "agent_pane_not_found"
+
+
+def herdr_body(code, pane="pL"):
+    message = f"agent target pane {pane} is not an available shell" if code == BUSY else f"agent target pane {pane} not found"
+    return json.dumps({"error": {"code": code, "message": message}, "id": "cli:agent:start"})
+
+
+class BusyHerdr(SlowShellHerdr):
+    def __init__(self, errors):
+        super().__init__(ready_at=0.0)
+        self.errors = list(errors)
+
+    def __call__(self, *args, check=True):
+        if args[:2] == ("agent", "start") and self.errors:
+            self.calls.append((self.now, args))
+            body = herdr_body(self.errors.pop(0), args[args.index("--pane") + 1])
+            if check:
+                raise RuntimeError(f"herdr {' '.join(args)} 失敗：{body}")
+            return {"error": body}
+        return super().__call__(*args, check=check)
+
+    def starts(self):
+        return len(self.times("agent", "start"))
+
+
+def raw(fake):
+    def run(argv):
+        argv = list(argv)
+        if argv[:1] == ["--machine"]:
+            argv = argv[2:]
+        r = fake(*argv, check=False)
+        return (1, r["error"]) if isinstance(r, dict) and "error" in r else (0, json.dumps(r or {}))
+    return run
+
+
+def slot(created=True):
+    return mock.patch.object(tl, "ensure_slot", return_value={"pane_id": "pL", "tab_id": "t", "created": created,
+                                                              "warnings": []})
+
+
+def launch(fake, created=True):
+    with slot(created), tempfile.TemporaryDirectory() as box, \
+            mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
+        lead.launch(7, "cfg.toml", "ws1", "/w/src", "acct", coordinator="coord-main", herdr=fake, sleep=fake.sleep, box=box)
+
+
+def dispatch(fake, created=True):
+    with slot(created), tempfile.TemporaryDirectory() as box, \
+            mock.patch.object(hd.time, "sleep", side_effect=fake.sleep), \
+            mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
+        coordinator.dispatch(7, raw(fake), cwd="/w/src", box=box)
+
+
+class DrivePaneBusyTest(unittest.TestCase):
+    def test_new_split_pane_briefly_busy_still_starts(self):
+        fake = BusyHerdr([BUSY, BUSY])
+        run_ensure(fake)
+        self.assertEqual(fake.starts(), 3)
+
+    def test_new_tab_slot_briefly_busy_still_starts(self):
+        fake = BusyHerdr([BUSY])
+        with slot(True):
+            run_ensure(fake, drive_args(tab="i7", split_in=None))
+        self.assertEqual(fake.starts(), 2)
+
+    def test_always_busy_is_bounded(self):
+        fake = BusyHerdr([BUSY] * 50)
+        with self.assertRaises(RuntimeError):
+            run_ensure(fake)
+        self.assertLessEqual(fake.starts(), hd.START_ATTEMPTS)
+
+    def test_busy_on_given_pane_is_not_retried(self):
+        fake = BusyHerdr([BUSY])
+        with self.assertRaises(RuntimeError):
+            run_ensure(fake, drive_args(use_pane="pU", split_in=None))
+        self.assertEqual(fake.starts(), 1)
+
+    def test_busy_on_reused_tab_slot_is_not_retried(self):
+        fake = BusyHerdr([BUSY])
+        with self.assertRaises(RuntimeError):
+            with slot(False):
+                run_ensure(fake, drive_args(tab="i7", split_in=None))
+        self.assertEqual(fake.starts(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
