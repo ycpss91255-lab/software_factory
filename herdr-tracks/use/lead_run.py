@@ -297,7 +297,7 @@ def _snapshot_file(f):
 
 
 def fetch_snapshot(io, repo, pr):
-    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
+    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
@@ -322,8 +322,14 @@ def fetch_snapshot(io, repo, pr):
     return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
-            "comments": [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
-                         for c in info.get("comments", [])]}
+            "comments": _comments_and_reviews(info)}
+
+
+def _comments_and_reviews(info):
+    items = [(c.get("createdAt") or "", c) for c in info.get("comments") or []]
+    items += [(r.get("submittedAt") or "", r) for r in info.get("reviews") or [] if (r.get("body") or "").strip()]
+    return [{"body": c.get("body", ""), "author": (c.get("author") or {}).get("login")}
+            for _, c in sorted(items, key=lambda x: x[0])]
 
 
 def _default_drive(argv):
