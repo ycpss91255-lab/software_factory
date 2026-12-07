@@ -44,6 +44,9 @@ def shell(a, data):
     if not isinstance(cwd, str):
         return block("hook 輸入的 cwd 不是字串，無法解析寫入路徑（硬規則 hook 為 fail-closed，#433）")
     approvals, policy, uncovered = _modules()
+    if a.role == "builder":
+        verdict, why = policy.decide_command(policy.load(a.policy), "builder", cmd, _ctx(a, uncovered), cwd)
+        return block(why) if verdict == "deny" else 0
     why = approvals.test_writer_shell(policy.load(a.policy), cmd, _ctx(a, uncovered), cwd)
     return block(why) if why else 0
 
@@ -51,7 +54,7 @@ def shell(a, data):
 def decide(a, data):
     if not isinstance(data, dict):
         return block("hook 輸入格式不符（硬規則 hook 為 fail-closed，#428）")
-    if data.get("tool_name") == "Bash" and a.role == "test_writer":
+    if data.get("tool_name") == "Bash" and a.role in ("test_writer", "builder"):
         return shell(a, data)
     key = EDIT_TOOLS.get(data.get("tool_name"))
     if key is None:

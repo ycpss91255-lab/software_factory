@@ -80,6 +80,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
   1. `git add <paths>` 暫存要提交的內容；
   2. 用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box/<檔名>`（範本 `templates/commit-*.txt`）；
   3. `python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑）。
+- claude builder 的 Bash 由 `hooks/edit_scope_guard.py --role builder` 以政策判定，政策 deny（例如直接 `git commit`）即擋下（#470）。codex builder 沒有 PreToolUse hook，`<ws>/src/.git` 又已預先授權，直接 `git commit` 不一定出現核准提示，這條在 codex 上未強制（#240）；以 merge commit 改紅燈測試由 PR 閘門 `builder_no_red_test_change` 擋（#469）。
 - `commit_tdd.py` 只收這兩個參數：訊息檔必須在 `<ws>/.box` 底下（`<ws>` 由 worktree 的 git 共用目錄 `<ws>/src/.git` 推得；不收 worktree 內的檔案，免得被誤加進 commit，也不收 git 目錄內的檔案，`<ws>/src` 禁止 agent 寫入），先過 `commit_lint`；身分以 `lead_run` 啟動 builder 前寫入的身分記錄 `<ws>/.herdr-tracks/identity/i<issue>-builder.json` 為準（帳號、noreply 信箱、設定檔路徑；帳號須等於設定檔 `[forge.accounts] builder`，記錄壞掉或不符就拒絕；codex 互動模式的指令可能看不到 pane 環境變數，#408），此時 pane 的 `GIT_AUTHOR_*`／`GIT_COMMITTER_*` 只做一致性檢查，有設定而不符就拒絕；沒有記錄才用 pane 預設的 noreply 信箱（`GIT_AUTHOR_*`，由 `herdr_drive.py --git-name／--git-email` 設定，來源是 `lead_run`）；不帶 `--amend`、`--no-verify`、`-a`、`--allow-empty`，沒有暫存內容就拒絕；不在 `agent`、`main` 或 detached HEAD 上提交。
 - builder 啟動時預先授權 `<ws>/src/.git` 與 `<ws>/.box`（`--add-dir`），commit 與寫訊息檔不必逐次核准。
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。

@@ -289,6 +289,13 @@ def review_result(results, pr_shas=(), need_rerun=True):
     return o["ok"], o["feedback"]
 
 
+def _snapshot_file(f):
+    out = {"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+    if f.get("previous_filename"):
+        out["previous_filename"] = f["previous_filename"]
+    return out
+
+
 def fetch_snapshot(io, repo, pr):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
     commits = []
@@ -301,8 +308,7 @@ def fetch_snapshot(io, repo, pr):
         author = (detail.get("commit") or {}).get("author") or {}
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "author_email": str(author.get("email") or ""),
-                        "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
-                                  for f in detail.get("files", [])]})
+                        "files": [_snapshot_file(f) for f in detail.get("files", [])]})
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
@@ -462,6 +468,8 @@ class Runner:
             argv += ["--instance", str(instance)]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
+        if role == "coding" and kind == "claude":
+            argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
@@ -547,9 +555,9 @@ class Runner:
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
-    def edit_guard_cmd(self, name):
+    def edit_guard_cmd(self, name, role="test_writer"):
         parts = ["python3", "-I", os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py")),
-                 "--role", "test_writer", "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
+                 "--role", role, "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
         if self.policy_file:
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) for x in parts)
