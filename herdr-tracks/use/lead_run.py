@@ -600,6 +600,7 @@ class Runner:
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
+- 送出文字一律帶檔（#530）：GitHub 留言、review 與開 PR 時要送出的文字，先用 CLI 內建的編輯功能存成派工訊息指定的留言檔 <box>/<agent>.<hash>.comment.md，再以 --body-file <留言檔字面路徑> 送出；不得用 --body／-b 或 stdin 帶行內文字（多行文字會讓核准提示收合到讀不到，政策拒絕）。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
 - 溝通層級（#380）：你只透過自己的 lead 溝通（交接留言與結果檔）；不得傳 session message（SendMessage）或以 herdr 傳訊給 coordinator、其他 issue 的 lead 或使用者，也不得請使用者操作你的 pane。需要人介入（信任、登入、核准以外的提示）就在結果檔回報 blocked，由 lead 以 needs-coordinator 上報。
@@ -755,14 +756,14 @@ class Runner:
                     "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
                     "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
                     "output（輸出摘要），缺則不算通過）、"
-                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment 或留言送出 review。")
+                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment --body-file <留言檔> 送出 review。")
         elif axis == "standards":
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
                     f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
-                    "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
+                    "axis 填 standards。完成後以 gh pr review --comment --body-file <留言檔> 送出 review。")
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
                          "slice_pairs 檢查每個行為恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit。")
@@ -1107,7 +1108,7 @@ class Runner:
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
-                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；完成後以 gh pr review --comment 送出，"
+                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；完成後以 gh pr review --comment --body-file <留言檔> 送出，"
                 "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n")
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
