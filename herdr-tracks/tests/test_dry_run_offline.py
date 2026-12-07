@@ -63,6 +63,25 @@ class DryRunOfflineTest(unittest.TestCase):
         plan = json.loads(out)
         self.assertEqual(plan["unchecked"], ["research"])
 
+    def test_dry_run_without_base_never_calls_gh_and_marks_base_unchecked(self):
+        rc, out = self.dry_run()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.gh_calls(), [])
+        self.assertEqual([c for c in self.run_calls if c[:1] == ["gh"]], [])
+        plan = json.loads(out)
+        self.assertIsNone(plan["base"])
+        self.assertEqual(sorted(plan["unchecked"]), ["base", "research"])
+
+    def test_dry_run_uses_configured_default_branch_without_gh(self):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write('[workspace]\ndefault_branch = "agent"\n')
+        rc, out = self.dry_run()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([c for c in self.run_calls if c[:1] == ["gh"]], [])
+        plan = json.loads(out)
+        self.assertEqual(plan["base"], "agent")
+        self.assertEqual(plan["unchecked"], ["research"])
+
 
 if __name__ == "__main__":
     unittest.main()
