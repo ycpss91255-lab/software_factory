@@ -106,8 +106,11 @@ APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 l
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
 
 
+_HOME = re.compile(r"/ho" + r"me/(?!<)[A-Za-z0-9_.-]+|[A-Za-z]:[\\/]+Us" + r"ers[\\/]+(?!<)[A-Za-z0-9_.-]+")
+
+
 def redact(text):
-    return _SECRET.sub("<REDACTED>", text or "")
+    return _HOME.sub("~", _SECRET.sub("<REDACTED>", text or ""))
 
 
 def classify_block(text):
