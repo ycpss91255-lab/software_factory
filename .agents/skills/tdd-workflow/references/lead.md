@@ -34,6 +34,7 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 | 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；有 `approve_cmds` 就逐一執行其中全部指令（#422）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
+| 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
 
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。

@@ -11,7 +11,8 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
 結束碼：0 done；2 blocked（已上報）；3 needs-decision（已上報）；
         4 waiting（驅動中的 agent 需要處理或仍在工作，stdout 的 reason／detail 說明；處理後以相同參數重跑即可接續，不會重複交派）；
         1 設定或參數錯誤；
-        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
+        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）；
+        7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
 import hashlib
