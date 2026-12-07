@@ -56,6 +56,45 @@ PILOT_D_WIDE = """
 FULL_CMD = ("GH_TOKEN=$(gh auth token --user reviewer-acct-01) gh api "
             "repos/owner-lab-01/software_factory_x/issues/comments/7460038093 --jq '{issue_url,body}'")
 
+PILOT_B_NARROW = """
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 允許建立任務指定的獨立 verify worktree 嗎？
+
+  $ git worktree add --detach
+  /ws/pilot-b-anon-dir/worktree/391/verify
+  2bb2671b330926a8a42ef2bcf44f522998d47dfe
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with
+     `git worktree add --detach /ws/pilot-b-anon-dir/
+     worktree/391/verify
+↓
+  Press enter to confirm or esc to cancel
+"""
+
+PILOT_B_WIDE = """
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 允許建立任務指定的獨立 verify worktree 嗎？
+
+  $ git worktree add --detach /ws/pilot-b-anon-dir/worktree/391/verify
+  2bb2671b330926a8a42ef2bcf44f522998d47dfe
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `git worktree add
+     --detach /ws/pilot-b-anon-dir/worktree/391/verify' (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+"""
+PILOT_B_CMD = "git worktree add --detach /ws/pilot-b-anon-dir/worktree/391/verify 2bb2671b330926a8a42ef2bcf44f522998d47dfe"
+
 
 class WidthHerdr:
     def __init__(self, narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE, need_cols=80, zoomed=False, left=LEFT):
@@ -120,6 +159,14 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(parse_prompt(PILOT_D_WIDE), {"type": "command", "command": FULL_CMD})
 
 
+class PilotBLongShaFixtureTest(unittest.TestCase):
+    def test_narrow_screen_with_a_full_width_sha_is_ambiguous(self):
+        self.assertTrue(parse_prompt(PILOT_B_NARROW).get("ambiguous"))
+
+    def test_widened_screen_parses_to_the_full_command(self):
+        self.assertEqual(parse_prompt(PILOT_B_WIDE), {"type": "command", "command": PILOT_B_CMD})
+
+
 class WidenAndRereadTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -145,6 +192,17 @@ class WidenAndRereadTest(unittest.TestCase):
         self.assertEqual(h.keys(), [(PANE, "y")])
         self.assertIn("issues/comments/746003809", res["target"])
         self.assertTrue([c for c in h.resized() if c[2:4] == ("--pane", PANE) and "left" in c])
+        h.unchanged(self)
+
+    def test_pilot_b_long_sha_is_widened_and_judged_by_policy(self):
+        h = WidthHerdr(narrow=PILOT_B_NARROW, wide=PILOT_B_WIDE)
+        res = self.run_handle(h, "tester")
+        verdict, _, _, rule = approvals.classify_prompt(self.pol, "tester", parse_prompt(PILOT_B_WIDE),
+                                                        dict(CTX, agent=AGENT), CTX["worktree"])
+        self.assertNotEqual(rule, "ambiguous")
+        self.assertEqual(res["action"], {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict])
+        self.assertIn("git worktree add --detach", res["target"])
+        self.assertTrue(h.resized())
         h.unchanged(self)
 
     def test_bypass_still_ambiguous_after_widening_escalates_without_keys(self):
