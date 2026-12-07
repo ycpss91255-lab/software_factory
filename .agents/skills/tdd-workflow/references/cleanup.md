@@ -87,7 +87,7 @@ issue 的 PR 關閉（**合併或關閉未合併，兩者相同**）後，由 le
 
 ### 失敗處理與例外（#243）
 - **PR 關閉未合併不再停在 blocked：** lead 偵測到 PR 已關閉未合併（續跑偵測，或合併途中被移出 merge queue）就走上面同一條路徑整組關閉，並在 issue 留最終交接留言記錄原因與結果；不編輯既有留言。
-- **任一步失敗就停在該步：** 殘留的 agent、掛鉤失敗、清理被安全條件拒絕（未推送的提交、未提交的內容）或有失敗項目時，lead 不回報 done，記錄在上報留言（名稱與原因）並加 `ready-for-human`（標籤詞彙見 `escalation.md`），issue team 保留；排除後重跑同一個指令，從頭冪等重試（已關閉的 agent、已刪的 worktree 都是空操作，已貼的留言不重複）。PR 合併後的收尾維持 #210：每步失敗只記錄並繼續、仍回報 done，留言列出未完成項。
+- **任一步失敗就停在該步：** 殘留的 agent、掛鉤失敗、清理被安全條件拒絕（未推送的提交、未提交的內容）或有失敗項目時，lead 不回報 done，記錄在上報留言（名稱與原因）並加 `ready-for-human`（標籤詞彙見 `escalation.md`），issue team 保留；排除後重跑同一個指令，從頭冪等重試（已關閉的 agent、已刪的 worktree 都是空操作，已貼的留言不重複）。PR 合併後的收尾（#466 取代 #210 的「仍回報 done」）：每步失敗都記錄並繼續做完其餘步驟；清理或掛鉤失敗時不回報 done，改上報 blocked（`ready-for-human`，留言列出未完成步驟與原因），重跑只補做收尾、不再合併；只有關閉 agent 失敗而清理成功時仍回報 done 並列出未完成項（coordinator 關 lead 時會一併關閉 `i<n>-*`）。
 - **保留（issue team 不關閉）：** blocked（無法恢復的阻礙）、needs-decision、needs-info、ready-for-human、needs-coordinator 這幾種情況整組保留，包含 tab，不做任何關閉；狀態表標示保留與原因。使用者決定要重做時沿用同一組 agent。
 - **放棄 issue：** `lead_run.py ... --abandon "<原因>"` 單一指令（`coordinator.lead_run_command(..., abandon=<原因>)` 可組出指令）。只允許 PR 已關閉未合併或尚無 PR；PR 開著或已合併就拒絕（結束碼 1、說明原因，什麼都不動）。流程：在 issue 留一則記錄（帶 `<!-- herdr-tracks:abandon:<原因雜湊> -->`，同一原因不重複），再走與上面完全相同的 `close_team`（尚無 PR 時 `cleanup.py --pr 0 --closed-unmerged`；本機分支 tip 若不在遠端會被拒絕，先推送或確認不需要）。完成時留最終交接留言（尚無 PR 時區塊 `pr` 為 null），由 coordinator 依 forge 判定完成後關閉 lead 與 tab。命名不符的 tab（例如 `i70`、使用者自己的 tab）一律不動。
 - `cleanup.py` 單獨使用時仍可手動執行（預設 `--phase all`，等同過去的一次做完），但自動收尾與放棄都經 lead；掛鉤點只在 lead 的路徑上執行。

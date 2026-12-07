@@ -41,6 +41,9 @@ class FakeIO:
     def add_label(self, issue, label):
         self.log.append(("label", issue, label))
 
+    def cleanup(self, issue):
+        self.log.append(("cleanup", issue))
+
     def has_comment(self, issue, thash):
         return self.has
 
