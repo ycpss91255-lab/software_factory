@@ -283,10 +283,36 @@ def _step(name, fn, incomplete):
         return None
 
 
+def _redacted(v, fn=herdr_drive.redact):
+    if isinstance(v, str):
+        return fn(v)
+    if isinstance(v, dict):
+        return {k: _redacted(x, fn) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_redacted(x, fn) for x in v]
+    return v
+
+
+def _keep_original(issue, io, original, error):
+    raw = _redacted(original, herdr_drive.redact_secrets)
+    print(f"#{issue} 上報原文（未上 forge）：{json.dumps(raw, ensure_ascii=False)}；檢查結果：{error}", file=sys.stderr)
+    box = getattr(io, "box", None)
+    if not box:
+        return
+    try:
+        os.makedirs(box, exist_ok=True)
+        with open(os.path.join(box, f"escalation-{issue}.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "issue": issue, "error": error,
+                                "escalation": raw}, ensure_ascii=False) + "\n")
+    except OSError as oe:
+        print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
+
+
 def _escalate(issue, io, escalation):
     incomplete = []
     url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
-    e = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
+    original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
+    e = _redacted(original)
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
     try:
@@ -295,6 +321,7 @@ def _escalate(issue, io, escalation):
     except ValueError as ve:
         question = "上報內容未通過格式或隱私檢查，已改用泛用訊息；詳情見 lead 的終端輸出"
         prose = f"決策請求（{date}）\n\n問題：{question}（{ve}）\n"
+        _keep_original(issue, io, original, str(ve))
     thash = escalation_hash(e["kind"], question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
