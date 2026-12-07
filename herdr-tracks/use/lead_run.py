@@ -361,6 +361,9 @@ def _default_sh(argv, timeout=300):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+_ANY_PR = object()
+
+
 class Runner:
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
@@ -375,7 +378,7 @@ class Runner:
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config
         self.policy_file = policy_file
-        self.branch = f"{branch_type}/{issue}-{slug}"
+        self.branch = self.root_branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint
         self.ignore_prs = {int(x) for x in ignore_prs}
         self.wt_path = wtlayout.locate(ws, self.branch, issue)
@@ -1325,13 +1328,54 @@ class Runner:
     def _blocks(comments):
         return [b for b in (handoff.parse(c) for c in comments) if b and not handoff.validate(b)]
 
-    def already_reported(self, issue):
-        return any(handoff.is_final(b) for b in self._blocks(self.io.issue_comments(issue)))
+    @staticmethod
+    def _finished_prs(blocks):
+        return {b.get("pr") for b in blocks if handoff.is_final(b)}
+
+    def already_reported(self, issue, pr=_ANY_PR):
+        blocks = self._blocks(self.io.issue_comments(issue))
+        if pr is _ANY_PR:
+            return any(handoff.is_final(b) for b in blocks)
+        return pr in self._finished_prs(blocks)
+
+    def _switch_branch(self, branch):
+        self.branch, self.wt_path = branch, wtlayout.locate(self.ws, branch, self.n)
+        self.io.branch = branch
+
+    def current_pr(self, comments):
+        finished = self._finished_prs(self._blocks(comments))
+        seen, k = set(), 1
+        while True:
+            cand = self.root_branch if k == 1 else f"{self.root_branch}-r{k}"
+            self.io.branch = cand
+            pr = self.io.pr_state(self.n)
+            if not (pr and pr.get("state") == "CLOSED" and pr.get("number") in finished):
+                break
+            if pr["number"] in seen:
+                cand = self.root_branch
+                self.io.branch = cand
+                pr = self.io.pr_state(self.n)
+                break
+            seen.add(pr["number"])
+            k += 1
+        self._switch_branch(cand)
+        if k > 1:
+            self._own_state(k)
+        return pr
+
+    def _own_state(self, k):
+        st = round_restart.read_state(self.box, self.n)
+        if st.get("branch") == self.branch:
+            return
+        path = self._state_path()
+        if os.path.exists(path):
+            os.replace(path, os.path.join(self.box, f"lead-{self.n}.before-r{k}.state.json"))
+        round_restart.update_state(self.box, self.n, branch=self.branch)
 
     def abandon_state(self, issue):
-        self._load_ignores()
+        comments = self._load_ignores()
         try:
-            pr = self.io.pr_state(issue)
+            pr = self.current_pr(comments)
         except lead_io.MergeError as e:
             raise lead_io.GhError(f"無法判定要放棄的對象：{e}")
         if not pr:
@@ -1346,12 +1390,12 @@ class Runner:
     def resume_state(self, issue):
         self.resume_decision()
         comments = self._load_ignores()
-        pr = self.io.pr_state(issue)
+        pr = self.current_pr(comments)
         if not pr:
             return {"stage": "start"}
         blocks = self._blocks(comments)
         n = pr["number"]
-        reported = any(handoff.is_final(b) for b in blocks)
+        reported = n in self._finished_prs(blocks)
         if pr.get("state") == "CLOSED":
             self.ctx.update(pr=n)
             self.closed_unmerged = True
@@ -1535,7 +1579,7 @@ def run_abandon(runner, io, a, box):
         return 1
     try:
         pr, sha = runner.abandon_state(a.issue)
-        reported = runner.already_reported(a.issue)
+        reported = runner.already_reported(a.issue, pr)
         io.record_abandon(a.issue, reason, pr)
     except lead_io.GhError as e:
         print(json.dumps({"error": f"--abandon 被拒絕：{e}"}, ensure_ascii=False))

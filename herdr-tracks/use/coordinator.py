@@ -115,7 +115,12 @@ class StatusTable:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
 
     def dispatched(self, n, now, config=None):
+        prev = self.rows.get(n) or {}
+        finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
+        if finished:
+            self.rows[n].pop("closed", None)
+            self.rows[n]["dispatched_at"] = now
         self.rows[n].setdefault("dispatched_at", now)
         if config:
             self.rows[n]["config"] = os.path.abspath(config)
@@ -235,16 +240,34 @@ class StatusTable:
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def refresh(n, run, machine, table, now, forge=None):
+def current_branch(box, n):
+    try:
+        with open(os.path.join(box, f"lead-{n}.state.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
+    branch = data.get("branch") if isinstance(data, dict) else None
+    return branch if isinstance(branch, str) and branch else None
+
+
+def stale_final(row, fs):
+    since, at = (row or {}).get("dispatched_at"), fs.get("final_at")
+    return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
+
+
+def refresh(n, run, machine, table, now, forge=None, box=None):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
     fs = None
     if forge is not None:
+        branch = current_branch(box, n) if box else None
         try:
-            fs = forge(n)
+            fs = forge(n, current_branch=branch) if branch else forge(n)
         except Exception:  # noqa: BLE001
             return "unknown"
+    if fs is not None and fs.get("kind") == "done" and stale_final(row, fs):
+        fs = dict(fs, kind=None)
     if fs is not None:
         if table.on_forge(n, fs, now):
             return "reported"
@@ -813,7 +836,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             status = None
         fg = forge_for(a.issue)
         if fg is not None or not status:
-            refresh(a.issue, run, a.machine, t, ts, forge=fg)
+            refresh(a.issue, run, a.machine, t, ts, forge=fg, box=_team_box(a))
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
@@ -833,7 +856,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n))
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=_team_box(a))
         for n in sorted(t.rows):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
             if res is not None:
