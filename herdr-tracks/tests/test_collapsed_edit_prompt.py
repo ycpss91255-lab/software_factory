@@ -130,6 +130,28 @@ class HandleCollapsedTest(unittest.TestCase):
             self.assertFalse(h.zoomed)
             self.assertIn("i403-codex-review-standards.dddd562331f9bc82.result.json", res["target"])
 
+    def test_still_collapsed_after_zoom_escalates_without_keys(self):
+        h = ZoomHerdr(full=H9_SCREEN)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], "escalate", res)
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(h.zooms()[-1], "--off")
+        self.assertFalse(h.zoomed)
+
+    def test_tab_already_zoomed_is_left_alone_and_escalates(self):
+        h = ZoomHerdr(zoomed=True, full=H9_SCREEN)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], "escalate", res)
+        self.assertEqual(h.keys(), [])
+        self.assertEqual(h.zooms(), [])
+        self.assertTrue(h.zoomed)
+
+    def test_zoom_failure_escalates_without_keys(self):
+        h = ZoomHerdr(zoom_fails=True)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], "escalate", res)
+        self.assertEqual(h.keys(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
