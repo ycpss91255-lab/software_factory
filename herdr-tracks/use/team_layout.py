@@ -36,6 +36,7 @@ ROLES = (LEAD,) + RIGHT_ROLES
 DEFAULT_RATIO = 0.5
 DEFAULT_WARN_PANES = 8
 MIN_ROWS = 16
+MIN_COLS = 60
 VERSION = 1
 
 
@@ -408,6 +409,12 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     if cap < 1:
         _refuse(box, n, f"i{n} tab 只有 {tab_h} 行，放不下至少 {MIN_ROWS} 行的 {key} pane；未建立，請放大終端機後重試")
     ncols = -(-(len(column) + 1) // cap)
+    tab_w = max(r["x"] + r["width"] for r in rects.values()) - min(r["x"] for r in rects.values())
+    lead_ratio = t.get("ratio", ratio) if column else ratio
+    col_w = (tab_w - round(lead_ratio * tab_w)) // ncols
+    if col_w < MIN_COLS:
+        _refuse(box, n, f"i{n} 的 worker 欄寬只有 {col_w}（{ncols} 欄），低於下限 {MIN_COLS}，核准提示會折行並被收合；"
+                        f"{key} 未建立，請放大終端機或調小 --ratio 後重試")
     current = columns_of(rects, [t["slots"][k] for k in column])
     if ncols == 1 and len(current) <= 1:
         if not column:
