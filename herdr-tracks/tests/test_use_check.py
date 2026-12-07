@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import sys
 import unittest
 from unittest import mock
@@ -47,6 +48,20 @@ class GlobalSkillGateTest(WsCase):
         self.assertNotIn("init.py --ws", result["hint"])
         self.assertIn(f"rm -r {skill}", result["hint"])
         self.assertNotIn("rm -r ~/.claude/skills", result["hint"])
+
+    def test_removal_guidance_keeps_config_dir_with_spaces_as_one_argument(self):
+        config_dir = os.path.join(self.tmp, "cfg dir")
+        skill = os.path.join(config_dir, "skills", "tdd-workflow")
+        os.makedirs(skill)
+        complete_marker(self.ws)
+
+        code, result = use_check.gate(self.ws, CHAIN_CFG, home=self.home, env={"CLAUDE_CONFIG_DIR": config_dir})
+
+        self.assertEqual(code, 6)
+        _, command_start, command_and_note = result["hint"].partition("rm -r ")
+        self.assertEqual(command_start, "rm -r ")
+        command, _, _ = command_and_note.partition(" (the preflight never deletes it)")
+        self.assertEqual(shlex.split(command_start + command), ["rm", "-r", skill])
 
 
 class CheckTest(WsCase):
