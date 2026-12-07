@@ -120,6 +120,69 @@ class TestsWrongTest(unittest.TestCase):
         self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
 
 
+class RecordsIO(FakeIO):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def issue_comment_records(self, issue):
+        return [dict(r) for r in self.records]
+
+
+DECISION = ("coordinator 決定（2026-12-08）\n\n決定：寫測試的 tester 補經 verify CLI 的正向案例\n\n"
+            "[decision:coordinator-0b75151e9c]\n")
+
+
+class DecisionAfterTestsWrongTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.io = RecordsIO()
+
+    def wrong(self):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+
+    def run_once(self, builder):
+        r, d, _ = make(self.tmp, drive=chain_drive(builder=builder), resolved=CHAIN, io=self.io)
+        return r.verify(7), d
+
+    def writers(self, d):
+        return [n for n in names(d) if "test-writer" in n]
+
+    def test_new_decision_after_the_tests_wrong_escalation_reopens_the_writers_with_the_decision(self):
+        res, _ = self.run_once([self.wrong(), self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([ok(GOOD_BUILD)])
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6"])
+        self.assertLess(names(d).index("i7-claude-test-writer-r6"), names(d).index("i7-codex-builder"))
+        self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-test-writer-r5"][0])
+        self.assertIn("缺 CLI 正向案例", d.tasks["i7-codex-test-writer-r5"][0])
+
+    def test_bypass_rerun_without_a_new_decision_still_escalates(self):
+        self.run_once([self.wrong(), self.wrong()])
+        res, d = self.run_once([self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertEqual(self.writers(d), [])
+
+    def test_bypass_untrusted_decision_does_not_reopen_the_writers(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "bld", "body": DECISION})
+        res, d = self.run_once([self.wrong()])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertEqual(self.writers(d), [])
+
+    def test_decision_without_a_tests_wrong_escalation_goes_to_the_builder_only(self):
+        blocked = ok(dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋"]))
+        res, _ = self.run_once([blocked])
+        self.assertEqual(res["reason"], "unrecoverable")
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([ok(GOOD_BUILD)])
+        self.assertEqual(res["review"], "pass")
+        self.assertEqual(self.writers(d), [])
+        self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-builder"][0])
+
+
 class RerunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
