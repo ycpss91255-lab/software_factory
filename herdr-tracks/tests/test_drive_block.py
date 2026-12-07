@@ -86,9 +86,13 @@ class StartBlockedTest(unittest.TestCase):
             self.assertNotIn(c[:2], [("pane", "send-keys"), ("agent", "send")])
             self.assertFalse(any("send" in str(x) for x in c[:2]), c)
 
-    def test_other_start_error_still_raises(self):
-        with self.assertRaises(RuntimeError):
-            self.run_main(TRUST, start_error="herdr agent start n 失敗：socket closed")
+    def test_other_start_error_is_failed_not_blocked(self):
+        code, out, calls = self.run_main(TRUST, start_error="herdr agent start n 失敗：socket closed")
+        self.assertEqual(code, 4)
+        self.assertEqual(out["status"], "failed")
+        self.assertNotIn("screen", out)
+        self.assertIn("socket closed", out["error"])
+        self.assertFalse(any(c[:2] == ("pane", "read") for c in calls))
 
     def test_screen_is_redacted(self):
         code, out, _ = self.run_main("ghp_" + "c" * 36 + "\n" + TRUST)
