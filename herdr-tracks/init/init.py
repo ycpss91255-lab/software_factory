@@ -361,9 +361,8 @@ def _choose(item, inp, out):
     enter_ok = _is_tty(inp) and not item.explicit_consent
     hint = "[Y/n/s]" if enter_ok else "[y/n/s]"
     enter = tr("init.enter_means_y") if enter_ok else tr("init.enter_typed")
-    out.write(f"\n[{item.name}] {item.question}\n  {tr('init.choose_help', enter=enter)}\n")
     while True:
-        out.write(f"  {hint} > ")
+        out.write(f"[{item.name}] {item.question} {hint} > ")
         out.flush()
         line = inp.readline()
         if line == "":
@@ -373,7 +372,8 @@ def _choose(item, inp, out):
         c = CHOICES.get(line.strip().lower())
         if c:
             return c
-        out.write("  " + tr("init.choose_retry", enter=tr("init.retry_enter_y") if enter_ok else tr("init.retry_enter_typed")) + "\n")
+        retry = tr("init.choose_retry", enter=tr("init.retry_enter_y") if enter_ok else tr("init.retry_enter_typed"))
+        out.write(f"  {retry}; {tr('init.choose_help', enter=enter)}\n")
 
 
 def _preview(out, plan, items, answers, ws):
@@ -455,7 +455,6 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
 
 
 def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
-    import guided
     by = {r["name"]: r for r in plan["items"]}
     out.write(tr("init.workspace", ws=plan["ws"], version=plan["skill_version"]) + "\n")
     m = plan["marker"]
@@ -466,26 +465,9 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
     writes = bool(bulk or values or risky or m["changed"])
     if writes:
         out.write("\n" + tr("init.once_plan") + "\n")
-    for it in bulk + risky:
-        r = by[it.name]
-        out.write(f"  [{it.name}] {r['detail']}\n      {tr('init.once_why', question=it.question)}\n")
-        for ln in r["diff"].splitlines():
-            out.write(f"      {ln}\n")
-        if it in risky:
-            out.write("      " + tr("init.once_risky") + "\n")
-    for it in values:
-        out.write(f"  [{it.name}] {by[it.name]['detail']}\n      {tr('init.once_why', question=it.question)}\n")
-        for q in it.questions:
-            if guided._load(ws, q)[0] != "absent":
-                continue
-            d = None if it.explicit_consent else guided.default_for(q, ws)
-            if q.explicit_consent or it.explicit_consent:
-                line = tr("init.once_typed_value", prompt=q.prompt)
-            elif d is not None:
-                line = tr("init.once_suggested", prompt=q.prompt, default=d)
-            else:
-                line = tr("init.once_no_suggestion", prompt=q.prompt)
-            out.write(f"      {line}\n      -> {guided.settings_path(ws, q.key)}\n")
+    for it in bulk + risky + values:
+        tag = tr("init.once_risky") if it in risky else ""
+        out.write(f"  [{it.name}] {by[it.name]['detail']}{tag}\n")
     if writes:
         out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
     if excluded:
@@ -493,8 +475,6 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
         for r in excluded:
             label = tr(LABEL_KEY["conflict"]) if r["state"] == "conflict" else tr("init.action_manual")
             out.write(f"  [{r['name']}] {label}: {r['detail']}\n")
-            for ln in r["diff"].splitlines():
-                out.write(f"      {ln}\n")
     if done:
         out.write(tr("init.once_done", n=done) + "\n")
 
