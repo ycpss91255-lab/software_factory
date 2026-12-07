@@ -806,7 +806,7 @@ class Runner:
         if not key or key == hold.get("decision"):
             return
         cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle, tests_wrong_hold=None)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -856,10 +856,12 @@ class Runner:
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
-        if cycle >= 2:
+        base = round_restart.read_state(self.box, self.n).get("writer_base")
+        strikes = cycle - (base if isinstance(base, int) else 1) + 1
+        if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
-            self._hold(f"builder 第 {cycle} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
