@@ -11,7 +11,8 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
 結束碼：0 done；2 blocked（已上報）；3 needs-decision（已上報）；
         4 waiting（驅動中的 agent 需要處理或仍在工作，stdout 的 reason／detail 說明；處理後以相同參數重跑即可接續，不會重複交派）；
         1 設定或參數錯誤；
-        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）。
+        6 init 未完成（use 預檢，#251；讀 <ws>/.herdr-tracks/init.json，沒有略過旗標，--dry-run 也受管）；
+        7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
 import hashlib
@@ -1609,8 +1610,11 @@ def main(argv=None, run=None, home=None):
             print(json.dumps(blocked, ensure_ascii=False))
             return exit_code("blocked")
 
-    base = resolve_base(a.base, cfg, run)
-    if not base:
+    if a.dry_run:
+        base = a.base or (cfg.get("workspace") or {}).get("default_branch") or None
+    else:
+        base = resolve_base(a.base, cfg, run)
+    if not base and not a.dry_run:
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
@@ -1622,7 +1626,9 @@ def main(argv=None, run=None, home=None):
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
                     policy_file=policy.config_file(cfg))
     if a.dry_run:
+        runner._research = False
         out = plan(runner, acct["lead"])
+        out["unchecked"] = ["research"] + ([] if base else ["base"])
         exempt = body_lint.is_exempt(a.issue, lint_since)
         out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
                              "warning": lint_warning}
