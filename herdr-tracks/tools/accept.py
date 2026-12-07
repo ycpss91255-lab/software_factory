@@ -243,6 +243,8 @@ def replay(args):
     if not os.path.isabs(box) or not os.path.isdir(box):
         raise ValueError("--box 須是已存在的絕對路徑目錄")
     target = git_in(repo, "rev-parse", "--verify", f"refs/heads/{args.branch}^{{commit}}")
+    if args.head and target != args.head:
+        raise ValueError(f"分支 {args.branch} 在 {target}，已不是審查對象 {args.head}")
     base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
     print(f"目標提交：{target}")
     pairs = replay_pairs(repo, base, target)
@@ -296,12 +298,15 @@ def main(argv=None, *, run=run_command):
     parser.add_argument("--replay", action="store_true", help="逐組重跑紅綠，不檢出、不跑全套")
     parser.add_argument("--worktree", help="--replay 讀取的 worktree")
     parser.add_argument("--box", help="--replay 建立暫時快照的目錄")
+    parser.add_argument("--head", help="--replay 的審查對象（40 位 SHA），分支不等於它就拒絕")
     args = parser.parse_args(argv)
     if args.replay:
         if args.branch is None or not args.base or not args.worktree or not args.box:
             parser.error("--replay 須同時指定 --worktree、--branch、--base、--box")
         if args.base.startswith("-"):
             parser.error("基底 ref 不得以連字號開頭")
+        if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
+            parser.error("--head 須是完整的提交 SHA")
         try:
             return replay(args)
         except (ValueError, OSError) as exc:
