@@ -48,7 +48,7 @@ def blocks(text, names):
         if hit:
             cur = hit[0]
             out.setdefault(cur, []).append(ln)
-        elif cur and ln.startswith("  ") and ln.strip():
+        elif cur and ln.startswith("   ") and ln.strip():
             out[cur].append(ln)
         else:
             cur = None
@@ -77,6 +77,35 @@ class DryRunRenderTest(WsCase):
         text = self.text()
         self.assertNotIn("i456 why", text)
         self.assertEqual(text.count("init.py --ws"), 1, text)
+
+
+PREVIEW_NAMES = ("i456-multi", "i456-plain", "i456-ask-a", "i456-ask-b")
+
+
+class ItemByItemTest(WsCase):
+    def run_e(self):
+        out = io.StringIO()
+        init.interact(self.ws, FakeTTY("y\ny\nabc\nxyz\nn\n"), out, home=self.home, registry=registry(), env={})
+        text = out.getvalue()
+        start = text.index(init.tr("init.will_write"))
+        return text[:text.index("[i456-multi] ")], text[start:text.index(init.tr("init.confirm").strip()[:8], start)]
+
+    def test_opening_plan_takes_at_most_two_lines_per_item(self):
+        plan, _ = self.run_e()
+        got = blocks(plan, NAMES)
+        for name in NAMES:
+            self.assertIn(name, got, plan)
+            self.assertLessEqual(len(got[name]), 2, (name, got[name]))
+        self.assertNotIn("i456 why", plan)
+
+    def test_preview_takes_at_most_two_lines_per_item_and_keeps_multi_line_detail(self):
+        _, preview = self.run_e()
+        got = blocks(preview, PREVIEW_NAMES[:2])
+        for name in PREVIEW_NAMES[:2]:
+            self.assertIn(name, got, preview)
+            self.assertLessEqual(len(got[name]), 2, (name, got[name]))
+        self.assertIn("i456 tail", "\n".join(got["i456-multi"]))
+        self.assertLessEqual(len(preview.strip("\n").splitlines()), 1 + 2 * 2 + 2 + 1, preview)
 
 
 if __name__ == "__main__":
