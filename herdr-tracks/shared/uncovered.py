@@ -391,6 +391,7 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
 
 
 def classify(pol, role, cmd, ctx, cwd):
+    cmd = policy.strip_pipefail(cmd)
     v, why = policy.decide_command(pol, role, cmd, ctx, cwd)
     if v == "deny":
         return _res("deny", "policy", why)
