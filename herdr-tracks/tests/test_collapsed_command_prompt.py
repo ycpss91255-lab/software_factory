@@ -1,6 +1,9 @@
 import os
+import shutil
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
@@ -8,6 +11,7 @@ sys.path.insert(0, HERE)
 import approvals  # noqa: E402
 import policy  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
+from test_collapsed_edit_prompt import AGENT, CTX as GROW_CTX, PANE, LayoutHerdr  # noqa: E402
 
 Q = "\n  Would you like to run the following command?\n\n  Environment: local\n"
 OPTS_GIT = ("› 1. Yes, proceed (y)\n"
@@ -89,6 +93,44 @@ class ClassifyCollapsedCommandTest(unittest.TestCase):
         verdict, why, cls, rule = approvals.classify_prompt(policy.load(), "test_writer", parse_prompt(scr), self.ctx,
                                                             "/ws/worktree/9/demo")
         self.assertEqual((verdict, rule), ("escalate", "collapsed"), why)
+
+
+class GrowAndReadCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.object(approvals, "_sleep", lambda s: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_handle(self, herdr, role):
+        return approvals.handle(policy.load(), role, "codex", AGENT, GROW_CTX,
+                                GROW_CTX["worktree"], herdr, os.path.join(self.tmp, "approvals-395.jsonl"))
+
+    def test_collapsed_command_grown_then_policy_approves(self):
+        for scr in (GIT_H9, GIT_H10, GIT_H11):
+            h = LayoutHerdr(collapsed=scr, full=FULL)
+            res = self.run_handle(h, "test_writer")
+            self.assertEqual(res["action"], "approved", res)
+            self.assertEqual(h.keys(), [(PANE, "y")])
+            self.assertIn("git add herdr-tracks/tests/test_a.py", res["target"])
+            h.unchanged(self)
+
+    def test_collapsed_command_grown_then_policy_denies(self):
+        full = FULL.replace("$ git add herdr-tracks/tests/test_a.py", "$ git commit -m x")
+        h = LayoutHerdr(collapsed=GIT_H10, full=full)
+        res = self.run_handle(h, "builder")
+        self.assertEqual(res["action"], "rejected", res)
+        self.assertEqual(h.keys(), [(PANE, "esc")])
+        self.assertIn("commit_tdd.py", res["basis"])
+        h.unchanged(self)
+
+    def test_still_collapsed_after_growth_escalates_without_keys(self):
+        h = LayoutHerdr(collapsed=GIT_H10, full=GIT_H11)
+        res = self.run_handle(h, "test_writer")
+        self.assertEqual(res["action"], "escalate", res)
+        self.assertEqual(h.keys(), [])
+        h.unchanged(self)
 
 
 if __name__ == "__main__":
