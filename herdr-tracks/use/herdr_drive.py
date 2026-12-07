@@ -404,7 +404,15 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+
+
+QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+                "function fish_right_prompt; end'")
+
+
+def shell_ready_cmd(marker, remote=False):
+    return marker_cmd(marker, remote) if remote else f"{QUIET_PROMPT}; {marker_cmd(marker)}"
 
 
 def _mark(marker, remote):

@@ -48,7 +48,7 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     def call(*args):
         rc, out = run(_h(machine, args))
         return {"error": out} if rc else {}
-    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
+    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
     def start():
         rc, out = run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000",
                                    *extra]))
