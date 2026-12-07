@@ -124,19 +124,20 @@ def gate_chain(pr, cfg=None):
         sha7 = c.get("sha", "")[:7]
         text = _full(c)
         if k == "green":
-            m = cl.RED_REF.search(text)
-            if not m:
+            refs = [m.group(1) for m in cl.RED_REF.finditer(text)]
+            if not refs:
                 errs.append(f"綠 commit {sha7} 缺 Red: SHA")
                 continue
-            hit = _find(m.group(1), commits)
-            if not hit:
-                errs.append(f"綠 commit {sha7} 引用的紅 SHA {m.group(1)} 不存在於此 PR 歷史")
-            elif kinds[hit[0]] != "red":
-                errs.append(f"綠 commit {sha7} 引用的 {m.group(1)} 不是紅 commit")
-            elif hit[0] > i:
-                errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit 之前")
-            else:
-                referenced.add(hit[0])
+            for ref in refs:
+                hit = _find(ref, commits)
+                if not hit:
+                    errs.append(f"綠 commit {sha7} 引用的紅 SHA {ref} 不存在於此 PR 歷史")
+                elif kinds[hit[0]] != "red":
+                    errs.append(f"綠 commit {sha7} 引用的 {ref} 不是紅 commit")
+                elif hit[0] > i:
+                    errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit {ref} 之前")
+                else:
+                    referenced.add(hit[0])
         elif k == "refactor":
             m = cl.GREEN_REF.search(text)
             hit = _find(m.group(1), commits) if m else []
