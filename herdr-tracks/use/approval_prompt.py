@@ -59,14 +59,19 @@ def _edit_paths(lines, known=frozenset()):
             continue
         if _OPTION.match(ln) or _END.match(ln):
             break
-        if items and not _PATH_START.match(s):
+        if m:
+            items.append([(m.group(1).strip(), False)] if m.group(1).strip() else [])
+            continue
+        if items and not items[-1]:
+            items[-1].append((s, False))
+        elif items and not _PATH_START.match(s):
             items[-1].append((s, False))
         elif items and any(k.startswith("".join(t for t, _ in items[-1]) + s) for k in known):
             items[-1].append((s, True))
         else:
             items.append([(s, False)])
     out = []
-    for item in items:
+    for item in filter(None, items):
         whole = "".join(t for t, _ in item)
         if whole in known or not any(slash for _, slash in item):
             out.append(whole)
