@@ -25,7 +25,7 @@ def _format(template, args, keywords):
         return None
     try:
         return template.format(*values, **dict(zip([k.arg for k in keywords], named)))
-    except (IndexError, KeyError, ValueError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None
 
 
