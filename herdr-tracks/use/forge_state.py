@@ -18,7 +18,7 @@ def _final_handoff(block, issue):
     return not handoff.validate(block) and handoff.is_final(block) and block["issue"] == issue
 
 
-def classify(snapshot, issue, trusted, pr_state=None):
+def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_branch=None):
     trusted = set(trusted or ())
     final, url = None, None
     for c in snapshot.get("comments") or []:
@@ -32,6 +32,13 @@ def classify(snapshot, issue, trusted, pr_state=None):
         if _final_handoff(b, issue):
             final = (b, c.get("url"))
     out = {"kind": None, "handoff_url": url, "pr": None, "pr_state": None}
+    if final and current_branch and final[0]["pr"] is not None and str(snapshot.get("state") or "").upper() != "CLOSED":
+        try:
+            head = pr_head(final[0]["pr"]) if pr_head else None
+        except Exception:  # noqa: BLE001
+            head = None
+        if head != current_branch:
+            final = None
     if final:
         block, furl = final
         out.update(handoff_url=furl or url, pr=block["pr"])
@@ -82,8 +89,13 @@ class GitHubForge:
         out = self._read("pr", "view", str(pr), "-R", self.repo, "--json", "state")
         return str((json.loads(out or "{}") or {}).get("state") or "").upper() or None
 
-    def status(self, issue):
-        return classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state)
+    def pr_head(self, pr):
+        out = self._read("pr", "view", str(pr), "-R", self.repo, "--json", "headRefName")
+        return str((json.loads(out or "{}") or {}).get("headRefName") or "") or None
+
+    def status(self, issue, current_branch=None):
+        return classify(self.snapshot(issue), int(issue), self.trusted, pr_state=self.pr_state, pr_head=self.pr_head,
+                        current_branch=current_branch)
 
     __call__ = status
 
