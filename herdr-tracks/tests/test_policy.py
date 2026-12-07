@@ -96,6 +96,25 @@ class CommandTest(unittest.TestCase):
     def d(self, cmd, role="builder", **kw):
         return policy.decide_command(P(), role, cmd, CTX, **kw)[0]
 
+    def test_coordinator_can_verify_but_only_lead_can_send_session_messages(self):
+        script = "python3 -I herdr-tracks/use/session_message.py"
+        config = "--config /c/config.toml"
+        verify = f"{script} verify {config} --to main --message 'needs-info #7 https://github.com/o/r/issues/7#issuecomment-123'"
+        send_args = f"{config} --issue 7 --type needs-info --to main --text '請補充驗收條件'"
+        send = f"{script} send {send_args}"
+        legacy_send = f"{script} {send_args}"
+        cases = [
+            ("coordinator", verify, "allow"),
+            ("coordinator", send, "deny"),
+            ("coordinator", legacy_send, "deny"),
+            ("lead", legacy_send, "allow"),
+        ]
+        for role in ("builder", "tester", "test_writer", "reviewer", "researcher"):
+            cases.extend((role, cmd, "deny") for cmd in (verify, send, legacy_send))
+        for role, cmd, verdict in cases:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.d(cmd, role), verdict)
+
     def test_allowed_everyday_commands(self):
         self.assertEqual(self.d("git commit -m 'x (#1)'", "lead"), "allow")
         for c in ("git status", "git add herdr-tracks/tools/x.py",
