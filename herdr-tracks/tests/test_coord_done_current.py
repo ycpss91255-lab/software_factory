@@ -111,5 +111,38 @@ class RefreshTest(unittest.TestCase):
         self.assertNotIn(["tab", "close", "t1"], h.calls)
 
 
+class DispatchedAtTest(unittest.TestCase):
+    def test_classify_reports_when_the_final_report_was_posted(self):
+        s = snap("OPEN", comments=[comment(1, block=_block(pr=None))])
+        self.assertEqual(classify(s)["final_at"], 1796083200.0)
+
+    def done(self, at):
+        return lambda n: {"kind": "done", "handoff_url": None, "pr": 409, "pr_state": "CLOSED", "final_at": at}
+
+    def test_final_report_older_than_the_dispatch_is_not_done(self):
+        t = running()
+        t.rows[7]["dispatched_at"] = 2000
+        coordinator.refresh(7, FakeHerdr([lead_agent("working")]), None, t, 2100, forge=self.done(1000))
+        self.assertNotEqual(t.rows[7]["state"], "完成")
+
+    def test_final_report_newer_than_the_dispatch_is_done(self):
+        t = running()
+        t.rows[7]["dispatched_at"] = 2000
+        coordinator.refresh(7, FakeHerdr([lead_agent()]), None, t, 3100, forge=self.done(3000))
+        self.assertEqual(t.rows[7]["state"], "完成")
+
+    def test_status_refresh_keeps_a_freshly_dispatched_team(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        state = os.path.join(d.name, "state.json")
+        t = running()
+        t.rows[7]["dispatched_at"] = 2000
+        t.save(state)
+        h = FakeHerdr([lead_agent("working")], [{"tab_id": "t1", "label": "i7"}])
+        with redirect_stdout(_io.StringIO()), redirect_stderr(_io.StringIO()):
+            coordinator.main(["status", "--state", state, "--refresh"], run=h, now=2100, forge=self.done(1000))
+        self.assertNotIn(["tab", "close", "t1"], h.calls)
+
+
 if __name__ == "__main__":
     unittest.main()
