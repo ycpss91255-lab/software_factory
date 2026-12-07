@@ -44,7 +44,7 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(commands, list(outcomes))
 
     def test_switch_failure_stops_before_head_check(self):
-        self.assert_stops(["--branch", "topic"], {
+        self.assert_stops(["--branch", "topic", "--base", "origin/agent"], {
             GIT_DIRS: (0, LINKED_DIRS),
             ("git", "status", "--porcelain"): (0, ""),
             ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): (0, "a" * 40),
@@ -52,7 +52,7 @@ class CheckoutTests(unittest.TestCase):
         }, "無法檢出目標提交（git 退出碼 128）")
 
     def test_dirty_worktree_stops_before_resolving_target(self):
-        self.assert_stops(["--branch", "topic"], {
+        self.assert_stops(["--branch", "topic", "--base", "origin/agent"], {
             GIT_DIRS: (0, LINKED_DIRS),
             ("git", "status", "--porcelain"): (0, "?? pending.txt\n"),
         }, "工作樹含有未提交或未追蹤檔案")
@@ -82,7 +82,7 @@ class CheckoutTests(unittest.TestCase):
     def test_invalid_target_oid_stops_before_git_mutation(self):
         for argv, target_command, payload in (
             (["--pr", "7"], PR_VIEW, json.dumps({"headRefOid": "abcd", "baseRefName": "main"})),
-            (["--branch", "topic"], ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"), "abcd"),
+            (["--branch", "topic", "--base", "origin/agent"], ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"), "abcd"),
         ):
             with self.subTest(argv=argv):
                 self.assert_stops(argv, {
@@ -96,7 +96,7 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(tuple(cmd), GIT_DIRS, "主工作樹應在其他指令前中止")
             return subprocess.CompletedProcess(cmd, 0, "/repo/.git\n/repo/.git\n")
 
-        status, output = accept(["--branch", "topic"], run_command)
+        status, output = accept(["--branch", "topic", "--base", "origin/agent"], run_command)
         self.assertEqual(status, 1)
         self.assertIn("主工作樹", output)
 
@@ -112,7 +112,7 @@ class CheckoutTests(unittest.TestCase):
                        tuple(checkout): "", tuple(head): "b" * 40}
             return subprocess.CompletedProcess(cmd, 0, outputs.get(tuple(cmd), ""))
 
-        status, output = accept(["--branch", "topic"], run_command)
+        status, output = accept(["--branch", "topic", "--base", "origin/agent"], run_command)
         self.assertEqual(status, 1)
         self.assertIn("HEAD", output)
 
@@ -163,7 +163,7 @@ class ResultTests(unittest.TestCase):
 
     def test_generic_hostname_like_commit_subject_is_allowed(self):
         sample = "_".join(("CYC", "SAMPLE"))
-        self.assert_successful_scan(["--branch", "topic"], {
+        self.assert_successful_scan(["--branch", "topic", "--base", "origin/agent"], {
             GIT_DIRS: LINKED_DIRS,
             ("git", "status", "--porcelain"): "",
             ("git", "rev-parse", "--verify", "refs/heads/topic^{commit}"): "a" * 40,
@@ -231,7 +231,7 @@ class ResultTests(unittest.TestCase):
                     code, output = outcomes[command]
                     return subprocess.CompletedProcess(cmd, code, output)
 
-                status, output = accept(["--branch", "topic"], run_command)
+                status, output = accept(["--branch", "topic", "--base", "origin/agent"], run_command)
                 self.assertEqual(status, int(failing is not None))
                 self.assertEqual(output.splitlines()[-1], "驗收通過" if failing is None else "驗收不通過")
                 self.assertTrue(checks.keys() <= calls)
