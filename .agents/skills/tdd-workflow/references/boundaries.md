@@ -33,6 +33,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303） | lead、builder、tester、supervisor、admin |
+| 送出 PR review | `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <40 位 SHA> --body-file <留言檔>`：只收這三個參數；token 只取環境變數 `GH_TOKEN`（沒有就拒絕）；PR 不是 OPEN 或 head 不等於 `--head` 就拒絕不送；相符才 `gh pr review <n> -R <repo> --comment --body-file`，讀回自己最新的 review 印出網址，它的 commit 不是 `--head` 時結束碼 1（#558） | 只有 reviewer（其他角色 deny）；多餘參數 deny；reviewer 把 `gh pr review` 串進複合指令 deny 並指向這支腳本 |
 | 推送 feature branch | `python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
@@ -68,6 +69,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；照原樣跑全套（`approvals.py` 送 `esc`，不上報） |
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
+| reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、OR 串接、`;`、換行、管線，`sh -c` 內層同樣判定；政策規則 `scope = "compound"`，#558） | 送出 review 只經固定參數的 `post_review.py`；單獨一段的 `GH_TOKEN=… gh pr review <n> --comment --body-file <留言檔>` 仍允許 |
 | builder 直接 `git push`（含 `:ref`、`+ref`、`--delete`、`--mirror`、`--all`、`--tags`、推到 URL）；`push_branch.py` 帶 `--config`、`--worktree` 以外的參數，或由 builder 以外的角色執行（#295） | 推送只經固定參數的 `push_branch.py` |
 | builder 直接 `git commit`（`-m`、`-F`、`--amend`、`-a`、`-C <dir>`、`env` 前綴、串接、包在 `bash -lc` 裡）；`commit_tdd.py` 帶 `--worktree`、`--message-file` 以外的參數或以環境變數前綴執行，或由 coordinator、reviewer、researcher 執行（#303） | commit 只經固定參數的 `commit_tdd.py`；多行 `-m` 在核准畫面會被截斷成「[… N lines]」，看不到完整指令 |
 | `sed -i`、`perl -i` 原地改檔（含 `-i.bak`、`-Ei`、`--in-place`、`env`／`xargs` 前綴、`find -exec`，所有角色，#303） | 改檔用 CLI 內建的編輯功能（codex 為 `apply_patch`，claude 為 Edit），diff 完整可審；唯讀的 `sed -n`、`perl -ne` 不在此限 |
@@ -184,7 +186,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|
-| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報。提示被收合成 `[… N lines] ^a view all`（codex 0.173 的提權提示必帶 `Reason:`，pane 高度 11 以下就會收合）時一律不批准：可見部分（引號與 `$( )` 平衡的最長字首）被政策明確拒絕才送 `esc`，否則不按鍵、上報（`collapsed`，#527）。窄 pane 折行（#536）：問句被折成兩行時接起來比對；`$` 指令的續行以一個空格接回（codex 依空白折行）；前一行去掉縮排與 `$ ` 後沒有空白且長度達到指令區塊最長行（長字詞被硬切），或以 `-`、`/` 結尾（可能在字詞中斷行）時，不猜接法：先比照 #519 暫時向左加寬該 pane（`pane resize --direction left`，每步 0.1、最多 6 步，每步重讀），重讀到可完整判讀就依一般政策判定；仍歧義才不按鍵、上報（`ambiguous`）。tab zoom 中或沒有左側相鄰 pane 時不調整；結束時依量到的比例變化以左側相鄰 pane 還原，不切換焦點、不 zoom（#547） |
+| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報。提示被收合成 `[… N lines] ^a view all`（codex 0.173 的提權提示必帶 `Reason:`，pane 高度 11 以下就會收合）時一律不批准：可見部分（引號與 `$( )` 平衡的最長字首）被政策明確拒絕才送 `esc`，否則不按鍵、上報（`collapsed`，#527）。窄 pane 折行（#536）：問句被折成兩行時接起來比對；`$` 指令的續行以一個空格接回（codex 依空白折行）；前一行去掉縮排與 `$ ` 後沒有空白且長度達到指令區塊最長行（長字詞被硬切），或以 `-`、`/` 結尾（可能在字詞中斷行）時，不猜接法：先比照 #519 暫時向左加寬該 pane（`pane resize --direction left`，每步 0.1、最多 6 步，每步重讀），重讀到可完整判讀就依一般政策判定；仍歧義才不按鍵、上報（`ambiguous`）。tab zoom 中或沒有左側相鄰 pane 時不調整；結束時依量到的比例變化以左側相鄰 pane 還原，不切換焦點、不 zoom（#547）。收合又硬切（#557）：收合的提示先向上調高重讀，調高後變成 ambiguous 時保持高度再向左加寬重讀；沒有上方相鄰 pane 時直接試加寬（加寬也會減少折行）；兩個方向結束時都依量到的比例還原。仍讀不到時不按鍵上報，理由要求把 pane 調高並加寬 |
 | 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny、可讀範圍外（`outside_read`）或解析不出路徑 → `esc`（#305） |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
