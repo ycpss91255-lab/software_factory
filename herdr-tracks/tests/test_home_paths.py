@@ -105,3 +105,7 @@ class HomePathTest(unittest.TestCase):
     def test_string_join(self):
         source = 'p = "".join(["~/", ".claude"])\nq = "".join([config.home, "/.claude"])'
         self.assertEqual(self.scan(source, ".py"), [1])
+
+    def test_shell_adjacent_fragments(self):
+        source = 'cat ~/".claude"/x\ncat "/ho"me/x\ncat "$HOME"/".claude"/x'
+        self.assertEqual(self.scan(source, ""), [1, 2])
