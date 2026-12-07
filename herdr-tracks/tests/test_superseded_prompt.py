@@ -201,6 +201,23 @@ class AuditPathTest(unittest.TestCase):
             issue = hd.issue_from_tab(val(argv, "--tab"))
             self.assertEqual(os.path.join(val(argv, "--box"), f"approvals-{issue}.jsonl"), r.audit_file)
 
+    def test_drive_audit_role_matches_approve_cmd_role(self):
+        r, d, _ = make(_paths.tmpdir(), drive=chain_drive(), resolved=CHAIN)
+        r.verify(7)
+        seen = {}
+        for argv in d.calls:
+            name = val(argv, "--name")
+            seen[name] = val(argv, "--audit-role")
+            if "test-writer" in name:
+                want = "test_writer"
+            elif "builder" in name:
+                want = "builder"
+            else:
+                want = "tester" if name.endswith("-tester") else "reviewer"
+            self.assertEqual(seen[name], want, name)
+        self.assertIn("test_writer", seen.values())
+        self.assertIn("builder", seen.values())
+
 
 if __name__ == "__main__":
     unittest.main()
