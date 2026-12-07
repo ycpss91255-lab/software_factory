@@ -33,6 +33,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
 | 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303） | lead、builder、tester、supervisor、admin |
+| 送出 PR review | `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <40 位 SHA> --body-file <留言檔>`：只收這三個參數；token 只取環境變數 `GH_TOKEN`（沒有就拒絕）；PR 不是 OPEN 或 head 不等於 `--head` 就拒絕不送；相符才 `gh pr review <n> -R <repo> --comment --body-file`，讀回自己最新的 review 印出網址，它的 commit 不是 `--head` 時結束碼 1（#558） | 只有 reviewer（其他角色 deny）；多餘參數 deny；reviewer 把 `gh pr review` 串進複合指令 deny 並指向這支腳本 |
 | 推送 feature branch | `python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>`：只收這兩個參數，分支取自 HEAD、帳號取自設定檔的 builder、行程內 credential（#295） | 只有 builder（其他角色 deny：會以 builder 帳號推送）；builder 直接 `git push` deny 並指向這支腳本 |
 | gh 唯讀 | `gh pr／issue view／list／diff／checks`、`gh api`（GET） | 全部 |
 | gh 寫入 | `gh pr create`、`gh pr／issue comment／review`；`gh pr／issue edit` 只限標籤、指派、審查者、專案、里程碑旗標，另允許 `gh pr edit --base`／`-B`（基底不算內容，#231） | lead、builder、tester、reviewer、researcher、supervisor、admin（coordinator 除外） |
@@ -68,6 +69,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；照原樣跑全套（`approvals.py` 送 `esc`，不上報） |
 | builder 的 `accept.py --pr`（不論目錄、`--pr=`、縮寫 `--p`，#295） | 會對真實 PR 操作，PR 的驗收不由 builder 執行 |
 | 自己拼 credential helper：`git -c credential.*`、`--config-env`、`GIT_CONFIG_*`／`GIT_ASKPASS`／`SSH_ASKPASS` 環境變數前綴、`git config … credential.*`（所有 agent 角色，#295） | 憑證只經 `push_branch.py` 以行程內方式提供；builder 推送改用該腳本 |
+| reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、OR 串接、`;`、換行、管線，`sh -c` 內層同樣判定；政策規則 `scope = "compound"`，#558） | 送出 review 只經固定參數的 `post_review.py`；單獨一段的 `GH_TOKEN=… gh pr review <n> --comment --body-file <留言檔>` 仍允許 |
 | builder 直接 `git push`（含 `:ref`、`+ref`、`--delete`、`--mirror`、`--all`、`--tags`、推到 URL）；`push_branch.py` 帶 `--config`、`--worktree` 以外的參數，或由 builder 以外的角色執行（#295） | 推送只經固定參數的 `push_branch.py` |
 | builder 直接 `git commit`（`-m`、`-F`、`--amend`、`-a`、`-C <dir>`、`env` 前綴、串接、包在 `bash -lc` 裡）；`commit_tdd.py` 帶 `--worktree`、`--message-file` 以外的參數或以環境變數前綴執行，或由 coordinator、reviewer、researcher 執行（#303） | commit 只經固定參數的 `commit_tdd.py`；多行 `-m` 在核准畫面會被截斷成「[… N lines]」，看不到完整指令 |
 | `sed -i`、`perl -i` 原地改檔（含 `-i.bak`、`-Ei`、`--in-place`、`env`／`xargs` 前綴、`find -exec`，所有角色，#303） | 改檔用 CLI 內建的編輯功能（codex 為 `apply_patch`，claude 為 Edit），diff 完整可審；唯讀的 `sed -n`、`perl -ne` 不在此限 |
