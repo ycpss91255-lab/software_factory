@@ -364,9 +364,10 @@ class LeadIO:
     def _issue_state(self, issue):
         rc, out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "state", check=False)
         try:
-            return str(json.loads(out).get("state") or "") if rc == 0 else ""
-        except (ValueError, AttributeError):
+            data = _parse_json(out, "gh issue view") if rc == 0 else {}
+        except GhError:
             return ""
+        return str(data.get("state") or "") if isinstance(data, dict) else ""
 
     def _ensure_issue_closed(self, issue, pr):
         st = self._issue_state(issue)
@@ -386,8 +387,8 @@ class LeadIO:
         if rc != 0 and _NO_CHECKS.search(text):
             return
         try:
-            items = json.loads(text)
-        except ValueError:
+            items = _parse_json(text, "gh pr checks")
+        except GhError:
             items = None
         if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
             raise MergeError(f"PR #{n} 讀不到必要 CI 的結果（結束碼 {rc}）：{self._scrub(text)[:200]}；不合併")
