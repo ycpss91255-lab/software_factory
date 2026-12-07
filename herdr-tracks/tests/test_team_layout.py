@@ -231,6 +231,29 @@ class MinRowsTest(Base):
             if k != "reviewer-spec":
                 self.assertEqual(after[q], spots[k], k)
 
+    def test_short_tab_refuses_without_split_and_records(self):
+        self.fh = FakeHerdr(width=184, height=12)
+        self.ens("lead")
+        with self.assertRaises(tl.TeamLayoutError) as cm:
+            self.ens("builder")
+        self.assertIn("12", str(cm.exception))
+        self.assertEqual(self.fh.split_calls(), [])
+        self.assertNotIn("builder", self.table()["slots"])
+        with open(tl.log_path(self.box, 7), encoding="utf-8") as f:
+            self.assertIn("未建立", f.read())
+
+    def test_short_tab_cli_exit_1(self):
+        self.fh = FakeHerdr(width=184, height=14)
+        self.ens("lead")
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = tl.main(["ensure", "--tab", "i7", "--role", "builder", "--box", self.box], run=self.fh)
+        self.assertEqual(rc, 1)
+        self.assertIn("error", json.loads(buf.getvalue()))
+        self.assertEqual(self.fh.split_calls(), [])
+
     def test_overflow_keeps_agents_alive(self):
         p = self.pilot8()
         self.assertEqual(sorted(self.fh._leaves(self.fh.tabs[self.tid()]["root"])), sorted(p.values()))
