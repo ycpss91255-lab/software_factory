@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
 import wtlayout  # noqa: E402
 
@@ -355,7 +356,7 @@ def render_comment(issue, pr, head_sha, result, ws):
              "blockers": [f"{r['kind']} {_rel(str(r['name']), ws)} 清理失敗" for r in failed],
              "next": "人工處理未清理項目後關閉 issue" if (failed or result["skipped"]) else "關閉 issue",
              "task_hash": f"cleanup-i{issue}-pr{pr}" if pr else f"cleanup-i{issue}-nopr"}
-    return handoff.render("\n".join(lines), block)
+    return herdr_drive.redact(handoff.render("\n".join(lines), block))
 
 
 def collect(run, machine=None):
