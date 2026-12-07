@@ -56,3 +56,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_non_lead_author(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(author="bld")), 1)
+
+    def test_rejects_wrong_label(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(label="needs-decision")), 1)
