@@ -324,7 +324,7 @@ def _rel(text, ws):
 def render_comment(issue, pr, head_sha, result, ws):
     lines = [f"workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
-             "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔"}
+             "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔", "herdr_list": "herdr 清單查詢"}
     failed = [r for r in result["results"] if r["status"] == "failed"]
     for kind, title in names.items():
         rs = [r for r in result["results"] if r["kind"] == kind and r["status"] != "failed"]
@@ -359,13 +359,23 @@ def render_comment(issue, pr, head_sha, result, ws):
     return herdr_drive.redact(handoff.render("\n".join(lines), block))
 
 
+class HerdrListError(RuntimeError):
+    pass
+
+
+def _listing(run, h, kind, key):
+    rc, out = run(h + [kind, "list"])
+    if rc != 0:
+        raise HerdrListError(f"herdr {kind} list 失敗（結束碼 {rc}）：{out.strip()[:120]}")
+    try:
+        return json.loads(out)["result"][key]
+    except (ValueError, KeyError, TypeError):
+        raise HerdrListError(f"herdr {kind} list 輸出無法解析：{out.strip()[:120]}") from None
+
+
 def collect(run, machine=None):
     h = _herdr(machine)
-    rc, out = run(h + ["agent", "list"])
-    agents = json.loads(out)["result"]["agents"] if rc == 0 else []
-    rc, out = run(h + ["tab", "list"])
-    tabs = json.loads(out)["result"]["tabs"] if rc == 0 else []
-    return agents, tabs
+    return _listing(run, h, "agent", "agents"), _listing(run, h, "tab", "tabs")
 
 
 def _run(cmd, env=None, timeout=120, stdout_only=False):
@@ -429,7 +439,11 @@ def main(argv=None):
                 if a.closed_unmerged and pr["state"] in ("CLOSED", "NONE") else ())
     merged_problems = (merge_problems(a.ws, a.branch, pr, lambda c: _run(c, env=env), fast_forward=a.execute)
                        if pr["state"] == "MERGED" and a.phase != "agents" else ())
-    agents, tabs = collect(_json_run, a.machine)
+    try:
+        agents, tabs = collect(_json_run, a.machine)
+        list_error = ""
+    except HerdrListError as e:
+        agents, tabs, list_error = [], [], str(e)
     files = sorted(os.listdir(a.box)) if a.box and os.path.isdir(a.box) else []
     tmp = os.path.join(a.box, "tmp") if a.box else None
     tmp_files = sorted(os.listdir(tmp)) if tmp and os.path.isdir(tmp) else []
@@ -440,6 +454,9 @@ def main(argv=None):
         print(json.dumps(p, ensure_ascii=False))
         return 1
     result = execute(p, _step_run, dry_run=not a.execute)
+    if list_error and a.phase != "rest":
+        result["results"].append({"kind": "herdr_list", "id": "herdr", "name": "agent／tab 清單", "status": "failed",
+                                  "output": f"{list_error}；無法確認 tab 內有哪些 agent，未關閉任何 tab 或 pane"})
     if a.execute and a.phase == "agents" and a.agents_result:
         with open(a.agents_result, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False)
