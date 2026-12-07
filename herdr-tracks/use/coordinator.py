@@ -41,14 +41,20 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import lead
     import team_layout
     cwd = lead.require_src_cwd(cwd)
-    pane = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
-                                   machine=machine, cwd=cwd, run=run)["pane_id"]
+    got = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
+                                  machine=machine, cwd=cwd, run=run)
+    pane = got["pane_id"]
     extra = ["--", *herdr_drive.NO_SUGGEST_ARGS] if kind == "claude" and not machine else []
     def call(*args):
         rc, out = run(_h(machine, args))
         return {"error": out} if rc else {}
     herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
-    run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000", *extra]))
+    def start():
+        rc, out = run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000",
+                                   *extra]))
+        if rc:
+            raise RuntimeError(f"herdr agent start {lead_name(n)} 失敗：{out}")
+    herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
     if "waiting" in sent:
