@@ -1,4 +1,5 @@
 import io
+import re
 import unittest
 
 from init_helpers import WsCase, init
@@ -44,7 +45,7 @@ def blocks(text, names):
     lines = text.splitlines()
     out, cur = {}, None
     for ln in lines:
-        hit = [n for n in names if f" {n} " in f" {ln} " or f"[{n}]" in ln]
+        hit = [n for n in names if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", ln)]
         if hit:
             cur = hit[0]
             out.setdefault(cur, []).append(ln)
@@ -106,6 +107,51 @@ class ItemByItemTest(WsCase):
             self.assertLessEqual(len(got[name]), 2, (name, got[name]))
         self.assertIn("i456 tail", "\n".join(got["i456-multi"]))
         self.assertLessEqual(len(preview.strip("\n").splitlines()), 1 + 2 * 2 + 2 + 1, preview)
+
+
+QC = guided.Question("i456-qc", "i456_key_c", "i456 prompt C", "i456 help C", label)
+
+
+class PendingListTest(WsCase):
+    def rows(self):
+        reg = [guided.question_item("i456-ask-a", 1, [QA, QB], "i456 why ask a?"),
+               guided.question_item("i456-ask-c", 1, [QC], "i456 why ask c?")]
+        return guided.pending_list(self.ws, self.home, reg)
+
+    def text(self):
+        return guided.render_pending(self.ws, self.rows(), "i456-cmd")
+
+    def test_every_pending_question_takes_at_most_two_lines(self):
+        rows, text = self.rows(), self.text()
+        self.assertEqual(len(rows), 3)
+        got = blocks(text, [r["id"] for r in rows])
+        for r in rows:
+            self.assertIn(r["id"], got, text)
+            self.assertLessEqual(len(got[r["id"]]), 2, (r["id"], got[r["id"]]))
+        self.assertLessEqual(len(text.splitlines()), 2 + 2 * len(rows), text)
+
+    def test_each_question_keeps_prompt_default_and_path_without_the_rule(self):
+        rows, text = self.rows(), self.text()
+        got = blocks(text, [r["id"] for r in rows])
+        for r in rows:
+            self.assertIn(r["id"], got, text)
+            joined = "\n".join(got[r["id"]])
+            self.assertIn(r["prompt"], joined)
+            self.assertIn(r["path"], joined)
+            if r["default"] is not None:
+                self.assertIn(f"[{r['default']}]", joined)
+        self.assertNotIn("i456 help", text)
+        self.assertEqual(text.count("i456-cmd"), 1)
+
+    def test_no_explanation_is_repeated_on_every_question(self):
+        rows, text = self.rows(), self.text()
+        got = blocks(text, [r["id"] for r in rows])
+        for r in rows:
+            self.assertIn(r["id"], got, text)
+            rest = "\n".join(got[r["id"]])
+            for v in (r["item"], r["id"], r["prompt"], r["path"], r["default"] or ""):
+                rest = rest.replace(v, "", 1) if v else rest
+            self.assertLessEqual(len(rest.strip()), 12, (r["id"], rest))
 
 
 if __name__ == "__main__":
