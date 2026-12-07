@@ -273,6 +273,12 @@ class LeadIO:
                 for c in data if isinstance(c, dict)] if isinstance(data, list) else []
 
     def _issue_prs(self, issue):
+        return [p for p in self._branch_prs(issue) if p.get("number") not in self.ignore_prs]
+
+    def ignored_on_branch(self, issue):
+        return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
+
+    def _branch_prs(self, issue):
         head = ["--head", self.branch] if self.branch else []
         _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
                           "--json", "number,state,body,headRefOid,headRefName")
@@ -280,7 +286,7 @@ class LeadIO:
         hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
         if self.branch:
             hits = [p for p in hits if p.get("headRefName") == self.branch]
-        return [p for p in hits if p.get("number") not in self.ignore_prs]
+        return hits
 
     def pr_state(self, issue):
         hits = self._issue_prs(issue)
@@ -298,7 +304,7 @@ class LeadIO:
             raise GhError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
         if n in ignored_prs(self.issue_comments(issue)):
             return
-        body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作，改以目前的分支重做。\n\n"
+        body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作；新一輪改用下一個分支（`-r<k>`）重做，不重用遠端仍保留舊提交的同名分支。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
         self.comment(issue, body)
 
