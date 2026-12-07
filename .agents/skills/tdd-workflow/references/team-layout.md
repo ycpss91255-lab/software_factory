@@ -40,7 +40,7 @@ i<n> tab（54 行）
 | 額外槽位 | 同角色多實例（例如不同輪次或並行的 tester）以 `<角色>#<序號>` 往下追加在最底，不重排既有 pane；`--instance <序號>` 指定 |
 | 數量 | 右側不限；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
 | 最低高度 | 每個 worker pane 至少 16 行（#522）。每欄容量 = lead 高度（即 tab 高度）// 16；worker 數不超過容量時維持單欄，超過時欄數 = ⌈worker 數 / 容量⌉，依 `column` 順序由左而右、由上而下填（閱讀順序 = `column` 順序）；lead 保留 `--ratio` 的寬度，worker 欄等寬、欄內等高 |
-| 最小欄寬 | 每個 worker 欄至少 60 寬（rect，#531）。切分前估算欄寬 =（tab 總寬 − round(lead 比例 × tab 總寬)）// 欄數，lead 比例取位置表的 `ratio`（第一個 worker 用 `--ratio`）。不足時自動縮窄 lead（#531，coordinator 在 PR #543 的要求）：lead 寬 = tab 總寬 − 欄數 × 每欄需求，新比例寫回位置表的 `ratio`，以 `pane resize` 調整，不移動 pane；多欄時每欄需求 62（`pane resize` 調整邊界時每條容許 ±1 欄誤差，一欄夾在兩條邊界之間），單欄 61。lead 下限 40（`MIN_LEAD_COLS`，另留 1 欄誤差）：lead 是 claude，以 `--permission-mode auto` 啟動，不出核准提示，只需容納輸入框與狀態列（未另行實測）。既有的窄 team 在下一次 `ensure`（含位置已存在的呼叫與 retire 後重啟）時依現有欄數重新平衡；agent 已存在時 `herdr_drive` 不呼叫 `ensure`，改呼叫 `team_layout.rebalance`（只 `pane resize`，不建立、關閉或移動 pane），所以每次重跑 `lead_run` 都會讓既有 team 套用欄寬規則（#545）。lead 縮到下限仍放不下時不切任何 pane，原因（含 tab 寬）寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機後重試 |
+| 最小欄寬 | 每個 worker 欄至少 60 寬（rect，#531）。切分前估算欄寬 =（tab 總寬 − round(lead 比例 × tab 總寬)）// 欄數，lead 比例取位置表的 `ratio`（第一個 worker 用 `--ratio`）。不足時自動縮窄 lead（#531，coordinator 在 PR #543 的要求）：lead 寬 = tab 總寬 − 欄數 × 每欄需求，新比例寫回位置表的 `ratio`，以 `pane resize` 調整，不移動 pane；多欄時每欄需求 62（`pane resize` 調整邊界時每條容許 ±1 欄誤差，一欄夾在兩條邊界之間），單欄 61。lead 下限 40（`MIN_LEAD_COLS`，另留 1 欄誤差）：lead 是 claude，以 `--permission-mode auto` 啟動，不出核准提示，只需容納輸入框與狀態列（未另行實測）。既有的窄 team 在下一次 `ensure`（含位置已存在的呼叫與 retire 後重啟）時依現有欄數重新平衡；agent 已存在時 `herdr_drive` 不呼叫 `ensure`，改呼叫 `team_layout.rebalance`（只 `pane resize`，不建立、關閉或移動 pane），所以每次重跑 `lead_run` 都會讓既有 team 套用欄寬規則（#545）。lead 縮到下限仍放不下時，先收掉位置表 `finished` 內已完成的位置再重算（#566，見「位置表」）；仍放不下才不切任何 pane，原因（含 tab 寬）寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機後重試 |
 | 太矮 | tab 矮於 16 行（連一個 worker 都放不下）時不切任何 pane，原因寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機後重試 |
 | 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；單欄時每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高。多欄時新欄一律由 lead 向右切（lead 是唯一佔滿高度的 pane），欄內不足的格往下切，再以 `pane swap` 把各 agent 移到目標格、關掉多出的空 pane（不關任何既有 agent pane），最後以 `pane resize` 調整等高等寬 |
 | 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 forge 上出現上報標籤（被擋或需要決定，coordinator 以 `status --refresh` 讀到）時才提示該 tab |
@@ -48,10 +48,11 @@ i<n> tab（54 行）
 | 範圍 | 只處理 `i<n>` 命名的 tab；其他 tab（例如 worktool、seggpt、使用者自己的 tab）不動 |
 
 ## 位置表
-`<box>/team-<n>.layout.json`（`<box>` 預設 `<ws>/.box`）記錄 `slots`（角色 key 對 pane id）、`column`（右側由上到下的順序）、`tab_id`、`machine`、`ratio`、`research`。
+`<box>/team-<n>.layout.json`（`<box>` 預設 `<ws>/.box`）記錄 `slots`（角色 key 對 pane id）、`column`（右側由上到下的順序）、`tab_id`、`machine`、`ratio`、`research`，以及 `finished`（已完成、可收掉的位置，#566）。
 
 - `ensure_slot(tab, role)`：該位置的 pane 還在就直接回傳（冪等，不重複切）；沒有就依 `column` 順序補在原位。
 - 每輪重啟（#247）：reviewer-spec、reviewer-standards、tester 每輪都是全新 agent，builder 沿用。`round_restart.start_round` 先 `retire_slot` 關掉舊 pane（並依 pane id 關掉殘留的 agent、驗證無殘留；關不掉重試一次，仍失敗不派工並上報 `needs-coordinator`，#367），再由 `herdr_drive` 的 `ensure_slot` 依 `column` 順序補回同一個位置，位置表順序不變（builder、tester、reviewer-spec、reviewer-standards）。不重用舊 pane、不在舊 pane 重新 start（舊 pane 的 agent 帶著上一輪對話）。
+- 已完成的位置（#566）：位置表的 `finished` 列出步驟已完成、本輪不會再用的位置（lead、builder 永不列入）。`retire_finished(tab, box, keys, names=())` 把 keys 標為已完成並立即關掉 pane、自 `slots`／`column` 移除，names 為不在位置表的同名 agent（依名稱關 pane）；`ensure_slot` 欄寬不足時也先收掉 `finished` 內的位置再重算，空間足夠時不動。agent 狀態為 `blocked`（等人處理）的不收、留在 `finished`；每次收掉或不收都寫入 `<box>/team-<n>.layout.log`。狀態檔與結果檔不刪（`herdr_drive` 以結果檔快取，收掉的 agent 重跑仍回傳原結果、不重開 pane）。`lead_run` 以它收寫測試的 tester（`tester#2` 起），時機見 `lead.md`。184×54 的 tab 原本在 Pilot A（#395）累積 tester#2–#5、builder、reviewer-spec 後放不下 reviewer-standards，Pilot B（#391）累積 tester#2–#3 與一輪 reviewer 後放不下 tester#4。
 - pane 自己消失：下次 `ensure` 依表補回原順序。補在最上方時，herdr 只能向右、向下切，所以先切在最上方 pane 之下再 `pane swap`。
 - 位置表損毀、結構不合或不存在：不信任它，從 herdr 現況重建（agent 名稱 `i<n>-<cli>-<role>` 對到角色；沒有 agent 時 lead 取最左上的 pane），並把原因寫入 `<box>/team-<n>.layout.log`，回傳的 `warnings` 也會帶出。
 - tab 已不存在：舊表作廢，重建 tab。lead 位消失（但 tab 還在）不自動重建，回報錯誤給人處理。

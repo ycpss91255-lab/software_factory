@@ -386,6 +386,79 @@ def rebalance(tab, box, *, workspace=None, machine=None, run=None):
     return True
 
 
+KEEP = (LEAD, "builder")
+BLOCKED = "blocked"
+
+
+def _finished(t):
+    f = t.get("finished")
+    return [k for k in f if isinstance(k, str) and k in t["slots"] and k not in KEEP] if isinstance(f, list) else []
+
+
+def _retire_finished(h, t, box, n, tab_id, names=()):
+    keys = _finished(t)
+    wanted = set(names)
+    if not keys and not wanted:
+        return []
+    agents = h.agents(tab_id)
+    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED}
+    out, closed = [], set()
+    for k in keys:
+        pane = t["slots"][k]
+        if pane in blocked:
+            record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {BLOCKED}（等待處理），不收")
+            continue
+        try:
+            h.close(pane)
+        except TeamLayoutError as e:
+            record(box, n, f"{k}（pane {pane}）已完成但關閉失敗，不收：{e}")
+            continue
+        del t["slots"][k]
+        t["column"] = [c for c in t["column"] if c != k]
+        closed.add(pane)
+        out.append(k)
+        record(box, n, f"收掉已完成的 {k}（pane {pane}）；狀態檔與結果檔保留")
+    held = set(t["slots"].values())
+    for a in agents:
+        pane = a.get("pane_id")
+        if a.get("name") not in wanted or not pane or pane in held or pane in closed:
+            continue
+        if pane in blocked:
+            record(box, n, f"已完成的 {a['name']}（pane {pane}）agent 狀態為 {BLOCKED}（等待處理），不收")
+            continue
+        try:
+            h.close(pane)
+        except TeamLayoutError as e:
+            record(box, n, f"已完成的 {a['name']}（pane {pane}）關閉失敗：{e}")
+            continue
+        out.append(a["name"])
+        record(box, n, f"收掉已完成的 {a['name']}（pane {pane}，不在位置表）")
+    t["finished"] = _finished(t)
+    return out
+
+
+def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None):
+    n = issue_of_label(tab)
+    if n is None:
+        raise TeamLayoutError(f"只處理 `i<n>` 命名的 tab：{tab!r}")
+    t, _ = load_table(box, n)
+    if not t:
+        return []
+    h = Herdr(run, machine, workspace)
+    tab_id = h.find_tab(n)
+    if tab_id is None or tab_id != t.get("tab_id"):
+        return []
+    live = set(h.tab_panes(tab_id))
+    for k in [k for k, p in t["slots"].items() if p not in live and k != LEAD]:
+        del t["slots"][k]
+    t["column"] = [k for k in t["column"] if k in t["slots"]]
+    marks = [k for k in keys if k in t["slots"] and k not in KEEP]
+    t["finished"] = list(dict.fromkeys(_finished(t) + marks))
+    out = _retire_finished(h, t, box, n, tab_id, names)
+    save_table(box, n, t)
+    return out
+
+
 def _refuse(box, n, msg):
     record(box, n, msg)
     raise TeamLayoutError(msg)
@@ -468,8 +541,14 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     tab_w = _tab_width(rects)
     lead_ratio = t.get("ratio", ratio) if column else ratio
     fitted = fit_ratio(tab_w, lead_ratio, ncols)
+    if fitted is None and _finished(t):
+        retired = _retire_finished(h, t, box, n, tab_id)
+        save_table(box, n, t)
+        if retired:
+            return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
+                               env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn)
     if fitted is None:
-        col_w = (tab_w - round(lead_ratio * tab_w)) // ncols
+        col_w =(tab_w - round(lead_ratio * tab_w)) // ncols
         _refuse(box, n, f"i{n} tab 寬 {tab_w}，worker 欄寬只有 {col_w}（{ncols} 欄），lead 縮到下限 {MIN_LEAD_COLS} "
                         f"後每欄仍低於下限 {MIN_COLS}，核准提示會折行並被收合；{key} 未建立，請放大終端機後重試")
     current = columns_of(rects, [t["slots"][k] for k in column])
