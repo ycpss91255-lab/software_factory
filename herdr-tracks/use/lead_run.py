@@ -815,7 +815,18 @@ class Runner:
         task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
+    def retire_writers(self, upto):
+        done = [st for c in range(1, upto + 1) for st in self.writer_steps(c)]
+        if not done:
+            return
+        try:
+            team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", st["instance"]) for st in done],
+                                        names=[st["name"] for st in done], workspace=self.workspace, run=self.herdr_run)
+        except team_layout.TeamLayoutError as e:
+            print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
+
     def _writers(self, cycle=1, feedback=None):
+        self.retire_writers(cycle - 1)
         prev = None
         for st in self.writer_steps(cycle):
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
@@ -827,6 +838,7 @@ class Runner:
             prev = st["name"]
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
+        self.retire_writers(cycle)
 
     def writer_feedback(self):
         fb = round_restart.read_state(self.box, self.n).get("writer_feedback")
@@ -969,6 +981,8 @@ class Runner:
                 self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
+            elif self.writes_red() and self.ctx.get("tests_written"):
+                self.retire_writers(self.ctx.get("writer_cycle", 1))
             if not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
