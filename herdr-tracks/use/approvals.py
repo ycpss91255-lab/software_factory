@@ -365,7 +365,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
     except Exception:  # noqa: BLE001
         return None
     if not nb:
-        return None
+        return then() if then else None
     before = _ratios(lay)
     after = before
     try:
