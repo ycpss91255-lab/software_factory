@@ -164,6 +164,22 @@ class RerunTest(unittest.TestCase):
         self.assertEqual([n for n in names(d2) if "test-writer" in n], [])
         self.assertEqual(d2.tasks["i7-codex-builder"][0], d1.tasks["i7-codex-builder"][1])
 
+    def test_rerun_after_an_interrupted_second_writer_cycle_resumes_that_cycle(self):
+        running = (5, {"status": "running", "agent_status": "working"})
+        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+        d1 = FakeDrive()
+        d1.on("test-writer-r3", running)
+        d1.on("test-writer", ok(WROTE))
+        d1.on("builder", wrong)
+        r1, _ = self.runner(d1)
+        self.verify_with_spy(r1)
+        r2, d2 = self.runner(chain_drive(builder=[running]))
+        self.verify_with_spy(r2)
+        self.assertEqual([n for n in names(d2) if "test-writer" in n],
+                         ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4"])
+        self.assertEqual(d2.tasks["i7-codex-test-writer-r3"][0], d1.tasks["i7-codex-test-writer-r3"][0])
+        self.assertIn("缺 CLI 正向案例", d2.tasks["i7-codex-test-writer-r3"][0])
+
 
 class AcceptanceTesterTest(unittest.TestCase):
     def setUp(self):
