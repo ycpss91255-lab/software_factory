@@ -102,6 +102,21 @@ class WorktreeAddTest(WsCase):
         self.assertIn("落後", p.stderr)
         self.assertFalse(os.path.exists(self.wt("2", "a")))
 
+    def test_local_base_behind_remote_builds_from_origin_tip(self):
+        local = git(self.src, "rev-parse", "main").stdout.strip()
+        self.advance_remote()
+        p = self.script("worktree-add.sh", self.ws, "fix/2-a")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        path = self.wt("2", "a")
+        self.assertEqual(p.stdout.strip(), path)
+        tip = git(self.src, "rev-parse", "origin/main").stdout.strip()
+        self.assertNotEqual(tip, local)
+        self.assertEqual(git(path, "rev-parse", "HEAD").stdout.strip(), tip)
+        self.assertIn("落後", p.stderr)
+        self.assertIn("origin/main", p.stderr)
+        self.assertNotEqual(git(path, "rev-parse", "--abbrev-ref", "fix/2-a@{upstream}", check=False).returncode, 0)
+        self.assertEqual(git(self.src, "rev-parse", "main").stdout.strip(), local)
+
     def test_dir_name_override_is_refused(self):
         p = self.script("worktree-add.sh", self.ws, "fix/9-a", env={"WT_DIR_NAME": "wt"})
         self.assertEqual(p.returncode, 4)
