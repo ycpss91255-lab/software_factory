@@ -240,6 +240,26 @@ def gate_red_author(pr, cfg):
                 "；".join(errs) or "紅燈由 test_writer 帳號提交，其餘由 builder 帳號提交")
 
 
+def _red_locked(pr):
+    cl = _commit_lint()
+    return {f["path"] for c in _own_commits(pr) if cl.kind(_full(c)) == "red" for f in c.get("files", [])}
+
+
+def _merge_red_touches(pr, locked):
+    return [(c, f["path"]) for c in pr.get("commits", []) if is_merge(c)
+            for f in c.get("files", []) if f["path"] in locked]
+
+
+def warn_merge_overlap(pr, cfg):
+    if not cfg.get("require_red", True) or not any(cfg.get("test_writer_accounts") or ()):
+        return _res("merge_red_test_overlap", "warn", "skip", "不檢查紅燈測試檔")
+    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, _red_locked(pr))
+                  if p in set(c.get("base_files") or ())})
+    return _res("merge_red_test_overlap", "warn", "warn" if hit else "pass",
+                ("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
+                if hit else "merge commit 沒有改到紅燈測試檔")
+
+
 def gate_builder_tests(pr, cfg):
     if not cfg.get("require_red", True):
         return _res("builder_no_red_test_change", "gate", "skip", NO_RED)
@@ -248,9 +268,11 @@ def gate_builder_tests(pr, cfg):
     cl = _commit_lint()
     own = _own_commits(pr)
     reds = [c for c in own if cl.kind(_full(c)) == "red"]
-    locked = {f["path"] for c in reds for f in c.get("files", [])}
+    locked = _red_locked(pr)
     bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
-                  for f in c.get("files", []) if f["path"] in locked})
+                  for f in c.get("files", []) if f["path"] in locked}
+                 | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
+                    if p not in set(c.get("base_files") or ())})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
 
@@ -356,7 +378,7 @@ def evaluate(pr, config=None):
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
-    return gates + [warn_evidence_in_description(pr)] + warnings(pr, cfg)
+    return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)
 
 
 def exit_code(results):
