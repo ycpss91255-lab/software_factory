@@ -67,8 +67,8 @@ class MajorEscalatesTest(Base):
         ("builder", TOK + "gh repo edit --visibility public", "repo_settings"),
         ("builder", TOK + "gh release delete v1 -y", "remote_delete"),
         ("lead", f"git -C {{wt}} push origin --delete feat/1-x", "remote_delete"),
-        ("builder", TOK + "gh issue comment 3 -R other/repo -b hi", "external_repo"),
-        ("builder", TOK + "gh pr comment 3 --repo=other/repo -b hi", "external_repo"),
+        ("builder", TOK + "gh issue comment 3 -R other/repo --body-file b.md", "external_repo"),
+        ("builder", TOK + "gh pr comment 3 --repo=other/repo --body-file b.md", "external_repo"),
         ("builder", "npm publish", "spend_credentials"),
         ("builder", "ssh-keygen -t ed25519", "spend_credentials"),
         ("builder", "sudo touch x", "system"),
@@ -94,7 +94,7 @@ class MajorEscalatesTest(Base):
             self.assertIn(f"`{rid}`", doc, f"boundaries.md 要列出重大清單 {rid}")
 
     def test_same_repo_comment_still_allowed(self):
-        self.assertEqual(self.cls(TOK + f"gh issue comment 3 -R {REPO} -b hi")["verdict"], "allow")
+        self.assertEqual(self.cls(TOK + f"gh issue comment 3 -R {REPO} --body-file b.md")["verdict"], "allow")
 
 
 class NonMajorDeniedTest(Base):
@@ -267,7 +267,7 @@ class WiringTest(unittest.TestCase):
             rc = approvals.main(["handle", "--agent", "i7-codex-builder", "--kind", "codex", "--role", "builder",
                                  "--worktree", tmp, "--ws", tmp, "--box", tmp, "--cwd", tmp, "--repo", REPO,
                                  "--audit-file", os.path.join(tmp, "a.jsonl")],
-                                herdr=FakeHerdr(CODEX_SCREEN.format(cmd=TOK + "gh pr comment 1 -R x/y -b z")))
+                                herdr=FakeHerdr(CODEX_SCREEN.format(cmd=TOK + "gh pr comment 1 -R x/y --body-file z.md")))
         self.assertEqual(rc, 3, out.getvalue())
 
 

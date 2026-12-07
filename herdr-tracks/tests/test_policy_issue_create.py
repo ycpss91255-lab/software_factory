@@ -56,7 +56,7 @@ class IssueCreateTest(unittest.TestCase):
     def test_other_gh_writes_not_affected(self):
         for role in ("builder", "lead", "tester", "reviewer"):
             for cmd in ("gh pr create --title t --body-file b.md", "gh issue comment 5 --body-file b.md",
-                        "gh pr comment 3 -b ok", "gh issue view 5", "gh issue list"):
+                        "gh pr comment 3 --body-file b.md", "gh issue view 5", "gh issue list"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.d(cmd, role)[0], "allow")
 

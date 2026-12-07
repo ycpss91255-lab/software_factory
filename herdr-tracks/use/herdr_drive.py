@@ -371,9 +371,13 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
 
 
 def submit_message(task_ref, schema_ref, result_ref, extra=""):
+    comment_ref = re.sub(r"\.result\.json$", ".comment.md", result_ref)
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
-            f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
+            f"必須符合 JSON Schema {schema_ref}。"
+            f"GitHub 留言、review 與開 PR 時要送出的文字，先以同樣的方式存成 {comment_ref}，"
+            f"再以 --body-file {comment_ref} 送出（路徑照抄字面值）；不得用 --body／-b 或 stdin 帶行內文字（政策拒絕，#530）。"
+            f"{extra}最後只回覆 DONE。")
 
 
 def issue_from_tab(label):

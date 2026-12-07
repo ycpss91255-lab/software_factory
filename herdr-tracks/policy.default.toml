@@ -41,6 +41,11 @@ reason = "不得編輯 issue／PR 的內文或標題；寫錯就關閉另開，�
 [[commands.deny]]
 pattern = '\bgh\s+(?:issue|pr)\s+comment\b.*--(?:edit|delete)-last\b'
 reason = "不得編輯或刪除留言；補充用新的留言"
+# ---- 內文一律帶檔（#530）：行內 --body／-b 或 stdin 的多行內文會讓 codex 核准提示收合到讀不到 ----
+[[commands.deny]]
+pattern = '''(?s)\bgh\s+(?:(?:issue|pr)\s+(?:comment|create)|pr\s+review)\b.*?\s["']?(?:--body(?:[=\s"']|$)|-[acdefrw]*b|(?:--body-file(?:=|\s+)|-[acdefrw]*F\s*)["']?-(?:[\s"']|$))'''
+reason = "不得以行內 --body／-b（或 --body-file -、-F - 從 stdin）送留言、review 或 PR／issue 描述：多行內文會讓核准提示收合到讀不到（#530）。請用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Write）把要送出的文字存成派工訊息指定的留言檔 <box>/<agent>.<hash>.comment.md，再以 --body-file <字面路徑> 送出"
+roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"]
 [[commands.deny]]
 pattern = '\bgh\s+api\b(?=.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE)\b)(?=.*(?:issues|pulls|comments|reviews))'
 reason = "不得編輯或刪除 issue、PR 內文與標題及留言（gh api 的 PATCH／PUT／DELETE）"

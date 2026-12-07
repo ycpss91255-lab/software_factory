@@ -71,7 +71,7 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
-        if not (writer or uncovered.own_result(ctx, real)):
+        if not (writer or uncovered.own_result(ctx, real) or uncovered.own_result(ctx, real, "comment.md")):
             return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if uncovered.control_file(ctx, real):
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
@@ -222,13 +222,22 @@ def _balanced_head(text):
     return ""
 
 
+def _quote_head(text):
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] in "'\"":
+            head = text[:i].strip()
+            if head and policy._scan(policy._mask_data(head))[1]:
+                return head
+    return ""
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "trust":
         return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
     if t == "command" and prompt.get("collapsed"):
-        head = _balanced_head(prompt.get("visible") or "")
-        if head:
+        visible = prompt.get("visible") or ""
+        for head in dict.fromkeys(h for h in (_balanced_head(visible), _quote_head(visible)) if h):
             r = uncovered.classify(pol, role, head, ctx, cwd)
             if r["verdict"] == "deny" and r["rule"] == "policy":
                 return "reject", r["reason"] or "政策禁止", "policy", "policy"

@@ -79,12 +79,12 @@ def round_hash(box, agent):
     return h if isinstance(h, str) and _HASH.fullmatch(h) else None
 
 
-def own_result(ctx, real):
+def own_result(ctx, real, suffix="result.json"):
     agent, h = ctx.get("agent"), ctx.get("result_hash")
     if not (ctx.get("box") and isinstance(agent, str) and agent and "/" not in agent
             and os.sep not in agent and isinstance(h, str) and _HASH.fullmatch(h)):
         return False
-    if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.result.json"):
+    if real != os.path.join(policy._real(ctx["box"]), f"{agent}.{h}.{suffix}"):
         return False
     try:
         return os.stat(real).st_nlink <= 1
