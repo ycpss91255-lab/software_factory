@@ -34,6 +34,7 @@
 - **不經輸入框（#368，程式強制）：** 任何程式都不對 coordinator 名稱組 `agent prompt`；原始碼掃描擋下（名稱經變數轉手也追得到）。
 - **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；另有 `issue list`（`decisions.py lookup` 查已決議內容，#377）；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
+  - **只認本輪的完成回報（#517）：** `<box>/lead-<n>.state.json` 記有本輪分支（#504 換到 `-r<k>` 開新一輪時寫入）時，完成回報帶的 PR 須以 `pr view --json headRefName` 確認 head 分支等於本輪分支才算完成；上一輪 PR 的回報不算，避免進行中的新一輪被關閉。回報沒有 PR、issue 已關閉、或沒有本輪分支（第一輪、`status`／`watch` 沒給 `--box` 也沒給 `--ws`）時照舊。
   - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
 - **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔（例如 #371 之前派工的舊狀態檔）時，`status --refresh`、`watch`、看板在標準錯誤列出這些 issue 並提示加 `--config`；建立失敗也只警告；兩者都不讀 forge、不判完成。最終交接留言的判斷與 lead_run 的續跑共用 `handoff.is_final`。
