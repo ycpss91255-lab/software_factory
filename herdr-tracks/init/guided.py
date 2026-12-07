@@ -258,11 +258,9 @@ def render_pending(ws, rows, command=None):
         return tr("guided.no_pending")
     lines = [tr("guided.pending_header", n=len(rows))]
     for r in rows:
-        lines.append(f"- [{r['item']}] {r['id']}: {r['prompt']}")
-        lines.append("    " + tr("guided.help", help=r['help']))
-        if r["default"] is not None:
-            lines.append("    " + tr("guided.pending_default", default=r['default']))
-        lines.append("    " + tr("guided.pending_path", path=r['path']))
+        default = tr("guided.ask_default", default=r["default"]) if r["default"] is not None else ""
+        lines.append(tr("guided.pending_row", item=r["item"], id=r["id"], prompt=r["prompt"], default=default,
+                        path=r["path"]))
     lines.append(tr("guided.pending_footer", command=command or answer_command(ws)))
     return "\n".join(lines)
 
