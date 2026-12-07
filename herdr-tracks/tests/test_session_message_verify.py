@@ -59,3 +59,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_wrong_label(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(label="needs-decision")), 1)
+
+    def test_rejects_invalid_recipient(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}", recipient="i8-claude-lead"), 1)
