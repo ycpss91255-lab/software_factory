@@ -50,3 +50,6 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_foreign_comment(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT.replace('/issues/7', '/issues/8')}"), 1)
+
+    def test_rejects_unlisted_comment(self):
+        self.assertEqual(self.verify(f"needs-info #7 {CMT}", forge=ForgeRead(comment_url=CMT.replace("123", "124"))), 1)
