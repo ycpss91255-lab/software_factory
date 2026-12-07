@@ -243,8 +243,8 @@ def gate_builder_tests(pr, cfg):
     own = _own_commits(pr)
     reds = [c for c in own if cl.kind(_full(c)) == "red"]
     locked = {f["path"] for c in reds for f in c.get("files", [])}
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
-                  for f in c.get("files", []) if f["path"] in locked})
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if c not in reds
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
 
