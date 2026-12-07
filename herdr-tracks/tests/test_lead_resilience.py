@@ -140,6 +140,27 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertIn(("label", "ready-for-human"), io.log)
         self.assertTrue(res["report"].startswith("ready-for-human"))
 
+    def test_home_path_in_question_is_masked_and_reason_kept(self):
+        io = FakeIO([{"blocker": "路徑 " + HOME_PATH + "/secret 不存在"}])
+        res = lead.run_issue(7, io)
+        self.assertEqual(res["status"], "blocked")
+        body = io.comments[0]
+        self.assertNotIn(HOME_PATH, body)
+        self.assertIn("問題：路徑 ~/secret 不存在", body)
+        self.assertNotIn("泛用訊息", body)
+
+    def test_home_path_in_options_is_masked_and_reason_kept(self):
+        opts = [{"name": "改設定", "impact": "要動 " + HOME_PATH + "/cfg.toml"}, "維持現狀"]
+        io = FakeIO([decision("scope_change", "要不要改 " + HOME_PATH + "/cfg.toml", opts,
+                              "建議改 " + HOME_PATH + "/cfg.toml")])
+        res = lead.run_issue(7, io)
+        self.assertEqual(res["status"], "needs-decision")
+        body = io.comments[0]
+        self.assertNotIn(HOME_PATH, body)
+        self.assertIn("問題：要不要改 ~/cfg.toml", body)
+        self.assertIn("- 改設定：要動 ~/cfg.toml", body)
+        self.assertIn("建議：建議改 ~/cfg.toml", body)
+
     def test_failing_comment_does_not_stop_label(self):
         io = FakeIO([decision("seam_change")], fail={"comment"})
         res = lead.run_issue(7, io)
@@ -147,6 +168,49 @@ class RunIssueEscalationTest(unittest.TestCase):
         self.assertIn(("label", "needs-info"), io.log)
         self.assertFalse([x for x in io.log if isinstance(x, tuple) and x[0] == "notify"])
         self.assertIn("comment", res["incomplete"])
+
+
+class EscalationLocalRecordTest(unittest.TestCase):
+    TOKEN = "gh" + "p_" + "B" * 36
+    LAN = "10" + ".0.0.7"
+
+    def go(self, box):
+        io = FakeIO([{"blocker": "連不到 " + self.LAN + "（" + HOME_PATH + "/x）token " + self.TOKEN}])
+        if box:
+            io.box = box
+        err = _io.StringIO()
+        with redirect_stderr(err):
+            res = lead.run_issue(7, io)
+        return io, res, err.getvalue()
+
+    def test_residual_violation_keeps_original_on_stderr_and_local_record(self):
+        box = _paths.tmpdir()
+        io, res, err = self.go(box)
+        self.assertEqual(res["status"], "blocked")
+        self.assertEqual(len(io.comments), 1)
+        self.assertNotIn(self.LAN, io.comments[0])
+        self.assertNotIn(HOME_PATH, io.comments[0])
+        self.assertIn("連不到 " + self.LAN + "（" + HOME_PATH + "/x）", err)
+        with open(os.path.join(box, "escalation-7.jsonl"), encoding="utf-8") as f:
+            recs = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["issue"], 7)
+        self.assertIn("連不到 " + self.LAN + "（" + HOME_PATH + "/x）", recs[0]["escalation"]["question"])
+        self.assertIn("內網 IP", recs[0]["error"])
+        self.assertNotIn(self.TOKEN, err)
+        self.assertNotIn(self.TOKEN, json.dumps(recs, ensure_ascii=False))
+
+    def test_local_record_appends(self):
+        box = _paths.tmpdir()
+        self.go(box)
+        self.go(box)
+        with open(os.path.join(box, "escalation-7.jsonl"), encoding="utf-8") as f:
+            self.assertEqual(len([ln for ln in f if ln.strip()]), 2)
+
+    def test_without_box_original_still_goes_to_stderr(self):
+        io, res, err = self.go(None)
+        self.assertEqual(res["status"], "blocked")
+        self.assertIn("連不到 " + self.LAN, err)
 
 
 class RunIssueSafeTest(unittest.TestCase):
