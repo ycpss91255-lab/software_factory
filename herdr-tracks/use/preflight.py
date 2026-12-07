@@ -763,8 +763,19 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     return rows
 
 
+USAGE = "用法：preflight.py [<config.toml>]\n結束碼：0 = 全部通過；1 = 有未通過的項目；2 = 設定檔無法讀取"
+
+
 def main():
-    cfg = tomllib.load(open(sys.argv[1], "rb")) if len(sys.argv) > 1 else {}
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(USAGE)
+        sys.exit(0)
+    try:
+        cfg = tomllib.load(open(args[0], "rb")) if args else {}
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        print(f"設定檔無法讀取：{args[0]}（{e}）\n{USAGE}", file=sys.stderr)
+        sys.exit(2)
     rows = collect(cfg)
     w = max(len(r[1]) for r in rows)
     for ok, name, detail, fix in rows:
