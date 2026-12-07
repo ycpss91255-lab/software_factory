@@ -68,7 +68,7 @@ pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d
 reason = "工作角色只透過自己的 lead 溝通（交接留言與結果檔），不得執行 session_message.py（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["builder", "tester", "test_writer", "reviewer", "researcher"]
 [[commands.deny]]
-pattern = '^(?!python3?(?:\s+-I)?\s+herdr-tracks/use/session_message\.py\s+verify(?:\s|$))(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
+pattern = '^(?!python3?(?:\s+-I)?\s+(?:\S*/)?(?:herdr-tracks|herdr_tracks)/use/session_message\.py\s+verify(?:\s|$))(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
 reason = "coordinator 只可執行 session_message.py verify；寄件由 lead 執行（#395）"
 roles = ["coordinator"]
 [[commands.deny]]
