@@ -464,16 +464,36 @@ class BaseResolveTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_gh_lookup_when_not_in_config(self):
+        import tomllib
+        calls = []
+
         def run(cmd, timeout=15, env=None):
+            calls.append(cmd)
             if cmd[:3] == ["gh", "auth", "token"]:
                 return 0, "tok", ""
             return 0, "agent", ""
-        rc, out = self.go("", run=run)
-        self.assertEqual(rc, 0)
-        self.assertEqual(out["base"], "agent")
+        self.assertEqual(lead_run.resolve_base(None, tomllib.loads(self.CFG % ""), run), "agent")
+        self.assertEqual([c[:3] for c in calls], [["gh", "auth", "token"], ["gh", "repo", "view"]])
 
     def test_unresolvable_is_error_not_guess(self):
-        rc, out = self.go("", run=lambda *a, **k: (1, "", "boom"))
+        from unittest import mock
+        import use_check
+        import io as _io
+        from contextlib import redirect_stdout
+        tmp = _paths.tmpdir()
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+            f.write("{bad")
+        p = os.path.join(tmp, "c.toml")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(self.CFG % "")
+        buf = _io.StringIO()
+        with redirect_stdout(buf), mock.patch.object(use_check, "gh_logged_in", lambda acct, host: True):
+            complete_marker(tmp + "/p_ws")
+            rc = lead_run.main(["--config", p, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp],
+                               run=lambda *a, **k: (1, "", "boom"), home=home)
+        out = json.loads(buf.getvalue())
         self.assertEqual(rc, 1)
         self.assertIn("預設分支", out["error"])
         self.assertIn("--base", out["error"])
