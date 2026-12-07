@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import lead  # noqa: E402
 import round_restart  # noqa: E402
+from test_lead_io import FakeRun, mk  # noqa: E402
 from test_lead_resume import _block, _comment  # noqa: E402
 from test_lead_run import FakeIO, make  # noqa: E402
 
@@ -157,6 +158,44 @@ class StaleStateTest(unittest.TestCase):
         r.resume_state(7)
         self.assertEqual(r.fix_rounds(7), 2)
         self.assertEqual(r.branch, ROOT)
+
+
+class HeadLookupRun(FakeRun):
+    def __init__(self, by_head):
+        super().__init__()
+        self.by_head = by_head
+
+    def __call__(self, cmd, env=None, stdin=None):
+        if cmd[:3] == ["gh", "pr", "list"]:
+            self.calls.append((list(cmd), (env or {}).get("GH_TOKEN")))
+            if "--head" in cmd:
+                return 0, json.dumps(self.by_head.get(cmd[cmd.index("--head") + 1], []))
+            recent = [dict(closed(1000 + i, f"feat/{1000 + i}-x"), body=f"Closes #{1000 + i}") for i in range(100)]
+            return 0, json.dumps(recent)
+        return super().__call__(cmd, env, stdin)
+
+
+class HeadLookupTest(unittest.TestCase):
+    def test_old_pr_outside_the_recent_window_is_still_found_by_branch(self):
+        run = HeadLookupRun({ROOT: [dict(closed(409, ROOT), body="Closes #7")]})
+        io, _ = mk(run)
+        io.branch = ROOT
+        self.assertEqual(io.pr_state(7)["number"], 409)
+
+    def test_lookup_asks_github_for_the_branch(self):
+        run = HeadLookupRun({})
+        io, _ = mk(run)
+        io.branch = ROOT + "-r2"
+        io.pr_state(7)
+        cmd = [c for c in run.cmds() if c[:3] == ["gh", "pr", "list"]][0]
+        self.assertEqual(cmd[cmd.index("--head") + 1], ROOT + "-r2")
+        self.assertIn("all", cmd)
+
+    def test_pr_on_the_branch_for_another_issue_does_not_count(self):
+        run = HeadLookupRun({ROOT: [dict(closed(409, ROOT), body="Closes #8")]})
+        io, _ = mk(run)
+        io.branch = ROOT
+        self.assertIsNone(io.pr_state(7))
 
 
 if __name__ == "__main__":
