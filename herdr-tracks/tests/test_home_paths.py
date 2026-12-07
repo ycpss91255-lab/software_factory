@@ -82,6 +82,16 @@ class HomePathTest(unittest.TestCase):
         source = 'p = Path("~") / ".claude"\nq = Path(config.home) / ".claude"'
         self.assertEqual(self.scan(source, ".py"), [1])
 
+    def test_non_python_sources(self):
+        cases = (
+            (".toml", 'a = "~/.gemini/settings.json"\nb = "{home}/.gemini"\nc = "~/.codex"'),
+            ("", 'x=1\ncat ~/.claude/settings.json\ncat "$HOME/.claude/settings.json"\nls /ho' + 'me/example/.codex'),
+        )
+        expected = {".toml": [1, 3], "": [2, 4]}
+        for suffix, source in cases:
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.scan(source, suffix), expected[suffix])
+
     def test_runtime_paths_are_outside_the_source_scan(self):
         source = 'p = os.path.join(os.environ["HOME"], ".claude")\nq = os.path.expanduser(config.home)'
         self.assertEqual(self.scan(source, ".py"), [])
