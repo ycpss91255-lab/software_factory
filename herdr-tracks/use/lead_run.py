@@ -309,6 +309,11 @@ def fetch_snapshot(io, repo, pr):
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "author_email": str(author.get("email") or ""),
                         "files": [_snapshot_file(f) for f in detail.get("files", [])]})
+        parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
+        commits[-1]["parents"] = parents
+        if len(parents) >= 2:
+            cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
+            commits[-1]["base_files"] = [f["filename"] for f in cmp.get("files", [])]
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}

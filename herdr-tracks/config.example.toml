@@ -15,8 +15,8 @@ research  = "agy"      # 研究查詢
 # 可省略；coordinator（與使用者互動的 main session，#380）。lead 以 session message 把上報送到 name；coordinator 以 claude -n <name> 啟動
 # lead（[roles] supervise）與 coordinator 暫定限 claude（session message 只有 claude 支援），其他值是設定錯誤
 # 派工（coordinator.py dispatch）時必填；沒寫就是設定錯誤，不猜預設名稱
-# [coordinator]
-# name = "<coordinator 的 session 名稱>"   # 與 claude -n 相同；不得以 i<編號> 開頭
+[coordinator]
+name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 claude -n 相同；不得以 i<編號> 開頭
 # cli  = "claude"        # 只能是 claude
 
 # 可省略；各角色的 model 與 effort（#117）。沒寫、或寫空字串 = 用該 agent 的預設值，不傳任何參數
@@ -53,16 +53,16 @@ repo = "owner/repo"
 # 可省略；額外的相對角色組，兩邊必須是不同帳號（只能加嚴：與預設合併，不能移除預設配對；須放在 [forge.accounts] 之前）
 # separation = [["admin", "builder"]]
 
-[forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）
-admin      = "ycpss91255"
-lead       = "ycpss91255-agent"      # issue lead 專用帳號（supervisor 為其舊別名）；不得與 builder、reviewer 同帳號
-builder    = "ycpss91256-agent"
-# test_writer = "..."   # 必填（#428）：寫測試的 tester（#414），與 builder 不同帳號、不回退；沒設定時 lead_run 拒絕執行（含 --dry-run）
-# acceptance     = "..."  # 必填（#432）：驗收 tester（#414）；必須與 builder 不同帳號，不回退；沒設定時 use 預檢擋下
-# final_reviewer = "..."  # 必填（#432）：最後把關（#414）；必須與 builder、lead 不同帳號，不回退；沒設定時 lead_run 拒絕執行（含 --dry-run）
-# 可選；lead 不回退到其他角色；reviewer、researcher 未設定時回退到 supervisor 的帳號（舊設定），tester 不設就不啟用
+[forge.accounts]         # 角色 → 帳號（只放帳號名稱，不放 token）；example-* 是佔位值，換成實際帳號，各角色依下列分權規則分開
+admin          = "example-admin"
+lead           = "example-lead"            # issue lead 專用帳號（supervisor 為其舊別名）；不得與 builder、reviewer 同帳號
+builder        = "example-builder"
+test_writer    = "example-test-writer"     # 必填（#428）：寫測試的 tester（#414），與 builder 不同帳號、不回退；沒設定時 lead_run 拒絕執行（含 --dry-run）
+acceptance     = "example-acceptance"      # 必填（#432）：驗收 tester（#414）；必須與 builder 不同帳號，不回退；沒設定時 use 預檢擋下
+final_reviewer = "example-final-reviewer"  # 必填（#432）：最後把關（#414）；必須與 builder、lead 不同帳號，不回退；沒設定時 lead_run 拒絕執行（含 --dry-run）
+reviewer       = "example-reviewer"        # PR review；必須與 builder 不同帳號；lead_run 與 dispatch 需要
+# 可選；lead 不回退到其他角色；researcher 未設定時回退到 supervisor 的帳號（舊設定），tester 不設就不啟用
 # tester     = "..."    # 獨立測試；必須與 builder 不同帳號
-# reviewer   = "..."    # PR review；必須與 builder 不同帳號
 # researcher = "..."    # 研究留言
 
 [forge.min_permission]   # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
@@ -98,12 +98,12 @@ builder    = "ycpss91256-agent"
 # [policy]
 # file = "<路徑>/policy.toml"
 
-# 可省略；要在遠端機器跑就填
-[machine]
-label       = "Windows"                # herdr machine add 時的 label
-ssh_target  = "<user>@<host>"
-ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略；省略時不帶 -i，由 ssh config 決定金鑰（#199）
-remote_home = "C:/Users/<user>"
+# 可省略；要在遠端機器跑才取消註解並填入
+# [machine]
+# label       = "Windows"                # herdr machine add 時的 label
+# ssh_target  = "<user>@<host>"
+# ssh_key     = "~/.ssh/id_ed25519_herdr"   # 可省略；省略時不帶 -i，由 ssh config 決定金鑰（#199）
+# remote_home = "C:/Users/<user>"
 
 # 可省略；資源收集與建議平行數（#80，use/resources.py）。本機一律收集；[machine] 有 ssh_target 時也收集（名稱用 label）
 # 建議平行數 = max(0, min(floor(max(0, 核心數 - load_1m) / per_job_cores), floor(可用記憶體 MiB / per_job_mem_mb)))；遠端沒有 docker 時為 0
