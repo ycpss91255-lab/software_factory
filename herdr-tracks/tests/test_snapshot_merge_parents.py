@@ -7,6 +7,10 @@ import lead_run  # noqa: E402
 P1, P2, A, M = "1" * 40, "2" * 40, "a" * 40, "m" * 40
 
 
+def is_compare(a, path=f"repos/o/r/compare/{A}...{P2}"):
+    return len(a) >= 2 and a[0] == "api" and a[1].split("?")[0] == path
+
+
 class G:
     def __init__(self):
         self.calls = []
@@ -25,7 +29,7 @@ class G:
             return json.dumps({"commit": {"message": "Merge branch 'agent' into feat/7-x"},
                                "parents": [{"sha": A}, {"sha": P2}],
                                "files": [{"filename": "tests/test_a.py"}, {"filename": "src/b.py"}]})
-        if a == ("api", f"repos/o/r/compare/{A}...{P2}"):
+        if is_compare(a):
             return json.dumps({"files": [{"filename": "src/b.py"}, {"filename": "docs/c.md"}]})
         raise AssertionError(f"unexpected gh call {a}")
 
@@ -44,7 +48,7 @@ class SnapshotMergeParentsTest(unittest.TestCase):
         real = g.gh
 
         def gh(*a):
-            if a == ("api", f"repos/o/r/compare/{A}...{P2}"):
+            if is_compare(a):
                 return json.dumps({"files": [{"filename": "tests/test_moved.py", "previous_filename": "tests/test_a.py",
                                               "status": "renamed"}, {"filename": "src/b.py"}]})
             return real(*a)
