@@ -42,6 +42,7 @@ class StaleVerificationError(MergeError):
 
 BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
 def _default_run(cmd, env=None, stdin=None):
@@ -360,6 +361,21 @@ class LeadIO:
             out.append(f"head {binding['head_sha'][:12]} → {str(info.get('headRefOid') or '未知')[:12]}")
         return out
 
+    def _require_checks(self, n):
+        rc, out = self._gh("pr", "checks", str(n), "-R", self.repo, "--required", "--json", "name,bucket", check=False)
+        text = (out or "").strip()
+        if rc != 0 and _NO_CHECKS.search(text):
+            return
+        try:
+            items = json.loads(text)
+        except ValueError:
+            items = None
+        if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
+            raise MergeError(f"PR #{n} 讀不到必要 CI 的結果（結束碼 {rc}）：{self._scrub(text)[:200]}；不合併")
+        bad = [f"{c.get('name') or '?'}={c.get('bucket') or '?'}" for c in items if c.get("bucket") not in ("pass", "skipping")]
+        if bad:
+            raise MergeError(f"PR #{n} 的必要 CI 未全部通過（{'、'.join(bad)}），不合併")
+
     def merge(self, issue, binding=None):
         if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
                 or not _FULL_SHA.fullmatch(str(binding["head_sha"])):
@@ -381,6 +397,7 @@ class LeadIO:
         drift = self._drift(binding, info)
         if drift:
             raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        self._require_checks(n)
         sha = binding["head_sha"]
         rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
         if rc != 0:
