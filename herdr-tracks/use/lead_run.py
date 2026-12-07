@@ -1050,7 +1050,10 @@ class Runner:
                 return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
-            snap = self.snapshot(self.ctx["pr"])
+            try:
+                snap = self.snapshot(self.ctx["pr"])
+            except (RuntimeError, ValueError) as e:
+                return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
             gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
