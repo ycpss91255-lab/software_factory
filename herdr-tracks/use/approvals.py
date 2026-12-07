@@ -242,7 +242,7 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             if r["verdict"] == "deny" and r["rule"] == "policy":
                 return "reject", r["reason"] or "政策禁止", "policy", "policy"
         return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
-                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
+                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高並加寬（worker 欄至少 60 寬，#531、#557）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "command" and prompt.get("ambiguous"):
         return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
