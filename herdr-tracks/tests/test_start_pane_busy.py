@@ -65,6 +65,34 @@ def dispatch(fake, created=True):
         coordinator.dispatch(7, raw(fake), cwd="/w/src", box=box)
 
 
+class LaunchPaneBusyTest(unittest.TestCase):
+    def test_new_pane_briefly_busy_still_launches(self):
+        fake = BusyHerdr([BUSY, BUSY])
+        launch(fake)
+        self.assertEqual(fake.starts(), 3)
+
+    def test_always_busy_is_bounded_and_reported_as_launch_failed(self):
+        fake = BusyHerdr([BUSY] * 50)
+        with self.assertRaises(RuntimeError) as cm:
+            launch(fake)
+        self.assertGreater(fake.starts(), 1)
+        self.assertLessEqual(fake.starts(), hd.START_ATTEMPTS)
+        self.assertEqual(hd.herdr_code(str(cm.exception)), BUSY)
+        self.assertEqual(coordinator.classify_failure(str(cm.exception))[0], "launch_failed")
+
+    def test_other_error_code_is_not_retried(self):
+        fake = BusyHerdr([OTHER])
+        with self.assertRaises(RuntimeError):
+            launch(fake)
+        self.assertEqual(fake.starts(), 1)
+
+    def test_busy_on_reused_pane_is_not_retried(self):
+        fake = BusyHerdr([BUSY])
+        with self.assertRaises(RuntimeError):
+            launch(fake, created=False)
+        self.assertEqual(fake.starts(), 1)
+
+
 class DrivePaneBusyTest(unittest.TestCase):
     def test_new_split_pane_briefly_busy_still_starts(self):
         fake = BusyHerdr([BUSY, BUSY])
