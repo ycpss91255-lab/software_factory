@@ -141,6 +141,7 @@ class SplitOrderTest(Base):
         self.assertEqual(self.table()["column"], ["builder", "reviewer-spec", "reviewer-standards"])
 
     def test_right_side_unlimited_with_extra_instances(self):
+        self.fh = FakeHerdr(width=400, height=64)
         p = self.team()
         extras = [self.ens("tester", instance=i)["pane_id"] for i in (2, 3)]
         order = self.order_by_y(self.tid())
@@ -150,6 +151,7 @@ class SplitOrderTest(Base):
         self.assertLessEqual(max(hs) - min(hs), 2, hs)
 
     def test_extra_instance_does_not_move_existing_panes(self):
+        self.fh = FakeHerdr(width=400, height=64)
         p = self.team()
         before = {x: self.fh.rects(self.tid())[0][p[x]]["y"] for x in RIGHT}
         self.ens("tester", instance=2)
@@ -158,6 +160,7 @@ class SplitOrderTest(Base):
         self.assertTrue(all(isinstance(v, int) for v in before.values()))
 
     def test_many_panes_warn_but_still_created(self):
+        self.fh = FakeHerdr(width=400, height=64)
         self.ens("lead")
         for r in RIGHT:
             self.ens(r)
@@ -183,7 +186,7 @@ class MinRowsTest(Base):
     def workers(self, p):
         return [p[k] for k in p if k != "lead"]
 
-    def pilot8(self, height=54, width=184, extra=()):
+    def pilot8(self, height=54, width=960, extra=()):
         self.fh = FakeHerdr(width=width, height=height)
         p = self.team()
         for role, inst in (("tester", 2),) + tuple(extra):
@@ -204,13 +207,13 @@ class MinRowsTest(Base):
     def test_overflow_keeps_lead_full_height_and_width_and_workers_right_of_lead(self):
         p = self.pilot8()
         r = self.fh.rects(self.tid())[0]
-        self.assertEqual(r[p["lead"]], {"x": 0, "y": 0, "width": 92, "height": 54})
+        self.assertEqual(r[p["lead"]], {"x": 0, "y": 0, "width": 480, "height": 54})
         cols = sorted({r[q]["x"] for q in self.workers(p)})
         self.assertGreater(len(cols), 1)
-        self.assertGreaterEqual(min(cols), 92)
+        self.assertGreaterEqual(min(cols), 480)
         ws = {r[q]["width"] for q in self.workers(p)}
         self.assertLessEqual(max(ws) - min(ws), 1, ws)
-        self.assertEqual(sum(next(r[q]["width"] for q in self.workers(p) if r[q]["x"] == x) for x in cols), 184 - 92)
+        self.assertEqual(sum(next(r[q]["width"] for q in self.workers(p) if r[q]["x"] == x) for x in cols), 960 - 480)
 
     def test_overflow_reading_order_follows_column_order(self):
         p = self.pilot8()
