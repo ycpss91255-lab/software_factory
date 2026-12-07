@@ -11,6 +11,16 @@ _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
 _PATH_START = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/])")
 _END = re.compile(r"^\s*(?:Press enter|Description:)")
 _PIPEFAIL_LINE = re.compile(r"^\s*set\s+-o\s+pipefail\s*$")
+_COLLAPSED = re.compile(r"^\s*\[(?:…|\.\.\.)\s*\d+\s+lines?\]")
+
+
+def _collapsed(lines):
+    for ln in lines:
+        if _OPTION.match(ln):
+            return False
+        if _COLLAPSED.match(ln):
+            return True
+    return False
 
 
 def _edit_paths(lines):
@@ -44,7 +54,10 @@ def parse_prompt(screen):
         return {"type": "trust"}
     for i, ln in enumerate(lines):
         if _CODEX_EDIT_Q.search(ln):
-            return {"type": "edit", "paths": _edit_paths(lines[i + 1:])}
+            rest = lines[i + 1:]
+            if _collapsed(rest):
+                return {"type": "edit", "paths": [], "collapsed": True}
+            return {"type": "edit", "paths": _edit_paths(rest)}
         if _CODEX_Q.search(ln):
             cmd = ""
             started = False
