@@ -505,7 +505,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
     _plan_once(out, plan, ws, bulk, values, risky, excluded, done)
     approved, answers, skipped = list(bulk), [], []
     if values or risky:
-        out.write("\n" + tr("init.once_answers", skip=guided.SKIP) + "\n")
+        out.write("\n" + tr("init.once_answers", hint=guided.skip_once()) + "\n")
     for item in values:
         for q in item.questions:
             if guided._load(ws, q)[0] != "absent":

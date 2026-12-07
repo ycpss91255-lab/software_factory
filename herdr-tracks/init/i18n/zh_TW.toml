@@ -55,7 +55,7 @@ once_plan = "計畫：以下每一項都是 tdd-workflow 必要的設定，確�
 once_risky = "（高風險：下面單獨確認，必須親手輸入）"
 once_excluded = "不包含（init 不寫入這些項目；各項列出你要做的事）："
 once_done = "已完成：{n} 項，不列出"
-once_answers = "請在下面回答（輸入 {skip} 讓該項維持缺少，其他項目照樣套用）："
+once_answers = "{hint}；其他項目照樣套用"
 once_confirm = "全部套用？[y/N]（e = 逐項確認） "
 once_item_by_item = "逐項確認："
 once_nothing = "沒有寫入（只有 y 才會套用）。"

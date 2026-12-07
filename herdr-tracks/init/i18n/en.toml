@@ -55,7 +55,7 @@ once_plan = "Plan: tdd-workflow needs every item below; they are written togethe
 once_risky = " (high risk: confirmed separately below, typed by hand)"
 once_excluded = "Not included (init does not write these; what you need to do is shown for each):"
 once_done = "Already done: {n} item(s), not listed"
-once_answers = "Answer below ({skip} leaves that item missing; the rest are still applied):"
+once_answers = "{hint}; the rest are still applied"
 once_confirm = "Apply all? [y/N] (e = confirm item by item) "
 once_item_by_item = "Item-by-item confirmation:"
 once_nothing = "Nothing written (only y applies)."
