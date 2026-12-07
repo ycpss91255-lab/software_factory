@@ -72,6 +72,17 @@ class DispatchMachineRejectedTest(Env):
         self.assertEqual(self.herdr_calls, [])
         self.assertNotIn(7, self.rows())
 
+    def test_batch_dispatch_with_machine_is_rejected_before_queueing(self):
+        rc, out, err = self.call("dispatch", "--config", self.cfg, "--issues", "1:a,2:b", "--ws", self.ws,
+                                 "--cwd", self.tmp, "--state", self.state, "--machine", "m1")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("--machine", json.loads(out.splitlines()[0])["error"])
+        self.assertEqual(self.launched, [])
+        self.assertEqual(self.herdr_calls, [])
+        self.assertEqual(self.gh_calls, [])
+        self.assertEqual(self.rows(), {})
+        self.assertFalse(os.path.exists(os.path.splitext(self.state)[0] + ".queue.json"))
+
 
 if __name__ == "__main__":
     unittest.main()
