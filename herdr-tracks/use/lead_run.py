@@ -976,13 +976,14 @@ class Runner:
                 self.reopen_writers()
             if self.writes_red():
                 self.restore_writers()
+                done = round_restart.read_state(self.box, self.n).get("writers_done")
+                if isinstance(done, int):
+                    self.retire_writers(done)
             if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
                 self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
-            elif self.writes_red() and self.ctx.get("tests_written"):
-                self.retire_writers(self.ctx.get("writer_cycle", 1))
             if not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
