@@ -1610,8 +1610,11 @@ def main(argv=None, run=None, home=None):
             print(json.dumps(blocked, ensure_ascii=False))
             return exit_code("blocked")
 
-    base = resolve_base(a.base, cfg, run)
-    if not base:
+    if a.dry_run:
+        base = a.base or (cfg.get("workspace") or {}).get("default_branch") or None
+    else:
+        base = resolve_base(a.base, cfg, run)
+    if not base and not a.dry_run:
         print(json.dumps({"error": "查不到 repo 的預設分支：請在設定檔 [workspace] default_branch 填入，或以 --base 指定"}, ensure_ascii=False))
         return 1
 
@@ -1623,7 +1626,9 @@ def main(argv=None, run=None, home=None):
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
                     policy_file=policy.config_file(cfg))
     if a.dry_run:
+        runner._research = False
         out = plan(runner, acct["lead"])
+        out["unchecked"] = ["research"] + ([] if base else ["base"])
         exempt = body_lint.is_exempt(a.issue, lint_since)
         out["issue_lint"] = {"since": lint_since, "applies": not exempt, "exempt": exempt, "skipped": skip_reason is not None,
                              "warning": lint_warning}

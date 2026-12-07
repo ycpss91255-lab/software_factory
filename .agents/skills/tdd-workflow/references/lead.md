@@ -23,8 +23,8 @@ python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <
 - **合併後收尾（#210，#466 修訂）：** 合併成功後依序關閉 agent、執行清理掛鉤、清理、貼最終交接留言、輸出回報行。每一步失敗都記錄並繼續做完其餘步驟。清理或掛鉤失敗時不以 `done` 結束、不貼 ok 的最終交接，改上報 blocked（`ready-for-human`，留言列出未完成步驟與原因），coordinator 因此不會關閉 lead；關閉 agent 或貼留言失敗時仍以 `done` 結束，結果的 `incomplete` 欄位列出未完成項。重跑只補做收尾，不會再嘗試合併。
 - 開工前 issue 必須有完整的「## Test seams」（純文件的 issue 加 `--no-behavior` 略過）；缺漏時不會啟動 builder，而是上報 `needs_decision`（留言含具體錯誤、`介面｜抓得到：…｜抓不到：…` 的格式範例與兩個預設選項；格式見 `issue-scope.md`）。
 - 開工前的 issue 格式檢查（`body_lint.check_issue`，#228）只套用新 issue：編號小於 `issue_lint_since`（由 init 寫入 `<ws>/.herdr-tracks/settings/`，#242）的既有 issue，Test seams 檢查（#121）與格式檢查一併豁免，與 `body_lint` 共用 `body_lint.is_exempt` 這一個判斷函式；缺設定就不豁免（stderr 警告，請使用者執行引導式設定），agent 不得自行宣告豁免或修改門檻；豁免時 lead 在 issue 留一則留言記錄（機器標記 `herdr-tracks:lint-exempt:<門檻>`，同一門檻不重複留言，dry-run 不留言）；舊設定檔的 `[gates] issue_lint_since` 會被拒絕；`--skip-issue-lint [原因]` 明確略過，並在 issue 留言記錄原因（機器標記為原因雜湊，同一原因不重複留言）。掛 research 標籤的 issue 不要求 Test seams（與 `body_lint`、03-research 表單一致）。`--skip-issue-lint` 不略過 Test seams。`--dry-run` 的計畫列出 `issue_lint`（門檻、是否套用、是否豁免、是否略過、警告）。
-- `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
-- `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub。
+- `--base` 可省略：沒給就取 repo 預設分支（#176）——設定檔 `[workspace] default_branch` 優先，其次以 admin 帳號查 `gh repo view`（與預檢同一個 `resolve_default_branch`）；兩者都查不到就報錯結束（結束碼 1），不猜 `main`；`--dry-run` 不做 `gh repo view` 查詢，沒有 `--base` 也沒有 `default_branch` 時計畫的 `base` 為 null（#475）。明確給 `--base` 時以指定為準。worktree、PR 目標與合併檢查都用同一個解析結果。
+- `--dry-run` 只印出計畫（分支、worktree、各 agent 與帳號），不啟動任何 agent、不碰 GitHub；需要查 GitHub 才能確定的項目列在計畫的 `unchecked`（`research`：未查 research 標籤，步驟以非研究 issue 列出；`base`：未解析預設分支）（#475）。
 
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
