@@ -92,11 +92,14 @@ def verify_main(argv, io):
         if io is None:
             import lead_io
             io = lead_io.LeadIO(repo, acct)
-        if not any(
-            record.get("url") == url and str(record.get("author") or "").casefold() == acct.casefold()
-            for record in io.issue_comment_records(issue)
-        ):
-            raise ValueError("forge 未確認該 issue 有 lead 撰寫的對應留言")
+        comment = next(
+            (record for record in io.issue_comment_records(issue) if record.get("url") == url),
+            None,
+        )
+        if comment is None:
+            raise ValueError("forge 未列出該 issue 的對應留言")
+        if str(comment.get("author") or "").casefold() != acct.casefold():
+            raise ValueError("forge 留言作者不是該 issue 的 lead")
         if kind in report.ESCALATION_LABELS and kind not in io.labels(issue):
             raise ValueError("上報類型與 issue 狀態標籤不符")
     except (OSError, ValueError, RuntimeError) as e:
@@ -107,7 +110,7 @@ def verify_main(argv, io):
 
 
 def main(argv=None, io=None):
-    argv = sys.argv[1:] if argv is None else argv
+    argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["verify"]:
         return verify_main(argv[1:], io)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
