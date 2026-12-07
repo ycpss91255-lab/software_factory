@@ -3,7 +3,8 @@ import unittest
 
 import _paths  # noqa: F401
 import round_restart as rr  # noqa: E402
-from test_lead_run import make  # noqa: E402
+from test_lead_run import GOOD_BUILD, make, ok  # noqa: E402
+from test_lead_run_retire_writers import Base  # noqa: E402
 from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names  # noqa: E402
 
 PR = 533
@@ -107,6 +108,51 @@ class PilotBRerunTest(unittest.TestCase):
         self.assertEqual((st.get("writer_cycle"), st.get("writer_base"), st.get("writers_done")), (3, 3, 3))
         self.assertIsNone(st.get("tests_wrong_hold"))
         self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", d.tasks["i7-codex-builder"][0])
+
+
+    def wrong(self):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["仍漏報 Path 斜線運算"]))
+
+    def test_pilot_b_tests_wrong_after_the_reopen_goes_back_to_the_writers_once(self):
+        self.seed(hold_on_first=True)
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, res = self.rerun([self.wrong(), ok(GOOD_BUILD)])
+        self.assertNotIn("回報測試有誤", res.get("blocker") or "", res)
+        self.assertEqual(names(d).count("i7-codex-builder"), 2)
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6",
+                                           "i7-codex-test-writer-r7", "i7-claude-test-writer-r8"])
+
+    def test_bypass_finished_writer_cycle_on_rerun_goes_to_the_fix_builder_only(self):
+        self.seed()
+        rr.update_state(self.box, 7, writers_done=2)
+        _, d, _ = self.rerun()
+        self.assertEqual(self.writers(d), [])
+        self.assertIn("i7-codex-builder", names(d))
+
+    def test_bypass_rerun_without_a_new_decision_does_not_reopen_and_escalates(self):
+        self.seed(hold_on_first=True)
+        rr.update_state(self.box, 7, writers_done=2)
+        _, d, res = self.rerun([self.wrong()])
+        self.assertEqual(self.writers(d), [])
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertEqual(rr.read_state(self.box, 7).get("writer_cycle"), 2)
+
+
+class PilotBLayoutTest(Base):
+    def test_pilot_b_184x54_fix_round_writer_gets_a_slot_beside_the_round_three_reviewers(self):
+        self.seed(("builder", "reviewer-spec", "reviewer-standards", "tester"))
+        state = pilot_b_state()
+        state["rounds"]["3"]["pr"] = 12
+        rr.update_state(self.box, 7, **state)
+        r = self.runner()
+        r.ctx.update(pr=12, built=True, round=1)
+        res = r.verify(7)
+        self.assertNotIn("寫測試的 tester", res.get("blocker") or "", res)
+        self.assertNotIn("未建立", self.log())
+        self.assertIn("收掉已完成的 tester#4", self.log())
+        self.assertIn("收掉已完成的 tester#5", self.log())
+        self.assertIn("i7-codex-builder", self.drive.slots_at)
+        self.assertIn("reviewer-spec", self.drive.slots_at["i7-codex-builder"])
 
 
 if __name__ == "__main__":
