@@ -191,7 +191,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。
 - 每次判定都追加到 `<box>/approvals-<issue>.jsonl`（含分類與規則 id），完成時自動附在最終交接留言的「## 核准紀錄」段落（角色、類型、動作、依據、經遮蔽的指令摘要），並附「自動判定」摘要（自動放行、拒絕、上報的次數與各規則，#305）。讀取紀錄失敗不影響完成。`approve_cmd` 帶 `--repo <repo>`，讓 `external_repo` 判得出其他 repo。
-- 預先授權：builder 啟動帶 `--add-dir <ws>/src/.git` 與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
+- 預先授權：builder 與寫測試的 tester 啟動帶 `--add-dir <ws>/src/.git`、worktree 實際 gitdir（#524）與 `--add-dir <ws>/.box`（commit 訊息檔與記錄，#303），commit 不必逐次核准；細節與限制見 `boundaries.md`「核准提示與按鍵」。
 
 ## session message（#380）
 使用者只與 coordinator 和各 issue 的 lead 互動；lead 之間與 lead → coordinator 一律以 Claude Code 的 session message 傳送（SendMessage，收件者是 `claude -n` 設定的 session 名稱；接收端標示為 agent 訊息，與使用者輸入分得開）。lead 與 coordinator 暫定限 claude。
