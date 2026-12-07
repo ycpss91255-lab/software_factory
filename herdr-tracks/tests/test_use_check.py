@@ -34,6 +34,20 @@ class GlobalSkillGateTest(WsCase):
                     self.assertNotIn("init is not finished", " ".join(result["problems"]).lower())
                 self.assertIn(f"rm -r {skill}", result["hint"])
 
+    def test_removal_guidance_uses_claude_config_dir(self):
+        config_dir = os.path.join(self.tmp, "cfgdir")
+        skill = os.path.join(config_dir, "skills", "tdd-workflow")
+        os.makedirs(skill)
+        complete_marker(self.ws)
+
+        code, result = use_check.gate(self.ws, CHAIN_CFG, home=self.home, env={"CLAUDE_CONFIG_DIR": config_dir})
+
+        self.assertEqual(code, 6)
+        self.assertIn(skill, " ".join(result["problems"]))
+        self.assertNotIn("init.py --ws", result["hint"])
+        self.assertIn(f"rm -r {skill}", result["hint"])
+        self.assertNotIn("rm -r ~/.claude/skills", result["hint"])
+
 
 class CheckTest(WsCase):
     def assertReadOnly(self, fn):
