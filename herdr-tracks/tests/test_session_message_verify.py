@@ -76,3 +76,6 @@ class VerifyTest(unittest.TestCase):
         for recipient in ("i9-codex-builder", "user", "other-main"):
             with self.subTest(recipient=recipient):
                 self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient=recipient), 1)
+
+    def test_rejects_cross_issue_to_sender_own_lead(self):
+        self.assertEqual(self.verify(f"cross-issue #7 {CMT}", recipient="i7-claude-lead"), 1)
