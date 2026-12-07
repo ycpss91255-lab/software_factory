@@ -361,6 +361,25 @@ class LeadIO:
             out.append(f"head {binding['head_sha'][:12]} → {str(info.get('headRefOid') or '未知')[:12]}")
         return out
 
+    def _issue_state(self, issue):
+        rc, out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "state", check=False)
+        try:
+            return str(json.loads(out).get("state") or "") if rc == 0 else ""
+        except (ValueError, AttributeError):
+            return ""
+
+    def _ensure_issue_closed(self, issue, pr):
+        st = self._issue_state(issue)
+        if st == "CLOSED":
+            return
+        if st == "OPEN":
+            self._gh("issue", "close", str(issue), "-R", self.repo, "--comment",
+                     f"PR #{pr} 已以 merge commit 合併，lead 依規則明確關閉本 issue（#75）。", check=False)
+            st = self._issue_state(issue)
+            if st == "CLOSED":
+                return
+        raise GhError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
+
     def _require_checks(self, n):
         rc, out = self._gh("pr", "checks", str(n), "-R", self.repo, "--required", "--json", "name,bucket", check=False)
         text = (out or "").strip()
@@ -389,6 +408,7 @@ class LeadIO:
         if info.get("state") == "CLOSED":
             raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併")
         if info.get("state") == "MERGED" and not self._drift(binding, info):
+            self._ensure_issue_closed(issue, n)
             return {"pr": n, "head_sha": binding["head_sha"][:12]}
         if info.get("state") != "OPEN":
             raise MergeError(f"PR #{n} 狀態為 {info.get('state') or '未知'}，不是可合併的開啟狀態")
@@ -412,6 +432,7 @@ class LeadIO:
             if state == "MERGED":
                 if info.get("headRefOid") != sha:
                     raise MergeError(f"PR #{n} 已合併，但合併的 head {str(info.get('headRefOid'))[:12]} 不是驗收的 {sha[:12]}；需要人工確認")
+                self._ensure_issue_closed(issue, n)
                 return {"pr": n, "head_sha": sha[:12]}
             if state == "CLOSED":
                 raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
