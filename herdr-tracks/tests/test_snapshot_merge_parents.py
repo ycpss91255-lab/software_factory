@@ -86,6 +86,17 @@ class CompareFailureTest(unittest.TestCase):
         self.assertNotIn("base_files", m)
 
 
+    def test_compare_at_the_300_file_limit_leaves_base_files_unknown(self):
+        files = [{"filename": f"src/f{i}.py", "previous_filename": None} for i in range(300)]
+        m = self.snapshot_with_compare(lambda a: json.dumps({"files": files}))["commits"][1]
+        self.assertNotIn("base_files", m)
+
+    def test_compare_below_the_300_file_limit_keeps_base_files(self):
+        files = [{"filename": f"src/f{i}.py", "previous_filename": None} for i in range(299)]
+        m = self.snapshot_with_compare(lambda a: json.dumps({"files": files}))["commits"][1]
+        self.assertEqual(len(m["base_files"]), 299)
+
+
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare_diverged_fixture.json")
 
 
