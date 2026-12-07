@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from unittest import mock
 
 import image_helpers as ih
@@ -48,13 +49,23 @@ def run_sample(body):
     return result
 
 
+def remove_quietly(path):
+    if os.path.isdir(path):
+        shutil.rmtree(path, True)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
 def problems(result):
     return [str(e[1]) for e in result.failures + result.errors]
 
 
 class GuardTest(unittest.TestCase):
     def fixed_name(self, root):
-        return os.path.join(root, "herdr-tracks-fixed-329.txt")
+        path = os.path.join(root, f"herdr-tracks-329-{os.getpid()}-{uuid.uuid4().hex}.txt")
+        self.addCleanup(remove_quietly, path + ".d")
+        self.addCleanup(remove_quietly, path)
+        return path
 
     def test_guard_is_installed_by_paths(self):
         self.assertTrue(isolation.installed())
