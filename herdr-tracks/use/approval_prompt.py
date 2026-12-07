@@ -11,6 +11,7 @@ _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
 _PATH_START = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/])")
 _END = re.compile(r"^\s*(?:Press enter|Description:)")
 _PIPEFAIL_LINE = re.compile(r"^\s*set\s+-o\s+pipefail\s*$")
+_DOLLAR = re.compile(r"^\s*\$\s+")
 _COLLAPSED = re.compile(r"^\s*\[(?:…|\.\.\.)\s*\d+\s+lines?\]")
 
 
@@ -47,41 +48,71 @@ def _edit_paths(lines):
     return out
 
 
+def _question(lines, i, rx):
+    if rx.search(lines[i]):
+        return 1
+    if i + 1 < len(lines) and not rx.search(lines[i + 1]) and rx.search(f"{lines[i].strip()} {lines[i + 1].strip()}"):
+        return 2
+    return 0
+
+
+def _command_block(lines):
+    block = []
+    for nxt in lines:
+        if _COLLAPSED.match(nxt):
+            break
+        if not block:
+            if _DOLLAR.match(nxt):
+                block.append(nxt)
+            elif _OPTION.match(nxt):
+                break
+            continue
+        if _OPTION.match(nxt):
+            break
+        block.append(nxt)
+    return block
+
+
+def _join_command(block):
+    width = max((len(b.rstrip()) for b in block), default=0)
+    cmd, ambiguous, prev_raw, prev = "", False, "", ""
+    for j, raw in enumerate(block):
+        s = _DOLLAR.sub("", raw).strip() if j == 0 else raw.strip()
+        if j == 0:
+            cmd = s
+        elif not s:
+            cmd += "\n"
+        elif _PIPEFAIL_LINE.match(cmd.rsplit("\n", 1)[-1]):
+            cmd += "\n" + s
+        else:
+            if prev and (prev.endswith(("-", "/")) or not re.search(r"\s", prev) and len(prev_raw.rstrip()) >= width):
+                ambiguous = True
+            cmd += ("" if cmd.endswith("\n") or not cmd else " ") + s
+        prev_raw, prev = raw, s
+    return cmd, ambiguous
+
+
 def parse_prompt(screen):
     text = screen or ""
     lines = text.splitlines()
     if _TRUST_Q.search(text):
         return {"type": "trust"}
     for i, ln in enumerate(lines):
-        if _CODEX_EDIT_Q.search(ln):
-            rest = lines[i + 1:]
+        k = _question(lines, i, _CODEX_EDIT_Q)
+        if k:
+            rest = lines[i + k:]
             if _collapsed(rest):
                 return {"type": "edit", "paths": [], "collapsed": True}
             return {"type": "edit", "paths": _edit_paths(rest)}
-        if _CODEX_Q.search(ln):
-            cmd = ""
-            started = False
-            for nxt in lines[i + 1:]:
-                if _COLLAPSED.match(nxt):
-                    break
-                if not started:
-                    m = re.match(r"^\s*\$\s+(.*)$", nxt)
-                    if m:
-                        started = True
-                        cmd = m.group(1).strip()
-                    elif _OPTION.match(nxt):
-                        break
-                    continue
-                if _OPTION.match(nxt):
-                    break
-                if not nxt.strip():
-                    cmd += "\n"
-                elif _PIPEFAIL_LINE.match(cmd.rsplit("\n", 1)[-1]):
-                    cmd += "\n" + nxt.strip()
-                else:
-                    cmd += ("" if cmd.endswith("\n") or not cmd else " ") + nxt.strip()
+        k = _question(lines, i, _CODEX_Q)
+        if k:
+            block = _command_block(lines[i + k:])
+            cmd, ambiguous = _join_command(block)
             if _collapsed(lines[i + 1:]):
                 return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
+            if ambiguous:
+                return {"type": "command", "command": "", "ambiguous": True,
+                        "visible": "\n".join(_DOLLAR.sub("", b).strip() for b in block).strip()}
             return {"type": "command", "command": cmd.strip()}
         if _CLAUDE_READ_Q.search(ln):
             window = lines[max(0, i - 6):i] + lines[i + 1:i + 4]
