@@ -231,6 +231,15 @@ class MinRowsTest(Base):
             if k != "reviewer-spec":
                 self.assertEqual(after[q], spots[k], k)
 
+    def test_capacity_boundary_heights_never_below_15(self):
+        for height in range(15, 121):
+            self._d.cleanup()
+            self._d = tempfile.TemporaryDirectory()
+            self.box = self._d.name
+            p = self.pilot8(height=height, extra=(("reviewer-final", 1), ("tester", 3), ("tester", 4)))
+            hs = self.fh.heights(self.tid(), self.workers(p))
+            self.assertGreaterEqual(min(hs), 15, (height, hs))
+
     def test_short_tab_refuses_without_split_and_records(self):
         self.fh = FakeHerdr(width=184, height=12)
         self.ens("lead")
