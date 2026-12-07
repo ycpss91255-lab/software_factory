@@ -29,7 +29,7 @@ REPLAY_ENV_IGNORED = {"TMPDIR"}
 REPLAY_TIMEOUT = 1800
 
 
-def run_command(cmd):
+def run_command(cmd, cwd=ROOT, extra=None, merge=False, timeout=None):
     env = os.environ.copy()
     if cmd[0] == "gh":
         if not env.get("GH_TOKEN"):
@@ -37,9 +37,13 @@ def run_command(cmd):
     else:
         env.pop("GH_TOKEN", None)
         env.pop("GITHUB_TOKEN", None)
+    if extra is not None:
+        env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+        env.update(extra)
+    streams = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if merge else {"capture_output": True}
     return subprocess.run(
-        cmd, cwd=ROOT, env=env, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", check=False,
+        cmd, cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace",
+        check=False, timeout=timeout, **streams,
     )
 
 
@@ -131,20 +135,8 @@ def run_checks(run, base):
     return 0 if all_passed else 1
 
 
-def replay_env(extra=None, tmp=None):
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("GH_TOKEN", "GITHUB_TOKEN") and not k.startswith("GIT_")}
-    if tmp:
-        env["TMPDIR"] = tmp
-    env.update(extra or {})
-    return env
-
-
 def git_in(repo, *args):
-    result = subprocess.run(
-        ["git", *args], cwd=repo, env=replay_env(), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", check=False,
-    )
+    result = run_command(["git", *args], cwd=repo, extra={})
     if result.returncode:
         raise ValueError(f"git {args[0]} 失敗：{(result.stderr or result.stdout).strip()[:200]}")
     return result.stdout.strip()
@@ -218,11 +210,8 @@ def run_at(clone, tmp, sha, commands):
     code, last = 0, ""
     for _, (where, env, argv) in commands:
         try:
-            result = subprocess.run(
-                argv, cwd=os.path.join(clone, where), env=replay_env(env, tmp), stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                timeout=REPLAY_TIMEOUT, check=False,
-            )
+            result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
+                                 merge=True, timeout=REPLAY_TIMEOUT)
             out = [line for line in result.stdout.splitlines() if line.strip()]
             line_code, line_last = result.returncode, (out[-1].strip() if out else "")
         except subprocess.TimeoutExpired:
