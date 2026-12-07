@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
 import isolation  # noqa: E402
@@ -78,6 +79,19 @@ def names(rows, ok):
 
 
 class PreflightTest(unittest.TestCase):
+    def test_global_skill_lists_precedence_and_removal(self):
+        skill = "~/.claude/skills/tdd-workflow"
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, skill[2:]))
+            with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": ""}):
+                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+
+        (ok, _, detail, fix), = [row for row in rows if not row[0]]
+        self.assertFalse(ok)
+        self.assertIn(skill, detail)
+        self.assertIn("蓋過 repo", detail)
+        self.assertIn(f"rm -r {skill}", fix)
+
     def test_all_pass_local(self):
         rows = preflight.collect(CFG, run=fake_run(), which=lambda c: "/bin/" + c)
         self.assertEqual(names(rows, False), [])

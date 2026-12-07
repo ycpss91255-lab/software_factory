@@ -9,7 +9,30 @@ import _paths  # noqa: F401
 import init  # noqa: E402
 import init_contract  # noqa: E402
 import use_check  # noqa: E402
-from init_helpers import WsCase, complete_marker, snapshot  # noqa: E402
+from init_helpers import CHAIN_CFG, WsCase, complete_marker, snapshot  # noqa: E402
+
+
+class GlobalSkillGateTest(WsCase):
+    def test_removal_guidance_matches_init_state(self):
+        skill = "~/.claude/skills/tdd-workflow"
+        os.makedirs(os.path.join(self.home, skill[2:]))
+        item = init.items()[0].name
+
+        for missing in ([], [item]):
+            with self.subTest(missing=missing):
+                complete_marker(self.ws, drop=missing)
+                code, result = use_check.gate(self.ws, CHAIN_CFG, home=self.home, env={})
+
+                self.assertEqual(code, 6)
+                self.assertEqual(result["missing"], missing)
+                self.assertIn(skill, " ".join(result["problems"]))
+                if missing:
+                    self.assertIn(f"Item {item}", " ".join(result["problems"]))
+                    self.assertIn("init.py --ws", result["hint"])
+                else:
+                    self.assertNotIn("init.py --ws", result["hint"])
+                    self.assertNotIn("init is not finished", " ".join(result["problems"]).lower())
+                self.assertIn(f"rm -r {skill}", result["hint"])
 
 
 class CheckTest(WsCase):
