@@ -663,6 +663,9 @@ def run():
                 "reason": "input_not_cleared", "hint": INPUT_HINT}
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
+        if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
+            scr = redact(screen(a.name))
+            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
