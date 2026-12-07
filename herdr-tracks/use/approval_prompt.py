@@ -10,6 +10,7 @@ _PATH = re.compile(r"(/[^\s)\"']+|[A-Za-z]:[\\/][^\s)\"']*)")
 _DEST = re.compile(r"^\s*Destinations?:\s*(.*)$")
 _PATH_START = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/])")
 _END = re.compile(r"^\s*(?:Press enter|Description:)")
+_PIPEFAIL_LINE = re.compile(r"^\s*set\s+-o\s+pipefail\s*$")
 
 
 def _edit_paths(lines):
@@ -60,6 +61,8 @@ def parse_prompt(screen):
                     break
                 if not nxt.strip():
                     cmd += "\n"
+                elif _PIPEFAIL_LINE.match(cmd.rsplit("\n", 1)[-1]):
+                    cmd += "\n" + nxt.strip()
                 else:
                     cmd += ("" if cmd.endswith("\n") or not cmd else " ") + nxt.strip()
             return {"type": "command", "command": cmd.strip()}

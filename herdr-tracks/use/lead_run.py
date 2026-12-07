@@ -565,7 +565,7 @@ class Runner:
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
-- 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
+- 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出；要保留失敗結束碼可在前面加 set -o pipefail;）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 {self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}

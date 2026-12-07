@@ -172,6 +172,29 @@ class ContractDenyTest(Base):
                     self.assertEqual(self.cls(cmd, role)["verdict"], "deny")
 
 
+class PipefailScreenTest(Base):
+    def screen_verdict(self, *lines):
+        cmd = approvals.parse_prompt(CODEX_SCREEN.format(cmd="\n    ".join(lines)))["command"]
+        return cmd, self.verdict(cmd)
+
+    def test_two_line_pipefail_test_command_on_codex_screen_approved(self):
+        cmd, v = self.screen_verdict("set -o pipefail",
+                                     "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran )'")
+        self.assertTrue(cmd.startswith("set -o pipefail\npython3 "), cmd)
+        self.assertEqual(v, "approve")
+
+    def test_two_line_pipefail_bypass_on_codex_screen_rejected(self):
+        for second in ("rm -rf x", "python3 -I -W ignore -m unittest discover -s herdr-tracks/tests | rg x",
+                       "python3 -I -m unittest discover -s herdr-tracks/tests | rg x > file"):
+            with self.subTest(second=second):
+                self.assertNotEqual(self.screen_verdict("set -o pipefail", second)[1], "approve")
+
+    def test_wrapped_line_still_joined_with_space(self):
+        cmd, _ = self.screen_verdict("set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1",
+                                     "| rg x")
+        self.assertEqual(cmd, "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x")
+
+
 class BypassTest(Base):
     def test_bypasses_never_auto_allowed(self):
         rel = os.path.relpath(self.outside, self.wt)

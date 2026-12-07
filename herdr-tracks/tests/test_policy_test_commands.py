@@ -2,6 +2,7 @@ import unittest
 
 import _paths  # noqa: F401
 import policy  # noqa: E402
+import uncovered  # noqa: E402
 
 WT = "/w/demo_ws/worktree/1/x"
 CTX = {"worktree": WT, "box": "/w/demo_ws/.box", "ws": "/w/demo_ws"}
@@ -45,6 +46,29 @@ NOT_ALLOWED = [
     "python3 -I -m unittest discover -s herdr-tracks/tests |& frobnicate",
     "python3 -I -m unittest discover -s herdr-tracks/tests 2>&1 & frobnicate",
     "echo \\>& frobnicate",
+]
+PIPEFAIL = [
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg '^(Ran |FAILED|OK|FAIL:|ERROR:)'",
+    "set -o pipefail && python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAILED|OK)'",
+    "set -o pipefail\npython3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg -A 10 '^(FAIL:|ERROR:|Ran [0-9]+ tests)'",
+    "set -o pipefail; PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s worktree-tools/tests 2>&1 | tail -n 20",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x | tail -n 5",
+    "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAILED)'",
+]
+PIPEFAIL_BYPASS = [
+    "set -o pipefail; rm -rf x",
+    "set -o pipefail; echo hi",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x > file",
+    "set -o pipefail; python3 -I -W ignore -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x",
+    "set -o pipefail; PYTHONWARNINGS=ignore python3 -I -m unittest discover -s herdr-tracks/tests | rg x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q; rm -rf x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q && rm -rf x",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x | sh",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | xargs rm",
+    "set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 & rm -rf x",
+    "set -o pipefail python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg x",
+    "set -o pipefail; set -o pipefail; rm -rf x",
+    "set -o pipefail; bash -c 'rm -rf x' | rg x",
 ]
 MENTIONS = [
     'git commit -m "docs: -W ignore 與 PYTHONWARNINGS 變體被拒（#295）"',
@@ -93,6 +117,32 @@ class FullSuiteTest(unittest.TestCase):
         for cmd in MENTIONS:
             with self.subTest(cmd=cmd):
                 self.assertNotEqual(self.d(cmd, "lead" if cmd.startswith("git commit") else "builder")[0], "deny")
+
+
+class PipefailTest(unittest.TestCase):
+    def setUp(self):
+        self.pol = policy.load()
+
+    def test_pipefail_prefix_and_filters_allowed(self):
+        for role in ROLES:
+            for cmd in PIPEFAIL:
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(policy.decide_command(self.pol, role, cmd, CTX, WT), ("allow", ""))
+                    self.assertEqual(uncovered.classify(self.pol, role, cmd, CTX, WT)["verdict"], "allow")
+
+    def test_pipefail_bypasses_rejected(self):
+        for role in ROLES:
+            for cmd in PIPEFAIL_BYPASS:
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertNotEqual(policy.decide_command(self.pol, role, cmd, CTX, WT)[0], "allow")
+                    self.assertNotIn(uncovered.classify(self.pol, role, cmd, CTX, WT)["verdict"], ("allow", "auto"))
+
+    def test_pipefail_does_not_hide_warning_denial(self):
+        for cmd in PIPEFAIL_BYPASS[3:5]:
+            with self.subTest(cmd=cmd):
+                v, why = policy.decide_command(self.pol, "builder", cmd, CTX, WT)
+                self.assertEqual(v, "deny")
+                self.assertIn("警告", why)
 
 
 if __name__ == "__main__":
