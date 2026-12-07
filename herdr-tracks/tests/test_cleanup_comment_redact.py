@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
+import cleanup  # noqa: E402
 import lead_io  # noqa: E402
 from test_lead_resume import OPEN, ResumeIOForRunner  # noqa: E402
 from test_lead_run import make  # noqa: E402
@@ -59,6 +60,17 @@ class CleanupCommentRedactTest(unittest.TestCase):
     def test_clean_comment_is_posted_unchanged(self):
         text = "workflow 完成後的清理結果\n- 已清理 worktree/7/demo"
         self.assertEqual(self.run_cleanup(text, rc=0), [text])
+
+
+class RenderCommentRedactTest(unittest.TestCase):
+    def test_comment_file_has_no_home_paths_or_tokens(self):
+        res = {"results": [{"kind": "trust", "id": "x", "name": "/ws_x/worktree/7/demo", "status": "failed",
+                            "output": f"PermissionError: {HOME_POSIX}；{HOME_WIN}；{TOKEN}"}],
+               "skipped": [], "residual": []}
+        body = cleanup.render_comment(7, 12, "abc", res, "/ws_x")
+        self.assertNotIn("someone", body)
+        self.assertNotIn(TOKEN, body)
+        self.assertIn("資料夾信任記錄 worktree/7/demo：失敗", body)
 
 
 if __name__ == "__main__":
