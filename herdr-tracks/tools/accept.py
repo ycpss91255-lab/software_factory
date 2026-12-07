@@ -6,8 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +22,11 @@ COMMIT_PRIVACY = (
     *PRIVACY.values(),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
+COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
+RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
+REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
+REPLAY_ENV_IGNORED = {"TMPDIR"}
+REPLAY_TIMEOUT = 1800
 
 
 def run_command(cmd):
@@ -123,13 +131,182 @@ def run_checks(run, base):
     return 0 if all_passed else 1
 
 
+def replay_env(extra=None, tmp=None):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GH_TOKEN", "GITHUB_TOKEN") and not k.startswith("GIT_")}
+    if tmp:
+        env["TMPDIR"] = tmp
+    env.update(extra or {})
+    return env
+
+
+def git_in(repo, *args):
+    result = subprocess.run(
+        ["git", *args], cwd=repo, env=replay_env(), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=False,
+    )
+    if result.returncode:
+        raise ValueError(f"git {args[0]} 失敗：{(result.stderr or result.stdout).strip()[:200]}")
+    return result.stdout.strip()
+
+
+def parse_replay_line(line):
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        raise ValueError("指令的引號不平衡") from None
+    if "|" in toks:
+        cut = toks.index("|")
+        if toks[cut + 1:cut + 2] != ["tail"] or "|" in toks[cut + 1:]:
+            raise ValueError("指令只能以 | tail 結尾")
+        toks = toks[:cut]
+    if toks[-1:] == ["2>&1"]:
+        toks = toks[:-1]
+    where = ""
+    if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
+        where = toks[1]
+        if os.path.isabs(where) or ".." in Path(where).parts:
+            raise ValueError("cd 只能切到 repo 內的相對目錄")
+        toks = toks[3:]
+    env = {}
+    while toks and re.fullmatch(r"[A-Za-z_]\w*=\S*", toks[0]):
+        key, value = toks.pop(0).split("=", 1)
+        if key in REPLAY_ENV_IGNORED:
+            continue
+        if key not in REPLAY_ENV:
+            raise ValueError(f"不支援的環境變數 {key}")
+        env[key] = value
+    if not toks or not re.fullmatch(r"python3?(?:\.\d+)?", toks[0]):
+        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
+    rest = toks[1:]
+    if rest[:1] == ["-I"]:
+        rest = rest[1:]
+    if rest[:2] not in (["-m", "unittest"], ["-m", "pytest"]):
+        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
+    if any(re.search(r"[;&|<>`$]", tok) for tok in rest):
+        raise ValueError("指令含 shell 控制字元")
+    return where, env, [sys.executable, "-I", *rest]
+
+
+def replay_commands(message):
+    found = COMMAND_SECTION.search(message)
+    if not found:
+        raise ValueError("紅 commit 本文沒有「指令」段")
+    lines = [line.strip() for line in found.group(1).splitlines()]
+    commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
+    if not commands:
+        raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
+    return [(line, parse_replay_line(line)) for line in commands]
+
+
+def replay_pairs(repo, base, target):
+    commits = git_in(repo, "rev-list", "--reverse", f"{base}..{target}").split()
+    pairs = []
+    for index, green in enumerate(commits):
+        for ref in RED_LINE.findall(git_in(repo, "log", "-1", "--format=%B", green)):
+            try:
+                red = git_in(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
+            except ValueError:
+                red = ref
+            pairs.append((red, green, red in commits[:index]))
+    return pairs
+
+
+def run_at(clone, tmp, sha, commands):
+    git_in(clone, "checkout", "-q", "--detach", "-f", sha)
+    git_in(clone, "clean", "-qfdx")
+    code, last = 0, ""
+    for _, (where, env, argv) in commands:
+        try:
+            result = subprocess.run(
+                argv, cwd=os.path.join(clone, where), env=replay_env(env, tmp), stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                timeout=REPLAY_TIMEOUT, check=False,
+            )
+            out = [line for line in result.stdout.splitlines() if line.strip()]
+            line_code, line_last = result.returncode, (out[-1].strip() if out else "")
+        except subprocess.TimeoutExpired:
+            line_code, line_last = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
+        except OSError as exc:
+            line_code, line_last = -1, f"無法執行：{exc.strerror or exc}"
+        if not last or (line_code and not code):
+            last = line_last
+        if line_code and not code:
+            code = line_code
+    return code, last
+
+
+def replay(args):
+    repo, box = args.worktree, args.box
+    if not os.path.isdir(repo):
+        raise ValueError("--worktree 不是目錄")
+    if not os.path.isabs(box) or not os.path.isdir(box):
+        raise ValueError("--box 須是已存在的絕對路徑目錄")
+    target = git_in(repo, "rev-parse", "--verify", f"refs/heads/{args.branch}^{{commit}}")
+    base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
+    print(f"目標提交：{target}")
+    pairs = replay_pairs(repo, base, target)
+    if not pairs:
+        raise ValueError(f"{args.base}..{args.branch} 沒有紅綠 commit 對（綠 commit 本文的 Red: 行）")
+    snapshot = tempfile.mkdtemp(prefix="replay.", dir=box)
+    failed = 0
+    try:
+        clone, tmp = os.path.join(snapshot, "repo"), os.path.join(snapshot, "tmp")
+        os.mkdir(tmp)
+        git_in(repo, "clone", "--shared", "--no-checkout", "-q", repo, clone)
+        cache = {}
+        for red, green, ordered in pairs:
+            head = f"紅 {red[:12]} 綠 {green[:12]}"
+            try:
+                if not ordered:
+                    raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
+                commands = replay_commands(git_in(repo, "log", "-1", "--format=%B", red))
+            except ValueError as exc:
+                failed += 1
+                print(f"{head}：不通過\n  無法重跑：{exc}")
+                continue
+            results = []
+            for sha in (red, green):
+                key = (sha, tuple(line for line, _ in commands))
+                if key not in cache:
+                    cache[key] = run_at(clone, tmp, sha, commands)
+                results.append(cache[key])
+            (red_code, red_last), (green_code, green_last) = results
+            passed = red_code != 0 and green_code == 0
+            failed += not passed
+            print(f"{head}：{'通過' if passed else '不通過'}")
+            print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            print(f"  紅 退出碼 {red_code}：{red_last}")
+            print(f"  綠 退出碼 {green_code}：{green_last}")
+    finally:
+        shutil.rmtree(snapshot, ignore_errors=True)
+    if failed:
+        print(f"紅綠重跑不通過（{failed}／{len(pairs)} 組不通過）")
+        return 1
+    print(f"紅綠重跑通過（{len(pairs)} 組）")
+    return 0
+
+
 def main(argv=None, *, run=run_command):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--pr", type=int, help="origin 的 PR 編號")
     target.add_argument("--branch", help="本機分支名稱")
     parser.add_argument("--base", help="提交掃描的基底 ref")
+    parser.add_argument("--replay", action="store_true", help="逐組重跑紅綠，不檢出、不跑全套")
+    parser.add_argument("--worktree", help="--replay 讀取的 worktree")
+    parser.add_argument("--box", help="--replay 建立暫時快照的目錄")
     args = parser.parse_args(argv)
+    if args.replay:
+        if args.branch is None or not args.base or not args.worktree or not args.box:
+            parser.error("--replay 須同時指定 --worktree、--branch、--base、--box")
+        if args.base.startswith("-"):
+            parser.error("基底 ref 不得以連字號開頭")
+        try:
+            return replay(args)
+        except (ValueError, OSError) as exc:
+            print(f"紅綠重跑不通過：{exc}")
+            return 1
     if args.pr is not None and args.pr <= 0:
         parser.error("PR 編號須為正整數")
     if args.base and args.base.startswith("-"):
