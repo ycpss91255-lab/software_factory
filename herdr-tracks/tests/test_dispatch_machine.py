@@ -84,5 +84,15 @@ class DispatchMachineRejectedTest(Env):
         self.assertFalse(os.path.exists(os.path.splitext(self.state)[0] + ".queue.json"))
 
 
+class LaunchFailureCleanupHostTest(Env):
+    def test_cleanup_after_local_launch_failure_stays_on_local_host(self):
+        def failing(*a, **kw):
+            raise RuntimeError("herdr agent start i7-claude-lead 失敗：agent_not_ready")
+        rc, out, err = self.single(launcher=failing)
+        self.assertEqual(rc, coordinator.BLOCKED_EXIT, out + err)
+        self.assertTrue(self.herdr_calls)
+        self.assertTrue(all("--machine" not in c for c in self.herdr_calls), self.herdr_calls)
+
+
 if __name__ == "__main__":
     unittest.main()
