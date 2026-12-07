@@ -365,6 +365,7 @@ class Runner:
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
+        self._research = None
 
     def builder_name(self):
         return f"i{self.n}-{self.roles['coding']}-builder"
@@ -396,8 +397,13 @@ class Runner:
     def chain_on(self):
         return bool(self.acct.get("test_writer") and (self.R.get("chain") or {}).get("test_writers"))
 
+    def research(self):
+        if self._research is None:
+            self._research = self._is_research(self.n)
+        return self._research
+
     def no_red(self):
-        return bool(self.no_behavior)
+        return bool(self.no_behavior or self.research())
 
     def writes_red(self):
         return self.chain_on() and not self.no_red()
@@ -870,8 +876,8 @@ class Runner:
         try:
             if self.ctx["blocker"]:
                 return self._held()
+            research = self.research()
             if not self.no_behavior and not self.exempt():
-                research = self._is_research(issue)
                 text = self.issue_text(issue)
                 _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
