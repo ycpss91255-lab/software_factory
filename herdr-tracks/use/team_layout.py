@@ -222,7 +222,7 @@ class Herdr:
         self.call("pane", "resize", "--pane", pane, "--direction", direction, "--amount", f"{amount:.4f}")
 
 
-def equalize(h, panes, max_steps=None):
+def equalize(h, panes, max_steps=None, floor=0):
     k = len(panes)
     if k < 2:
         return
@@ -239,14 +239,14 @@ def equalize(h, panes, max_steps=None):
             r = rects[col[j]]
             border = r["y"] + r["height"]
             d = target - border
-            if abs(d) <= 1:
+            if d == 0 or (abs(d) <= 1 and min(r["height"], rects[col[j + 1]]["height"]) >= floor):
                 continue
             sp = next((s for s in lay.get("splits", []) if s.get("direction") == "down" and s["rect"]["x"] == r["x"]
                        and s["rect"]["y"] <= border <= s["rect"]["y"] + s["rect"]["height"]
                        and abs(s["rect"]["y"] + round(s["ratio"] * s["rect"]["height"]) - border) <= 1), None)
             if not sp:
                 continue
-            amt = abs(d) / sp["rect"]["height"]
+            amt = abs((target - sp["rect"]["y"]) / sp["rect"]["height"] - sp["ratio"])
             if d > 0:
                 h.resize(col[j], "down", amt)
             else:
@@ -326,7 +326,7 @@ def reflow(h, lead, order, slots, new_key, ncols, current, cwd=None, env=()):
             h.close(p)
     final = [[slots[k] for k in col] for col in target]
     for col in final:
-        equalize(h, col)
+        equalize(h, col, floor=MIN_ROWS)
     return final
 
 
@@ -423,7 +423,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         t["slots"][key] = new
         t["research"] = bool(t.get("research") or research)
         save_table(box, n, t)
-        equalize(h, [t["slots"][k] for k in column])
+        equalize(h, [t["slots"][k] for k in column], floor=MIN_ROWS)
     else:
         column.insert(idx, key)
         final = reflow(h, lead, column, t["slots"], key, ncols, current, cwd, env)
