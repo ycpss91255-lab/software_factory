@@ -88,6 +88,22 @@ class WrappedQuestionTest(unittest.TestCase):
         self.assertNotIn("herdr-tracks/test s", p.get("visible", ""))
 
 
+class BreakInsideTokenTest(unittest.TestCase):
+    def screen(self, first, second):
+        return ("  Would you like to run the following\n  command?\n\n"
+                f"  $ {first}\n  {second}\n  echo done with the check\n› 1. Yes, proceed (y)\n")
+
+    def test_bypass_line_ending_in_a_hyphen_is_not_joined_with_a_space(self):
+        p = parse(self, self.screen("cat /ws/.worktree/fix-1-x/herdr-", "tracks/a.py"))
+        self.assertEqual(p["command"], "")
+        self.assertTrue(p.get("ambiguous"))
+
+    def test_bypass_line_ending_in_a_slash_is_not_joined_with_a_space(self):
+        p = parse(self, self.screen("cat /ws/.worktree/fix-1-x/", "herdr-tracks/a.py"))
+        self.assertEqual(p["command"], "")
+        self.assertTrue(p.get("ambiguous"))
+
+
 class WrappedDecisionTest(unittest.TestCase):
     def setUp(self):
         self.pol = policy.load()
