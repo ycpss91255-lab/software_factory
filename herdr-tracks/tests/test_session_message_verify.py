@@ -1,9 +1,12 @@
 import io
+import json
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from test_session_message import BASE_CFG, CMT, _paths, session_message
+import lead_io
 
 
 class ForgeRead:
@@ -25,7 +28,7 @@ class ForgeRead:
 
 
 class VerifyTest(unittest.TestCase):
-    def verify(self, message, recipient="main", forge=None):
+    def verify(self, message, recipient="main", forge=None, *, real_reader=False):
         cfg = os.path.join(_paths.tmpdir(), "config.toml")
         with open(cfg, "w", encoding="utf-8") as config:
             config.write(BASE_CFG % '[coordinator]\nname="main"\n')
@@ -34,13 +37,40 @@ class VerifyTest(unittest.TestCase):
             try:
                 return session_message.main(
                     ["verify", "--config", cfg, "--to", recipient, "--message", message],
-                    io=forge if forge is not None else ForgeRead(),
+                    io=None if real_reader else (forge if forge is not None else ForgeRead()),
                 )
             except SystemExit as exc:
                 self.fail(f"verify 未回傳驗證結果（CLI 結束碼 {exc.code}）\n{stderr.getvalue()}")
 
     def test_accepts_verified_escalation(self):
         self.assertEqual(self.verify(f"needs-info #7 {CMT}"), 0)
+
+    def test_accepts_verified_escalation_through_forge_reader(self):
+        def run(command, env):
+            if command[:4] == ["gh", "auth", "token", "--user"]:
+                return 0, command[4]
+            if command == ["gh", "api", "user", "--jq", ".login"]:
+                return 0, env["GH_TOKEN"]
+            if command[:4] == ["gh", "issue", "view", "7"] and "-R" in command:
+                self.assertEqual(command[command.index("-R") + 1], "o/r")
+                fields = command[command.index("--json") + 1]
+                if fields == "comments":
+                    body = "請補充驗收條件"
+                    if "--jq" not in command:
+                        return 0, json.dumps({"comments": [
+                            {"author": {"login": "lead-acct"}, "body": body, "url": CMT},
+                        ]})
+                    projection = command[command.index("--jq") + 1]
+                    record = {"author": "lead-acct", "body": body}
+                    if ".url" in projection:
+                        record["url"] = CMT
+                    return 0, json.dumps([record])
+                if fields == "labels":
+                    return 0, json.dumps(["needs-info"])
+            self.fail(f"非預期的 forge 命令：{command!r}")
+
+        with patch.object(lead_io, "_default_run", side_effect=run):
+            self.assertEqual(self.verify(f"needs-info #7 {CMT}", real_reader=True), 0)
 
     def test_rejects_malformed_line(self):
         self.assertEqual(self.verify(f"請處理 needs-info #7 {CMT}"), 1)
