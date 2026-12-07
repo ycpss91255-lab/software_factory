@@ -12,7 +12,7 @@ class Split:
 
 
 class FakeHerdr:
-    def __init__(self, width=200, height=64, tabs=None, fail=(), flaky=None):
+    def __init__(self, width=400, height=64, tabs=None, fail=(), flaky=None):
         self.w, self.h = width, height
         self.tabs = {}
         self.agents = []
