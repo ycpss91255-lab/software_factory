@@ -110,6 +110,17 @@ class PilotBRerunTest(unittest.TestCase):
         self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", d.tasks["i7-codex-builder"][0])
 
 
+    def test_reopen_without_a_pending_fix_still_sends_the_builder_after_the_writers(self):
+        self.seed(hold_on_first=True)
+        st = rr.read_state(self.box, 7)
+        st["rounds"]["3"]["fix"]["done"] = True
+        rr.update_state(self.box, 7, rounds=st["rounds"])
+        self.io.records.append({"author": "lead-acct", "body": SECOND})
+        _, d, _ = self.rerun()
+        order = names(d)
+        self.assertIn("i7-codex-builder", order)
+        self.assertLess(order.index("i7-claude-test-writer-r6"), order.index("i7-codex-builder"))
+
     def wrong(self):
         return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["仍漏報 Path 斜線運算"]))
 
