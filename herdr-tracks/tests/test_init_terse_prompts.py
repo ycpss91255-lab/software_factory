@@ -106,6 +106,23 @@ class SkipHintOnceTest(WsCase):
                           registry=[FakeItem("alpha").item(), self.item(QA, QB)], env={})
         self.assertEqual(out.getvalue().count(guided.SKIP), 1)
 
+    def test_every_flow_says_once_that_enter_takes_the_bracketed_default(self):
+        runs = []
+        out = io.StringIO()
+        guided.session(self.ws, FakeTTY("abc\nblue\nn\n"), out, home=self.home, items=[self.item(QA, QB)], env={})
+        runs.append(out.getvalue())
+        out = io.StringIO()
+        init.interact(self.ws, FakeTTY("abc\nblue\nn\n"), out, home=self.home, registry=[self.item(QA, QB)], env={})
+        runs.append(out.getvalue())
+        out = io.StringIO()
+        init.interact_all(self.ws, FakeTTY("abc\nblue\nn\n"), out, home=self.home,
+                          registry=[FakeItem("alpha").item(), self.item(QA, QB)], env={})
+        runs.append(out.getvalue())
+        hint = guided.skip_once()
+        for text in runs:
+            self.assertEqual(text.count(hint), 1, text)
+            self.assertLess(text.index(hint), text.index("i445 prompt A [dflt]"))
+
 
 def fixed(name, state, detail, diff="", **kw):
     return init.Item(name, 1, lambda ctx: init.Status(state, detail, diff=diff), f"i445 why {name}?",
