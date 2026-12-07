@@ -95,6 +95,10 @@ class HomePathTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(matching_lines(source, ".py"), [1])
 
+    def test_percent_formatting(self):
+        source = 'p = "%s/%s" % ("~", ".codex")\nq = "%s/%s" % (config.home, ".codex")'
+        self.assertEqual(matching_lines(source, ".py"), [1])
+
     def test_runtime_paths_are_outside_the_source_scan(self):
         source = 'p = os.path.join(os.environ["HOME"], ".claude")\nq = os.path.expanduser(config.home)'
         self.assertEqual(matching_lines(source, ".py"), [])
