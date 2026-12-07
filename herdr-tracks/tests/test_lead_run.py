@@ -6,6 +6,7 @@ import unittest
 import _paths  # noqa: F401
 from init_helpers import complete_marker  # noqa: E402
 import lead  # noqa: E402
+import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 
@@ -177,6 +178,20 @@ class VerifyTest(unittest.TestCase):
         names = [c[c.index("--name") + 1] for c in d.calls]
         self.assertEqual(names, ["i7-codex-builder", "i7-claude-review-spec", "i7-claude-review-standards", "i7-claude-tester"])
         self.assertEqual(r.ctx["pr"], 12)
+
+    def test_snapshot_failure_at_gate_stage_stops_as_unrecoverable(self):
+        class BrokenSnapshotIO(FakeIO):
+            def pr_snapshot(self, pr):
+                self.calls.append(("snapshot", pr))
+                raise lead_io.GhError("gh api repos/o/r/compare/a...b 失敗：" + '{"url":"https://api.github.com/x","html_url":')
+
+        r, d, cmds = make(self.tmp, drive=self.happy_drive(), io=BrokenSnapshotIO())
+        res = r.verify(7)
+        self.assertEqual(res["reason"], "unrecoverable")
+        self.assertIn("PR #12", res["blocker"])
+        self.assertIn("GhError", res["blocker"])
+        names = [c[c.index("--name") + 1] for c in d.calls]
+        self.assertEqual(names, ["i7-codex-builder"])
 
     def test_accounts_and_cwd_per_role(self):
         r, d, cmds = make(self.tmp, drive=self.happy_drive())

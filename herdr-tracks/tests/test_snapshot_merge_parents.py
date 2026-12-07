@@ -1,10 +1,16 @@
 import json
+import os
 import unittest
 
 import _paths  # noqa: F401
+import lead_io  # noqa: E402
 import lead_run  # noqa: E402
 
 P1, P2, A, M = "1" * 40, "2" * 40, "a" * 40, "m" * 40
+
+
+def is_compare(a, path=f"repos/o/r/compare/{A}...{P2}"):
+    return len(a) >= 2 and a[0] == "api" and a[1].split("?")[0] == path
 
 
 class G:
@@ -25,7 +31,7 @@ class G:
             return json.dumps({"commit": {"message": "Merge branch 'agent' into feat/7-x"},
                                "parents": [{"sha": A}, {"sha": P2}],
                                "files": [{"filename": "tests/test_a.py"}, {"filename": "src/b.py"}]})
-        if a == ("api", f"repos/o/r/compare/{A}...{P2}"):
+        if is_compare(a):
             return json.dumps({"files": [{"filename": "src/b.py"}, {"filename": "docs/c.md"}]})
         raise AssertionError(f"unexpected gh call {a}")
 
@@ -44,7 +50,7 @@ class SnapshotMergeParentsTest(unittest.TestCase):
         real = g.gh
 
         def gh(*a):
-            if a == ("api", f"repos/o/r/compare/{A}...{P2}"):
+            if is_compare(a):
                 return json.dumps({"files": [{"filename": "tests/test_moved.py", "previous_filename": "tests/test_a.py",
                                               "status": "renamed"}, {"filename": "src/b.py"}]})
             return real(*a)
@@ -52,6 +58,70 @@ class SnapshotMergeParentsTest(unittest.TestCase):
         g.gh = gh
         m = lead_run.fetch_snapshot(g, "o/r", 3)["commits"][1]
         self.assertEqual(sorted(m["base_files"]), ["src/b.py", "tests/test_a.py", "tests/test_moved.py"])
+
+
+class CompareFailureTest(unittest.TestCase):
+    def snapshot_with_compare(self, compare):
+        g = G()
+        real = g.gh
+
+        def gh(*a):
+            return compare(a) if is_compare(a) else real(*a)
+
+        g.gh = gh
+        return lead_run.fetch_snapshot(g, "o/r", 3)
+
+    def test_compare_failure_leaves_base_files_unknown_instead_of_raising(self):
+        def boom(a):
+            raise lead_io.GhError(f"gh api repos/o/r/compare/{A}...{P2} 失敗：" + '{"url":"https://api.github.com/x","html_url":')
+
+        a, m = self.snapshot_with_compare(boom)["commits"]
+        self.assertEqual(m["parents"], [A, P2])
+        self.assertNotIn("base_files", m)
+        self.assertEqual(m["files"], [{"path": "tests/test_a.py", "additions": 0, "deletions": 0},
+                                      {"path": "src/b.py", "additions": 0, "deletions": 0}])
+
+    def test_unparsable_compare_output_leaves_base_files_unknown(self):
+        m = self.snapshot_with_compare(lambda a: '{"url":"https://api.github.com/x","html_url":')["commits"][1]
+        self.assertNotIn("base_files", m)
+
+
+    def test_compare_at_the_300_file_limit_leaves_base_files_unknown(self):
+        files = [{"filename": f"src/f{i}.py", "previous_filename": None} for i in range(300)]
+        m = self.snapshot_with_compare(lambda a: json.dumps({"files": files}))["commits"][1]
+        self.assertNotIn("base_files", m)
+
+    def test_compare_below_the_300_file_limit_keeps_base_files(self):
+        files = [{"filename": f"src/f{i}.py", "previous_filename": None} for i in range(299)]
+        m = self.snapshot_with_compare(lambda a: json.dumps({"files": files}))["commits"][1]
+        self.assertEqual(len(m["base_files"]), 299)
+
+
+FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare_diverged_fixture.json")
+
+
+class CompareRequestTest(unittest.TestCase):
+    def test_compare_requests_one_commit_page_and_only_file_names(self):
+        g = G()
+        lead_run.fetch_snapshot(g, "o/r", 3)
+        call = next(a for a in g.calls if is_compare(a))
+        self.assertTrue(call[1].endswith("?per_page=1"), call)
+        self.assertIn("--jq", call)
+        jq = call[call.index("--jq") + 1]
+        self.assertIn("filename", jq)
+        self.assertIn("previous_filename", jq)
+        self.assertNotIn("patch", jq)
+
+    def test_real_diverged_compare_response_is_parsed(self):
+        with open(FIXTURE, encoding="utf-8") as f:
+            raw = f.read()
+        body = json.loads(raw)
+        self.assertEqual(body["status"], "diverged")
+        g = G()
+        real = g.gh
+        g.gh = lambda *a: raw if is_compare(a) else real(*a)
+        m = lead_run.fetch_snapshot(g, "o/r", 3)["commits"][1]
+        self.assertEqual(m["base_files"], [f["filename"] for f in body["files"]])
 
 
 if __name__ == "__main__":

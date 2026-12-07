@@ -297,6 +297,21 @@ def _snapshot_file(f):
     return out
 
 
+COMPARE_FILE_LIMIT = 300
+COMPARE_JQ = "{files: [.files[]? | {filename, previous_filename}]}"
+
+
+def _base_files(io, repo, parents):
+    try:
+        cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}?per_page=1", "--jq", COMPARE_JQ))
+    except (lead_io.GhError, ValueError):
+        return None
+    files = cmp.get("files", [])
+    if len(files) >= COMPARE_FILE_LIMIT:
+        return None
+    return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
+
+
 def fetch_snapshot(io, repo, pr):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
@@ -313,9 +328,9 @@ def fetch_snapshot(io, repo, pr):
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
-            cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
-            commits[-1]["base_files"] = [p for f in cmp.get("files", [])
-                                         for p in (f["filename"], f.get("previous_filename")) if p]
+            base = _base_files(io, repo, parents)
+            if base is not None:
+                commits[-1]["base_files"] = base
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
@@ -1035,7 +1050,10 @@ class Runner:
                 return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
-            snap = self.snapshot(self.ctx["pr"])
+            try:
+                snap = self.snapshot(self.ctx["pr"])
+            except (RuntimeError, ValueError) as e:
+                return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
             gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
