@@ -27,6 +27,12 @@ class ReviewTaskTextTest(unittest.TestCase):
                 self.assertIn(f"python3 -I {SCRIPT} --pr 12 --head {SHA} --body-file <留言檔>", t)
                 self.assertIn("不要自己串接", t)
 
+    def test_posted_on_another_commit_is_reported_without_posting_again(self):
+        for name, t in self.tasks().items():
+            with self.subTest(task=name):
+                self.assertIn("結束碼 1", t)
+                self.assertIn("不要再送一次", t)
+
     def test_without_a_bound_head_the_placeholder_names_the_full_sha(self):
         self.r.ctx.pop("head")
         t = self.r.review_task("spec", 12)
