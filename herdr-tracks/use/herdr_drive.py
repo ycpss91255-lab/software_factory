@@ -500,6 +500,22 @@ def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None
             return None
 
 
+SUPERSEDE_TRIES = 10
+SUPERSEDE_WAIT_S = 1
+
+
+def reject_superseded_prompt(name, sleep=None):
+    import approvals
+    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name)
+    if p is None:
+        return None
+    for _ in range(SUPERSEDE_TRIES):
+        (sleep or time.sleep)(SUPERSEDE_WAIT_S)
+        if agent_status(name) != "blocked":
+            break
+    return p
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
         return
@@ -670,6 +686,8 @@ def run():
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
     if state.get("hash") != h:
+        if state.get("hash") and agent_status(a.name) == "blocked":
+            reject_superseded_prompt(a.name)
         if os.path.exists(result_path):
             os.remove(result_path)
         submit()

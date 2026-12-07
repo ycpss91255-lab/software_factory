@@ -408,6 +408,17 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
 
 
+def reject_superseded(herdr, agent):
+    pane = _pane_of(herdr, agent)
+    if not pane:
+        return None
+    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
+    if prompt is None or prompt.get("type") not in ("command", "edit"):
+        return None
+    _send(herdr, pane, REJECT_KEY)
+    return prompt
+
+
 def _entries(path):
     out = []
     try:
