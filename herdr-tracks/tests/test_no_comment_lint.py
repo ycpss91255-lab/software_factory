@@ -175,6 +175,14 @@ class CliTest(unittest.TestCase):
         p = self.cli("--repo", d, "--range", base + "..HEAD")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
 
+    def test_range_finds_comment_in_a_git_quoted_path(self):
+        d, put = self.repo()
+        base = put("a.py", "x = 1\n")
+        put("lib\tname.py", "y = 2  # 新說明\n")
+        p = self.cli("--repo", d, "--range", base + "..HEAD")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lib\tname.py:1", p.stdout)
+
     def test_missing_range_exits_2_with_usage(self):
         p = self.cli()
         self.assertEqual(p.returncode, 2)
