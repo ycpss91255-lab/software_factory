@@ -1255,6 +1255,10 @@ class Runner:
     def _blocks(comments):
         return [b for b in (handoff.parse(c) for c in comments) if b and not handoff.validate(b)]
 
+    @staticmethod
+    def _finished_prs(blocks):
+        return {b.get("pr") for b in blocks if handoff.is_final(b)}
+
     def already_reported(self, issue):
         return any(handoff.is_final(b) for b in self._blocks(self.io.issue_comments(issue)))
 
@@ -1281,7 +1285,7 @@ class Runner:
             return {"stage": "start"}
         blocks = self._blocks(comments)
         n = pr["number"]
-        reported = any(handoff.is_final(b) for b in blocks)
+        reported = n in self._finished_prs(blocks)
         if pr.get("state") == "CLOSED":
             self.ctx.update(pr=n)
             self.closed_unmerged = True
