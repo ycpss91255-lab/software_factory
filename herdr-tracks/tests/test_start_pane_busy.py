@@ -93,6 +93,26 @@ class LaunchPaneBusyTest(unittest.TestCase):
         self.assertEqual(fake.starts(), 1)
 
 
+class DispatchPaneBusyTest(unittest.TestCase):
+    def test_new_pane_briefly_busy_still_dispatches(self):
+        fake = BusyHerdr([BUSY])
+        dispatch(fake)
+        self.assertEqual(fake.starts(), 2)
+
+    def test_always_busy_is_bounded_and_reported(self):
+        fake = BusyHerdr([BUSY] * 50)
+        with self.assertRaises(RuntimeError) as cm:
+            dispatch(fake)
+        self.assertLessEqual(fake.starts(), hd.START_ATTEMPTS)
+        self.assertEqual(hd.herdr_code(str(cm.exception)), BUSY)
+
+    def test_other_error_code_is_reported_at_once(self):
+        fake = BusyHerdr([OTHER])
+        with self.assertRaises(RuntimeError):
+            dispatch(fake)
+        self.assertEqual(fake.starts(), 1)
+
+
 class DrivePaneBusyTest(unittest.TestCase):
     def test_new_split_pane_briefly_busy_still_starts(self):
         fake = BusyHerdr([BUSY, BUSY])
