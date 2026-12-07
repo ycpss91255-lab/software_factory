@@ -302,5 +302,14 @@ class GrowAndWidenTest(unittest.TestCase):
         self.assertEqual(h.keys(), [])
 
 
+class CollapsedReasonTest(unittest.TestCase):
+    def test_collapsed_escalation_asks_to_grow_and_widen(self):
+        verdict, why, _, rule = approvals.classify_prompt(policy.load(), "reviewer", parse_prompt(PILOT_B_COLLAPSED),
+                                                          dict(CTX, agent=AGENT_B), CTX["worktree"])
+        self.assertEqual((verdict, rule), ("escalate", "collapsed"))
+        self.assertIn("調高", why)
+        self.assertIn("加寬", why)
+
+
 if __name__ == "__main__":
     unittest.main()
