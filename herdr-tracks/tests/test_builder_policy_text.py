@@ -41,6 +41,17 @@ class TaskTextTest(unittest.TestCase):
         self.assertIn("-W", t)
         self.assertIn("PYTHONWARNINGS", t)
 
+    def test_task_lists_pipefail_and_filters_and_they_are_allowed(self):
+        _, t = self.task()
+        self.assertIn("set -o pipefail;", t)
+        self.assertIn("| rg", t)
+        self.assertIn("| grep", t)
+        pol = policy.load()
+        for cmd in ("set -o pipefail; python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | rg '^(Ran |FAIL)'",
+                    "python3 -I -m unittest discover -s herdr-tracks/tests -q 2>&1 | grep -E '^(Ran|FAIL)'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX, WT), ("allow", ""))
+
     def test_blocked_by_policy_points_to_policy_file(self):
         _, t = self.task()
         self.assertIn("policy.default.toml", t)

@@ -205,7 +205,12 @@ def decide_path(pol, path, mode, ctx):
 
 
 def _scan(cmd):
-    segs, buf, q, i, subst = [], [], None, 0, False
+    segs, _seps, balanced = _scan_seps(cmd)
+    return [s.strip() for s in segs if s.strip()], balanced
+
+
+def _scan_seps(cmd):
+    segs, seps, buf, q, i, subst = [], [], [], None, 0, False
     while i < len(cmd):
         ch = cmd[i]
         if q != "'" and (cmd.startswith("$(", i) or ch == "`"):
@@ -223,17 +228,20 @@ def _scan(cmd):
             buf.append(ch)
         elif ch == "\n" or ch == ";":
             segs.append("".join(buf)); buf = []
+            seps.append(ch)
         elif (ch == "&" and ((buf and buf[-1] in "<>") or cmd.startswith(">", i + 1))) or (ch == "|" and buf and buf[-1] == ">"):
             buf.append(ch)
         elif ch in "&|":
             segs.append("".join(buf)); buf = []
             if i + 1 < len(cmd) and cmd[i + 1] == ch:
                 i += 1
+                ch += ch
+            seps.append(ch)
         else:
             buf.append(ch)
         i += 1
     segs.append("".join(buf))
-    return [s.strip() for s in segs if s.strip()], q is None and not subst
+    return segs, seps, q is None and not subst
 
 
 _HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
@@ -248,6 +256,28 @@ def _mask_data(cmd):
 
 def _split(cmd):
     return _scan(_mask_data(cmd))[0]
+
+
+_PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
+
+
+def strip_pipefail(cmd):
+    m = _PIPEFAIL.match(cmd)
+    if not m:
+        return cmd
+    rest = cmd[m.end():]
+    segs, seps, balanced = _scan_seps(_mask_data(rest))
+    segs = [x.strip() for x in segs]
+    if not balanced or not all(segs) or any(x != "|" for x in seps):
+        return cmd
+    assign = _ASSIGN.match(segs[0])
+    if not _TEST_RUN.match(segs[0][assign.end():] if assign else segs[0]):
+        return cmd
+    if not all(_TEST_FILTER.match(x) for x in segs[1:]):
+        return cmd
+    return rest
 
 
 _GH_GLOBAL = re.compile(r"^(?:-R|--repo)$|^(?:-R|--repo)=")
@@ -522,6 +552,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
     segs, balanced = _scan(_mask_data(cmd))
