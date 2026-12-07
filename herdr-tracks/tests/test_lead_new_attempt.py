@@ -53,5 +53,65 @@ class ReportedTest(unittest.TestCase):
         self.assertFalse(r.resume_state(7)["reported"])
 
 
+
+class NewAttemptTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+
+    def mk(self, prs=None, comments=()):
+        io = BranchIO(prs, comments)
+        r, drive, cmds = make(self.d.name, io=io)
+        r.bind(io)
+        return r, io
+
+    def test_finished_closed_pr_starts_a_new_round_on_the_next_branch(self):
+        r, io = self.mk({ROOT: closed(409, ROOT)}, [final(409)])
+        self.assertEqual(r.resume_state(7), {"stage": "start"})
+        self.assertEqual(r.branch, ROOT + "-r2")
+        self.assertEqual(io.branch, ROOT + "-r2")
+        self.assertTrue(r.wt_path.endswith("/worktree/7/demo-r2"), r.wt_path)
+        self.assertFalse(r.closed_unmerged)
+        self.assertIsNone(r.ctx["pr"])
+
+    def test_closed_pr_without_its_own_final_report_still_closes_the_team(self):
+        r, io = self.mk({ROOT: closed(409, ROOT)}, [final(300)])
+        st = r.resume_state(7)
+        self.assertEqual(st["stage"], "closed")
+        self.assertEqual(st["pr"], 409)
+        self.assertEqual(r.branch, ROOT)
+
+    def test_each_finished_attempt_moves_one_branch_further(self):
+        r, io = self.mk({ROOT: closed(409, ROOT), ROOT + "-r2": closed(420, ROOT + "-r2")}, [final(409), final(420)])
+        self.assertEqual(r.resume_state(7), {"stage": "start"})
+        self.assertEqual(r.branch, ROOT + "-r3")
+
+    def test_rerun_of_the_new_round_picks_the_same_branch(self):
+        prs = {ROOT: closed(409, ROOT), ROOT + "-r2": {"number": 430, "state": "OPEN", "headRefOid": "f" * 14,
+                                                        "headRefName": ROOT + "-r2"}}
+        r, io = self.mk(prs, [final(409)])
+        r.resume_state(7)
+        self.assertEqual(r.branch, ROOT + "-r2")
+
+    def test_closed_new_round_without_report_closes_that_round(self):
+        r, io = self.mk({ROOT: closed(409, ROOT), ROOT + "-r2": closed(430, ROOT + "-r2")}, [final(409)])
+        st = r.resume_state(7)
+        self.assertEqual((st["stage"], st["pr"]), ("closed", 430))
+        self.assertEqual(r.branch, ROOT + "-r2")
+
+    def test_old_report_does_not_mark_the_new_rounds_merge_as_reported(self):
+        merged = {"number": 430, "state": "MERGED", "headRefOid": "f" * 14, "headRefName": ROOT + "-r2"}
+        r, io = self.mk({ROOT: closed(409, ROOT), ROOT + "-r2": merged}, [final(409)])
+        st = r.resume_state(7)
+        self.assertEqual((st["stage"], st["pr"], st["reported"]), ("wrapup", 430, False))
+
+    def test_abandon_targets_the_current_round_not_the_finished_one(self):
+        r, io = self.mk({ROOT: closed(409, ROOT)}, [final(409)])
+        self.assertEqual(r.abandon_state(7), (None, ""))
+        self.assertEqual(r.branch, ROOT + "-r2")
+        self.assertFalse(r.already_reported(7, None))
+        self.assertTrue(r.already_reported(7, 409))
+
+
 if __name__ == "__main__":
     unittest.main()
