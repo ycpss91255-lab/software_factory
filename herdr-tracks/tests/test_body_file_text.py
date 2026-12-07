@@ -1,11 +1,9 @@
-import os
-import shutil
-import tempfile
 import unittest
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
 import policy  # noqa: E402
+import test_lead_run as tlr  # noqa: E402
 
 AGENT = "i403-codex-review-standards"
 HASH = "dddd562331f9bc82"
@@ -31,6 +29,30 @@ class SubmitMessageCommentFileTest(unittest.TestCase):
     def test_instructed_command_allowed_for_reviewer(self):
         cmd = TOK + f"gh pr review 479 --comment --body-file {COMMENT}"
         self.assertEqual(policy.decide_command(policy.load(), "reviewer", cmd, CTX, CTX["worktree"])[0], "allow")
+
+
+class LeadRunTaskTextTest(unittest.TestCase):
+    def setUp(self):
+        self.r, _, _ = tlr.make(_paths.tmpdir())
+        self.r.ctx.update(pr=12, round=2)
+
+    def test_shared_rules_require_body_file_for_every_role(self):
+        tasks = {"builder": self.r.build_task(), "test_writer": self.r.writer_task({"order": 1, "gh_user": "tw"}, None)}
+        for axis in ("spec", "standards", "tester"):
+            tasks[axis] = self.r.review_task(axis, 12)
+        tasks["final"] = self.r.final_task(2, [], {})
+        for name, t in tasks.items():
+            with self.subTest(task=name):
+                self.assertIn("<box>/<agent>.<hash>.comment.md", t)
+                self.assertIn("--body-file", t)
+                self.assertIn("不得用 --body／-b", t)
+
+    def test_review_steps_post_with_body_file(self):
+        for axis in ("spec", "standards"):
+            with self.subTest(axis=axis):
+                self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.review_task(axis, 12))
+        self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.final_task(2, [], {}))
+        self.assertNotRegex(self.r.final_task(2, [], {}), r"gh pr review --comment 送出")
 
 
 if __name__ == "__main__":
