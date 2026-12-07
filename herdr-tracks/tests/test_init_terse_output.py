@@ -1,0 +1,83 @@
+import io
+import unittest
+
+from init_helpers import WsCase, init
+
+import guided
+
+
+class FakeTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def label(v):
+    v = v.strip()
+    if not v.isalnum() or not v.islower():
+        raise ValueError("lowercase only")
+    return v
+
+
+QA = guided.Question("i456-qa", "i456_key_a", "i456 prompt A", "i456 help A", label, default="dflta")
+QB = guided.Question("i456-qb", "i456_key_b", "i456 prompt B", "i456 help B", label, default="dfltb")
+
+
+def fixed(name, state, detail, diff="", **kw):
+    return init.Item(name, 1, lambda ctx: init.Status(state, detail, diff=diff), f"i456 why {name}?",
+                     lambda ctx: None, **kw)
+
+
+NAMES = ("i456-multi", "i456-plain", "i456-gamma", "i456-done", "i456-manual", "i456-ask-a", "i456-ask-b")
+
+
+def registry():
+    return [fixed("i456-multi", "missing", "i456 head\ni456 tail", diff="d1\nd2\nd3"),
+            fixed("i456-plain", "missing", "i456 plain detail", diff="p1\np2"),
+            fixed("i456-gamma", "conflict", "i456 gamma detail", diff="- a\n+ b"),
+            fixed("i456-done", "done", "i456 done detail"),
+            fixed("i456-manual", "missing", "i456 by PR", manual_only=True),
+            guided.question_item("i456-ask-a", 1, [QA], "i456 why ask a?"),
+            guided.question_item("i456-ask-b", 1, [QB], "i456 why ask b?")]
+
+
+def blocks(text, names):
+    lines = text.splitlines()
+    out, cur = {}, None
+    for ln in lines:
+        hit = [n for n in names if f" {n} " in f" {ln} " or f"[{n}]" in ln]
+        if hit:
+            cur = hit[0]
+            out.setdefault(cur, []).append(ln)
+        elif cur and ln.startswith("  ") and ln.strip():
+            out[cur].append(ln)
+        else:
+            cur = None
+    return out
+
+
+class DryRunRenderTest(WsCase):
+    def text(self):
+        plan = init.run(self.ws, dry_run=True, registry=registry(), home=self.home)
+        return init.render(plan)
+
+    def test_every_dry_run_item_takes_at_most_two_lines(self):
+        text = self.text()
+        got = blocks(text, NAMES)
+        for name in NAMES:
+            self.assertIn(name, got, text)
+            self.assertLessEqual(len(got[name]), 2, (name, got[name]))
+        self.assertLessEqual(len(text.splitlines()), 2 + 2 * len(NAMES), text)
+
+    def test_multi_line_detail_stays_on_the_item_lines(self):
+        got = blocks(self.text(), NAMES)
+        self.assertIn("i456 tail", "\n".join(got["i456-multi"]))
+        self.assertLessEqual(len(got["i456-multi"]), 2, got["i456-multi"])
+
+    def test_dry_run_items_do_not_repeat_the_reason_or_the_command_hint(self):
+        text = self.text()
+        self.assertNotIn("i456 why", text)
+        self.assertEqual(text.count("init.py --ws"), 1, text)
+
+
+if __name__ == "__main__":
+    unittest.main()
