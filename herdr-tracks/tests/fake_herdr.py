@@ -12,7 +12,7 @@ class Split:
 
 
 class FakeHerdr:
-    def __init__(self, width=200, height=60, tabs=None, fail=(), flaky=None):
+    def __init__(self, width=200, height=64, tabs=None, fail=(), flaky=None):
         self.w, self.h = width, height
         self.tabs = {}
         self.agents = []
@@ -116,9 +116,11 @@ class FakeHerdr:
                 return trail if n.id == pid else None
             return walk(n.a, trail + [(n, "a")]) or walk(n.b, trail + [(n, "b")])
         path = walk(node, []) or []
+        orient = "down" if direction in ("up", "down") else "right"
+        grow = direction in ("down", "right")
         for s, side in reversed(path):
-            if s.direction == "down" and ((direction == "down" and side == "a") or (direction == "up" and side == "b")):
-                s.ratio = min(0.95, max(0.05, s.ratio + (amount if direction == "down" else -amount)))
+            if s.direction == orient and ((grow and side == "a") or (not grow and side == "b")):
+                s.ratio = min(0.95, max(0.05, s.ratio + (amount if grow else -amount)))
                 return
 
     def __call__(self, argv):
