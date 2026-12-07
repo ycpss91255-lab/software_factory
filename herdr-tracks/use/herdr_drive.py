@@ -451,14 +451,30 @@ def _identity(a):
 START_ATTEMPTS = 4
 START_RETRY_S = 5
 RETRYABLE_CODES = ("server_unavailable",)
+PANE_BUSY_CODE = "agent_pane_busy"
 _RETRYABLE_TEXT = re.compile(r"failed to connect|not running or cannot be reached|connection refused", re.I)
+_PANE_BUSY_TEXT = re.compile(r"is not an available shell", re.I)
 
 
-def start_retryable(text):
+def start_retryable(text, new_pane=False):
     if "not_ready" in text or "blocked during startup" in text:
         return False
     code = herdr_code(text)
+    if code == PANE_BUSY_CODE or (not code and _PANE_BUSY_TEXT.search(text)):
+        return new_pane
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
+
+
+def start_with_retry(start, new_pane=False, exists=None, sleep=None):
+    for attempt in range(1, START_ATTEMPTS + 1):
+        try:
+            return start()
+        except RuntimeError as e:
+            if attempt == START_ATTEMPTS or not start_retryable(str(e), new_pane):
+                raise
+        (sleep or time.sleep)(START_RETRY_S)
+        if exists is not None and exists():
+            return None
 
 
 def ensure_agent(a):
@@ -468,15 +484,17 @@ def ensure_agent(a):
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
     guards = (_opt(a, "edit_guard"), _opt(a, "shell_guard"))
     settings_file = upload_guard_settings(a, *guards) if MACHINE and a.kind == "claude" and any(guards) else None
+    new_pane = not a.use_pane
     if a.use_pane:
         pane = a.use_pane
     elif a.tab:
         role = _opt(a, "role") or team_layout.role_of_agent(a.name)
         if not role:
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
-        pane = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None),
-                                       instance=getattr(a, "instance", None) or 1, workspace=a.workspace,
-                                       machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))["pane_id"]
+        got = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None),
+                                      instance=getattr(a, "instance", None) or 1, workspace=a.workspace,
+                                      machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))
+        pane, new_pane = got["pane_id"], bool(got.get("created"))
     else:
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
@@ -486,18 +504,12 @@ def ensure_agent(a):
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
                      close=not a.use_pane)
     try:
-        for attempt in range(1, START_ATTEMPTS + 1):
-            try:
-                herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-                      "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"), getattr(a, "add_dirs", None),
-                                        worker=True, edit_guard=guards[0], shell_guard=guards[1], settings_file=settings_file))
-                return
-            except RuntimeError as e:
-                if attempt == START_ATTEMPTS or not start_retryable(str(e)):
-                    raise
-            time.sleep(START_RETRY_S)
-            if agent_status(a.name) is not None:
-                return
+        start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
+                                       "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
+                                                         getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
+                                                         shell_guard=guards[1], settings_file=settings_file)),
+                         new_pane=new_pane, exists=lambda: agent_status(a.name) is not None)
+        return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
