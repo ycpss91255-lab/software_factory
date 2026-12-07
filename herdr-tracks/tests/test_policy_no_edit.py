@@ -33,7 +33,7 @@ ALLOWED = [
     "gh pr edit 3 --add-reviewer someone",
     "gh issue edit 5 --milestone m1",
     "gh issue comment 5 --body-file f.md",
-    "gh pr comment 3 -b ok",
+    "gh pr comment 3 --body-file f.md",
     "gh issue view 5",
 ]
 
