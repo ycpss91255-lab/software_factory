@@ -128,5 +128,30 @@ class CollapsedInlineBodyTest(unittest.TestCase):
                 h.unchanged(self)
 
 
+class CollapsedGluedBodyTest(unittest.TestCase):
+    def screen(self, line):
+        return (Q + "\n  Reason: 送出審查留言\n\n  $ GH_TOKEN=$(gh auth token --user reviewer-acct) " + line + "\n"
+                "  [… 32 lines] ^a view all\n" + OPTS.format(acct="reviewer-acct", sub="pr review 479"))
+
+    def test_quote_glued_to_body_flag_still_rejected(self):
+        for line in ('gh pr review 479 --repo o/r --comment --body="## Standards 審查',
+                     "gh pr review 479 --repo o/r --comment --body='## Standards 審查",
+                     'gh issue comment 395 --repo o/r -b"交接：紅燈 commit 已提交',
+                     "gh pr review 479 -cb'## Standards 審查"):
+            with self.subTest(line=line):
+                p = parse_prompt(self.screen(line))
+                self.assertTrue(p.get("collapsed"))
+                verdict, why, cls, rule = approvals.classify_prompt(policy.load(), "reviewer", p, GROW_CTX,
+                                                                    GROW_CTX["worktree"])
+                self.assertEqual((verdict, cls), ("reject", "policy"), why)
+                self.assertIn("--body-file", why)
+
+    def test_collapsed_body_file_comment_still_escalates(self):
+        p = parse_prompt(self.screen("gh pr review 479 --repo o/r --comment --body-file='/ws/.box/a b.comment.md"))
+        verdict, why, cls, rule = approvals.classify_prompt(policy.load(), "reviewer", p, GROW_CTX,
+                                                            GROW_CTX["worktree"])
+        self.assertEqual((verdict, rule), ("escalate", "collapsed"), why)
+
+
 if __name__ == "__main__":
     unittest.main()
