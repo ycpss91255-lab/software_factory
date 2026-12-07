@@ -104,10 +104,21 @@ INPUT_HINT = "agent 輸入框有清不掉的文字（#356），沒有交派：�
 APPROVAL_HINT = ("agent 停在核准提示（指令或檔案編輯）：執行 lead_run 給的 approve_cmd（approvals.py handle），依政策判定後回應並留稽核；"
                  "不要手動按鍵")
 _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})")
+_HOME = re.compile(r"(?:/home/[^/\s\"']+|/Users/[^/\s\"']+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"']+)")
+_HERDR_CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b([a-z]+(?:_[a-z]+)+):')
 
 
 def redact(text):
     return _SECRET.sub("<REDACTED>", text or "")
+
+
+def scrub(text):
+    return _HOME.sub("~", redact(text))
+
+
+def herdr_code(text):
+    m = _HERDR_CODE.search(text or "")
+    return (m.group(1) or m.group(2)) if m else None
 
 
 def classify_block(text):
@@ -480,6 +491,17 @@ def ensure_agent(a):
 
 
 def main():
+    try:
+        run()
+    except Exception as e:  # noqa: BLE001
+        msg = scrub(str(e))
+        code = herdr_code(msg)
+        print(json.dumps({"status": "failed", "reason": "herdr_error" if code else "unexpected_error", "code": code,
+                          "error": f"{type(e).__name__}：{msg}"}, ensure_ascii=False))
+        sys.exit(4)
+
+
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--task-file", required=True)
