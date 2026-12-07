@@ -109,8 +109,12 @@ _SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|
 _HOME = re.compile(r"/ho" + r"me/(?!<)[A-Za-z0-9_.-]+|[A-Za-z]:[\\/]+Us" + r"ers[\\/]+(?!<)[A-Za-z0-9_.-]+")
 
 
+def redact_secrets(text):
+    return _SECRET.sub("<REDACTED>", text or "")
+
+
 def redact(text):
-    return _HOME.sub("~", _SECRET.sub("<REDACTED>", text or ""))
+    return _HOME.sub("~", redact_secrets(text))
 
 
 def classify_block(text):
