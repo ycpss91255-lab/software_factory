@@ -80,6 +80,14 @@ roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
 reason = "session_message.py 只給 lead：builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔），不傳 session message 給 coordinator、其他 lead 或使用者（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["coordinator", "builder", "tester", "test_writer", "reviewer", "researcher"]
+# ---- 送出 review（#558）：post_review.py 以環境中 GH_TOKEN 的帳號送出 comment review，只給 reviewer；只收 --pr、--head、--body-file ----
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*post_review\.py\b'
+reason = "post_review.py 送出 PR review，只有 reviewer（spec、standards、最後把關）可以執行；其他角色不送 review，交接與驗收結果用 gh pr comment --body-file <留言檔>。規則見政策檔 herdr-tracks/policy.default.toml（#558）"
+roles = ["coordinator", "lead", "builder", "tester", "test_writer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*post_review\.py\b(?=.*\s-(?!-pr(?:=|\s|$)|-head(?:=|\s|$)|-body-file(?:=|\s|$)))'
+reason = "post_review.py 只收 --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>：一律送 comment review，沒有 --approve、--request-changes、-R、--body 或縮寫參數；repo 取自 PR 網址，帳號取自環境變數 GH_TOKEN。規則見政策檔 herdr-tracks/policy.default.toml（#558）"
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b(?=.*\s(?:-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$))\S*|[+:]\S*))'
 reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>：分支取自 worktree 的 HEAD，沒有 force、刪除、mirror、all、tags 或指定帳號的參數。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
