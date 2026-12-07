@@ -19,7 +19,7 @@ i<n> tab
 +------------------+----------------------------+
 ```
 
-worker 超出單欄容量（見「最低高度」）時改排多欄，例如 54 行的 tab（每欄最多 3 個）放 5 個 worker（每欄仍須至少 60 寬，見「最小欄寬」；`--ratio 0.5` 時 tab 至少 240 寬，184 寬的 tab 要調小 `--ratio`，例如 0.3）：
+worker 超出單欄容量（見「最低高度」）時改排多欄，例如 54 行的 tab（每欄最多 3 個）放 5 個 worker（每欄仍須至少 60 寬，見「最小欄寬」；`--ratio 0.5` 時 tab 至少 240 寬，184 寬的 tab 要在建立第一個 worker 時就以 `team_layout.py ensure --ratio 0.3` 之類調小，或放大終端機）：
 
 ```
 i<n> tab（54 行）
@@ -40,7 +40,7 @@ i<n> tab（54 行）
 | 額外槽位 | 同角色多實例（例如不同輪次或並行的 tester）以 `<角色>#<序號>` 往下追加在最底，不重排既有 pane；`--instance <序號>` 指定 |
 | 數量 | 右側不限；pane 數超過警示門檻（`--warn-panes`，預設 8）印警告並記錄，仍然建立 |
 | 最低高度 | 每個 worker pane 至少 16 行（#522）。每欄容量 = lead 高度（即 tab 高度）// 16；worker 數不超過容量時維持單欄，超過時欄數 = ⌈worker 數 / 容量⌉，依 `column` 順序由左而右、由上而下填（閱讀順序 = `column` 順序）；lead 保留 `--ratio` 的寬度，worker 欄等寬、欄內等高 |
-| 最小欄寬 | 每個 worker 欄至少 60 寬（rect，#531）。切分前估算欄寬 =（tab 總寬 − round(lead 比例 × tab 總寬)）// 欄數，lead 比例取位置表的 `ratio`（第一個 worker 用 `--ratio`）；低於 60 時不切任何 pane，原因寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機或調小 `--ratio` 後重試 |
+| 最小欄寬 | 每個 worker 欄至少 60 寬（rect，#531）。切分前估算欄寬 =（tab 總寬 − round(lead 比例 × tab 總寬)）// 欄數，lead 比例取位置表的 `ratio`（第一個 worker 用 `--ratio`）；低於 60 時不切任何 pane，原因寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機後重試。`--ratio` 只在建立第一個 worker 時生效（之後沿用位置表的 `ratio`），`herdr_drive`／`lead_run` 不傳 `--ratio`，所以 lead 的 issue team 一律是 0.5 |
 | 太矮 | tab 矮於 16 行（連一個 worker 都放不下）時不切任何 pane，原因寫入 `<box>/team-<n>.layout.log`，`ensure` 丟 `TeamLayoutError`（命令列結束碼 1），由 lead 上報；請放大終端機後重試 |
 | 切法 | 第一個右側 pane 由 lead 向右切（`--ratio`，預設 0.5，可設定）；單欄時每個角色由上一個右側 pane 向下切，建立後以 `pane resize` 把右側各 pane 調成大致等高。多欄時新欄一律由 lead 向右切（lead 是唯一佔滿高度的 pane），欄內不足的格往下切，再以 `pane swap` 把各 agent 移到目標格、關掉多出的空 pane（不關任何既有 agent pane），最後以 `pane resize` 調整等高等寬 |
 | 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 forge 上出現上報標籤（被擋或需要決定，coordinator 以 `status --refresh` 讀到）時才提示該 tab |

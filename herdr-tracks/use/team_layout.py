@@ -414,7 +414,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     col_w = (tab_w - round(lead_ratio * tab_w)) // ncols
     if col_w < MIN_COLS:
         _refuse(box, n, f"i{n} 的 worker 欄寬只有 {col_w}（{ncols} 欄），低於下限 {MIN_COLS}，核准提示會折行並被收合；"
-                        f"{key} 未建立，請放大終端機或調小 --ratio 後重試")
+                        f"{key} 未建立，請放大終端機後重試（--ratio 只在建立第一個 worker 時生效）")
     current = columns_of(rects, [t["slots"][k] for k in column])
     if ncols == 1 and len(current) <= 1:
         if not column:
