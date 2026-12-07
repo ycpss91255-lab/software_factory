@@ -77,6 +77,8 @@ class ParseTolerantTest(unittest.TestCase):
                 return 0, ""
             if cmd[:3] == ["gh", "pr", "view"]:
                 return 0, out_view
+            if cmd[:3] == ["gh", "issue", "view"]:
+                return 0, '{"state":"CLOSED"}\n' + HINT
             return 0, ""
 
         return lead_io.LeadIO("org/repo", "lead-acct", run=run, sleep=lambda s: None, poll_s=0)

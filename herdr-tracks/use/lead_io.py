@@ -40,8 +40,13 @@ class StaleVerificationError(MergeError):
     pass
 
 
+class ChecksPendingError(MergeError):
+    pass
+
+
 BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
 def _default_run(cmd, env=None, stdin=None):
@@ -360,6 +365,53 @@ class LeadIO:
             out.append(f"head {binding['head_sha'][:12]} → {str(info.get('headRefOid') or '未知')[:12]}")
         return out
 
+    def _issue_state(self, issue):
+        rc, out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "state", check=False)
+        try:
+            data = _parse_json(out, "gh issue view") if rc == 0 else {}
+        except GhError:
+            return ""
+        return str(data.get("state") or "") if isinstance(data, dict) else ""
+
+    def _ensure_issue_closed(self, issue, pr):
+        st = self._issue_state(issue)
+        if st == "CLOSED":
+            return
+        if st == "OPEN":
+            self._gh("issue", "close", str(issue), "-R", self.repo, "--comment",
+                     f"PR #{pr} 已以 merge commit 合併，lead 依規則明確關閉本 issue（#75）。", check=False)
+            st = self._issue_state(issue)
+            if st == "CLOSED":
+                return
+        raise GhError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
+
+    def _require_checks(self, n):
+        deadline = self._clock() + self.merge_timeout
+        while True:
+            pending = self._checks_pending(n)
+            if not pending:
+                return
+            if self._clock() >= deadline:
+                raise ChecksPendingError(f"PR #{n} 的必要 CI 在 {self.merge_timeout} 秒內仍未跑完（{'、'.join(pending)}），不合併")
+            self._sleep(self.poll_s)
+
+    def _checks_pending(self, n):
+        rc, out = self._gh("pr", "checks", str(n), "-R", self.repo, "--required", "--json", "name,bucket", check=False)
+        text = (out or "").strip()
+        if rc != 0 and _NO_CHECKS.search(text):
+            return []
+        try:
+            items = _parse_json(text, "gh pr checks")
+        except GhError:
+            items = None
+        if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
+            raise MergeError(f"PR #{n} 讀不到必要 CI 的結果（結束碼 {rc}）：{self._scrub(text)[:200]}；不合併")
+        bad = [f"{c.get('name') or '?'}={c.get('bucket') or '?'}" for c in items
+               if c.get("bucket") not in ("pass", "skipping", "pending")]
+        if bad:
+            raise MergeError(f"PR #{n} 的必要 CI 未全部通過（{'、'.join(bad)}），不合併")
+        return [f"{c.get('name') or '?'}=pending" for c in items if c.get("bucket") == "pending"]
+
     def merge(self, issue, binding=None):
         if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
                 or not _FULL_SHA.fullmatch(str(binding["head_sha"])):
@@ -373,6 +425,7 @@ class LeadIO:
         if info.get("state") == "CLOSED":
             raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併")
         if info.get("state") == "MERGED" and not self._drift(binding, info):
+            self._ensure_issue_closed(issue, n)
             return {"pr": n, "head_sha": binding["head_sha"][:12]}
         if info.get("state") != "OPEN":
             raise MergeError(f"PR #{n} 狀態為 {info.get('state') or '未知'}，不是可合併的開啟狀態")
@@ -381,6 +434,7 @@ class LeadIO:
         drift = self._drift(binding, info)
         if drift:
             raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        self._require_checks(n)
         sha = binding["head_sha"]
         rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
         if rc != 0:
@@ -395,6 +449,7 @@ class LeadIO:
             if state == "MERGED":
                 if info.get("headRefOid") != sha:
                     raise MergeError(f"PR #{n} 已合併，但合併的 head {str(info.get('headRefOid'))[:12]} 不是驗收的 {sha[:12]}；需要人工確認")
+                self._ensure_issue_closed(issue, n)
                 return {"pr": n, "head_sha": sha[:12]}
             if state == "CLOSED":
                 raise ClosedUnmergedError(n, f"PR #{n} 已關閉但未合併（可能被移出 merge queue）")
