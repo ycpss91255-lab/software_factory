@@ -35,6 +35,8 @@ class FakeRun:
                 return r["rc"], r["out"]
         if cmd[:3] == ["gh", "pr", "checks"]:
             return 1, "no checks reported on the 'feat/7-demo' branch"
+        if cmd[:3] == ["gh", "issue", "view"] and cmd[-2:] == ["--json", "state"]:
+            return 0, '{"state": "CLOSED"}'
         return 0, ""
 
     def cmds(self):
