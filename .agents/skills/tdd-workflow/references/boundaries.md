@@ -184,7 +184,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 
 | 提示 | 判定依據 | 結果 |
 |---|---|---|
-| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報。提示被收合成 `[… N lines] ^a view all`（codex 0.173 的提權提示必帶 `Reason:`，pane 高度 11 以下就會收合）時一律不批准：可見部分（引號與 `$( )` 平衡的最長字首）被政策明確拒絕才送 `esc`，否則不按鍵、上報（`collapsed`，#527）。窄 pane 折行（#536）：問句被折成兩行時接起來比對；`$` 指令的續行以一個空格接回（codex 依空白折行）；前一行去掉縮排與 `$ ` 後沒有空白、且長度達到指令區塊最長行時可能是長字詞被硬切，不猜接法，不按鍵、上報（`ambiguous`） |
+| 指令核准（codex 的 `Would you like to run the following command?`） | `uncovered.classify`（先跑 `policy.decide_command`），角色是發出提示的 agent 的角色 | allow 或自動放行 → 送 `y`（單次）；deny、違反 contract、非重大（含解析不出、無法判定）→ 送 `esc` 並記錄；只有重大清單 → 不按鍵、上報。提示被收合成 `[… N lines] ^a view all`（codex 0.173 的提權提示必帶 `Reason:`，pane 高度 11 以下就會收合）時一律不批准：可見部分（引號與 `$( )` 平衡的最長字首）被政策明確拒絕才送 `esc`，否則不按鍵、上報（`collapsed`，#527）。窄 pane 折行（#536）：問句被折成兩行時接起來比對；`$` 指令的續行以一個空格接回（codex 依空白折行）；前一行去掉縮排與 `$ ` 後沒有空白且長度達到指令區塊最長行（長字詞被硬切），或以 `-`、`/` 結尾（可能在字詞中斷行）時，不猜接法，不按鍵、上報（`ambiguous`） |
 | 讀取工作目錄外（claude 的 `Allow this read outside the working directories?`） | `policy.decide_path(read)` | allow → 送 `4`（Yes, but ask again next time）；deny、可讀範圍外（`outside_read`）或解析不出路徑 → `esc`（#305） |
 | 信任資料夾 | 不判定 | 永遠不代按，上報給使用者（見 tdd-workflow-init skill 的 `references/init-settings.md`、#180） |
 
