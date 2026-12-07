@@ -365,6 +365,7 @@ class Runner:
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
+        self._research = None
 
     def builder_name(self):
         return f"i{self.n}-{self.roles['coding']}-builder"
@@ -396,8 +397,19 @@ class Runner:
     def chain_on(self):
         return bool(self.acct.get("test_writer") and (self.R.get("chain") or {}).get("test_writers"))
 
+    def research(self):
+        if self._research is None:
+            self._research = self._is_research(self.n)
+        return self._research
+
+    def no_red(self):
+        return bool(self.no_behavior or self.research())
+
+    def writes_red(self):
+        return self.chain_on() and not self.no_red()
+
     def writer_steps(self, cycle=1):
-        if not self.chain_on():
+        if not self.writes_red():
             return []
         writers = list(self.R["chain"]["test_writers"])
         out = []
@@ -566,7 +578,7 @@ class Runner:
 - 決策記錄：影響結果的決定（批准、拒絕、退回、跳過、範圍或 seam 變更）都要留決策留言（寫決定、理由、依據），並列入交接留言的 decisions；只在 pane 或對話裡做的決定視為沒發生；builder、tester、reviewer 只能提出，不能自行放行（格式見 references/decisions.md）。"""
 
     def _tdd_line(self):
-        if self.chain_on():
+        if self.writes_red():
             return ("- TDD（新鏈路，#426）：紅燈由寫測試的 tester 以 test_writer 帳號提交（只改測試檔），builder 從綠燈開始；"
                     "證據寫在 commit 訊息，PR 描述只放對照表。整理程式碼另成 commit，主旨含「（REFACTOR）」，不改測試斷言；大型整理另開 issue，不混在本 PR。")
         return ("- TDD：每個行為先寫會失敗的測試並 commit（test(<scope>): red — ...）、看到它失敗，再寫最小實作並 commit；"
@@ -683,9 +695,9 @@ class Runner:
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
-        evidence = self._chain_evidence() if self.chain_on() else self._evidence()
+        evidence = self._chain_evidence() if self.writes_red() else self._evidence()
         cycle = self.ctx.get("writer_cycle", 1)
-        if self.chain_on() and cycle > 1:
+        if self.writes_red() and cycle > 1:
             body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
                      "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
@@ -720,7 +732,7 @@ class Runner:
                     f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
                     "axis 填 standards。完成後以 gh pr review --comment 送出 review。")
-            if self.chain_on():
+            if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
                          "slice_pairs 檢查每個行為恰有一個紅燈 commit 與一個 Red: 指向它的綠燈 commit。")
         else:
@@ -797,7 +809,7 @@ class Runner:
         self.ensure_worktree()
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
-        if r["status"] == "tests_wrong" and self.chain_on():
+        if r["status"] == "tests_wrong" and self.writes_red():
             self._tests_wrong(r, feedback)
             return
         if r["status"] != "done":
@@ -839,8 +851,8 @@ class Runner:
             return False
 
     def gate_config(self):
-        cfg = {"trusted_authors": self.handoff_authors()}
-        if self.chain_on():
+        cfg = {"trusted_authors": self.handoff_authors(), "require_red": not self.no_red()}
+        if self.writes_red():
             cfg.update(test_writer_accounts=[self.acct["test_writer"]], builder_account=self.acct.get("builder"))
         return cfg
 
@@ -864,8 +876,8 @@ class Runner:
         try:
             if self.ctx["blocker"]:
                 return self._held()
+            research = self.research()
             if not self.no_behavior and not self.exempt():
-                research = self._is_research(issue)
                 text = self.issue_text(issue)
                 _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
@@ -880,9 +892,9 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
-            if self.chain_on():
+            if self.writes_red():
                 self.restore_writers()
-            if self.chain_on() and not self.ctx["built"] and not self.ctx.get("tests_written"):
+            if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
                 self._writers()
                 if self.ctx["blocker"]:
@@ -960,7 +972,7 @@ class Runner:
                 round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
                                             workspace=self.workspace)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                               need_rerun=pr_gates.is_behavior_change(snap))
+                               need_rerun=pr_gates.is_behavior_change(snap) and not self.no_red())
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
             if o["ok"] and final:
@@ -1370,7 +1382,7 @@ class Runner:
 
 def plan(runner, lead_acct):
     return {"dry_run": True, "issue": runner.n, "branch": runner.branch, "worktree": runner.wt_path, "base": runner.base,
-            "lead": lead_acct, "red_by_test_writer": runner.chain_on(), "two_stage_review": runner.two_stage(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
+            "lead": lead_acct, "red_by_test_writer": runner.writes_red(), "two_stage_review": runner.two_stage(), "ignore_prs": sorted(runner.ignore_prs), "steps": [{k: s[k] for k in ("name", "kind", "gh_user")} for s in runner.steps()]}
 
 
 DEFAULT_SKIP_REASON = "既有 issue 的內文早於新格式，明確略過 issue 格式檢查"

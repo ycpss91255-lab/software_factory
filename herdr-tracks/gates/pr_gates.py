@@ -34,6 +34,7 @@ DEFAULTS = {
     "trusted_authors": None,
     "test_writer_accounts": None,
     "builder_account": None,
+    "require_red": True,
 }
 
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
@@ -96,7 +97,12 @@ def _find(ref, commits):
     return [i for i, c in enumerate(commits) if c.get("sha", "").lower().startswith(ref.lower())]
 
 
-def gate_chain(pr):
+NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要求紅燈"
+
+
+def gate_chain(pr, cfg=None):
+    if not (cfg or {}).get("require_red", True):
+        return _res("commit_chain", "gate", "skip", NO_RED)
     if not is_behavior_change(pr):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
     cl = _commit_lint()
@@ -201,6 +207,8 @@ def _own_commits(pr):
 
 def gate_red_author(pr, cfg):
     writers = {str(a).lower() for a in cfg.get("test_writer_accounts") or () if a}
+    if not cfg.get("require_red", True):
+        return _res("red_by_test_writer", "gate", "skip", NO_RED)
     if not writers:
         return _res("red_by_test_writer", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
@@ -217,6 +225,8 @@ def gate_red_author(pr, cfg):
 
 
 def gate_builder_tests(pr, cfg):
+    if not cfg.get("require_red", True):
+        return _res("builder_no_red_test_change", "gate", "skip", NO_RED)
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("builder_no_red_test_change", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
@@ -230,6 +240,8 @@ def gate_builder_tests(pr, cfg):
 
 
 def gate_red_tests_only(pr, cfg):
+    if not cfg.get("require_red", True):
+        return _res("red_tests_only", "gate", "skip", NO_RED)
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
@@ -324,7 +336,7 @@ def warnings(pr, cfg):
 def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
-    gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr), gate_description_shas(pr), gate_table(pr),
+    gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
