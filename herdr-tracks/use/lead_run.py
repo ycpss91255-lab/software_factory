@@ -718,7 +718,10 @@ class Runner:
         cycle = self.ctx.get("writer_cycle", 1)
         if self.writes_red() and cycle > 1:
             body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
-                     "重新讀取分支上的紅燈 commit 後繼續；仍認為有誤就再回報 tests_wrong，lead 會上報。")
+                     "重新讀取分支上的紅燈 commit 後繼續；"
+                     + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
+                        if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
+                        "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -782,7 +785,7 @@ class Runner:
         if feedback:
             head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
-        task = "\n\n".join(x for x in (self._rules(), head, self._seam_text()) if x)
+        task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
     def _writers(self, cycle=1, feedback=None):
@@ -797,6 +800,21 @@ class Runner:
             prev = st["name"]
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
+
+    def writer_feedback(self):
+        fb = round_restart.read_state(self.box, self.n).get("writer_feedback")
+        return fb if isinstance(fb, str) and fb else None
+
+    def reopen_writers(self):
+        st = round_restart.read_state(self.box, self.n)
+        hold = st.get("tests_wrong_hold")
+        if not isinstance(hold, dict):
+            return
+        key = round_restart.decision_key(self.owner_decisions())
+        if not key or key == hold.get("decision"):
+            return
+        cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -846,12 +864,16 @@ class Runner:
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
-        if cycle >= 2:
-            self._hold(f"builder 第 {cycle} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+        base = round_restart.read_state(self.box, self.n).get("writer_base")
+        strikes = cycle - (base if isinstance(base, int) else 1) + 1
+        if strikes >= 2:
+            round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
+                "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
+            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
-        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1)
+        round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
             self._builder(feedback)
@@ -911,11 +933,13 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            if self.writes_red() and not self.ctx["built"]:
+                self.reopen_writers()
             if self.writes_red():
                 self.restore_writers()
             if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
                 self.ensure_worktree()
-                self._writers()
+                self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
             if not self.ctx["built"]:
