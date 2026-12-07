@@ -85,8 +85,10 @@ check_layout "$TARGET"
 
 git -C "$SRC" fetch -q origin "$BASE" 2>/dev/null || die 1 "無法 fetch origin/$BASE"
 BEHIND=$(git -C "$SRC" rev-list --count "$BASE..origin/$BASE" 2>/dev/null) || die 1 "找不到本機 $BASE 或 origin/$BASE（可用 WT_BASE 指定）"
+START=$BASE
 if [ "$BEHIND" -gt 0 ]; then
-  die 3 "src 的本機 $BASE 落後 origin/$BASE 共 $BEHIND 個提交；請先在 src 執行 git pull --ff-only 再重試"
+  START="origin/$BASE"
+  echo "worktree-add: 警告：src 的本機 $BASE 落後 origin/$BASE 共 $BEHIND 個提交；改從 origin/$BASE 建立，src 不變動" >&2
 fi
 
 if [ -e "$TARGET" ]; then
@@ -104,9 +106,9 @@ ISSUE_DIR="$WS/worktree/$G"
 mkdir -p "$ISSUE_DIR"
 fail() { rmdir "$ISSUE_DIR" 2>/dev/null; die "$@"; }
 if [ -z "$PR" ]; then
-  git -C "$SRC" worktree add -q -b "$BRANCH" "$TARGET" "$BASE" || fail 1 "建立 worktree 失敗"
+  git -C "$SRC" worktree add -q --no-track -b "$BRANCH" "$TARGET" "$START" || fail 1 "建立 worktree 失敗"
 else
-  git -C "$SRC" worktree add -q --detach "$TARGET" "$BASE" || fail 1 "建立 worktree 失敗"
+  git -C "$SRC" worktree add -q --detach "$TARGET" "$START" || fail 1 "建立 worktree 失敗"
   (cd "$TARGET" && gh pr checkout "$PR") || { git -C "$SRC" worktree remove "$TARGET" 2>/dev/null; fail 1 "gh pr checkout $PR 失敗，已移除暫時的 worktree"; }
 fi
 if [ -n "${HERDR_TRACKS_CONFIG:-}" ]; then
