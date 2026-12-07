@@ -269,8 +269,8 @@ def gate_builder_tests(pr, cfg):
     own = _own_commits(pr)
     reds = [c for c in own if cl.kind(_full(c)) == "red"]
     locked = _red_locked(pr)
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
-                  for f in c.get("files", []) if f["path"] in locked}
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if c not in reds
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked}
                  | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
                     if p not in set(c.get("base_files") or ())})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
