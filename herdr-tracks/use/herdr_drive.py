@@ -585,6 +585,7 @@ def run():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
@@ -688,7 +689,7 @@ def run():
     if state.get("hash") != h:
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
-            reject_superseded_prompt(a.name, _opt(a, "role"),
+            reject_superseded_prompt(a.name, _opt(a, "audit_role"),
                                      os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
         if os.path.exists(result_path):
             os.remove(result_path)
