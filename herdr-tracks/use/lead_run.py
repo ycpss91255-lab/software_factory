@@ -1136,7 +1136,8 @@ class Runner:
     def patch_id(self):
         if self.patch_id_fn:
             return self.patch_id_fn()
-        return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None)
+        return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
+                                      head=self.ctx.get("head") or "HEAD")
 
     def _pick_round(self, head, pid, binding=None):
         if not head:
