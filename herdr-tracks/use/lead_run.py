@@ -991,12 +991,18 @@ class Runner:
                 done = round_restart.read_state(self.box, self.n).get("writers_done")
                 if isinstance(done, int):
                     self.retire_writers(done)
+            rewrote = False
             if self.writes_red() and not self.ctx.get("tests_written") and (not self.ctx["built"] or isinstance(done, int)):
+                rewrote = self.ctx["built"]
                 self.ensure_worktree()
                 self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
             if not self.ctx["built"]:
+                self._builder()
+                if self.ctx["blocker"]:
+                    return self._held()
+            if rewrote and not self._fix_pending():
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
@@ -1249,12 +1255,18 @@ class Runner:
         self.ctx["verdict_round"] = last
         return self._reused_result(v, binding)
 
-    def _resume_fix(self):
+    def _fix_pending(self):
         last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
         fx = rec.get("fix")
         if not isinstance(fx, dict) or fx.get("done") or last in self.ctx.setdefault("refixed", set()):
+            return None
+        return last, fx.get("feedback", "")
+
+    def _resume_fix(self):
+        pending = self._fix_pending()
+        if not pending:
             return False
-        self._fix_builder(last, fx.get("feedback", ""))
+        self._fix_builder(*pending)
         return bool(self.ctx["blocker"])
 
     def _fix_builder(self, rnd, feedback):
