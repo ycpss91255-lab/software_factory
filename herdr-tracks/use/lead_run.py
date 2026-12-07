@@ -473,6 +473,9 @@ class Runner:
             argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
+            gitdir = self.worktree_gitdir()
+            if gitdir:
+                argv += ["--add-dir", gitdir]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
             if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
                 argv += ["--add-dir", self.box]
@@ -514,6 +517,21 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def worktree_gitdir(self):
+        try:
+            with open(os.path.join(self.wt_path, ".git"), encoding="utf-8") as f:
+                line = f.readline().strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        if not line.startswith("gitdir:"):
+            return None
+        target = line[len("gitdir:"):].strip()
+        if not target:
+            return None
+        real = os.path.realpath(os.path.join(self.wt_path, target))
+        root = os.path.realpath(os.path.join(self.ws, "src", ".git", "worktrees"))
+        return real if os.path.dirname(real) == root else None
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
