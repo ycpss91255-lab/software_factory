@@ -382,9 +382,7 @@ def _preview(out, plan, items, answers, ws):
     by = {r["name"]: r for r in plan["items"]}
     for it in items:
         r = by[it.name]
-        out.write(f"  [{it.name}] {r['detail']}\n")
-        for ln in r["diff"].splitlines():
-            out.write(f"      {ln}\n")
+        out.write(f"  [{it.name}] {one_line(r['detail'])}\n")
     for q, v in answers:
         out.write(f"  {guided.settings_path(ws, q.key)}  ←  {v}\n")
     out.write(f"  {marker_path(ws)}  <-  {tr('init.preview_marker')}\n")
