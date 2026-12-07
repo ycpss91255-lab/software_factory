@@ -1,0 +1,90 @@
+import os
+import unittest
+
+import _paths  # noqa: F401
+import round_restart as rr  # noqa: E402
+from test_lead_run import make  # noqa: E402
+from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names  # noqa: E402
+
+PR = 533
+FEEDBACK = ("分支沒有新的紅燈 commit：test-writer-r3 沒有 state 與結果檔，似乎沒有實際執行；"
+            "herdr-tracks/tests/test_home_paths.py：matching_lines／constant_text 仍漏報相鄰字串字面值")
+FIX = "由 test_writer 補上相鄰字串字面值的回歸案例，並讓掃描辨識解析器合併後的字串。"
+FIRST = ("coordinator 決定（2026-12-08）\n\n決定：依 #566 重跑：重新建立第 2 輪寫測試 tester\n\n"
+         "[decision:coordinator-e1ac6ecfb3]\n")
+SECOND = ("coordinator 決定（2026-12-08）\n\n決定：依 #514 重開寫測試輪次，補相鄰字串字面值的紅燈樣本\n\n"
+          "[decision:coordinator-7c1d00aa42]\n")
+
+
+def agent(axis, rnd):
+    suffix = "" if rnd == 1 else f"-r{rnd}"
+    return {"id": f"{axis}-r{rnd}", "name": f"i7-claude-review-{axis}{suffix}"}
+
+
+def pilot_b_state(hold=None):
+    rounds = {}
+    for k in (1, 2, 3):
+        rounds[str(k)] = {"started": 100.0 + k, "restarted": True, "pr": PR, "head": "29c61bc6cc37cf5a7145d5693e13e3f0d604e054",
+                          "patch_id": "e1a2ec72d11e0a22b0a00bbafd132c3b92a9c08e",
+                          "agents": {a: agent(a, k) for a in ("spec", "standards", "tester")}, "retired": []}
+    rounds["3"].update(stages={"code_review": "return"},
+                       verdict={"review": "return", "feedback": FIX, "suggestions": [], "pre_existing": []},
+                       fix={"feedback": FIX, "done": False})
+    st = {"branch": "feat/7-demo", "writers_done": 1, "rounds": rounds, "fix_rounds": 1, "writer_cycle": 2,
+          "writer_feedback": FEEDBACK}
+    if hold:
+        st["tests_wrong_hold"] = hold
+    return st
+
+
+class PrIO(RecordsIO):
+    def __init__(self):
+        super().__init__()
+        self.branch = None
+
+    def pr_state(self, issue):
+        return {"number": PR, "state": "OPEN", "headRefOid": "29c61bc6cc37", "headRefName": self.branch}
+
+    def issue_comments(self, issue):
+        return [r["body"] for r in self.records]
+
+
+class PilotBRerunTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.box = os.path.join(self.tmp, "box")
+        self.io = PrIO()
+
+    def rerun(self, builder=None):
+        d = chain_drive(builder=builder)
+        r, d, _ = make(self.tmp, drive=d, resolved=CHAIN, io=self.io)
+        r.bind(self.io)
+        self.assertEqual(r.resume_state(7), {"stage": "verify"})
+        res = r.verify(7)
+        return r, d, res
+
+    def seed(self, hold_on_first=False):
+        self.io.records.append({"author": "lead-acct", "body": FIRST})
+        hold = None
+        if hold_on_first:
+            r, _, _ = make(self.tmp, resolved=CHAIN, io=self.io)
+            hold = {"cycle": 2, "decision": rr.decision_key(r.owner_decisions())}
+        os.makedirs(self.box, exist_ok=True)
+        rr.update_state(self.box, 7, **pilot_b_state(hold))
+
+    def test_pilot_b_rerun_runs_the_unfinished_writer_cycle_before_the_fix_builder(self):
+        self.seed()
+        _, d, _ = self.rerun()
+        order = names(d)
+        self.assertIn("i7-codex-test-writer-r3", order)
+        self.assertLess(order.index("i7-claude-test-writer-r4"), order.index("i7-codex-builder"))
+        self.assertIn("matching_lines", d.tasks["i7-codex-test-writer-r3"][0])
+
+    def test_pilot_b_rerun_records_the_cycle_as_done(self):
+        self.seed()
+        self.rerun()
+        self.assertEqual(rr.read_state(self.box, 7).get("writers_done"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
