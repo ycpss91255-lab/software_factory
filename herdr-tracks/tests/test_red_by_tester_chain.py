@@ -159,6 +159,21 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-test-writer-r5"][0])
         self.assertIn("缺 CLI 正向案例", d.tasks["i7-codex-test-writer-r5"][0])
 
+    def test_strike_count_restarts_after_the_decision(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([self.wrong(), ok(GOOD_BUILD)])
+        self.assertEqual(res.get("review"), "pass", res)
+        self.assertEqual(self.writers(d), ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6",
+                                           "i7-codex-test-writer-r7", "i7-claude-test-writer-r8"])
+
+    def test_second_tests_wrong_after_the_decision_escalates_again(self):
+        self.run_once([self.wrong(), self.wrong()])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([self.wrong(), self.wrong()])
+        self.assertEqual(res.get("reason"), "coordinator_decision", res)
+        self.assertEqual(len(self.writers(d)), 4)
+
     def test_bypass_rerun_without_a_new_decision_still_escalates(self):
         self.run_once([self.wrong(), self.wrong()])
         res, d = self.run_once([self.wrong()])
