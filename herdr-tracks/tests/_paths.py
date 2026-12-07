@@ -11,7 +11,8 @@ if not os.environ.get("HERDR_TRACKS_TEST_LANG_CONFIG"):
     import atexit
     import shutil
     import tempfile
-    os.environ.pop("HERDR_TRACKS_AGENT", None)
+    for _k in [k for k in os.environ if k.startswith("HERDR_")]:
+        del os.environ[_k]
     _cfg_dir = tempfile.mkdtemp(prefix="ht-lang-")
     atexit.register(shutil.rmtree, _cfg_dir, True)
     _cfg = os.path.join(_cfg_dir, "config.toml")
