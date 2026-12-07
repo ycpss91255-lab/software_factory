@@ -463,6 +463,8 @@ class Runner:
             argv += ["--instance", str(instance)]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
+        if role == "coding" and kind == "claude":
+            argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
@@ -548,9 +550,9 @@ class Runner:
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
-    def edit_guard_cmd(self, name):
+    def edit_guard_cmd(self, name, role="test_writer"):
         parts = ["python3", "-I", os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py")),
-                 "--role", "test_writer", "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
+                 "--role", role, "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
         if self.policy_file:
             parts += ["--policy", self.policy_file]
         return " ".join(shlex.quote(x) for x in parts)
