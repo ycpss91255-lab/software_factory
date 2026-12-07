@@ -62,6 +62,8 @@ def parse_prompt(screen):
             cmd = ""
             started = False
             for nxt in lines[i + 1:]:
+                if _COLLAPSED.match(nxt):
+                    break
                 if not started:
                     m = re.match(r"^\s*\$\s+(.*)$", nxt)
                     if m:
@@ -78,6 +80,8 @@ def parse_prompt(screen):
                     cmd += "\n" + nxt.strip()
                 else:
                     cmd += ("" if cmd.endswith("\n") or not cmd else " ") + nxt.strip()
+            if _collapsed(lines[i + 1:]):
+                return {"type": "command", "command": "", "collapsed": True, "visible": cmd.strip()}
             return {"type": "command", "command": cmd.strip()}
         if _CLAUDE_READ_Q.search(ln):
             window = lines[max(0, i - 6):i] + lines[i + 1:i + 4]
