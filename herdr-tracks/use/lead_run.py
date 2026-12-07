@@ -747,7 +747,7 @@ class Runner:
         parts = ["python3", "-I", os.path.join(HERE, "open_pr.py"), "--config", self.config or "<設定檔>",
                  "--worktree", self.wt_path, "--title-file", title, "--body-file", "<描述檔>"]
         cmd = " ".join(x if x in ("<設定檔>", "<描述檔>") or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
-        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、描述寫進派工訊息指定的留言檔（<描述檔>），"
+        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成派工訊息指定的留言檔（<描述檔>），"
                 f"先以 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔> 檢查，再執行：{cmd}\n"
                 "它會再跑一次 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；"
                 "這個分支已有開啟中的 PR 時只回報既有網址（status exists），不重開。不要自己拼 gh pr create，"
