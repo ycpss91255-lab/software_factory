@@ -119,6 +119,16 @@ reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b.*\s--pr?(?=[\s=]|$)'
 reason = "builder 不得執行 accept.py --pr：它會對真實 PR 操作，PR 的驗收不由 builder 執行。builder 只在本機跑測試（python3 -I -m unittest discover -s <測試目錄> [-q]）；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 roles = ["builder", "test_writer"]
+# ---- 重跑紅綠只經 accept.py --replay（#572）：reviewer（spec、standards、最後把關）與驗收 tester 只可執行固定形狀（參數順序固定）；
+# --pr 與其他形狀、自拼快照（mktemp、git worktree add、git archive）一律拒絕，PR 的驗收結果由 lead 回報 ----
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b(?!\s+--replay\s+--worktree\s+\S+\s+--branch\s+\S+\s+--base\s+\S+\s+--box\s+\S+(?:\s+--head\s+[0-9a-f]{40})?\s*$)'
+reason = "reviewer 與驗收 tester 重跑紅綠只用任務指定的固定入口 python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]（參數照此順序）：它在 <box> 下的拋棄式快照逐組重跑、跑完刪除，不動任何 worktree。不得用 accept.py --pr 或其他形狀，PR 的驗收結果由 lead 回報。規則見政策檔 herdr-tracks/policy.default.toml（#572）"
+roles = ["reviewer", "tester"]
+[[commands.deny]]
+pattern = '(?:^|\$\(\s*|`\s*)mktemp\b|^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:worktree\s+add|archive)\b'
+reason = "不得自己建立快照或拋棄式 worktree 重跑紅綠（mktemp、git worktree add、git archive）：多行快照指令會讓核准提示收合而無法判讀（#557）。重跑紅綠一律用任務指定的 python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]；規則見政策檔 herdr-tracks/policy.default.toml（#572）"
+roles = ["reviewer", "tester"]
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
 reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對應確認）；builder 等其他角色發現問題請在自己的 issue 留言並上報，由 admin 開新 issue（#254）"
@@ -249,6 +259,9 @@ pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
 pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/(?:init|use|shared)/\S+\.py\b'
+[[commands.allow]]
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/accept\.py\s+--replay\s+--worktree\s+\S+\s+--branch\s+\S+\s+--base\s+\S+\s+--box\s+\S+(?:\s+--head\s+[0-9a-f]{40})?\s*$'
+roles = ["reviewer", "tester"]
 [[commands.allow]]
 pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint|no_comment_lint)\.py\b'
 # herdr 只限自己 issue 的 tab、pane、agent（#254）：範圍由 policy.py 依 HERDR_TRACKS_ISSUE 判定（見 [herdr]），

@@ -1,0 +1,200 @@
+import contextlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import _paths  # noqa: F401
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+IDENT = ("-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "-c", "commit.gpgsign=false")
+TEST_CALC = ("import os, sys, unittest\n"
+             "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+             "import calc\n\n\n"
+             "class CalcTest(unittest.TestCase):\n"
+             "    def test_add(self):\n"
+             "        self.assertEqual(calc.add({a}, {b}), {want})\n")
+DISCOVER = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -p test_calc.py"
+
+
+def accept(argv):
+    from accept import main
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        status = main(argv)
+    return status, output.getvalue()
+
+
+def red_message(cmd):
+    return (f"test(calc): red — add 相加（#1）\n\n指令：\n  {cmd}\n\n失敗輸出摘要：\n  FAILED (failures=1)\n\n"
+            "為何因預期原因失敗：\n  add 尚未實作\n\n對應 seam：calc.add\n")
+
+
+def green_message(*reds):
+    lines = "\n".join(f"Red: {sha}" for sha in reds)
+    return f"feat(calc): add 相加（#1）\n\n指令：\n  同紅燈\n\n通過輸出：\n  OK\n\n{lines}\n"
+
+
+class ReplayRepo:
+    def __init__(self, case):
+        self.root = tempfile.mkdtemp()
+        case.addCleanup(shutil.rmtree, self.root, True)
+        self.repo = os.path.join(self.root, "repo")
+        self.box = os.path.join(self.root, "box")
+        self.wt = os.path.join(self.root, "wt")
+        os.makedirs(self.box)
+        self.git("init", "-q", "-b", "base", self.repo, cwd=self.root)
+        self.write("calc.py", "def add(a, b):\n    return 0\n")
+        self.write("sub/calc.py", "def add(a, b):\n    return 0\n")
+        self.commit("chore: 初始（#1）")
+        self.git("worktree", "add", "-q", "-b", "topic", self.wt)
+
+    def git(self, *args, cwd=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        out = subprocess.run(["git", *IDENT, *args], cwd=cwd or self.repo, env=env, capture_output=True,
+                             text=True, check=True)
+        return out.stdout.strip()
+
+    def write(self, rel, text, where=None):
+        path = os.path.join(where or self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def commit(self, message, where=None):
+        self.git("add", "-A", cwd=where or self.repo)
+        self.git("commit", "-q", "-m", message, cwd=where or self.repo)
+        return self.git("rev-parse", "HEAD", cwd=where or self.repo)
+
+    def red(self, cmd=DISCOVER, a=1, b=2, want=3, rel="tests/test_calc.py"):
+        self.write(rel, TEST_CALC.format(a=a, b=b, want=want), self.wt)
+        return self.commit(red_message(cmd), self.wt)
+
+    def green(self, *reds, body="def add(a, b):\n    return a + b\n", rel="calc.py"):
+        self.write(rel, body, self.wt)
+        return self.commit(green_message(*reds), self.wt)
+
+    def state(self):
+        return (self.git("rev-parse", "HEAD", cwd=self.wt), self.git("status", "--porcelain", cwd=self.wt),
+                self.git("worktree", "list", "--porcelain"), self.git("for-each-ref"))
+
+    def replay(self, *extra):
+        return accept(["--replay", "--worktree", self.wt, "--branch", "topic", "--base", "base",
+                       "--box", self.box, *extra])
+
+
+class ReplayPassTest(unittest.TestCase):
+    def test_each_pair_fails_at_red_and_passes_at_green_in_a_box_snapshot_that_is_removed(self):
+        r = ReplayRepo(self)
+        red1 = r.red()
+        green1 = r.green(red1)
+        sub_cmd = ("cd sub && PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -p 'test_calc.py'"
+                   " 2>&1 | tail -n 5")
+        red2 = r.red(sub_cmd, rel="sub/tests/test_calc.py")
+        green2 = r.green(red2, rel="sub/calc.py")
+        before = r.state()
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        for red, green in ((red1, green1), (red2, green2)):
+            self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+        self.assertIn("退出碼 1", out)
+        self.assertIn("退出碼 0", out)
+        self.assertIn("紅綠重跑通過（2 組）", out)
+        self.assertEqual(os.listdir(r.box), [])
+        self.assertEqual(r.state(), before)
+
+    def test_one_green_may_close_several_reds(self):
+        r = ReplayRepo(self)
+        red1 = r.red()
+        red2 = r.red(a=2, b=2, want=4)
+        green = r.green(red1, red2)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"紅 {red1[:12]}", out)
+        self.assertIn(f"紅 {red2[:12]}", out)
+        self.assertEqual(out.count(f"綠 {green[:12]}"), 2)
+        self.assertEqual(os.listdir(r.box), [])
+
+
+class ReplayRejectTest(unittest.TestCase):
+    def assert_rejected(self, r, *needles):
+        before = r.state()
+        status, out = r.replay()
+        self.assertEqual(status, 1, out)
+        self.assertIn("紅綠重跑不通過", out)
+        for needle in needles:
+            self.assertIn(needle, out)
+        self.assertEqual(os.listdir(r.box), [])
+        self.assertEqual(r.state(), before)
+        return out
+
+    def test_red_that_already_passes_is_rejected(self):
+        r = ReplayRepo(self)
+        red = r.red(a=0, b=0, want=0)
+        green = r.green(red)
+        self.assert_rejected(r, f"紅 {red[:12]} 綠 {green[:12]}：不通過", "紅 退出碼 0")
+
+    def test_green_that_still_fails_is_rejected(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        green = r.green(red, body="def add(a, b):\n    return a - b\n")
+        out = self.assert_rejected(r, f"紅 {red[:12]} 綠 {green[:12]}：不通過")
+        self.assertNotIn("綠 退出碼 0", out)
+
+    def test_unsupported_command_shape_is_rejected_with_the_reason(self):
+        r = ReplayRepo(self)
+        red = r.red("bash run_tests.sh")
+        r.green(red)
+        self.assert_rejected(r, "無法重跑", "python3 [-I] -m unittest")
+
+    def test_range_without_pairs_is_rejected(self):
+        r = ReplayRepo(self)
+        r.write("README.md", "x\n", r.wt)
+        r.commit("docs: 說明（#1）", r.wt)
+        self.assert_rejected(r, "沒有紅綠 commit 對")
+
+    def test_red_line_pointing_outside_the_branch_is_rejected(self):
+        r = ReplayRepo(self)
+        base = r.git("rev-parse", "HEAD")
+        r.green(base)
+        self.assert_rejected(r, "無法重跑", "不是本分支")
+
+
+class ReplayHeadTest(unittest.TestCase):
+    def test_branch_moved_away_from_the_reviewed_head_is_refused_before_any_snapshot(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        reviewed = r.green(red)
+        r.write("README.md", "x\n", r.wt)
+        r.commit("docs: 說明（#1）", r.wt)
+        before = r.state()
+
+        status, out = r.replay("--head", reviewed)
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("已不是審查對象", out)
+        self.assertNotIn("紅 退出碼", out)
+        self.assertEqual(os.listdir(r.box), [])
+        self.assertEqual(r.state(), before)
+
+    def test_branch_at_the_reviewed_head_is_replayed(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        reviewed = r.green(red)
+
+        status, out = r.replay("--head", reviewed)
+
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"目標提交：{reviewed}", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
