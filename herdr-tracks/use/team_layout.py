@@ -37,6 +37,8 @@ DEFAULT_RATIO = 0.5
 DEFAULT_WARN_PANES = 8
 MIN_ROWS = 16
 MIN_COLS = 60
+MIN_LEAD_COLS = 40
+RESIZE_SLACK = 1
 VERSION = 1
 
 
@@ -331,6 +333,36 @@ def reflow(h, lead, order, slots, new_key, ncols, current, cwd=None, env=()):
     return final
 
 
+def fit_ratio(tab_w, ratio, ncols):
+    col = MIN_COLS + RESIZE_SLACK * (2 if ncols > 1 else 1)
+    if (tab_w - round(ratio * tab_w)) // ncols >= (col if ncols > 1 else MIN_COLS):
+        return ratio
+    lead_w = tab_w - col * ncols
+    return lead_w / tab_w if lead_w >= MIN_LEAD_COLS + RESIZE_SLACK else None
+
+
+def _tab_width(rects):
+    return max(r["x"] + r["width"] for r in rects.values()) - min(r["x"] for r in rects.values())
+
+
+def _rebalance(h, t):
+    lead = t["slots"].get(LEAD)
+    workers = [t["slots"][k] for k in t["column"]]
+    if not lead or not workers:
+        return
+    rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
+    current = columns_of(rects, workers)
+    if not current:
+        return
+    ratio = t.get("ratio", DEFAULT_RATIO)
+    fitted = fit_ratio(_tab_width(rects), ratio, len(current))
+    narrow = min(rects[c[0]]["width"] for c in current) < MIN_COLS
+    if fitted is None or (fitted == ratio and not narrow):
+        return
+    t["ratio"] = fitted
+    widen(h, lead, [c[0] for c in current], fitted)
+
+
 def _refuse(box, n, msg):
     record(box, n, msg)
     raise TeamLayoutError(msg)
@@ -396,6 +428,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
     if key in t["slots"]:
+        _rebalance(h, t)
         save_table(box, n, t)
         return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if LEAD not in t["slots"]:
@@ -409,17 +442,18 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     if cap < 1:
         _refuse(box, n, f"i{n} tab 只有 {tab_h} 行，放不下至少 {MIN_ROWS} 行的 {key} pane；未建立，請放大終端機後重試")
     ncols = -(-(len(column) + 1) // cap)
-    tab_w = max(r["x"] + r["width"] for r in rects.values()) - min(r["x"] for r in rects.values())
+    tab_w = _tab_width(rects)
     lead_ratio = t.get("ratio", ratio) if column else ratio
-    col_w = (tab_w - round(lead_ratio * tab_w)) // ncols
-    if col_w < MIN_COLS:
-        _refuse(box, n, f"i{n} 的 worker 欄寬只有 {col_w}（{ncols} 欄），低於下限 {MIN_COLS}，核准提示會折行並被收合；"
-                        f"{key} 未建立，請放大終端機後重試（--ratio 只在建立第一個 worker 時生效）")
+    fitted = fit_ratio(tab_w, lead_ratio, ncols)
+    if fitted is None:
+        col_w = (tab_w - round(lead_ratio * tab_w)) // ncols
+        _refuse(box, n, f"i{n} tab 寬 {tab_w}，worker 欄寬只有 {col_w}（{ncols} 欄），lead 縮到下限 {MIN_LEAD_COLS} "
+                        f"後每欄仍低於下限 {MIN_COLS}，核准提示會折行並被收合；{key} 未建立，請放大終端機後重試")
     current = columns_of(rects, [t["slots"][k] for k in column])
     if ncols == 1 and len(current) <= 1:
         if not column:
-            new = h.split(lead, "right", ratio, cwd, env)
-            t["ratio"] = ratio
+            new = h.split(lead, "right", fitted, cwd, env)
+            t["ratio"] = fitted
         elif idx == 0:
             top = t["slots"][column[0]]
             new = h.split(top, "down", 0.5, cwd, env)
@@ -431,7 +465,12 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         t["research"] = bool(t.get("research") or research)
         save_table(box, n, t)
         equalize(h, [t["slots"][k] for k in column], floor=MIN_ROWS)
+        if fitted != t.get("ratio", fitted):
+            t["ratio"] = fitted
+            save_table(box, n, t)
+            widen(h, lead, [t["slots"][column[0]]], fitted)
     else:
+        t["ratio"] = fitted
         column.insert(idx, key)
         final = reflow(h, lead, column, t["slots"], key, ncols, current, cwd, env)
         new = t["slots"][key]
