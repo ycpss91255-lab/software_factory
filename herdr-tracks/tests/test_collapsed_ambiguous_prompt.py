@@ -146,8 +146,73 @@ PILOT_D_WIDE = """
   Press enter to confirm or esc to cancel
 """
 
+PILOT_A_COLLAPSED = """
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 是否允許以已通過檢查的描述開立 #395 到 agent 的
+  PR？
+
+  $ GH_TOKEN=$(gh auth token --user builder-acct-01) gh
+  pr create --repo owner-lab-01/software_factory_x --base
+  agent --head feat/395-session-message-verify --title
+  '驗證 session message 的收件來源與狀態（#395）'
+  --body-file
+  [… 14 lines] ^a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with
+     `GH_TOKEN=$(gh auth token --user builder-acct-01) gh
+  Press enter to confirm or esc to cancel
+"""
+
+PILOT_A_TALL_NARROW = """
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 是否允許以已通過檢查的描述開立 #395 到 agent 的
+  PR？
+
+  $ GH_TOKEN=$(gh auth token --user builder-acct-01) gh
+  pr create --repo owner-lab-01/software_factory_x --base
+  agent --head feat/395-session-message-verify --title
+  '驗證 session message 的收件來源與狀態（#395）'
+  --body-file
+  /ws/.box/i395-codex-builder-pilot-a-anon.0123456789abcdef
+  .comment.md
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with
+     `GH_TOKEN=$(gh auth token --user builder-acct-01) gh
+     pr create' (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+"""
+
+PILOT_A_WIDE = """
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 是否允許以已通過檢查的描述開立 #395 到 agent 的 PR？
+
+  $ GH_TOKEN=$(gh auth token --user builder-acct-01) gh pr create --repo owner-lab-01/software_factory_x
+  --base agent --head feat/395-session-message-verify --title '驗證 session message 的收件來源與狀態（#395）'
+  --body-file /ws/.box/i395-codex-builder-pilot-a-anon.0123456789abcdef.comment.md
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `GH_TOKEN=$(gh auth token --user
+     builder-acct-01) gh pr create' (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+"""
+
 PILOTS = {"B": (AGENT_B, PILOT_B_COLLAPSED, PILOT_B_TALL_NARROW, PILOT_B_WIDE),
-          "D": (AGENT_D, PILOT_D_COLLAPSED, PILOT_D_TALL_NARROW, PILOT_D_WIDE)}
+          "D": (AGENT_D, PILOT_D_COLLAPSED, PILOT_D_TALL_NARROW, PILOT_D_WIDE),
+          "A": ("i395-codex-builder", PILOT_A_COLLAPSED, PILOT_A_TALL_NARROW, PILOT_A_WIDE)}
 
 
 class GridHerdr:
