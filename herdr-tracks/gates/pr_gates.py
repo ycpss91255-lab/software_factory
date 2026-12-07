@@ -255,8 +255,8 @@ def gate_red_tests_only(pr, cfg):
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
-                  for f in c.get("files", []) if not TEST_RX.search(f["path"])})
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not TEST_RX.search(p)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
                 ("紅燈 commit 修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈 commit 只修改測試檔")
 

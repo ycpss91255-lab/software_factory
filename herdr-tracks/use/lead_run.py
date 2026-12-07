@@ -289,6 +289,13 @@ def review_result(results, pr_shas=(), need_rerun=True):
     return o["ok"], o["feedback"]
 
 
+def _snapshot_file(f):
+    out = {"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+    if f.get("previous_filename"):
+        out["previous_filename"] = f["previous_filename"]
+    return out
+
+
 def fetch_snapshot(io, repo, pr):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits"))
     commits = []
@@ -301,8 +308,7 @@ def fetch_snapshot(io, repo, pr):
         author = (detail.get("commit") or {}).get("author") or {}
         commits.append({"sha": c["oid"], "subject": subject.strip(), "body": body.strip("\n"),
                         "author_email": str(author.get("email") or ""),
-                        "files": [{"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
-                                  for f in detail.get("files", [])]})
+                        "files": [_snapshot_file(f) for f in detail.get("files", [])]})
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
