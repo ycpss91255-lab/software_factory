@@ -110,6 +110,10 @@ class HomePathTest(unittest.TestCase):
         source = 'cat ~/".claude"/x\ncat "/ho"me/x\ncat "$HOME"/".claude"/x'
         self.assertEqual(self.scan(source, ""), [1, 2])
 
+    def test_dockerfile_shell_adjacent_fragments(self):
+        source = 'RUN cat ~/".claude"/x\nRUN cat "/ho"me/x\nRUN cat "$HOME"/".claude"/x'
+        self.assertEqual(self.scan(source, ".agent"), [1, 2])
+
     def test_scan_continues_after_format_attribute_error(self):
         source = 'p = "{0.x}".format("a")\nq = "~/" + ".claude"'
         self.assertEqual(self.scan(source, ".py"), [2])
