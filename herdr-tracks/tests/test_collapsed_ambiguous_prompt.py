@@ -275,6 +275,16 @@ class GrowAndWidenTest(unittest.TestCase):
                 self.assertTrue(h.resized("left"))
                 h.unchanged(self)
 
+    def test_no_pane_above_widens_alone(self):
+        h = GridHerdr(above=None, widen_alone=True)
+        action, _ = self.expected(h)
+        res = self.run_handle(h)
+        self.assertEqual(res["action"], action, res)
+        self.assertTrue(res["target"])
+        self.assertFalse(h.resized("up"))
+        self.assertTrue(h.resized("left"))
+        h.unchanged(self)
+
     def test_bypass_still_unreadable_escalates_without_keys_and_restores(self):
         for kw in ({"need_cols": 10 ** 6}, {"need_rows": 10 ** 6}, {"left": None}):
             with self.subTest(**{k: str(v) for k, v in kw.items()}):
