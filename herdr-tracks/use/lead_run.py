@@ -639,7 +639,7 @@ class Runner:
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
-- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後才 gh pr create --body-file；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
+- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
@@ -726,7 +726,7 @@ class Runner:
         self.ctx["decision_ids"] = [d for _, d, _ in found]
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
-                f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
+                f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
         body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
@@ -741,6 +741,17 @@ class Runner:
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
+
+    def _open_pr(self):
+        title = os.path.join(self.ws, ".box", f"i{self.n}-pr-title.txt")
+        parts = ["python3", "-I", os.path.join(HERE, "open_pr.py"), "--config", self.config or "<設定檔>",
+                 "--worktree", self.wt_path, "--title-file", title, "--body-file", "<描述檔>"]
+        cmd = " ".join(x if x in ("<設定檔>", "<描述檔>") or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
+        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成派工訊息指定的留言檔（<描述檔>），"
+                f"先以 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔> 檢查，再執行：{cmd}\n"
+                "它會再跑一次 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；"
+                "這個分支已有開啟中的 PR 時只回報既有網址（status exists），不重開。不要自己拼 gh pr create，"
+                "也不要把 gh pr create 與 body_lint、gh pr view 等串成複合指令（核准提示會折行收合，政策拒絕）。")
 
     def _post_review(self, pr):
         script = os.path.join(HERE, "post_review.py")
