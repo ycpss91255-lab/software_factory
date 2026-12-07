@@ -30,6 +30,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -45,6 +46,9 @@ ALLOWED_KEYS = {"y": "codex 單次批准", "4": "claude 單次批准（Yes, but 
 APPROVE_KEY = {"codex": "y", "claude": "4"}
 REJECT_KEY = "esc"
 TARGET_MAX = 120
+ZOOM_TRIES = 10
+ZOOM_WAIT_S = 0.3
+_sleep = time.sleep
 
 _HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]+)")
 
@@ -290,11 +294,26 @@ def _read_screen(herdr, pane):
     return text
 
 
+def _expand_collapsed(herdr, pane):
+    herdr("pane", "zoom", pane, "--on")
+    try:
+        for _ in range(ZOOM_TRIES):
+            _sleep(ZOOM_WAIT_S)
+            p = parse_prompt(_read_screen(herdr, pane))
+            if p is None or not p.get("collapsed"):
+                return p
+        return None
+    finally:
+        herdr("pane", "zoom", pane, "--off")
+
+
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     pane = _pane_of(herdr, agent)
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
+    if prompt is not None and prompt.get("collapsed"):
+        prompt = _expand_collapsed(herdr, pane) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
