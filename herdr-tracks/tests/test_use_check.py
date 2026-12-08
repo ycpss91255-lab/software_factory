@@ -63,6 +63,18 @@ class GlobalSkillGateTest(WsCase):
         command, _, _ = command_and_note.partition(" (the preflight never deletes it)")
         self.assertEqual(shlex.split(command_start + command), ["rm", "-r", skill])
 
+    def test_removal_guidance_keeps_tilde_unquoted_for_config_dir_with_spaces_under_home(self):
+        config_dir = os.path.join(self.home, "cfg dir")
+        os.makedirs(os.path.join(config_dir, "skills", "tdd-workflow"))
+        complete_marker(self.ws)
+
+        code, result = use_check.gate(self.ws, CHAIN_CFG, home=self.home, env={"CLAUDE_CONFIG_DIR": config_dir})
+
+        self.assertEqual(code, 6)
+        self.assertIn("rm -r ~/", result["hint"])
+        _, _, after = result["hint"].partition("rm -r ")
+        self.assertEqual(shlex.split(after)[0], "~/cfg dir/skills/tdd-workflow")
+
 
 class CheckTest(WsCase):
     def assertReadOnly(self, fn):
