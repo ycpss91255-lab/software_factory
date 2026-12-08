@@ -21,6 +21,10 @@ def doc_files():
 
 
 class WorktreeLayoutDocsTest(unittest.TestCase):
+    def test_doc_scan_covers_the_skill_sources(self):
+        skills = os.path.realpath(os.path.join(HT, "..", "skills"))
+        self.assertTrue(any(os.path.realpath(p).startswith(skills + os.sep) for p in doc_files()), skills)
+
     def test_worktree_doc_describes_the_two_level_layout_and_enforcement(self):
         doc = read("..", "skills", "tdd-workflow", "references", "worktree.md")
         for needle in ("worktree/<issue>/<slug>", "agent_harness", "第二層", "fix/1073-review", "worktree/1073/review", "--check-path",

@@ -84,6 +84,10 @@ class ScannerTest(unittest.TestCase):
 
 
 class NoEditInstructionTest(unittest.TestCase):
+    def test_static_texts_cover_the_skill_sources(self):
+        where = {w.rsplit(":", 1)[0] for w, _ in static_texts()}
+        self.assertIn(os.path.join("..", "skills", "tdd-workflow", "SKILL.md"), where)
+
     def test_static_texts_never_ask_to_edit_published_content(self):
         bad = [f"{where}: {c}" for where, s in static_texts() for c in edit_requests(s)]
         self.assertEqual(bad, [], "\n".join(bad))
