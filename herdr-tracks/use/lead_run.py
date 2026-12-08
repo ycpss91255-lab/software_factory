@@ -56,6 +56,7 @@ import trust  # noqa: E402
 TRUST_PY = os.path.abspath(trust.__file__)
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
+REPLAY_ROLES = ("review", "tester", "final_review")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 BUILD_SCHEMA = {
@@ -509,6 +510,8 @@ class Runner:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
                 commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role,
                                        base=self.base if rec_role else None)
+        elif role in REPLAY_ROLES:
+            argv += ["--add-dir", self.box]
         st = self.settings.get(role) or {}
         if st.get("kind") not in (None, kind):
             st = {}
