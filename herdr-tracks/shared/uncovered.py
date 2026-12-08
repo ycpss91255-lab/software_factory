@@ -27,7 +27,10 @@ NON_MAJOR = (
 )
 ALTERNATIVES = ("改用允許的做法：測試照原樣跑 python3 -I -m unittest discover -s <測試目錄>；改檔用 CLI 內建編輯"
                 "（codex 的 apply_patch）；commit 用 git add <paths> 加 commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>（builder）或 git commit（其他可寫角色）；推送用 push_branch.py --config "
-                "<設定檔> --worktree <worktree>；暫存寫到 <ws>/.box；GitHub 用政策允許的 gh 寫法")
+                "<設定檔> --worktree <worktree>；合併 base 用 merge_base.py --worktree <worktree>（builder）；開 PR 用 open_pr.py "
+                "--config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>（builder）；送 review 用 "
+                "post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>（reviewer）；暫存寫到 <ws>/.box；"
+                "GitHub 用政策允許的 gh 寫法")
 CONTRACT = (
     ("policy", "政策檔的 deny 規則"),
     ("role", "角色不得做（政策只對其他角色放行，或該角色不可寫檔）"),
