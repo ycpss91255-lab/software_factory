@@ -90,4 +90,8 @@ def matching_lines(source, suffix):
             if isinstance(node, ast.Call) and node.args and _name(node.func) == "expanduser":
                 if constant_text(node.args[0]) == "~":
                     numbers.add(node.lineno)
+            match node:
+                case ast.Call(func=ast.Attribute(value=receiver, attr="expanduser"), args=[]):
+                    if constant_text(receiver) == "~":
+                        numbers.add(node.lineno)
     return sorted(numbers)
