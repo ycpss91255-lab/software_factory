@@ -27,6 +27,9 @@ RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 REPLAY_TIMEOUT = 1800
+REPLAY_TAIL = 20
+RESULT_LINE = re.compile(r"^(Ran \d+ tests? in .*|OK\b.*|FAILED\b.*|NO TESTS RAN\b.*|=+ .*\d+ (?:passed|failed|error).* =+)$",
+                         re.M)
 REPLAY_ENV_KEEP = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME", "TERM"}
 
 
@@ -214,22 +217,29 @@ def replay_pairs(repo, base, target):
 def run_at(clone, tmp, sha, commands):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
-    code, last = 0, ""
+    code, outputs = 0, []
     for _, (where, env, argv) in commands:
         try:
             result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
-            out = [line for line in result.stdout.splitlines() if line.strip()]
-            line_code, line_last = result.returncode, (out[-1].strip() if out else "")
+            line_code, output = result.returncode, result.stdout
         except subprocess.TimeoutExpired:
-            line_code, line_last = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
+            line_code, output = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
         except OSError as exc:
-            line_code, line_last = -1, f"無法執行：{exc.strerror or exc}"
-        if not last or (line_code and not code):
-            last = line_last
+            line_code, output = -1, f"無法執行：{exc.strerror or exc}"
+        outputs.append(output)
         if line_code and not code:
             code = line_code
-    return code, last
+    return code, "\n".join(outputs)
+
+
+def show_side(side, code, output):
+    results = "；".join(line.strip() for line in RESULT_LINE.findall(output))
+    print(f"  {side} 退出碼 {code}")
+    print(f"    結果：{results or '輸出沒有 unittest／pytest 結果行'}")
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    for line in lines[-REPLAY_TAIL:]:
+        print(f"    | {line}")
 
 
 def replay(args):
@@ -269,13 +279,13 @@ def replay(args):
                 if key not in cache:
                     cache[key] = run_at(clone, tmp, sha, commands)
                 results.append(cache[key])
-            (red_code, red_last), (green_code, green_last) = results
+            (red_code, red_out), (green_code, green_out) = results
             passed = red_code != 0 and green_code == 0
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
-            print(f"  紅 退出碼 {red_code}：{red_last}")
-            print(f"  綠 退出碼 {green_code}：{green_last}")
+            show_side("紅", red_code, red_out)
+            show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
     if failed:
