@@ -512,7 +512,7 @@ def check_global_skills(add, home, env=None):
         return
     shown = ["~" + p[len(home):] if home and p.startswith(home + os.sep) else _home_masked(p) for p in bad]
     add(False, GLOBAL_SKILL_ROW, f"全域有同名 skill：{', '.join(shown)}（全域優先，會蓋過 repo 內 .claude/skills 的版本）",
-        "由使用者自行移除（確認裡面沒有自己加的檔）：" + "；".join(f"rm -r {p}" for p in shown))
+        "由使用者自行移除（確認裡面沒有自己加的檔）：" + "；".join(f"rm -r {skill_links.quote_path(p)}" for p in shown))
 
 
 REQUIRED_HOOKS = ("gh_explicit_account.py",)
