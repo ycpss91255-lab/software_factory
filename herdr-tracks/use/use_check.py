@@ -195,17 +195,8 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
 
 
 def blocked_payload(res):
-    gprobs = res.get("global_skill_problems") or []
-    aprobs = res.get("account_problems") or []
-    has_init = len(res["problems"]) > len(gprobs) + len(aprobs)
-    parts = []
-    if has_init:
-        parts.append("init is not finished")
-    if gprobs:
-        parts.append("personal (global) skill conflicts with a repo skill")
-    if aprobs:
-        parts.append("account settings are incomplete")
-    prefix = "; ".join(parts) or "init is not finished"
+    only_accounts = bool(res.get("account_problems")) and res["problems"] == res["account_problems"]
+    prefix = "account settings are incomplete" if only_accounts else "init is not finished"
     return {"status": "init-incomplete", "error": prefix + "; not starting the issue team: " + "; ".join(res["problems"]),
             "missing": res["missing"], "problems": res["problems"], "hint": res["hint"]}
 
