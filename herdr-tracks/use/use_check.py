@@ -105,7 +105,11 @@ def _check(ws, outdated, config=None):
 
 def _harness_drift(ws, limit=10):
     import ws_harness
-    d = ws_harness.drift(ws)
+    try:
+        d = ws_harness.drift(ws)
+    except (OSError, UnicodeDecodeError) as e:
+        return False, [f"Cannot read the harness install source ({type(e).__name__}: {e}), "
+                       "so the <ws> harness content was not compared; rerun init (item ws-harness)"]
     if d is None:
         return False, ["Cannot locate the harness install source (<ws>/.herdr-tracks/app/source.json), "
                        "so the <ws> harness content was not compared; rerun init (item ws-harness)"]
