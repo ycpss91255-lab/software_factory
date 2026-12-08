@@ -33,8 +33,19 @@ if [ "$1" = "--check-path" ]; then
   exit 0
 fi
 
-SRC="$WS/src"
-[ -e "$SRC/.git" ] || die 1 "找不到 $SRC（需要 <name>_ws/src 的 git 工作樹）"
+TGT_REC="$WS/.herdr-tracks/settings/target_dir.json"
+if [ -e "$TGT_REC" ]; then
+  TGT=$(python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1], encoding="utf-8"))
+print(d["value"] if isinstance(d, dict) and d.get("key") == "target_dir" and isinstance(d.get("value"), str) else "")' "$TGT_REC" 2>/dev/null) \
+    || die 1 "讀不到目標 repo 紀錄 $TGT_REC"
+else
+  TGT=src
+fi
+case "$TGT" in worktree|.worktree|.box|.herdr-tracks|.agents|.claude|.codex|.github|*..*) TGT="" ;; esac
+printf '%s' "$TGT" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die 1 "目標 repo 紀錄不合法：$TGT_REC"
+SRC="$WS/$TGT"
+[ -e "$SRC/.git" ] || die 1 "找不到 $SRC（需要 <name>_ws 底下目標 repo 的 git 工作樹，見 $TGT_REC）"
 resolve_base() {
   if [ -n "${WT_BASE:-}" ]; then printf '%s\n' "$WT_BASE"; return 0; fi
   local ref

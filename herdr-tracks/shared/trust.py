@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import policy  # noqa: E402
+import target  # noqa: E402
 
 try:
     import tomllib
@@ -29,7 +30,7 @@ def backup_dir(ws):
 
 
 def ws_targets(ws):
-    return [ws, os.path.join(ws, "src")]
+    return [ws, target.path(ws)]
 
 
 def _wt_pattern(rec, ws):
@@ -42,7 +43,7 @@ def _wt_pattern(rec, ws):
 
 def stray(kind, home, ws):
     _, text = _read(home, kind)
-    src = os.path.join(ws, "src")
+    src = target.path(ws)
     out = []
     for r in _trusted_paths(kind, text):
         if not _covers(ws, r) or _same(r, ws) or _same(r, src):

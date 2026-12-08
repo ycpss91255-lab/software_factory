@@ -150,7 +150,7 @@ def run_gh(args, cwd):
 def next_number_default(ws):
     top = 0
     for kind in ("issue", "pr"):
-        rc, out = run_gh([kind, "list", "--state", "all", "--limit", "1", "--json", "number"], os.path.join(ws, "src"))
+        rc, out = run_gh([kind, "list", "--state", "all", "--limit", "1", "--json", "number"], target.path(ws))
         if rc != 0:
             return None
         try:

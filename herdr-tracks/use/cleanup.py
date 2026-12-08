@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
+import target  # noqa: E402
 import team_layout  # noqa: E402
 import wtlayout  # noqa: E402
 
@@ -170,7 +171,7 @@ _CRED = '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 
 
 def merge_problems(ws, branch, pr, run, fast_forward=True):
-    src = f"{ws}/src"
+    src = target.path(ws)
     base = pr.get("baseRefName") or ""
     oid = (pr.get("mergeCommit") or {}).get("oid") or ""
     if not base or not oid:
@@ -215,7 +216,7 @@ def _in_remote_base(src, tip, base, run):
 
 
 def _local_tip(ws, branch, run):
-    rc, local = run(["git", "-C", f"{ws}/src", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
+    rc, local = run(["git", "-C", target.path(ws), "rev-parse", "--verify", "-q", f"refs/heads/{branch}"])
     return local.strip() if rc == 0 else ""
 
 
@@ -224,7 +225,7 @@ def local_branch_gone(ws, branch, run, isdir=os.path.isdir):
 
 
 def check_closed_unmerged(ws, branch, run, isdir=os.path.isdir, no_pr=False, base=None):
-    src = f"{ws}/src"
+    src = target.path(ws)
     problems = []
     local = _local_tip(ws, branch, run)
     wt = wtlayout.locate(ws, branch, isdir=isdir)

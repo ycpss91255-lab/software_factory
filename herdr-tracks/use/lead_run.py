@@ -44,6 +44,7 @@ import report  # noqa: E402
 import body_lint  # noqa: E402
 import no_comment_lint  # noqa: E402
 import policy  # noqa: E402
+import target  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
@@ -515,7 +516,7 @@ class Runner:
             guard = self.edit_guard_cmd(name, self.approval_role(role))
             argv += ["--edit-guard", guard, "--shell-guard", guard]
         if writes:
-            argv += ["--add-dir", stable_root(os.path.join(self.ws, "src", ".git"))]
+            argv += ["--add-dir", stable_root(os.path.join(target.path(self.ws), ".git"))]
             argv += ["--add-dir", stable_root(os.path.join(self.ws, ".box"))]
             if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
                 argv += ["--add-dir", stable_root(self.box)]
@@ -1760,7 +1761,7 @@ def src_trust_block(resolved, ws, home):
     kind = (resolved.get("roles") or {}).get("supervise") or "claude"
     if kind not in trust.KINDS:
         return None
-    src = os.path.join(ws, "src")
+    src = target.path(ws)
     if trust.state(kind, home, src, strict=True) != "untrusted":
         return None
     return {"status": "blocked", "reason": "trust_folder",

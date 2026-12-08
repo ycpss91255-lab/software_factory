@@ -212,9 +212,11 @@ def _agent_image(conf, ws, run, env):
 
 def _preflight(conf, ws, run, env):
     checks, warnings = [], []
-    found = find_devel_dockerfile(os.path.join(ws, "src"))
+    import target
+    src = target.path(ws)
+    found = find_devel_dockerfile(src)
     checks.append(_check("devel-dockerfile", bool(found),
-                         tr("sandbox.devel_found", path=found) if found else tr("sandbox.devel_missing", src=os.path.join(ws, 'src')),
+                         tr("sandbox.devel_found", path=found) if found else tr("sandbox.devel_missing", src=src),
                          tr("sandbox.devel_fix")))
     try:
         info = dockerenv.info(run, env)

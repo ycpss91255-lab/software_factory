@@ -145,6 +145,13 @@ def _seg_match(exp, target):
     return True
 
 
+def _fmt(pat, ctx):
+    if "{target}" in pat and "target" not in ctx and ctx.get("ws"):
+        import target
+        ctx = dict(ctx, target=target.path(ctx["ws"]))
+    return pat.format(**ctx)
+
+
 def decide_trust(pol, role, path, ctx, remove=False):
     pats = list(pol.get("trust", {}).get(role) or [])
     if remove:
@@ -156,7 +163,7 @@ def decide_trust(pol, role, path, ctx, remove=False):
     target = _tnorm(path)
     for pat in pats:
         try:
-            exp = _tnorm(pat.format(**ctx))
+            exp = _tnorm(_fmt(pat, ctx))
         except KeyError:
             continue
         if _seg_match(exp, target):
@@ -173,7 +180,7 @@ def _roots(patterns, ctx):
     out = []
     for pat in patterns:
         try:
-            out.append(_real(pat.format(**ctx)))
+            out.append(_real(_fmt(pat, ctx)))
         except KeyError:
             continue
     return out
