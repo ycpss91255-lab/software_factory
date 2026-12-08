@@ -17,6 +17,8 @@
 
 agy 不認結束碼：`<ws>/.agents/hooks.json` 的指令帶 `--agy`（#629），hook 讀 agy 的輸入（`toolCall.name`、`toolCall.args.CommandLine`），要擋時以結束碼 0 在 stdout 輸出 `{"decision": "deny", "reason": …}`；放行時不輸出，交還 agy 預設流程（實測 `{}` 會被當成拒絕、`"allow"` 會略過 agy 的權限確認）。agy 對非 0 結束碼與輸出錯誤一律放行，所以 agy 模式在輸入壞掉、工具名稱不是 `run_command` 或判定出錯時都輸出 deny（fail-closed）。真實 agy 1.5.26 實測：缺帳號的 `gh` 指令被擋、後面串的 `touch` 沒有執行；一般指令照常執行。
 
+agy 的寫檔範圍（#637）：`<ws>/.agents/hooks.json` 對 `write_file`、`edit_file` 各掛 `edit_scope_guard.py --agy`。範圍來自 pane 環境 `HERDR_TRACKS_EDIT_GUARD`（lead_run 對 agy 的 test_writer 與重播角色傳 `--edit-guard`，herdr_drive 在 pane 初始化時 export；其他 agent 一律 export 為空，重用的 pane 不會留著前一個範圍）。沒有 `HERDR_TRACKS_AGENT=1` 或範圍為空時不輸出；有範圍時以 `toolCall.args.Path` 套用與 claude 相同的寫入判定，未知工具、輸入壞掉、範圍內容不完整或判定出錯一律 deny。agy 只在 cwd 或 `--add-dir` 的目錄找 `.agents/hooks.json`，所以 worker 必須以 `--add-dir <ws>` 啟動（herdr_drive 已帶）。真實 agy 1.5.26 實測：範圍外的 `write_file`、`edit_file` 與測試檔以外的寫入被擋，範圍內照常；子 agent（`invoke_subagent`）的寫入同樣被擋。builder 與遠端（`[machine]`）的 agy 不在此範圍。
+
 ## 註冊位置（`<ws>/.claude/settings.json`，#402、#622）
 init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
 
