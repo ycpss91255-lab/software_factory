@@ -68,6 +68,13 @@ class PreMergeConflictTest(unittest.TestCase):
         self.assertEqual(io.merge(7, BIND)["pr"], 12)
         self.assertEqual(len(merges(r)), 1)
 
+    def test_unknown_first_read_is_reread_before_merging_so_a_conflict_is_caught(self):
+        io, r, _ = with_graphql(io_for([view(), view(), view()]), [status(mergeable="UNKNOWN", mss="UNKNOWN"), PILOT_A])
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7, BIND)
+        self.assertEqual(merges(r), [])
+        self.assertEqual(type(cm.exception).__name__, "MergeConflictError")
+
     def test_blocked_or_unstable_does_not_block_the_merge(self):
         for mss in ("BLOCKED", "UNSTABLE", "CLEAN"):
             io, r, _ = with_graphql(io_for([view(), view(state="MERGED")]), [status(mss=mss), status(state="MERGED")])
