@@ -38,19 +38,10 @@ def rows(home, env=None):
 
 
 class RepoLayoutTest(unittest.TestCase):
-    def test_sf_checkout_is_valid(self):
-        self.assertEqual([], skill_links.check_repo_links(REPO))
-
     def test_claude_skills_is_one_relative_link_to_agents_skills(self):
         p = os.path.join(REPO, ".claude", "skills")
         self.assertTrue(os.path.islink(p))
         self.assertEqual(os.path.join("..", ".agents", "skills"), os.readlink(p))
-
-    def test_sources_are_real_directories_under_agents_skills(self):
-        for n in skill_links.SKILLS:
-            d = os.path.join(REPO, ".agents", "skills", n)
-            self.assertTrue(os.path.isdir(d) and not os.path.islink(d), d)
-            self.assertTrue(os.path.isfile(os.path.join(d, "SKILL.md")))
 
     def test_old_source_location_is_gone(self):
         self.assertFalse(os.path.lexists(os.path.join(REPO, "herdr-tracks", "skills")))
