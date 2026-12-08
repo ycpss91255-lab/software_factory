@@ -34,7 +34,7 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 
 可與既有的全域 hook 並存（例如 `gh issue create` 必須帶 `--label` 與 `--body-file` 的檢查）：各自獨立判斷，任何一個擋下就會擋下。
 
-預檢以 `<ws>` 設定為準（#402、#648，程式強制：`preflight.check_ws_hook`）：`<ws>/.claude/settings.json` 的 PreToolUse（matcher `Bash`）沒有註冊、指令用 `$CLAUDE_PROJECT_DIR` 或相對路徑、hook 檔不存在都是 ✗；目標 repo 的 `.claude/settings.json` 不算，只裝在全域也不算；全域與 `<ws>` 重複註冊時只給警告（同一個指令會執行兩次），由使用者自行從全域移除。沒設定 `workspace.ws_dir` 時只看全域設定有沒有註冊。
+預檢以 `<ws>` 設定為準（#402、#648，程式強制：`preflight.check_ws_hook`）：`<ws>/.claude/settings.json` 的 PreToolUse（matcher `Bash`）沒有註冊、指令用 `$CLAUDE_PROJECT_DIR` 或相對路徑、hook 檔不存在都是 ✗；目標 repo 的 `.claude/settings.json` 不算，只裝在全域也不算；全域與 `<ws>` 重複註冊時只給警告（同一個指令會執行兩次），由使用者自行從全域移除。沒設定 `workspace.ws_dir`（含空字串）或指向不存在的目錄時直接 ✗，提示先完成 tdd-workflow-init，不改讀全域設定（#652，程式強制：`preflight.check_policy`，繞過測試在 `tests/test_ws_policy_hooks.py`）。
 
 非 SF 的目標 repo 沒有 `herdr-tracks/`，如何提供 hook 與工具路徑由 #397 處理。
 
