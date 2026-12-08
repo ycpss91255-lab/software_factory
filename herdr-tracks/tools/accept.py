@@ -2,6 +2,8 @@
 __doc__ = """檢出目標提交並執行驗收。"""
 
 import argparse
+import ast
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,9 @@ COMMIT_PRIVACY = (
 COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
 SUMMARY_SECTION = re.compile(r"^失敗輸出摘要[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
 SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
+                  "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
@@ -203,6 +208,80 @@ def replay_commands(message):
     return [(line, parse_replay_line(line)) for line in commands]
 
 
+def changed_lines(repo, red, where):
+    diff = git_in(repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{red}^", red, "--", where)
+    lines, path = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+            continue
+        hunk = HUNK.match(line)
+        if hunk and path:
+            start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            lines.setdefault(path, set()).update(range(start, start + max(count, 1)))
+    return lines
+
+
+def changed_tests(repo, red, path, touched):
+    try:
+        tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
+    except (ValueError, SyntaxError):
+        return []
+    return [f"*.{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
+            for item in node.body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
+            and touched & set(range(item.lineno, item.end_lineno + 1))]
+
+
+def discover_options(argv):
+    if argv[2:5] != ["-m", "unittest", "discover"]:
+        return None
+    opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok in DISCOVER_VALUE:
+            if i + 1 >= len(toks):
+                return None
+            opts[DISCOVER_VALUE[tok]] = toks[i + 1]
+            if DISCOVER_VALUE[tok] != "pattern":
+                keep += toks[i:i + 2]
+            i += 2
+            continue
+        if not tok.startswith("-"):
+            positional.append(tok)
+        keep.append(tok)
+        i += 1
+    if "k" in opts or len(positional) > 1:
+        return None
+    opts.setdefault("start", positional[0] if positional else ".")
+    return opts, keep
+
+
+def shown(where, env, argv):
+    words = [f"{key}={value}" for key, value in env.items()] + ["python3", *argv[1:]]
+    return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
+
+
+def narrow(repo, red, commands):
+    runs = []
+    for _, (where, env, argv) in commands:
+        found = discover_options(argv)
+        narrowed = []
+        if found:
+            opts, keep = found
+            start = os.path.normpath(os.path.join(where or ".", opts["start"]))
+            for path, touched in sorted(changed_lines(repo, red, start).items()):
+                base = os.path.basename(path)
+                if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
+                    continue
+                names = changed_tests(repo, red, path, touched)
+                if names:
+                    ks = [part for name in names for part in ("-k", name)]
+                    narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
+        runs += narrowed or [(where, env, argv)]
+    return [(shown(*run), run) for run in runs]
+
+
 def replay_pairs(repo, base, target):
     commits = git_in(repo, "rev-list", "--reverse", f"{base}..{target}").split()
     pairs = []
@@ -285,15 +364,16 @@ def replay(args):
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
+                runs = narrow(repo, red, commands)
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
             for sha in (red, green):
-                key = (sha, tuple(line for line, _ in commands))
+                key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
-                    cache[key] = run_at(clone, tmp, sha, commands)
+                    cache[key] = run_at(clone, tmp, sha, runs)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
             matched, reason = red_reason(message, red_out)
@@ -301,6 +381,8 @@ def replay(args):
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
+            if [run for _, run in runs] != [run for _, run in commands]:
+                print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
             show_side("紅", red_code, red_out)
             print(f"  紅燈原因：{reason}")
             show_side("綠", green_code, green_out)
