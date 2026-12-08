@@ -4,7 +4,7 @@ import re
 
 HOME_PATH = re.compile(r"~/\.(?:claude|codex|gemini)\b|/home/[\w.-]+")
 EXPAND_HOME = re.compile(r"""\bexpanduser\(\s*(['"])~\1\s*\)""")
-SHELL_QUOTES = re.compile(r"""["']""")
+SHELL_QUOTED = re.compile("'([^']*)'" '|"([^"]*)"')
 PATH_TYPES ={"Path", "PurePath", "PosixPath", "PurePosixPath"}
 
 
@@ -79,7 +79,7 @@ def matching_lines(source, suffix):
     numbers = {
         number for number, line in enumerate(source.splitlines(), 1)
         if HOME_PATH.search(line) or EXPAND_HOME.search(line)
-        or (suffix != ".py" and HOME_PATH.search(SHELL_QUOTES.sub("", line)))
+        or (suffix != ".py" and HOME_PATH.search(SHELL_QUOTED.sub(lambda m: m.group(m.lastindex), line)))
     }
     if suffix == ".py":
         for node in ast.walk(ast.parse(source)):
