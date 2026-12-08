@@ -107,5 +107,57 @@ class RunIssueConflictRoutingTest(unittest.TestCase):
         self.assertTrue(any("衝突" in c and "逾時" not in c for c in comments))
 
 
+QUEUE_MSG = "! The merge strategy for agent is set by the merge queue"
+
+
+def arg(cmd, key):
+    hit = [a for a in cmd if a.startswith(key + "=")]
+    return hit[0].split("=", 1)[1] if hit else None
+
+
+class EnqueueFallbackTest(unittest.TestCase):
+    def test_merge_command_that_did_not_enqueue_is_enqueued_via_graphql_with_the_bound_head(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view(state="MERGED")], merge_out=QUEUE_MSG),
+                                  [status(), status(), status(entry="QUEUED")])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(len(enq), 1)
+        self.assertEqual(arg(enq[0], "id"), "PR_x")
+        self.assertEqual(arg(enq[0], "sha"), SHA)
+        self.assertIn("expectedHeadOid", " ".join(enq[0]))
+
+    def test_nonzero_exit_with_the_queue_message_is_enqueued_instead_of_reported_as_rejected(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view(state="MERGED")], merge_rc=1, merge_out=QUEUE_MSG),
+                                  [status(), status(), status(entry="QUEUED")])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(len(enq), 1)
+
+    def test_failed_enqueue_is_reported_without_waiting_for_the_timeout(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view()], merge_out=QUEUE_MSG), [status(), status()],
+                                  enqueue=(1, json.dumps({"errors": [{"message": "Pull request is not mergeable"}]})))
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7, BIND)
+        self.assertEqual(len(enq), 1)
+        self.assertIn("merge queue", str(cm.exception))
+        self.assertIn("Pull request is not mergeable", str(cm.exception))
+        self.assertNotIn("逾時", str(cm.exception))
+
+    def test_already_queued_after_the_merge_command_is_not_enqueued_again(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view(state="MERGED")]),
+                                  [status(), status(entry="AWAITING_CHECKS")])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(enq, [])
+
+    def test_base_without_a_merge_queue_is_not_enqueued(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view(state="MERGED")]),
+                                  [status(queue=False), status(queue=False)])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(enq, [])
+
+    def test_merged_right_after_the_merge_command_is_not_enqueued(self):
+        io, r, enq = with_graphql(io_for([view(), view(state="MERGED")]), [status(), status(state="MERGED")])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(enq, [])
+
+
 if __name__ == "__main__":
     unittest.main()
