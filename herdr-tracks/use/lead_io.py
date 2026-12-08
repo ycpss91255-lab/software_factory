@@ -141,7 +141,7 @@ class LeadIO:
         kw = {"stdin": stdin} if stdin is not None else {}
         rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
         if check and rc != 0:
-            raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._scrub(out)[:300]}")
+            raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
         return rc, out
 
     def git_identity(self, login):
@@ -156,6 +156,12 @@ class LeadIO:
     def _scrub(self, text):
         tok = (self._env or {}).get("GH_TOKEN")
         return text.replace(tok, "<REDACTED>") if tok else text
+
+    def _brief(self, text, head=100, tail=300):
+        s = self._scrub(text or "")
+        if len(s) <= head + tail:
+            return s
+        return f"{s[:head]} …（略 {len(s) - head - tail} 字）… {s[-tail:]}"
 
     def issue_url(self, issue):
         return f"https://github.com/{self.repo}/issues/{issue}"
