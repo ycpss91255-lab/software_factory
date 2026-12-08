@@ -33,6 +33,8 @@ def install_harness(ws):
         else:
             with open(p, "w", encoding="utf-8") as f:
                 f.write(want)
+    with open(os.path.join(ws, ws_harness.MANIFEST), "w", encoding="utf-8") as f:
+        f.write(ws_harness.manifest_text(ws))
 
 
 def trust_home(home, ws):
