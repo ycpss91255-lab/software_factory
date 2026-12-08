@@ -27,6 +27,17 @@ ENV_CALC = ("import os, sys, unittest\n"
             "    def test_add(self):\n"
             "        self.assertEqual([k for k in os.environ if k.startswith(('HERDR_', 'CLAUDE'))], [])\n"
             "        self.assertEqual(calc.add(1, 2), 3)\n")
+TMP_CALC = ("import os, sys, tempfile, unittest\n"
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "import calc\n\n\n"
+            "class CalcTest(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        tmp = os.path.realpath(os.environ['TMPDIR'])\n"
+            "        snapshot = os.path.dirname(tmp)\n"
+            "        self.assertEqual(os.path.dirname(snapshot), {box!r})\n"
+            "        self.assertTrue(os.path.basename(snapshot).startswith('replay.'))\n"
+            "        self.assertEqual(os.path.realpath(tempfile.gettempdir()), tmp)\n"
+            "        self.assertEqual(calc.add(1, 2), 3)\n")
 NOISY_CALC = ("import os, sys, unittest\n"
               "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
               "import calc\n\n\n"
@@ -206,6 +217,18 @@ class ReplayHermeticTest(unittest.TestCase):
 
         self.assertEqual(status, 0, out)
         self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+
+    def test_replayed_commands_use_a_tmpdir_inside_the_snapshot_under_box(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TMP_CALC.format(box=os.path.realpath(r.box)), r.wt)
+        red = r.commit(red_message(DISCOVER), r.wt)
+        green = r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+        self.assertEqual(os.listdir(r.box), [])
 
 
 class ReplayOutputTest(unittest.TestCase):
