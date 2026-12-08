@@ -70,7 +70,13 @@ class InlineBodyPolicyTest(unittest.TestCase):
                 if role in ("tester", "test_writer", "reviewer") and cmd.startswith("gh pr create"):
                     continue
                 with self.subTest(role=role, cmd=cmd):
-                    self.assertEqual(self.d(cmd, role)[0], "allow")
+                    v, why = self.d(cmd, role)
+                    if cmd.startswith("gh pr review"):
+                        self.assertEqual(v, "deny", why)
+                        self.assertIn("post_review.py", why)
+                        self.assertEqual(self.d(cmd, "admin")[0], "allow")
+                    else:
+                        self.assertEqual(v, "allow", why)
 
     def test_admin_not_restricted(self):
         for cmd in ("gh pr comment 3 --body x", "gh issue comment 5 -b x"):
@@ -146,11 +152,13 @@ class CollapsedGluedBodyTest(unittest.TestCase):
                 self.assertEqual((verdict, cls), ("reject", "policy"), why)
                 self.assertIn("--body-file", why)
 
-    def test_collapsed_body_file_comment_still_escalates(self):
+    def test_collapsed_body_file_review_rejected_pointing_to_post_review(self):
         p = parse_prompt(self.screen("gh pr review 479 --repo o/r --comment --body-file='/ws/.box/a b.comment.md"))
+        self.assertTrue(p.get("collapsed"))
         verdict, why, cls, rule = approvals.classify_prompt(policy.load(), "reviewer", p, GROW_CTX,
                                                             GROW_CTX["worktree"])
-        self.assertEqual((verdict, rule), ("escalate", "collapsed"), why)
+        self.assertEqual((verdict, cls), ("reject", "policy"), why)
+        self.assertIn("post_review.py", why)
 
 
 if __name__ == "__main__":

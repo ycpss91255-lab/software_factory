@@ -58,8 +58,10 @@ class ReviewerCompoundReviewDeniedTest(unittest.TestCase):
                 self.assertEqual((verdict, rule), ("reject", "policy"), why)
                 self.assertIn("post_review.py", why)
 
-    def test_simple_review_with_body_file_still_allowed(self):
-        self.assertEqual(policy.decide_command(self.pol, "reviewer", REVIEW, CTX, CTX["worktree"])[0], "allow")
+    def test_simple_review_with_body_file_denied_pointing_to_post_review(self):
+        v, why = policy.decide_command(self.pol, "reviewer", REVIEW, CTX, CTX["worktree"])
+        self.assertEqual(v, "deny", why)
+        self.assertIn("post_review.py", why)
 
     def test_compound_without_gh_pr_review_not_hit(self):
         cmd = f"{TOK}gh pr view 533 -R {REPO} --json headRefOid --jq .headRefOid | rg -x '{SHA}'"
@@ -72,11 +74,13 @@ class ReviewerCompoundReviewDeniedTest(unittest.TestCase):
         v, why = policy.decide_command(self.pol, "reviewer", cmd, CTX, CTX["worktree"])
         self.assertNotIn("post_review.py", why)
 
-    def test_other_roles_not_hit(self):
+    def test_other_roles_not_hit_by_compound_rule_but_denied_direct_review(self):
         for role in ("builder", "lead"):
             with self.subTest(role=role):
-                _, why = policy.decide_command(self.pol, role, f"true && {REVIEW}", CTX, CTX["worktree"])
-                self.assertNotIn("post_review.py", why)
+                v, why = policy.decide_command(self.pol, role, f"true && {REVIEW}", CTX, CTX["worktree"])
+                self.assertNotIn("核准提示會收合又硬切", why)
+                self.assertEqual(v, "deny", why)
+                self.assertIn("post_review.py", why)
 
 
 if __name__ == "__main__":

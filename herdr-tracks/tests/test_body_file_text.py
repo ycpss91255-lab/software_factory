@@ -26,9 +26,11 @@ class SubmitMessageCommentFileTest(unittest.TestCase):
         msg = hd.submit_message("t", "s", ref)
         self.assertIn("C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.comment.md", msg)
 
-    def test_instructed_command_allowed_for_reviewer(self):
+    def test_direct_review_command_denied_for_reviewer_pointing_to_post_review(self):
         cmd = TOK + f"gh pr review 479 --comment --body-file {COMMENT}"
-        self.assertEqual(policy.decide_command(policy.load(), "reviewer", cmd, CTX, CTX["worktree"])[0], "allow")
+        v, why = policy.decide_command(policy.load(), "reviewer", cmd, CTX, CTX["worktree"])
+        self.assertEqual(v, "deny", why)
+        self.assertIn("post_review.py", why)
 
 
 class LeadRunTaskTextTest(unittest.TestCase):
