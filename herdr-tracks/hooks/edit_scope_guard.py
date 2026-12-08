@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
+import io
 import json
 import os
+import shlex
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 READONLY_ROLES = ("tester", "reviewer")
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+AGY_FLAG = "--agy"
+AGY_TOOLS = ("write_file", "edit_file")
+AGY_KEY = "Path"
+GUARD_ENV = "HERDR_TRACKS_EDIT_GUARD"
+SCRIPT = os.path.basename(__file__)
+AGY_FAIL = "已擋下：edit scope guard 無法判定這個 agy 工具呼叫（{why}；agy 的 guard 為 fail-closed，#637）"
 
 
 def block(why):
@@ -84,6 +93,58 @@ def decide(a, data):
     return 0
 
 
+def agy_deny(reason):
+    print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
+    return 0
+
+
+def agy_guard_args(value):
+    tokens = shlex.split(value)
+    at = [i for i, t in enumerate(tokens) if os.path.basename(t) == SCRIPT]
+    if not at:
+        raise ValueError(f"{GUARD_ENV} 不是 {SCRIPT} 的指令")
+    return parse_agy_args(tokens[at[0] + 1:])
+
+
+def parse_agy_args(argv):
+    try:
+        return parse_args(argv)
+    except SystemExit:
+        raise ValueError(f"{GUARD_ENV} 的參數不完整") from None
+
+
+def agy_edit(data):
+    if not isinstance(data, dict):
+        raise ValueError("輸入不是物件")
+    call = data.get("toolCall")
+    if not isinstance(call, dict):
+        raise ValueError("沒有 toolCall")
+    if call.get("name") not in AGY_TOOLS:
+        raise ValueError(f"未知的工具 {call.get('name')!r}")
+    args = call.get("args")
+    path = args.get(AGY_KEY) if isinstance(args, dict) else None
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"沒有可判定的 {AGY_KEY}")
+    return {"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": data.get("cwd")}
+
+
+def agy_main():
+    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
+        return 0
+    value = os.environ.get(GUARD_ENV)
+    if not value:
+        return 0
+    try:
+        a = agy_guard_args(value)
+        data = agy_edit(json.load(sys.stdin))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = decide(a, data)
+        return agy_deny(err.getvalue().strip() or "已擋下") if rc else 0
+    except Exception as e:
+        return agy_deny(AGY_FAIL.format(why=f"{type(e).__name__}: {e}"))
+
+
 def main(argv=None):
     a = parse_args(argv)
     try:
@@ -97,4 +158,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(agy_main() if sys.argv[1:] == [AGY_FLAG] else main())

@@ -467,7 +467,10 @@ def issue_from_tab(label):
     return int(m.group(1)) if m else None
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None):
+EDIT_GUARD_ENV = "HERDR_TRACKS_EDIT_GUARD"
+
+
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None, edit_guard=None):
     if marker is not None and not re.fullmatch(r"[A-Za-z0-9_]+", marker):
         raise ValueError(f"marker 只能是英數與底線：{marker!r}")
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
@@ -486,7 +489,8 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+    guard = f" {EDIT_GUARD_ENV}={shlex.quote(edit_guard or '')}"
+    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
 
 QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
@@ -653,7 +657,8 @@ def ensure_agent(a):
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
-                                             issue=issue_from_tab(getattr(a, "tab", None)), marker=m),
+                                             issue=issue_from_tab(getattr(a, "tab", None)), marker=m,
+                                             edit_guard=guards[0] if a.kind == "agy" else None),
                      close=not a.use_pane)
     try:
         start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
