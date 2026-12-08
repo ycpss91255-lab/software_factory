@@ -158,5 +158,83 @@ class ResumeTest(Base):
         self.assertNotIn("tester#3", self.table()["slots"])
 
 
+
+REVIEW = ("tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
+REVIEW_R = {"tester": "i7-claude-tester-r{r}", "reviewer-spec": "i7-codex-review-spec-r{r}",
+            "reviewer-standards": "i7-codex-review-standards-r{r}", "reviewer-final": "i7-claude-review-final-r{r}"}
+AXIS_OF = {"tester": "tester", "reviewer-spec": "spec", "reviewer-standards": "standards", "reviewer-final": "final"}
+
+
+class ReviewPanesTest(Base):
+    def seed_round(self, keys, rnd):
+        names = {}
+        for k in keys:
+            role, inst = tl.split_key(k)
+            pane = tl.ensure_slot("i7", role, self.box, instance=inst, run=self.fh, warn=lambda m: None)["pane_id"]
+            name = REVIEW_R[k].format(r=rnd) if k in REVIEW_R else self.name_of(k) if k in ("builder",) else \
+                {"tester#4": "i7-codex-test-writer-r3", "tester#6": "i7-codex-test-writer-r5"}[k]
+            self.fh.add_agent(name, pane)
+            names[k] = name
+        return names
+
+    def pending_round(self, rnd, names):
+        agents = {AXIS_OF[k]: {"id": f"{AXIS_OF[k]}-r{rnd}", "name": names[k]} for k in REVIEW}
+        return {str(rnd): {"pr": 12, "head": "abc", "restarted": True, "agents": agents,
+                           "verdict": {"review": "return", "feedback": "補邊界案例"},
+                           "fix": {"feedback": "補邊界案例", "done": False}}}
+
+    def retired_log(self, keys):
+        for k in keys:
+            self.assertIn(f"收掉已完成的 {k}（", self.log(), k)
+
+    def keeps_lead_and_builder(self, before):
+        for k in ("lead", "builder"):
+            self.assertEqual(self.table()["slots"][k], before[k])
+            self.assertIn(before[k], self.live())
+
+    def test_pilot_c_184x54_rerun_creates_both_cycle_three_writers(self):
+        names = self.seed_round(("builder",) + REVIEW + ("tester#6",), 2)
+        self.assertEqual(self.table()["column"],
+                         ["builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final", "tester#6"])
+        before = dict(self.table()["slots"])
+        rr.update_state(self.box, 7, writer_cycle=3, writers_done=2, rounds=self.pending_round(2, names))
+        r = self.runner()
+        r.ctx.update(pr=12, built=True, round=2)
+        res = r.verify(7)
+        self.assertNotIn("blocker", res, res)
+        self.assertIn("i7-claude-test-writer-r6", self.drive.slots_at)
+        self.assertNotIn("未建立", self.log())
+        self.retired_log(REVIEW)
+        self.keeps_lead_and_builder(before)
+
+    def test_fix_round_tests_wrong_retires_last_review_before_the_new_writers(self):
+        names = self.seed_round(("builder",) + REVIEW, 1)
+        before = dict(self.table()["slots"])
+        rr.update_state(self.box, 7, writer_cycle=1, writers_done=1, rounds=self.pending_round(1, names))
+        r = self.runner([WRONG, ok(GOOD_BUILD)])
+        r.ctx.update(pr=12, built=True, round=1)
+        res = r.verify(7)
+        self.assertNotIn("blocker", res, res)
+        for w in ("i7-codex-test-writer-r3", "i7-claude-test-writer-r4"):
+            self.assertIn(w, self.drive.slots_at)
+        self.assertNotIn("未建立", self.log())
+        self.retired_log(REVIEW)
+        self.keeps_lead_and_builder(before)
+
+    def test_bypass_blocked_reviewer_is_not_closed_and_is_logged(self):
+        names = self.seed_round(("builder",) + REVIEW + ("tester#6",), 2)
+        pane = self.table()["slots"]["reviewer-spec"]
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        rr.update_state(self.box, 7, writer_cycle=3, writers_done=2, rounds=self.pending_round(2, names))
+        r = self.runner()
+        r.ctx.update(pr=12, built=True, round=2)
+        res = r.verify(7)
+        self.assertNotIn("blocker", res, res)
+        self.assertIn("i7-claude-test-writer-r6", self.drive.slots_at)
+        self.assertIn(f"reviewer-spec（pane {pane}）已完成但 agent 狀態為 blocked", self.log())
+        self.assertNotIn("收掉已完成的 reviewer-spec（", self.log())
+        self.retired_log(("tester", "reviewer-standards", "reviewer-final"))
+
+
 if __name__ == "__main__":
     unittest.main()
