@@ -23,6 +23,8 @@ COMMIT_PRIVACY = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
 COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
+SUMMARY_SECTION = re.compile(r"^失敗輸出摘要[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
+SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)")
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
@@ -233,6 +235,19 @@ def run_at(clone, tmp, sha, commands):
     return code, "\n".join(outputs)
 
 
+def red_reason(message, output):
+    found = SUMMARY_SECTION.search(message)
+    names = list(dict.fromkeys(SUMMARY_NAME.findall(found.group(1)))) if found else []
+    if not names:
+        return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
+    seen = [name for name in names if re.search(
+        rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
+    missing = [name for name in names if name not in seen]
+    if not seen:
+        return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 FAIL／ERROR 出現在紅燈輸出）"
+    return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
+
+
 def show_side(side, code, output):
     results = "；".join(line.strip() for line in RESULT_LINE.findall(output))
     print(f"  {side} 退出碼 {code}")
@@ -268,7 +283,8 @@ def replay(args):
             try:
                 if not ordered:
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
-                commands = replay_commands(git_in(repo, "log", "-1", "--format=%B", red))
+                message = git_in(repo, "log", "-1", "--format=%B", red)
+                commands = replay_commands(message)
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
@@ -280,11 +296,13 @@ def replay(args):
                     cache[key] = run_at(clone, tmp, sha, commands)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
-            passed = red_code != 0 and green_code == 0
+            matched, reason = red_reason(message, red_out)
+            passed = red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
             show_side("紅", red_code, red_out)
+            print(f"  紅燈原因：{reason}")
             show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
