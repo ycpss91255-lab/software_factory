@@ -139,6 +139,9 @@ class ResumeIOForRunner(RunFakeIO):
     def pr_state(self, issue):
         return self.pr
 
+    def ignored_on_branch(self, issue):
+        return set()
+
     def issue_comments(self, issue):
         return self.comment_bodies
 

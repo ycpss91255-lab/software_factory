@@ -1,0 +1,182 @@
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+
+import _paths
+import open_pr  # noqa: E402
+
+REPO = "owner-lab-01/software_factory_x"
+BRANCH = "feat/395-session-message-verify"
+PR_URL = f"https://github.com/{REPO}/pull/577"
+OLD_URL = f"https://github.com/{REPO}/pull/570"
+TOKEN = "fake-token-for-tests"
+TITLE = "驗證 session message 的收件來源與狀態（#395）"
+GOOD_BODY = """Closes #395
+
+## 事件
+驗證 session message 的收件來源。
+
+## Commit 對照表
+| 行為 | 紅 | 綠 | 整理 |
+|---|---|---|---|
+| 收件來源 | abc1234 | def5678 | |
+
+## Test seams
+- `session_message.main`｜抓得到：來源｜抓不到：真實 herdr
+
+## 未涵蓋
+無外部呼叫。
+
+## 檢查結果
+全部測試通過。
+"""
+
+
+class FakeGh:
+    def __init__(self, branch=BRANCH, origin_head="origin/agent", existing=(), create_rc=0):
+        self.branch, self.origin_head, self.existing, self.create_rc = branch, origin_head, list(existing), create_rc
+        self.calls = []
+
+    def __call__(self, argv, env=None):
+        self.calls.append((list(argv), dict(env or {})))
+        a = list(argv)
+        if a[0] == "git" and a[3:] == ["symbolic-ref", "--short", "-q", "HEAD"]:
+            return (0, self.branch + "\n", "") if self.branch else (1, "", "")
+        if a[0] == "git" and a[3:] == ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]:
+            return (0, self.origin_head + "\n", "") if self.origin_head else (1, "", "")
+        if a[:3] == ["gh", "pr", "list"]:
+            return 0, json.dumps([{"url": u} for u in self.existing]), ""
+        if a[:3] == ["gh", "pr", "create"]:
+            return (0, "Creating pull request\n" + PR_URL + "\n", "") if self.create_rc == 0 else (1, "", "HTTP 422")
+        return 1, "", "unexpected"
+
+    def creates(self):
+        return [c for c in self.calls if c[0][:3] == ["gh", "pr", "create"]]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.wt = os.path.join(self.tmp, "p_ws", ".worktree", "feat-395-session-message-verify")
+        os.makedirs(self.wt)
+        self.title = self.write("i395-title.txt", TITLE + "\n")
+        self.body = self.write("i395-codex-builder.0123456789abcdef.comment.md", GOOD_BODY)
+        self.cfg = self.write("config.toml", f'[forge]\nhost = "github.com"\nrepo = "{REPO}"\n'
+                                             '[workspace]\ndefault_branch = "agent"\n')
+        self.env = {"GH_TOKEN": TOKEN, "PATH": "/usr/bin"}
+
+    def write(self, name, text):
+        p = os.path.join(self.tmp, name)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        return p
+
+    def argv(self, **kw):
+        v = {"config": self.cfg, "worktree": self.wt, "title_file": self.title, "body_file": self.body}
+        v.update(kw)
+        return ["--config", v["config"], "--worktree", v["worktree"], "--title-file", v["title_file"],
+                "--body-file", v["body_file"]]
+
+    def run_main(self, argv, gh, env=None):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = open_pr.main(argv, run=gh, environ=self.env if env is None else env)
+        lines = out.getvalue().splitlines()
+        return rc, (json.loads(lines[0]) if lines else None), lines
+
+
+class CreateTest(Base):
+    def test_creates_pr_from_config_repo_base_and_head_branch_and_prints_url(self):
+        gh = FakeGh()
+        rc, res, lines = self.run_main(self.argv(), gh)
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res["status"], "created")
+        self.assertEqual(res["url"], PR_URL)
+        self.assertIn(PR_URL, lines)
+        [(argv, env)] = gh.creates()
+        self.assertEqual(argv[argv.index("-R") + 1], REPO)
+        self.assertEqual(argv[argv.index("--base") + 1], "agent")
+        self.assertEqual(argv[argv.index("--head") + 1], BRANCH)
+        self.assertEqual(argv[argv.index("--title") + 1], TITLE)
+        self.assertEqual(argv[argv.index("--body-file") + 1], self.body)
+        self.assertNotIn("--body", argv)
+        self.assertEqual(env["GH_TOKEN"], TOKEN)
+
+    def test_base_falls_back_to_origin_head_without_default_branch(self):
+        cfg = self.write("config2.toml", f'[forge]\nhost = "github.com"\nrepo = "{REPO}"\n')
+        gh = FakeGh(origin_head="origin/milestone/v2.0.0")
+        rc, res, _ = self.run_main(self.argv(config=cfg), gh)
+        self.assertEqual(rc, 0, res)
+        [(argv, _)] = gh.creates()
+        self.assertEqual(argv[argv.index("--base") + 1], "milestone/v2.0.0")
+
+    def test_existing_open_pr_is_reported_without_creating_another(self):
+        gh = FakeGh(existing=[OLD_URL])
+        rc, res, lines = self.run_main(self.argv(), gh)
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res["status"], "exists")
+        self.assertEqual(res["url"], OLD_URL)
+        self.assertIn(OLD_URL, lines)
+        self.assertEqual(gh.creates(), [])
+        [lst] = [c[0] for c in gh.calls if c[0][:3] == ["gh", "pr", "list"]]
+        self.assertEqual(lst[lst.index("--head") + 1], BRANCH)
+        self.assertEqual(lst[lst.index("-R") + 1], REPO)
+
+    def test_gh_failure_is_exit_1_and_token_never_printed(self):
+        gh = FakeGh(create_rc=1)
+        rc, res, lines = self.run_main(self.argv(), gh)
+        self.assertEqual(rc, 1)
+        self.assertEqual(res["status"], "failed")
+        self.assertNotIn(TOKEN, "\n".join(lines))
+
+
+class RefuseTest(Base):
+    def refused(self, argv, gh=None, env=None):
+        gh = gh or FakeGh()
+        rc, res, _ = self.run_main(argv, gh, env)
+        self.assertEqual(rc, 2, res)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(gh.creates(), [])
+        return res
+
+    def test_body_lint_failure_refused_with_its_errors(self):
+        bad = self.write("bad.md", "## 事件\n沒有 Closes\n")
+        res = self.refused(self.argv(body_file=bad))
+        self.assertIn("Closes", res["reason"])
+
+    def test_missing_token_refused(self):
+        res = self.refused(self.argv(), env={"PATH": "/usr/bin"})
+        self.assertIn("GH_TOKEN", res["reason"])
+
+    def test_bad_title_file_refused(self):
+        for name, text in (("empty.txt", ""), ("two.txt", "一\n二\n")):
+            with self.subTest(name=name):
+                self.refused(self.argv(title_file=self.write(name, text)))
+        self.refused(self.argv(title_file=os.path.join(self.tmp, "missing.txt")))
+
+    def test_protected_or_detached_head_refused(self):
+        for branch in ("agent", "main", "", "random-branch"):
+            with self.subTest(branch=branch):
+                self.refused(self.argv(), FakeGh(branch=branch))
+
+    def test_no_base_anywhere_refused(self):
+        cfg = self.write("config3.toml", f'[forge]\nhost = "github.com"\nrepo = "{REPO}"\n')
+        self.refused(self.argv(config=cfg), FakeGh(origin_head=""))
+
+    def test_config_without_repo_refused(self):
+        cfg = self.write("config4.toml", '[workspace]\ndefault_branch = "agent"\n')
+        self.refused(self.argv(config=cfg))
+
+    def test_extra_or_abbreviated_arguments_refused(self):
+        for extra in (["--repo", "other/repo"], ["--base", "main"], ["--head", "x"], ["--title", "t"],
+                      ["--draft"], ["--body", "x"]):
+            with self.subTest(extra=extra):
+                self.refused(self.argv() + extra)
+        self.refused(["--config", self.cfg, "--worktree", self.wt, "--title-f", self.title, "--body-file", self.body])
+        self.refused(["--config", self.cfg, "--worktree", self.wt, "--body-file", self.body])
+
+
+if __name__ == "__main__":
+    unittest.main()

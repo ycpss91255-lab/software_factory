@@ -48,14 +48,22 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     def call(*args):
         rc, out = run(_h(machine, args))
         return {"error": out} if rc else {}
-    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.marker_cmd(m, bool(machine)))
+    herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
     def start():
         rc, out = run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000",
                                    *extra]))
         if rc:
             raise RuntimeError(f"herdr agent start {lead_name(n)} 失敗：{out}")
+    def read(*args):
+        rc, out = run(_h(machine, args))
+        try:
+            return {"error": out} if rc else json.loads(out)
+        except ValueError:
+            return {}
     herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
-                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine)))
+                                 settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
+                                                                         close=bool(got.get("created"))),
+                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
     if "waiting" in sent:

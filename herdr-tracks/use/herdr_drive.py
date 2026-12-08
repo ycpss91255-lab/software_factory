@@ -371,9 +371,25 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
 
 
 def submit_message(task_ref, schema_ref, result_ref, extra=""):
+    comment_ref = re.sub(r"\.result\.json$", ".comment.md", result_ref)
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
-            f"必須符合 JSON Schema {schema_ref}。{extra}最後只回覆 DONE。")
+            f"必須符合 JSON Schema {schema_ref}。"
+            f"GitHub 留言、review 與開 PR 時要送出的文字，先以同樣的方式存成 {comment_ref}，"
+            f"再以 --body-file {comment_ref} 送出（路徑照抄字面值）；不得用 --body／-b 或 stdin 帶行內文字（政策拒絕，#530）。"
+            f"送出 PR review 一律用任務指定的 post_review.py --pr <n> --head <審查對象 SHA> --body-file {comment_ref}；"
+            f"不要把 gh pr review 與其他指令串接（&&、||、;、管線，政策拒絕，#558）。"
+            f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
+            f"{extra}最後只回覆 DONE。")
+
+
+def restore_state(path, prior):
+    if prior is None:
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    with open(path, "w") as f:
+        json.dump(prior, f)
 
 
 def issue_from_tab(label):
@@ -400,7 +416,15 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
-    return f"export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+    return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}; cd {cwd}{_mark(marker, False)}"
+
+
+QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+                "function fish_right_prompt; end'")
+
+
+def shell_ready_cmd(marker, remote=False):
+    return marker_cmd(marker, remote) if remote else f"{QUIET_PROMPT}; {marker_cmd(marker)}"
 
 
 def _mark(marker, remote):
@@ -482,12 +506,28 @@ def start_retryable(text, new_pane=False):
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None):
+def idle_shell(info):
+    pi = (info.get("result") or {}).get("process_info") if isinstance(info, dict) else None
+    if not isinstance(pi, dict):
+        return False
+    fg = pi.get("foreground_processes")
+    if not isinstance(fg, list) or not all(isinstance(p, dict) for p in fg):
+        return False
+    shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
+    return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
+
+
+def process_info(call, pane):
+    return call("pane", "process-info", "--pane", pane)
+
+
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, idle=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
-            if attempt == START_ATTEMPTS or not start_retryable(str(e), new_pane):
+            owned = new_pane or (idle is not None and _pane_busy(str(e)) and idle())
+            if attempt == START_ATTEMPTS or not start_retryable(str(e), owned):
                 raise
             if settle is not None and _pane_busy(str(e)):
                 settle()
@@ -496,8 +536,29 @@ def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None
             return None
 
 
+SUPERSEDE_TRIES = 10
+SUPERSEDE_WAIT_S = 1
+
+
+def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
+    import approvals
+    p = approvals.reject_superseded(lambda *x: herdr(*x, check=False), name, role, audit_file)
+    if p is None:
+        return None
+    for _ in range(SUPERSEDE_TRIES):
+        (sleep or time.sleep)(SUPERSEDE_WAIT_S)
+        if agent_status(name) != "blocked":
+            break
+    return p
+
+
 def ensure_agent(a):
     if agent_status(a.name) is not None:
+        if a.tab and not a.use_pane and getattr(a, "box", None):
+            try:
+                team_layout.rebalance(a.tab, a.box, workspace=a.workspace, machine=MACHINE)
+            except team_layout.TeamLayoutError as e:
+                print(f"警告：{a.tab} 版面重新平衡失敗：{e}", file=sys.stderr)
         return
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
@@ -528,7 +589,9 @@ def ensure_agent(a):
                                                          getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
                                                          shell_guard=guards[1], settings_file=settings_file)),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
-                         settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE)))
+                         settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
+                                                     close=new_pane),
+                         idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
         return
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
@@ -565,6 +628,7 @@ def run():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
     ap.add_argument("--kind", default="claude", choices=["claude", "codex", "agy"],
@@ -643,7 +707,7 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
-    def submit(extra=""):
+    def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
             ssh_run(f"if not exist {rb} mkdir {rb}")
@@ -654,20 +718,30 @@ def run():
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
                             a.name, msg, "--wait", "--timeout", "600000", kind=a.kind)
         if "waiting" in sent:
+            unsent()
             scr = redact(screen(a.name))
             c = classify_block(scr) if sent["waiting"] == "approval_prompt" else {
                 "reason": "input_not_cleared", "hint": INPUT_HINT}
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
+        if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
+            unsent()
+            scr = redact(screen(a.name))
+            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
 
     if state.get("hash") != h:
+        if state.get("hash") and agent_status(a.name) == "blocked":
+            issue = issue_from_tab(a.tab)
+            reject_superseded_prompt(a.name, _opt(a, "audit_role"),
+                                     os.path.join(a.box, f"approvals-{issue}.jsonl") if issue is not None else None)
         if os.path.exists(result_path):
             os.remove(result_path)
-        submit()
+        prior = state if os.path.exists(state_path) else None
         state = {"hash": h, "phase": "submitted", "fixes": 0}
         json.dump(state, open(state_path, "w"))
+        submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
         emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)

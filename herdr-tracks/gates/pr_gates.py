@@ -124,19 +124,20 @@ def gate_chain(pr, cfg=None):
         sha7 = c.get("sha", "")[:7]
         text = _full(c)
         if k == "green":
-            m = cl.RED_REF.search(text)
-            if not m:
+            refs = [m.group(1) for m in cl.RED_REF.finditer(text)]
+            if not refs:
                 errs.append(f"綠 commit {sha7} 缺 Red: SHA")
                 continue
-            hit = _find(m.group(1), commits)
-            if not hit:
-                errs.append(f"綠 commit {sha7} 引用的紅 SHA {m.group(1)} 不存在於此 PR 歷史")
-            elif kinds[hit[0]] != "red":
-                errs.append(f"綠 commit {sha7} 引用的 {m.group(1)} 不是紅 commit")
-            elif hit[0] > i:
-                errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit 之前")
-            else:
-                referenced.add(hit[0])
+            for ref in refs:
+                hit = _find(ref, commits)
+                if not hit:
+                    errs.append(f"綠 commit {sha7} 引用的紅 SHA {ref} 不存在於此 PR 歷史")
+                elif kinds[hit[0]] != "red":
+                    errs.append(f"綠 commit {sha7} 引用的 {ref} 不是紅 commit")
+                elif hit[0] > i:
+                    errs.append(f"順序錯誤：綠 commit {sha7} 在它引用的紅 commit {ref} 之前")
+                else:
+                    referenced.add(hit[0])
         elif k == "refactor":
             m = cl.GREEN_REF.search(text)
             hit = _find(m.group(1), commits) if m else []
@@ -246,18 +247,23 @@ def _red_locked(pr):
 
 
 def _merge_red_touches(pr, locked):
-    return [(c, f["path"]) for c in pr.get("commits", []) if is_merge(c)
-            for f in c.get("files", []) if f["path"] in locked]
+    return [(c, p) for c in pr.get("commits", []) if is_merge(c)
+            for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked]
 
 
 def warn_merge_overlap(pr, cfg):
     if not cfg.get("require_red", True) or not any(cfg.get("test_writer_accounts") or ()):
         return _res("merge_red_test_overlap", "warn", "skip", "不檢查紅燈測試檔")
-    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, _red_locked(pr))
-                  if p in set(c.get("base_files") or ())})
-    return _res("merge_red_test_overlap", "warn", "warn" if hit else "pass",
-                ("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
-                if hit else "merge commit 沒有改到紅燈測試檔")
+    touches = _merge_red_touches(pr, _red_locked(pr))
+    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in touches if p in set(c.get("base_files") or ())})
+    unknown = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in touches if "base_files" not in c})
+    msgs = []
+    if hit:
+        msgs.append("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
+    if unknown:
+        msgs.append("取不到 merge commit 的 base 端變更清單（compare 失敗或達 300 檔上限），改到的紅燈測試檔按未知處理：" + "、".join(unknown))
+    return _res("merge_red_test_overlap", "warn", "warn" if msgs else "pass",
+                "；".join(msgs) or "merge commit 沒有改到紅燈測試檔")
 
 
 def gate_builder_tests(pr, cfg):
@@ -269,8 +275,8 @@ def gate_builder_tests(pr, cfg):
     own = _own_commits(pr)
     reds = [c for c in own if cl.kind(_full(c)) == "red"]
     locked = _red_locked(pr)
-    bad = sorted({f"{c.get('sha', '')[:7]}:{f['path']}" for c in own if c not in reds
-                  for f in c.get("files", []) if f["path"] in locked}
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if c not in reds
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked}
                  | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
                     if p not in set(c.get("base_files") or ())})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",

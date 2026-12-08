@@ -1,0 +1,143 @@
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import _paths  # noqa: F401
+import team_layout as tl  # noqa: E402
+from fake_herdr import FakeHerdr  # noqa: E402
+
+PILOT_A = ("tester#2", "tester#3", "builder", "tester#4", "tester#5", "reviewer-spec")
+PILOT_A_WRITERS = ("tester#2", "tester#3", "tester#4", "tester#5")
+PILOT_B = ("tester#2", "tester#3", "builder", "reviewer-spec", "reviewer-standards", "tester")
+PILOT_B_WRITERS = ("tester#2", "tester#3")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.addCleanup(self._d.cleanup)
+        self.box = self._d.name
+
+    def ens(self, role, **kw):
+        return tl.ensure_slot("i7", role, self.box, run=self.fh, warn=lambda m: None, **kw)
+
+    def ens_key(self, key):
+        role, inst = tl.split_key(key)
+        return self.ens(role, instance=inst)
+
+    def history(self, keys, width=184, height=54):
+        self.fh = FakeHerdr(width=width, height=height)
+        self.ens("lead")
+        for k in keys:
+            self.ens_key(k)
+            self.fh.add_agent(f"i7-claude-{k.replace('#', '-')}", self.table()["slots"][k])
+
+    def table(self):
+        return tl.load_table(self.box, 7)[0]
+
+    def mark(self, keys):
+        t = self.table()
+        t["finished"] = list(keys)
+        tl.save_table(self.box, 7, t)
+
+    def live(self):
+        tid = next(iter(self.fh.tabs))
+        return set(self.fh._leaves(self.fh.tabs[tid]["root"]))
+
+    def log(self):
+        with open(tl.log_path(self.box, 7), encoding="utf-8") as f:
+            return f.read()
+
+    def block(self, key):
+        pane = self.table()["slots"][key]
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        return pane
+
+
+class PilotHistoryTest(Base):
+    def test_pilot_a_184x54_adds_reviewer_standards_after_retiring_finished_writers(self):
+        self.history(PILOT_A)
+        before = dict(self.table()["slots"])
+        self.mark(PILOT_A_WRITERS)
+        try:
+            self.ens("reviewer-standards")
+        except tl.TeamLayoutError as e:
+            self.fail(f"reviewer-standards 應可建立：{e}")
+        t = self.table()
+        for k in ("lead", "builder", "reviewer-spec"):
+            self.assertEqual(t["slots"][k], before[k])
+            self.assertIn(before[k], self.live())
+        for k in PILOT_A_WRITERS:
+            self.assertNotIn(k, t["slots"])
+            self.assertNotIn(before[k], self.live())
+        self.assertIn("reviewer-standards", t["column"])
+        self.assertEqual(t.get("finished", []), [])
+        for k in PILOT_A_WRITERS:
+            self.assertIn(k, self.log())
+
+    def test_pilot_b_184x54_adds_the_next_writer_after_retiring_finished_writers(self):
+        self.history(PILOT_B)
+        before = dict(self.table()["slots"])
+        self.mark(PILOT_B_WRITERS)
+        try:
+            self.ens("tester", instance=4)
+        except tl.TeamLayoutError as e:
+            self.fail(f"tester#4 應可建立：{e}")
+        t = self.table()
+        for k in ("lead", "builder", "reviewer-spec", "reviewer-standards", "tester"):
+            self.assertEqual(t["slots"][k], before[k])
+        for k in PILOT_B_WRITERS:
+            self.assertNotIn(k, t["slots"])
+            self.assertNotIn(before[k], self.live())
+
+    def test_bypass_without_finished_marks_pilot_a_is_still_refused(self):
+        self.history(PILOT_A)
+        n = len(self.fh.split_calls())
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("reviewer-standards")
+        self.assertEqual(len(self.fh.split_calls()), n)
+        self.assertEqual(len(self.live()), 7)
+
+    def test_bypass_lead_and_builder_marked_finished_are_never_retired(self):
+        self.history(PILOT_A)
+        before = dict(self.table()["slots"])
+        self.mark(("lead", "builder"))
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("reviewer-standards")
+        self.assertIn(before["lead"], self.live())
+        self.assertIn(before["builder"], self.live())
+
+    def test_bypass_blocked_finished_agent_is_kept_and_logged(self):
+        self.history(PILOT_A)
+        kept = self.block("tester#4")
+        self.mark(PILOT_A_WRITERS)
+        self.ens("reviewer-standards")
+        self.assertIn(kept, self.live())
+        self.assertEqual(self.table()["slots"]["tester#4"], kept)
+        self.assertIn("tester#4", self.table().get("finished", []))
+        self.assertIn("blocked", self.log())
+
+    def test_bypass_all_finished_agents_blocked_still_refuses_without_closing(self):
+        self.history(PILOT_A)
+        panes = {self.block(k) for k in PILOT_A_WRITERS}
+        self.mark(PILOT_A_WRITERS)
+        n = len(self.fh.split_calls())
+        with self.assertRaises(tl.TeamLayoutError):
+            self.ens("reviewer-standards")
+        self.assertEqual(len(self.fh.split_calls()), n)
+        self.assertLessEqual(panes, self.live())
+        self.assertIn("blocked", self.log())
+
+    def test_finished_slots_stay_while_there_is_room(self):
+        self.history(PILOT_A[:3])
+        before = dict(self.table()["slots"])
+        self.mark(("tester#2", "tester#3"))
+        self.ens("reviewer-spec")
+        self.assertIn(before["tester#2"], self.live())
+        self.assertIn(before["tester#3"], self.live())
+
+
+if __name__ == "__main__":
+    unittest.main()

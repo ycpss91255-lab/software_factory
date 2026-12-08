@@ -8,6 +8,20 @@
 python3 -I herdr-tracks/tools/accept.py --branch '<分支>' --base 'origin/<PR 目標分支>'
 ```
 
+## 重跑紅綠（reviewer、驗收 tester，#572）
+
+spec、standards、最後把關 reviewer 與驗收 tester 重跑紅綠只用這個固定入口；lead_run 的任務文字已帶入字面值，照原樣單獨執行：
+
+```sh
+python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]
+```
+
+- 參數照此順序；政策只放行這個形狀給 reviewer 與 tester，`--pr` 與其他形狀、自己用 `mktemp`、`git worktree add`、`git archive` 建快照都拒絕。
+- 只讀 `--worktree` 所在 repo，不檢出、不改 HEAD、不動 worktree 清單；給 `--head` 時分支不等於它就拒絕。
+- 在 `<box>` 下建拋棄式快照（`git clone --shared --no-checkout`，物件經 alternates 共用，依賴 git 的測試照常可跑），跑完刪除，失敗或例外也刪。
+- 對 `<基底>..<分支>` 內每個綠 commit 的每一行 `Red:`，以紅 commit「指令」段的指令在紅、綠各跑一次：紅須非 0、綠須為 0。指令只接受 `[PYTHONDONTWRITEBYTECODE=1] python3 [-I] -m unittest|pytest …`（可帶 `cd <相對目錄> &&`、`TMPDIR=…`（改用快照內暫存）與結尾 `2>&1`、`| tail …`；多行逐行執行，略過括號說明），以 argv 執行、不經 shell、不帶 token。
+- 逐組印出 `紅 <SHA> 綠 <SHA>：通過／不通過`、指令、紅綠退出碼與輸出末行；結束碼 `0` 全部通過、`1` 有不通過。其他形狀的指令、`Red:` 不在本分支之前、範圍內沒有紅綠對都印出原因並判不通過；reviewer 照實回報「無法重跑」，不改用其他方式。
+
 有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
 
 ```sh

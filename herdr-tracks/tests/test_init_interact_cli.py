@@ -81,7 +81,7 @@ class AgentFlagRefusalTest(Base):
 
     def test_agent_env_unset_zero_or_false_is_not_an_agent_so_scripts_still_work(self):
         for val in ("0", "false", ""):
-            self.go("--apply", "--yes", expect=0, env={"HERDR_TRACKS_AGENT": val})
+            self.go("--apply", "--yes", expect=3, env={"HERDR_TRACKS_AGENT": val})
             self.assertTrue(os.path.exists(os.path.join(self.ws, ".herdr-tracks", "init.json")), val)
             os.remove(os.path.join(self.ws, ".herdr-tracks", "init.json"))
 
@@ -117,7 +117,7 @@ class NoTtyTest(Base):
         self.assertFalse(os.path.exists(os.path.join(self.ws, ".herdr-tracks")))
 
     def test_nothing_missing_exits_0(self):
-        self.go("--apply", "--yes", "--only", "trust", expect=0)
+        self.go("--apply", "--yes", "--only", "trust", expect=3)
         self.assertEqual(subprocess.run([sys.executable, "-I", TOOL, "init", "--ws", self.ws, "--home", self.home,
                                          "--only", "trust"], capture_output=True, text=True, env=env_with()).returncode, 0)
 

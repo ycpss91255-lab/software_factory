@@ -71,7 +71,7 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
-        if not (writer or uncovered.own_result(ctx, real)):
+        if not (writer or uncovered.own_result(ctx, real) or uncovered.own_result(ctx, real, "comment.md")):
             return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if uncovered.control_file(ctx, real):
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
@@ -213,10 +213,39 @@ def _tw_target(pol, raw, ctx, cwd):
     return None
 
 
+def _balanced_head(text):
+    words = text.split(" ")
+    for k in range(len(words), 0, -1):
+        head = " ".join(words[:k]).strip()
+        if head and policy._scan(policy._mask_data(head))[1]:
+            return head
+    return ""
+
+
+def _quote_head(text):
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] in "'\"":
+            head = text[:i].strip()
+            if head and policy._scan(policy._mask_data(head))[1]:
+                return head
+    return ""
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "trust":
         return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
+    if t == "command" and prompt.get("collapsed"):
+        visible = prompt.get("visible") or ""
+        for head in dict.fromkeys(h for h in (_balanced_head(visible), _quote_head(visible)) if h):
+            r = uncovered.classify(pol, role, head, ctx, cwd)
+            if r["verdict"] == "deny" and r["rule"] == "policy":
+                return "reject", r["reason"] or "政策禁止", "policy", "policy"
+        return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
+                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高並加寬（worker 欄至少 60 寬，#531、#557）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
+    if t == "command" and prompt.get("ambiguous"):
+        return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
+                            "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
     if t == "command":
         cmd = prompt.get("command") or ""
         if not cmd.strip():
@@ -314,36 +343,48 @@ def _moved(before, after):
     return sum(abs(after[k] - before[k]) for k in before if k in after)
 
 
-def _grow_and_read(herdr, pane):
+def _collapsed_prompt(p):
+    return p is not None and bool(p.get("collapsed"))
+
+
+def _ambiguous_prompt(p):
+    return p is not None and bool(p.get("ambiguous"))
+
+
+def _unreadable_prompt(p):
+    return _collapsed_prompt(p) or _ambiguous_prompt(p)
+
+
+def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
             return None
-        nb = ((herdr("pane", "neighbor", "--direction", "up", "--pane", pane).get("result") or {})
+        nb = ((herdr("pane", "neighbor", "--direction", grow, "--pane", pane).get("result") or {})
               .get("neighbor") or {}).get("neighbor_pane_id")
     except Exception:  # noqa: BLE001
         return None
     if not nb:
-        return None
+        return then() if then else None
     before = _ratios(lay)
     after = before
     try:
         for _ in range(GROW_STEPS):
-            after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", "up",
+            after = _ratios(_layout(herdr("pane", "resize", "--pane", pane, "--direction", grow,
                                           "--amount", str(GROW_STEP)))) or after
             for _ in range(READ_TRIES):
                 _sleep(READ_WAIT_S)
                 p = parse_prompt(_read_screen(herdr, pane))
-                if p is None or not p.get("collapsed"):
-                    return p
+                if p is None or not unreadable(p):
+                    return then() if then and _ambiguous_prompt(p) else p
         return None
     except Exception:  # noqa: BLE001
         return None
     finally:
-        back = round(_moved(before, after), 6)
-        if back > 0:
+        moved = round(_moved(before, after), 6)
+        if moved > 0:
             try:
-                herdr("pane", "resize", "--pane", nb, "--direction", "down", "--amount", str(back))
+                herdr("pane", "resize", "--pane", nb, "--direction", back, "--amount", str(moved))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -353,8 +394,11 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
-    if prompt is not None and prompt.get("collapsed"):
-        prompt = _grow_and_read(herdr, pane) or prompt
+    if _collapsed_prompt(prompt):
+        prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
+                                                                          _unreadable_prompt)) or prompt
+    elif _ambiguous_prompt(prompt):
+        prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:
         return {"action": "none", "reason": "畫面上沒有核准提示"}
     rctx = dict(ctx, agent=agent)
@@ -380,6 +424,21 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
              "class": cls, "rule": rule, "target": _mask(target), "basis": _mask(why)}
     _log(audit_file, entry)
     return {"action": action, "type": prompt["type"], "target": entry["target"], "basis": entry["basis"]}
+
+
+def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
+    pane = _pane_of(herdr, agent)
+    if not pane:
+        return None
+    prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
+    if prompt is None or prompt.get("type") not in ("command", "edit"):
+        return None
+    _send(herdr, pane, REJECT_KEY)
+    target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
+    _log(audit_file, {"ts": now or _now(), "role": role or "", "type": prompt["type"], "action": "rejected",
+                      "verdict": "deny", "class": "contract", "rule": "superseded", "target": _mask(target),
+                      "basis": "任務內容已改變，舊任務的核准提示被新任務取代：送 esc 拒絕（不批准）後交派新任務（#535）"})
+    return prompt
 
 
 def _entries(path):
