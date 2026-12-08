@@ -292,7 +292,7 @@ class CliTest(unittest.TestCase):
 
 class DocTest(unittest.TestCase):
     def test_coordinator_md_documents_stuck_detection(self):
-        p = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow", "references", "coordinator.md")
+        p = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow", "references", "coordinator.md")
         doc = open(p, encoding="utf-8").read()
         for s in ("#309", "疑似卡住（核准提示）", "--stuck", "--stuck-after", "游標"):
             self.assertIn(s, doc)

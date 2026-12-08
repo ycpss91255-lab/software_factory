@@ -20,7 +20,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 
 ## 步驟
 
-1. **harness 在 `<ws>`（#622）**：init 的 `target-repo` 題目記錄目標 repo（預設 `<ws>/src`），`ws-harness` 項目把 AGENTS.md、兩個 skill（預設複製自 software_factory 的 `.agents/skills`）、hook 設定與 `.herdr-tracks/app` 裝在 `<ws>` 這層，不寫入目標 repo。全域 `~/.claude/skills/` 不得有同名 skill（全域優先）；見 `references/install.md` 與 `references/init-settings.md`「ws 層 harness 與目標 repo」。
+1. **harness 在 `<ws>`（#622）**：init 的 `target-repo` 題目記錄目標 repo（預設 `<ws>/src`），`ws-harness` 項目把 AGENTS.md、兩個 skill（預設複製自 software_factory 的 `skills/`，#648）、hook 設定與 `.herdr-tracks/app` 裝在 `<ws>` 這層，不寫入目標 repo。全域 `~/.claude/skills/` 不得有同名 skill（全域優先）；見 `references/install.md` 與 `references/init-settings.md`「ws 層 harness 與目標 repo」。
 2. **看計畫（唯讀）**：`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`（無 TTY 只 dry-run，列出待回答清單，結束碼 3）；agent 把計畫念給使用者聽。
 3. **準備指令（不代同意）**：`python3 -I <clone>/herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行 init 指令放進目前 herdr workspace 的 `init` tab（已有就重用並開新 pane，沒有就新建）的輸入列，不按 Enter、不搶焦點。不在 herdr 內或 herdr 不可用時退回只印單行指令（`--print`，預設），請使用者自行貼上。這支腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境也可執行；它只準備指令，不代同意。
 4. **請使用者按 Enter**：請使用者切到 `init` tab 按 Enter，進入互動模式：先看完整計畫，需要的數值在同一輪回答（Enter 採用建議值；高風險同意須親手輸入），最後在「全部套用？[y/N]」輸入 y 才寫入（#400）。要逐項確認時輸入 `e`，改為逐項回答（`[Y/n/s]`，只按 Enter 等同 y），預覽寫入的位置與內容後以 `[Y/n]` 確認才寫入。引導式題目（例如 issue 豁免門檻）由 `init/guided.py` 在 TTY 逐題詢問，agent 不代答。
@@ -29,7 +29,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 ## 參考文件（需要時再讀）
 
 - `references/init-settings.md`：init 設定——model 與 effort 詢問、資料夾信任、`init/init.py` 框架（互動模式、同意、冪等、`<ws>/.herdr-tracks/init.json` 標記、項目註冊表介面）、引導式設定（`init/guided.py`）
-- `references/install.md`：skill 裝在 repo（`.agents/skills` 與 `.claude/skills` 連結、其他 repo 以 init PR 放入）、全域同名 skill 的預檢與移除、啟動位置、舊版 `herdr-tracks` 的汰換、init 建立 issue 與 PR 模板、init 框架與標記
+- `references/install.md`：skill 裝在 `<ws>`（`<ws>/.agents/skills` 與 `.claude/skills` 連結；SF 的原始碼在 `skills/`；舊做法 init PR 放入）、全域同名 skill 的預檢與移除、啟動位置、舊版 `herdr-tracks` 的汰換、init 建立 issue 與 PR 模板、init 框架與標記
 - tdd-workflow skill 的 `references/templates.md`：issue 與 PR 模板（YAML forms、PR 範本、commit 範本）的格式與 gh 實測行為
 - tdd-workflow skill 的 `references/boundaries.md`：操作邊界
 - tdd-workflow skill 的 `references/preflight.md`：預檢與「use 預檢」（結束碼 6）

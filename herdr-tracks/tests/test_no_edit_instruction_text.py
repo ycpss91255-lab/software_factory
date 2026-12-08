@@ -55,7 +55,7 @@ def static_texts():
         for p in sorted(glob.glob(os.path.join(ROOT, d, "**", "*.py"), recursive=True)):
             for line, s in _py_strings(p):
                 yield f"{os.path.relpath(p, ROOT)}:{line}", s
-    pats = ("../.agents/skills/**/*.md", "../.agents/skills/**/*.txt", "../.agents/skills/**/*.sh",
+    pats = ("../skills/**/*.md", "../skills/**/*.txt", "../skills/**/*.sh",
             "README.md", "*.toml", "init/i18n/*.toml")
     for pat in pats:
         for p in sorted(glob.glob(os.path.join(ROOT, pat), recursive=True)):
@@ -98,6 +98,10 @@ class ScannerTest(unittest.TestCase):
 
 
 class NoEditInstructionTest(unittest.TestCase):
+    def test_static_texts_cover_the_skill_sources(self):
+        where = {w.rsplit(":", 1)[0] for w, _ in static_texts()}
+        self.assertIn(os.path.join("..", "skills", "tdd-workflow", "SKILL.md"), where)
+
     def test_static_texts_never_ask_to_edit_published_content(self):
         bad = [f"{where}: {c}" for where, s in static_texts() for c in edit_requests(s)]
         self.assertEqual(bad, [], "\n".join(bad))

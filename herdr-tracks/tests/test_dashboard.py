@@ -519,7 +519,7 @@ class ResourceIntervalTest(Base):
 
 class DocsTest(unittest.TestCase):
     def test_coordinator_md_documents_dashboard(self):
-        p = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow", "references", "coordinator.md")
+        p = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow", "references", "coordinator.md")
         text = open(p, encoding="utf-8").read()
         for needle in ("#324", "coordinator.py dashboard", "metrics.jsonl", "--interval", "n/a", "resources.collect",
                        "main session 不被推送", "recovered", "--resource-interval", "未含相依判斷"):

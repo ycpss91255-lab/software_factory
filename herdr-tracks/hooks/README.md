@@ -28,7 +28,7 @@
 }
 ```
 
-移除這筆 command 即可停用。可與 [明確帳號 hook](../../.agents/skills/tdd-workflow/references/hooks.md) 並用；明確帳號 hook 已由 repo 的 `.claude/settings.json` 以 `"$CLAUDE_PROJECT_DIR"/herdr-tracks/hooks/…` 註冊（#402），本 hook 不在其中。Builder 的分支推送仍須使用 `push_branch.py`。
+移除這筆 command 即可停用。可與 [明確帳號 hook](../../skills/tdd-workflow/references/hooks.md) 並用；明確帳號 hook 由 init 以絕對路徑註冊在 `<ws>/.claude/settings.json`（#402、#622、#648），本 hook 不在其中。Builder 的分支推送仍須使用 `push_branch.py`。
 
 ## 限制
 
@@ -38,4 +38,4 @@ hook 會檢查 `exec`、`timeout`、`nice`、`stdbuf` 包裝，以及 `eval` 和
 
 未加引號的 Shell 群組與程序替換會被拒絕。動態展開的指令名稱或推送 refspec 同樣會被拒絕。引號中的括號可作為一般參數。
 
-claude 寫測試者的檔案編輯與 shell 寫檔限制、claude 驗收 tester 與 reviewer 的唯讀 shell 判定（`edit_scope_guard.py`，#428、#433、#609）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard`、`--shell-guard` 在啟動時帶入，見 [hooks.md](../../.agents/skills/tdd-workflow/references/hooks.md)。
+claude 寫測試者的檔案編輯與 shell 寫檔限制、claude 驗收 tester 與 reviewer 的唯讀 shell 判定（`edit_scope_guard.py`，#428、#433、#609）不需安裝：由 `lead_run` 經 `herdr_drive.py --edit-guard`、`--shell-guard` 在啟動時帶入，見 [hooks.md](../../skills/tdd-workflow/references/hooks.md)。

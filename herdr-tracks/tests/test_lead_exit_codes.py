@@ -5,7 +5,7 @@ import unittest
 import _paths  # noqa: F401
 import lead  # noqa: E402
 
-REF = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow", "references")
+REF = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow", "references")
 CMD = "python3 -I /t/lead_run.py --config /c.toml --issue 7 --slug demo"
 
 

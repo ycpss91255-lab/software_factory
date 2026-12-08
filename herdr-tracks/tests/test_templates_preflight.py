@@ -8,7 +8,7 @@ HERE = os.path.dirname(__file__)
 import _paths  # noqa: F401
 import preflight  # noqa: E402
 
-TPL = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow-init", "templates", "github")
+TPL = os.path.join(HERE, "..", "..", "skills", "tdd-workflow-init", "templates", "github")
 NAME = "目標 repo 的 issue／PR 模板"
 
 

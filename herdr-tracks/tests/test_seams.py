@@ -11,7 +11,7 @@ try:
     import seams  # noqa: E402
 except ImportError:
     seams = None
-TEMPLATE = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates", "issue.md")
+TEMPLATE = os.path.join(HERE, "..", "..", "skills", "tdd-workflow", "templates", "issue.md")
 
 BODY = """## 任務目標
 做 demo

@@ -93,7 +93,7 @@ class CheckRangeTest(unittest.TestCase):
 
 class RulesDocTest(unittest.TestCase):
     def test_rules_list_three_commit_kinds_and_limits(self):
-        text = open(os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "references", "rules.md"), encoding="utf-8").read()
+        text = open(os.path.join(HERE, "..", "..", "skills", "tdd-workflow", "references", "rules.md"), encoding="utf-8").read()
         for needle in ("（RED）", "（GREEN）", "（REFACTOR）", "不得改變行為", "不設獨立 refactor 角色"):
             self.assertIn(needle, text)
 

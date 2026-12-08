@@ -382,7 +382,7 @@ class NoDuplicateLaunchTest(Env):
 
 
 class DocsTest(unittest.TestCase):
-    REF = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow")
+    REF = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow")
 
     def read(self, *p):
         with open(os.path.join(self.REF, *p), encoding="utf-8") as f:

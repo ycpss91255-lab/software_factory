@@ -10,7 +10,7 @@ import report  # noqa: E402
 
 OLD = "needs-" + "owner"
 ALLOWED = {os.path.join("herdr-tracks", "use", "report.py"),
-           os.path.join(".agents", "skills", "tdd-workflow", "references", "escalation.md")}
+           os.path.join("skills", "tdd-workflow", "references", "escalation.md")}
 SKIP_DIRS = {".git", "__pycache__", "node_modules"}
 
 
@@ -44,7 +44,7 @@ class NoLegacyLabelTest(unittest.TestCase):
         self.assertEqual(report.LEGACY_LABELS, (OLD,))
 
     def test_the_legacy_label_is_documented_as_read_as_needs_decision(self):
-        text = read("..", ".agents", "skills", "tdd-workflow", "references", "escalation.md")
+        text = read("..", "skills", "tdd-workflow", "references", "escalation.md")
         self.assertIn(OLD, text)
         self.assertRegex(text, r"舊.{0,40}視為 `needs-decision`")
 
@@ -52,7 +52,7 @@ class NoLegacyLabelTest(unittest.TestCase):
 class EscalationTableTest(unittest.TestCase):
     def table(self):
         rows = {}
-        for line in read("..", ".agents", "skills", "tdd-workflow", "references", "escalation.md").splitlines():
+        for line in read("..", "skills", "tdd-workflow", "references", "escalation.md").splitlines():
             m = re.match(r"^\|\s*`(\w+)`\s*\|\s*`([a-z-]+)`\s*\|", line)
             if m:
                 rows[m.group(1)] = m.group(2)
@@ -62,13 +62,13 @@ class EscalationTableTest(unittest.TestCase):
         self.assertEqual(self.table(), report.REASON_LABELS)
 
     def test_the_doc_states_the_one_status_label_rule_and_triage_removal(self):
-        text = read("..", ".agents", "skills", "tdd-workflow", "references", "escalation.md")
+        text = read("..", "skills", "tdd-workflow", "references", "escalation.md")
         self.assertIn("同一 issue 只留一個狀態標籤", text)
         self.assertIn("needs-triage", text)
         self.assertIn("LeadIO.add_label", text)
 
     def test_the_doc_explains_creating_the_missing_labels(self):
-        text = read("..", ".agents", "skills", "tdd-workflow", "references", "escalation.md")
+        text = read("..", "skills", "tdd-workflow", "references", "escalation.md")
         self.assertIn("label_sync.py", text)
         self.assertIn("只新增", text)
         self.assertIn("--force", text)
@@ -76,14 +76,14 @@ class EscalationTableTest(unittest.TestCase):
 
 class DocsSyncTest(unittest.TestCase):
     def test_lead_coordinator_and_readme_name_the_three_labels(self):
-        for parts in (("..", ".agents", "skills", "tdd-workflow", "references", "lead.md"), ("..", ".agents", "skills", "tdd-workflow", "references", "coordinator.md"), ("README.md",)):
+        for parts in (("..", "skills", "tdd-workflow", "references", "lead.md"), ("..", "skills", "tdd-workflow", "references", "coordinator.md"), ("README.md",)):
             text = read(*parts)
             for label in report.ESCALATION_LABELS:
                 self.assertIn(label, text, f"{'/'.join(parts)} 缺少 {label}")
 
     def test_lead_and_coordinator_point_to_the_escalation_table(self):
         for name in ("lead.md", "coordinator.md"):
-            self.assertIn("escalation.md", read("..", ".agents", "skills", "tdd-workflow", "references", name))
+            self.assertIn("escalation.md", read("..", "skills", "tdd-workflow", "references", name))
 
 
 if __name__ == "__main__":

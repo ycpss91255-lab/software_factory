@@ -424,7 +424,7 @@ class WatchTest(unittest.TestCase):
 class DocTest(unittest.TestCase):
     def test_skill_and_example_document_resources(self):
         root = os.path.join(os.path.dirname(__file__), "..")
-        skill = open(os.path.join(root, "..", ".agents", "skills", "tdd-workflow", "SKILL.md"), encoding="utf-8").read()
+        skill = open(os.path.join(root, "..", "skills", "tdd-workflow", "SKILL.md"), encoding="utf-8").read()
         self.assertIn("use/resources.py", skill)
         example = open(os.path.join(root, "config.example.toml"), encoding="utf-8").read()
         self.assertIn("[resources]", example)

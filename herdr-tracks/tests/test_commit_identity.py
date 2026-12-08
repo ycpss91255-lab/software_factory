@@ -83,7 +83,7 @@ class BuilderWiringTest(unittest.TestCase):
         self.assertIn("git -c user", t)
 
     def test_boundaries_doc_forbids_box_scripts(self):
-        doc = read("..", ".agents", "skills", "tdd-workflow", "references", "boundaries.md")
+        doc = read("..", "skills", "tdd-workflow", "references", "boundaries.md")
         self.assertIn(".box", doc)
         self.assertIn("批次", doc)
         self.assertIn("git -c user", doc)

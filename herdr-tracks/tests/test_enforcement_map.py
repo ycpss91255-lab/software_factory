@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-MAP_REL = "../.agents/skills/tdd-workflow/references/enforcement-map.md"
+MAP_REL = "../skills/tdd-workflow/references/enforcement-map.md"
 LEVELS = ("硬性", "未強制", "非規則")
 HEADER = ("ID", "規則", "錨點", "等級", "強制機制", "繞過測試", "後續")
 MARKER = "強制"
@@ -23,7 +23,7 @@ def read(p):
 def doc_paths(root):
     out = {}
     for skill in ("tdd-workflow", "tdd-workflow-init"):
-        base = os.path.join(root, "..", ".agents", "skills", skill)
+        base = os.path.join(root, "..", "skills", skill)
         if os.path.isfile(os.path.join(base, "SKILL.md")):
             out[f"{skill}/SKILL.md"] = os.path.join(base, "SKILL.md")
         ref = os.path.join(base, "references")
@@ -261,8 +261,8 @@ class CheckerBypassTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, top, True)
         self.root = os.path.join(top, "herdr-tracks")
         os.makedirs(self.root)
-        self.write("../.agents/skills/tdd-workflow/SKILL.md", "# skill\n")
-        self.write("../.agents/skills/tdd-workflow/references/rules.md", FIXTURE_DOC)
+        self.write("../skills/tdd-workflow/SKILL.md", "# skill\n")
+        self.write("../skills/tdd-workflow/references/rules.md", FIXTURE_DOC)
         self.write("tests/test_guard.py", FIXTURE_TEST)
         self.write("policy.toml", "deny = 'push main'\n")
         self.write(MAP_REL, FIXTURE_MAP)
@@ -287,7 +287,7 @@ class CheckerBypassTest(unittest.TestCase):
         self.assertEqual(check(self.root), [])
 
     def test_reworded_rule_fails(self):
-        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
+        self.edit("../skills/tdd-workflow/references/rules.md", "不得直接推送 main", "請勿直接推送 main")
         self.assertFails("找不到錨點原文")
 
     def test_misspelled_test_name_fails(self):
@@ -315,12 +315,12 @@ class CheckerBypassTest(unittest.TestCase):
         self.assertFails("強制機制的檔案不存在")
 
     def test_new_hard_rule_missing_from_the_map_fails(self):
-        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "- 一般說明，不是規則。",
+        self.edit("../skills/tdd-workflow/references/rules.md", "- 一般說明，不是規則。",
                   "- 一般說明，不是規則。\n- 不得刪除分支（程式強制）。")
         self.assertFails("標為硬性規則卻不在對照表")
 
     def test_new_row_in_a_forbidden_table_missing_from_the_map_fails(self):
-        self.edit("../.agents/skills/tdd-workflow/references/rules.md", "| 禁止 force push |",
+        self.edit("../skills/tdd-workflow/references/rules.md", "| 禁止 force push |",
                   "| 禁止 force push |\n| `git branch -D` | 不刪分支 |")
         self.assertFails("標為硬性規則卻不在對照表")
 

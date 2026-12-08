@@ -15,7 +15,7 @@ PATTERNS = {
 }
 
 
-SKILLS = os.path.abspath(os.path.join(ROOT, "..", ".agents", "skills"))
+SKILLS = os.path.abspath(os.path.join(ROOT, "..", "skills"))
 
 
 def tracked_files():
@@ -28,6 +28,10 @@ def tracked_files():
 
 
 class PrivacyScan(unittest.TestCase):
+    def test_scan_covers_the_skill_sources(self):
+        files = [p for p in tracked_files() if p.startswith(SKILLS + os.sep)]
+        self.assertTrue(any(p.endswith(os.path.join("tdd-workflow", "SKILL.md")) for p in files), SKILLS)
+
     def test_no_personal_info(self):
         hits = []
         for p in tracked_files():

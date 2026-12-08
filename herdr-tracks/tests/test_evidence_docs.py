@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 
-ROOT = os.path.join(os.path.dirname(__file__), "..", "..", ".agents", "skills", "tdd-workflow")
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import pr_gates  # noqa: E402
 

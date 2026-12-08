@@ -23,7 +23,7 @@
 ## TDD 與測試
 
 - 改到行為的 PR 必須有紅燈證據（測試指令與修正前的失敗輸出）才合併，記錄方式見下條；只改文件或註解的 PR 不需要（#82、#9）。
-- 紅綠分開 commit：每個行為先 commit 會失敗的測試（`test(<scope>): red — …`），再 commit 讓它通過的最小實作（`feat|fix(<scope>): …`，本文附 `Red: <紅 SHA>`）；證據寫在各 commit 訊息本文，PR 描述只放 commit 對照表。此條取代 #82 規則 4（測試與實作同一 commit、PR 附 Red evidence）（#226、`.agents/skills/tdd-workflow/references/rules.md`）。
+- 紅綠分開 commit：每個行為先 commit 會失敗的測試（`test(<scope>): red — …`），再 commit 讓它通過的最小實作（`feat|fix(<scope>): …`，本文附 `Red: <紅 SHA>`）；證據寫在各 commit 訊息本文，PR 描述只放 commit 對照表。此條取代 #82 規則 4（測試與實作同一 commit、PR 附 Red evidence）（#226、`skills/tdd-workflow/references/rules.md`）。
 - 紅燈必須實際執行，並確認是因預期行為缺失而失敗；環境故障、編譯錯誤或工具問題不能當成紅燈證據（#9）。
 - 垂直切片：一次一個測試對應一個實作，紅→綠反覆循環，不先寫完所有測試再寫實作；紅燈時只寫剛好讓測試通過的程式碼，綠燈後才重構（#9）。
 - 測試描述行為，只經由公開介面驗證；重構與行為變更分開提交（#9）。
@@ -34,7 +34,7 @@
 
 ## 程式碼註解
 
-- 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告，以及固定格式的工具與環境標記（`# noqa`、`# type: ignore`、`# pragma`、`# shellcheck`、`# env:` 等，清單見 `.agents/skills/tdd-workflow/references/rules.md`）（#141 owner 決定，2026-12-07；#415）。
+- 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告，以及固定格式的工具與環境標記（`# noqa`、`# type: ignore`、`# pragma`、`# shellcheck`、`# env:` 等，清單見 `skills/tdd-workflow/references/rules.md`）（#141 owner 決定，2026-12-07；#415）。
 - 由 PR 閘門 `no_functional_comments`（`herdr-tracks/gates/no_comment_lint.py`）檢查 PR 新增或修改的行，不靠 prompt；既有註解不在此清除，另開 issue 處理（#141、#415）。
 
 ## 分支模型與閘門
@@ -58,7 +58,8 @@
 ## Workspace 佈局
 
 - 佈局為 `<name>_ws/src/` 加 `<name>_ws/.worktree/<branch>/`；目錄名預設 `.worktree`，在腳本與設定中是單一可覆寫的值（#25、#26）。
-- agent 一律從 `<name>_ws/src` 啟動；不在此位置啟動時要提醒使用者（#25）。
+- agent（coordinator 與 lead）一律從 `<name>_ws` 啟動；不在此位置啟動時要提醒使用者。此條依 #620，取代較早 #25 的「從 `<name>_ws/src` 啟動」（#620）。
+- `<name>_ws/src`（init 時選定的目標目錄）只放 repo 本身的內容；harness（skill、hook 設定、給 agent 的 AGENTS／CLAUDE 指示、`.box`、`.herdr-tracks`）放在 `<name>_ws` 這層，由 init 安裝，不 commit 進 repo。software_factory 視同一般目標 repo：skill 原始碼在 `skills/`，執行時用 init 裝在 `<name>_ws` 的版本（#620、#648）。
 - `src` 追進行中的整合分支：目前是預設分支 `agent`，#46 實作後改追進行中的 milestone branch，沒有進行中的 milestone branch 時暫指向 `main`；此條依 #46，取代較早 #25 的「src 恆為最新 main」（#46）。
 - 不在 `src` 直接修改或 commit；所有分支／PR 的修改都在 `.worktree/` 底下進行，也不在 `<name>_ws/` 之外建立 worktree（#25、#26）。
 - worktree 一律以分支名命名，分支名的 `/` 轉為 `-`，不使用 PR 號；轉換後目錄名衝突時報錯，不自動處理（#25、#26）。

@@ -87,7 +87,7 @@ class MajorEscalatesTest(Base):
         ids = [m[0] for m in uncovered.MAJOR]
         self.assertEqual(set(ids), {"push", "remote_delete", "repo_settings", "external_repo", "spend_credentials",
                                     "system", "outside_workspace"})
-        with open(os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "references", "boundaries.md"),
+        with open(os.path.join(HERE, "..", "..", "skills", "tdd-workflow", "references", "boundaries.md"),
                   encoding="utf-8") as f:
             doc = f.read()
         for rid in ids:

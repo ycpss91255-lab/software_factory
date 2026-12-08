@@ -10,7 +10,7 @@ import tool_paths
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
-CHECKOUT_SKILLS = os.path.abspath(os.path.join(HERE, "..", "..", ".agents", "skills"))
+CHECKOUT_SKILLS = os.path.abspath(os.path.join(HERE, "..", "..", "skills"))
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
 
 
