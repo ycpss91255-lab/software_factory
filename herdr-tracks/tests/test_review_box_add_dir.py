@@ -49,6 +49,24 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
                 r, argv = self.step(role, axis, "codex", box=box)
                 self.assertEqual(add_dirs(argv), [box])
 
+    def test_claude_replay_roles_get_edit_guard_with_their_policy_role(self):
+        for role, axis, guard_role in REPLAY_ROLES:
+            with self.subTest(role=role):
+                r, argv = self.step(role, axis, "claude")
+                guard = flag(argv, "--edit-guard")
+                self.assertIsNotNone(guard)
+                self.assertIn("edit_scope_guard.py", guard)
+                self.assertIn(f"--role {guard_role}", guard)
+                self.assertIn(f"--box {r.box}", guard)
+                self.assertIn(f"--agent i7-claude-{axis}-r1", guard)
+                self.assertNotIn("--shell-guard", argv)
+
+    def test_non_claude_replay_roles_get_no_edit_guard(self):
+        for role, axis, _ in REPLAY_ROLES:
+            for kind in ("codex", "agy"):
+                with self.subTest(role=role, kind=kind):
+                    self.assertNotIn("--edit-guard", self.step(role, axis, kind)[1])
+
 
 if __name__ == "__main__":
     unittest.main()
