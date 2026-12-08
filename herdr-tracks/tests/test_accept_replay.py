@@ -34,6 +34,16 @@ NOISY_CALC = ("import os, sys, unittest\n"
               "    def test_add(self):\n"
               "        print('\\n'.join(f'noise-{i:02d}' for i in range(1, 31)))\n"
               "        self.assertEqual(calc.add(1, 2), 3)\n")
+TWO_CALC = ("import os, sys, unittest\n"
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "import calc\n\n\n"
+            "class CalcTest(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(calc.add(1, 2), 3)\n"
+            "{double}")
+DOUBLE = ("\n    def test_double(self):\n"
+          "        self.assertEqual(calc.double(2), 4)\n")
+FULL_SUITE = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -q"
 DISCOVER = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -p test_calc.py"
 
 
@@ -251,6 +261,27 @@ class ReplayRedReasonTest(unittest.TestCase):
 
         self.assertEqual(status, 0, out)
         self.assertIn("紅燈原因：未比對", out)
+
+
+class ReplayNarrowTest(unittest.TestCase):
+    def test_full_suite_red_is_replayed_on_its_own_tests_so_interleaved_reds_do_not_block_earlier_greens(self):
+        r = ReplayRepo(self)
+        r.write("calc.py", "def add(a, b):\n    return 0\n\n\ndef double(a):\n    return 0\n", r.wt)
+        r.commit("chore: double 佔位（#1）", r.wt)
+        r.write("tests/test_calc.py", TWO_CALC.format(double=""), r.wt)
+        red1 = r.commit(red_message(FULL_SUITE), r.wt)
+        r.write("tests/test_calc.py", TWO_CALC.format(double=DOUBLE), r.wt)
+        red2 = r.commit(red_message(FULL_SUITE), r.wt)
+        green1 = r.green(red1, body="def add(a, b):\n    return a + b\n\n\ndef double(a):\n    return 0\n")
+        green2 = r.green(red2, body="def add(a, b):\n    return a + b\n\n\ndef double(a):\n    return a * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        for red, green in ((red1, green1), (red2, green2)):
+            self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+        self.assertRegex(out, r"實跑：.*-p test_calc\.py -k '\*\.CalcTest\.test_add'")
+        self.assertRegex(out, r"實跑：.*-p test_calc\.py -k '\*\.CalcTest\.test_double'")
 
 
 class ReplayHeadTest(unittest.TestCase):
