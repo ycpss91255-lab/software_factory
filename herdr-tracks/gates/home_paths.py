@@ -94,8 +94,9 @@ def matching_lines(source, suffix):
                 value = constant_text(node)
                 if value is not None and HOME_PATH.search(value):
                     numbers.add(node.lineno)
-            if isinstance(node, ast.Call) and node.args and _name(node.func) == "expanduser":
-                if constant_text(node.args[0]) == "~":
+            if isinstance(node, ast.Call) and _name(node.func) == "expanduser":
+                given = node.args[:1] + [k.value for k in node.keywords if k.arg == "path"]
+                if any(constant_text(arg) == "~" for arg in given):
                     numbers.add(node.lineno)
             match node:
                 case ast.Call(func=ast.Attribute(value=receiver, attr="expanduser"), args=[]):
