@@ -14,6 +14,7 @@ _SETTINGS = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encod
 _SETTINGS.write(json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"command": "python3 -I x/hooks/gh_explicit_account.py"}]}]}}))
 _SETTINGS.close()
 preflight.DEFAULT_SETTINGS = (_SETTINGS.name,)
+SETTINGS = [_SETTINGS.name]
 isolation.on_run_end(os.unlink, _SETTINGS.name)
 from fake_pane import FakePanes  # noqa: E402
 
@@ -85,7 +86,7 @@ class PreflightTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             os.makedirs(os.path.join(home, skill[2:]))
             with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": ""}):
-                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+                rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(), which=lambda cli: "/bin/" + cli)
 
         (ok, _, detail, fix), = [row for row in rows if not row[0]]
         self.assertFalse(ok)
@@ -101,7 +102,7 @@ class PreflightTest(unittest.TestCase):
             os.makedirs(home)
             os.makedirs(skill)
             with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": config_dir}):
-                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+                rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(), which=lambda cli: "/bin/" + cli)
 
         (_, _, detail, fix), = [row for row in rows if not row[0]]
         self.assertIn(skill, detail)
@@ -115,7 +116,7 @@ class PreflightTest(unittest.TestCase):
             config_dir = os.path.join(home, "cfg dir")
             os.makedirs(os.path.join(config_dir, "skills", "tdd-workflow"))
             with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": config_dir}):
-                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+                rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(), which=lambda cli: "/bin/" + cli)
 
         (_, _, _, fix), = [row for row in rows if not row[0]]
         self.assertIn("rm -r ~/", fix)
@@ -123,33 +124,33 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(shlex.split(after)[0], "~/cfg dir/skills/tdd-workflow")
 
     def test_all_pass_local(self):
-        rows = preflight.collect(CFG, run=fake_run(), which=lambda c: "/bin/" + c)
+        rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(), which=lambda c: "/bin/" + c)
         self.assertEqual(names(rows, False), [])
         self.assertIn("gh 帳號 admin=a1", names(rows, True))
 
     def test_missing_herdr_reports_fix(self):
-        rows = preflight.collect(CFG, run=fake_run(), which=lambda c: None if c == "herdr" else "/bin/" + c)
+        rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(), which=lambda c: None if c == "herdr" else "/bin/" + c)
         bad = [r for r in rows if not r[0] and r[1] == "herdr 已安裝"]
         self.assertEqual(len(bad), 1)
         self.assertTrue(bad[0][3])
 
     def test_only_needed_agent_clis_checked(self):
-        rows = preflight.collect({"roles": {"coding": "codex"}}, run=fake_run(), which=lambda c: "/bin/" + c)
+        rows = preflight.collect({"roles": {"coding": "codex"}}, settings_files=SETTINGS, run=fake_run(), which=lambda c: "/bin/" + c)
         agents = {r[1] for r in rows if r[1].startswith("agent CLI")}
         self.assertEqual(agents, {"agent CLI：claude", "agent CLI：codex"})
 
     def test_missing_gh_account_fails_only_that_account(self):
-        rows = preflight.collect(CFG, run=fake_run(fail=["--user a2"]), which=lambda c: "/bin/" + c)
+        rows = preflight.collect(CFG, settings_files=SETTINGS, run=fake_run(fail=["--user a2"]), which=lambda c: "/bin/" + c)
         self.assertEqual(names(rows, False), ["gh 帳號 builder=a2"])
 
     def test_gitlab_not_implemented(self):
         cfg = {"forge": {"type": "gitlab"}}
-        rows = preflight.collect(cfg, run=fake_run(), which=lambda c: "/bin/" + c)
+        rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(), which=lambda c: "/bin/" + c)
         self.assertIn("forge：gitlab", names(rows, False))
 
     def test_remote_machine_not_saved(self):
         cfg = dict(CFG, machine=MACHINE)
-        rows = preflight.collect(cfg, run=fake_run(machines=[]), which=lambda c: "/bin/" + c)
+        rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(machines=[]), which=lambda c: "/bin/" + c)
         self.assertIn("herdr machine：Win", names(rows, False))
 
     def test_remote_all_pass(self):
@@ -158,7 +159,7 @@ class PreflightTest(unittest.TestCase):
         orig = os.path.exists
         os.path.exists = lambda p: True if p == "/k" else orig(p)
         try:
-            rows = preflight.collect(cfg, run=fake_run(machines=saved), which=lambda c: "/bin/" + c)
+            rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(machines=saved), which=lambda c: "/bin/" + c)
         finally:
             os.path.exists = orig
         self.assertEqual(names(rows, False), [])
@@ -167,7 +168,7 @@ class PreflightTest(unittest.TestCase):
     def test_ssh_login_failure_has_fix(self):
         cfg = dict(CFG, machine=MACHINE)
         saved = [{"label": "Win", "enabled": True}]
-        rows = preflight.collect(cfg, run=fake_run(machines=saved, fail=["echo ok"]), which=lambda c: "/bin/" + c)
+        rows = preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(machines=saved, fail=["echo ok"]), which=lambda c: "/bin/" + c)
         bad = [r for r in rows if r[1] == "SSH 免密碼登入"]
         self.assertFalse(bad[0][0])
         self.assertIn("authorized_keys", bad[0][3])
@@ -178,7 +179,7 @@ class PreflightTest(unittest.TestCase):
         orig = os.path.exists
         os.path.exists = lambda p: True if p == "/k" else orig(p)
         try:
-            return preflight.collect(cfg, run=fake_run(machines=saved, fail=fail, **kw),
+            return preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(machines=saved, fail=fail, **kw),
                                      which=lambda c: "/bin/" + c, sleep=lambda s: None)
         finally:
             os.path.exists = orig
@@ -205,7 +206,7 @@ class PreflightTest(unittest.TestCase):
         def run(cmd, timeout=15, env=None):
             seen.append(cmd)
             return 0, "[]", ""
-        preflight.collect(dict(CFG, machine=MACHINE), run=run, which=lambda c: "/bin/" + c)
+        preflight.collect(dict(CFG, machine=MACHINE), settings_files=SETTINGS, run=run, which=lambda c: "/bin/" + c)
         forbidden = {"add", "remove", "enable", "disable", "reconnect", "login", "switch", "start", "run", "prompt"}
         for cmd in seen:
             self.assertFalse(forbidden & set(cmd[1:3]), cmd)
@@ -216,7 +217,7 @@ W = lambda c: "/bin/" + c  # noqa: E731
 
 class PermissionTest(unittest.TestCase):
     def _local(self, cfg=CFG, **kw):
-        return preflight.collect(cfg, run=fake_run(**kw), which=W)
+        return preflight.collect(cfg, settings_files=SETTINGS, run=fake_run(**kw), which=W)
 
     def _remote(self, cfg=CFG, **kw):
         cfg = dict(cfg, machine=MACHINE)
@@ -224,7 +225,7 @@ class PermissionTest(unittest.TestCase):
         os.path.exists = lambda p: True if p == "/k" else orig(p)
         try:
             return preflight.collect(
-                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], **kw), which=W, sleep=lambda s: None)
+                cfg, settings_files=SETTINGS, run=fake_run(machines=[{"label": "Win", "enabled": True}], **kw), which=W, sleep=lambda s: None)
         finally:
             os.path.exists = orig
 
@@ -368,7 +369,7 @@ class RemotePaneTest(unittest.TestCase):
         calls = []
         try:
             rows = preflight.collect(
-                cfg, run=fake_run(machines=[{"label": "Win", "enabled": True}], panes=panes, calls=calls, **kw),
+                cfg, settings_files=SETTINGS, run=fake_run(machines=[{"label": "Win", "enabled": True}], panes=panes, calls=calls, **kw),
                 which=W, sleep=lambda s: None)
         finally:
             os.path.exists = orig
@@ -449,7 +450,7 @@ class SeparationPreflightTest(unittest.TestCase):
         forge = dict(CFG["forge"], accounts=accounts)
         if separation is not None:
             forge["separation"] = separation
-        return preflight.collect(dict(CFG, forge=forge), run=fake_run(), which=lambda c: "/bin/" + c)
+        return preflight.collect(dict(CFG, forge=forge), settings_files=SETTINGS, run=fake_run(), which=lambda c: "/bin/" + c)
 
     def test_distinct_accounts_pass_separation(self):
         rows = self._rows({"admin": "a1", "supervisor": "s1", "builder": "b1", "reviewer": "r1"})
