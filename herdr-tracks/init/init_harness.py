@@ -24,12 +24,15 @@ def check(ctx):
         return init.Status("conflict", tr("harness.unknown", error=e))
     if conflicts:
         return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)), diff=diff)
-    writes = [rel for rel, kind, _ in todo if kind != "record"]
+    writes = [rel for rel, kind, _ in todo if kind not in ("record", "remove")]
     updates = [rel for rel, kind, _ in todo if kind == "update"]
-    if writes:
+    removes = [rel for rel, kind, _ in todo if kind == "remove"]
+    if writes or removes:
         detail = tr("harness.missing", n=len(writes), ws=ctx.ws)
         if updates:
             detail += " " + tr("harness.update", paths=", ".join(updates))
+        if removes:
+            detail += " " + tr("harness.remove", paths=", ".join(removes))
         return init.Status("missing", detail)
     if todo:
         return init.Status("missing", tr("harness.record", ws=ctx.ws))
@@ -47,6 +50,15 @@ def _link(ctx, path, dest):
     os.symlink(dest, path)
 
 
+def _remove(ctx, path):
+    init.require_consent(ctx.consent)
+    app = os.path.realpath(ws_harness.app_dir(ctx.ws))
+    parent = os.path.realpath(os.path.dirname(path))
+    if parent != app and not parent.startswith(app + os.sep):
+        raise init.InitError(tr("init.not_under_ws", path=path, ws=ctx.ws))
+    os.remove(path)
+
+
 def apply(ctx):
     conflicts, todo = ws_harness.inspect(ctx.ws)
     if conflicts:
@@ -55,6 +67,8 @@ def apply(ctx):
         path = os.path.join(ctx.ws, rel)
         if kind == "link":
             _link(ctx, path, want)
+        elif kind == "remove":
+            _remove(ctx, path)
         elif kind != "record":
             ctx.write_text(path, want, overwrite=kind in ("app", "update"))
     ctx.write_text(os.path.join(ctx.ws, ws_harness.MANIFEST), ws_harness.manifest_text(ctx.ws), overwrite=True)

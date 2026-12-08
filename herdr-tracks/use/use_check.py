@@ -89,14 +89,30 @@ def _check(ws, outdated, config=None):
         return _result(ws, True, problems, [], missing, config=config)
     lag = cmp < 0
     warnings = []
-    if lag:
-        msg = f"The marker's skill version {m['skill_version']} is below the current {cur}, rerun init"
+    msgs = [f"The marker's skill version {m['skill_version']} is below the current {cur}, rerun init"] if lag else []
+    drifted, notes = (False, []) if "ws-harness" in missing else _harness_drift(ws)
+    warnings += notes
+    if drifted:
+        msgs.append(drifted)
+    for msg in msgs:
         if outdated == "block":
             problems.append(msg + " (config [init] outdated = \"block\", blocking)")
         else:
             warnings.append(msg + " (config [init] outdated = \"warn\", warning only)")
     warnings += _agents_md_warnings(ws, m["items"].get("agents-md"), config)
-    return _result(ws, bool(problems), problems, warnings, missing, outdated=lag, config=config)
+    return _result(ws, bool(problems), problems, warnings, missing, outdated=bool(msgs), config=config)
+
+
+def _harness_drift(ws, limit=10):
+    import ws_harness
+    d = ws_harness.drift(ws)
+    if d is None:
+        return False, ["Cannot locate the harness install source (<ws>/.herdr-tracks/app/source.json), "
+                       "so the <ws> harness content was not compared; rerun init (item ws-harness)"]
+    if not d:
+        return False, []
+    shown = ", ".join(d[:limit]) + (f" and {len(d) - limit} more" if len(d) > limit else "")
+    return f"The <ws> harness differs from its install source ({shown}), rerun init (item ws-harness)", []
 
 
 def _agents_md_warnings(ws, entry, config=None):

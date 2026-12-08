@@ -26,6 +26,7 @@ AGY_FLAG = "--agy"
 HOOK_TIMEOUT_S = 30
 MANIFEST = os.path.join(".herdr-tracks", "harness.json")
 DIFF_LIMIT = 4000
+RECORDED = ("file", "app")
 CODEX_MARKERS = 'project_root_markers=[".herdr-tracks"]'
 
 
@@ -76,27 +77,43 @@ def _read(path):
         return f.read()
 
 
-def entries(ws):
-    out = [("AGENTS.md", "file", _read(AGENTS_TEMPLATE)),
+def _sources(src):
+    if src is None or os.path.abspath(src) == APP_SRC:
+        return APP_SRC, SKILLS_SRC, AGENTS_TEMPLATE
+    skills = os.path.abspath(os.path.join(src, "..", ".agents", "skills"))
+    return os.path.abspath(src), skills, os.path.join(skills, "tdd-workflow-init", "templates", "ws", "AGENTS.md")
+
+
+def entries(ws, src=None):
+    app_src, skills_src, template = _sources(src)
+    out = [("AGENTS.md", "file", _read(template)),
            ("CLAUDE.md", "link", "AGENTS.md"),
            (os.path.join(".claude", "skills"), "link", os.path.join("..", ".agents", "skills")),
            (CLAUDE_SETTINGS, "file", json_text(claude_settings(ws))),
            (CODEX_HOOKS, "file", json_text(codex_hooks(ws))),
            (AGY_HOOKS, "file", json_text(agy_hooks(ws)))]
     for n in SKILLS:
-        src = os.path.join(SKILLS_SRC, n)
+        sdir = os.path.join(skills_src, n)
         dest = os.path.join(".agents", "skills", n)
         if SKILL_INSTALL == "link":
-            out.append((dest, "link", src))
+            out.append((dest, "link", sdir))
         else:
-            out += [(os.path.join(dest, rel), "file", _read(os.path.join(src, rel))) for rel in _files(src)]
+            out += [(os.path.join(dest, rel), "file", _read(os.path.join(sdir, rel))) for rel in _files(sdir)]
     for part in APP_PARTS:
-        src = os.path.join(APP_SRC, part)
-        rels = _files(src) if os.path.isdir(src) else [""]
-        out += [(os.path.normpath(os.path.join(APP_REL, part, rel)), "app", _read(os.path.normpath(os.path.join(src, rel))))
+        pdir = os.path.join(app_src, part)
+        rels = _files(pdir) if os.path.isdir(pdir) else [""]
+        out += [(os.path.normpath(os.path.join(APP_REL, part, rel)), "app", _read(os.path.normpath(os.path.join(pdir, rel))))
                 for rel in rels]
-    out.append((os.path.join(APP_REL, tool_paths.SOURCE_FILE), "app", json_text(tool_paths.source_record(APP_SRC))))
+    out.append((os.path.join(APP_REL, tool_paths.SOURCE_FILE), "app", json_text(tool_paths.source_record(app_src))))
     return out
+
+
+def extra_app_files(ws, ents):
+    root = app_dir(ws)
+    if not os.path.isdir(root):
+        return []
+    want = {rel for rel, kind, _ in ents if kind == "app"}
+    return [rel for rel in (os.path.join(APP_REL, r) for r in _files(root)) if rel not in want]
 
 
 def state_of(ws, rel, kind, want):
@@ -159,7 +176,8 @@ def _diff(ws, rel, want):
 def inspect(ws, with_diff=False):
     man = load_manifest(ws)
     conflicts, todo, diffs = [], [], []
-    for rel, kind, want in entries(ws):
+    ents = entries(ws)
+    for rel, kind, want in ents:
         st = state_of(ws, rel, kind, want)
         if st == "missing" or (st == "differs" and kind == "app"):
             todo.append((rel, kind, want))
@@ -169,15 +187,34 @@ def inspect(ws, with_diff=False):
             conflicts.append(rel)
             if with_diff and kind == "file":
                 diffs.append(_diff(ws, rel, want))
-        elif kind == "file" and not _untouched(ws, rel, man.get(rel)):
+        elif kind in RECORDED and not _untouched(ws, rel, man.get(rel)):
             todo.append((rel, "record", want))
+    todo += [(rel, "remove", "") for rel in extra_app_files(ws, ents)]
     return (conflicts, todo, "".join(diffs)) if with_diff else (conflicts, todo)
 
 
 def manifest_text(ws):
     files = {rel: _record(ws, rel) for rel, kind, want in entries(ws)
-             if kind == "file" and state_of(ws, rel, kind, want) == "ok"}
+             if kind in RECORDED and state_of(ws, rel, kind, want) == "ok"}
     return json_text({"files": files})
+
+
+def drift(ws):
+    src = tool_paths.source_root(APP_SRC)
+    if not src:
+        return None
+    ents = entries(ws, src)
+    man = load_manifest(ws)
+    out = [] if os.path.isfile(os.path.join(ws, MANIFEST)) else [MANIFEST]
+    unrecorded = False
+    for rel, kind, want in ents:
+        if state_of(ws, rel, kind, want) != "ok":
+            out.append(rel)
+        elif kind in RECORDED and not _untouched(ws, rel, man.get(rel)):
+            unrecorded = True
+    if unrecorded and MANIFEST not in out:
+        out.append(MANIFEST)
+    return out + extra_app_files(ws, ents)
 
 
 def codex_hook_keys(ws):
