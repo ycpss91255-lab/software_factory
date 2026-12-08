@@ -85,8 +85,12 @@ reason = "push_branch.py 以設定檔的 builder 帳號推送，只有 builder �
 roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
-reason = "session_message.py 只給 lead：builder、tester、reviewer、researcher 只透過自己的 lead 溝通（交接留言與結果檔），不傳 session message 給 coordinator、其他 lead 或使用者（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
-roles = ["coordinator", "builder", "tester", "test_writer", "reviewer", "researcher"]
+reason = "寄件用的 session_message.py 只給 lead；工作角色只透過自己的 lead 溝通（交接留言與結果檔），不得執行本工具（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
+roles = ["builder", "tester", "test_writer", "reviewer", "researcher"]
+[[commands.deny]]
+pattern = '^(?!python3?(?:\s+-I)?\s+(?:\S*/)?(?:herdr-tracks|herdr_tracks)/use/session_message\.py\s+verify(?:\s|$))(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
+reason = "coordinator 只可執行 session_message.py verify；寄件由 lead 執行（#395）"
+roles = ["coordinator"]
 # ---- 送出 review（#558）：post_review.py 以環境中 GH_TOKEN 的帳號送出 comment review，只給 reviewer；只收 --pr、--head、--body-file ----
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*post_review\.py\b'

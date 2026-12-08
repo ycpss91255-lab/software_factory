@@ -202,6 +202,16 @@ def check(root):
 
 
 class RepoMapTest(unittest.TestCase):
+    def test_requires_receiver_docs(self):
+        docs = doc_paths(ROOT)
+        for name in ("coordinator.md", "lead.md"):
+            with self.subTest(document=name):
+                self.assertRegex(
+                    read(docs[name]),
+                    r"收到[^\n。]*session message[^\n。]*先[^\n。]*session_message\.py\s+verify",
+                    f"{name} 須指示收到 session message 先執行 session_message.py verify",
+                )
+
     def test_every_hard_rule_has_a_mechanism_and_an_existing_bypass_test(self):
         errors = check(ROOT)
         self.assertEqual(errors, [], "\n".join(errors))

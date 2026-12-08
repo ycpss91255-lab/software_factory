@@ -282,9 +282,10 @@ class LeadIO:
 
     def issue_comment_records(self, issue):
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                       "--jq", "[.comments[] | {author: .author.login, body: .body}]")[1]
+                       "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
         data = _parse_json(out or "[]", "gh issue view")
-        return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or "")}
+        return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
+                 **({"url": str(c["url"])} if c.get("url") else {})}
                 for c in data if isinstance(c, dict)] if isinstance(data, list) else []
 
     def _issue_prs(self, issue):

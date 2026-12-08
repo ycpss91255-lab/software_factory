@@ -70,7 +70,49 @@ def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=
     return {"to": to, "message": msg}
 
 
+def verify_main(argv, io):
+    ap = argparse.ArgumentParser(prog="session_message.py verify")
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--to", required=True)
+    ap.add_argument("--message", required=True)
+    a = ap.parse_args(argv)
+    try:
+        with open(a.config, "rb") as f:
+            cfg = tomllib.load(f)
+        roles.load_roles(cfg)
+        parsed = report.parse_session_message(a.message)
+        if parsed is None or report.format_session_message(*parsed) != a.message:
+            raise ValueError("訊息格式不合法")
+        kind, issue, url = parsed
+        check_recipient(a.to, kind, issue, roles.coordinator_session(cfg))
+        acct = roles.resolve_accounts(cfg).get("lead")
+        repo = (cfg.get("forge") or {}).get("repo")
+        if not isinstance(acct, str) or not acct or not isinstance(repo, str) or not repo:
+            raise ValueError("設定缺少 forge.repo 或 lead 帳號")
+        if io is None:
+            import lead_io
+            io = lead_io.LeadIO(repo, acct)
+        comment = next(
+            (record for record in io.issue_comment_records(issue) if record.get("url") == url),
+            None,
+        )
+        if comment is None:
+            raise ValueError("forge 未列出該 issue 的對應留言")
+        if str(comment.get("author") or "").casefold() != acct.casefold():
+            raise ValueError("forge 留言作者不是該 issue 的 lead")
+        if kind in report.ESCALATION_LABELS and kind not in io.labels(issue):
+            raise ValueError("上報類型與 issue 狀態標籤不符")
+    except (OSError, ValueError, RuntimeError) as e:
+        print(json.dumps({"error": str(e)[:300]}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"type": kind, "issue": issue, "comment_url": url}, ensure_ascii=False))
+    return 0
+
+
 def main(argv=None, io=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["verify"]:
+        return verify_main(argv[1:], io)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True, help="自己的 issue（內容記錄在這裡）")
