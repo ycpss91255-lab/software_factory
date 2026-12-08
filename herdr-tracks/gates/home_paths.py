@@ -31,12 +31,19 @@ def _format(template, args, keywords):
 
 
 def _percent(template, right):
-    values = _all(right.elts) if isinstance(right, ast.Tuple) else _all([right])
-    if values is None:
-        return None
+    if isinstance(right, ast.Dict):
+        keys, values = (None, None) if None in right.keys else (_all(right.keys), _all(right.values))
+        if keys is None or values is None:
+            return None
+        args = dict(zip(keys, values))
+    else:
+        values = _all(right.elts) if isinstance(right, ast.Tuple) else _all([right])
+        if values is None:
+            return None
+        args = tuple(values)
     try:
-        return template % tuple(values)
-    except (TypeError, ValueError):
+        return template % args
+    except (KeyError, TypeError, ValueError):
         return None
 
 
