@@ -63,7 +63,10 @@ class BuilderAddDirTest(unittest.TestCase):
         r, drive, _ = tlr.make(self.tmp)
         drive.on("review", tlr.ok(tlr.finding("spec")))
         r._step(r.reviewer_name("spec"), "claude", "rev", "review", "t", tlr.lead_run.FIND_SCHEMA)
-        self.assertEqual(self.add_dirs(drive.calls[0]), [])
+        dirs = self.add_dirs(drive.calls[0])
+        self.assertEqual(dirs, [os.path.join(r.box, "replay")])
+        for builder_dir in (r.box, os.path.join(r.ws, ".box"), os.path.join(r.ws, "src", ".git")):
+            self.assertNotIn(builder_dir, dirs)
 
 
 if __name__ == "__main__":

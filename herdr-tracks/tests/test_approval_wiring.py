@@ -136,12 +136,6 @@ class RunnerWiringTest(unittest.TestCase):
         self.assertIn("--add-dir", argv)
         self.assertEqual(argv[argv.index("--add-dir") + 1], os.path.join(r.ws, "src", ".git"))
 
-    def test_review_step_has_no_add_dir(self):
-        r, drive, _ = test_lead_run.make(self.tmp)
-        drive.on("review", test_lead_run.ok(test_lead_run.finding("spec")))
-        r._step(r.reviewer_name("spec"), "claude", "rev", "review", "t", test_lead_run.lead_run.FIND_SCHEMA)
-        self.assertNotIn("--add-dir", drive.calls[0])
-
     def test_blocked_waiting_carries_approve_cmd(self):
         r, drive, _ = test_lead_run.make(self.tmp)
         os.makedirs(r.wt_path, exist_ok=True)

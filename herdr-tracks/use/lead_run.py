@@ -56,6 +56,8 @@ import trust  # noqa: E402
 TRUST_PY = os.path.abspath(trust.__file__)
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
+REPLAY_ROLES = ("review", "tester", "final_review")
+REPLAY_DIR = "replay"
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 BUILD_SCHEMA = {
@@ -497,6 +499,8 @@ class Runner:
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if role == "coding" and kind == "claude":
             argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
+        if role in REPLAY_ROLES and kind == "claude":
+            argv += ["--edit-guard", self.edit_guard_cmd(name, self.approval_role(role))]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
@@ -509,6 +513,10 @@ class Runner:
                 rec_role = ("test_writer" if role == "test_writer" else "builder") if self.chain_on() else None
                 commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role,
                                        base=self.base if rec_role else None)
+        elif role in REPLAY_ROLES:
+            replay_dir = os.path.join(self.box, REPLAY_DIR)
+            os.makedirs(replay_dir, exist_ok=True)
+            argv += ["--add-dir", replay_dir]
         st = self.settings.get(role) or {}
         if st.get("kind") not in (None, kind):
             st = {}
