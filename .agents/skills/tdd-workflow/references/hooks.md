@@ -107,11 +107,12 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 | 寫入實作檔、worktree 與 `<box>` 以外的路徑、`<box>` 的控制檔 | 擋下，結束碼 2，stderr 以「已擋下」開頭 |
 | Bash 的寫檔目標（重新導向、`tee`、`rm`、`mv` 的來源與目的、`cp`、`touch`、`sed -i`、`perl -i`、`truncate`、`dd of=`，含 `cd`、`sh -c`、`env` 前綴）是測試檔或 `<box>` 的非控制檔（#433，`approvals.test_writer_shell`） | 放行 |
 | Bash 的寫檔目標是實作檔、範圍外或 `<box>` 控制檔；含 `$( )`、反引號、子 shell、`xargs` 交給寫檔程式、`find -exec／-delete` 看不出目標 | 擋下（#433） |
-| 其他工具（Read 等）、非寫測試者角色的 Bash | 放行 |
+| 驗收 tester 與 reviewer（spec、standards、最後把關）的 Bash（`--role tester`／`reviewer`，#609）：以 `approvals.decide` 判定，與 codex 指令核准提示同一條路徑；只有放行（approve）通過，拒絕與上報都擋下（hook 沒有可上報的對象）。`accept.py --replay`、`post_review.py`、`gh pr comment --body-file`、唯讀 `git`／`gh` 放行；`git` 寫入、檔案寫入、`commit_tdd.py`、環境變數前綴、絕對路徑與複合指令擋下；帶 `--repo` 時指向其他 repo 的 `gh` 指令擋下 | 依判定 |
+| 其他工具（Read 等） | 放行 |
 | 輸入不是 JSON、格式不符、沒有寫入路徑或指令 | 擋下（fail-closed） |
 
 ## 安裝（由程式做）
-不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`，不依賴環境變數。
+不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`（有 repo 時加 `--repo <owner/name>`），不依賴環境變數。claude 的驗收 tester 與 reviewer 也以同一支 hook 的 `--edit-guard`、`--shell-guard` 啟動，`--role` 為 `tester` 或 `reviewer`（#609）。
 
 ## 限制
 - 遠端的 hook 指令要在遠端機器可執行（路徑與 python），由呼叫端提供；`lead_run` 目前不派遠端寫測試者。
