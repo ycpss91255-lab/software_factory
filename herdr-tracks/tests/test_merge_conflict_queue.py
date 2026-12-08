@@ -2,6 +2,7 @@ import json
 import unittest
 
 import _paths  # noqa: F401
+import lead  # noqa: E402
 import lead_io  # noqa: E402
 from test_merge_binding import BIND, SHA, io_for, merges, view  # noqa: E402
 
@@ -72,6 +73,38 @@ class PreMergeConflictTest(unittest.TestCase):
             io, r, _ = with_graphql(io_for([view(), view(state="MERGED")]), [status(mss=mss), status(state="MERGED")])
             self.assertEqual(io.merge(7, BIND)["pr"], 12, mss)
             self.assertEqual(len(merges(r)), 1, mss)
+
+
+def team(views, statuses):
+    io, r, enq = with_graphql(io_for(views), statuses)
+    fixes, comments = [], []
+    io._verifier = lambda issue: {"gates_ok": True, "review": "pass", "binding": dict(BIND)}
+    io._fixer = lambda issue, fb: fixes.append(fb)
+    io._cleaner = lambda issue: None
+    io.comment = lambda issue, body: comments.append(body) or "https://github.com/org/repo/issues/7#issuecomment-1"
+    return io, r, fixes, comments
+
+
+class RunIssueConflictRoutingTest(unittest.TestCase):
+    def test_conflict_sends_the_builder_a_merge_base_fix_round_then_merges(self):
+        io, r, fixes, _ = team([view(), view(), view(state="MERGED")], [PILOT_A, status(), status(state="MERGED")])
+        res = lead.run_issue(7, io)
+        self.assertEqual(len(fixes), 1)
+        fb = fixes[0]
+        self.assertIn("origin/agent", fb)
+        self.assertIn("merge commit", fb)
+        self.assertIn("rebase", fb)
+        self.assertIn("push", fb)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(len(merges(r)), 1)
+
+    def test_conflict_that_persists_escalates_after_the_failure_limit(self):
+        io, r, fixes, comments = team([view()], [PILOT_A])
+        res = lead.run_issue(7, io, max_failures=3)
+        self.assertEqual(len(fixes), 3)
+        self.assertEqual(merges(r), [])
+        self.assertEqual(res["status"], "blocked")
+        self.assertTrue(any("衝突" in c and "逾時" not in c for c in comments))
 
 
 if __name__ == "__main__":
