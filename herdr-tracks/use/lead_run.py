@@ -501,7 +501,8 @@ class Runner:
         if role == "coding" and kind == "claude":
             argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
         if role in REPLAY_ROLES and kind == "claude":
-            argv += ["--edit-guard", self.edit_guard_cmd(name, self.approval_role(role))]
+            guard = self.edit_guard_cmd(name, self.approval_role(role))
+            argv += ["--edit-guard", guard, "--shell-guard", guard]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
@@ -605,6 +606,8 @@ class Runner:
                  "--role", role, "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
         if self.policy_file:
             parts += ["--policy", self.policy_file]
+        if self.repo:
+            parts += ["--repo", self.repo]
         return " ".join(shlex.quote(x) for x in parts)
 
     def _rules(self):
