@@ -32,7 +32,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 類別 | 指令 | 角色 |
 |---|---|---|
 | 唯讀 git | `status`、`diff`、`log`、`show`、`fetch`、`worktree list` | 全部 |
-| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303），合併 base 的 merge commit 只經 `merge_base.py`（#582） | lead、builder、tester、supervisor、admin |
+| 改動 git | `add`、`commit`、`checkout`、`switch`、`merge`（併入自己的分支）、`stash`、`worktree add／remove／prune`；builder 的 commit 只經 `commit_tdd.py`（見下方「commit 的方式」，#303），合併 base 的 merge commit 只經 `merge_base.py`（#582） | lead、builder、supervisor、admin（驗收 tester 不改 git，#603） |
 | 送出 PR review | `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <40 位 SHA> --body-file <留言檔>`：只收這三個參數；token 只取環境變數 `GH_TOKEN`（沒有就拒絕）；PR 不是 OPEN 或 head 不等於 `--head` 就拒絕不送；相符才 `gh pr review <n> -R <repo> --comment --body-file`，讀回自己最新的 review 印出網址，它的 commit 不是 `--head` 時結束碼 1（#558） | 只有 reviewer（其他角色 deny）；多餘參數 deny；reviewer 把 `gh pr review` 串進複合指令 deny 並指向這支腳本 |
 | 開 PR | `python3 -I <skill>/herdr-tracks/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>`：只收這四個參數；先跑 `body_lint pr`，不過就拒絕；repo 取自設定檔 `[forge] repo`、base 取自 `[workspace] default_branch`（沒填用 worktree 的 `origin/HEAD`）、head 取自 worktree 的 HEAD 分支（規則同 `push_branch.py`）；標題檔恰好一行；token 只取環境變數 `GH_TOKEN`；這個分支已有開啟中的 PR 就回報既有網址（`status: exists`）不重開，建立後印出 PR 網址（#563） | 只有 builder（其他角色 deny）；多餘參數 deny；builder 把 `gh pr create` 串進複合指令 deny 並指向這支腳本 |
 | 合併 base | `python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>`：只收這個參數；合併 `origin/<base>`（base 取自身分記錄；舊鏈路的記錄沒有 base 時同 `open_pr.py`：設定檔 `[workspace] default_branch`，沒填用 `origin/HEAD`），以 merge commit 提交（主旨 `Merge remote-tracking branch 'origin/<base>' into <分支>`，身分取自身分記錄）；有衝突時結束碼 3 並列出衝突檔，解完 `git add` 後再執行同一指令；留下衝突標記、改到紅燈測試檔或 base 端也改了紅燈測試檔（新鏈路，範圍同 `builder_red_lock`）、夾帶合併以外的暫存變更、進行中的 merge 不是 `origin/<base>` 時拒絕（#582） | 只有 builder（其他角色 deny）；多餘參數與環境變數前綴 deny；builder 直接 `git commit` 仍 deny |
@@ -46,7 +46,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 測試與 lint | `python3 -m unittest／pytest`、`shellcheck`、`ruff`、`node`；全套照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`，可接 `2>&1 \| tail -n <行數>`（`2>&1`、`&>` 等重新導向不算串接，#295） | 全部 |
 | herdr | `herdr tab／pane／agent …`，只限自己 issue 的 issue team：tab 標籤 `i<n>`、agent 名稱 `i<n>-…`、自己的 pane id；`list`、`current` 不需指定目標（#254） | 除 coordinator、admin 外的角色；coordinator 與 admin 管理所有 issue。判定依據是環境變數 `HERDR_TRACKS_ISSUE`（見下）；沒有設定一律 deny |
 | 一般檔案 | `ls`、`cat`、`grep`、`diff` 等唯讀指令 | 全部 |
-| 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、tester、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍，且不得是 worktree 根、`.git`，或含 `.git` 檔的目錄（移除 worktree 用 `git worktree remove`，#254） |
+| 檔案異動 | `mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir` | lead、builder、test_writer（範圍見下）、supervisor、admin；`rm`／`rmdir` 的**每個目標路徑**都必須落在「可寫」範圍，且不得是 worktree 根、`.git`，或含 `.git` 檔的目錄（移除 worktree 用 `git worktree remove`，#254） |
 
 禁止（附理由，擋下時回報該理由）：
 
@@ -77,7 +77,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | builder 把 `gh pr create` 與其他指令串成複合指令（`&&`、OR 串接、`;`、換行、管線，`sh -c` 內層同樣判定；政策規則 `scope = "compound"`，#563） | 開 PR 只經固定參數的 `open_pr.py`；單獨一段的 `GH_TOKEN=… gh pr create … --body-file <描述檔>` 暫不拒絕（是否保留另行決定） |
 | builder 直接 `git push`（含 `:ref`、`+ref`、`--delete`、`--mirror`、`--all`、`--tags`、推到 URL）；`push_branch.py` 帶 `--config`、`--worktree` 以外的參數，或由 builder 以外的角色執行（#295） | 推送只經固定參數的 `push_branch.py` |
 | `merge_base.py` 帶 `--worktree` 以外的參數或以環境變數前綴執行，或由 builder 以外的角色執行（#582） | 合併 base 只經固定參數的 `merge_base.py`；builder 直接 `git commit` 仍拒絕 |
-| builder 直接 `git commit`（`-m`、`-F`、`--amend`、`-a`、`-C <dir>`、`env` 前綴、串接、包在 `bash -lc` 裡）；`commit_tdd.py` 帶 `--worktree`、`--message-file` 以外的參數或以環境變數前綴執行，或由 coordinator、reviewer、researcher 執行（#303） | commit 只經固定參數的 `commit_tdd.py`；多行 `-m` 在核准畫面會被截斷成「[… N lines]」，看不到完整指令 |
+| builder 直接 `git commit`（`-m`、`-F`、`--amend`、`-a`、`-C <dir>`、`env` 前綴、串接、包在 `bash -lc` 裡）；`commit_tdd.py` 帶 `--worktree`、`--message-file` 以外的參數或以環境變數前綴執行，或由 coordinator、reviewer、驗收 tester、researcher 執行（#303、#603） | commit 只經固定參數的 `commit_tdd.py`；多行 `-m` 在核准畫面會被截斷成「[… N lines]」，看不到完整指令 |
 | `sed -i`、`perl -i` 原地改檔（含 `-i.bak`、`-Ei`、`--in-place`、`env`／`xargs` 前綴、`find -exec`，所有角色，#303） | 改檔用 CLI 內建的編輯功能（codex 為 `apply_patch`，claude 為 Edit），diff 完整可審；唯讀的 `sed -n`、`perl -ne` 不在此限 |
 | 以 `>`、`>>`、`>\|`、`&>`、`tee` 寫進 worktree 內的檔案（#303） | 等於改原始碼，改用 `apply_patch`／Edit |
 | 以 `>`、`>>`、`&>`、`tee` 寫到 `<ws>/.box` 以外的位置（`/tmp`、家目錄、目標含變數或萬用字元，#303） | 輸出只寫到 `<ws>/.box`；只看結果就接 `2>&1 \| tail -n <行數>`；`/dev/null` 不受限 |
@@ -95,7 +95,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 - **禁止** `git -c user.name=…／-c user.email=…`（政策 deny）；不要改 `git config`，也不要自己設環境變數。
 - 合併 base 的 merge commit（#582）：PR 與 base 衝突或落後時，builder 不直接 `git commit`、`commit_tdd.py` 也不建立 Merge commit，一律用 `python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>`（任務文字已帶入實際路徑）。沒有進行中的 merge 時它以 `git merge --no-ff --no-commit origin/<base>` 開始（`origin/<base>` 已是祖先就回報 `up_to_date`）；有衝突時結束碼 3 並列出衝突檔，builder 用 CLI 內建的編輯功能解完、`git add` 後再執行同一指令；全部檢查通過才以固定主旨提交。拒絕時（例如 base 也改了紅燈測試檔，builder 不決定其合併結果）以 `git merge --abort` 還原並回報 `blocked_real`。
 - **禁止**用 `.box` 下自製腳本批次建 commit（政策 deny：執行 `.box` 底下的腳本；`.box` 只放訊息檔與記錄）。一個 commit 一次 `git add` 加一次 `commit_tdd.py`。
-- lead、tester 等其他可寫角色仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者無法判定，拒絕（`unverifiable`，送 `esc`）。
+- lead 等其他可寫角色仍可直接 `git commit`。複合指令（`git add <paths> && git commit …`、`cd <worktree> && …`、引號 heredoc 的多段落訊息、`bash -lc '…'`）逐段判斷：取最嚴格的一段（deny 先於其他）；未涵蓋的段落依下方「未涵蓋指令的程式分類」處理（#305）。含 `$( )` 或反引號（唯一例外是 `"$(cat <<'EOF' … EOF)"`）、引號不平衡、heredoc 未結束者無法判定，拒絕（`unverifiable`，送 `esc`）。
 - 限制：環境變數是否被 codex／claude 傳進其沙箱的子行程，沒有實測確認；若 `git commit` 回報缺少身分，請上報而不是自行改設定。
 
 ## 介面（#157 的 hook 與預檢使用）
@@ -112,6 +112,7 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 - `ctx`＝`{"worktree", "box", "ws", "skill", "config_dir", "issue", "herdr_ids"}`；缺的鍵對應的路徑根會被略過。`issue` 是自己的 issue 編號，來源是環境變數 `HERDR_TRACKS_ISSUE`（由 `lead.launch` 與 `herdr_drive.py` 啟動 pane 時設定，`herdr_drive` 依 tab 標籤 `i<n>` 推得）；`herdr_ids` 是自己的 tab、pane id 清單，hook 取自 herdr 在 pane 內提供的 `HERDR_TAB_ID`、`HERDR_PANE_ID`。**`issue` 缺漏或不是數字時，非 coordinator／admin 角色的 herdr 指令一律 deny（fail-closed）**；hook（#253）負責從環境變數組出 ctx。`decide_trust` 的 ctx 用 `{"ws"}`，另有 `remove` 參數（`[trust_remove]` 只在移除時適用）；`worktree_dir` 不再生效（#238）。
 - `role` 為 `coordinator`、`admin`、`lead`、`supervisor`、`builder`、`tester`、`reviewer`、`researcher`、`test_writer`，未知角色丟 `ValueError`。
 - 最後把關（`final_review`，#429）沿用 `reviewer` 政策角色（核准指令帶 `--role reviewer`）：唯讀，檔案編輯只放行自己這一輪的結果檔與留言檔；以 `final_reviewer` 帳號留審查與交接留言（`--body-file` 帶留言檔，#530）。
+- 驗收 tester（政策角色 `tester`，#603）：與 reviewer 相同唯讀，符合任務的「只讀不改」。檔案編輯（codex 編輯提示、claude 的 `edit_scope_guard.py --role tester`）只放行自己這一輪的結果檔與留言檔，worktree 與 `<box>` 的其他檔案（含 `<box>/replay`）一律拒絕；shell 寫檔、`git` 寫入（`add`、`commit`、`checkout`、`restore`、`stash`、`reset`、`clean` 等）與 `commit_tdd.py` 都拒絕。重跑紅綠只經 `accept.py --replay`（快照由它建在 `<box>/replay`），結果以留言檔 `gh pr comment --body-file` 送出。寫測試的 tester 是另一個政策角色 `test_writer`，寫入權不受影響。
 - `test_writer`（寫測試的 tester，#426）：可 `git add`、以 `commit_tdd.py` 提交紅燈、留言；不得 push、`git commit`、合併、開或關 issue、傳 session message。codex 檔案編輯提示只放行 worktree 內的測試檔（與 PR 閘門共用 `pr_gates.TEST_RX`）與 `<box>`（自己的結果檔、commit 訊息檔），實作檔一律拒絕；claude 寫測試者由 `hooks/edit_scope_guard.py` 在 Write／Edit 時套用同一判定（#428）。shell 寫檔（重新導向、`tee`、`rm`、`mv`、`cp`、`touch`、`sed -i` 等）的目標同樣只能是測試檔或 `<box>`：codex 的指令核准提示與 claude 的 Bash hook 共用 `approvals.test_writer_shell`（#433）。`git` 只允許 `add` 與唯讀指令，`reset`、`checkout`、`restore`、`rm`、`mv`、`stash`、`clean`、`switch`、`merge`、`pull` 等一律拒絕（#428）。
 - 命令列：`python3 -I shared/policy.py check-command --role builder --cwd <路徑> --worktree <路徑> "<指令>"`；結束碼 0＝allow、2＝deny、3＝uncovered，理由寫到 stderr。hook 只要呼叫這個函式或命令列即可，不需要自己解析政策檔。
 
@@ -210,7 +211,7 @@ builder 等 agent 在 herdr pane 內遇到核准提示時，**不得手動送按
 **自動放行（`auto`／`local`）**——全部成立才放行，並追加到 `<box>/approvals-<issue>.jsonl`：
 - 程式在已知效果的白名單：唯讀工具（`find`（不帶 `-exec`／`-delete`／`-fprint`）、`jq`、`cut`、`tr`、`realpath`…）與本機檔案工具（`mkdir`、`touch`、`cp`、`mv`、`rm`、`rmdir`、`ln`（不含 `-s`）、`chmod`、`tee`），或 `git -C <本 issue 的 worktree> …` 去掉 `-C` 後政策允許。
 - 每個寫入目標（參數、`>`／`>>`／`2>`／`&>` 等重新導向）以 `realpath` 解析後落在本 issue 的 worktree 或 `<box>`；讀取目標落在可寫或可讀範圍。`..`、符號連結、絕對路徑都先解析再比對；萬用字元依實際檔案展開逐一比對。
-- 角色可寫檔（政策對 `touch` 放行的角色：lead、builder、tester、supervisor、admin）。
+- 角色可寫檔（政策對 `touch` 放行的角色：lead、builder、test_writer、supervisor、admin）。
 - 沒有對外寫入：沒有網址、沒有網路或遠端工具。
 
 **違反 contract → 拒絕附原因（送 `esc`）：**
