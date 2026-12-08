@@ -217,10 +217,10 @@ class LeadIO:
         if rc == 0:
             return
         if "not found" not in out.lower():
-            raise GhError(f"gh issue edit 失敗：{self._scrub(out)[:300]}")
+            raise GhError(f"gh issue edit 失敗：{self._brief(out)}")
         rc, out = self._gh("label", "create", label, "-R", self.repo, "--color", LABEL_COLOR, check=False)
         if rc != 0 and "already exists" not in out.lower():
-            raise GhError(f"gh label create 失敗：{self._scrub(out)[:300]}")
+            raise GhError(f"gh label create 失敗：{self._brief(out)}")
         self._gh(*args)
 
     def labels(self, issue):
@@ -465,8 +465,8 @@ class LeadIO:
         conflict = self._conflict(n, base, self._merge_status(n, base))
         if conflict:
             raise conflict
-        why = "；".join(errs) or self._scrub(out or "")[:300] or f"結束碼 {rc}"
-        raise MergeError(f"PR #{n} 下 gh pr merge 後沒有排入 merge queue，以 GraphQL enqueuePullRequest 排入也失敗：{why[:300]}；未合併")
+        why = self._brief("；".join(errs) or out) or f"結束碼 {rc}"
+        raise MergeError(f"PR #{n} 下 gh pr merge 後沒有排入 merge queue，以 GraphQL enqueuePullRequest 排入也失敗：{why}；未合併")
 
     def _confirm_queued(self, n, base, sha, st):
         if not st or st["state"] != "OPEN":
@@ -561,7 +561,7 @@ class LeadIO:
             conflict = self._conflict(n, binding["base"], st)
             if conflict:
                 raise conflict
-            raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
+            raise MergeError(f"PR #{n} 合併指令被拒：{self._brief(out)}")
         queued, grace = self._confirm_queued(n, binding["base"], sha, st)
         deadline = self._clock() + self.merge_timeout
         while True:
