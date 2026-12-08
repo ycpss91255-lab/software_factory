@@ -5,7 +5,7 @@
 從乾淨的 linked worktree 根目錄執行。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。`--branch` 必須以 `--base <ref>` 指定比較基底（PR 的目標分支，例如 `origin/agent` 或 `origin/milestone/vX.Y.0`），沒給就以參數錯誤拒絕；`--pr` 使用 `refs/remotes/origin/<基底分支>`，也可用 `--base` 覆寫。驗收前請更新基底 ref。
 
 ```sh
-python3 -I herdr-tracks/tools/accept.py --branch '<分支>' --base 'origin/<PR 目標分支>'
+python3 -I <ws>/.herdr-tracks/app/tools/accept.py --branch '<分支>' --base 'origin/<PR 目標分支>'
 ```
 
 ## 重跑紅綠（reviewer、驗收 tester，#572）
@@ -13,7 +13,7 @@ python3 -I herdr-tracks/tools/accept.py --branch '<分支>' --base 'origin/<PR �
 spec、standards、最後把關 reviewer 與驗收 tester 重跑紅綠只用這個固定入口；lead_run 的任務文字已帶入字面值，照原樣單獨執行：
 
 ```sh
-python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]
+python3 -I <ws>/.herdr-tracks/app/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]
 ```
 
 - 參數照此順序；政策只放行這個形狀給 reviewer 與 tester，`--pr` 與其他形狀、自己用 `mktemp`、`git worktree add`、`git archive` 建快照都拒絕。
@@ -28,7 +28,7 @@ python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> -
 有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
 
 ```sh
-GH_TOKEN=$(gh auth token --user '<user>') python3 -I herdr-tracks/tools/accept.py --pr '<PR編號>'
+GH_TOKEN=$(gh auth token --user '<user>') python3 -I <ws>/.herdr-tracks/app/tools/accept.py --pr '<PR編號>'
 ```
 
 檢出失敗或 HEAD 不符即中止。檢出後逐項列出兩套測試、隱私掃描、ghscan、提交作者信箱、追蹤的 `.pyc` 與提交訊息個資掃描的結果。退出碼 `0` 表示全部通過，`1` 表示驗收失敗。

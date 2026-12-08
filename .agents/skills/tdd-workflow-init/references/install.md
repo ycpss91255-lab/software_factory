@@ -19,7 +19,7 @@ skill 檔案就在 repo 根的 `.agents/skills/<名稱>/`，`.claude/skills` 是
 
 目標 repo 不是 software_factory 時，用 `init/init_skills.py` 把兩個 skill 複製到目標 repo 的 `.agents/skills/<名稱>/`，並建立 `.claude/skills` → `../.agents/skills` 的連結，再以 PR 送出：
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同，以及 `.claude/skills` 連結的狀態（缺少、已正確、或已存在但不是這個連結）。
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同，以及 `.claude/skills` 連結的狀態（缺少、已正確、或已存在但不是這個連結）。
 2. 使用者同意才加 `--apply`：只寫缺少的檔（保留執行權限），已存在的檔不覆蓋；`.claude/skills` 不存在才建立連結，已存在的（例如目標 repo 自己的 skill 資料夾）不動，列為衝突由使用者處理；目標在預設分支時另建 worktree 與分支 `chore/herdr-tracks-skills`（`<ws>/worktree/init/herdr-tracks-skills/`），`--branch` 指到預設分支或分支已存在一律拒絕。
 3. 工具不 commit、不 push、不開 PR，只印下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 目標是 software_factory（含 `herdr-tracks/VERSION`）時不寫入，只檢查上面的佈局（有誤結束碼 1）。
@@ -57,18 +57,18 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 
 模板是 skill 的交付物（來源 `.agents/skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
 
 ## init 框架與標記（#250）
 
-安裝後的一次性設定用 `python3 -I herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：預設一次說明全部項目（寫入什麼、寫到哪、為何必要），需要的數值在同一輪回答（Enter 採用建議值），最後只問一次「全部套用？[y/N]」，只有 y 才寫入；輸入 `e` 改為逐項確認（#400）。逐項確認時先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
+安裝後的一次性設定用 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：預設一次說明全部項目（寫入什麼、寫到哪、為何必要），需要的數值在同一輪回答（Enter 採用建議值），最後只問一次「全部套用？[y/N]」，只有 y 才寫入；輸入 `e` 改為逐項確認（#400）。逐項確認時先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
 
 ## 用 `init_launch.py` 準備 init 指令（#292）
 
-使用者不必自己貼很長的指令：agent 先跑不帶 `--apply` 的 dry-run 念出計畫，再執行 `python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行指令（`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config>`，絕對路徑、shell 安全引號）放進目前 herdr workspace 的 `init` tab 輸入列：已有 `init` tab 就重用並開一個新的普通 pane（不打進既有 pane），沒有就新建；不搶焦點（`--no-focus`）、不按 Enter。請使用者切到 `init` tab 按 Enter 進入互動模式；完成後 agent 以 `python3 -I herdr-tracks/use/use_check.py --ws <ws> --config <config>` 驗證。
+使用者不必自己貼很長的指令：agent 先跑不帶 `--apply` 的 dry-run 念出計畫，再執行 `python3 -I <clone>/herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整的單行指令（`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws> --config <config>`，絕對路徑、shell 安全引號）放進目前 herdr workspace 的 `init` tab 輸入列：已有 `init` tab 就重用並開一個新的普通 pane（不打進既有 pane），沒有就新建；不搶焦點（`--no-focus`）、不按 Enter。請使用者切到 `init` tab 按 Enter 進入互動模式；完成後 agent 以 `python3 -I <ws>/.herdr-tracks/app/use/use_check.py --ws <ws> --config <config>` 驗證。
 
 - 預設 `--print`：只印單行指令（不含換行、不含 `--apply`／`--yes`）。`--herdr` 才動 herdr；herdr 不可用、不在 herdr 內或任何呼叫失敗，退回只印指令（結束碼 0，原因寫 stderr）。
 - 程式強制：腳本不寫任何設定、不替使用者按 Enter（只用 `herdr pane send-text` 送不含換行的文字，沒有 `pane run`、`send-keys`）；路徑含 `--apply`、`--yes`、換行或控制字元會被拒絕（結束碼 2）；`HERDR_TRACKS_AGENT` 環境可執行，但政策對 `init.py --apply`／`--yes` 的 deny 不變，同意仍只來自使用者在終端機按 Enter（#275、#277、#290）。

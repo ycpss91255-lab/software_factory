@@ -112,7 +112,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
 - **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。
-- 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 herdr-tracks/init/init.py --ws <ws> --config <設定檔>`（唯讀 dry-run；有設定檔時 init 與 `init_launch.py --herdr` 的指令一律帶同一個 `--config`，#440）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
+- 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`（唯讀 dry-run；有設定檔時 init 與 `init_launch.py --herdr` 的指令一律帶同一個 `--config`，#440）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
 - **全程唯讀**：不寫標記、不備份損毀標記、不建立任何檔案。測試以目錄樹快照比對。
 - **沒有略過旗標**：沒有 `--skip-init-check` 之類的旗標，也沒有環境變數；既有旗標（`--dry-run`、`--no-behavior`、`--skip-issue-lint`、`--ignore-pr` 等）都不能繞過。測試涵蓋未啟動任何 agent、未呼叫 herdr、未動狀態表。
 - 單獨執行：`python3 -I use/use_check.py --ws <ws> --config <設定檔>`，結束碼 0 放行、6 擋下、1 設定檔錯誤；沒給設定檔就沒有新鏈路帳號，一律擋下（#432）。

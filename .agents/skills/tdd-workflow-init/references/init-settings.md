@@ -52,7 +52,7 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 流程：
 
 1. 要信任的路徑只有 `<name>_ws` 與 `<name>_ws/src`（lead 的工作目錄）。claude 與 codex 的信任以 **git repo 根**為單位（#168、#389 實測）：信任 `src` 就涵蓋它的所有 linked worktree，但信任上層 `<name>_ws` 不涵蓋 `src`（git repo 另算）。所以這兩個 CLI 不逐一寫入 worktree；agy 見下方「每個 worktree 各自信任」。
-2. 先 dry-run：`python3 herdr-tracks/shared/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
+2. 先 dry-run：`python3 <ws>/.herdr-tracks/app/shared/trust.py --role init --ws <ws 絕對路徑> --path <ws 絕對路徑>`（以及 `--path <ws>/src`），列出將修改的檔案與內容，**不寫入**。
 3. 問使用者是否同意；同意才加 `--apply`。寫入前備份到工作區內的 `<ws>/.herdr-tracks/backups/<設定檔名>.bak-<時間>`（不留在家目錄，#389；所以 `--apply` 一定要給 `--ws`）、冪等（已信任不動）、保留其他設定；設定檔無法解析時不覆蓋。
 4. 不寫任何 token，工具只動信任相關的鍵。
 5. 實際寫入的位置記在 `<ws>/.herdr-tracks/init.json` 的 `trust` 項目（`paths: [<ws>, <ws>/src]`，項目 v2）。
@@ -83,14 +83,14 @@ claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任�
 
 模板是 skill 的交付物（來源 `.agents/skills/tdd-workflow-init/templates/github/`，說明與 gh 實測見 tdd-workflow skill 的 `references/templates.md`），由 init 在**目標 repo** 建立，只在使用者同意時寫入：
 
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
+1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_templates.py --target <ws>/src`。列出 `.github/ISSUE_TEMPLATE/` 的三個 forms、`config.yml`、`pull_request_template.md` 各自是缺少、相同或內容不同（附 diff）。預檢也會提示目標 repo 是否已有模板。
 2. 問使用者是否同意；同意才加 `--apply`。只寫**缺少**的檔，已存在的檔**不覆蓋**（內容不同只列差異，由使用者決定要不要合併）。
 3. 寫入位置不是預設分支：目標在預設分支時，工具另建 worktree 與分支（預設 `chore/herdr-tracks-templates`，在 `<ws>/worktree/init/<slug>/`，沒有 issue 所以第一層用途名 `init`）再寫入；`--branch` 指到預設分支或分支已存在一律拒絕。工具**不 commit、不 push、不開 PR**，只印出下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
 4. 與 org 標準的關係：這組模板不屬於 software_factory 或 org；是否提供給 software_factory 或放進 org 的 `.github` repo 當預設，由使用者決定，skill 不自行套用（見 tdd-workflow skill 的 `references/templates.md`）。
 
 ## init 框架與標記（#250）
 
-init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。dry-run 文字輸出每項最多兩行（一行狀態與動作、一行說明，多行說明收成一行），不列原因與 diff，互動模式與指令說明只在結尾列一次；完整內容（question、diff）在 `--json`（#456）。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`init/guided.py`）；use 預檢標記不在這一版（#251）。
+init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐項檢查、列出每個項目目前是已完成（done）、缺少（missing）或衝突（conflict），**無 TTY 時只 dry-run，不寫任何東西**。dry-run 文字輸出每項最多兩行（一行狀態與動作、一行說明，多行說明收成一行），不列原因與 diff，互動模式與指令說明只在結尾列一次；完整內容（question、diff）在 `--json`（#456）。使用者在終端機（TTY）直接執行即進入互動模式（見「init 互動模式（#275）」）；`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕；只有 `--apply` 沒有 `--yes` 會被拒絕並印出修正範例，只有 `--yes` 沒有 `--apply` 不產生寫入。缺少且需要使用者提供值的項目走「引導式設定」（見下一節，`init/guided.py`）；use 預檢標記不在這一版（#251）。
 
 **行為規則：**
 - 冪等：只補**缺少**的項目；已完成的略過；已存在但內容不同的列為衝突並附差異，**不覆蓋**，由使用者決定。重跑一次沒有任何變更（包含標記檔本身不重寫）。
@@ -133,7 +133,7 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 
 ## init 互動模式（#275）
 
-使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I herdr-tracks/init/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
+使用者在終端機（stdin 與 stdout 都是 TTY）直接執行 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`（不加旗標）即進入互動模式；寫入的同意**只能來自這個 TTY 輸入**。
 
 **預設流程：一次說明、一次確認（#400，`init.interact_all`）：** 這些項目都是 tdd-workflow 必要的設定，不是選配，所以預設不逐項詢問：
 
@@ -157,7 +157,7 @@ init 的入口是 `python3 -I herdr-tracks/init/init.py --ws <ws>`：逐項檢�
 - 例外：`Item` 與 `guided.Question` 的欄位 `explicit_consent`（預設 false）為 true 者是「高風險同意」，由程式強制：互動模式不接受 Enter、不套任何預設值（註冊時帶預設值即拒絕），提示為 `[y/n/s]`，必須親手輸入。`sandbox-consent` 的同意詞 `agree-non-rootless` 即是（Enter、y 都不算）。
 - 新增同意詞型題目或項目必須設 `explicit_consent=True`；`tests/test_init_explicit_consent_scan.py` 以原始碼與註冊表掃描，忘了設就失敗。
 
-**A 流程：用 `init_launch.py` 準備指令（#292）：** agent 先跑 dry-run 念出計畫，再執行 `python3 -I herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整單行指令放進目前 herdr workspace 的 `init` tab 的輸入列（不按 Enter、不搶焦點；已有 `init` tab 就重用並開新 pane），請使用者切過去按 Enter；完成後以 `use/use_check.py` 驗證。預設 `--print` 只印單行指令；herdr 不可用時退回只印指令。腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境可執行但不代同意；policy 對 `init.py --apply`／`--yes` 的 deny 不變。細節見 `install.md` 的「用 `init_launch.py` 準備 init 指令」。
+**A 流程：用 `init_launch.py` 準備指令（#292）：** agent 先跑 dry-run 念出計畫，再執行 `python3 -I <clone>/herdr-tracks/init/init_launch.py --ws <ws> --config <config> --herdr`，把完整單行指令放進目前 herdr workspace 的 `init` tab 的輸入列（不按 Enter、不搶焦點；已有 `init` tab 就重用並開新 pane），請使用者切過去按 Enter；完成後以 `use/use_check.py` 驗證。預設 `--print` 只印單行指令；herdr 不可用時退回只印指令。腳本唯讀、不帶 `--apply`／`--yes`、不替使用者按 Enter，agent 環境可執行但不代同意；policy 對 `init.py --apply`／`--yes` 的 deny 不變。細節見 `install.md` 的「用 `init_launch.py` 準備 init 指令」。
 
 **介面語系 `[init] lang`（#298）：** init 的提示、說明與錯誤訊息預設是繁體中文。要改成英文，在設定檔加：
 
@@ -195,7 +195,7 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 
 ## 引導式設定（#252）
 
-固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I herdr-tracks/init/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們；使用者直接在終端機執行 `init.py --ws <ws>`（互動模式）時，這些題目會接在逐項詢問之後提問。
+固定腳本檢查設定是否存在；缺少就逐題詢問**使用者**，值只來自使用者在 TTY 的輸入，agent 不猜值、不代答。入口：`python3 -I <clone>/herdr-tracks/init/guided.py --ws <ws>`（`--only <項目>` 限定項目、`--json` 讓無 TTY 輸出為 JSON）。init 的 dry-run 對這類項目顯示 `action: ask`，`init.py --apply --yes` 不會寫它們；使用者直接在終端機執行 `init.py --ws <ws>`（互動模式）時，這些題目會接在逐項詢問之後提問。
 
 **流程：**
 

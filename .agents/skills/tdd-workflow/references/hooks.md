@@ -15,14 +15,14 @@
 
 擋下時結束碼 2、說明寫到 stderr。
 
-## 註冊位置（repo 的 `.claude/settings.json`，#402）
-repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設成啟動的 checkout 根目錄）開頭，所以 `src` 與每個 worktree 各自執行自己 checkout 內的 hook，不寫死絕對路徑：
+## 註冊位置（`<ws>/.claude/settings.json`，#402、#622）
+init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/herdr-tracks/hooks/gh_explicit_account.py" } ] }
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" } ] }
     ]
   }
 }
@@ -63,7 +63,7 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 | 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
 
 ## 安裝（由你自己做）
-在 `settings.json` 的 `hooks.PreToolUse`（matcher `Bash`）加一筆 command：`python3 -I <repo>/herdr-tracks/hooks/no_edit_guard.py`，可與其他 hook 並存。與 `gh_explicit_account.py` 不同，它**不看** `HERDR_TRACKS_AGENT`：裝在哪個 session 就在哪個 session 生效（包含使用者的主 session）。擋下時結束碼 2、原因寫到 stderr。
+在 `settings.json` 的 `hooks.PreToolUse`（matcher `Bash`）加一筆 command：`python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py`，可與其他 hook 並存。與 `gh_explicit_account.py` 不同，它**不看** `HERDR_TRACKS_AGENT`：裝在哪個 session 就在哪個 session 生效（包含使用者的主 session）。擋下時結束碼 2、原因寫到 stderr。
 
 ## 限制
 - 以指令文字判斷：腳本內部、別名、拼接出來的 gh 呼叫看不到；`bash -c`、`eval` 與巢狀只解包到有限層數。
@@ -89,7 +89,7 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "python3 -I <repo>/herdr-tracks/hooks/coordinator_stop.py --state <ws>/.box/state.json" } ] }
+      { "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py --state <ws>/.box/state.json" } ] }
     ]
   }
 }
