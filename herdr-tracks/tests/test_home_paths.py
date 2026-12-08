@@ -125,3 +125,28 @@ class HomePathTest(unittest.TestCase):
     def test_pathlib_expanduser_of_home(self):
         source = 'p = Path("~").expanduser()\nq = Path(config.home).expanduser()\nr = pathlib.Path("~" + "").expanduser()'
         self.assertEqual(self.scan(source, ".py"), [1, 3])
+
+    def test_fstring_str_conversion(self):
+        source = 'p = f"{\'~/\'!s}.claude"\nq = f"{\'~\'!s}/{\'.codex\'!s}"\nr = f"{config.home!s}/.claude"'
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_shell_literal_quote_inside_other_quotes(self):
+        source = '''echo "/ho'me/x"\necho '/ho"me/x'\ncat ~/".claude"/x\ncat ~/'.claude'/x\ncat "/ho"'me'/x'''
+        for suffix in ("", ".agent"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.scan(source, suffix), [3, 4, 5])
+
+    def test_join_on_constant_separator_expression(self):
+        source = ('p = ("" + "").join(["~/", ".claude"])\nq = (\'\' + \'\' + \'\').join((\'~/\', \'.gemini\'))\n'
+                  'r = ("" + "").join([config.home, "/.claude"])')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_percent_named_formatting_with_literal_dict(self):
+        source = ('p = "%(h)s/.codex" % {"h": "~"}\nq = \'%(h)s/%(d)s\' % {\'d\': \'.claude\', \'h\': \'~\'}\n'
+                  'r = "%(h)s/.codex" % {"h": config.home}\ns = "%(h)s/.codex" % {**config.dirs}')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_expanduser_path_keyword(self):
+        source = ('p = os.path.expanduser(path="~")\nq = expanduser(path=\'~\' + \'\')\n'
+                  'r = os.path.expanduser(path=config.home)\ns = os.path.expanduser(**config.kw)')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
