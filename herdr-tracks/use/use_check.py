@@ -188,7 +188,8 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         if hprobs:
             res["harness_problems"] = hprobs
             res["problems"] += hprobs
-            hints.append(init_hint or _result(ws, True, [], [], config=config)["hint"])
+            if not init_hint or init_hint not in hints:
+                hints.append(init_hint or _result(ws, True, [], [], config=config)["hint"])
             res["blocked"], res["ok"] = True, False
         res["warnings"] += harness_check.warnings(home, ws)
     accounts = account_problems(cfg, logged_in)
