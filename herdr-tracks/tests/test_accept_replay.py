@@ -321,5 +321,21 @@ class ReplayHeadTest(unittest.TestCase):
         self.assertIn(f"目標提交：{reviewed}", out)
 
 
+class ReplayRelativeWorktreeTest(unittest.TestCase):
+    def test_relative_worktree_is_replayed_without_clone_failure(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        green = r.green(red)
+
+        with contextlib.chdir(r.root):
+            status, out = accept(["--replay", "--worktree", os.path.basename(r.wt), "--branch", "topic",
+                                  "--base", "base", "--box", r.box])
+
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("git clone 失敗", out)
+        self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+        self.assertEqual(os.listdir(r.box), [])
+
+
 if __name__ == "__main__":
     unittest.main()
