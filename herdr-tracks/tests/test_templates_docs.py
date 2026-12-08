@@ -30,7 +30,7 @@ class TemplatesDocsTest(unittest.TestCase):
 
     def test_indexes_link_the_reference(self):
         self.assertIn("references/templates.md", read("..", "skills", "tdd-workflow", "SKILL.md"))
-        self.assertIn(".agents/skills/tdd-workflow/references/templates.md", read("README.md"))
+        self.assertIn("../skills/tdd-workflow/references/templates.md", read("README.md"))
 
     def test_gates_doc_mentions_body_lint(self):
         self.assertIn("body_lint.py", read("..", "skills", "tdd-workflow", "references", "gates.md"))
