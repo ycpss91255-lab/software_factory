@@ -3,7 +3,7 @@ import os
 
 FILE = "AGENTS.md"
 LINK = "CLAUDE.md"
-CODES = {"ok": "done", "absent": "missing", "outside": "missing", "not_file": "missing", "empty": "missing",
+CODES = {"ok": "done", "none": "done", "absent": "missing", "outside": "missing", "not_file": "missing", "empty": "missing",
          "link_absent": "missing", "link_not_symlink": "missing", "link_wrong_target": "missing",
          "no_src": "conflict", "unreadable": "conflict"}
 
@@ -25,7 +25,7 @@ def inspect(src):
     root = os.path.realpath(src)
     path = os.path.join(src, FILE)
     if not os.path.lexists(path):
-        return out("absent")
+        return out("absent" if os.path.lexists(os.path.join(src, LINK)) else "none")
     real = os.path.realpath(path)
     if not _inside(real, root):
         return out("outside")
