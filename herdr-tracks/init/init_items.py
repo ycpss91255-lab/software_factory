@@ -15,7 +15,6 @@ import init_templates
 import policy
 import target
 import trust
-import wtlayout
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -64,15 +63,6 @@ def trust_apply(ctx):
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
-TEMPLATE_BRANCH = init_templates.DEFAULT_BRANCH_NAME
-
-
-def _is_repo(path):
-    return os.path.isdir(path) and init_templates._git(path, "rev-parse", "--git-dir", check=False)[0] == 0
-
-
-def _template_wt(ws):
-    return wtlayout.new_path(ws, TEMPLATE_BRANCH, issue="init")
 
 
 def _diffs(files):
@@ -80,32 +70,25 @@ def _diffs(files):
 
 
 def templates_check(ctx):
-    src = os.path.join(ctx.ws, "src")
-    if not _is_repo(src):
-        return init.Status("conflict", tr("items.tpl_no_src", src=src))
+    gh = os.path.join(ctx.ws, ".github")
     try:
-        files = init_templates.classify(TEMPLATES, src)
-        if all(f["status"] == "identical" for f in files):
-            return init.Status("done", tr("items.tpl_done"))
-        wt = _template_wt(ctx.ws)
-        if _is_repo(wt):
-            wfiles = init_templates.classify(TEMPLATES, wt)
-            if any(f["status"] == "missing" for f in wfiles):
-                return init.Status("conflict", tr("items.tpl_wt_missing", wt=wt))
-            if any(f["status"] == "differs" for f in wfiles):
-                return init.Status("conflict", tr("items.tpl_wt_differs", wt=wt), _diffs(wfiles))
-            return init.Status("done", tr("items.tpl_wt_done", branch=TEMPLATE_BRANCH, wt=wt))
-    except (init_templates.InitError, OSError) as e:
+        files = init_templates.classify(TEMPLATES, ctx.ws)
+    except OSError as e:
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
-    if any(f["status"] == "missing" for f in files):
-        n = sum(f["status"] == "missing" for f in files)
-        return init.Status("missing", tr("items.tpl_missing", n=n, branch=TEMPLATE_BRANCH), _diffs(files))
-    return init.Status("conflict", tr("items.tpl_differs"), _diffs(files))
+    if any(f["status"] == "differs" for f in files):
+        return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    n = sum(f["status"] == "missing" for f in files)
+    if n:
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh))
+    return init.Status("done", tr("items.tpl_done", gh=gh))
 
 
 def templates_apply(ctx):
-    init_templates.run(os.path.join(ctx.ws, "src"), apply=True,
-                       templates=TEMPLATES, base=ctx.options.get("base"))
+    for f in init_templates.classify(TEMPLATES, ctx.ws):
+        if f["status"] != "missing":
+            continue
+        with open(os.path.join(TEMPLATES, f["path"]), encoding="utf-8") as fh:
+            ctx.write_text(os.path.join(ctx.ws, ".github", f["path"]), fh.read())
 
 
 def core_items():
@@ -113,8 +96,7 @@ def core_items():
         init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
                   tr("items.trust_question"), trust_apply),
         init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
-                  tr("items.tpl_question"), templates_apply,
-                  writes_repo=True),
+                  tr("items.tpl_question"), templates_apply),
     ]
 
 
