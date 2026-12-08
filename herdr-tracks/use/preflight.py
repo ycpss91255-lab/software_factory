@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import glob, json, os, re, shutil, subprocess, sys, time, tomllib, uuid
+import glob, json, os, re, shlex, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -549,8 +549,6 @@ def check_templates(add, src):
 
 
 PROJECT_SETTINGS = os.path.join(".claude", "settings.json")
-REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-_PROJECT_HOOK = re.compile(r"""["']?\$(?:\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR)["']?/([^\s"']+)""")
 
 
 def _read_text(files):
@@ -569,9 +567,9 @@ def _bash_pretool_commands(path):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except OSError:
-        raise ValueError(f"{PROJECT_SETTINGS} 不存在")
+        raise ValueError(f"<ws>/{PROJECT_SETTINGS} 不存在")
     except json.JSONDecodeError as e:
-        raise ValueError(f"{PROJECT_SETTINGS} 不是合法 JSON：{e.msg}")
+        raise ValueError(f"<ws>/{PROJECT_SETTINGS} 不是合法 JSON：{e.msg}")
     out = []
     for entry in ((data.get("hooks") or {}).get("PreToolUse") or []) if isinstance(data, dict) else []:
         if not isinstance(entry, dict) or entry.get("matcher", "") not in ("Bash", "", "*"):
@@ -580,51 +578,60 @@ def _bash_pretool_commands(path):
     return out
 
 
-def check_project_hook(src, hook, commands):
+def check_ws_hook(hook, commands):
     named = [c for c in commands if isinstance(c, str) and hook in c]
     if not named:
-        return False, f"{PROJECT_SETTINGS} 的 PreToolUse（matcher Bash）沒有註冊"
-    root = os.path.realpath(src)
-    why = "路徑不在 repo 內（須以 $CLAUDE_PROJECT_DIR 開頭）"
+        return False, f"<ws>/{PROJECT_SETTINGS} 的 PreToolUse（matcher Bash）沒有註冊"
+    why = "找不到 hook 檔的路徑"
     for c in named:
-        for rel in _PROJECT_HOOK.findall(c):
-            if os.path.basename(rel) != hook:
+        if "CLAUDE_PROJECT_DIR" in c:
+            why = "指令用了 $CLAUDE_PROJECT_DIR；#620 起 hook 在 <ws>，要用絕對路徑"
+            continue
+        try:
+            tokens = shlex.split(c)
+        except ValueError:
+            why = f"指令無法解析：{c}"
+            continue
+        for t in tokens:
+            if os.path.basename(t) != hook:
                 continue
-            target = os.path.realpath(os.path.join(root, rel))
-            if not target.startswith(root + os.sep):
-                why = f"路徑跑出 repo：$CLAUDE_PROJECT_DIR/{rel}"
-            elif not os.path.isfile(target):
-                why = f"hook 檔不存在：$CLAUDE_PROJECT_DIR/{rel}"
+            if not os.path.isabs(t):
+                why = f"不是絕對路徑：{t}"
+            elif not os.path.isfile(t):
+                why = f"hook 檔不存在：{t}"
             else:
-                return True, f"$CLAUDE_PROJECT_DIR/{rel}"
+                return True, t
     return False, why
 
 
-def check_policy(add, cfg, settings_files=None, src=None, global_files=None):
+def check_policy(add, cfg, settings_files=None, ws=None, global_files=None):
     pf = (cfg.get("policy") or {}).get("file")
     try:
         pol = policy.load(policy.config_file(cfg))
         add(True, "操作邊界政策", f"{'自訂' if pf else '預設'}政策；{policy.summary(pol)}")
     except (ValueError, OSError) as e:
         add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
-    project = os.path.join(src, PROJECT_SETTINGS) if src else None
-    files = settings_files if settings_files is not None else [project or os.path.join(REPO_ROOT, PROJECT_SETTINGS)]
+    ws_settings = os.path.join(ws, PROJECT_SETTINGS) if ws else None
+    if settings_files is not None:
+        files = settings_files
+    else:
+        files = [ws_settings] if ws_settings else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
     text = _read_text(files)
-    fix = (f"在目標 repo 的 {PROJECT_SETTINGS} 以 \"$CLAUDE_PROJECT_DIR\"/herdr-tracks/hooks/<hook> 註冊到 PreToolUse"
-           "（matcher Bash；範本見 references/hooks.md；預檢不會替你安裝）")
+    fix = (f"重跑 init（項目 ws-harness），由 init 把 hook 以絕對路徑（<ws>/.herdr-tracks/app/hooks/<hook>）寫進 <ws>/{PROJECT_SETTINGS} "
+           "的 PreToolUse（matcher Bash；見 references/hooks.md；預檢不會替你安裝；目標 repo 不放 hook，#620）")
     for hook in REQUIRED_HOOKS:
         add(hook in text, f"必要 hook：{hook}", "" if hook in text else "設定檔內找不到", fix)
-        if not src:
+        if not ws:
             continue
         try:
-            ok, detail = check_project_hook(src, hook, _bash_pretool_commands(project))
+            ok, detail = check_ws_hook(hook, _bash_pretool_commands(ws_settings))
         except ValueError as e:
             ok, detail = False, str(e)
         add(ok, f"必要 hook 路徑：{hook}", detail, "" if ok else fix)
         glob_files = global_files if global_files is not None else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
         if ok and hook in _read_text(glob_files):
-            add(True, f"必要 hook：{hook} 全域重複註冊（警告）", "全域設定與專案設定都註冊了，同一個指令會執行兩次",
-                f"從全域設定移除 {hook}，只保留專案的 {PROJECT_SETTINGS}")
+            add(True, f"必要 hook：{hook} 全域重複註冊（警告）", "全域設定與 <ws> 設定都註冊了，同一個指令會執行兩次",
+                f"從全域設定移除 {hook}，只保留 <ws>/{PROJECT_SETTINGS}")
 
 
 def _home_masked(path):
@@ -673,8 +680,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     check_chain(add, cfg, role_ws)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
-    src = target.path(os.path.expanduser(wsc["ws_dir"])) if wsc.get("ws_dir") else REPO_ROOT
-    check_policy(add, cfg, settings_files, src=src)
+    check_policy(add, cfg, settings_files, ws=os.path.expanduser(wsc["ws_dir"]) if wsc.get("ws_dir") else None)
     check_global_skills(add, os.path.expanduser("~"))
     try:
         given = cfg.get("roles") or {}
