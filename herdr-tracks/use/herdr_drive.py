@@ -311,6 +311,17 @@ def strip_input_box(text):
     return "\n".join(x for k, x in enumerate(lines) if k not in drop)
 
 
+TURN_START_FAILED = "■ Failed to start turn:"
+
+
+def turn_start_error(text):
+    for para in re.split(r"\n\s*\n", strip_input_box(text)):
+        flat = re.sub(r"(\w)- (\w)", r"\1-\2", " ".join(para.split()))
+        if flat.startswith(TURN_START_FAILED):
+            return flat[len(TURN_START_FAILED):].strip()
+    return None
+
+
 WORKER_DISALLOWED = ("SendMessage",)
 
 
@@ -679,6 +690,13 @@ def run():
         print(json.dumps(obj, ensure_ascii=False))
         sys.exit(code)
 
+    def fail_if_turn_not_started(scr):
+        reason = turn_start_error(scr)
+        if reason:
+            emit({"status": "failed", "reason": "codex_turn_start_failed",
+                  "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
+                           f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
+
     def check_result():
         if MACHINE:
             scp_get(os.path.basename(result_path), result_path)
@@ -729,7 +747,9 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
-            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": screen(a.name)}, 4)
+            scr = screen(a.name)
+            fail_if_turn_not_started(scr)
+            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
     if state.get("hash") != h:
         if state.get("hash") and agent_status(a.name) == "blocked":
@@ -763,6 +783,7 @@ def run():
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
                 emit({"status": "ok", "result": data, "cached": False}, 0)
+            fail_if_turn_not_started(screen(a.name))
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
             state["fixes"] += 1

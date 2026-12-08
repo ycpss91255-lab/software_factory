@@ -33,6 +33,7 @@ DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", 
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
+REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
 REPLAY_TAIL = 20
 RESULT_LINE = re.compile(r"^(Ran \d+ tests? in .*|OK\b.*|FAILED\b.*|NO TESTS RAN\b.*|=+ .*\d+ (?:passed|failed|error).* =+)$",
@@ -350,7 +351,9 @@ def replay(args):
     pairs = replay_pairs(repo, base, target)
     if not pairs:
         raise ValueError(f"{args.base}..{args.branch} 沒有紅綠 commit 對（綠 commit 本文的 Red: 行）")
-    snapshot = tempfile.mkdtemp(prefix="replay.", dir=box)
+    parent = os.path.join(box, REPLAY_DIR)
+    os.makedirs(parent, exist_ok=True)
+    snapshot = tempfile.mkdtemp(prefix="replay.", dir=parent)
     failed = 0
     try:
         clone, tmp = os.path.join(snapshot, "repo"), os.path.join(snapshot, "tmp")
@@ -388,6 +391,10 @@ def replay(args):
             show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
+        try:
+            os.rmdir(parent)
+        except OSError:
+            pass
     if failed:
         print(f"紅綠重跑不通過（{failed}／{len(pairs)} 組不通過）")
         return 1
