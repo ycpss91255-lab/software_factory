@@ -454,12 +454,32 @@ class LeadIO:
 
     def _confirm_queued(self, n, base, sha, st):
         if not st or st["state"] != "OPEN":
-            return
+            return False, 0
         conflict = self._conflict(n, base, st)
         if conflict:
             raise conflict
-        if not st["entry"] and st["queue"] and st["id"]:
+        if st["entry"]:
+            return True, 0
+        if st["queue"] and st["id"]:
             self._enqueue(n, base, st["id"], sha)
+            return True, 1
+        return False, 0
+
+    def _watch_queue(self, n, base, st, queued, grace):
+        if not st or st["state"] != "OPEN":
+            return queued, grace
+        entry = st["entry"]
+        if entry and entry != "UNMERGEABLE":
+            return True, 0
+        if not entry and grace:
+            return queued, grace - 1
+        conflict = self._conflict(n, base, st)
+        if conflict:
+            raise conflict
+        if queued or entry == "UNMERGEABLE":
+            raise MergeError(f"PR #{n} 已被移出 merge queue（PR 仍為 OPEN，queue 項目 {entry or '已消失'}），未合併；"
+                             "請查看 merge queue 的檢查結果後決定重新排入或修正")
+        return queued, grace
 
     def _require_checks(self, n):
         deadline = self._clock() + self.merge_timeout
@@ -526,7 +546,7 @@ class LeadIO:
             if conflict:
                 raise conflict
             raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
-        self._confirm_queued(n, binding["base"], sha, st)
+        queued, grace = self._confirm_queued(n, binding["base"], sha, st)
         deadline = self._clock() + self.merge_timeout
         while True:
             info = self._pr_view(n, check=False)
@@ -541,6 +561,8 @@ class LeadIO:
             drift = self._drift(binding, info) if state == "OPEN" else []
             if drift:
                 raise StaleVerificationError(f"PR #{n} 排入 merge queue 後變動（{'；'.join(drift)}）")
+            if state == "OPEN":
+                queued, grace = self._watch_queue(n, binding["base"], self._merge_status(n, binding["base"]), queued, grace)
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
