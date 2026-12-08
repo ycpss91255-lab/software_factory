@@ -1,0 +1,203 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+from init_helpers import WsCase, init, snapshot
+
+import init_contract
+import ws_harness
+
+NAME = "ws-harness"
+SKILLS = ("tdd-workflow", "tdd-workflow-init")
+CODEX_CFG = os.path.join(".codex", "config.toml")
+
+
+def row(plan):
+    return [i for i in plan["items"] if i["name"] == NAME][0]
+
+
+def git(d, *a):
+    return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", *a],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def commands(path):
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    out = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if x.get("type") == "command" and isinstance(x.get("command"), str):
+                out.append(x["command"])
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(d)
+    return out
+
+
+class WsHarnessTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.ws, "src")
+        os.makedirs(self.src)
+        git(self.src, "init", "-q", "-b", "main")
+        with open(os.path.join(self.src, "README.md"), "w") as f:
+            f.write("x\n")
+        git(self.src, "add", "README.md")
+        git(self.src, "commit", "-q", "-m", "init")
+
+    def go(self, **kw):
+        return init.run(self.ws, home=self.home, only=[NAME], **kw)
+
+    def p(self, *parts):
+        return os.path.join(self.ws, *parts)
+
+    def test_is_a_required_item(self):
+        self.assertIn(NAME, init_contract.REQUIRED_ITEMS)
+        self.assertIn(NAME, [i.name for i in init.items()])
+
+    def test_dry_run_reports_missing_and_writes_nothing(self):
+        before = snapshot(self.tmp)
+        plan = self.go()
+        self.assertEqual(row(plan)["state"], "missing")
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_apply_without_consent_raises_and_writes_nothing(self):
+        before = snapshot(self.tmp)
+        for c in (None, False, "y"):
+            with self.assertRaises(init.ConsentRequired):
+                self.go(dry_run=False, consent=c)
+        self.assertEqual(snapshot(self.tmp), before)
+
+    def test_apply_installs_the_harness_at_ws(self):
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual(row(plan)["state"], "done", row(plan)["detail"])
+        self.assertTrue(os.path.isfile(self.p("AGENTS.md")))
+        self.assertTrue(os.path.islink(self.p("CLAUDE.md")))
+        self.assertEqual(os.readlink(self.p("CLAUDE.md")), "AGENTS.md")
+        self.assertTrue(os.path.islink(self.p(".claude", "skills")))
+        self.assertEqual(os.readlink(self.p(".claude", "skills")), os.path.join("..", ".agents", "skills"))
+        for n in SKILLS:
+            d = self.p(".agents", "skills", n)
+            self.assertFalse(os.path.islink(d))
+            self.assertTrue(os.path.isfile(os.path.join(d, "SKILL.md")))
+        for rel in ((".claude", "settings.json"), (".codex", "hooks.json"), (".agents", "hooks.json")):
+            self.assertTrue(os.path.isfile(self.p(*rel)), rel)
+        self.assertTrue(os.path.isfile(self.p(".herdr-tracks", "app", "hooks", "gh_explicit_account.py")))
+
+    def test_init_never_writes_the_target_repo(self):
+        before = snapshot(self.src)
+        branches = git(self.src, "branch", "--format=%(refname:short)")
+        worktrees = git(self.src, "worktree", "list", "--porcelain")
+        init.run(self.ws, home=self.home, dry_run=False, consent=True)
+        self.assertEqual(snapshot(self.src), before)
+        self.assertEqual(git(self.src, "branch", "--format=%(refname:short)"), branches)
+        self.assertEqual(git(self.src, "worktree", "list", "--porcelain"), worktrees)
+
+    def test_hook_commands_are_absolute_paths_into_the_app_and_never_use_project_dir(self):
+        self.go(dry_run=False, consent=True)
+        app = self.p(".herdr-tracks", "app")
+        for rel in ((".claude", "settings.json"), (".codex", "hooks.json"), (".agents", "hooks.json")):
+            cmds = commands(self.p(*rel))
+            self.assertTrue(cmds, rel)
+            for c in cmds:
+                self.assertNotIn("CLAUDE_PROJECT_DIR", c)
+                self.assertIn(app + os.sep, c)
+
+    def test_codex_and_claude_hooks_match_bash_and_agy_uses_its_own_shape(self):
+        self.go(dry_run=False, consent=True)
+        for rel in ((".claude", "settings.json"), (".codex", "hooks.json")):
+            with open(self.p(*rel), encoding="utf-8") as f:
+                d = json.load(f)
+            self.assertEqual(d["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+        with open(self.p(".agents", "hooks.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        self.assertNotIn("hooks", d)
+        entry = list(d.values())[0]["PreToolUse"][0]
+        self.assertEqual(entry["matcher"], "run_command")
+
+    def test_copied_hook_runs_from_the_app(self):
+        self.go(dry_run=False, consent=True)
+        cmd = commands(self.p(".claude", "settings.json"))[0]
+        env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
+        env["HERDR_TRACKS_AGENT"] = "1"
+        deny = subprocess.run(cmd, shell=True, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr list"}}),
+                              capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertEqual(deny.returncode, 2, deny.stderr)
+        allow = subprocess.run(cmd, shell=True, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+                               capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertEqual(allow.returncode, 0, allow.stderr)
+
+    def test_copied_guards_import_their_dependencies_from_the_app(self):
+        self.go(dry_run=False, consent=True)
+        for hook in ("edit_scope_guard.py", "policy_guard.py"):
+            path = self.p(".herdr-tracks", "app", "hooks", hook)
+            r = subprocess.run([sys.executable, "-I", path], input="{}", capture_output=True, text=True, cwd=self.tmp)
+            self.assertNotIn("ModuleNotFoundError", r.stderr, hook)
+            self.assertNotIn("FileNotFoundError", r.stderr, hook)
+
+    def test_second_run_changes_nothing(self):
+        self.go(dry_run=False, consent=True)
+        snap = snapshot(self.tmp)
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual(snapshot(self.tmp), snap)
+        self.assertEqual((row(plan)["state"], row(plan)["action"]), ("done", "skip"))
+
+    def test_existing_different_user_file_is_a_conflict_and_is_not_overwritten(self):
+        os.makedirs(self.p(".claude"))
+        with open(self.p(".claude", "settings.json"), "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual(row(plan)["state"], "conflict")
+        self.assertIn(os.path.join(".claude", "settings.json"), row(plan)["detail"])
+        with open(self.p(".claude", "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{}\n")
+
+    def test_outdated_app_file_is_refreshed(self):
+        self.go(dry_run=False, consent=True)
+        hook = self.p(".herdr-tracks", "app", "hooks", "gh_explicit_account.py")
+        with open(hook, "w", encoding="utf-8") as f:
+            f.write("old\n")
+        self.assertEqual(row(self.go())["state"], "missing")
+        plan = self.go(dry_run=False, consent=True)
+        self.assertEqual(row(plan)["state"], "done")
+        with open(hook, encoding="utf-8") as f:
+            self.assertNotEqual(f.read(), "old\n")
+
+    def test_switching_the_skill_install_to_a_link_is_one_setting(self):
+        with mock.patch.object(ws_harness, "SKILL_INSTALL", "link"):
+            plan = self.go(dry_run=False, consent=True)
+            self.assertEqual(row(plan)["state"], "done", row(plan)["detail"])
+        for n in SKILLS:
+            d = self.p(".agents", "skills", n)
+            self.assertTrue(os.path.islink(d))
+            self.assertEqual(os.path.realpath(d), os.path.realpath(os.path.join(ws_harness.SKILLS_SRC, n)))
+
+    def test_codex_hook_trust_is_only_guided_and_never_written(self):
+        plan = self.go(dry_run=False, consent=True)
+        detail = row(plan)["detail"]
+        self.assertIn("project_root_markers", detail)
+        self.assertIn("Trust all", detail)
+        cfg = os.path.join(self.home, CODEX_CFG)
+        if os.path.exists(cfg):
+            with open(cfg, encoding="utf-8") as f:
+                self.assertNotIn("hooks.state", f.read())
+
+    def test_codex_hook_trust_hint_disappears_once_the_user_trusted_it(self):
+        self.go(dry_run=False, consent=True)
+        os.makedirs(os.path.join(self.home, ".codex"), exist_ok=True)
+        key = ws_harness.codex_hook_keys(self.ws)[0]
+        with open(os.path.join(self.home, CODEX_CFG), "w", encoding="utf-8") as f:
+            f.write(f'[hooks.state."{key}"]\ntrusted_hash = "sha256:x"\n')
+        self.assertNotIn("Trust all", row(self.go())["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()
