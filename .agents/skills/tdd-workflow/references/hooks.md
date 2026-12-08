@@ -111,9 +111,9 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 | 輸入不是 JSON、格式不符、沒有寫入路徑或指令 | 擋下（fail-closed） |
 
 ## 安裝（由程式做）
-不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`，不依賴環境變數。
+不改任何 `settings.json`。`lead_run` 派出 claude 寫測試者時以 `herdr_drive.py --edit-guard "<hook 指令>" --shell-guard "<hook 指令>"` 啟動，`herdr_drive` 把 PreToolUse（matcher `Write|Edit|MultiEdit|NotebookEdit` 與 `Bash` 各一筆）併入既有關閉提示建議的同一個 `--settings` JSON。遠端（`--machine`）改把同一份設定寫成 `<box>/<agent>.settings.json`、以 scp 上傳到遠端暫存目錄，再以 `--settings <遠端路徑>` 啟動；上傳失敗就不啟動（#433）。遠端啟動前另做 hook 自我檢查：以 ssh 在遠端執行每個 hook 指令原字串，經 stdin 送兩個假事件，Write 沒有路徑必須回 2、Read 必須回 0，不符或逾時就不啟動並以結束碼 4 回報原因（#437）。hook 指令帶 `--role test_writer --worktree <worktree> --box <box> --ws <ws> --agent <名稱>`，不依賴環境變數。
 
 ## 限制
-- 遠端的 hook 指令要在遠端機器可執行（路徑與 python），由呼叫端提供；`lead_run` 目前不派遠端寫測試者。
+- 遠端的 hook 指令要在遠端機器可執行（路徑與 python），由呼叫端提供；`lead_run` 目前不派遠端寫測試者。自我檢查經 ssh 的預設 shell 執行，抓得到沒有 python3、hook 路徑錯誤、hook 回 0；抓不到 claude 在遠端執行 hook 時所用 shell 的引號差異與 claude 版本對 hook 協定的變更（#437）。
 - 以直譯器腳本（`python3 -c`、自製腳本）間接寫檔看不出目標，不在範圍，仍由 `commit_tdd` 與 PR 閘門的測試檔限制擋下。
 - 實測（#433）：丟棄式非 git 目錄以 `--settings` 帶兩筆 hook 啟動 claude，Write 測試檔成功；Write 實作檔、`echo z > src/b.py`、`mv tests/test_x.py src/c.py` 都以「已擋下」被擋，實作檔沒有產生。
