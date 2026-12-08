@@ -54,6 +54,8 @@ import wtlayout  # noqa: E402
 import trust  # noqa: E402
 
 TRUST_PY = os.path.abspath(trust.__file__)
+GUARD_HOOK = os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py"))
+WINDOWS_HOME = re.compile(r"^[A-Za-z]:/")
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 REPLAY_ROLES = ("review", "tester", "final_review")
@@ -411,6 +413,7 @@ class Runner:
         self.wt_path = wtlayout.locate(ws, self.branch, issue)
         self.roles, self.acct = resolved["roles"], resolved["accounts"]
         self.settings = resolved.get("agent_settings") or {}
+        self.remote_roles = {}
         self.ctx = {"pr": None, "built": False, "round": 0, "pending_feedback": None, "blocker": None, "blocker_reason": None}
         self.audit_file = os.path.join(box, f"approvals-{issue}.jsonl")
         self.closed_unmerged, self.agents_closed = False, False
@@ -609,13 +612,36 @@ class Runner:
         return " ".join(shlex.quote(x) if x == "" or re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
 
     def edit_guard_cmd(self, name, role="test_writer"):
-        parts = ["python3", "-I", os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py")),
+        machine = (getattr(self, "remote_roles", None) or {}).get(role)
+        if machine:
+            return self.remote_guard_cmd(name, role, machine)
+        parts = ["python3", "-I", GUARD_HOOK,
                  "--role", role, "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
         if self.policy_file:
             parts += ["--policy", self.policy_file]
         if getattr(self, "repo", None):
             parts += ["--repo", self.repo]
         return " ".join(shlex.quote(x) for x in parts)
+
+    def remote_guard_cmd(self, name, role, machine):
+        home = str(machine.get("remote_home") or "").replace("\\", "/").rstrip("/")
+        if not home:
+            raise ValueError("[machine] remote_home 未設定，無法組遠端角色的 hook 指令（#612）")
+        windows = bool(WINDOWS_HOME.match(home + "/"))
+
+        def there(local):
+            rel = os.path.relpath(os.path.abspath(local), os.path.abspath(self.ws))
+            if rel == os.curdir:
+                return home
+            if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+                raise ValueError(f"{local} 不在 <ws> 底下，遠端沒有對應路徑，不組遠端 hook 指令（#612）")
+            return home + "/" + rel.replace(os.sep, "/")
+        parts = ["python" if windows else "python3", "-I", there(GUARD_HOOK), "--role", role,
+                 "--worktree", there(self.wt_path), "--box", f"{home}/{herdr_drive.REMOTE_BOX}", "--ws", home,
+                 "--agent", name]
+        if self.policy_file:
+            parts += ["--policy", there(self.policy_file)]
+        return subprocess.list2cmdline(parts) if windows else " ".join(shlex.quote(x) for x in parts)
 
     def _rules(self):
         lang = self.R.get("language", "zh-TW")

@@ -48,6 +48,7 @@ def legacy_box(ws):
 
 
 MACHINE = None
+REMOTE_BOX = "herdr_box"
 
 
 def hbase():
@@ -693,7 +694,7 @@ def run():
     ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 <user>@<host>（用 scp 同步 task／schema／結果）")
     ap.add_argument("--ssh-key", help="免密碼登入用的私鑰路徑")
     ap.add_argument("--remote-home", help="遠端家目錄絕對路徑（給遠端 agent 看），如 C:/Users/<user>")
-    ap.add_argument("--remote-box", default="herdr_box", help="遠端暫存目錄（相對家目錄）")
+    ap.add_argument("--remote-box", default=REMOTE_BOX, help="遠端暫存目錄（相對家目錄）")
     ap.add_argument("--timeout-s", type=int, default=6 * 3600)
     ap.add_argument("--max-fixes", type=int, default=3)
     ap.add_argument("--poll-s", type=int, default=480,
