@@ -156,8 +156,8 @@ reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=cl
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
-pattern = '^gh\s+pr\s+merge\b|^gh\s+api\s+graphql\b.*\b(?:merge|enable)PullRequest(?:AutoMerge)?\b'
-reason = "合併只允許 lead_run 內部呼叫與 admin；agent 不自己下 gh pr merge，達成閘門後由 lead_run 合併，或上報由 admin 合併（#254）"
+pattern = '^gh\s+pr\s+merge\b|^(?:\S*/)?gh\s+api\b.*\b(?i:enqueuePullRequest|mergePullRequest|enablePullRequestAutoMerge)\b'
+reason = "合併只允許 lead_run 內部呼叫與 admin；agent 不自己下 gh pr merge，也不以 gh api graphql 呼叫 enqueuePullRequest、mergePullRequest、enablePullRequestAutoMerge 合併或排入 merge queue（不分大小寫與寫法），達成閘門後由 lead_run 合併，或上報由 admin 合併（#254、#581）"
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+pr\s+merge\b.*--(?:admin|squash|rebase)\b'
