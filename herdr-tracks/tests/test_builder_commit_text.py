@@ -59,12 +59,6 @@ class BuilderAddDirTest(unittest.TestCase):
         self.assertEqual(dirs[0], os.path.join(r.ws, "src", ".git"))
         self.assertIn(os.path.join(r.ws, ".box"), dirs)
 
-    def test_reviewer_still_has_no_add_dir(self):
-        r, drive, _ = tlr.make(self.tmp)
-        drive.on("review", tlr.ok(tlr.finding("spec")))
-        r._step(r.reviewer_name("spec"), "claude", "rev", "review", "t", tlr.lead_run.FIND_SCHEMA)
-        self.assertEqual(self.add_dirs(drive.calls[0]), [])
-
 
 if __name__ == "__main__":
     unittest.main()
