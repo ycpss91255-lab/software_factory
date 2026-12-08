@@ -125,10 +125,42 @@ class WsPolicyHooksTest(unittest.TestCase):
         self.assertFalse(r[HOOK][0], r[HOOK])
         self.assertNotIn(PATH, r)
 
-    def test_without_ws_the_global_settings_are_read(self):
+    def test_without_ws_a_global_hook_does_not_pass(self):
         r = self.no_ws_rows(self.good)
-        self.assertTrue(r[HOOK][0], r[HOOK])
+        self.assertFalse(r[HOOK][0], r[HOOK])
+        self.assertIn("workspace.ws_dir", r[HOOK][2])
+        self.assertIn("init", r[HOOK][3])
         self.assertNotIn(PATH, r)
+
+    def test_missing_ws_dir_fails_and_asks_for_init_even_with_global_hook(self):
+        self.global_(self.good)
+        missing = os.path.join(self.tmp, "nope_ws")
+        out = []
+        preflight.check_policy(lambda *r: out.append(r), {}, ws=missing, global_files=[self.glob])
+        r = {x[1]: x for x in out}
+        self.assertFalse(r[HOOK][0], r[HOOK])
+        self.assertIn(missing, r[HOOK][2])
+        self.assertIn("init", r[HOOK][3])
+        self.assertNotIn(PATH, r)
+
+    def collect_rows(self, ws_dir):
+        self.global_(self.good)
+        saved = preflight.DEFAULT_SETTINGS
+        preflight.DEFAULT_SETTINGS = (self.glob,)
+        self.addCleanup(setattr, preflight, "DEFAULT_SETTINGS", saved)
+        cfg = {"roles": {"coding": "codex"}, "workspace": {"ws_dir": ws_dir}}
+        return {r[1]: r for r in preflight.collect(cfg, run=lambda c, **k: (1, "", ""), which=lambda c: None)}
+
+    def test_collect_with_empty_ws_dir_fails_even_with_global_hook(self):
+        r = self.collect_rows("")
+        self.assertFalse(r[HOOK][0], r[HOOK])
+        self.assertIn("workspace.ws_dir", r[HOOK][2])
+
+    def test_collect_with_nonexistent_ws_dir_fails_even_with_global_hook(self):
+        missing = os.path.join(self.tmp, "nope_ws")
+        r = self.collect_rows(missing)
+        self.assertFalse(r[HOOK][0], r[HOOK])
+        self.assertIn(missing, r[HOOK][2])
 
     def test_collect_reads_the_ws_settings_not_src(self):
         self.write(self.ws, settings_json(self.good))
