@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from init_helpers import CHAIN_CFG, WsCase, complete_marker, init
 
@@ -87,6 +88,12 @@ class UseCheckContentTest(WsCase):
         rc, res, err = self.gate()
         self.assertFalse(res["outdated"], res)
         self.assertEqual(err, "")
+
+    def test_unreadable_install_source_only_warns(self):
+        with mock.patch.object(ws_harness, "entries", side_effect=OSError("source unreadable")):
+            rc, res, err = self.gate(dict(CHAIN_CFG, init={"outdated": "block"}))
+        self.assertIsNone(rc, res)
+        self.assertIn("not compared", err)
 
     def test_outdated_block_mode_blocks_on_content_drift(self):
         shutil.rmtree(self.p(APP, "tools"))
