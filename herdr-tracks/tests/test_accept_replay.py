@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
 
@@ -19,6 +20,13 @@ TEST_CALC = ("import os, sys, unittest\n"
              "class CalcTest(unittest.TestCase):\n"
              "    def test_add(self):\n"
              "        self.assertEqual(calc.add({a}, {b}), {want})\n")
+ENV_CALC = ("import os, sys, unittest\n"
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "import calc\n\n\n"
+            "class CalcTest(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual([k for k in os.environ if k.startswith(('HERDR_', 'CLAUDE'))], [])\n"
+            "        self.assertEqual(calc.add(1, 2), 3)\n")
 DISCOVER = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -p test_calc.py"
 
 
@@ -166,6 +174,21 @@ class ReplayRejectTest(unittest.TestCase):
         base = r.git("rev-parse", "HEAD")
         r.green(base)
         self.assert_rejected(r, "無法重跑", "不是本分支")
+
+
+class ReplayHermeticTest(unittest.TestCase):
+    def test_replayed_commands_do_not_see_the_callers_agent_session_variables(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", ENV_CALC, r.wt)
+        red = r.commit(red_message(DISCOVER), r.wt)
+        green = r.green(red)
+        session = {"HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_TEST_LANG_CONFIG": "/nonexistent", "CLAUDECODE": "1"}
+
+        with mock.patch.dict(os.environ, session):
+            status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
 
 
 class ReplayHeadTest(unittest.TestCase):
