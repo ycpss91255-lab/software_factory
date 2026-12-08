@@ -47,6 +47,24 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
                     self.assertNotIn(os.path.join(r.ws, ".box"), add_dirs(argv))
                     self.assertNotIn(r.wt_path, add_dirs(argv))
 
+    def test_replay_dir_holds_codex_protected_metadata_dirs_for_every_cli(self):
+        for role, axis, _ in REPLAY_ROLES:
+            for kind in KINDS:
+                with self.subTest(role=role, kind=kind):
+                    r, _ = self.step(role, axis, kind)
+                    replay = os.path.join(r.box, "replay")
+                    for name in (".git", ".agents", ".codex", ".aws"):
+                        self.assertTrue(os.path.isdir(os.path.join(replay, name)), name)
+
+    def test_replay_dir_metadata_dirs_come_back_after_removal(self):
+        r, _ = self.step("tester", "tester", "codex")
+        replay = os.path.join(r.box, "replay")
+        shutil.rmtree(replay)
+        r2, _ = self.step("tester", "tester", "codex")
+        self.assertEqual(r2.box, r.box)
+        for name in (".git", ".agents", ".codex", ".aws"):
+            self.assertTrue(os.path.isdir(os.path.join(replay, name)), name)
+
     def test_replay_roles_get_the_replay_dir_when_box_is_the_workspace_box(self):
         box = os.path.join(self.tmp, "p_ws", ".box")
         for role, axis, _ in REPLAY_ROLES:

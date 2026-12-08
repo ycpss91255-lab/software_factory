@@ -58,6 +58,7 @@ TRUST_PY = os.path.abspath(trust.__file__)
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 REPLAY_ROLES = ("review", "tester", "final_review")
 REPLAY_DIR = "replay"
+REPLAY_STABLE_DIRS = (".git", ".agents", ".codex", ".aws")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 BUILD_SCHEMA = {
@@ -515,7 +516,8 @@ class Runner:
                                        base=self.base if rec_role else None)
         elif role in REPLAY_ROLES:
             replay_dir = os.path.join(self.box, REPLAY_DIR)
-            os.makedirs(replay_dir, exist_ok=True)
+            for sub in REPLAY_STABLE_DIRS:
+                os.makedirs(os.path.join(replay_dir, sub), exist_ok=True)
             argv += ["--add-dir", replay_dir]
         st = self.settings.get(role) or {}
         if st.get("kind") not in (None, kind):
