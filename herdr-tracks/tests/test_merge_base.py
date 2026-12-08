@@ -266,5 +266,41 @@ class ScopeTest(ConflictRepo):
         self.assertFalse(self.merging())
 
 
+class ClassicRecordTest(Repo):
+    def classic_record(self, default_branch="agent"):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            if default_branch:
+                f.write(f'[workspace]\ndefault_branch = "{default_branch}"\n')
+        commit_tdd.write_record(self.ws, 582, BLD, BLD, BLD_EMAIL, self.cfg)
+
+    def test_record_without_base_merges_the_config_default_branch(self):
+        self.classic_record()
+        self.advance_base("b.txt", "b1\nb2\n")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged", text)
+        self.assertEqual(self.git(self.wt, "log", "-1", "--format=%s"),
+                         "Merge remote-tracking branch 'origin/agent' into feat/582-x")
+
+    def test_record_without_base_falls_back_to_origin_head(self):
+        self.classic_record(default_branch=None)
+        self.git(self.wt, "remote", "set-head", "origin", "agent")
+        self.advance_base("b.txt", "b1\nb2\n")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged", text)
+
+    def test_classic_builder_red_tests_are_not_locked(self):
+        self.classic_record()
+        self.advance_base("tests/test_x.py", "x = 0\nz = 2\n")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 3, text)
+        self.put(self.wt, "tests/test_x.py", "x = 1\nz = 2\n")
+        self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged", text)
+
+
 if __name__ == "__main__":
     unittest.main()
