@@ -124,6 +124,14 @@ class HarnessGateTest(WsCase):
             f.write("{bad")
         self.assert_blocked(ws_harness.CODEX_HOOKS)
 
+    def test_outdated_block_with_a_missing_harness_gives_the_init_hint_once(self):
+        complete_marker(self.ws, skill_version="0.0.1")
+        os.unlink(self.p("AGENTS.md"))
+        rc, res = use_check.gate(self.ws, dict(CHAIN_CFG, init={"outdated": "block"}), err=io.StringIO(), home=self.home,
+                                 env={}, logged_in=lambda a, h: True)
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT)
+        self.assertEqual(res["hint"].count("tdd-workflow-init"), 1, res["hint"])
+
     def test_missing_trust_records_only_warn(self):
         rc, res, err = self.gate()
         self.assertIsNone(rc, res)
