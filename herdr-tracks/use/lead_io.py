@@ -44,8 +44,23 @@ class ChecksPendingError(MergeError):
     pass
 
 
+class MergeConflictError(MergeError):
+    def __init__(self, pr, base, message):
+        super().__init__(message)
+        self.pr, self.base = pr, base
+
+
 BINDING_KEYS = ("repo", "pr", "base", "head_sha")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_STATUS_QUERY = ("query($owner:String!,$name:String!,$number:Int!,$base:String!){repository(owner:$owner,name:$name){"
+                 "mergeQueue(branch:$base){id} pullRequest(number:$number){id state headRefOid mergeable mergeStateStatus "
+                 "mergeQueueEntry{state}}}}")
+_ENQUEUE_MUTATION = ("mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha})"
+                     "{mergeQueueEntry{state}}}")
+_QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I)
+NEEDS_UPDATE_MERGEABLE = ("CONFLICTING",)
+NEEDS_UPDATE_STATES = ("DIRTY", "BEHIND")
+UNKNOWN_REREADS = 3
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
@@ -392,6 +407,89 @@ class LeadIO:
                 return
         raise GhError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
 
+    def _merge_status(self, n, base):
+        owner, _, name = self.repo.partition("/")
+        rc, out = self._gh("api", "graphql", "-f", "query=" + _STATUS_QUERY, "-f", f"owner={owner}", "-f", f"name={name}",
+                           "-F", f"number={n}", "-f", f"base={base}", check=False)
+        try:
+            data = json.loads(out) if rc == 0 else None
+        except ValueError:
+            return None
+        repo = (data.get("data") or {}).get("repository") if isinstance(data, dict) else None
+        pr = repo.get("pullRequest") if isinstance(repo, dict) else None
+        if not isinstance(pr, dict) or not pr.get("state"):
+            return None
+        entry = pr.get("mergeQueueEntry")
+        return {"id": pr.get("id"), "state": pr.get("state"), "head": pr.get("headRefOid"),
+                "mergeable": pr.get("mergeable"), "merge_state": pr.get("mergeStateStatus"),
+                "entry": (entry.get("state") or "QUEUED") if isinstance(entry, dict) else None,
+                "queue": isinstance(repo.get("mergeQueue"), dict)}
+
+    def _settled_status(self, n, base, rereads=UNKNOWN_REREADS):
+        st = self._merge_status(n, base)
+        while rereads > 0 and st and st["state"] == "OPEN" and st["mergeable"] == "UNKNOWN":
+            rereads -= 1
+            self._sleep(self.poll_s)
+            st = self._merge_status(n, base)
+        return st
+
+    @staticmethod
+    def _conflict(n, base, st):
+        if not st or st["state"] != "OPEN":
+            return None
+        if st["mergeable"] in NEEDS_UPDATE_MERGEABLE or st["merge_state"] in NEEDS_UPDATE_STATES:
+            return MergeConflictError(n, base, f"PR #{n} 與 {base} 衝突或落後（mergeable={st['mergeable'] or '未知'}、"
+                                               f"mergeStateStatus={st['merge_state'] or '未知'}），不合併、不等待；"
+                                               f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
+        return None
+
+    def _enqueue(self, n, base, pid, sha):
+        rc, out = self._gh("api", "graphql", "-f", "query=" + _ENQUEUE_MUTATION, "-f", f"id={pid}", "-f", f"sha={sha}",
+                           check=False)
+        try:
+            data = json.loads(out[out.index("{"):out.rindex("}") + 1]) if out and "{" in out and "}" in out else {}
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        entry = ((data.get("data") or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry")
+        if rc == 0 and isinstance(entry, dict):
+            return
+        errs = [str(e.get("message")) for e in data.get("errors") or [] if isinstance(e, dict) and e.get("message")]
+        conflict = self._conflict(n, base, self._merge_status(n, base))
+        if conflict:
+            raise conflict
+        why = "；".join(errs) or self._scrub(out or "")[:300] or f"結束碼 {rc}"
+        raise MergeError(f"PR #{n} 下 gh pr merge 後沒有排入 merge queue，以 GraphQL enqueuePullRequest 排入也失敗：{why[:300]}；未合併")
+
+    def _confirm_queued(self, n, base, sha, st):
+        if not st or st["state"] != "OPEN":
+            return False, 0
+        conflict = self._conflict(n, base, st)
+        if conflict:
+            raise conflict
+        if st["entry"]:
+            return True, 0
+        if st["queue"] and st["id"]:
+            self._enqueue(n, base, st["id"], sha)
+            return True, 1
+        return False, 0
+
+    def _watch_queue(self, n, base, st, queued, grace):
+        if not st or st["state"] != "OPEN":
+            return queued, grace
+        entry = st["entry"]
+        if entry and entry != "UNMERGEABLE":
+            return True, 0
+        if not entry and grace:
+            return queued, grace - 1
+        conflict = self._conflict(n, base, st)
+        if conflict:
+            raise conflict
+        if queued or entry == "UNMERGEABLE":
+            raise MergeError(f"PR #{n} 已被移出 merge queue（PR 仍為 OPEN，queue 項目 {entry or '已消失'}），未合併；"
+                             "請查看 merge queue 的檢查結果後決定重新排入或修正")
+        return queued, grace
+
     def _require_checks(self, n):
         deadline = self._clock() + self.merge_timeout
         while True:
@@ -441,6 +539,9 @@ class LeadIO:
         drift = self._drift(binding, info)
         if drift:
             raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        conflict = self._conflict(n, binding["base"], self._settled_status(n, binding["base"]))
+        if conflict:
+            raise conflict
         self._require_checks(n)
         sha = binding["head_sha"]
         rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
@@ -448,7 +549,13 @@ class LeadIO:
             drift = self._drift(binding, self._pr_view(n, check=False))
             if drift:
                 raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        st = self._merge_status(n, binding["base"])
+        if rc != 0 and not (st and (st["state"] == "MERGED" or st["entry"] or _QUEUE_MSG.search(out or ""))):
+            conflict = self._conflict(n, binding["base"], st)
+            if conflict:
+                raise conflict
             raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
+        queued, grace = self._confirm_queued(n, binding["base"], sha, st)
         deadline = self._clock() + self.merge_timeout
         while True:
             info = self._pr_view(n, check=False)
@@ -463,6 +570,8 @@ class LeadIO:
             drift = self._drift(binding, info) if state == "OPEN" else []
             if drift:
                 raise StaleVerificationError(f"PR #{n} 排入 merge queue 後變動（{'；'.join(drift)}）")
+            if state == "OPEN":
+                queued, grace = self._watch_queue(n, binding["base"], self._merge_status(n, binding["base"]), queued, grace)
             if self._clock() >= deadline:
                 raise MergeError(f"PR #{n} 等待合併逾時（{self.merge_timeout} 秒仍為 {state or '未知'}）")
             self._sleep(self.poll_s)
