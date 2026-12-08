@@ -15,6 +15,8 @@
 
 擋下時結束碼 2、說明寫到 stderr。
 
+agy 不認結束碼：`<ws>/.agents/hooks.json` 的指令帶 `--agy`（#629），hook 讀 agy 的輸入（`toolCall.name`、`toolCall.args.CommandLine`），要擋時以結束碼 0 在 stdout 輸出 `{"decision": "deny", "reason": …}`；放行時不輸出，交還 agy 預設流程（實測 `{}` 會被當成拒絕、`"allow"` 會略過 agy 的權限確認）。agy 對非 0 結束碼與輸出錯誤一律放行，所以 agy 模式在輸入壞掉、工具名稱不是 `run_command` 或判定出錯時都輸出 deny（fail-closed）。真實 agy 1.5.26 實測：缺帳號的 `gh` 指令被擋、後面串的 `touch` 沒有執行；一般指令照常執行。
+
 ## 註冊位置（`<ws>/.claude/settings.json`，#402、#622）
 init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
 

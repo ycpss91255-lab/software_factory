@@ -22,6 +22,7 @@ CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
 AGY_HOOKS = os.path.join(".agents", "hooks.json")
 AGY_HOOK_NAME = "herdr-tracks"
+AGY_FLAG = "--agy"
 HOOK_TIMEOUT_S = 30
 MANIFEST = os.path.join(".herdr-tracks", "harness.json")
 DIFF_LIMIT = 4000
@@ -51,7 +52,7 @@ def codex_hooks(ws):
 
 
 def agy_hooks(ws):
-    hooks = [{"type": "command", "command": hook_cmd(ws, h), "timeout": HOOK_TIMEOUT_S} for h in BASH_HOOKS]
+    hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in BASH_HOOKS]
     return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks}]}}
 
 
