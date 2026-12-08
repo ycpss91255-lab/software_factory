@@ -122,8 +122,8 @@ class BlockedTest(Env):
 
 class PassTest(Env):
     def test_complete_marker_passes_dry_run(self):
-        complete_marker(self.ws)
-        rc, out, err = self.run_main("--dry-run")
+        complete_marker(self.ws, home=self.home)
+        rc, out, err = self.run_main("--dry-run", env={"HOME": self.home})
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(out)["dry_run"])
         self.assertEqual(err, "")
