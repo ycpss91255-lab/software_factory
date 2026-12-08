@@ -105,6 +105,14 @@ class RunIssueConflictRoutingTest(unittest.TestCase):
         self.assertEqual(res["status"], "done")
         self.assertEqual(len(merges(r)), 1)
 
+    def test_fix_round_names_the_permitted_merge_command_and_the_blocked_path_for_real_conflicts(self):
+        io, r, fixes, _ = team([view(), view(), view(state="MERGED")], [PILOT_A, status(), status(state="MERGED")])
+        lead.run_issue(7, io)
+        fb = fixes[0]
+        self.assertIn("git merge --no-edit origin/agent", fb)
+        self.assertIn("blocked_real", fb)
+        self.assertIn("commit_tdd", fb)
+
     def test_conflict_that_persists_escalates_after_the_failure_limit(self):
         io, r, fixes, comments = team([view()], [PILOT_A])
         res = lead.run_issue(7, io, max_failures=3)
