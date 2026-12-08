@@ -1,6 +1,6 @@
 # skill 裝在 repo（#388）
 
-> #622 起，init 的 `ws-harness` 項目把兩個 skill 裝在 `<ws>/.agents/skills`（`<ws>/.claude/skills` 連結到它），不再放進目標 repo，也不對目標 repo 開 PR；目標 repo 的位置由 init 題目 `target-repo` 記錄。細節見 `init-settings.md`「ws 層 harness 與目標 repo（#622）」。下面「其他目標 repo：init 以 PR 放入」的 `init_skills.py` 是舊做法，保留給仍要把 skill commit 進 repo 的情況。
+> #622 起，init 的 `ws-harness` 項目把兩個 skill 裝在 `<ws>/.agents/skills`（`<ws>/.claude/skills` 連結到它），不再放進目標 repo，也不對目標 repo 開 PR；目標 repo 的位置由 init 題目 `target-repo` 記錄。細節見 `init-settings.md`「ws 層 harness 與目標 repo（#622）」。
 
 兩個 skill 的實際檔案由 init 複製到 `<ws>/.agents/skills/`（跨 agent 共用位置，#382 owner 決定），**不安裝到全域 `~/.claude/skills/`**。`<ws>/.claude/skills` 是指向 `.agents/skills` 的相對連結，讓從 `<ws>` 啟動的 Claude Code 讀得到；worker 由 herdr_drive 以 `--add-dir <ws>` 載入（#623）。
 
@@ -15,16 +15,9 @@
 
 software_factory 視同一般目標 repo（#621 決定）：skill 的**原始碼**在 repo 根的 `skills/<名稱>/`（產品路徑，不是 CLI 會自動載入的位置），init 從這裡複製到 `<ws>/.agents/skills`。repo 不放 `.agents/skills`、`.claude/skills` 或註冊 hook 的 `.claude/settings.json`，避免在 worktree 中與 `<ws>` 安裝的版本同名重複載入（#621 第 10 點）。改了 skill 原始碼要重跑 init 才會更新 `<ws>` 的版本；`tests/test_skill_source_dir.py` 檢查原始碼位置與 init 的安裝來源。
 
-## 其他目標 repo：init 以 PR 放入
+## 其他目標 repo
 
-目標 repo 不是 software_factory 時，用 `init/init_skills.py` 把兩個 skill 複製到目標 repo 的 `.agents/skills/<名稱>/`，並建立 `.claude/skills` → `../.agents/skills` 的連結，再以 PR 送出：
-
-1. 預覽（dry-run，預設，不寫任何東西）：`python3 -I <clone>/herdr-tracks/init/init_skills.py --target <ws>/src`，列出每個檔是缺少、相同或內容不同，以及 `.claude/skills` 連結的狀態（缺少、已正確、或已存在但不是這個連結）。
-2. 使用者同意才加 `--apply`：只寫缺少的檔（保留執行權限），已存在的檔不覆蓋；`.claude/skills` 不存在才建立連結，已存在的（例如目標 repo 自己的 skill 資料夾）不動，列為衝突由使用者處理；目標在預設分支時另建 worktree 與分支 `chore/herdr-tracks-skills`（`<ws>/worktree/init/herdr-tracks-skills/`），`--branch` 指到預設分支或分支已存在一律拒絕。
-3. 工具不 commit、不 push、不開 PR，只印下一步：檢查變更、用 commit 範本 commit、以 builder 帳號 push、`body_lint.py pr` 通過後開 PR。
-4. 目標是 software_factory（含 `herdr-tracks/VERSION`）時不寫入，只檢查舊佈局（有誤結束碼 1）；#648 起 SF 的 repo 不再有這個佈局，不要對 SF 執行本工具。
-
-skill 更新後重跑同一步驟：只會補上新增的檔，內容不同的檔列出來由使用者決定（不覆蓋）。
+目標 repo 不是 software_factory 時做法相同：由 init 的 `ws-harness` 項目把兩個 skill 裝在 `<ws>/.agents/skills`，不寫進目標 repo、不對目標 repo 開 PR。舊的「以 PR 把 skill 放進目標 repo」工具已移除（#653），不要把 harness commit 進目標 repo；skill 更新後重跑 init 的 `ws-harness` 項目即可。
 
 ## 全域不得有同名 skill
 
