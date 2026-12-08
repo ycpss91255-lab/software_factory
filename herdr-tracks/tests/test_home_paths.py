@@ -129,3 +129,9 @@ class HomePathTest(unittest.TestCase):
     def test_fstring_str_conversion(self):
         source = 'p = f"{\'~/\'!s}.claude"\nq = f"{\'~\'!s}/{\'.codex\'!s}"\nr = f"{config.home!s}/.claude"'
         self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_shell_literal_quote_inside_other_quotes(self):
+        source = '''echo "/ho'me/x"\necho '/ho"me/x'\ncat ~/".claude"/x\ncat ~/'.claude'/x\ncat "/ho"'me'/x'''
+        for suffix in ("", ".agent"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.scan(source, suffix), [3, 4, 5])
