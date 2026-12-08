@@ -159,7 +159,8 @@ def account_problems(cfg, logged_in=None):
 
 
 def global_skill_hint(bad):
-    cmds = "; ".join(f"rm -r {p}" for p in bad)
+    import skill_links
+    cmds = "; ".join(f"rm -r {skill_links.quote_path(p)}" for p in bad)
     return ("A personal (global) skill takes precedence over the repo skill and is not fixed by rerunning the setup; "
             f"ask the user to confirm there are no custom files inside and remove it: {cmds} "
             "(the preflight never deletes it)")
