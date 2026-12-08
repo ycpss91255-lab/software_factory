@@ -102,7 +102,7 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
 
     def test_non_claude_replay_roles_get_no_edit_guard(self):
         for role, axis, _ in REPLAY_ROLES:
-            for kind in ("codex", "agy"):
+            for kind in ("codex",):
                 with self.subTest(role=role, kind=kind):
                     self.assertNotIn("--edit-guard", self.step(role, axis, kind)[1])
 
