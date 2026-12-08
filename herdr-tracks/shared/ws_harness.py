@@ -1,6 +1,9 @@
+import difflib
+import hashlib
 import json
 import os
 import shlex
+import stat
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +21,8 @@ CODEX_HOOKS = os.path.join(".codex", "hooks.json")
 AGY_HOOKS = os.path.join(".agents", "hooks.json")
 AGY_HOOK_NAME = "herdr-tracks"
 HOOK_TIMEOUT_S = 30
+MANIFEST = os.path.join(".herdr-tracks", "harness.json")
+DIFF_LIMIT = 4000
 CODEX_MARKERS = 'project_root_markers=[".herdr-tracks"]'
 
 
@@ -107,11 +112,68 @@ def state_of(ws, rel, kind, want):
     return "ok" if have == want else "differs"
 
 
-def inspect(ws):
-    rows = [(rel, kind, want, state_of(ws, rel, kind, want)) for rel, kind, want in entries(ws)]
-    conflicts = [rel for rel, kind, _, st in rows if st == "differs" and kind != "app"]
-    todo = [(rel, kind, want) for rel, kind, want, st in rows if st == "missing" or (st == "differs" and kind == "app")]
-    return conflicts, todo
+def digest(text):
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_manifest(ws):
+    try:
+        with open(os.path.join(ws, MANIFEST), encoding="utf-8") as f:
+            files = json.load(f).get("files")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return files if isinstance(files, dict) else {}
+
+
+def _mode(path):
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def _record(ws, rel):
+    p = os.path.join(ws, rel)
+    return {"sha256": digest(_read(p)), "mode": _mode(p)}
+
+
+def _untouched(ws, rel, rec):
+    if not isinstance(rec, dict):
+        return False
+    try:
+        return _record(ws, rel) == {"sha256": rec.get("sha256"), "mode": rec.get("mode")}
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _diff(ws, rel, want):
+    try:
+        have = _read(os.path.join(ws, rel))
+    except (OSError, UnicodeDecodeError):
+        return ""
+    text = "".join(difflib.unified_diff(have.splitlines(True), want.splitlines(True), f"a/{rel}", f"b/{rel}"))
+    return text[:DIFF_LIMIT]
+
+
+def inspect(ws, with_diff=False):
+    man = load_manifest(ws)
+    conflicts, todo, diffs = [], [], []
+    for rel, kind, want in entries(ws):
+        st = state_of(ws, rel, kind, want)
+        if st == "missing" or (st == "differs" and kind == "app"):
+            todo.append((rel, kind, want))
+        elif st == "differs" and kind == "file" and _untouched(ws, rel, man.get(rel)):
+            todo.append((rel, "update", want))
+        elif st == "differs":
+            conflicts.append(rel)
+            if with_diff and kind == "file":
+                diffs.append(_diff(ws, rel, want))
+        elif kind == "file" and not _untouched(ws, rel, man.get(rel)):
+            todo.append((rel, "record", want))
+    return (conflicts, todo, "".join(diffs)) if with_diff else (conflicts, todo)
+
+
+def manifest_text(ws):
+    files = {rel: _record(ws, rel) for rel, kind, want in entries(ws)
+             if kind == "file" and state_of(ws, rel, kind, want) == "ok"}
+    return json_text({"files": files})
 
 
 def codex_hook_keys(ws):
