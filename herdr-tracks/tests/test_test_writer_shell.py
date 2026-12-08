@@ -171,13 +171,18 @@ class RemoteGuardStartTest(unittest.TestCase):
                                      cwd="C:/w", workspace="w1", model=None, effort=None, edit_guard=self.CMD,
                                      shell_guard=self.CMD, box=box, remote_home="C:/U", remote_box="herdr_box")
 
+    @staticmethod
+    def remote_hook(cmd, stdin=None, timeout=None):
+        blocked = stdin is not None and json.loads(stdin).get("tool_name") == "Write"
+        return subprocess.CompletedProcess(["ssh", cmd], 2 if blocked else 0, "", "")
+
     def ensure(self, a, scp):
         calls = []
         with mock.patch.object(hd, "MACHINE", "Win"), \
                 mock.patch.object(hd, "agent_status", return_value=None), \
                 mock.patch.object(hd, "herdr", side_effect=lambda *x, **k: calls.append(x) or {}), \
                 mock.patch.object(hd, "scp_put", side_effect=scp), \
-                mock.patch.object(hd, "ssh_run"), \
+                mock.patch.object(hd, "ssh_run", side_effect=self.remote_hook), \
                 mock.patch.object(hd.time, "sleep"):
             hd.ensure_agent(a)
         return calls
