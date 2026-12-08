@@ -159,5 +159,38 @@ class EnqueueFallbackTest(unittest.TestCase):
         self.assertEqual(enq, [])
 
 
+OPEN_VIEWS = [view()] * 3
+
+
+class QueueRemovalTest(unittest.TestCase):
+    def test_entry_that_disappears_while_the_pr_stays_open_is_reported_before_the_timeout(self):
+        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status()])
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7, BIND)
+        self.assertNotIn("逾時", str(cm.exception))
+        self.assertIn("移出 merge queue", str(cm.exception))
+        self.assertNotIsInstance(cm.exception, lead_io.ClosedUnmergedError)
+        self.assertEqual(enq, [])
+
+    def test_unmergeable_entry_is_reported_as_queue_failure(self):
+        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), status(entry="UNMERGEABLE")])
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7, BIND)
+        self.assertNotIn("逾時", str(cm.exception))
+        self.assertIn("UNMERGEABLE", str(cm.exception))
+
+    def test_removed_because_of_a_new_conflict_goes_to_the_merge_base_fix_path(self):
+        io, r, enq = with_graphql(io_for(OPEN_VIEWS), [status(), status(entry="QUEUED"), PILOT_A])
+        with self.assertRaises(lead_io.MergeError) as cm:
+            io.merge(7, BIND)
+        self.assertEqual(type(cm.exception).__name__, "MergeConflictError")
+
+    def test_entry_not_yet_visible_right_after_enqueue_gets_one_poll_of_grace(self):
+        io, r, enq = with_graphql(io_for([view(), view(), view(), view(state="MERGED")]),
+                                  [status(), status(), status(), status(entry="QUEUED")])
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(len(enq), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
