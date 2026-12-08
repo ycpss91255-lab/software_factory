@@ -151,6 +151,15 @@ class AccountHintTest(WsCase):
         self.assertIn("/cfg/c.toml", hint)
         self.assert_not_pointing_to_init(res)
 
+    def test_outdated_warn_and_missing_accounts_hint_covers_both(self):
+        complete_marker(self.ws, skill_version="0.0.1")
+        cfg = {"init": {"outdated": "warn"}, **chain_cfg(drop=("acceptance",))}
+        rc, res = self.gate(cfg)
+        self.assertEqual(rc, use_check.USE_BLOCKED_EXIT)
+        self.assertTrue(res["outdated"])
+        self.assertIn("[forge.accounts]", res["hint"])
+        self.assertIn("init.py --ws " + self.ws, res["hint"])
+
     def test_shared_or_logged_out_accounts_do_not_point_to_init(self):
         complete_marker(self.ws)
         for cfg, logged_in in ((chain_cfg(acceptance="bld"), None), (chain_cfg(), lambda acct, host: acct != "fin")):

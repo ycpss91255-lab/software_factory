@@ -158,30 +158,54 @@ def account_problems(cfg, logged_in=None):
     return problems
 
 
+def global_skill_hint(bad):
+    import skill_links
+    cmds = "; ".join(f"rm -r {skill_links.quote_path(p)}" for p in bad)
+    return ("A personal (global) skill takes precedence over the repo skill and is not fixed by rerunning the setup; "
+            f"ask the user to confirm there are no custom files inside and remove it: {cmds} "
+            "(the preflight never deletes it)")
+
+
 def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
     res = check(ws, outdated_mode(cfg), config)
+    init_blocked = res["blocked"]
+    init_hint = res["hint"]
+    hints = [init_hint] if (init_blocked or res["outdated"]) and init_hint else []
     import skill_links
     home = home or os.path.expanduser("~")
     bad = ["~" + p[len(home):] if p.startswith(home + os.sep) else p for p in skill_links.global_conflicts(home, env)]
     if bad:
-        res["problems"].append(f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
-                               "ask the user to remove it (rm -r); the preflight never deletes it")
+        prob = (f"A personal (global) skill has the same name as a repo skill and takes precedence over it: {', '.join(bad)}; "
+                "ask the user to remove it (rm -r); the preflight never deletes it")
+        res["global_skill_problems"] = [prob]
+        res["problems"].append(prob)
+        hints.append(global_skill_hint(bad))
         res["blocked"], res["ok"] = True, False
-    init_hint = res["hint"]
     accounts = account_problems(cfg, logged_in)
     if accounts:
         res["account_problems"] = accounts
         res["problems"] += accounts
-        res["hint"] = " ".join(h for h in (init_hint, accounts_hint(cfg, config)) if h)
+        hints.append(accounts_hint(cfg, config))
         res["blocked"], res["ok"] = True, False
+    if res["blocked"]:
+        res["hint"] = " ".join(hints)
     for w in res["warnings"]:
         print(f"Warning: {w}. {init_hint}", file=err or sys.stderr)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res
 
 
 def blocked_payload(res):
-    only_accounts = bool(res.get("account_problems")) and res["problems"] == res["account_problems"]
-    prefix = "account settings are incomplete" if only_accounts else "init is not finished"
+    gprobs = res.get("global_skill_problems") or []
+    aprobs = res.get("account_problems") or []
+    has_init = len(res["problems"]) > len(gprobs) + len(aprobs)
+    parts = []
+    if has_init:
+        parts.append("init is not finished")
+    if gprobs:
+        parts.append("personal (global) skill conflicts with a repo skill")
+    if aprobs:
+        parts.append("account settings are incomplete")
+    prefix = "; ".join(parts) or "init is not finished"
     return {"status": "init-incomplete", "error": prefix + "; not starting the issue team: " + "; ".join(res["problems"]),
             "missing": res["missing"], "problems": res["problems"], "hint": res["hint"]}
 

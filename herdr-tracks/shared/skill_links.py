@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import shlex
 
 SKILLS = ("tdd-workflow", "tdd-workflow-init")
 SOURCE_DIR = os.path.join(".agents", "skills")
@@ -43,3 +44,9 @@ def personal_skills_dir(home, env=None):
 def global_conflicts(home, env=None):
     d = personal_skills_dir(home, env)
     return [os.path.join(d, n) for n in SKILLS if os.path.lexists(os.path.join(d, n))]
+
+
+def quote_path(path):
+    if path.startswith("~/"):
+        return "~/" + shlex.quote(path[2:])
+    return shlex.quote(path)

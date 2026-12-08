@@ -1,8 +1,10 @@
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _paths  # noqa: F401
 import isolation  # noqa: E402
@@ -78,6 +80,48 @@ def names(rows, ok):
 
 
 class PreflightTest(unittest.TestCase):
+    def test_global_skill_lists_precedence_and_removal(self):
+        skill = "~/.claude/skills/tdd-workflow"
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, skill[2:]))
+            with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": ""}):
+                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+
+        (ok, _, detail, fix), = [row for row in rows if not row[0]]
+        self.assertFalse(ok)
+        self.assertIn(skill, detail)
+        self.assertIn("蓋過 repo", detail)
+        self.assertIn(f"rm -r {skill}", fix)
+
+    def test_global_skill_removal_keeps_config_dir_with_spaces_as_one_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            config_dir = os.path.join(tmp, "cfg dir")
+            skill = os.path.join(config_dir, "skills", "tdd-workflow")
+            os.makedirs(home)
+            os.makedirs(skill)
+            with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": config_dir}):
+                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+
+        (_, _, detail, fix), = [row for row in rows if not row[0]]
+        self.assertIn(skill, detail)
+        _, command_start, command_path = fix.partition("rm -r ")
+        self.assertEqual(command_start, "rm -r ")
+        self.assertEqual(shlex.split(command_start + command_path), ["rm", "-r", skill])
+
+    def test_global_skill_removal_keeps_tilde_unquoted_for_config_dir_with_spaces_under_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            config_dir = os.path.join(home, "cfg dir")
+            os.makedirs(os.path.join(config_dir, "skills", "tdd-workflow"))
+            with mock.patch.dict(os.environ, {"HOME": home, "CLAUDE_CONFIG_DIR": config_dir}):
+                rows = preflight.collect(CFG, run=fake_run(), which=lambda cli: "/bin/" + cli)
+
+        (_, _, _, fix), = [row for row in rows if not row[0]]
+        self.assertIn("rm -r ~/", fix)
+        _, _, after = fix.partition("rm -r ")
+        self.assertEqual(shlex.split(after)[0], "~/cfg dir/skills/tdd-workflow")
+
     def test_all_pass_local(self):
         rows = preflight.collect(CFG, run=fake_run(), which=lambda c: "/bin/" + c)
         self.assertEqual(names(rows, False), [])
