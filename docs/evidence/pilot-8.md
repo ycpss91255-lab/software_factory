@@ -35,9 +35,15 @@ coordinator 派工 → issue lead 帶 builder／寫測試 tester／驗收 tester
 
 進行中；完成後補上。
 
-### C：#396（bug）
+### C：#396（bug，只有全域同名 skill 時錯誤訊息誤寫為 init 未完成）
 
-進行中；完成後補上。
+- PR：#574，builder 帳號開立；合併 commit `c41e776`（2026-12-08T02:56:51Z，merge commit，由 lead 帳號合併），issue 關閉。
+- 紅燈：寫測試的 tester 提交 `238b4d6`、`67900a1`、`278a6e6`、`f2e3395`、`b34ff29`、`c1a7e4d`、`8e8edb6`、`6701435`、`67cf7d7`。
+- 綠燈：builder 提交 `e9c7cdc`、`55c98f4`、`9ffb4cf`、`26494e5`，以 `Red:` 對應紅燈。
+- 補紅燈證據而不改寫歷史：審查發現 `e9c7cdc` 的錯誤前綴修正沒有對應紅燈，coordinator 決定分兩輪處理：builder 先以 `b375655` 還原該修改，tester 補紅燈 `6701435`、`67cf7d7`，builder 再以 `26494e5` 重新套用並引用 `Red:`。
+- 審查 3 輪，每輪以全新 reviewer／tester agent 啟動，review 綁定 head：`e9c7cdc` → `55c98f4` → `26494e5`。
+- 最終交接：[issuecomment-7504141891](https://github.com/ycpss91255-lab/software_factory/issues/396#issuecomment-7504141891)；清理結果：[issuecomment-7504141414](https://github.com/ycpss91255-lab/software_factory/issues/396#issuecomment-7504141414)。
+- 核准紀錄 76 次：批准 74、拒絕 2（superseded）、上報 0。
 
 ## 實跑中發現並修正的缺陷
 
