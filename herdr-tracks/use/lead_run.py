@@ -606,7 +606,7 @@ class Runner:
                  "--role", role, "--worktree", self.wt_path, "--box", self.box, "--ws", self.ws, "--agent", name]
         if self.policy_file:
             parts += ["--policy", self.policy_file]
-        if self.repo:
+        if getattr(self, "repo", None):
             parts += ["--repo", self.repo]
         return " ".join(shlex.quote(x) for x in parts)
 
