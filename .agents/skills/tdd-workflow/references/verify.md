@@ -20,7 +20,10 @@ python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> -
 - 只讀 `--worktree` 所在 repo，不檢出、不改 HEAD、不動 worktree 清單；給 `--head` 時分支不等於它就拒絕。
 - 在 `<box>` 下建拋棄式快照（`git clone --shared --no-checkout`，物件經 alternates 共用，依賴 git 的測試照常可跑），跑完刪除，失敗或例外也刪。
 - 對 `<基底>..<分支>` 內每個綠 commit 的每一行 `Red:`，以紅 commit「指令」段的指令在紅、綠各跑一次：紅須非 0、綠須為 0。指令只接受 `[PYTHONDONTWRITEBYTECODE=1] python3 [-I] -m unittest|pytest …`（可帶 `cd <相對目錄> &&`、`TMPDIR=…`（改用快照內暫存）與結尾 `2>&1`、`| tail …`；多行逐行執行，略過括號說明），以 argv 執行、不經 shell、不帶 token。
-- 逐組印出 `紅 <SHA> 綠 <SHA>：通過／不通過`、指令、紅綠退出碼與輸出末行；結束碼 `0` 全部通過、`1` 有不通過。其他形狀的指令、`Red:` 不在本分支之前、範圍內沒有紅綠對都印出原因並判不通過；reviewer 照實回報「無法重跑」，不改用其他方式。
+- 重跑指令以封閉環境執行（#594）：只保留 `PATH`、`HOME`、`LANG`、`LANGUAGE`、`LC_*`、`TZ`、`USER`、`LOGNAME`、`TERM`，加上指令的 `PYTHONDONTWRITEBYTECODE` 與快照內 `TMPDIR`；呼叫者的 `HERDR_*`、`CLAUDE*` 等 session 變數一律不帶，結果不受 reviewer 的 agent 環境、也不受該提交是否已有 #556 影響。
+- 縮小到紅 commit 的測試（#594）：`unittest discover` 指令沒有 `-k` 時，改跑紅 commit 改到的測試方法（`-p <檔名> -k '*.<類別>.<方法>'`，紅綠兩端同一組），以「實跑：」印出；找不到改到的測試方法、或是 pytest 等其他形狀時照原指令。重跑驗證的是「這組紅燈測試在紅失敗、在綠通過」，分支上紅綠交錯也能逐組判讀；全套是否全綠由一鍵驗收與 CI 把關。
+- 逐組印出 `紅 <SHA> 綠 <SHA>：通過／不通過`、指令（與實跑指令）、紅綠各自的退出碼、`結果：`（從完整輸出擷取 `Ran N tests`、`OK`／`FAILED (...)`）與非空的輸出末 20 行；結束碼 `0` 全部通過、`1` 有不通過。
+- 紅燈原因（#594）：紅 commit「失敗輸出摘要」列出 `test_*` 名稱時，在紅端完整輸出找 `FAIL:`／`ERROR: <名稱>`（pytest 為 `FAILED …::<名稱>`），至少一個出現印「符合」並列出未出現者，一個都沒出現印「不符」並判該組不通過；沒列名稱印「未比對」，不影響判定。其他形狀的指令、`Red:` 不在本分支之前、範圍內沒有紅綠對都印出原因並判不通過；reviewer 照實回報「無法重跑」，不改用其他方式。
 
 有權限的驗收者可明確指定 GitHub 帳號後驗收 PR。Builder 依操作政策執行本機測試。
 

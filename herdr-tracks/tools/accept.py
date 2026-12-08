@@ -2,6 +2,8 @@
 __doc__ = """檢出目標提交並執行驗收。"""
 
 import argparse
+import ast
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -23,14 +25,29 @@ COMMIT_PRIVACY = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
 COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
+SUMMARY_SECTION = re.compile(r"^失敗輸出摘要[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
+SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
+                  "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 REPLAY_TIMEOUT = 1800
+REPLAY_TAIL = 20
+RESULT_LINE = re.compile(r"^(Ran \d+ tests? in .*|OK\b.*|FAILED\b.*|NO TESTS RAN\b.*|=+ .*\d+ (?:passed|failed|error).* =+)$",
+                         re.M)
+REPLAY_ENV_KEEP = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME", "TERM"}
 
 
-def run_command(cmd, cwd=ROOT, extra=None, merge=False, timeout=None):
-    env = os.environ.copy()
+def replay_env(extra):
+    env = {k: v for k, v in os.environ.items() if k in REPLAY_ENV_KEEP or k.startswith("LC_")}
+    env.update(extra)
+    return env
+
+
+def run_command(cmd, cwd=ROOT, extra=None, merge=False, timeout=None, hermetic=False):
+    env = replay_env({}) if hermetic else os.environ.copy()
     if cmd[0] == "gh":
         if not env.get("GH_TOKEN"):
             raise ValueError("驗收 PR 須透過 GH_TOKEN 指定帳號")
@@ -191,6 +208,80 @@ def replay_commands(message):
     return [(line, parse_replay_line(line)) for line in commands]
 
 
+def changed_lines(repo, red, where):
+    diff = git_in(repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{red}^", red, "--", where)
+    lines, path = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+            continue
+        hunk = HUNK.match(line)
+        if hunk and path:
+            start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            lines.setdefault(path, set()).update(range(start, start + max(count, 1)))
+    return lines
+
+
+def changed_tests(repo, red, path, touched):
+    try:
+        tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
+    except (ValueError, SyntaxError):
+        return []
+    return [f"*.{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
+            for item in node.body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
+            and touched & set(range(item.lineno, item.end_lineno + 1))]
+
+
+def discover_options(argv):
+    if argv[2:5] != ["-m", "unittest", "discover"]:
+        return None
+    opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok in DISCOVER_VALUE:
+            if i + 1 >= len(toks):
+                return None
+            opts[DISCOVER_VALUE[tok]] = toks[i + 1]
+            if DISCOVER_VALUE[tok] != "pattern":
+                keep += toks[i:i + 2]
+            i += 2
+            continue
+        if not tok.startswith("-"):
+            positional.append(tok)
+        keep.append(tok)
+        i += 1
+    if "k" in opts or len(positional) > 1:
+        return None
+    opts.setdefault("start", positional[0] if positional else ".")
+    return opts, keep
+
+
+def shown(where, env, argv):
+    words = [f"{key}={value}" for key, value in env.items()] + ["python3", *argv[1:]]
+    return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
+
+
+def narrow(repo, red, commands):
+    runs = []
+    for _, (where, env, argv) in commands:
+        found = discover_options(argv)
+        narrowed = []
+        if found:
+            opts, keep = found
+            start = os.path.normpath(os.path.join(where or ".", opts["start"]))
+            for path, touched in sorted(changed_lines(repo, red, start).items()):
+                base = os.path.basename(path)
+                if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
+                    continue
+                names = changed_tests(repo, red, path, touched)
+                if names:
+                    ks = [part for name in names for part in ("-k", name)]
+                    narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
+        runs += narrowed or [(where, env, argv)]
+    return [(shown(*run), run) for run in runs]
+
+
 def replay_pairs(repo, base, target):
     commits = git_in(repo, "rev-list", "--reverse", f"{base}..{target}").split()
     pairs = []
@@ -207,22 +298,42 @@ def replay_pairs(repo, base, target):
 def run_at(clone, tmp, sha, commands):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
-    code, last = 0, ""
+    code, outputs = 0, []
     for _, (where, env, argv) in commands:
         try:
             result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
-                                 merge=True, timeout=REPLAY_TIMEOUT)
-            out = [line for line in result.stdout.splitlines() if line.strip()]
-            line_code, line_last = result.returncode, (out[-1].strip() if out else "")
+                                 merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
+            line_code, output = result.returncode, result.stdout
         except subprocess.TimeoutExpired:
-            line_code, line_last = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
+            line_code, output = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
         except OSError as exc:
-            line_code, line_last = -1, f"無法執行：{exc.strerror or exc}"
-        if not last or (line_code and not code):
-            last = line_last
+            line_code, output = -1, f"無法執行：{exc.strerror or exc}"
+        outputs.append(output)
         if line_code and not code:
             code = line_code
-    return code, last
+    return code, "\n".join(outputs)
+
+
+def red_reason(message, output):
+    found = SUMMARY_SECTION.search(message)
+    names = list(dict.fromkeys(SUMMARY_NAME.findall(found.group(1)))) if found else []
+    if not names:
+        return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
+    seen = [name for name in names if re.search(
+        rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
+    missing = [name for name in names if name not in seen]
+    if not seen:
+        return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 FAIL／ERROR 出現在紅燈輸出）"
+    return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
+
+
+def show_side(side, code, output):
+    results = "；".join(line.strip() for line in RESULT_LINE.findall(output))
+    print(f"  {side} 退出碼 {code}")
+    print(f"    結果：{results or '輸出沒有 unittest／pytest 結果行'}")
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    for line in lines[-REPLAY_TAIL:]:
+        print(f"    | {line}")
 
 
 def replay(args):
@@ -251,24 +362,30 @@ def replay(args):
             try:
                 if not ordered:
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
-                commands = replay_commands(git_in(repo, "log", "-1", "--format=%B", red))
+                message = git_in(repo, "log", "-1", "--format=%B", red)
+                commands = replay_commands(message)
+                runs = narrow(repo, red, commands)
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
             for sha in (red, green):
-                key = (sha, tuple(line for line, _ in commands))
+                key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
-                    cache[key] = run_at(clone, tmp, sha, commands)
+                    cache[key] = run_at(clone, tmp, sha, runs)
                 results.append(cache[key])
-            (red_code, red_last), (green_code, green_last) = results
-            passed = red_code != 0 and green_code == 0
+            (red_code, red_out), (green_code, green_out) = results
+            matched, reason = red_reason(message, red_out)
+            passed = red_code != 0 and green_code == 0 and matched
             failed += not passed
             print(f"{head}：{'通過' if passed else '不通過'}")
             print(f"  指令：{' ; '.join(line for line, _ in commands)}")
-            print(f"  紅 退出碼 {red_code}：{red_last}")
-            print(f"  綠 退出碼 {green_code}：{green_last}")
+            if [run for _, run in runs] != [run for _, run in commands]:
+                print(f"  實跑：{' ; '.join(line for line, _ in runs)}")
+            show_side("紅", red_code, red_out)
+            print(f"  紅燈原因：{reason}")
+            show_side("綠", green_code, green_out)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
     if failed:
