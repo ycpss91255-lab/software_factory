@@ -85,16 +85,6 @@ class HarnessGateTest(WsCase):
         os.symlink(self.p(".agents", "skills"), os.path.join(self.src, ".claude", "skills"))
         self.assert_blocked(os.path.join(".claude", "skills"))
 
-    def test_software_factory_target_is_exempt_from_the_in_repo_check(self):
-        os.makedirs(os.path.join(self.src, "herdr-tracks"))
-        with open(os.path.join(self.src, "herdr-tracks", "VERSION"), "w") as f:
-            f.write("0.0.0\n")
-        d = os.path.join(self.src, ".agents", "skills", "tdd-workflow")
-        os.makedirs(d)
-        open(os.path.join(d, "SKILL.md"), "w").close()
-        rc, res, _ = self.gate()
-        self.assertIsNone(rc, res)
-
     def sf_target(self):
         os.makedirs(os.path.join(self.src, "herdr-tracks"))
         with open(os.path.join(self.src, "herdr-tracks", "VERSION"), "w") as f:
