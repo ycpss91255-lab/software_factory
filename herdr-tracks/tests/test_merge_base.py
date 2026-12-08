@@ -122,5 +122,56 @@ class CleanMergeTest(Repo):
                 self.assertEqual(res["status"], "refused")
 
 
+class ConflictTest(Repo):
+    def setUp(self):
+        super().setUp()
+        self.put(self.wt, "a.txt", "a1\nours\na3\n")
+        self.commit(self.wt, "feat(x): b（#582）\n\nRed: abc1234\n")
+        self.advance_base("a.txt", "a1\ntheirs\na3\n")
+        self.before = self.head()
+
+    def test_conflict_exits_3_listing_the_files_and_leaves_the_merge_in_progress(self):
+        rc, res, text = self.main()
+        self.assertEqual(rc, 3, text)
+        self.assertEqual(rc, merge_base.EXIT_CONFLICT)
+        self.assertEqual(res["status"], "conflicts", text)
+        self.assertEqual(res["files"], ["a.txt"])
+        self.assertIn("git add", res["next"])
+        self.assertTrue(self.merging())
+        self.assertEqual(self.head(), self.before)
+
+    def test_unresolved_rerun_still_exits_3_without_committing(self):
+        self.main()
+        rc, res, text = self.main()
+        self.assertEqual(rc, 3, text)
+        self.assertEqual(res["files"], ["a.txt"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_resolved_and_added_rerun_commits_the_merge(self):
+        self.main()
+        self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+        self.git(self.wt, "add", "a.txt")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged", text)
+        self.assertEqual(self.parents(), [self.before, self.git(self.wt, "rev-parse", "origin/agent")])
+        self.assertEqual(self.git(self.wt, "log", "-1", "--format=%s"),
+                         "Merge remote-tracking branch 'origin/agent' into feat/582-x")
+        self.assertFalse(self.merging())
+
+    def test_conflict_markers_left_in_a_resolved_file_are_refused(self):
+        self.main()
+        with open(os.path.join(self.wt, "a.txt"), encoding="utf-8") as f:
+            self.assertIn("<<<<<<< ", f.read())
+        self.git(self.wt, "add", "a.txt")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn("a.txt", res["reason"])
+        self.assertIn("衝突標記", res["reason"])
+        self.assertEqual(self.head(), self.before)
+        self.assertTrue(self.merging())
+
+
 if __name__ == "__main__":
     unittest.main()
