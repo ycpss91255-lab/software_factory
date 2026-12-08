@@ -95,6 +95,34 @@ class HarnessGateTest(WsCase):
         rc, res, _ = self.gate()
         self.assertIsNone(rc, res)
 
+    def sf_target(self):
+        os.makedirs(os.path.join(self.src, "herdr-tracks"))
+        with open(os.path.join(self.src, "herdr-tracks", "VERSION"), "w") as f:
+            f.write("0.0.0\n")
+        d = os.path.join(self.src, "skills", "tdd-workflow")
+        os.makedirs(d)
+        open(os.path.join(d, "SKILL.md"), "w").close()
+
+    def test_software_factory_target_without_harness_passes(self):
+        self.sf_target()
+        rc, res, _ = self.gate()
+        self.assertIsNone(rc, res)
+
+    def test_software_factory_target_with_skill_in_agents_dir_blocks(self):
+        self.sf_target()
+        d = os.path.join(self.src, ".agents", "skills", "tdd-workflow")
+        os.makedirs(d)
+        open(os.path.join(d, "SKILL.md"), "w").close()
+        self.assert_blocked(os.path.join(".agents", "skills", "tdd-workflow"))
+
+    def test_software_factory_target_with_repo_hook_blocks(self):
+        self.sf_target()
+        os.makedirs(os.path.join(self.src, ".claude"))
+        with open(os.path.join(self.src, ".claude", "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command", "command": 'python3 -I "$CLAUDE_PROJECT_DIR"/herdr-tracks/hooks/gh_explicit_account.py'}]}]}}, f)
+        self.assert_blocked(os.path.join(".claude", "settings.json"))
+
     def test_hook_using_claude_project_dir_blocks(self):
         for rel in (ws_harness.CLAUDE_SETTINGS, ws_harness.CODEX_HOOKS):
             with self.subTest(rel=rel):
