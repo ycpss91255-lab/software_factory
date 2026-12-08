@@ -61,8 +61,8 @@ def constant_text(node):
         case ast.Call(func=ast.Attribute(value=template, attr="format"), args=args, keywords=keywords):
             text = constant_text(template)
             return None if text is None else _format(text, args, keywords)
-        case ast.Call(func=ast.Attribute(value=ast.Constant(value=str() as sep), attr="join"),
-                      args=[ast.List(elts=elts) | ast.Tuple(elts=elts)], keywords=[]):
+        case ast.Call(func=ast.Attribute(value=receiver, attr="join"),
+                      args=[ast.List(elts=elts) | ast.Tuple(elts=elts)], keywords=[]) if (sep := constant_text(receiver)) is not None:
             parts = _all(elts)
             return None if parts is None else sep.join(parts)
         case ast.Call(func=ast.Attribute(attr="join"), args=args, keywords=[]) if args:
