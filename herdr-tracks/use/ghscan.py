@@ -6,6 +6,9 @@ import re
 import sys
 import tokenize
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import tool_paths  # noqa: E402
+
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
         "codespace|org|status|browse|alias|extension|ssh-key|gpg-key")
 PY_CALL = re.compile(r'\[\s*"gh"\s*,\s*(?:\*|"(?P<sub>[a-z-]+)")')
@@ -143,7 +146,7 @@ def scan_tree(root):
 
 def default_roots():
     ht = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-    return [ht, os.path.join(os.path.dirname(ht), ".agents", "skills")]
+    return [ht, tool_paths.skills_dir(ht)]
 
 
 def scan_default():
