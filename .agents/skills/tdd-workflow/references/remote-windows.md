@@ -53,7 +53,7 @@ python3 -I use/herdr_drive.py --name <agent> --task-file <本機 task.md> --sche
 - 遠端 pane 初始化用 PowerShell 語法：`$env:GH_TOKEN=(gh auth token --user <帳號>)`，token 在遠端取得。
 - 結果 JSON 由 agent 寫在遠端，driver 以 scp 取回本機後用 schema 驗證，最多重新提示 3 次。
 - 結束碼：0 ok、3 blocked（印出畫面，處理後以相同參數重跑會接續）、4 failed。
-- 遠端 claude 帶 `--edit-guard`／`--shell-guard` 時，啟動前以 ssh 在遠端實際執行 hook 指令做自我檢查（假事件 Write 沒有路徑要回 2、Read 要回 0）；遠端沒有 python3、hook 路徑錯誤、hook 回 0 或 ssh 逾時都不啟動，結束碼 4，訊息帶回傳碼與原因（#437）。hook 指令要寫成遠端可執行的路徑與直譯器。
+- 遠端 claude 帶 `--edit-guard`／`--shell-guard` 時，啟動前以 ssh 在遠端實際執行 hook 指令做自我檢查（假事件 Write 沒有路徑要回 2、Read 要回 0）；遠端沒有 python3、hook 路徑錯誤、hook 回 0 或 ssh 逾時都不啟動，結束碼 4，訊息帶回傳碼與原因（#437）。hook 指令要寫成遠端可執行的路徑與直譯器；`lead_run` 的遠端角色指令組法見 `hooks.md`「限制」（#612）。
 
 ## 資料夾信任（#160）
 
