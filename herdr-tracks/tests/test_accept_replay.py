@@ -27,6 +27,13 @@ ENV_CALC = ("import os, sys, unittest\n"
             "    def test_add(self):\n"
             "        self.assertEqual([k for k in os.environ if k.startswith(('HERDR_', 'CLAUDE'))], [])\n"
             "        self.assertEqual(calc.add(1, 2), 3)\n")
+NOISY_CALC = ("import os, sys, unittest\n"
+              "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+              "import calc\n\n\n"
+              "class CalcTest(unittest.TestCase):\n"
+              "    def test_add(self):\n"
+              "        print('\\n'.join(f'noise-{i:02d}' for i in range(1, 31)))\n"
+              "        self.assertEqual(calc.add(1, 2), 3)\n")
 DISCOVER = "PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -p test_calc.py"
 
 
@@ -189,6 +196,25 @@ class ReplayHermeticTest(unittest.TestCase):
 
         self.assertEqual(status, 0, out)
         self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+
+
+class ReplayOutputTest(unittest.TestCase):
+    def test_each_side_shows_its_result_lines_and_a_bounded_tail(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", NOISY_CALC, r.wt)
+        red = r.commit(red_message(DISCOVER), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        red_part, green_part = out.split("紅 退出碼 1", 1)[1].split("綠 退出碼 0", 1)
+        self.assertIn("FAILED (failures=1)", red_part)
+        self.assertRegex(green_part, r"(?m)^\s.*\bOK\b")
+        for part in (red_part, green_part):
+            self.assertRegex(part, r"Ran 1 test\b")
+            self.assertIn("noise-30", part)
+            self.assertNotIn("noise-05", part)
 
 
 class ReplayHeadTest(unittest.TestCase):
