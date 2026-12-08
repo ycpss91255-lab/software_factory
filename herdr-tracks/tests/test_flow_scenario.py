@@ -28,7 +28,7 @@ class FlowScenarioTest(unittest.TestCase):
 
         h = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, h, cwd=f"{WS}/src", box=box)
+            coordinator.dispatch(7, h, cwd=WS, box=box)
         flat = [" ".join(c) for c in h.calls]
         self.assertTrue(any("agent start i7-claude-lead" in c for c in flat), flat)
         self.assertTrue(any(c.startswith("agent prompt i7-claude-lead") and "#7" in c for c in flat), flat)

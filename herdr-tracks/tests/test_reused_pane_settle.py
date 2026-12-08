@@ -39,14 +39,14 @@ def reused():
 def launch(fake):
     with reused(), tempfile.TemporaryDirectory() as box, \
             mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
-        lead.launch(7, "cfg.toml", "ws1", "/w/src", "acct", coordinator="coord-main", herdr=fake, sleep=fake.sleep, box=box)
+        lead.launch(7, "cfg.toml", "ws1", "/w_ws", "acct", coordinator="coord-main", herdr=fake, sleep=fake.sleep, box=box)
 
 
 def dispatch(fake, machine=None):
     with reused(), tempfile.TemporaryDirectory() as box, \
             mock.patch.object(hd.time, "sleep", side_effect=fake.sleep), \
             mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
-        coordinator.dispatch(7, raw(fake), cwd="/w/src", machine=machine, box=box)
+        coordinator.dispatch(7, raw(fake), cwd="/w_ws", machine=machine, box=box)
 
 
 def ensure_reused_slot(fake, machine=None):
