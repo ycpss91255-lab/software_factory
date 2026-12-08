@@ -113,7 +113,7 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - research：claude 驅動 agy 查資料，結果貼回該 issue。
 - build：claude supervisor 在該 issue 專屬的 `<name>_ws/worktree/<issue>/<slug>`（見 `worktree.md`）啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
-- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕，單獨一段的 `gh pr review --body-file` 仍允許（#558）。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
 - 開 PR：builder 以固定入口 `python3 -I <skill>/herdr-tracks/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
 - fix：有 blocker／major 時 supervisor 驅動 builder 以 TDD 修。
 - 明顯不可行就把原因記在 issue 並停止。

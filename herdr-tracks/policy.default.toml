@@ -41,6 +41,12 @@ reason = "不得編輯 issue／PR 的內文或標題；寫錯就關閉另開，�
 [[commands.deny]]
 pattern = '\bgh\s+(?:issue|pr)\s+comment\b.*--(?:edit|delete)-last\b'
 reason = "不得編輯或刪除留言；補充用新的留言"
+# ---- 直接送 review 一律拒絕（#615）：非 admin 角色不得直接執行 gh pr review（任何旗標、單段或複合）；reviewer 只經
+# post_review.py（它內部以子行程呼叫 gh，不是 agent 下的指令，不經本政策判定），其他角色不送 review ----
+[[commands.deny]]
+pattern = '^(?:[({!]\s*|env\s+(?:-[uCS]\s+\S+\s+|-\S+\s+)*|(?:then|do|else|elif|if|while|until|exec|command|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+review\b'
+reason = "不得直接執行 gh pr review，改用 post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>（只給 reviewer；完整指令 python3 -I <skill>/herdr-tracks/use/post_review.py …，它先確認 PR head 等於 --head，相符才送出 comment review）。任何旗標（--approve、--request-changes、--comment）、單段或複合都拒絕；其他角色不送 review，交接與驗收結果用 gh pr comment --body-file <留言檔>（#615、#558）。規則見政策檔 herdr-tracks/policy.default.toml"
+roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"]
 # ---- 內文一律帶檔（#530）：行內 --body／-b 或 stdin 的多行內文會讓 codex 核准提示收合到讀不到 ----
 [[commands.deny]]
 pattern = '''(?s)\bgh\s+(?:(?:issue|pr)\s+(?:comment|create)|pr\s+review)\b.*?\s["']?(?:--body(?:[=\s"']|$)|-[acdefrw]*b|(?:--body-file(?:=|\s+)|-[acdefrw]*F\s*)["']?-(?:[\s"']|$))'''
@@ -48,7 +54,7 @@ reason = "不得以行內 --body／-b（或 --body-file -、-F - 從 stdin）送
 roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"]
 # ---- reviewer 送出 review 只經 post_review.py（#558）：scope = "compound" 的規則只在指令含兩段以上（&&、||、;、換行、管線，
 # sh -c 的內層同樣判定）時比對各段；reviewer 自己串接 gh pr view／test／rg 與 gh pr review 會讓核准提示收合又硬切而卡住。
-# 單獨一段的 GH_TOKEN=… gh pr review <n> --comment --body-file <留言檔> 不在此限（提示短、可判讀）----
+# 單獨一段的 gh pr review 由上方 #615 規則拒絕；本規則保留複合指令的專屬理由 ----
 [[commands.deny]]
 pattern = '^(?:[({!]\s*|(?:then|do|else|elif|if|while|until|exec|command|env|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+review\b'
 scope = "compound"
