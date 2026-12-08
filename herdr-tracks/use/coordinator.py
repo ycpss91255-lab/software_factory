@@ -40,7 +40,7 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import herdr_drive
     import lead
     import team_layout
-    cwd = lead.require_src_cwd(cwd)
+    cwd = lead.require_ws_cwd(cwd)
     got = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                   machine=machine, cwd=cwd, run=run)
     pane = got["pane_id"]
@@ -794,7 +794,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
-            name = launcher(a.issue, a.config, a.workspace, os.path.join(a.ws, "src"), gh_user, cmd=cmd, box=_team_box(a),
+            name = launcher(a.issue, a.config, a.workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord)
         except Exception as e:  # noqa: BLE001
             reason, hint = classify_failure(str(e))
