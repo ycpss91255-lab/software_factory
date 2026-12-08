@@ -34,11 +34,13 @@ def _config_arg(config):
 
 
 def _init_cmd(ws, config=None):
-    return f"python3 herdr-tracks/init/init.py --ws {ws}{_config_arg(config)}"
+    import tool_paths
+    return f"python3 -I {tool_paths.init_tool('init.py')} --ws {ws}{_config_arg(config)}"
 
 
 def _launch_cmd(ws, config=None):
-    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws}{_config_arg(config)} --herdr"
+    import tool_paths
+    return f"python3 -I {tool_paths.init_tool('init_launch.py')} --ws {ws}{_config_arg(config)} --herdr"
 
 
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False, config=None):
@@ -182,6 +184,16 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         res["problems"].append(prob)
         hints.append(global_skill_hint(bad))
         res["blocked"], res["ok"] = True, False
+    if os.path.isdir(ws):
+        import harness_check
+        hprobs = harness_check.problems(ws)
+        if hprobs:
+            res["harness_problems"] = hprobs
+            res["problems"] += hprobs
+            if not init_hint or init_hint not in hints:
+                hints.append(init_hint or _result(ws, True, [], [], config=config)["hint"])
+            res["blocked"], res["ok"] = True, False
+        res["warnings"] += harness_check.warnings(home, ws)
     accounts = account_problems(cfg, logged_in)
     if accounts:
         res["account_problems"] = accounts
@@ -198,12 +210,15 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
 def blocked_payload(res):
     gprobs = res.get("global_skill_problems") or []
     aprobs = res.get("account_problems") or []
-    has_init = len(res["problems"]) > len(gprobs) + len(aprobs)
+    hprobs = res.get("harness_problems") or []
+    has_init = len(res["problems"]) > len(gprobs) + len(aprobs) + len(hprobs)
     parts = []
     if has_init:
         parts.append("init is not finished")
     if gprobs:
         parts.append("personal (global) skill conflicts with a repo skill")
+    if hprobs:
+        parts.append("the <ws> harness is missing or broken")
     if aprobs:
         parts.append("account settings are incomplete")
     prefix = "; ".join(parts) or "init is not finished"

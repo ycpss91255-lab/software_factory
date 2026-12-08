@@ -108,7 +108,7 @@ class LaunchTest(unittest.TestCase):
             for p in (lead.prompt(7, "cfg.toml"), lead.prompt(7, "cfg.toml", cmd="python3 -I lead_run.py")):
                 self.assertEqual(report._scan({"p": p}), [])
                 self.assertNotIn("/home/", p)
-                self.assertIn("herdr-tracks/use/session_message.py", p)
+                self.assertIn(".herdr-tracks/app/use/session_message.py", p)
 
 
 class JudgeTest(unittest.TestCase):

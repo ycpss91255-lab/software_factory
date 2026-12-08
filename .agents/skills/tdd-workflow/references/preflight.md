@@ -97,7 +97,7 @@ Windows 的 gh 把 token 存在系統 keyring（Credential Manager），只有�
 
 issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢，由 `use/use_check.py` 實作。`lead_run.py` 與 `coordinator.py dispatch` 在設定檔驗證後、任何啟動動作前，**呼叫同一個 `use_check.gate()`**，判定只有這一處；`--dry-run` 也受管。
 
-與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）與設定檔的新鏈路帳號（#432），不跑任何項目的 check，不查信任、模板、遠端。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
+與上面的完整環境檢查（`preflight.py`）分開、不重複：use 預檢只讀 `<ws>/.herdr-tracks/init.json`（`init.py` 寫入的標記）、`<ws>/src/AGENTS.md` 的雜湊（#333，只警告）、全域 skill 資料夾裡有沒有同名 skill（#388）、設定檔的新鏈路帳號（#432）、`<ws>` 層 harness 與目標 repo 內殘留的 harness（#626），不跑任何項目的 check，不查模板、遠端；信任只讀紀錄並警告。標記內容與實際環境是否一致，由 `init.py` dry-run 與 `preflight.py` 負責。
 
 | 情況 | 結果 |
 |---|---|
@@ -109,10 +109,13 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | `agents-md` 項目記錄的 `fingerprint` 與目前 `<ws>/src/AGENTS.md` 的雜湊不同，或檔案不再符合 layout 規則（#333） | 警告（標準錯誤，仍放行），請檢視後重跑 init 重新確認；沒有記錄雜湊時不比對 |
 | 全域 `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）（#388） | 擋下：全域 skill 優先，會蓋過 repo 內的版本；請使用者自行 `rm -r`，預檢不刪 |
 | 新鏈路帳號由 use 預檢強制（#432）：`[forge.accounts]` 缺 `test_writer`、`acceptance`、`final_reviewer` 任一個，相對角色共用帳號（#314、#414），或帳號沒有在 gh 登入（`gh auth token --user <帳號> --hostname <[forge] host>`，不看環境變數裡的 token） | 擋下，一次列出缺少的帳號鍵、共用的角色組與未登入的帳號；`hint` 指出要在設定檔 `[forge.accounts]` 補上的鍵（init 不處理帳號，只有帳號問題時不指向 init，`error` 開頭為 `account settings are incomplete`，#440）；`lead_run --dry-run` 不探測 gh 登入，其餘照查 |
+| `<ws>` 層 harness 不齊或失效（#626）：缺 `AGENTS.md`、`CLAUDE.md`、`.claude/skills`、`.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json`、兩個 skill 的 `SKILL.md` 或 `.herdr-tracks/app`；三份 hook 設定無法解析，或指令含 `$CLAUDE_PROJECT_DIR`、相對路徑、不存在的程式 | 擋下，逐項列出，提示重跑 init（項目 `ws-harness`） |
+| 目標 repo 內仍有 harness（#626）：`.agents/skills/tdd-workflow*`、`.claude/skills` 連到它、`.claude/settings.json` 註冊 herdr-tracks hook；目標是 software_factory 本身（有 `herdr-tracks/VERSION`）時豁免 | 擋下：harness 改在 `<ws>` 層（#620），請使用者從 repo 移除 |
+| 資料夾信任缺漏（claude 缺 `<ws>` 或目標、codex 缺 `<ws>`、agy 缺 `<ws>` 或目標），或 codex 尚未信任 `<ws>` 的 hook（#626） | 警告（標準錯誤，仍放行）；codex hook 信任由使用者在終端機選 Trust all |
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
 - **結束碼 6** 固定代表 use 預檢未過（`lead_run.py` 與 `coordinator.py dispatch` 相同；派工失敗是 5，blocked 是 2）；`[init]` 設定值非法是設定錯誤，結束碼 1。放行時結束碼不變（版本落後的警告只印標準錯誤，stdout 仍是單純的 JSON）。
-- 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 herdr-tracks/init/init.py --ws <ws> --config <設定檔>`（唯讀 dry-run；有設定檔時 init 與 `init_launch.py --herdr` 的指令一律帶同一個 `--config`，#440）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
+- 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`（唯讀 dry-run；有設定檔時 init 與 `init_launch.py --herdr` 的指令一律帶同一個 `--config`，#440）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
 - **全程唯讀**：不寫標記、不備份損毀標記、不建立任何檔案。測試以目錄樹快照比對。
 - **沒有略過旗標**：沒有 `--skip-init-check` 之類的旗標，也沒有環境變數；既有旗標（`--dry-run`、`--no-behavior`、`--skip-issue-lint`、`--ignore-pr` 等）都不能繞過。測試涵蓋未啟動任何 agent、未呼叫 herdr、未動狀態表。
 - 單獨執行：`python3 -I use/use_check.py --ws <ws> --config <設定檔>`，結束碼 0 放行、6 擋下、1 設定檔錯誤；沒給設定檔就沒有新鏈路帳號，一律擋下（#432）。

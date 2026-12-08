@@ -31,11 +31,11 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 依 owner 決定（#141，2026-12-07）：程式碼內不寫功能說明註解（含 docstring），說明寫在 commit 訊息。
 
-- 範圍：PR 新增或修改的行；刪除註解不算違規。既有註解已由 #419 清除；全量模式 `python3 -I herdr-tracks/gates/no_comment_lint.py --all [--rev <版本>]` 掃描該版本所有追蹤的程式檔（略過符號連結），用於確認全 repo 沒有違規；本 repo 全量掃描為 0，由 `tests/test_no_comment_lint.py::RepoAllModeTest` 檢查（#442）。支援 Python（`.py` 與 shebang 為 python 的檔案）與 shell（`.sh`、`.bash` 與 shebang 為 sh、bash、dash、ksh、zsh 的檔案）；其他語言未涵蓋。
+- 範圍：PR 新增或修改的行；刪除註解不算違規。既有註解已由 #419 清除；全量模式 `python3 -I <ws>/.herdr-tracks/app/gates/no_comment_lint.py --all [--rev <版本>]` 掃描該版本所有追蹤的程式檔（略過符號連結），用於確認全 repo 沒有違規；本 repo 全量掃描為 0，由 `tests/test_no_comment_lint.py::RepoAllModeTest` 檢查（#442）。支援 Python（`.py` 與 shebang 為 python 的檔案）與 shell（`.sh`、`.bash` 與 shebang 為 sh、bash、dash、ksh、zsh 的檔案）；其他語言未涵蓋。
 - 違規：`#` 註解（整行或行尾）、docstring 與任何只有字串的運算式敘述、shell 以 `: '…'`、`: <<…`、`: "…"`（不以 `$` 開頭）夾帶說明。字串、heredoc、`$#`、`${#x}`、`a#b` 裡的 `#` 不算。
 - 允許清單：第 1 行的 shebang；前兩行的編碼宣告（`# -*- coding: utf-8 -*-`、`# coding: utf-8`、`# vim: set fileencoding=utf-8 :`）；`# noqa`、`# noqa: E402, F401`；`# type: ignore`、`# type: ignore[attr-defined]`；`# pragma: no cover`、`# pragma: no branch`；`# fmt: off`／`on`／`skip`；`# pylint: disable=<名稱>`；`# shellcheck disable=SC1234`（或 `enable=`、`source=<路徑>`、`shell=sh|bash|dash|ksh`）；`# env: <詞彙>`（標明平台或環境限制，詞彙只限 `linux`、`macos`、`windows`、`wsl`、`posix`、`docker`、`ci`、`python>=X.Y`、`bash>=N`，以逗號分隔）。
 - 整段註解只能由上述標記組成，可用 `#` 串接（`# noqa: E402  # type: ignore`）；標記後夾帶任何說明文字（`# noqa: E402 載入 handoff`、`# env: 讀設定檔`）即違規。
-- 無註解規則由 PR 閘門強制（#415）：`lead_run` 跑的 `gates/pr_gates.py` 有 `no_functional_comments` 閘門，以 `gates/no_comment_lint.py` 檢查 PR diff 的新增行與 head 的檔案內容，取不到程式檔內容或無法解析一律失敗；本機用 `python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/agent..HEAD`，Standards reviewer 也跑同一指令並確認標記沒有夾帶說明。
+- 無註解規則由 PR 閘門強制（#415）：`lead_run` 跑的 `gates/pr_gates.py` 有 `no_functional_comments` 閘門，以 `gates/no_comment_lint.py` 檢查 PR diff 的新增行與 head 的檔案內容，取不到程式檔內容或無法解析一律失敗；本機用 `python3 -I <ws>/.herdr-tracks/app/gates/no_comment_lint.py --range origin/agent..HEAD`，Standards reviewer 也跑同一指令並確認標記沒有夾帶說明。
 
 ## TDD：先紅後綠（與 #82 規則 4 的例外）
 
@@ -113,8 +113,8 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 - research：claude 驅動 agy 查資料，結果貼回該 issue。
 - build：claude supervisor 在該 issue 專屬的 `<name>_ws/worktree/<issue>/<slug>`（見 `worktree.md`）啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
-- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
-- 開 PR：builder 以固定入口 `python3 -I <skill>/herdr-tracks/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
+- review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
+- 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
 - fix：有 blocker／major 時 supervisor 驅動 builder 以 TDD 修。
 - 明顯不可行就把原因記在 issue 並停止。
 
@@ -126,14 +126,14 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 - builder 的 commit 只用固定參數的腳本（#303）：先 `git add <paths>`，用 CLI 內建的編輯功能（codex 為 `apply_patch`）把訊息寫進 `<ws>/.box` 的檔案，再執行
 
 ```
-python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>
+python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>
 ```
 
   訊息先過 `commit_lint`，身分固定為 pane 預設的 noreply 信箱，不帶 `--amend`、`--no-verify`、`-a`；builder 直接 `git commit` 一律被政策拒絕。改檔不用 `sed -i`、`perl -i` 或 `>`、`tee` 改寫，測試記錄只寫到 `<ws>/.box`（不寫 `/tmp`）。
 - builder 推送自己的 feature 分支只用固定參數的腳本（#295）：
 
 ```
-python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>
+python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>
 ```
 
   分支取自 worktree 的 HEAD，只推 `(feat|fix|docs|chore|test|refactor)/<n>-<slug>`，拒絕 `agent`、`main` 與預設分支；一律明確 refspec，不 force、不刪除、不 `--mirror／--all／--tags`；origin 必須是設定檔 `[forge]` 的 https repo。帳號取自設定檔 `[forge.accounts] builder`，token 只放在 git 子行程的環境變數（行程內 credential helper 讀取），不寫檔、不印出、不改全域設定、不 `gh auth switch`。builder 直接 `git push`、自己拼 credential helper（`-c credential.*`、`--config-env`、`GIT_CONFIG_*`、`GIT_ASKPASS`、`git config credential.*`）一律被政策拒絕。
