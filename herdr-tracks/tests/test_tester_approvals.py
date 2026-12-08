@@ -191,6 +191,18 @@ class TesterApprovalAuditTest(unittest.TestCase):
         res, keys, _ = self.handle(os.path.join(self.box, f"{self.AGENT}.ffffffffffffffff.result.json"))
         self.assertEqual((res["action"], keys), ("rejected", ["esc"]), res)
 
+    def test_acceptance_tester_worktree_and_box_file_edits_rejected(self):
+        for dest in (os.path.join(self.wt, "calc.py"), os.path.join(self.wt, "tests", "test_calc.py"),
+                     os.path.join(self.box, "notes.md"), os.path.join(self.box, "replay", "notes.md")):
+            res, keys, entries = self.handle(dest)
+            self.assertEqual((res["action"], keys), ("rejected", ["esc"]), (dest, res))
+            self.assertEqual((entries[-1]["role"], entries[-1]["action"], entries[-1]["rule"]),
+                             ("tester", "rejected", "role"), dest)
+
+    def test_acceptance_tester_own_comment_edit_approved(self):
+        res, keys, _ = self.handle(os.path.join(self.box, f"{self.AGENT}.{self.HASH}.comment.md"))
+        self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
+
 
 class LeadPromptTest(unittest.TestCase):
     def test_prompt_tells_lead_to_run_every_approve_cmd(self):
