@@ -170,7 +170,7 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
     res = check(ws, outdated_mode(cfg), config)
     init_blocked = res["blocked"]
     init_hint = res["hint"]
-    hints = [init_hint] if init_blocked and init_hint else []
+    hints = [init_hint] if (init_blocked or res["outdated"]) and init_hint else []
     import skill_links
     home = home or os.path.expanduser("~")
     bad = ["~" + p[len(home):] if p.startswith(home + os.sep) else p for p in skill_links.global_conflicts(home, env)]
