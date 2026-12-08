@@ -13,6 +13,12 @@ def _is_source(root):
     return os.path.isfile(os.path.join(root, "init", "init.py"))
 
 
+def skills_dir(root=None):
+    root = root or ROOT
+    up = [os.pardir] if _is_source(root) else [os.pardir, os.pardir]
+    return os.path.abspath(os.path.join(root, *up, ".agents", "skills"))
+
+
 def source_root(root=None):
     root = root or ROOT
     if _is_source(root):

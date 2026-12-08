@@ -29,7 +29,7 @@ import pr_gates  # noqa: E402
 import seams  # noqa: E402
 import tool_paths  # noqa: E402
 
-TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates")
+TEMPLATES = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
 ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
