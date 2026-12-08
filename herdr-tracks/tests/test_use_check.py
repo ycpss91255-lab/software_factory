@@ -14,6 +14,25 @@ from init_helpers import CHAIN_CFG, WsCase, complete_marker, snapshot  # noqa: E
 
 
 class GlobalSkillGateTest(WsCase):
+    def test_blocked_payload_prefixes_match_init_and_global_skill_conflicts(self):
+        os.makedirs(os.path.join(self.home, ".claude", "skills", "tdd-workflow"))
+        item = init.items()[0].name
+        init_prefix = "init is not finished"
+        conflict_prefix = "personal (global) skill conflicts with a repo skill"
+
+        for missing, expected_prefixes in (
+            ([], [conflict_prefix]),
+            ([item], [init_prefix, conflict_prefix]),
+        ):
+            with self.subTest(missing=missing):
+                complete_marker(self.ws, drop=missing)
+                code, result = use_check.gate(self.ws, CHAIN_CFG, home=self.home, env={})
+
+                self.assertEqual(code, 6)
+                error = use_check.blocked_payload(result)["error"]
+                prefix, _, _ = error.partition("; not starting the issue team: ")
+                self.assertCountEqual(prefix.split("; "), expected_prefixes)
+
     def test_removal_guidance_matches_init_state(self):
         skill = "~/.claude/skills/tdd-workflow"
         os.makedirs(os.path.join(self.home, skill[2:]))
