@@ -33,6 +33,20 @@ class GlobalSkillGateTest(WsCase):
                 prefix, _, _ = error.partition("; not starting the issue team: ")
                 self.assertCountEqual(prefix.split("; "), expected_prefixes)
 
+    def test_blocked_payload_prefixes_list_global_skill_conflict_and_accounts_without_init(self):
+        os.makedirs(os.path.join(self.home, ".claude", "skills", "tdd-workflow"))
+        complete_marker(self.ws)
+        accounts = {k: v for k, v in CHAIN_CFG["forge"]["accounts"].items() if k != "acceptance"}
+        code, result = use_check.gate(self.ws, {"forge": {"accounts": accounts}}, home=self.home, env={})
+
+        self.assertEqual(code, 6)
+        error = use_check.blocked_payload(result)["error"]
+        prefix, _, _ = error.partition("; not starting the issue team: ")
+        self.assertCountEqual(prefix.split("; "), [
+            "personal (global) skill conflicts with a repo skill",
+            "account settings are incomplete",
+        ])
+
     def test_removal_guidance_matches_init_state(self):
         skill = "~/.claude/skills/tdd-workflow"
         os.makedirs(os.path.join(self.home, skill[2:]))
