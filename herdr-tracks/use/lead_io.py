@@ -55,6 +55,9 @@ _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _STATUS_QUERY = ("query($owner:String!,$name:String!,$number:Int!,$base:String!){repository(owner:$owner,name:$name){"
                  "mergeQueue(branch:$base){id} pullRequest(number:$number){id state headRefOid mergeable mergeStateStatus "
                  "mergeQueueEntry{state}}}}")
+_ENQUEUE_MUTATION = ("mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha})"
+                     "{mergeQueueEntry{state}}}")
+_QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I)
 NEEDS_UPDATE_MERGEABLE = ("CONFLICTING",)
 NEEDS_UPDATE_STATES = ("DIRTY", "BEHIND")
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
@@ -431,6 +434,33 @@ class LeadIO:
                                                f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
         return None
 
+    def _enqueue(self, n, base, pid, sha):
+        rc, out = self._gh("api", "graphql", "-f", "query=" + _ENQUEUE_MUTATION, "-f", f"id={pid}", "-f", f"sha={sha}",
+                           check=False)
+        try:
+            data = json.loads(out[out.index("{"):out.rindex("}") + 1]) if out and "{" in out and "}" in out else {}
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        entry = ((data.get("data") or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry")
+        if rc == 0 and isinstance(entry, dict):
+            return
+        errs = [str(e.get("message")) for e in data.get("errors") or [] if isinstance(e, dict) and e.get("message")]
+        conflict = self._conflict(n, base, self._merge_status(n, base))
+        if conflict:
+            raise conflict
+        why = "；".join(errs) or self._scrub(out or "")[:300] or f"結束碼 {rc}"
+        raise MergeError(f"PR #{n} 下 gh pr merge 後沒有排入 merge queue，以 GraphQL enqueuePullRequest 排入也失敗：{why[:300]}；未合併")
+
+    def _confirm_queued(self, n, base, sha, st):
+        if not st or st["state"] != "OPEN":
+            return
+        conflict = self._conflict(n, base, st)
+        if conflict:
+            raise conflict
+        if not st["entry"] and st["queue"] and st["id"]:
+            self._enqueue(n, base, st["id"], sha)
+
     def _require_checks(self, n):
         deadline = self._clock() + self.merge_timeout
         while True:
@@ -490,7 +520,13 @@ class LeadIO:
             drift = self._drift(binding, self._pr_view(n, check=False))
             if drift:
                 raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
+        st = self._merge_status(n, binding["base"])
+        if rc != 0 and not (st and (st["state"] == "MERGED" or st["entry"] or _QUEUE_MSG.search(out or ""))):
+            conflict = self._conflict(n, binding["base"], st)
+            if conflict:
+                raise conflict
             raise MergeError(f"PR #{n} 合併指令被拒：{self._scrub(out)[:300]}")
+        self._confirm_queued(n, binding["base"], sha, st)
         deadline = self._clock() + self.merge_timeout
         while True:
             info = self._pr_view(n, check=False)
