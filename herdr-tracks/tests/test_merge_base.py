@@ -122,7 +122,7 @@ class CleanMergeTest(Repo):
                 self.assertEqual(res["status"], "refused")
 
 
-class ConflictTest(Repo):
+class ConflictRepo(Repo):
     def setUp(self):
         super().setUp()
         self.put(self.wt, "a.txt", "a1\nours\na3\n")
@@ -130,6 +130,8 @@ class ConflictTest(Repo):
         self.advance_base("a.txt", "a1\ntheirs\na3\n")
         self.before = self.head()
 
+
+class ConflictTest(ConflictRepo):
     def test_conflict_exits_3_listing_the_files_and_leaves_the_merge_in_progress(self):
         rc, res, text = self.main()
         self.assertEqual(rc, 3, text)
@@ -218,6 +220,50 @@ class RedTestLockTest(Repo):
         self.assertIn("紅燈", res["reason"])
         self.assertEqual(self.head(), before)
         self.assertTrue(self.merging())
+
+
+class ScopeTest(ConflictRepo):
+    def test_staged_changes_the_merge_did_not_bring_are_refused(self):
+        self.main()
+        self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+        self.put(self.wt, "x.py", "y = 2\n")
+        self.git(self.wt, "add", "a.txt", "x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn("x.py", res["reason"])
+        self.assertNotIn("a.txt", res["reason"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_merge_in_progress_of_another_ref_is_refused(self):
+        self.git(self.src, "branch", "other", self.before + "~1")
+        self.git(self.src, "checkout", "-q", "other")
+        self.put(self.src, "b.txt", "other\n")
+        self.commit(self.src, "chore: other（#3）")
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "other")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("MERGE_HEAD", res["reason"])
+        self.assertIn("git merge --abort", res["reason"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_staged_changes_before_starting_are_refused_without_starting(self):
+        self.put(self.wt, "x.py", "y = 3\n")
+        self.git(self.wt, "add", "x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("暫存", res["reason"])
+        self.assertFalse(self.merging())
+
+    def test_test_writer_record_is_refused(self):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write('test_writer = "tw-acct"\n')
+        commit_tdd.write_record(self.ws, 582, "tw-acct", "tw-acct", "77+tw-acct@users.noreply.github.com", self.cfg,
+                                role="test_writer", base="agent")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("tester", res["reason"])
+        self.assertFalse(self.merging())
 
 
 if __name__ == "__main__":
