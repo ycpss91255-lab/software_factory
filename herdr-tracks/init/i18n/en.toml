@@ -364,3 +364,11 @@ confirmed = "The user allowed the same vendor for {waive}; reason: {reason}"
 needs_reason = "These role pairs use the same vendor: {waive}. They are allowed only after the user types the reason here"
 bad_record = "The override record {path} is damaged or not in the expected format. init does not overwrite it; the user should delete that file and rerun interactive mode"
 stale_record = "The override record {path} allows {recorded} for a different [roles] setting, but the current violations are {waive}. init does not overwrite it; the user should delete that file and rerun interactive mode to confirm again"
+
+[harness]
+question = "Install the harness at <ws>? (AGENTS.md and the CLAUDE.md link, the two skills, the claude/codex/agy hook settings with absolute paths, and the hook programs under .herdr-tracks/app; nothing is written into the target repo)"
+missing = "{n} harness files are missing or outdated under {ws}; they will be written there (existing files of yours are never overwritten; .herdr-tracks/app is managed by init and refreshed)"
+conflict = "These files exist under <ws> with different content: {paths}; not overwriting; move them away or merge them yourself, then rerun init"
+unknown = "Cannot determine the harness state: {error}"
+done = "The harness is installed at {ws}"
+codex_hook_trust = "codex will not run the <ws> hooks until you trust them once: in a terminal run {command}, then choose Trust all and continue (init and agents never do this for you)"

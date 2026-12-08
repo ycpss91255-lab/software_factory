@@ -8,6 +8,7 @@ import guided
 import init
 import init_agents_md
 import init_contract
+import init_harness
 import init_roles
 import init_sandbox
 import init_sandbox_image
@@ -172,7 +173,7 @@ def target_items():
     return [guided.question_item("target-repo", init_contract.REQUIRED_ITEMS["target-repo"], [q], tr("items.target_question"))]
 
 
-PROVIDERS = [core_items, lint_since_items, target_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+PROVIDERS = [core_items, lint_since_items, target_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items]
 
 

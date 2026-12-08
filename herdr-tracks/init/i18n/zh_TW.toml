@@ -364,3 +364,11 @@ confirmed = "使用者已允許 {waive} 同廠牌；原因：{reason}"
 needs_reason = "下列角色組同廠牌：{waive}。要由使用者在這裡輸入原因後才放行"
 bad_record = "覆寫記錄 {path} 損壞或格式不符。init 不覆蓋；請使用者刪除該檔後重跑互動模式"
 stale_record = "覆寫記錄 {path} 放行的是另一份 [roles] 設定的 {recorded}，目前的違規是 {waive}。init 不覆蓋；請使用者刪除該檔後重跑互動模式重新確認"
+
+[harness]
+question = "要在 <ws> 安裝 harness 嗎？（AGENTS.md 與 CLAUDE.md 連結、兩個 skill、claude／codex／agy 的 hook 設定（絕對路徑），以及 .herdr-tracks/app 底下的 hook 程式；不寫入目標 repo）"
+missing = "{ws} 底下缺少或落後 {n} 個 harness 檔；會寫在該處（你既有的檔案不會被覆蓋；.herdr-tracks/app 由 init 管理並更新）"
+conflict = "<ws> 底下這些檔案已存在但內容不同：{paths}；不覆蓋，請自行移開或合併後重跑 init"
+unknown = "無法判斷 harness 狀態：{error}"
+done = "harness 已安裝在 {ws}"
+codex_hook_trust = "codex 要先信任一次 <ws> 的 hook 才會執行：請在終端機執行 {command}，再選 Trust all and continue（init 與 agent 都不會代為操作）"
