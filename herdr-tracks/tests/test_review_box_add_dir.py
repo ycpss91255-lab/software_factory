@@ -35,22 +35,24 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
         r._step(f"i7-{kind}-{axis}-r1", kind, "rev", role, "t", test_lead_run.lead_run.FIND_SCHEMA)
         return r, drive.calls[-1]
 
-    def test_replay_roles_get_only_box_as_add_dir_for_every_cli(self):
+    def test_replay_roles_get_only_the_box_replay_dir_as_add_dir_for_every_cli(self):
         for role, axis, _ in REPLAY_ROLES:
             for kind in KINDS:
                 with self.subTest(role=role, kind=kind):
                     r, argv = self.step(role, axis, kind)
-                    self.assertEqual(add_dirs(argv), [r.box])
+                    self.assertEqual(add_dirs(argv), [os.path.join(r.box, "replay")])
+                    self.assertTrue(os.path.isdir(os.path.join(r.box, "replay")))
+                    self.assertNotIn(r.box, add_dirs(argv))
                     self.assertNotIn(os.path.join(r.ws, "src", ".git"), add_dirs(argv))
                     self.assertNotIn(os.path.join(r.ws, ".box"), add_dirs(argv))
                     self.assertNotIn(r.wt_path, add_dirs(argv))
 
-    def test_replay_roles_box_add_dir_when_box_is_the_workspace_box(self):
+    def test_replay_roles_get_the_replay_dir_when_box_is_the_workspace_box(self):
         box = os.path.join(self.tmp, "p_ws", ".box")
         for role, axis, _ in REPLAY_ROLES:
             with self.subTest(role=role):
                 r, argv = self.step(role, axis, "codex", box=box)
-                self.assertEqual(add_dirs(argv), [box])
+                self.assertEqual(add_dirs(argv), [os.path.join(box, "replay")])
 
     def test_claude_replay_roles_get_edit_guard_with_their_policy_role(self):
         for role, axis, guard_role in REPLAY_ROLES:
