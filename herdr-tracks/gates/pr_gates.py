@@ -254,11 +254,16 @@ def _merge_red_touches(pr, locked):
 def warn_merge_overlap(pr, cfg):
     if not cfg.get("require_red", True) or not any(cfg.get("test_writer_accounts") or ()):
         return _res("merge_red_test_overlap", "warn", "skip", "不檢查紅燈測試檔")
-    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, _red_locked(pr))
-                  if p in set(c.get("base_files") or ())})
-    return _res("merge_red_test_overlap", "warn", "warn" if hit else "pass",
-                ("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
-                if hit else "merge commit 沒有改到紅燈測試檔")
+    touches = _merge_red_touches(pr, _red_locked(pr))
+    hit = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in touches if p in set(c.get("base_files") or ())})
+    unknown = sorted({f"{c.get('sha', '')[:7]}:{p}" for c, p in touches if "base_files" not in c})
+    msgs = []
+    if hit:
+        msgs.append("merge commit 帶進 base 對紅燈測試檔的修改，閘門無法確認合併結果未被竄改，請 reviewer 比對：" + "、".join(hit))
+    if unknown:
+        msgs.append("取不到 merge commit 的 base 端變更清單（compare 失敗或達 300 檔上限），改到的紅燈測試檔按未知處理：" + "、".join(unknown))
+    return _res("merge_red_test_overlap", "warn", "warn" if msgs else "pass",
+                "；".join(msgs) or "merge commit 沒有改到紅燈測試檔")
 
 
 def gate_builder_tests(pr, cfg):

@@ -242,7 +242,7 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
             if r["verdict"] == "deny" and r["rule"] == "policy":
                 return "reject", r["reason"] or "政策禁止", "policy", "policy"
         return "escalate", ("codex 的指令核准提示被收合（[… N lines] ^a view all），讀不到完整指令（#527）：不送按鍵，"
-                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
+                            "避免 esc 後 agent 誤判為沙箱阻礙；把該 pane 調高並加寬（worker 欄至少 60 寬，#531、#557）、取消 tab 的 zoom 後以相同指令重跑"), "major", "collapsed"
     if t == "command" and prompt.get("ambiguous"):
         return "escalate", ("codex 的指令核准提示在窄 pane 被硬切成多行，無法確定續行是否以空白相接（#536）：不送按鍵、不猜原指令；"
                             "把該 pane 加寬（worker 欄至少 60 寬，#531）後以相同指令重跑"), "major", "ambiguous"
@@ -351,7 +351,11 @@ def _ambiguous_prompt(p):
     return p is not None and bool(p.get("ambiguous"))
 
 
-def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt):
+def _unreadable_prompt(p):
+    return _collapsed_prompt(p) or _ambiguous_prompt(p)
+
+
+def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_prompt, then=None):
     try:
         lay = _layout(herdr("pane", "layout", "--pane", pane))
         if lay.get("zoomed") is not False:
@@ -361,7 +365,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
     except Exception:  # noqa: BLE001
         return None
     if not nb:
-        return None
+        return then() if then else None
     before = _ratios(lay)
     after = before
     try:
@@ -372,7 +376,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                 _sleep(READ_WAIT_S)
                 p = parse_prompt(_read_screen(herdr, pane))
                 if p is None or not unreadable(p):
-                    return p
+                    return then() if then and _ambiguous_prompt(p) else p
         return None
     except Exception:  # noqa: BLE001
         return None
@@ -391,7 +395,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
     if _collapsed_prompt(prompt):
-        prompt = _grow_and_read(herdr, pane) or prompt
+        prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
+                                                                          _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
         prompt = _grow_and_read(herdr, pane, "left", "right", _ambiguous_prompt) or prompt
     if prompt is None:

@@ -57,6 +57,22 @@ class EvilMergeTest(unittest.TestCase):
         res = pr_gates.evaluate(snap([red(), green(), m]), CFG)
         self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
 
+    def test_merge_with_unknown_base_file_list_touching_a_red_test_file_warns_why(self):
+        m = self.merge(("tests/test_a.py",), ())
+        del m["base_files"]
+        res = pr_gates.evaluate(snap([red(), green(), m]), CFG)
+        self.assertEqual(status(res, "builder_no_red_test_change"), "fail")
+        w = self.detail(res, "merge_red_test_overlap")
+        self.assertEqual((w["level"], w["status"]), ("warn", "warn"))
+        self.assertIn("tests/test_a.py", w["detail"])
+        self.assertIn("base 端變更清單", w["detail"])
+
+    def test_merge_with_unknown_base_file_list_not_touching_red_test_files_has_no_warning(self):
+        m = self.merge(("src/b.py",), ())
+        del m["base_files"]
+        res = pr_gates.evaluate(snap([red(), green(), m]), CFG)
+        self.assertEqual(status(res, "merge_red_test_overlap"), "pass")
+
     def test_merge_bringing_base_changes_to_a_red_test_file_passes_with_a_warning(self):
         res = pr_gates.evaluate(snap([red(), green(), self.merge(("tests/test_a.py",), ("tests/test_a.py",))]), CFG)
         self.assertEqual(status(res, "builder_no_red_test_change"), "pass")

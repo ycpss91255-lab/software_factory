@@ -297,6 +297,21 @@ def _snapshot_file(f):
     return out
 
 
+COMPARE_FILE_LIMIT = 300
+COMPARE_JQ = "{files: [.files[]? | {filename, previous_filename}]}"
+
+
+def _base_files(io, repo, parents):
+    try:
+        cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}?per_page=1", "--jq", COMPARE_JQ))
+    except (lead_io.GhError, ValueError):
+        return None
+    files = cmp.get("files", [])
+    if len(files) >= COMPARE_FILE_LIMIT:
+        return None
+    return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
+
+
 def fetch_snapshot(io, repo, pr):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
     commits = []
@@ -313,9 +328,9 @@ def fetch_snapshot(io, repo, pr):
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
-            cmp = json.loads(io.gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}"))
-            commits[-1]["base_files"] = [p for f in cmp.get("files", [])
-                                         for p in (f["filename"], f.get("previous_filename")) if p]
+            base = _base_files(io, repo, parents)
+            if base is not None:
+                commits[-1]["base_files"] = base
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
     sources = {}
@@ -639,7 +654,7 @@ class Runner:
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
-- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後才 gh pr create --body-file；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
+- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
@@ -726,7 +741,7 @@ class Runner:
         self.ctx["decision_ids"] = [d for _, d, _ in found]
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
-                f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。")
+                f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
         body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
@@ -741,6 +756,38 @@ class Runner:
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
+
+    def _open_pr(self):
+        title = os.path.join(self.ws, ".box", f"i{self.n}-pr-title.txt")
+        parts = ["python3", "-I", os.path.join(HERE, "open_pr.py"), "--config", self.config or "<設定檔>",
+                 "--worktree", self.wt_path, "--title-file", title, "--body-file", "<描述檔>"]
+        cmd = " ".join(x if x in ("<設定檔>", "<描述檔>") or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
+        return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成派工訊息指定的留言檔（<描述檔>），"
+                f"先以 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔> 檢查，再執行：{cmd}\n"
+                "它會再跑一次 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；"
+                "這個分支已有開啟中的 PR 時只回報既有網址（status exists），不重開。不要自己拼 gh pr create，"
+                "也不要把 gh pr create 與 body_lint、gh pr view 等串成複合指令（核准提示會折行收合，政策拒絕）。")
+
+    def _post_review(self, pr):
+        script = os.path.join(HERE, "post_review.py")
+        script = shlex.quote(script) if re.search(r"[^\w@%+=:,./-]", script) else script
+        head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
+        return (f"完成後以 python3 -I {script} --pr {pr} --head {head} --body-file <留言檔> 送出 review："
+                "它先確認 PR head 等於 --head，相符才以 gh pr review --comment --body-file <留言檔> 送出並印出 review 網址；"
+                "不符就拒絕（結束碼 2），此時停止並回報，不沿用先前的結果；結束碼 1 且附 commit 表示 review 已送出但送出前 PR 有新的 push，不要再送一次，在交接留言回報。不要自己串接 gh pr view、test、rg 與 gh pr review"
+                "（複合指令會讓核准提示收合又硬切，政策拒絕，#558）。")
+
+    def _replay(self):
+        script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "accept.py"))
+        parts = ["python3", "-I", script, "--replay", "--worktree", self.wt_path, "--branch", self.branch,
+                 "--base", f"origin/{self.base}", "--box", self.box]
+        if self.ctx.get("head"):
+            parts += ["--head", self.ctx["head"]]
+        cmd = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in parts)
+        return (f"重跑紅綠一律用固定入口（#572）：{cmd}\n"
+                "它在 box 下的拋棄式快照逐組重跑（紅須非 0、綠須為 0）、跑完刪除，不動任何 worktree；逐組印出紅綠 SHA、指令、"
+                "退出碼與輸出末行，結束碼 0 全部通過、1 有不通過。照原樣單獨執行這一行；不要自己用 mktemp、git worktree add、"
+                "git archive 建快照或串成多行 shell（政策拒絕）。某組印出「無法重跑」就照實回報該組，不改用其他方式重跑。\n")
 
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
@@ -760,24 +807,28 @@ class Runner:
             common += self.ctx["review_context"] + "\n"
         if axis == "spec":
             duty = ("面向「Spec」：實作是否符合 issue 的需求與驗收標準。逐項在 checks 回答（pass、reason 一句話）："
-                    "requirements_met、evidence_verified（從 commit 訊息的 Red: 找到紅綠 SHA，自己重跑紅 commit 的測試確認它在實作前確實失敗、綠 commit 後通過；"
-                    "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（實際跑的指令）、exit_code（退出碼，紅非 0、綠為 0）、"
-                    "output（輸出摘要），缺則不算通過）、"
-                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。完成後以 gh pr review --comment --body-file <留言檔> 送出 review。")
+                    "requirements_met、evidence_verified（以下方固定入口重跑每組紅綠，確認紅 commit 的測試在實作前確實失敗、綠 commit 後通過；"
+                    "改到行為的 PR 在此項附 rerun：red 與 green 各填 command（固定入口印出的指令）、exit_code（印出的紅、綠退出碼，紅非 0、綠為 0）、"
+                    "output（印出的輸出末行），缺則不算通過）、"
+                    "single_event（PR 只處理這個 issue，沒夾帶無關修改或個資）。axis 填 spec。" + self._post_review(pr)
+                    + "\n" + self._replay())
         elif axis == "standards":
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
                     f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
                     f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
-                    "axis 填 standards。完成後以 gh pr review --comment --body-file <留言檔> 送出 review。")
+                    "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
                          "slice_pairs 檢查每個紅燈 commit 至少被一個綠燈 commit 的 Red: 行引用；一個綠燈 commit 可帶多行 Red:（一行一個），"
                          "每一行都要指向本分支上在它之前的紅燈 commit（#555）。")
         else:
-            duty = (f"獨立驗證，不信任 builder 的自述：在拋棄式 worktree（在 {self.ws}/worktree/{self.n}/ 底下另開一個乾淨的 worktree，第二層 slug 用 verify，不要用 builder 的）檢出紅 commit 的 SHA，確認它的測試確實失敗；再檢出綠 commit 的 SHA，確認同一指令通過；SHA 取自 commit 訊息的 Red: 與對照表。結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
-                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。")
+            duty = ("獨立驗證，不信任 builder 的自述：以下方固定入口重跑每組紅綠。它依 commit 訊息的 Red: 找出紅 commit 的 SHA 與綠 commit 的 SHA，"
+                    "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
+                    "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
+                    "結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
+                    "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
         tester = axis == "tester"
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
                                   self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
@@ -806,7 +857,18 @@ class Runner:
         task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
+    def retire_writers(self, upto):
+        done = [st for c in range(1, upto + 1) for st in self.writer_steps(c)]
+        if not done:
+            return
+        try:
+            team_layout.retire_finished(f"i{self.n}", self.box, [team_layout.slot_key("tester", st["instance"]) for st in done],
+                                        names=[st["name"] for st in done], workspace=self.workspace, run=self.herdr_run)
+        except team_layout.TeamLayoutError as e:
+            print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
+
     def _writers(self, cycle=1, feedback=None):
+        self.retire_writers(cycle - 1)
         prev = None
         for st in self.writer_steps(cycle):
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
@@ -818,6 +880,7 @@ class Runner:
             prev = st["name"]
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
+        self.retire_writers(cycle)
 
     def writer_feedback(self):
         fb = round_restart.read_state(self.box, self.n).get("writer_feedback")
@@ -951,16 +1014,26 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
-            if self.writes_red() and not self.ctx["built"]:
+            if self.writes_red():
                 self.reopen_writers()
+            done = None
             if self.writes_red():
                 self.restore_writers()
-            if self.writes_red() and not self.ctx["built"] and not self.ctx.get("tests_written"):
+                done = round_restart.read_state(self.box, self.n).get("writers_done")
+                if isinstance(done, int):
+                    self.retire_writers(done)
+            rewrote = False
+            if self.writes_red() and not self.ctx.get("tests_written") and (not self.ctx["built"] or isinstance(done, int)):
+                rewrote = self.ctx["built"]
                 self.ensure_worktree()
                 self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
             if not self.ctx["built"]:
+                self._builder()
+                if self.ctx["blocker"]:
+                    return self._held()
+            if rewrote and not self._fix_pending():
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
@@ -977,7 +1050,10 @@ class Runner:
                 return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
-            snap = self.snapshot(self.ctx["pr"])
+            try:
+                snap = self.snapshot(self.ctx["pr"])
+            except (RuntimeError, ValueError) as e:
+                return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
             gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
@@ -1116,8 +1192,9 @@ class Runner:
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
-                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；完成後以 gh pr review --comment --body-file <留言檔> 送出，"
-                "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n")
+                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；" + self._post_review(pr)
+                + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
+                + "需要親自確認紅綠時，" + self._replay())
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
@@ -1213,12 +1290,18 @@ class Runner:
         self.ctx["verdict_round"] = last
         return self._reused_result(v, binding)
 
-    def _resume_fix(self):
+    def _fix_pending(self):
         last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
         fx = rec.get("fix")
         if not isinstance(fx, dict) or fx.get("done") or last in self.ctx.setdefault("refixed", set()):
+            return None
+        return last, fx.get("feedback", "")
+
+    def _resume_fix(self):
+        pending = self._fix_pending()
+        if not pending:
             return False
-        self._fix_builder(last, fx.get("feedback", ""))
+        self._fix_builder(*pending)
         return bool(self.ctx["blocker"])
 
     def _fix_builder(self, rnd, feedback):
