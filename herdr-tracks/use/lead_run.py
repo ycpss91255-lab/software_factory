@@ -616,6 +616,8 @@ class Runner:
 {self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
+- 合併 base（PR 與 {self.base} 衝突或落後時）一律用固定入口：{self.merge_base_command(self.n)}
+  它合併 origin/{self.base} 並以 merge commit 提交（身分記錄的身分，不 rebase、不 force push）；有衝突時結束碼 3 並列出衝突檔，用 CLI 內建的編輯功能解完、git add 後再執行同一指令；它拒絕（例如 base 也改了紅燈測試檔）時以 git merge --abort 還原並回報 blocked_real（#582）。
 - 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo .。
 - 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
@@ -756,6 +758,10 @@ class Runner:
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
+
+    def merge_base_command(self, issue=None):
+        return " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
+                        ("python3", "-I", os.path.join(HERE, "merge_base.py"), "--worktree", self.wt_path))
 
     def _open_pr(self):
         title = os.path.join(self.ws, ".box", f"i{self.n}-pr-title.txt")
