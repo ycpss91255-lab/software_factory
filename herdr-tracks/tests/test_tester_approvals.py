@@ -28,6 +28,21 @@ EDIT_SCREEN = """  Would you like to make the following edits?
   Press enter to confirm or esc to cancel
 """
 
+RUN_SCREEN = """  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: 驗收需要執行這個指令嗎？
+
+  $ {cmd}
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `{cmd}` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+"""
+
 
 def setUpModule():
     from init_helpers import fake_gh_login
@@ -202,6 +217,54 @@ class TesterApprovalAuditTest(unittest.TestCase):
     def test_acceptance_tester_own_comment_edit_approved(self):
         res, keys, _ = self.handle(os.path.join(self.box, f"{self.AGENT}.{self.HASH}.comment.md"))
         self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
+
+
+class AcceptanceTesterShellWriteTest(unittest.TestCase):
+    AGENT = TesterApprovalAuditTest.AGENT
+    HASH = TesterApprovalAuditTest.HASH
+    SKILL = "/opt/skill/herdr-tracks"
+    setUp = TesterApprovalAuditTest.setUp
+
+    def run_cmd(self, cmd, role="tester"):
+        keys = []
+
+        def herdr(*a):
+            if a[:2] == ("agent", "list"):
+                return {"result": {"agents": [{"name": self.AGENT, "pane_id": "p9"}]}}
+            if a[:2] == ("pane", "read"):
+                return {"raw": RUN_SCREEN.format(cmd=cmd)}
+            if a[:2] == ("pane", "send-keys"):
+                keys.append(a[3])
+            return {}
+        ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws}
+        res = approvals.handle(approvals.policy.load(), role, "codex", self.AGENT, ctx, self.wt, herdr, self.audit)
+        return res, keys
+
+    def test_acceptance_tester_shell_writes_to_worktree_or_box_rejected(self):
+        for cmd in (f"git worktree add --detach {self.ws}/.worktree/verify 2bb2671b330926a8a42ef2bcf44f522998d47dfe",
+                    "git checkout -- calc.py", "git restore calc.py", "git stash", "git add calc.py",
+                    "git commit -m wip", "git reset --hard HEAD~1", "git clean -fd", "touch calc.py",
+                    f"tee {self.box}/notes.md", f"mkdir {self.box}/replay/mine",
+                    f"python3 -I {self.SKILL}/use/commit_tdd.py --worktree {self.wt} --message-file {self.box}/m.txt"):
+            with self.subTest(cmd=cmd):
+                res, keys = self.run_cmd(cmd)
+                self.assertEqual((res["action"], keys), ("rejected", ["esc"]), res)
+
+    def test_acceptance_tester_replay_review_and_comment_still_allowed(self):
+        for cmd in (f"python3 -I {self.SKILL}/tools/accept.py --replay --worktree {self.wt} --branch fix/7-demo "
+                    f"--base origin/agent --box {self.box}",
+                    "git status", "git diff origin/agent...HEAD",
+                    f"GH_TOKEN=$(gh auth token --user tst) gh pr comment 5 --body-file {self.box}/{self.AGENT}.{self.HASH}.comment.md"):
+            with self.subTest(cmd=cmd):
+                res, keys = self.run_cmd(cmd)
+                self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
+
+    def test_other_write_roles_keep_their_shell_writes(self):
+        for role, cmd in (("test_writer", "git add tests/test_calc.py"), ("builder", "git checkout -- calc.py"),
+                          ("builder", "touch calc.py"), ("lead", "git commit -m wip"), ("lead", f"tee {self.box}/notes.md")):
+            with self.subTest(role=role, cmd=cmd):
+                res, keys = self.run_cmd(cmd, role)
+                self.assertEqual((res["action"], keys), ("approved", ["y"]), res)
 
 
 class LeadPromptTest(unittest.TestCase):
