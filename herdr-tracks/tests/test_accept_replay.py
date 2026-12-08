@@ -44,8 +44,8 @@ def accept(argv):
     return status, output.getvalue()
 
 
-def red_message(cmd):
-    return (f"test(calc): red — add 相加（#1）\n\n指令：\n  {cmd}\n\n失敗輸出摘要：\n  FAILED (failures=1)\n\n"
+def red_message(cmd, summary="FAILED (failures=1)"):
+    return (f"test(calc): red — add 相加（#1）\n\n指令：\n  {cmd}\n\n失敗輸出摘要：\n  {summary}\n\n"
             "為何因預期原因失敗：\n  add 尚未實作\n\n對應 seam：calc.add\n")
 
 
@@ -215,6 +215,42 @@ class ReplayOutputTest(unittest.TestCase):
             self.assertRegex(part, r"Ran 1 test\b")
             self.assertIn("noise-30", part)
             self.assertNotIn("noise-05", part)
+
+
+class ReplayRedReasonTest(unittest.TestCase):
+    def red_with_summary(self, r, summary):
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        red = r.commit(red_message(DISCOVER, summary), r.wt)
+        return red, r.green(red)
+
+    def test_named_failing_test_that_appears_in_the_red_output_is_reported_as_matching(self):
+        r = ReplayRepo(self)
+        red, green = self.red_with_summary(r, "FAIL: test_add\n  AssertionError: 0 != 3")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
+        self.assertRegex(out, r"紅燈原因：符合.*test_add")
+
+    def test_red_failing_for_tests_other_than_the_named_ones_is_rejected(self):
+        r = ReplayRepo(self)
+        red, green = self.red_with_summary(r, "FAIL: test_subtract\n  AssertionError: 0 != 3")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：不通過")
+        self.assertRegex(out, r"紅燈原因：不符.*test_subtract")
+
+    def test_summary_without_test_names_is_reported_as_not_compared(self):
+        r = ReplayRepo(self)
+        self.red_with_summary(r, "FAILED (failures=1)")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：未比對", out)
 
 
 class ReplayHeadTest(unittest.TestCase):
