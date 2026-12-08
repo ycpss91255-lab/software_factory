@@ -56,7 +56,7 @@ def constant_text(node):
         case ast.JoinedStr(values=values):
             parts = _all(values)
             return None if parts is None else "".join(parts)
-        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+        case ast.FormattedValue(value=value, conversion=-1 | 115, format_spec=None):
             return constant_text(value)
         case ast.Call(func=ast.Attribute(value=template, attr="format"), args=args, keywords=keywords):
             text = constant_text(template)
