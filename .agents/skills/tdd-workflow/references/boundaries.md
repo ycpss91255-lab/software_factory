@@ -122,12 +122,12 @@ policy.summary(pol)                              # 預檢顯示用的一行摘�
 ```toml
 version = 1                       # 目前只支援 1，其他版本報錯
 [paths]
-write = ["{worktree}", "{box}"]   # 佔位：{worktree} {box} {ws} {skill} {config_dir}；~ 代表家目錄
-read = ["{ws}/src", "{skill}", "{config_dir}"]
-deny_write = ["{ws}/src", "{ws}/.herdr-tracks"]
+write = ["{worktree}", "{box}"]   # 佔位：{worktree} {box} {ws} {target} {skill} {config_dir}；~ 代表家目錄
+read = ["{target}", "{skill}", "{config_dir}"]
+deny_write = ["{target}", "{ws}/.herdr-tracks"]
 deny = ["~/.ssh", "~/.claude"]
 [trust]                           # 信任記錄的寫入者（#180）：init、lead；沒列的角色一律拒絕
-init = ["{ws}", "{ws}/src"]       # owner 在 init 一次性同意
+init = ["{ws}", "{target}"]       # owner 在 init 一次性同意
 lead = ["{ws}/worktree/*/*"]      # 每個 `*` ＝正好一層：<issue>/<slug> 兩層（自己建立的 worktree），不含 src 與工作區根
 [trust_remove]                    # 過渡期：只准移除、不准寫入
 lead = ["{ws}/.worktree/*"]       # 舊結構 .worktree/<分支>

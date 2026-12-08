@@ -1,5 +1,7 @@
 # skill 裝在 repo（#388）
 
+> #622 起，init 的 `ws-harness` 項目把兩個 skill 裝在 `<ws>/.agents/skills`（`<ws>/.claude/skills` 連結到它），不再放進目標 repo，也不對目標 repo 開 PR；目標 repo 的位置由 init 題目 `target-repo` 記錄。細節見 `init-settings.md`「ws 層 harness 與目標 repo（#622）」。下面「其他目標 repo：init 以 PR 放入」的 `init_skills.py` 是舊做法，保留給仍要把 skill commit 進 repo 的情況。
+
 兩個 skill 的實際檔案放在 repo 的 `.agents/skills/`（跨 agent 共用位置，#382 owner 決定），**不再安裝到全域 `~/.claude/skills/`**。`.claude/skills` 是已 commit 的相對符號連結，整個資料夾指向 `../.agents/skills`，讓 Claude Code 讀得到：Claude Code 從啟動目錄往上到 repo 根的 `.claude/skills/` 載入專案 skill；worktree 內含已 commit 的檔案，所以每個分支、每個 worktree 都用自己那一版。codex／agy 是否直接讀 `.agents/skills` 另行實測（記在 #382）。
 
 | 實際檔案 | claude 讀取位置 | 指令 | 用途 |
