@@ -27,10 +27,17 @@ RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 REPLAY_TIMEOUT = 1800
+REPLAY_ENV_KEEP = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME", "TERM"}
 
 
-def run_command(cmd, cwd=ROOT, extra=None, merge=False, timeout=None):
-    env = os.environ.copy()
+def replay_env(extra):
+    env = {k: v for k, v in os.environ.items() if k in REPLAY_ENV_KEEP or k.startswith("LC_")}
+    env.update(extra)
+    return env
+
+
+def run_command(cmd, cwd=ROOT, extra=None, merge=False, timeout=None, hermetic=False):
+    env = replay_env({}) if hermetic else os.environ.copy()
     if cmd[0] == "gh":
         if not env.get("GH_TOKEN"):
             raise ValueError("驗收 PR 須透過 GH_TOKEN 指定帳號")
@@ -211,7 +218,7 @@ def run_at(clone, tmp, sha, commands):
     for _, (where, env, argv) in commands:
         try:
             result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
-                                 merge=True, timeout=REPLAY_TIMEOUT)
+                                 merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
             out = [line for line in result.stdout.splitlines() if line.strip()]
             line_code, line_last = result.returncode, (out[-1].strip() if out else "")
         except subprocess.TimeoutExpired:
