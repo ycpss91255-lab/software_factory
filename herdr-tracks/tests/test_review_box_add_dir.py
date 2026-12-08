@@ -167,5 +167,67 @@ class ReplayRoleEditPolicyTest(unittest.TestCase):
                      os.path.join(r.box, "notes.md"), os.path.join(r.box, "replay", "notes.md")):
             self.assertEqual(self.write(cmd, path), 2, path)
 
+
+WRITER_ROLES = ("coding", "test_writer")
+CODEX_STABLE = (".git", ".agents", ".codex", ".aws")
+
+
+class WriterRoleWritableRootStableDirsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = os.path.join(self.tmp, "p_ws")
+        os.makedirs(os.path.join(self.ws, "src", ".git"))
+        os.makedirs(os.path.join(self.ws, ".box"))
+
+    def step(self, role, kind, **kw):
+        r, drive, _ = test_lead_run.make(self.tmp, **kw)
+        os.makedirs(r.wt_path, exist_ok=True)
+        drive.on("i7", test_lead_run.ok(test_lead_run.GOOD_BUILD))
+        r._step(f"i7-{kind}-builder", kind, "bld", role, "t", test_lead_run.lead_run.BUILD_SCHEMA)
+        return r, drive.calls[-1]
+
+    def assert_stable(self, root):
+        for name in CODEX_STABLE:
+            self.assertTrue(os.path.isdir(os.path.join(root, name)), os.path.join(root, name))
+
+    def test_every_writer_writable_root_holds_codex_protected_metadata_dirs_for_every_cli(self):
+        for role in WRITER_ROLES:
+            for kind in KINDS:
+                with self.subTest(role=role, kind=kind):
+                    r, argv = self.step(role, kind)
+                    roots = add_dirs(argv)
+                    self.assertEqual(roots, [os.path.join(r.ws, "src", ".git"), os.path.join(r.ws, ".box"), r.box])
+                    for root in roots:
+                        self.assert_stable(root)
+
+    def test_writer_roots_hold_metadata_dirs_when_box_is_the_workspace_box(self):
+        box = os.path.join(self.ws, ".box")
+        for role in WRITER_ROLES:
+            with self.subTest(role=role):
+                r, argv = self.step(role, "codex", box=box)
+                self.assertEqual(add_dirs(argv), [os.path.join(r.ws, "src", ".git"), box])
+                for root in add_dirs(argv):
+                    self.assert_stable(root)
+
+    def test_writer_metadata_dirs_come_back_after_removal(self):
+        r, argv = self.step("coding", "codex")
+        for root in add_dirs(argv):
+            for name in CODEX_STABLE:
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+        _, argv2 = self.step("test_writer", "codex")
+        self.assertEqual(add_dirs(argv2), add_dirs(argv))
+        for root in add_dirs(argv2):
+            self.assert_stable(root)
+
+    def test_missing_common_git_dir_is_not_fabricated(self):
+        shutil.rmtree(os.path.join(self.ws, "src"))
+        for role in WRITER_ROLES:
+            with self.subTest(role=role):
+                r, argv = self.step(role, "codex")
+                self.assertIn(os.path.join(r.ws, "src", ".git"), add_dirs(argv))
+                self.assertFalse(os.path.exists(os.path.join(r.ws, "src", ".git")))
+
+
 if __name__ == "__main__":
     unittest.main()

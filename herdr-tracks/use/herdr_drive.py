@@ -168,8 +168,9 @@ def scp_get(name, local):
     return r.returncode == 0
 
 
-def ssh_run(cmd):
-    return subprocess.run(["ssh", *_ssh_opts(), SSH["target"], cmd], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def ssh_run(cmd, stdin=None, timeout=None):
+    return subprocess.run(["ssh", *_ssh_opts(), SSH["target"], cmd], input=stdin, timeout=timeout,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
@@ -349,6 +350,36 @@ def remote_claude_settings(edit_guard=None, shell_guard=None, settings_file=None
     if not settings_file:
         raise ValueError("遠端 claude 的 hook 只能經上傳的設定檔帶入（--settings <檔>）；沒有設定檔就不啟動（#433）")
     return ["--settings", settings_file]
+
+
+HOOK_PROBES = (({"tool_name": "Write", "tool_input": {}, "cwd": "."}, 2, "應擋下的假事件（Write 沒有路徑）"),
+               ({"tool_name": "Read", "tool_input": {}, "cwd": "."}, 0, "應放行的假事件（Read）"))
+HOOK_PROBE_TIMEOUT_S = 60
+
+
+def remote_hook_selfcheck(edit_guard, shell_guard):
+    for cmd in dict.fromkeys(c for c in (edit_guard, shell_guard) if c):
+        for event, want, what in HOOK_PROBES:
+            try:
+                r = ssh_run(cmd, stdin=json.dumps(event), timeout=HOOK_PROBE_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"遠端 hook 自我檢查逾時（{HOOK_PROBE_TIMEOUT_S} 秒）：{what}沒有回應；"
+                                   f"無法確認 hook 會擋下工具呼叫，不啟動（#437）") from None
+            if r.returncode != want:
+                err = redact((r.stderr or "").strip())[-300:]
+                raise RuntimeError(f"遠端 hook 自我檢查失敗：{what}回傳 {r.returncode}，預期 {want}。"
+                                   f"{_hook_hint(r.returncode, want)}；claude 會把無法執行的 hook 當成非阻擋錯誤照樣執行工具，"
+                                   f"不啟動（#437）。hook 指令：{redact(cmd)}；stderr：{err or '（無）'}")
+
+
+def _hook_hint(rc, want):
+    if want == 2 and rc == 0:
+        return "hook 沒有擋下應被擋的事件（fail-open）"
+    if want == 0 and rc == 2:
+        return "hook 連正常事件都擋下，通常是 hook 檔路徑錯誤（python 找不到檔案也回 2）"
+    if rc == 255:
+        return "ssh 連線失敗"
+    return "hook 指令無法執行（遠端沒有 python3、路徑或引號錯誤）"
 
 
 def upload_guard_settings(a, edit_guard, shell_guard):
@@ -574,6 +605,8 @@ def ensure_agent(a):
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
     guards = (_opt(a, "edit_guard"), _opt(a, "shell_guard"))
+    if MACHINE and a.kind == "claude" and any(guards):
+        remote_hook_selfcheck(*guards)
     settings_file = upload_guard_settings(a, *guards) if MACHINE and a.kind == "claude" and any(guards) else None
     new_pane = not a.use_pane
     if a.use_pane:
