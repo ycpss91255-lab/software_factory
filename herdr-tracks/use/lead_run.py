@@ -61,6 +61,14 @@ REPLAY_DIR = "replay"
 REPLAY_STABLE_DIRS = (".git", ".agents", ".codex", ".aws")
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
+
+def stable_root(root):
+    if os.path.isdir(root):
+        for sub in REPLAY_STABLE_DIRS:
+            os.makedirs(os.path.join(root, sub), exist_ok=True)
+    return root
+
+
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
@@ -503,10 +511,10 @@ class Runner:
         if role in REPLAY_ROLES and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name, self.approval_role(role))]
         if writes:
-            argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
-            argv += ["--add-dir", os.path.join(self.ws, ".box")]
+            argv += ["--add-dir", stable_root(os.path.join(self.ws, "src", ".git"))]
+            argv += ["--add-dir", stable_root(os.path.join(self.ws, ".box"))]
             if os.path.realpath(self.box) != os.path.realpath(os.path.join(self.ws, ".box")):
-                argv += ["--add-dir", self.box]
+                argv += ["--add-dir", stable_root(self.box)]
             login = self.acct.get("test_writer") if role == "test_writer" else self.acct.get("builder")
             gname, gemail = self.identity_for(login)
             argv += ["--git-name", gname, "--git-email", gemail]
