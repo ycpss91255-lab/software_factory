@@ -60,6 +60,7 @@ _ENQUEUE_MUTATION = ("mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(inp
 _QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I)
 NEEDS_UPDATE_MERGEABLE = ("CONFLICTING",)
 NEEDS_UPDATE_STATES = ("DIRTY", "BEHIND")
+UNKNOWN_REREADS = 3
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
@@ -424,6 +425,14 @@ class LeadIO:
                 "entry": (entry.get("state") or "QUEUED") if isinstance(entry, dict) else None,
                 "queue": isinstance(repo.get("mergeQueue"), dict)}
 
+    def _settled_status(self, n, base, rereads=UNKNOWN_REREADS):
+        st = self._merge_status(n, base)
+        while rereads > 0 and st and st["state"] == "OPEN" and st["mergeable"] == "UNKNOWN":
+            rereads -= 1
+            self._sleep(self.poll_s)
+            st = self._merge_status(n, base)
+        return st
+
     @staticmethod
     def _conflict(n, base, st):
         if not st or st["state"] != "OPEN":
@@ -530,7 +539,7 @@ class LeadIO:
         drift = self._drift(binding, info)
         if drift:
             raise StaleVerificationError(f"PR #{n} 在驗收後變動（{'；'.join(drift)}）")
-        conflict = self._conflict(n, binding["base"], self._merge_status(n, binding["base"]))
+        conflict = self._conflict(n, binding["base"], self._settled_status(n, binding["base"]))
         if conflict:
             raise conflict
         self._require_checks(n)
