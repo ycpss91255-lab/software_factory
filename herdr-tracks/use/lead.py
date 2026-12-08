@@ -179,14 +179,17 @@ def _hook(io, name, default, *args):
     return fn(*args) if fn else default
 
 
-def merge_base_feedback(err):
+def merge_base_feedback(err, command=None):
     base = getattr(err, "base", "") or "<base>"
+    cmd = command or "python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>"
     return (f"合併前檢查：{err}\n"
-            f"1. 在 PR 分支執行 git fetch origin 後 git merge --no-edit origin/{base}，以 merge commit 合併（不 rebase、不 force push、不改寫已推送的歷史）。\n"
-            "2. 沒有衝突時 git 直接建立 merge commit：跑完測試與 commit_lint，原有測試不得刪除或弱化。\n"
-            "3. push 到同一個 PR 分支；head 改變後依規則重新驗收與審查。\n"
-            "4. 有文字衝突時 builder 無法以允許的方式完成 merge commit（不直接 git commit，commit_tdd 不建立 Merge commit，"
-            "git merge --continue 需要編輯器）：以 git merge --abort 還原，回報 blocked_real，blockers 列出衝突的檔案，由 lead 上報。")
+            f"1. 在 PR 分支執行 git fetch origin 後，以固定入口合併 origin/{base}：{cmd}\n"
+            f"   它做的是 git merge --no-edit origin/{base} 的同等合併並以 merge commit 提交（不 rebase、不 force push、不改寫已推送的歷史）；"
+            "不直接 git commit，commit_tdd 也不建立 Merge commit。\n"
+            "2. 有文字衝突時它以結束碼 3 列出衝突檔：用 CLI 內建的編輯功能解完、git add 這些檔案，再執行同一指令；"
+            "紅燈測試檔維持本分支的版本，不夾帶合併以外的修改。\n"
+            "3. 合併後跑完測試與 commit_lint，原有測試不得刪除或弱化；push 到同一個 PR 分支，head 改變後依規則重新驗收與審查。\n"
+            "4. 它拒絕時（例如 base 也改了紅燈測試檔）以 git merge --abort 還原，回報 blocked_real，blockers 列出拒絕理由與檔案，由 lead 上報。")
 
 
 def run_issue(issue, io, max_failures=MAX_FAILURES):
@@ -233,7 +236,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                        f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {failures} 次未通過，達上限 {max_failures}，未合併：{e}"}}
                 break
             before = _hook(io, "fix_rounds", None, issue)
-            io.fix(issue, merge_base_feedback(e))
+            io.fix(issue, merge_base_feedback(e, _hook(io, "merge_base_command", None, issue)))
             after = _hook(io, "fix_rounds", None, issue)
             failures += max(0, int(after) - int(before)) if before is not None and after is not None else 1
             continue
