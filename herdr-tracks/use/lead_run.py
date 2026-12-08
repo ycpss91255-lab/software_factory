@@ -54,6 +54,10 @@ import use_check  # noqa: E402
 import wtlayout  # noqa: E402
 import trust  # noqa: E402
 
+
+def _tool(rel):
+    return shlex.quote(os.path.normpath(os.path.join(HERE, os.pardir, rel)))
+
 TRUST_PY = os.path.abspath(trust.__file__)
 GUARD_HOOK = os.path.normpath(os.path.join(HERE, "..", "hooks", "edit_scope_guard.py"))
 WINDOWS_HOME = re.compile(r"^[A-Za-z]:/")
@@ -665,7 +669,7 @@ class Runner:
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
 - 合併 base（PR 與 {self.base} 衝突或落後時）一律用固定入口：{self.merge_base_command(self.n)}
   它合併 origin/{self.base} 並以 merge commit 提交（身分記錄的身分，不 rebase、不 force push）；有衝突時結束碼 3 並列出衝突檔，用 CLI 內建的編輯功能解完、git add 後再執行同一指令；它拒絕（例如 base 也改了紅燈測試檔）時以 git merge --abort 還原並回報 blocked_real（#582）。
-- 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo .。
+- 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .。
 - 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
@@ -703,7 +707,7 @@ class Runner:
 - 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
-- 格式檢查（建立前）：commit 訊息可用 python3 -I herdr-tracks/gates/commit_lint.py --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
+- 格式檢查（建立前）：commit 訊息可用 python3 -I {_tool('gates/commit_lint.py')} --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I {_tool('gates/body_lint.py')} pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
 - 宣告完成前，必須在本機實際跑過全部相關測試；沒在本機跑過的測試不算數。只改文件或註解、沒有行為變更時不需要紅綠，但仍要在本機跑相關檢查並回報。
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
@@ -816,7 +820,7 @@ class Runner:
                  "--worktree", self.wt_path, "--title-file", title, "--body-file", "<描述檔>"]
         cmd = " ".join(x if x in ("<設定檔>", "<描述檔>") or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
         return (f"\n開 PR 一律用固定入口（#563）：用 CLI 內建的編輯功能把一行標題寫進 {title}、PR 描述存成派工訊息指定的留言檔（<描述檔>），"
-                f"先以 python3 -I herdr-tracks/gates/body_lint.py pr <描述檔> 檢查，再執行：{cmd}\n"
+                f"先以 python3 -I {_tool('gates/body_lint.py')} pr <描述檔> 檢查，再執行：{cmd}\n"
                 "它會再跑一次 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；"
                 "這個分支已有開啟中的 PR 時只回報既有網址（status exists），不重開。不要自己拼 gh pr create，"
                 "也不要把 gh pr create 與 body_lint、gh pr view 等串成複合指令（核准提示會折行收合，政策拒絕）。")
@@ -869,8 +873,8 @@ class Runner:
             duty = ("面向「Standards」：是否符合 repo 規範與慣例，以及測試與程式碼品質。逐項在 checks 回答："
                     "seam_only、no_internal_mock、independent_expected、red_reason_match、slice_pairs；"
                     "另檢查 commit 訊息是否含必填證據（指令、輸出、Red:／Green: SHA）、commit 單一職責與個資，結論以留言記錄。"
-                    f"若含（REFACTOR）commit，以 python3 -I herdr-tracks/use/refactor_check.py --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
-                    f"以 python3 -I herdr-tracks/gates/no_comment_lint.py --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
+                    f"若含（REFACTOR）commit，以 python3 -I {_tool('use/refactor_check.py')} --repo . origin/{self.base}..HEAD 驗證它沒有修改測試檔。"
+                    f"以 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo . 確認新增或修改的程式行沒有功能說明註解或 docstring，並檢查允許的標記沒有夾帶說明（#415）。"
                     "axis 填 standards。" + self._post_review(pr) + "\n" + self._replay())
             if self.writes_red():
                 duty += ("新鏈路（#426）：紅燈 commit 由寫測試的 tester 集中在前、綠燈在後，不要求逐一交錯；"
@@ -1078,7 +1082,7 @@ class Runner:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
                                          "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
-                                         "或關閉本 issue 後另開（另開前用 python3 -I herdr-tracks/gates/body_lint.py issue <內文檔> 檢查）。",
+                                         f"或關閉本 issue 後另開（另開前用 python3 -I {_tool('gates/body_lint.py')} issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
             if self.writes_red():
                 self.reopen_writers()

@@ -3,12 +3,14 @@ import os
 import shlex
 import tomllib
 
+import tool_paths
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_SRC = os.path.abspath(os.path.join(HERE, ".."))
 SKILLS_SRC = os.path.abspath(os.path.join(APP_SRC, "..", ".agents", "skills"))
 SKILLS = ("tdd-workflow", "tdd-workflow-init")
 AGENTS_TEMPLATE = os.path.join(SKILLS_SRC, "tdd-workflow-init", "templates", "ws", "AGENTS.md")
-APP_PARTS = ("hooks", "gates", "shared", "use", "VERSION", "policy.default.toml")
+APP_PARTS = ("hooks", "gates", "shared", "use", "tools", "VERSION", "policy.default.toml")
 APP_REL = os.path.join(".herdr-tracks", "app")
 SKIP_DIRS = ("__pycache__",)
 SKILL_INSTALL = "copy"
@@ -87,6 +89,7 @@ def entries(ws):
         rels = _files(src) if os.path.isdir(src) else [""]
         out += [(os.path.normpath(os.path.join(APP_REL, part, rel)), "app", _read(os.path.normpath(os.path.join(src, rel))))
                 for rel in rels]
+    out.append((os.path.join(APP_REL, tool_paths.SOURCE_FILE), "app", json_text(tool_paths.source_record(APP_SRC))))
     return out
 
 
