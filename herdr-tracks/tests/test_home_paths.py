@@ -121,3 +121,7 @@ class HomePathTest(unittest.TestCase):
     def test_scan_continues_after_format_index_type_error(self):
         source = 'p = "{0[x]}".format("a")\nq = "~/" + ".codex"'
         self.assertEqual(self.scan(source, ".py"), [2])
+
+    def test_pathlib_expanduser_of_home(self):
+        source = 'p = Path("~").expanduser()\nq = Path(config.home).expanduser()\nr = pathlib.Path("~" + "").expanduser()'
+        self.assertEqual(self.scan(source, ".py"), [1, 3])
