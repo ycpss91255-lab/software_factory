@@ -4,7 +4,7 @@ import re
 
 HOME_PATH = re.compile(r"~/\.(?:claude|codex|gemini)\b|/home/[\w.-]+")
 EXPAND_HOME = re.compile(r"""\bexpanduser\(\s*(['"])~\1\s*\)""")
-SHELL_QUOTES = re.compile(r"""["']""")
+SHELL_QUOTED = re.compile("'([^']*)'" '|"([^"]*)"')
 PATH_TYPES ={"Path", "PurePath", "PosixPath", "PurePosixPath"}
 
 
@@ -31,12 +31,19 @@ def _format(template, args, keywords):
 
 
 def _percent(template, right):
-    values = _all(right.elts) if isinstance(right, ast.Tuple) else _all([right])
-    if values is None:
-        return None
+    if isinstance(right, ast.Dict):
+        keys, values = (None, None) if None in right.keys else (_all(right.keys), _all(right.values))
+        if keys is None or values is None:
+            return None
+        args = dict(zip(keys, values))
+    else:
+        values = _all(right.elts) if isinstance(right, ast.Tuple) else _all([right])
+        if values is None:
+            return None
+        args = tuple(values)
     try:
-        return template % tuple(values)
-    except (TypeError, ValueError):
+        return template % args
+    except (KeyError, TypeError, ValueError):
         return None
 
 
@@ -56,13 +63,13 @@ def constant_text(node):
         case ast.JoinedStr(values=values):
             parts = _all(values)
             return None if parts is None else "".join(parts)
-        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+        case ast.FormattedValue(value=value, conversion=-1 | 115, format_spec=None):
             return constant_text(value)
         case ast.Call(func=ast.Attribute(value=template, attr="format"), args=args, keywords=keywords):
             text = constant_text(template)
             return None if text is None else _format(text, args, keywords)
-        case ast.Call(func=ast.Attribute(value=ast.Constant(value=str() as sep), attr="join"),
-                      args=[ast.List(elts=elts) | ast.Tuple(elts=elts)], keywords=[]):
+        case ast.Call(func=ast.Attribute(value=receiver, attr="join"),
+                      args=[ast.List(elts=elts) | ast.Tuple(elts=elts)], keywords=[]) if (sep := constant_text(receiver)) is not None:
             parts = _all(elts)
             return None if parts is None else sep.join(parts)
         case ast.Call(func=ast.Attribute(attr="join"), args=args, keywords=[]) if args:
@@ -79,7 +86,7 @@ def matching_lines(source, suffix):
     numbers = {
         number for number, line in enumerate(source.splitlines(), 1)
         if HOME_PATH.search(line) or EXPAND_HOME.search(line)
-        or (suffix != ".py" and HOME_PATH.search(SHELL_QUOTES.sub("", line)))
+        or (suffix != ".py" and HOME_PATH.search(SHELL_QUOTED.sub(lambda m: m.group(m.lastindex), line)))
     }
     if suffix == ".py":
         for node in ast.walk(ast.parse(source)):
@@ -87,8 +94,9 @@ def matching_lines(source, suffix):
                 value = constant_text(node)
                 if value is not None and HOME_PATH.search(value):
                     numbers.add(node.lineno)
-            if isinstance(node, ast.Call) and node.args and _name(node.func) == "expanduser":
-                if constant_text(node.args[0]) == "~":
+            if isinstance(node, ast.Call) and _name(node.func) == "expanduser":
+                given = node.args[:1] + [k.value for k in node.keywords if k.arg == "path"]
+                if any(constant_text(arg) == "~" for arg in given):
                     numbers.add(node.lineno)
             match node:
                 case ast.Call(func=ast.Attribute(value=receiver, attr="expanduser"), args=[]):

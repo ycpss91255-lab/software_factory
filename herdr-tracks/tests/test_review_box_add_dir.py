@@ -145,5 +145,11 @@ class ReplayRoleEditPolicyTest(unittest.TestCase):
         for path in self.denied(r):
             self.assertEqual(self.write(cmd, path), 2, path)
 
+    def test_acceptance_tester_may_not_write_worktree_or_box_files(self):
+        r, name, cmd = self.guard("tester", "tester")
+        for path in (os.path.join(r.wt_path, "calc.py"), os.path.join(r.wt_path, "tests", "test_calc.py"),
+                     os.path.join(r.box, "notes.md"), os.path.join(r.box, "replay", "notes.md")):
+            self.assertEqual(self.write(cmd, path), 2, path)
+
 if __name__ == "__main__":
     unittest.main()

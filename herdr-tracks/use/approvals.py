@@ -71,10 +71,10 @@ def _classify_edit(pol, role, paths, ctx, cwd):
                 return "reject", f"相對寫入路徑沒有目前目錄可解析（#346）：{raw[:80]}；{_EDIT_ALT}", "contract", "unverifiable"
             p = os.path.join(cwd, p)
         real = policy._real(p)
-        if not (writer or uncovered.own_result(ctx, real) or uncovered.own_result(ctx, real, "comment.md")):
-            return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if uncovered.control_file(ctx, real):
             return "reject", f"{raw[:80]} 是 <box> 的控制檔，只由工具寫入（#346）：{_EDIT_ALT}", "contract", "control_file"
+        if not (writer or uncovered.own_result(ctx, real) or uncovered.own_result(ctx, real, "comment.md")):
+            return "reject", f"角色 {role} 不可寫檔（#346）：檔案編輯已拒絕", "contract", "role"
         if role == "test_writer" and not test_writer_may_edit(ctx, real):
             return "reject", (f"寫測試的 tester 只能改 worktree 內的測試檔（#426）：{raw[:80]} 不是測試檔；"
                               "實作由 builder 在綠燈階段處理"), "contract", "test_writer_scope"
