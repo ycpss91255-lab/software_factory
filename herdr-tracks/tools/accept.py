@@ -26,7 +26,7 @@ COMMIT_PRIVACY = (
 )
 COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
 SUMMARY_SECTION = re.compile(r"^失敗輸出摘要[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
-SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)")
+SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
                   "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
