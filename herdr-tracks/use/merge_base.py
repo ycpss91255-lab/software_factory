@@ -79,15 +79,30 @@ class Merge:
         target = self.rev(f"{self.target}^{{commit}}")
         if not target:
             raise Refused(f"讀不到 {self.target}：先 git fetch origin 再執行")
-        if not self.rev("MERGE_HEAD"):
+        heads = self.merge_heads()
+        if heads and heads != [target]:
+            raise Refused(f"進行中的 merge（MERGE_HEAD）不是 {self.target} 的目前版本，不提交；"
+                          "以 git merge --abort 還原後再執行同一指令")
+        if not heads:
             rc, _, _ = self.git("merge-base", "--is-ancestor", target, "HEAD")
             if rc == 0:
                 return {"status": "up_to_date", "branch": self.branch, "base": self.target}
+            rc, _, _ = self.git("diff", "--cached", "--quiet", "HEAD")
+            if rc != 0:
+                raise Refused("暫存區有尚未提交的內容，不開始合併；先以 commit_tdd 提交或 git restore --staged 還原")
             self.base_red(self.out("merge-base", "HEAD", target).strip(), target)
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
         return self.finish()
+
+    def merge_heads(self):
+        path = self.out("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
+        try:
+            with open(path, encoding="utf-8") as f:
+                return [ln.strip() for ln in f if ln.strip()]
+        except FileNotFoundError:
+            return []
 
     def names(self, *args):
         return sorted({p for p in self.out(*args).splitlines() if p.strip()})
@@ -127,6 +142,10 @@ class Merge:
                           + "；紅燈測試檔維持本分支的版本（git checkout HEAD -- <檔案> 後 git add），不提交")
         ours = set(self.names("diff", "--name-only", "--no-renames", mb, "HEAD"))
         theirs = set(self.names("diff", "--name-only", "--no-renames", mb, "MERGE_HEAD"))
+        extra = sorted(set(self.names("diff", "--cached", "--name-only", "--no-renames", "HEAD")) - theirs)
+        if extra:
+            raise Refused(f"暫存內容含 {self.target} 沒有帶進的變更：" + "、".join(extra)
+                          + "；merge commit 只放合併結果，其他修改另以 commit_tdd 提交（git restore --staged <檔案> 移出），不提交")
         marked = sorted(p for p in ours & theirs if self.markers(p))
         if marked:
             raise Refused("暫存內容仍有衝突標記（<<<<<<<、>>>>>>>、|||||||）：" + "、".join(marked)
