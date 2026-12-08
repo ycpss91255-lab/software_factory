@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
+import tool_paths  # noqa: E402
 
 TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
@@ -70,8 +71,8 @@ def _privacy(text):
 
 
 SETTING_KEY = "issue_lint_since"
-MISSING_WARNING = ("未設定 issue_lint_since：沒有任何既有 issue 被豁免，所有 issue 都套用 Test seams 與格式檢查。"
-                   "門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
+MISSING_WARNING = (f"未設定 issue_lint_since：沒有任何既有 issue 被豁免，所有 issue 都套用 Test seams 與格式檢查。"
+                   f"門檻只能由 init 引導式設定寫入，請使用者在終端機執行 python3 -I {tool_paths.init_tool('guided.py')} --ws <ws> 回答")
 
 
 def validate_since(raw):
@@ -108,7 +109,7 @@ def is_exempt(number, since):
 def legacy_config_problem(cfg):
     if isinstance(cfg, dict) and isinstance(cfg.get("gates"), dict) and "issue_lint_since" in cfg["gates"]:
         return ("設定檔的 [gates] issue_lint_since 已不再使用：門檻改由 init 寫入 <ws>/.herdr-tracks/settings/，agent 不得自行修改。"
-                "請移除該設定，並請使用者執行 python3 -I herdr-tracks/init/guided.py --ws <ws> 回答")
+                f"請移除該設定，並請使用者執行 python3 -I {tool_paths.init_tool('guided.py')} --ws <ws> 回答")
     return None
 
 

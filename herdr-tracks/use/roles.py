@@ -6,6 +6,7 @@ _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 import role_chain  # noqa: E402
+import tool_paths  # noqa: E402
 
 AGENTS = role_chain.AGENTS
 
@@ -149,7 +150,7 @@ def check_chain_vendor(cfg, ws=None):
     return out
 
 
-INIT_COMMAND = "python3 -I herdr-tracks/init/init.py --ws <ws> --config <設定檔>"
+INIT_COMMAND = f"python3 -I {tool_paths.init_tool('init.py')} --ws <ws> --config <設定檔>"
 
 
 FLAG_REFUSED = ("設定檔不得寫 [roles] allow_same_vendor：同廠牌例外只由使用者經 init 在終端機確認的記錄"
