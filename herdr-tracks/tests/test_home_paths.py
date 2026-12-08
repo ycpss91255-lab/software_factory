@@ -125,3 +125,7 @@ class HomePathTest(unittest.TestCase):
     def test_pathlib_expanduser_of_home(self):
         source = 'p = Path("~").expanduser()\nq = Path(config.home).expanduser()\nr = pathlib.Path("~" + "").expanduser()'
         self.assertEqual(self.scan(source, ".py"), [1, 3])
+
+    def test_fstring_str_conversion(self):
+        source = 'p = f"{\'~/\'!s}.claude"\nq = f"{\'~\'!s}/{\'.codex\'!s}"\nr = f"{config.home!s}/.claude"'
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
