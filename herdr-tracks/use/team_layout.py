@@ -569,6 +569,8 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         _refuse(box, n, f"i{n} tab 寬 {tab_w}，worker 欄寬只有 {col_w}（{ncols} 欄），lead 縮到下限 {MIN_LEAD_COLS} "
                         f"後每欄仍低於下限 {MIN_COLS}，核准提示會折行並被收合；{key} 未建立，請放大終端機後重試")
     current = columns_of(rects, [t["slots"][k] for k in column])
+    if isinstance(t.get("finished"), list):
+        t["finished"] = [k for k in t["finished"] if k != key]
     if ncols == 1 and len(current) <= 1:
         if not column:
             new = h.split(lead, "right", fitted, cwd, env)
