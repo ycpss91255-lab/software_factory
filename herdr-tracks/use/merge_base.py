@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,9 +49,11 @@ class Merge:
         commit_tdd.check_env(environ, name, email)
         if role == "test_writer":
             raise Refused("寫測試的 tester 不合併 base；合併由 builder 執行")
+        if base is None:
+            base = self.default_base(ws)
         if not isinstance(base, str) or not commit_tdd.BASE_RX.match(base) or ".." in base:
             raise Refused("身分記錄沒有合法的 base，無法確認要合併的分支，不合併；請 lead 重新派工")
-        self.base, self.target = base, f"origin/{base}"
+        self.role, self.base, self.target = role, base, f"origin/{base}"
         self.env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
         rc, out, _ = self.git("symbolic-ref", "--short", "-q", "HEAD")
         self.branch = out.strip() if rc == 0 else ""
@@ -58,6 +61,17 @@ class Merge:
             raise Refused("worktree 的 HEAD 不在任何分支上（detached HEAD），不合併")
         if self.branch in commit_tdd.PROTECTED or self.branch == base:
             raise Refused(f"不在 {self.branch} 上合併；一律在本 issue 的 feature branch")
+
+    def default_base(self, ws):
+        with open(commit_tdd.record_path(ws, commit_tdd._issue_of(ws, self.wt)), encoding="utf-8") as f:
+            config = json.load(f)["config"]
+        with open(config, "rb") as f:
+            base = str(((tomllib.load(f).get("workspace") or {}).get("default_branch") or "")).strip()
+        if base:
+            return base
+        rc, out, _ = self.git("symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+        head = out.strip() if rc == 0 else ""
+        return head.split("/", 1)[1] if head.startswith("origin/") else None
 
     def git(self, *args, input=None):
         return self.run(["git", "-C", self.wt, *args], env=self.env, input=input)
@@ -120,7 +134,8 @@ class Merge:
 
     def red_locked(self):
         if not hasattr(self, "_locked"):
-            self._locked = commit_tdd.red_files(self.wt, self.base, self.run, self.env)
+            self._locked = (commit_tdd.red_files(self.wt, self.base, self.run, self.env)
+                            if self.role == "builder" else set())
         return self._locked
 
     def base_red(self, mb, other):
@@ -174,7 +189,7 @@ def main(argv=None, run=None, environ=None):
     environ = dict(os.environ if environ is None else environ)
     try:
         res = Merge(os.path.abspath(a.worktree), run, environ).execute()
-    except (OSError, commit_tdd.Refused, Refused) as e:
+    except (OSError, ValueError, KeyError, commit_tdd.Refused, Refused) as e:
         print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
         return 2
     except Failed as e:
