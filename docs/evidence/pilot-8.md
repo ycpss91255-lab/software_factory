@@ -31,9 +31,15 @@ coordinator 派工 → issue lead 帶 builder／寫測試 tester／驗收 tester
 - 最終交接：[issuecomment-7497059782](https://github.com/ycpss91255-lab/software_factory/issues/403#issuecomment-7497059782)。
 - 核准紀錄 65 次：批准 44、拒絕 18、上報 3。
 
-### B：#391（feature）
+### B：#391（feature，掃描並拒絕未說明的家目錄路徑）
 
-進行中；完成後補上。
+- PR：#533，builder 帳號開立；合併 commit `b7bba08`（2026-12-08T04:42:34Z，merge commit，由 lead 帳號合併），issue 關閉。
+- 紅燈：寫測試的 tester 提交 14 個 `test(home-paths): red — …（#391）`，例如 `2bb2671`、`7fb1690`、`169014f`、`1d44141`、`0f94d85`、`8618c6e`、`70dadcd`、`5bd37a4`。
+- 綠燈：builder 提交 `29c61bc`、`ca38642`、`fc97d1f`、`c464b87`、`4bc75bd`、`fe24acd`，以 `Red:` 對應紅燈；`ca38642` 依 coordinator 決定把掃描邏輯從紅燈測試檔移到產品模組 `herdr-tracks/gates/home_paths.py`，builder 不改紅燈測試檔。
+- 範圍決定：審查陸續提出新的路徑寫法，coordinator 定案以已列紅燈樣本為準，其餘寫法拆到 #578，不作為退回理由。
+- 審查：reviewer 以固定入口 `accept.py --replay` 重跑紅綠驗證；最後一輪 review 綁定 head `86c97f5`（builder 以 merge commit 併入整合分支後）。
+- 最終交接：[issuecomment-7506196170](https://github.com/ycpss91255-lab/software_factory/issues/391#issuecomment-7506196170)；清理結果：[issuecomment-7506195551](https://github.com/ycpss91255-lab/software_factory/issues/391#issuecomment-7506195551)。
+- 核准紀錄 217 次：批准 197、拒絕 17、上報 3（自動放行 71；拒絕 role 3、unverifiable 9；上報 ambiguous 3）。
 
 ### C：#396（bug，只有全域同名 skill 時錯誤訊息誤寫為 init 未完成）
 
@@ -104,8 +110,10 @@ coordinator 派工 → issue lead 帶 builder／寫測試 tester／驗收 tester
 | #590 | lead_io 其餘錯誤訊息截斷點保留頭尾 | #592 | `389f5bd` |
 | #594 | --replay 以封閉環境重跑並逐組印出紅綠輸出 | #596 | `3700175` |
 | #595 | --replay 的 --worktree 相對路徑 | #597 | `57b123f` |
+| #600 | reviewer／tester 只取得 `<box>/replay` 寫入權以執行 --replay | #601 | `9dbbf99` |
+| #604 | codex 沙箱暫用資料夾競態讓 tester 無法開始回合 | #605 | `5bb6977` |
 
-尚未關閉的後續：#578（家目錄路徑掃描補涵蓋更多寫法，依 #391 的範圍決定拆出）。
+尚未關閉的後續（非阻擋，各有 issue 追蹤）：#578 家目錄路徑掃描補涵蓋更多寫法（依 #391 範圍決定拆出）；#603 驗收 tester 只讀與政策允許寫入不一致；#606 寫入角色共用可寫根的同類競態（尚未重現）。
 
 ## 查核方式
 
