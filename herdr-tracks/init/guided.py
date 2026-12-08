@@ -4,6 +4,7 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import sys
 from typing import Callable, Optional, Union
 
@@ -268,7 +269,7 @@ def pending_list(ws, home=None, items=None):
 
 
 def answer_command(ws, config=None):
-    return f"python3 -I herdr-tracks/init/guided.py --ws {ws}{init.config_arg(config)}"
+    return f"python3 -I {shlex.quote(os.path.join(HERE, 'guided.py'))} --ws {ws}{init.config_arg(config)}"
 
 
 def render_pending(ws, rows, command=None):

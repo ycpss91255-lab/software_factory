@@ -172,6 +172,8 @@ class VersionMismatchBlocksTest(unittest.TestCase):
                      for n, v in init_contract.REQUIRED_ITEMS.items()}
             with open(os.path.join(ws, ".herdr-tracks", "init.json"), "w", encoding="utf-8") as f:
                 json.dump({"schema": init_contract.SCHEMA, "skill_version": marker_version, "items": items}, f)
+            from init_helpers import install_harness
+            install_harness(ws)
             cfg = os.path.join(tmp, "c.toml")
             with open(cfg, "w", encoding="utf-8") as f:
                 f.write(f'[init]\noutdated = "{outdated}"\n' + CHAIN_TOML)

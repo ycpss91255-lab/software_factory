@@ -42,7 +42,7 @@
 `herdr-tracks/gates/comment_lint.py`，唯讀：
 
 ```
-python3 herdr-tracks/gates/comment_lint.py <留言檔> [--issue <issue本文檔>] [--pr <PR描述檔>] [--prev <前則留言檔> ...] [--config <設定.toml>]
+python3 <ws>/.herdr-tracks/app/gates/comment_lint.py <留言檔> [--issue <issue本文檔>] [--pr <PR描述檔>] [--prev <前則留言檔> ...] [--config <設定.toml>]
 ```
 
 | 項目 | 層級 | 判準 |

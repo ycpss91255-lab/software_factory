@@ -16,7 +16,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "herdr-tracks" / "gates"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 from pr_gates import PRIVACY  # noqa: E402
 
 NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com")

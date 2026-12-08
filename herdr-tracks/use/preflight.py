@@ -8,6 +8,7 @@ import policy  # noqa: E402
 import push_branch  # noqa: E402
 import roles  # noqa: E402
 import target  # noqa: E402
+import tool_paths  # noqa: E402
 import wtlayout  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
@@ -465,9 +466,9 @@ def check_trust(add, ws, kinds, home, auto_worktrees=None, init_ws=None, label=N
             continue
         role_args = f"--role init --ws {init_ws} " if init_ws else ""
         add(st == "trusted", f"{label}：{k}", ws if st == "trusted" else f"{ws} 尚未信任（第一次啟動會卡在信任提示）",
-            f"python3 herdr-tracks/shared/trust.py {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
+            f"python3 -I {tool_paths.tool('shared/trust.py')} {role_args}--path {ws} --kinds {k}（owner 在 init 執行；先看 dry-run，確認後加 --apply 寫入，寫前備份）"
             if init_ws else
-            f"python3 herdr-tracks/shared/trust.py --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
+            f"python3 -I {tool_paths.tool('shared/trust.py')} --path {ws} --kinds {k}（先看 dry-run；確認後加 --apply 寫入，寫前備份）")
 
 
 def check_trust_scope(add, ws, kinds, home):
@@ -478,7 +479,7 @@ def check_trust_scope(add, ws, kinds, home):
     got = entry.get("paths")
     add(got == want, "信任範圍：init.json 紀錄",
         "、".join(want) if got == want else f"init.json 的 trust 項目記錄 {got or '（沒有）'}，應為 {want}",
-        f"在終端機重跑 init（python3 herdr-tracks/init/init.py --ws {ws}），由 init 寫入信任並記錄位置")
+        f"在終端機重跑 init（python3 -I {tool_paths.init_tool('init.py')} --ws {ws}），由 init 寫入信任並記錄位置")
     for k in sorted(kinds):
         if k not in trust.KINDS:
             continue
@@ -488,7 +489,7 @@ def check_trust_scope(add, ws, kinds, home):
             add(True, f"信任範圍：{k}", "無法判定（設定檔無法解析）")
             continue
         add(not extra, f"信任範圍：{k}", "只有工作區根與 src" if not extra else f"多餘的信任紀錄：{'、'.join(extra)}",
-            f"python3 herdr-tracks/shared/trust.py --role lead --ws {ws} --path <多餘的路徑> --kinds {k} --remove --apply"
+            f"python3 -I {tool_paths.tool('shared/trust.py')} --role lead --ws {ws} --path <多餘的路徑> --kinds {k} --remove --apply"
             "（worktree 與舊 .worktree 路徑；其他路徑請手動從該 CLI 的設定檔刪除）")
 
 
@@ -540,7 +541,7 @@ def check_templates(add, src):
     except OSError:
         pass
     if missing:
-        detail = ("缺少：" + "、".join(missing) + "（提示，不阻擋）；可執行 python3 -I herdr-tracks/init/init_templates.py "
+        detail = ("缺少：" + "、".join(missing) + f"（提示，不阻擋）；可執行 python3 -I {tool_paths.init_tool('init_templates.py')} "
                   "--target <ws>/src 預覽，同意後加 --apply，會在另一個 worktree 與分支寫入，不動預設分支")
     else:
         detail = f"齊全（issue forms {len(forms)} 個、config.yml、pull_request_template.md）"

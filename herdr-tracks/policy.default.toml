@@ -45,7 +45,7 @@ reason = "不得編輯或刪除留言；補充用新的留言"
 # post_review.py（它內部以子行程呼叫 gh，不是 agent 下的指令，不經本政策判定），其他角色不送 review ----
 [[commands.deny]]
 pattern = '^(?:[({!]\s*|env\s+(?:-[uCS]\s+\S+\s+|-\S+\s+)*|(?:then|do|else|elif|if|while|until|exec|command|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+review\b'
-reason = "不得直接執行 gh pr review，改用 post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>（只給 reviewer；完整指令 python3 -I <skill>/herdr-tracks/use/post_review.py …，它先確認 PR head 等於 --head，相符才送出 comment review）。任何旗標（--approve、--request-changes、--comment）、單段或複合都拒絕；其他角色不送 review，交接與驗收結果用 gh pr comment --body-file <留言檔>（#615、#558）。規則見政策檔 herdr-tracks/policy.default.toml"
+reason = "不得直接執行 gh pr review，改用 post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>（只給 reviewer；完整指令 python3 -I <ws>/.herdr-tracks/app/use/post_review.py …，它先確認 PR head 等於 --head，相符才送出 comment review）。任何旗標（--approve、--request-changes、--comment）、單段或複合都拒絕；其他角色不送 review，交接與驗收結果用 gh pr comment --body-file <留言檔>（#615、#558）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer", "reviewer", "researcher"]
 # ---- 內文一律帶檔（#530）：行內 --body／-b 或 stdin 的多行內文會讓 codex 核准提示收合到讀不到 ----
 [[commands.deny]]
@@ -58,14 +58,14 @@ roles = ["coordinator", "lead", "supervisor", "builder", "tester", "test_writer"
 [[commands.deny]]
 pattern = '^(?:[({!]\s*|(?:then|do|else|elif|if|while|until|exec|command|env|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+review\b'
 scope = "compound"
-reason = "reviewer 送出 PR review 一律用固定入口 python3 -I <skill>/herdr-tracks/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>：它先確認 PR head 等於 --head，相符才以 gh pr review --comment 送出並印出 review 網址，不符就拒絕。不得把 gh pr review 與 gh pr view、test、rg 等串成複合指令（&&、||、;、換行、管線、sh -c）：核准提示會收合又硬切而無法判讀（#558）。規則見政策檔 herdr-tracks/policy.default.toml"
+reason = "reviewer 送出 PR review 一律用固定入口 python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>：它先確認 PR head 等於 --head，相符才以 gh pr review --comment 送出並印出 review 網址，不符就拒絕。不得把 gh pr review 與 gh pr view、test、rg 等串成複合指令（&&、||、;、換行、管線、sh -c）：核准提示會收合又硬切而無法判讀（#558）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["reviewer"]
 # ---- builder 開 PR 只經 open_pr.py（#563）：builder 把 body_lint、gh pr view 等與 gh pr create 串成一行時拒絕；
 # 單獨一段的 GH_TOKEN=… gh pr create … --body-file <描述檔> 暫不拒絕（是否保留另行決定）----
 [[commands.deny]]
 pattern = '^(?:[({!]\s*|(?:then|do|else|elif|if|while|until|exec|command|env|time|nohup|xargs)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?gh\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)*pr\s+create\b'
 scope = "compound"
-reason = "builder 開 PR 一律用固定入口 python3 -I <skill>/herdr-tracks/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>：它先跑 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，已有 PR 就回報網址不重開，建立後印出 PR 網址。不得把 gh pr create 與 body_lint、gh pr view、test 等串成複合指令（&&、||、;、換行、管線、sh -c）：核准提示會折行收合而無法判讀（#563）。規則見政策檔 herdr-tracks/policy.default.toml"
+reason = "builder 開 PR 一律用固定入口 python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>：它先跑 body_lint pr，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，已有 PR 就回報網址不重開，建立後印出 PR 網址。不得把 gh pr create 與 body_lint、gh pr view、test 等串成複合指令（&&、||、;、換行、管線、sh -c）：核准提示會折行收合而無法判讀（#563）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["builder"]
 [[commands.deny]]
 pattern = '\bgh\s+api\b(?=.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE)\b)(?=.*(?:issues|pulls|comments|reviews))'
@@ -83,7 +83,7 @@ reason = "禁止 force push"
 # 任何 agent 角色都不得自行拼 credential helper（-c credential.*、--config-env、GIT_CONFIG_*／ASKPASS 環境變數、git config credential.*）----
 [[commands.deny]]
 pattern = '''^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:-c\s*["']?credential\.|--config-env\b)|^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+config\b.*\bcredential\.|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_ASKPASS|SSH_ASKPASS)='''
-reason = "不得自行拼 credential helper 或以 -c credential.*、--config-env、GIT_CONFIG_*／GIT_ASKPASS 環境變數、git config credential.* 注入憑證。builder 推送自己的 feature 分支請用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+reason = "不得自行拼 credential helper 或以 -c credential.*、--config-env、GIT_CONFIG_*／GIT_ASKPASS 環境變數、git config credential.* 注入憑證。builder 推送自己的 feature 分支請用 python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b'
@@ -94,7 +94,7 @@ pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d
 reason = "寄件用的 session_message.py 只給 lead；工作角色只透過自己的 lead 溝通（交接留言與結果檔），不得執行本工具（#380）。規則見政策檔 herdr-tracks/policy.default.toml"
 roles = ["builder", "tester", "test_writer", "reviewer", "researcher"]
 [[commands.deny]]
-pattern = '^(?!python3?(?:\s+-I)?\s+(?:\S*/)?(?:herdr-tracks|herdr_tracks)/use/session_message\.py\s+verify(?:\s|$))(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
+pattern = '^(?!python3?(?:\s+-I)?\s+(?:\S*/)?\.?(?:herdr-tracks|herdr_tracks)(?:/app)?/use/session_message\.py\s+verify(?:\s|$))(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*session_message\.py\b'
 reason = "coordinator 只可執行 session_message.py verify；寄件由 lead 執行（#395）"
 roles = ["coordinator"]
 # ---- 送出 review（#558）：post_review.py 以環境中 GH_TOKEN 的帳號送出 comment review，只給 reviewer；只收 --pr、--head、--body-file ----
@@ -121,13 +121,13 @@ reason = "merge_base.py 以身分記錄的 builder 身分建立 merge commit，�
 roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_base\.py\b(?=.*\s-(?!-worktree(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_base\.py\b'
-reason = "merge_base.py 只收 --worktree <worktree>：要合併的 base 取自身分記錄、身分固定為身分記錄的 noreply 信箱，沒有 --base、--no-verify、-m 或縮寫參數，也不得以環境變數前綴改身分。合併 base 一律用 python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#582）"
+reason = "merge_base.py 只收 --worktree <worktree>：要合併的 base 取自身分記錄、身分固定為身分記錄的 noreply 信箱，沒有 --base、--no-verify、-m 或縮寫參數，也不得以環境變數前綴改身分。合併 base 一律用 python3 -I <ws>/.herdr-tracks/app/use/merge_base.py --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#582）"
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b(?=.*\s(?:-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$))\S*|[+:]\S*))'
 reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>：分支取自 worktree 的 HEAD，沒有 force、刪除、mirror、all、tags 或指定帳號的參數。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 [[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+push\b'
-reason = "builder 不直接 git push：推送自己的 feature 分支一律用 python3 -I <skill>/herdr-tracks/use/push_branch.py --config <設定檔> --worktree <worktree>（帳號取自設定檔的 builder、只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>、不 force、不刪除），不得自行拼 credential helper。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+reason = "builder 不直接 git push：推送自己的 feature 分支一律用 python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>（帳號取自設定檔的 builder、只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>、不 force、不刪除），不得自行拼 credential helper。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 roles = ["builder", "test_writer"]
 # ---- 測試指令（#295）：全套測試照原樣跑，不得隱藏警告；-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings 一律拒絕 ----
 [[commands.deny]]
@@ -142,11 +142,11 @@ roles = ["builder", "test_writer"]
 # --pr 與其他形狀、自拼快照（mktemp、git worktree add、git archive）一律拒絕，PR 的驗收結果由 lead 回報 ----
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b(?!\s+--replay\s+--worktree\s+\S+\s+--branch\s+\S+\s+--base\s+\S+\s+--box\s+\S+(?:\s+--head\s+[0-9a-f]{40})?\s*$)'
-reason = "reviewer 與驗收 tester 重跑紅綠只用任務指定的固定入口 python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]（參數照此順序）：它在 <box> 下的拋棄式快照逐組重跑、跑完刪除，不動任何 worktree。不得用 accept.py --pr 或其他形狀，PR 的驗收結果由 lead 回報。規則見政策檔 herdr-tracks/policy.default.toml（#572）"
+reason = "reviewer 與驗收 tester 重跑紅綠只用任務指定的固定入口 python3 -I <ws>/.herdr-tracks/app/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]（參數照此順序）：它在 <box> 下的拋棄式快照逐組重跑、跑完刪除，不動任何 worktree。不得用 accept.py --pr 或其他形狀，PR 的驗收結果由 lead 回報。規則見政策檔 herdr-tracks/policy.default.toml（#572）"
 roles = ["reviewer", "tester"]
 [[commands.deny]]
 pattern = '(?:^|\$\(\s*|`\s*)mktemp\b|^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:worktree\s+add|archive)\b'
-reason = "不得自己建立快照或拋棄式 worktree 重跑紅綠（mktemp、git worktree add、git archive）：多行快照指令會讓核准提示收合而無法判讀（#557）。重跑紅綠一律用任務指定的 python3 -I <skill>/herdr-tracks/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]；規則見政策檔 herdr-tracks/policy.default.toml（#572）"
+reason = "不得自己建立快照或拋棄式 worktree 重跑紅綠（mktemp、git worktree add、git archive）：多行快照指令會讓核准提示收合而無法判讀（#557）。重跑紅綠一律用任務指定的 python3 -I <ws>/.herdr-tracks/app/tools/accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <審查對象 40 位 SHA>]；規則見政策檔 herdr-tracks/policy.default.toml（#572）"
 roles = ["reviewer", "tester"]
 [[commands.deny]]
 pattern = '^gh\s+issue\s+create\b'
@@ -154,11 +154,11 @@ reason = "只有 admin 可以 gh issue create（triage 角色待政策角色對�
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+(?:issue|pr)\s+close\b'
-reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
+reason = "只有 admin 可以關閉 issue 與 PR（gh issue close／gh pr close）；其他角色請在 issue 留言說明並上報，由 admin 關閉（#254）。放棄 issue 請用 python3 -I <ws>/.herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（只允許 PR 已關閉未合併或尚無 PR；PR 關閉後 lead 會自動整組關閉 issue team，#243）"
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 [[commands.deny]]
 pattern = '^gh\s+api\b.*(?:\s-[fF]\s*|\s--(?:raw-)?field[ =])state=["\x27]?closed\b|^gh\s+api\s+graphql\b.*\bclose(?:Issue|PullRequest)\b'
-reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I herdr-tracks/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
+reason = "只有 admin 可以關閉 issue 與 PR；不得以 gh api 設 state=closed 或呼叫 graphql 的 closeIssue／closePullRequest（#254）。放棄 issue 請用 python3 -I <ws>/.herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"（#243）"
 roles = ["coordinator", "lead", "builder", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
 # 合併只允許 lead_run 內部呼叫（程式呼叫 gh，不經 agent 的 Bash）與 admin；agent 角色（含 lead、supervisor）自己不下 gh pr merge（#254）
 [[commands.deny]]
@@ -177,7 +177,7 @@ reason = "不得手動對 pane 送按鍵（含核准提示）；核准一律經 
 # ---- issue team 版面（#271）：版面只能經 team_layout.py 建立 ----
 [[commands.deny]]
 pattern = '''\bherdr\b[^|;&]*?\b(?:pane["']?\s+["']?split|tab["']?\s+["']?create)\b'''
-reason = "不得直接 herdr pane split／tab create；issue team 的版面固定，只能經 team_layout.py（python3 -I herdr-tracks/use/team_layout.py ensure --tab i<n> --role <角色> --box <box>）建立（#271）"
+reason = "不得直接 herdr pane split／tab create；issue team 的版面固定，只能經 team_layout.py（python3 -I <ws>/.herdr-tracks/app/use/team_layout.py ensure --tab i<n> --role <角色> --box <box>）建立（#271）"
 [[commands.deny]]
 pattern = '\bgh\s+auth\s+(?:switch|token|login|logout|refresh)\b'
 reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh auth token --user 帳號) gh …"
@@ -198,16 +198,16 @@ pattern = '\bgit\s+(?:config\b.*user\.email\s+(?!\S*users\.noreply\.github\.com)
 reason = "不得改寫 commit 身分為非 noreply 信箱，或改 remote"
 [[commands.deny]]
 pattern = '\bgit\s+(?:-C\s+\S+\s+)*-c\s*user\.'
-reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，commit 一律用 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>（#222、#303）"
+reason = "不得用 git -c user.* 改 commit 身分；builder 的 pane 已預設該帳號的 noreply 身分，commit 一律用 python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>（#222、#303）"
 [[commands.deny]]
 pattern = '(?:^|\s)(?:tee|cp|mv|touch|ln|install|truncate|dd|sed|perl|rm|rmdir|mkdir|chmod|chown)\b.*\.herdr-tracks|>\s*\S*\.herdr-tracks'
-reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I herdr-tracks/init/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
+reason = "不得寫入 <ws>/.herdr-tracks/：issue_lint_since 等設定只能由 init 寫入。修正範例：請使用者在終端機自行執行 python3 -I <clone>/herdr-tracks/init/guided.py --ws <ws>（init 的標記由 init.py 維護，agent 不改）"
 # init 的同意只能來自使用者在終端機的互動輸入（#275）：--apply／--yes 只保留給非互動腳本（CI、自動化），所有 agent 角色一律不可用；
 # 唯讀 dry-run（不帶 --apply）與 --help 放行。程式端另有第二道（HERDR_TRACKS_AGENT 下拒絕旗標，init.py 關閉旗標縮寫）。
 # 限制：包成其他腳本再呼叫、刻意配置偽 TTY 擋不住，真正隔離靠 docker 沙箱（#154）。_canon 已去掉引號、多餘空白與環境變數前綴
 [[commands.deny]]
 pattern = '^(?:(?:env|nohup|time|nice|sudo|exec|command|setsid|timeout|xargs|stdbuf)\s+(?:\S+\s+)*?)?(?:\S*python[\d.]*\s+(?:\S+\s+)*?)?\S*init\.py\b.*--(?:apply|yes)\b'
-reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I herdr-tracks/init/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
+reason = "不得以旗標代為同意：init.py 的 --apply／--yes 只保留給非互動腳本（CI、自動化），agent 一律不可用。原因：寫入的同意只能由使用者本人在終端機（TTY）輸入。修正範例：請使用者在終端機自行執行互動模式 python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>；agent 只可執行不帶 --apply 的 dry-run 查看計畫（#275）"
 [[commands.deny]]
 # scope = "ws_box"（#392）：比中的路徑（具名群組 path）要落在 <ws>/.box、或工作區／worktree 底下的 .box 才擋；
 # 上層目錄剛好叫 .box（例如 skill 或驗證 clone 放在別處的 .box 內）不算。判不出位置（沒有 ctx、相對路徑沒有工作目錄、含變數）一律擋
@@ -219,11 +219,11 @@ reason = "不得執行 .box 下的自製腳本（尤其是批次建 commit）；
 # 不帶 --amend／--no-verify／-a）。多行 git commit -m 在核准畫面會被截斷，看不到完整指令，所以 builder 一律不直接 git commit ----
 [[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+(?:reset|checkout|restore|rm|mv|stash|clean|switch|merge|pull|rebase|cherry-pick|revert|am|apply|worktree)\b'
-reason = "寫測試的 tester 不得以 git reset／checkout／restore／rm／mv／stash／clean／switch／merge／pull 等指令改動歷史或工作樹，以免丟掉前一位寫測試者的紅燈 commit 或他人的變更（#428）；只用 CLI 內建編輯新增與修改測試檔、git add 測試檔、執行測試，再以 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔> 提交紅燈"
+reason = "寫測試的 tester 不得以 git reset／checkout／restore／rm／mv／stash／clean／switch／merge／pull 等指令改動歷史或工作樹，以免丟掉前一位寫測試者的紅燈 commit 或他人的變更（#428）；只用 CLI 內建編輯新增與修改測試檔、git add 測試檔、執行測試，再以 python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔> 提交紅燈"
 roles = ["test_writer"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+commit\b'
-reason = "builder 的 commit 只用 commit_tdd.py（政策檔 herdr-tracks/policy.default.toml，#303）：先 git add <paths>，訊息寫進 <ws>/.box 的檔案（範本 templates/commit-*.txt），再執行 python3 -I <skill>/herdr-tracks/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>；不直接 git commit（-m 多行訊息在核准畫面會被截斷）"
+reason = "builder 的 commit 只用 commit_tdd.py（政策檔 herdr-tracks/policy.default.toml，#303）：先 git add <paths>，訊息寫進 <ws>/.box 的檔案（範本 templates/commit-*.txt），再執行 python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔>；不直接 git commit（-m 多行訊息在核准畫面會被截斷）"
 roles = ["builder", "test_writer"]
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b(?=.*\s-(?!-worktree(?:=|\s|$)|-message-file(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
@@ -277,12 +277,12 @@ pattern = '^gh\s+(?:api\s+(?!.*(?:-X|--method))\S+|repo\s+view|label\s+list)'
 [[commands.allow]]
 pattern = '^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest|bash\s+\S*test\S*|shellcheck|ruff|node)\b'
 [[commands.allow]]
-pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/(?:init|use|shared)/\S+\.py\b'
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)(?:/app)?/(?:init|use|shared)/\S+\.py\b'
 [[commands.allow]]
-pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/tools/accept\.py\s+--replay\s+--worktree\s+\S+\s+--branch\s+\S+\s+--base\s+\S+\s+--box\s+\S+(?:\s+--head\s+[0-9a-f]{40})?\s*$'
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)(?:/app)?/tools/accept\.py\s+--replay\s+--worktree\s+\S+\s+--branch\s+\S+\s+--base\s+\S+\s+--box\s+\S+(?:\s+--head\s+[0-9a-f]{40})?\s*$'
 roles = ["reviewer", "tester"]
 [[commands.allow]]
-pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)/gates/(?:body_lint|commit_lint|pr_gates|comment_lint|no_comment_lint)\.py\b'
+pattern = '^python3?(?:\s+-I)?\s+\S*(?:herdr-tracks|herdr_tracks)(?:/app)?/gates/(?:body_lint|commit_lint|pr_gates|comment_lint|no_comment_lint)\.py\b'
 # herdr 只限自己 issue 的 tab、pane、agent（#254）：範圍由 policy.py 依 HERDR_TRACKS_ISSUE 判定（見 [herdr]），
 # coordinator 與 admin 管理所有 issue；其餘角色只能用 tab／pane／agent 子命令
 [[commands.allow]]

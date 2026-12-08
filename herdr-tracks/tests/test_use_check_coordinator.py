@@ -115,8 +115,10 @@ class BlockedTest(Env):
 
 class PassTest(Env):
     def test_complete_marker_dispatches(self):
-        complete_marker(self.ws)
-        rc, out, err = self.dispatch()
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        complete_marker(self.ws, home=home)
+        rc, out, err = self.dispatch(env={"HOME": home})
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["agent"], "i7-claude-lead")
         self.launcher.assert_called_once()

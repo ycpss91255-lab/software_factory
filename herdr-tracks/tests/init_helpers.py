@@ -21,9 +21,38 @@ def snapshot(root):
     return snap
 
 
-def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None):
+def install_harness(ws):
+    import ws_harness
+    for rel, kind, want in ws_harness.entries(ws):
+        p = os.path.join(ws, rel)
+        if os.path.lexists(p):
+            continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if kind == "link":
+            os.symlink(want, p)
+        else:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(want)
+
+
+def trust_home(home, ws):
+    import trust
+    import ws_harness
+    bdir = os.path.join(home, ".trust-backup")
+    for path in trust.ws_targets(ws):
+        trust.apply(home, trust.plan(home, path, trust.ws_kinds(ws, path)), backup_dir=bdir)
+    with open(os.path.join(home, ".codex", "config.toml"), "a", encoding="utf-8") as f:
+        for key in ws_harness.codex_hook_keys(ws):
+            f.write(f'\n[hooks.state."{key}"]\ntrusted_hash = "sha256:test"\n')
+
+
+def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None, home=None):
     import json
     os.makedirs(os.path.join(ws, ".herdr-tracks"), exist_ok=True)
+    if "ws-harness" not in drop and (states or {}).get("ws-harness", "done") == "done":
+        install_harness(ws)
+    if home:
+        trust_home(home, ws)
     rows = {}
     for it in init.items():
         if it.name in drop:
