@@ -395,8 +395,8 @@ def _finished(t):
     return [k for k in f if isinstance(k, str) and k in t["slots"] and k not in KEEP] if isinstance(f, list) else []
 
 
-def _retire_finished(h, t, box, n, tab_id, names=()):
-    keys = _finished(t)
+def _retire_finished(h, t, box, n, tab_id, names=(), only=None):
+    keys = [k for k in _finished(t) if only is None or k in only]
     wanted = set(names)
     if not keys and not wanted:
         return []
@@ -437,24 +437,41 @@ def _retire_finished(h, t, box, n, tab_id, names=()):
     return out
 
 
-def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None):
+def _mark(tab, box, keys, workspace, machine, run):
     n = issue_of_label(tab)
     if n is None:
         raise TeamLayoutError(f"只處理 `i<n>` 命名的 tab：{tab!r}")
     t, _ = load_table(box, n)
     if not t:
-        return []
+        return None
     h = Herdr(run, machine, workspace)
     tab_id = h.find_tab(n)
     if tab_id is None or tab_id != t.get("tab_id"):
-        return []
+        return None
     live = set(h.tab_panes(tab_id))
     for k in [k for k, p in t["slots"].items() if p not in live and k != LEAD]:
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
     marks = [k for k in keys if k in t["slots"] and k not in KEEP]
     t["finished"] = list(dict.fromkeys(_finished(t) + marks))
-    out = _retire_finished(h, t, box, n, tab_id, names)
+    return h, t, n, tab_id
+
+
+def mark_finished(tab, box, keys, *, workspace=None, machine=None, run=None):
+    got = _mark(tab, box, keys, workspace, machine, run)
+    if not got:
+        return []
+    _, t, n, _ = got
+    save_table(box, n, t)
+    return list(t["finished"])
+
+
+def retire_finished(tab, box, keys, *, names=(), workspace=None, machine=None, run=None):
+    got = _mark(tab, box, keys, workspace, machine, run)
+    if not got:
+        return []
+    h, t, n, tab_id = got
+    out = _retire_finished(h, t, box, n, tab_id, names, only=set(keys))
     save_table(box, n, t)
     return out
 
