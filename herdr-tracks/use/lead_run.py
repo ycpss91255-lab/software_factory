@@ -498,6 +498,8 @@ class Runner:
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if role == "coding" and kind == "claude":
             argv += ["--shell-guard", self.edit_guard_cmd(name, "builder")]
+        if role in REPLAY_ROLES and kind == "claude":
+            argv += ["--edit-guard", self.edit_guard_cmd(name, self.approval_role(role))]
         if writes:
             argv += ["--add-dir", os.path.join(self.ws, "src", ".git")]
             argv += ["--add-dir", os.path.join(self.ws, ".box")]
