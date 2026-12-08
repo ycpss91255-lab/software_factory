@@ -873,8 +873,21 @@ class Runner:
         except team_layout.TeamLayoutError as e:
             print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
 
+    def finish_reviewers(self):
+        _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        agents = (rec or {}).get("agents")
+        axes = [a for a in (agents if isinstance(agents, dict) else {}) if a in round_restart.AXES + (round_restart.FINAL,)]
+        if not axes:
+            return
+        try:
+            team_layout.mark_finished(f"i{self.n}", self.box, [round_restart.layout_role(a) for a in axes],
+                                      workspace=self.workspace, run=self.herdr_run)
+        except team_layout.TeamLayoutError as e:
+            print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
+
     def _writers(self, cycle=1, feedback=None):
         self.retire_writers(cycle - 1)
+        self.finish_reviewers()
         prev = None
         for st in self.writer_steps(cycle):
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
