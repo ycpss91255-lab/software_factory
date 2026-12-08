@@ -37,7 +37,7 @@ Claude Code 的優先順序是 enterprise > personal（全域）> project：全�
 
 ## 啟動位置
 
-main session（coordinator）與 lead 一律在 `<ws>/src` 啟動，skill 從 `src` 的 `.claude/skills` 載入；在 `<ws>`（不是 git 工作樹）啟動時載入不到。lead 由 `coordinator.py dispatch` 依 `--ws` 開在 `<ws>/src`，見 tdd-workflow skill 的 `references/coordinator.md`。
+main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），skill 從 init 安裝的 `<ws>/.claude/skills` 載入。lead 由 `coordinator.py dispatch` 依 `--ws` 開在 `<ws>`，`src` 會被拒；見 tdd-workflow skill 的 `references/coordinator.md`。
 
 ## 範圍
 

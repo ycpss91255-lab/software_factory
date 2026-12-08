@@ -499,7 +499,7 @@ class Runner:
         cwd = self.wt_path if writes else self.cwd
         argv = ["python3", "-I", self.driver, "--name", name, "--task-file", task_f, "--schema-file", schema_f,
                 "--tab", f"i{self.n}", "--workspace", self.workspace, "--kind", kind, "--gh-user", gh_user,
-                "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s)]
+                "--cwd", cwd, "--box", self.box, "--poll-s", str(poll_s), "--ws", self.ws]
         role_slot = team_layout.role_of_agent(name)
         if role == "test_writer":
             role_slot = "tester"

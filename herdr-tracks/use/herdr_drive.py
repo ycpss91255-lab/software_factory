@@ -331,16 +331,41 @@ WORKER_DISALLOWED = ("SendMessage",)
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 
 
-def guard_settings(edit_guard=None, shell_guard=None):
+CODEX_MARKERS = 'project_root_markers=[".herdr-tracks"]'
+WS_SETTINGS = os.path.join(".claude", "settings.json")
+
+
+def ws_hooks(ws):
+    path = os.path.join(ws, WS_SETTINGS)
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"讀不到 <ws> 層 harness 的 hook 設定 {path}（{type(e).__name__}）；不啟動，以免 worker 沒有 hook。"
+                         "請使用者重跑 init 安裝 ws-harness（#620）") from None
+    hooks = d.get("hooks") if isinstance(d, dict) else None
+    if hooks is None:
+        return {}
+    if not isinstance(hooks, dict) or not all(isinstance(v, list) for v in hooks.values()):
+        raise ValueError(f"{path} 的 hooks 格式不合法；不啟動（#620）")
+    return hooks
+
+
+def guard_settings(edit_guard=None, shell_guard=None, base_hooks=None):
     st = json.loads(NO_SUGGEST_ARGS[1])
+    hooks = {k: list(v) for k, v in (base_hooks or {}).items()}
     entries = [{"matcher": m, "hooks": [{"type": "command", "command": c}]}
                for m, c in ((EDIT_TOOLS_MATCHER, edit_guard), ("Bash", shell_guard)) if c]
     if entries:
-        st["hooks"] = {"PreToolUse": entries}
+        hooks["PreToolUse"] = hooks.get("PreToolUse", []) + entries
+    if hooks:
+        st["hooks"] = hooks
     return json.dumps(st, ensure_ascii=False, separators=(",", ":"))
 
 
-def claude_settings(edit_guard=None, shell_guard=None):
+def claude_settings(edit_guard=None, shell_guard=None, ws=None):
+    if ws:
+        return ["--add-dir", ws, "--settings", guard_settings(edit_guard, shell_guard, ws_hooks(ws))]
     if not (edit_guard or shell_guard):
         return NO_SUGGEST_ARGS
     return ["--settings", guard_settings(edit_guard, shell_guard)]
@@ -399,16 +424,17 @@ def upload_guard_settings(a, edit_guard, shell_guard):
 
 
 def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
-               settings_file=None):
+               settings_file=None, ws=None):
+    ws = None if MACHINE else ws
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
-                 else claude_settings(edit_guard, shell_guard))
+                 else claude_settings(edit_guard, shell_guard, ws))
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
     elif kind == "codex":
-        base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"]
+        base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"] + (["-c", CODEX_MARKERS] if ws else [])
     elif kind == "agy":
-        base = []
+        base = ["--add-dir", ws] if ws else []
     else:
         raise ValueError(f"不支援的 agent kind：{kind}（可用：claude、codex、agy）")
     return base + settings_args(kind, model, effort) + approval_args(kind, add_dirs)
@@ -633,7 +659,8 @@ def ensure_agent(a):
         start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
                                        "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
                                                          getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
-                                                         shell_guard=guards[1], settings_file=settings_file)),
+                                                         shell_guard=guards[1], settings_file=settings_file,
+                                                         ws=_opt(a, "ws"))),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
                                                      close=new_pane),
@@ -690,6 +717,8 @@ def run():
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w4"))
     ap.add_argument("--gh-user", default=os.environ.get("HERDR_GH_USER"), help="agent pane 使用的 gh 帳號（或環境變數 HERDR_GH_USER）")
     ap.add_argument("--cwd", default=os.getcwd(), help="agent 的工作目錄（預設：目前目錄）")
+    ap.add_argument("--ws", help="<name>_ws：本機 worker 依 CLI 帶載入 ws 層 harness 的參數（claude --add-dir 與合併的 --settings、"
+                                 "codex project_root_markers、agy --add-dir，#620）；遠端不帶")
     ap.add_argument("--box", help="任務檔、結果檔、狀態檔目錄（必填，<ws>/.box；沒有家目錄備援，#211、#390）")
     ap.add_argument("--machine", help="herdr 已存 SSH machine 的 label；有值就在遠端執行 agent")
     ap.add_argument("--ssh-target", help="遠端 SSH 目標，如 <user>@<host>（用 scp 同步 task／schema／結果）")

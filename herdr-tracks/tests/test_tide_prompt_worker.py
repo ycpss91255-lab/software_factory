@@ -78,7 +78,7 @@ class TidePromptWorkerTest(unittest.TestCase):
         run_ensure(fake, machine="m1")
         with slot(True), tempfile.TemporaryDirectory() as box, \
                 mock.patch.object(hd, "prompt_agent", return_value={"result": {}}):
-            coordinator.dispatch(7, raw(fake), cwd="/w/src", machine="m1", box=box)
+            coordinator.dispatch(7, raw(fake), cwd="/w_ws", machine="m1", box=box)
         self.assertEqual(len(fake.typed), 2, fake.typed)
         for _, line in fake.typed:
             self.assertNotIn("fish_prompt", line)
