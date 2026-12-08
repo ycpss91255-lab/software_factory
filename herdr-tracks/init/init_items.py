@@ -13,6 +13,7 @@ import init_sandbox
 import init_sandbox_image
 import init_templates
 import policy
+import target
 import trust
 import wtlayout
 
@@ -172,7 +173,23 @@ def lint_since_items():
     return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], tr("items.since_question"))]
 
 
-PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+def _target_prompt(ws):
+    found = target.suggest(ws)
+    if found:
+        return tr("items.target_found", src=os.path.join(ws, found))
+    return tr("items.target_prompt_none", ws=ws)
+
+
+def target_items():
+    q = guided.Question(
+        "target-repo", target.KEY,
+        tr("items.target_prompt"),
+        tr("items.target_help"),
+        target.validate, default=target.suggest, ws_validate=target.check_repo, ws_prompt=_target_prompt)
+    return [guided.question_item("target-repo", init_contract.REQUIRED_ITEMS["target-repo"], [q], tr("items.target_question"))]
+
+
+PROVIDERS = [core_items, lint_since_items, target_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items]
 
 

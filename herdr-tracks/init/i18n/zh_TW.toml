@@ -122,6 +122,11 @@ gh_no_token = "拿不到帳號 {user} 的 token"
 since_prompt = "既有 issue 的豁免門檻：編號小於它的 issue 不檢查 Test seams 與格式。要設成多少？"
 since_question = "要設定既有 issue 的豁免門檻嗎？（Test seams 與格式檢查只套用在編號大於等於它的 issue；答案只能由使用者在 TTY 輸入）"
 since_help = "請輸入 >= 1 的整數。建議值是這個 repo 目前最大的 issue／PR 編號加一（比它小的是既有 issue；之後新開、編號大於等於它的 issue 照常檢查）；寫入後只能重跑 init 的引導式設定來改，agent 不得修改"
+target_prompt = "目標 repo 的目錄（相對於 <ws>，必須是 git repo 頂層的直接子目錄）"
+target_found = "發現 {src}（git repo），是否使用它當目標 repo？按 Enter 表示是，或輸入 <ws> 底下的其他目錄名稱"
+target_prompt_none = "<ws>/src 不是 git repo。請輸入 {ws} 底下的目標 repo 目錄（必須是 git repo 頂層的直接子目錄）"
+target_help = "<ws> 的直接子目錄名稱，且是 git repo 的頂層（<ws>/worktree 底下的 worktree 共用它的 .git）；其他程式一律讀這個紀錄，不再假設 src"
+target_question = "<ws> 底下哪個目錄是目標 repo？（答案只能由使用者在 TTY 輸入）"
 
 [sbx_item]
 prompt = "目前的 docker 不是 rootless：agent 容器跑在 root daemon 底下，只要一次容器逃逸就等於整台機器。要繼續使用沙箱，請輸入 {phrase} 表示同意（其他輸入都不算同意）"

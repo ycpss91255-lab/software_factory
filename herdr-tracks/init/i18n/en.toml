@@ -122,6 +122,11 @@ gh_no_token = "Could not get a token for account {user}"
 since_prompt = "Exemption threshold for existing issues: issues numbered below it are not subject to the Test seams and format checks. What should it be set to?"
 since_question = "Set the exemption threshold for existing issues? (the Test seams and format checks apply only to issues numbered at or above it; the answer can only be typed by the user in a TTY)"
 since_help = "Enter an integer >= 1. The suggested value is this repo's current highest issue/PR number plus one (issues numbered below it are existing issues; new issues numbered at or above it are checked as usual); once written, it can only be changed by rerunning init's guided setup; the agent must not change it"
+target_prompt = "Target repo directory, relative to <ws> (a direct subdirectory that is the top of a git repo)"
+target_found = "Found {src} (a git repo). Use it as the target repo? Press Enter for yes, or type another directory name under <ws>"
+target_prompt_none = "No git repo at <ws>/src. Type the target repo directory under {ws} (a direct subdirectory that is the top of a git repo)"
+target_help = "A direct subdirectory name of <ws> that is the top of a git repo (worktrees under <ws>/worktree share its .git); every program reads this record instead of assuming src"
+target_question = "Which directory under <ws> is the target repo? (the answer can only be typed by the user in a TTY)"
 
 [sbx_item]
 prompt = "The current docker is not rootless: the agent container runs behind a root daemon, so one container escape equals the whole machine. To keep using the sandbox, type {phrase} to agree (anything else does not count as consent)"

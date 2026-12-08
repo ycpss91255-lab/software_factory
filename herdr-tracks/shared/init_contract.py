@@ -7,7 +7,7 @@ from collections import namedtuple
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATES = ("done", "missing", "conflict")
 REQUIRED_ITEMS = {"trust": 2, "issue-pr-templates": 1, "issue-lint-since": 1, "sandbox-consent": 1, "sandbox-image": 1, "agents-md": 1,
-                  "role-chain": 1, "same-vendor-override": 1}
+                  "role-chain": 1, "same-vendor-override": 1, "target-repo": 1}
 Required = namedtuple("Required", "name version")
 
 
