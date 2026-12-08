@@ -145,3 +145,8 @@ class HomePathTest(unittest.TestCase):
         source = ('p = "%(h)s/.codex" % {"h": "~"}\nq = \'%(h)s/%(d)s\' % {\'d\': \'.claude\', \'h\': \'~\'}\n'
                   'r = "%(h)s/.codex" % {"h": config.home}\ns = "%(h)s/.codex" % {**config.dirs}')
         self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_expanduser_path_keyword(self):
+        source = ('p = os.path.expanduser(path="~")\nq = expanduser(path=\'~\' + \'\')\n'
+                  'r = os.path.expanduser(path=config.home)\ns = os.path.expanduser(**config.kw)')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
