@@ -105,6 +105,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 標記損毀（無法解析、頂層缺欄位、schema 不符） | 擋下，說明原因；不備份、不重建 |
 | 缺項：已註冊的項目在標記裡沒有、`state` 不是 `done`（含 conflict）、項目版本低於目前註冊版本、項目記錄無效 | 擋下，逐項列出 |
 | 標記的 `skill_version` 低於目前 `herdr-tracks/VERSION` | 預設警告（標準錯誤，仍放行）；`[init] outdated = "block"` 才擋下。預設值 `warn`，寫在 `config.md` 與 `config.example.toml` |
+| `<ws>` 層 harness 與安裝來源不同（#638）：從 app 執行時經 `app/source.json` 找回 clone 比對，項目缺少或內容不同、`.herdr-tracks/app` 多出檔案（不含 `__pycache__`）、`harness.json` 缺失或沒記到的檔案 | 與版本落後相同：依 `[init] outdated` 警告或擋下，`outdated` 為 true，提示重跑 init（項目 `ws-harness`）；找不到或讀不到安裝來源時只警告 |
 | 標記的 `skill_version` 與目前相同或較新 | 無提示 |
 | `agents-md` 項目記錄的 `fingerprint` 與目前 `<ws>/src/AGENTS.md` 的雜湊不同，或檔案不再符合 layout 規則（#333） | 警告（標準錯誤，仍放行），請檢視後重跑 init 重新確認；沒有記錄雜湊時不比對 |
 | 全域 `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）（#388） | 擋下：全域 skill 優先，會蓋過 repo 內的版本；請使用者自行 `rm -r`，預檢不刪 |
