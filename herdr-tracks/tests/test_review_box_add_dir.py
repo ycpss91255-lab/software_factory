@@ -1,5 +1,8 @@
+import json
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -67,6 +70,60 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
                 with self.subTest(role=role, kind=kind):
                     self.assertNotIn("--edit-guard", self.step(role, axis, kind)[1])
 
+    def test_replay_roles_keep_their_cwd_and_get_no_git_identity(self):
+        for role, axis, _ in REPLAY_ROLES:
+            with self.subTest(role=role):
+                r, argv = self.step(role, axis, "codex")
+                self.assertEqual(flag(argv, "--cwd"), r.cwd)
+                self.assertNotIn("--git-name", argv)
+                self.assertNotIn("--git-email", argv)
+
+
+class ReplayRoleEditPolicyTest(unittest.TestCase):
+    HASH = "0123456789abcdef"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def guard(self, role, axis):
+        r, drive, _ = test_lead_run.make(self.tmp)
+        drive.on("i7", test_lead_run.ok(test_lead_run.finding("spec")))
+        name = f"i7-claude-{axis}-r1"
+        r._step(name, "claude", "rev", role, "t", test_lead_run.lead_run.FIND_SCHEMA)
+        argv = drive.calls[-1]
+        with open(os.path.join(r.box, f"{name}.state.json"), "w", encoding="utf-8") as f:
+            json.dump({"hash": self.HASH}, f)
+        os.makedirs(r.wt_path, exist_ok=True)
+        return r, name, shlex.split(flag(argv, "--edit-guard"))
+
+    def write(self, cmd, path):
+        data = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": self.tmp})
+        return subprocess.run(cmd, input=data, capture_output=True, text=True).returncode
+
+    def denied(self, r):
+        return (os.path.join(r.box, "approvals-7.jsonl"),
+                os.path.join(r.box, f"i7-codex-other-r1.{self.HASH}.result.json"),
+                os.path.join(r.ws, "src", "calc.py"))
+
+    def test_replay_roles_may_write_their_own_result_and_comment(self):
+        for role, axis, _ in REPLAY_ROLES:
+            with self.subTest(role=role):
+                r, name, cmd = self.guard(role, axis)
+                self.assertEqual(self.write(cmd, os.path.join(r.box, f"{name}.{self.HASH}.result.json")), 0)
+                self.assertEqual(self.write(cmd, os.path.join(r.box, f"{name}.{self.HASH}.comment.md")), 0)
+
+    def test_reviewers_may_not_write_anything_else(self):
+        for role, axis, _ in (x for x in REPLAY_ROLES if x[2] == "reviewer"):
+            with self.subTest(role=role):
+                r, name, cmd = self.guard(role, axis)
+                for path in (os.path.join(r.wt_path, "calc.py"), os.path.join(r.box, "notes.md"), *self.denied(r)):
+                    self.assertEqual(self.write(cmd, path), 2, path)
+
+    def test_acceptance_tester_may_not_write_control_files_others_results_or_src(self):
+        r, name, cmd = self.guard("tester", "tester")
+        for path in self.denied(r):
+            self.assertEqual(self.write(cmd, path), 2, path)
 
 if __name__ == "__main__":
     unittest.main()
