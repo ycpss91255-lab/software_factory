@@ -46,11 +46,23 @@ class Base(WsCase):
 
 
 class CheckTest(Base):
-    def test_missing_agents_md_is_missing_with_pr_hint(self):
+    def test_repo_without_agents_md_is_done_without_pr_hint(self):
+        st = self.check()
+        self.assertEqual(st.state, "done", st.detail)
+        self.assertIn("AGENTS.md", st.detail)
+        self.assertNotIn("PR", st.detail)
+        self.assertEqual(st.fingerprint, "")
+
+    def test_repo_with_only_a_claude_md_file_is_missing_with_pr_hint(self):
+        self.write("CLAUDE.md", "# rules\n")
         st = self.check()
         self.assertEqual(st.state, "missing")
-        self.assertIn("AGENTS.md", st.detail)
+        self.assertIn("CLAUDE.md", st.detail)
         self.assertIn("PR", st.detail)
+
+    def test_repo_with_only_a_dangling_claude_md_link_is_missing(self):
+        os.symlink("AGENTS.md", os.path.join(self.src, "CLAUDE.md"))
+        self.assertEqual(self.check().state, "missing")
 
     def test_agents_md_with_claude_symlink_is_done_with_fingerprint(self):
         self.layout()
@@ -109,6 +121,10 @@ class CheckTest(Base):
 
 
 class RegistryTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("CLAUDE.md", "# rules\n")
+
     def test_registered_required_and_manual_only(self):
         self.assertIn(init_agents_md.NAME, init_contract.REQUIRED_ITEMS)
         it = {i.name: i for i in init.items()}[init_agents_md.NAME]
@@ -228,6 +244,15 @@ class UseCheckTest(Base):
         res = use_check.check(self.ws)
         self.assertFalse(res["ok"])
         self.assertIn(init_agents_md.NAME, res["missing"])
+
+    def test_repo_without_agents_md_passes_init_and_use_check(self):
+        complete_marker(self.ws, drop=(init_agents_md.NAME,))
+        plan = init.run(self.ws, dry_run=False, consent=True, registry=[self.item()], home=self.home)
+        self.assertEqual(plan["items"][0]["state"], "done")
+        res = use_check.check(self.ws)
+        self.assertTrue(res["ok"], res)
+        self.assertNotIn(init_agents_md.NAME, res["missing"])
+        self.assertEqual(res["warnings"], [])
 
     def test_no_recorded_fingerprint_gives_no_warning(self):
         complete_marker(self.ws)

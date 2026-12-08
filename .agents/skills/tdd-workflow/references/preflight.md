@@ -106,7 +106,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 缺項：已註冊的項目在標記裡沒有、`state` 不是 `done`（含 conflict）、項目版本低於目前註冊版本、項目記錄無效 | 擋下，逐項列出 |
 | 標記的 `skill_version` 低於目前 `herdr-tracks/VERSION` | 預設警告（標準錯誤，仍放行）；`[init] outdated = "block"` 才擋下。預設值 `warn`，寫在 `config.md` 與 `config.example.toml` |
 | 標記的 `skill_version` 與目前相同或較新 | 無提示 |
-| `agents-md` 項目記錄的 `fingerprint` 與目前 `<ws>/src/AGENTS.md` 的雜湊不同，或檔案不再符合 layout 規則（#333） | 警告（標準錯誤，仍放行），請檢視後重跑 init 重新確認；沒有記錄雜湊時不比對 |
+| `agents-md` 項目記錄的 `fingerprint` 與目前 `<ws>/src/AGENTS.md` 的雜湊不同，或檔案不再符合 layout 規則（#333） | 警告（標準錯誤，仍放行），請檢視後重跑 init 重新確認；沒有記錄雜湊時不比對（目標 repo 沒有 `AGENTS.md` 時 init 不記雜湊，不警告也不擋，#639） |
 | 全域 `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）（#388） | 擋下：全域 skill 優先，會蓋過 repo 內的版本；請使用者自行 `rm -r`，預檢不刪 |
 | 新鏈路帳號由 use 預檢強制（#432）：`[forge.accounts]` 缺 `test_writer`、`acceptance`、`final_reviewer` 任一個，相對角色共用帳號（#314、#414），或帳號沒有在 gh 登入（`gh auth token --user <帳號> --hostname <[forge] host>`，不看環境變數裡的 token） | 擋下，一次列出缺少的帳號鍵、共用的角色組與未登入的帳號；`hint` 指出要在設定檔 `[forge.accounts]` 補上的鍵（init 不處理帳號，只有帳號問題時不指向 init，`error` 開頭為 `account settings are incomplete`，#440）；`lead_run --dry-run` 不探測 gh 登入，其餘照查 |
 | `<ws>` 層 harness 不齊或失效（#626）：缺 `AGENTS.md`、`CLAUDE.md`、`.claude/skills`、`.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json`、兩個 skill 的 `SKILL.md` 或 `.herdr-tracks/app`；三份 hook 設定無法解析，或指令含 `$CLAUDE_PROJECT_DIR`、相對路徑、不存在的程式 | 擋下，逐項列出，提示重跑 init（項目 `ws-harness`） |
