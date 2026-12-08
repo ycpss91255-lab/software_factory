@@ -337,7 +337,7 @@ def show_side(side, code, output):
 
 
 def replay(args):
-    repo, box = args.worktree, args.box
+    repo, box = os.path.abspath(args.worktree), args.box
     if not os.path.isdir(repo):
         raise ValueError("--worktree 不是目錄")
     if not os.path.isabs(box) or not os.path.isdir(box):
