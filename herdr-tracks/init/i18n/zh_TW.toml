@@ -105,7 +105,7 @@ help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 [items]
 trust_unparsable = "{kind} 的設定檔無法解析，不修改它（請先自行修好）"
 trust_conflict = "無法判斷，或不可信任：{error}"
-trust_done = "ws 與 src 都已信任（claude、codex、agy）"
+trust_done = "ws 已信任（claude、codex、agy），目標 repo 已信任（claude、agy）"
 trust_stray = "這個工作區有多餘的信任紀錄（只應有工作區根與 src；claude、codex 由 src 涵蓋 worktree，agy 只允許 worktree/<issue>/<slug>）：{records}。請先以 trust.py --remove 移除，或手動刪除"
 tpl_no_src = "{src} 不存在或不是 git repo，模板沒地方放（請先完成工作區佈局）"
 tpl_done = "src 已經有全部的模板檔"

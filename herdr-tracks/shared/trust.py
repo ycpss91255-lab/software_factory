@@ -29,8 +29,15 @@ def backup_dir(ws):
     return os.path.join(ws, ".herdr-tracks", "backups")
 
 
+WS_ONLY = ("codex",)
+
+
 def ws_targets(ws):
     return [ws, target.path(ws)]
+
+
+def ws_kinds(ws, path):
+    return list(KINDS) if _same(path, ws) else [k for k in KINDS if k not in WS_ONLY]
 
 
 def _wt_pattern(rec, ws):

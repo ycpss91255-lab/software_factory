@@ -37,10 +37,11 @@ def _changes(ctx):
     out = []
     for path in _targets(ctx.ws):
         _authorized(ctx.ws, path)
-        for k in trust.KINDS:
+        kinds = trust.ws_kinds(ctx.ws, path)
+        for k in kinds:
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
                 raise ValueError(tr("items.trust_unparsable", kind=k))
-        out += trust.plan(ctx.home, path, list(trust.KINDS))
+        out += trust.plan(ctx.home, path, kinds)
     extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
     if extra:
         raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
