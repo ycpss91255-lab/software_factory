@@ -218,9 +218,9 @@ class ReplayHermeticTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
 
-    def test_replayed_commands_use_a_tmpdir_inside_the_snapshot_under_box(self):
+    def test_replayed_commands_use_a_tmpdir_inside_the_snapshot_under_box_replay(self):
         r = ReplayRepo(self)
-        r.write("tests/test_calc.py", TMP_CALC.format(box=os.path.realpath(r.box)), r.wt)
+        r.write("tests/test_calc.py", TMP_CALC.format(box=os.path.join(os.path.realpath(r.box), "replay")), r.wt)
         red = r.commit(red_message(DISCOVER), r.wt)
         green = r.green(red)
 
@@ -230,6 +230,19 @@ class ReplayHermeticTest(unittest.TestCase):
         self.assertRegex(out, rf"紅 {red[:12]}\S* 綠 {green[:12]}\S*：通過")
         self.assertEqual(os.listdir(r.box), [])
 
+
+    def test_replay_dir_holding_other_entries_is_kept_and_only_the_snapshot_is_removed(self):
+        r = ReplayRepo(self)
+        red = r.red()
+        r.green(red)
+        other = os.path.join(r.box, "replay", "replay.other")
+        os.makedirs(other)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(os.listdir(r.box), ["replay"])
+        self.assertEqual(os.listdir(os.path.join(r.box, "replay")), ["replay.other"])
 
 class ReplayOutputTest(unittest.TestCase):
     def test_each_side_shows_its_result_lines_and_a_bounded_tail(self):
