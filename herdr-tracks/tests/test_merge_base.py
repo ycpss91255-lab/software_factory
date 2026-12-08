@@ -173,5 +173,52 @@ class ConflictTest(Repo):
         self.assertTrue(self.merging())
 
 
+class RedTestLockTest(Repo):
+    def test_base_side_change_to_a_red_test_file_is_refused_before_merging(self):
+        self.advance_base("tests/test_x.py", "x = 2\n")
+        before = self.head()
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn("tests/test_x.py", res["reason"])
+        self.assertIn("紅燈", res["reason"])
+        self.assertIn("blocked_real", res["reason"])
+        self.assertFalse(self.merging())
+        self.assertEqual(self.head(), before)
+
+    def test_manually_started_merge_bringing_base_changes_to_a_red_test_file_is_refused(self):
+        self.advance_base("tests/test_x.py", "x = 2\n")
+        before = self.head()
+        p = subprocess.run(["git", "-C", self.wt, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "merge", "--no-ff", "--no-commit", "origin/agent"],
+                           capture_output=True, text=True, env={**self.environ, "GIT_CONFIG_NOSYSTEM": "1"})
+        self.assertIn("CONFLICT", p.stdout + p.stderr)
+        self.assertTrue(self.merging())
+        self.put(self.wt, "tests/test_x.py", "x = 1\n")
+        self.git(self.wt, "add", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("tests/test_x.py", res["reason"])
+        self.assertIn("紅燈", res["reason"])
+        self.assertEqual(self.head(), before)
+
+    def test_resolution_that_modifies_a_red_test_file_is_refused(self):
+        self.put(self.wt, "a.txt", "a1\nours\na3\n")
+        self.commit(self.wt, "feat(x): b（#582）\n\nRed: abc1234\n")
+        self.advance_base("a.txt", "a1\ntheirs\na3\n")
+        before = self.head()
+        self.main()
+        self.put(self.wt, "a.txt", "a1\nours+theirs\na3\n")
+        self.put(self.wt, "tests/test_x.py", "x = 99\n")
+        self.git(self.wt, "add", "a.txt", "tests/test_x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn("tests/test_x.py", res["reason"])
+        self.assertIn("紅燈", res["reason"])
+        self.assertEqual(self.head(), before)
+        self.assertTrue(self.merging())
+
+
 if __name__ == "__main__":
     unittest.main()
