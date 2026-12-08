@@ -135,3 +135,8 @@ class HomePathTest(unittest.TestCase):
         for suffix in ("", ".agent"):
             with self.subTest(suffix=suffix):
                 self.assertEqual(self.scan(source, suffix), [3, 4, 5])
+
+    def test_join_on_constant_separator_expression(self):
+        source = ('p = ("" + "").join(["~/", ".claude"])\nq = (\'\' + \'\' + \'\').join((\'~/\', \'.gemini\'))\n'
+                  'r = ("" + "").join([config.home, "/.claude"])')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
