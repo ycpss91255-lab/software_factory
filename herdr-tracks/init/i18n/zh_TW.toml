@@ -368,6 +368,8 @@ stale_record = "覆寫記錄 {path} 放行的是另一份 [roles] 設定的 {rec
 [harness]
 question = "要在 <ws> 安裝 harness 嗎？（AGENTS.md 與 CLAUDE.md 連結、兩個 skill、claude／codex／agy 的 hook 設定（絕對路徑），以及 .herdr-tracks/app 底下的 hook 程式；不寫入目標 repo）"
 missing = "{ws} 底下缺少或落後 {n} 個 harness 檔；會寫在該處（你既有的檔案不會被覆蓋；.herdr-tracks/app 由 init 管理並更新）"
+update = "以下是舊版安裝且未被修改的檔，會更新為新版：{paths}"
+record = "{ws} 的 harness 已齊全；init 會記錄已安裝檔案的雜湊，之後升版時才能更新你沒改過的檔"
 conflict = "<ws> 底下這些檔案已存在但內容不同：{paths}；不覆蓋，請自行移開或合併後重跑 init"
 unknown = "無法判斷 harness 狀態：{error}"
 done = "harness 已安裝在 {ws}"

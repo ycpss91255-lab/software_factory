@@ -19,13 +19,20 @@ def _codex_hint(ctx):
 
 def check(ctx):
     try:
-        conflicts, todo = ws_harness.inspect(ctx.ws)
+        conflicts, todo, diff = ws_harness.inspect(ctx.ws, with_diff=True)
     except OSError as e:
         return init.Status("conflict", tr("harness.unknown", error=e))
     if conflicts:
-        return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)))
+        return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)), diff=diff)
+    writes = [rel for rel, kind, _ in todo if kind != "record"]
+    updates = [rel for rel, kind, _ in todo if kind == "update"]
+    if writes:
+        detail = tr("harness.missing", n=len(writes), ws=ctx.ws)
+        if updates:
+            detail += " " + tr("harness.update", paths=", ".join(updates))
+        return init.Status("missing", detail)
     if todo:
-        return init.Status("missing", tr("harness.missing", n=len(todo), ws=ctx.ws))
+        return init.Status("missing", tr("harness.record", ws=ctx.ws))
     return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx))
 
 
@@ -48,8 +55,9 @@ def apply(ctx):
         path = os.path.join(ctx.ws, rel)
         if kind == "link":
             _link(ctx, path, want)
-        else:
-            ctx.write_text(path, want, overwrite=kind == "app")
+        elif kind != "record":
+            ctx.write_text(path, want, overwrite=kind in ("app", "update"))
+    ctx.write_text(os.path.join(ctx.ws, ws_harness.MANIFEST), ws_harness.manifest_text(ctx.ws), overwrite=True)
 
 
 def harness_items():
