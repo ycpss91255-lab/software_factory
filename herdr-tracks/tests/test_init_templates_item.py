@@ -4,8 +4,9 @@ import unittest
 
 from init_helpers import WsCase, init, snapshot
 
+import init_contract
+
 NAME = "issue-pr-templates"
-BRANCH = "chore/herdr-tracks-templates"
 
 
 def sh(*cmd):
@@ -34,37 +35,37 @@ class TemplatesItemTest(WsCase):
         git(self.src, "commit", "-q", "-m", "init")
         git(self.src, "push", "-q", "origin", "main")
         sh("git", "-C", self.src, "remote", "set-head", "origin", "main")
-        self.wt = os.path.join(self.ws, "worktree", "init", "herdr-tracks-templates")
+        self.gh = os.path.join(self.ws, ".github")
 
     def go(self, **kw):
         return init.run(self.ws, home=self.home, only=[NAME], **kw)
 
-    def test_is_registered_and_is_the_only_item_that_writes_the_repo(self):
+    def test_is_registered_as_v2_and_no_item_writes_the_repo(self):
         self.assertIn(NAME, [i.name for i in init.items()])
-        self.assertEqual([i.name for i in init.items() if i.writes_repo], [NAME])
+        self.assertEqual(init_contract.REQUIRED_ITEMS[NAME], 2)
+        self.assertEqual([i.name for i in init.items() if i.writes_repo], [])
 
-    def test_dry_run_reports_missing_and_creates_no_branch_or_worktree(self):
+    def test_dry_run_reports_missing_and_writes_nothing(self):
         before = snapshot(self.tmp)
-        branches = git(self.src, "branch", "--format=%(refname:short)")
         plan = self.go()
         self.assertEqual(snapshot(self.tmp), before)
-        self.assertEqual(git(self.src, "branch", "--format=%(refname:short)"), branches)
         self.assertEqual(row(plan)["state"], "missing")
+        self.assertIn(self.gh, row(plan)["detail"])
 
-    def test_apply_writes_only_under_github_in_a_work_branch_and_leaves_default_branch_alone(self):
-        tip = git(self.src, "rev-parse", "main")
+    def test_apply_writes_only_under_ws_github_and_never_touches_the_target_repo(self):
+        src_before = snapshot(self.src)
+        branches = git(self.src, "branch", "--format=%(refname:short)")
+        worktrees = git(self.src, "worktree", "list", "--porcelain")
         plan = self.go(dry_run=False, consent=True)
         self.assertEqual(row(plan)["state"], "done")
-        self.assertIn(BRANCH, row(plan)["detail"])
-        self.assertEqual(git(self.src, "rev-parse", "main"), tip)
-        self.assertEqual(git(self.src, "status", "--porcelain"), "")
-        changed = git(self.wt, "status", "--porcelain", "-uall").splitlines()
-        self.assertTrue(changed)
-        self.assertTrue(all(ln[3:].startswith(".github/") for ln in changed), changed)
-        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), tip)
-        self.assertEqual(git(self.src, "ls-remote", "origin", BRANCH), "")
+        self.assertEqual(snapshot(self.src), src_before)
+        self.assertEqual(git(self.src, "branch", "--format=%(refname:short)"), branches)
+        self.assertEqual(git(self.src, "worktree", "list", "--porcelain"), worktrees)
+        self.assertTrue(os.path.isfile(os.path.join(self.gh, "pull_request_template.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.gh, "ISSUE_TEMPLATE", "config.yml")))
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
 
-    def test_second_run_changes_nothing_and_does_not_error_on_existing_branch(self):
+    def test_second_run_changes_nothing(self):
         self.go(dry_run=False, consent=True)
         snap = snapshot(self.tmp)
         plan = self.go(dry_run=False, consent=True)
@@ -73,33 +74,22 @@ class TemplatesItemTest(WsCase):
         self.assertFalse(plan.get("failed"))
 
     def test_existing_different_file_is_never_overwritten_and_is_listed_as_conflict(self):
-        os.makedirs(os.path.join(self.src, ".github"))
-        mine = os.path.join(self.src, ".github", "pull_request_template.md")
+        os.makedirs(self.gh)
+        mine = os.path.join(self.gh, "pull_request_template.md")
         with open(mine, "w", encoding="utf-8") as f:
             f.write("我自己的 PR 模板\n")
-        git(self.src, "add", ".github")
-        git(self.src, "commit", "-q", "-m", "mine")
-        git(self.src, "push", "-q", "origin", "main")
         plan = self.go(dry_run=False, consent=True)
         r = row(plan)
         self.assertEqual(r["state"], "conflict")
         self.assertTrue(r["diff"])
-        with open(os.path.join(self.wt, ".github", "pull_request_template.md"), encoding="utf-8") as f:
+        with open(mine, encoding="utf-8") as f:
             self.assertEqual(f.read(), "我自己的 PR 模板\n")
 
-    def test_src_that_is_not_a_git_repo_is_a_conflict_and_nothing_is_written(self):
+    def test_works_without_any_target_repo(self):
         import shutil
         shutil.rmtree(self.src)
-        os.makedirs(self.src)
-        before = snapshot(self.tmp)
         plan = self.go(dry_run=False, consent=True)
-        self.assertEqual(row(plan)["state"], "conflict")
-        self.assertEqual(row(plan)["action"], "manual")
-        self.assertFalse(os.path.exists(os.path.join(self.ws, "worktree")))
-        after = snapshot(self.tmp)
-        after.pop(os.path.join("demo_ws", ".herdr-tracks"), None)
-        after.pop(os.path.join("demo_ws", ".herdr-tracks", "init.json"), None)
-        self.assertEqual(after, before)
+        self.assertEqual(row(plan)["state"], "done")
 
 
 if __name__ == "__main__":

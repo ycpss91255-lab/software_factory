@@ -85,8 +85,8 @@ reason = "預檢讀取 <ws> 的資料夾信任紀錄（存在家目錄設定，#
 
 [[allow]]
 path = "use/preflight.py"
-line = 'check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")'
-reason = "預檢讀取 <ws>/src 的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀"
+line = 'check_trust(add, target.path(wsd), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")'
+reason = "預檢讀取目標 repo（預設 <ws>/src，#622）的資料夾信任紀錄（存在家目錄設定，#382 維持全域）；只讀"
 
 [[allow]]
 path = "use/preflight.py"

@@ -27,6 +27,18 @@
 - 一次問完，不逐角色連問；建議值用表格列出，使用者可以只改其中幾列。
 - 詢問與回答的結果，記錄在該 issue 的決策留言（依 #16、#124），不只留在對話裡。
 
+## ws 層 harness 與目標 repo（#622）
+
+依 #620 決策與 #621 實測，harness 放在 `<ws>` 這層，目標 repo 只放 repo 本身的內容；init 對目標 repo 沒有任何寫入。
+
+- **項目 `target-repo` v1（引導式）**：目標 repo 是 `<ws>` 的哪個直接子目錄，答案寫在 `<ws>/.herdr-tracks/settings/target_dir.json`。`<ws>/src` 是 git repo 頂層時提示「發現 `<ws>/src`，是否使用它當目標 repo？」，Enter 採用，輸入其他名稱改用該目錄；沒有 `src` 時沒有預設、一定要輸入。值必須是 git repo 頂層、不得含 `..` 或 `/`，也不得是保留名稱（`worktree`、`.box`、`.herdr-tracks`、`.agents`、`.claude`、`.codex`、`.github`）；不合格在輸入時就拒絕，`write_answers` 也再驗一次。非 TTY 只列為待回答題目，不猜答案。其他程式一律以 `shared/target.py` 讀這份紀錄（沒有紀錄時為 `src`，紀錄不合法時報錯）：init、trust、use_check、lead_run、cleanup、`worktree-add.sh`／`worktree-prune.sh`、commit_tdd、preflight、herdr_drive；政策檔新增 `{target}` 佔位。
+- **項目 `ws-harness` v1**：寫入 `<ws>/AGENTS.md`（來源 `templates/ws/AGENTS.md`）與 `CLAUDE.md` 連結、`<ws>/.agents/skills/{tdd-workflow,tdd-workflow-init}` 與 `<ws>/.claude/skills` → `../.agents/skills`、`<ws>/.claude/settings.json`、`<ws>/.codex/hooks.json`（兩者都是 Bash matcher 的 PreToolUse）、`<ws>/.agents/hooks.json`（agy 的具名格式、matcher `run_command`），以及 `<ws>/.herdr-tracks/app/`（`hooks`、`gates`、`shared`、`use`、`VERSION`、`policy.default.toml` 的副本）。hook 指令一律是 `python3 -I <ws>/.herdr-tracks/app/hooks/<hook>` 的絕對路徑，不用 `$CLAUDE_PROJECT_DIR`（worktree 中它是 worktree 本身）。安裝方式由 `shared/ws_harness.py` 的 `SKILL_INSTALL` 決定（預設 `copy`；改成 `link` 就改為連到 software_factory 的 `.agents/skills`）。你自己的同名檔內容不同時為 conflict，不覆蓋；`.herdr-tracks/app` 由 init 管理，落後時整份更新。
+- **codex 的 hook 信任**：codex 要「資料夾信任＋hook 信任」兩關。資料夾信任由 trust 項目寫入；hook 信任以雜湊記在 `~/.codex/config.toml` 的 `[hooks.state."<ws>/.codex/hooks.json:pre_tool_use:0:0"]`，init 與 agent 都不寫。init 在 `ws-harness` 的說明印出步驟：在終端機執行 `cd <ws> && codex --no-daemon -c 'project_root_markers=[".herdr-tracks"]'`，選 Trust all and continue；記錄出現後提示消失。之後改寫 `.codex/hooks.json` 會讓 codex 要求重新審查。
+- **信任範圍**：claude 寫 `<ws>` 與目標 repo；codex 只寫 `<ws>`（以 `project_root_markers` 啟動時 worktree 以 `<ws>` 判定）；agy 寫 `<ws>` 與目標 repo，worktree 照舊由 lead 逐一寫入。
+- **模板 `issue-pr-templates` v2**：寫到 `<ws>/.github/`，不建立分支或 worktree，也不對目標 repo 開 PR。已沒有任何項目設 `writes_repo`。
+- **版本契約**：新增必備項目 `target-repo`、`ws-harness`，模板項目升 v2，skill 版本升為 0.7.0；舊標記要重跑 init 一次。
+- **不含**：coordinator／lead 從 `<ws>` 啟動與 worker 帶 harness 參數（#620 sub-issue 3）、use 預檢的 harness 判定（sub-issue 4）、移除 software_factory repo 內的 harness（sub-issue 5）。
+
 ## 資料夾信任（#160）
 
 claude、codex、agy 第一次在某個資料夾啟動都會問「是否信任」，在 herdr pane 內會讓 agent 卡住。init 階段要處理。

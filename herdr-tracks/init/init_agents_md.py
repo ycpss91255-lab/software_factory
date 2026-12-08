@@ -7,6 +7,7 @@ import init_templates
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import agents_md  # noqa: E402
+import target  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 NAME = "agents-md"
@@ -20,7 +21,7 @@ def _is_repo(path):
 
 
 def check(ctx):
-    src = os.path.join(ctx.ws, "src")
+    src = target.path(ctx.ws)
     if not _is_repo(src):
         return init.Status("conflict", tr("agents_md.no_src", src=src))
     state, code, fp = agents_md.inspect(src)

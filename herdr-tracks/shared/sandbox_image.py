@@ -146,9 +146,11 @@ def applicable(ws, conf):
     if not conf.get("enabled"):
         return False, "the sandbox is not enabled"
     import sandbox
-    found = sandbox.find_devel_dockerfile(os.path.join(ws, "src"))
+    import target
+    src = target.path(ws)
+    found = sandbox.find_devel_dockerfile(src)
     if not found:
-        return False, f"no Dockerfile with a devel stage under {os.path.join(ws, 'src')} (the repo has no docker environment of its own)"
+        return False, f"no Dockerfile with a devel stage under {src} (the repo has no docker environment of its own)"
     return True, ""
 
 

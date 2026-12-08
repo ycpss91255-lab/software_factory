@@ -1,0 +1,56 @@
+import os
+import sys
+
+import init
+import init_contract
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import ws_harness  # noqa: E402
+from init_i18n import tr  # noqa: E402
+
+NAME = "ws-harness"
+
+
+def _codex_hint(ctx):
+    if ws_harness.codex_hook_trusted(ctx.home, ctx.ws):
+        return ""
+    return " " + tr("harness.codex_hook_trust", command=ws_harness.codex_trust_command(ctx.ws))
+
+
+def check(ctx):
+    try:
+        conflicts, todo = ws_harness.inspect(ctx.ws)
+    except OSError as e:
+        return init.Status("conflict", tr("harness.unknown", error=e))
+    if conflicts:
+        return init.Status("conflict", tr("harness.conflict", paths=", ".join(conflicts)))
+    if todo:
+        return init.Status("missing", tr("harness.missing", n=len(todo), ws=ctx.ws))
+    return init.Status("done", tr("harness.done", ws=ctx.ws) + _codex_hint(ctx))
+
+
+def _link(ctx, path, dest):
+    init.require_consent(ctx.consent)
+    root = os.path.realpath(ctx.ws)
+    parent = os.path.realpath(os.path.dirname(path))
+    if parent != root and not parent.startswith(root.rstrip(os.sep) + os.sep):
+        raise init.InitError(tr("init.not_under_ws", path=path, ws=ctx.ws))
+    init.ensure_outside_git(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.symlink(dest, path)
+
+
+def apply(ctx):
+    conflicts, todo = ws_harness.inspect(ctx.ws)
+    if conflicts:
+        raise init.InitError(tr("harness.conflict", paths=", ".join(conflicts)))
+    for rel, kind, want in todo:
+        path = os.path.join(ctx.ws, rel)
+        if kind == "link":
+            _link(ctx, path, want)
+        else:
+            ctx.write_text(path, want, overwrite=kind == "app")
+
+
+def harness_items():
+    return [init.Item(NAME, init_contract.REQUIRED_ITEMS[NAME], check, tr("harness.question"), apply)]

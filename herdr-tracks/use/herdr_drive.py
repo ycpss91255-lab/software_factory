@@ -43,7 +43,8 @@ def box_in_worktree(box):
 
 
 def legacy_box(ws):
-    p = os.path.join(ws, "src", ".cache", "agents")
+    import target
+    p = os.path.join(target.path(ws), ".cache", "agents")
     return p if os.path.isdir(p) else None
 
 

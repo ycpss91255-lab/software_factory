@@ -73,9 +73,10 @@ class CliNoTtyTest(WsCase):
         out, _ = self.go("--json")
         d = json.loads(out)
         self.assertEqual(d["exit_code"], 3)
-        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "demo-label"])
+        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "target-repo", "demo-label"])
         self.assertIsNone(d["pending"][0]["default"])
-        self.assertEqual(d["pending"][1]["default"], "demo")
+        self.assertIsNone(d["pending"][1]["default"])
+        self.assertEqual(d["pending"][2]["default"], "demo")
         self.assertIn("guided.py", d["answer_with"])
 
     def test_piped_answers_are_ignored_not_used(self):
@@ -88,7 +89,10 @@ class CliNoTtyTest(WsCase):
         import guided_demo
         item = guided_demo.demo_item()
         lint = [i for i in init.items() if i.name == "issue-lint-since"][0]
-        guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo"), (lint.questions[0], "242")])
+        tgt = [i for i in init.items() if i.name == "target-repo"][0]
+        subprocess.run(["git", "init", "-q", os.path.join(self.ws, "src")], check=True)
+        guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo"), (lint.questions[0], "242"),
+                                                                    (tgt.questions[0], "src")])
         out, _ = self.go(expect=0)
         self.assertIn("No pending questions", out)
 

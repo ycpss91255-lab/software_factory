@@ -8,13 +8,14 @@ import guided
 import init
 import init_agents_md
 import init_contract
+import init_harness
 import init_roles
 import init_sandbox
 import init_sandbox_image
 import init_templates
 import policy
+import target
 import trust
-import wtlayout
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -36,10 +37,11 @@ def _changes(ctx):
     out = []
     for path in _targets(ctx.ws):
         _authorized(ctx.ws, path)
-        for k in trust.KINDS:
+        kinds = trust.ws_kinds(ctx.ws, path)
+        for k in kinds:
             if trust.state(k, ctx.home, path, strict=True) == "unknown":
                 raise ValueError(tr("items.trust_unparsable", kind=k))
-        out += trust.plan(ctx.home, path, list(trust.KINDS))
+        out += trust.plan(ctx.home, path, kinds)
     extra = [r for k in trust.KINDS for r in trust.stray(k, ctx.home, ctx.ws)]
     if extra:
         raise ValueError(tr("items.trust_stray", records=", ".join(sorted(set(extra)))))
@@ -62,15 +64,6 @@ def trust_apply(ctx):
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
-TEMPLATE_BRANCH = init_templates.DEFAULT_BRANCH_NAME
-
-
-def _is_repo(path):
-    return os.path.isdir(path) and init_templates._git(path, "rev-parse", "--git-dir", check=False)[0] == 0
-
-
-def _template_wt(ws):
-    return wtlayout.new_path(ws, TEMPLATE_BRANCH, issue="init")
 
 
 def _diffs(files):
@@ -78,32 +71,25 @@ def _diffs(files):
 
 
 def templates_check(ctx):
-    src = os.path.join(ctx.ws, "src")
-    if not _is_repo(src):
-        return init.Status("conflict", tr("items.tpl_no_src", src=src))
+    gh = os.path.join(ctx.ws, ".github")
     try:
-        files = init_templates.classify(TEMPLATES, src)
-        if all(f["status"] == "identical" for f in files):
-            return init.Status("done", tr("items.tpl_done"))
-        wt = _template_wt(ctx.ws)
-        if _is_repo(wt):
-            wfiles = init_templates.classify(TEMPLATES, wt)
-            if any(f["status"] == "missing" for f in wfiles):
-                return init.Status("conflict", tr("items.tpl_wt_missing", wt=wt))
-            if any(f["status"] == "differs" for f in wfiles):
-                return init.Status("conflict", tr("items.tpl_wt_differs", wt=wt), _diffs(wfiles))
-            return init.Status("done", tr("items.tpl_wt_done", branch=TEMPLATE_BRANCH, wt=wt))
-    except (init_templates.InitError, OSError) as e:
+        files = init_templates.classify(TEMPLATES, ctx.ws)
+    except OSError as e:
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
-    if any(f["status"] == "missing" for f in files):
-        n = sum(f["status"] == "missing" for f in files)
-        return init.Status("missing", tr("items.tpl_missing", n=n, branch=TEMPLATE_BRANCH), _diffs(files))
-    return init.Status("conflict", tr("items.tpl_differs"), _diffs(files))
+    if any(f["status"] == "differs" for f in files):
+        return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    n = sum(f["status"] == "missing" for f in files)
+    if n:
+        return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh))
+    return init.Status("done", tr("items.tpl_done", gh=gh))
 
 
 def templates_apply(ctx):
-    init_templates.run(os.path.join(ctx.ws, "src"), apply=True,
-                       templates=TEMPLATES, base=ctx.options.get("base"))
+    for f in init_templates.classify(TEMPLATES, ctx.ws):
+        if f["status"] != "missing":
+            continue
+        with open(os.path.join(TEMPLATES, f["path"]), encoding="utf-8") as fh:
+            ctx.write_text(os.path.join(ctx.ws, ".github", f["path"]), fh.read())
 
 
 def core_items():
@@ -111,8 +97,7 @@ def core_items():
         init.Item("trust", init_contract.REQUIRED_ITEMS["trust"], trust_check,
                   tr("items.trust_question"), trust_apply),
         init.Item("issue-pr-templates", init_contract.REQUIRED_ITEMS["issue-pr-templates"], templates_check,
-                  tr("items.tpl_question"), templates_apply,
-                  writes_repo=True),
+                  tr("items.tpl_question"), templates_apply),
     ]
 
 
@@ -149,7 +134,7 @@ def run_gh(args, cwd):
 def next_number_default(ws):
     top = 0
     for kind in ("issue", "pr"):
-        rc, out = run_gh([kind, "list", "--state", "all", "--limit", "1", "--json", "number"], os.path.join(ws, "src"))
+        rc, out = run_gh([kind, "list", "--state", "all", "--limit", "1", "--json", "number"], target.path(ws))
         if rc != 0:
             return None
         try:
@@ -172,7 +157,23 @@ def lint_since_items():
     return [guided.question_item("issue-lint-since", init_contract.REQUIRED_ITEMS["issue-lint-since"], [q], tr("items.since_question"))]
 
 
-PROVIDERS = [core_items, lint_since_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+def _target_prompt(ws):
+    found = target.suggest(ws)
+    if found:
+        return tr("items.target_found", src=os.path.join(ws, found))
+    return tr("items.target_prompt_none", ws=ws)
+
+
+def target_items():
+    q = guided.Question(
+        "target-repo", target.KEY,
+        tr("items.target_prompt"),
+        tr("items.target_help"),
+        target.validate, default=target.suggest, ws_validate=target.check_repo, ws_prompt=_target_prompt)
+    return [guided.question_item("target-repo", init_contract.REQUIRED_ITEMS["target-repo"], [q], tr("items.target_question"))]
+
+
+PROVIDERS = [core_items, lint_since_items, target_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items]
 
 

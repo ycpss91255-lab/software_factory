@@ -99,9 +99,10 @@ def _check(ws, outdated, config=None):
 
 def _agents_md_warnings(ws, entry, config=None):
     import agents_md
+    import target
     if not entry or entry["state"] != "done" or not entry.get("fingerprint"):
         return []
-    state, code, fp = agents_md.inspect(os.path.join(ws, "src"))
+    state, code, fp = agents_md.inspect(target.path(ws))
     if state != "done":
         return [f"src/AGENTS.md no longer passes the layout check ({code}) since init confirmed it; "
                 f"fix it by PR, then rerun init to reconfirm: {_init_cmd(ws, config)} (warning only)"]

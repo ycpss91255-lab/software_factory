@@ -421,7 +421,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
             for q in item.questions:
                 if guided._load(ws, q)[0] != "absent":
                     continue
-                v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws))
+                v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws)
                 if v is guided.SKIPPED:
                     skipped.append(item.name)
                 else:
@@ -510,7 +510,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         for q in item.questions:
             if guided._load(ws, q)[0] != "absent":
                 continue
-            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws))
+            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws)
             if v is guided.SKIPPED:
                 skipped.append(item.name)
             else:

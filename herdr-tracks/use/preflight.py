@@ -7,6 +7,7 @@ import ghscan  # noqa: E402
 import policy  # noqa: E402
 import push_branch  # noqa: E402
 import roles  # noqa: E402
+import target  # noqa: E402
 import wtlayout  # noqa: E402
 
 SSHQ = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8"]
@@ -319,7 +320,7 @@ def check_origin(add, src, cfg):
 
 
 def check_layout(add, ws, base="main"):
-    src = os.path.join(ws, "src")
+    src = target.path(ws)
     ok_git = os.path.exists(os.path.join(src, ".git"))
     shown = base or "預設分支"
     add(ok_git, "佈局：src 是 git 工作樹", src if ok_git else f"找不到 {src}",
@@ -658,7 +659,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     if wsc.get("ws_dir"):
         check_layout(add, os.path.expanduser(wsc["ws_dir"]), resolve_default_branch(cfg, run))
         check_templates(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"))
-        check_origin(add, os.path.join(os.path.expanduser(wsc["ws_dir"]), "src"), cfg)
+        check_origin(add, target.path(os.path.expanduser(wsc["ws_dir"])), cfg)
     if which("herdr"):
         rc, out, _ = run(["herdr", "--version"])
         add(True, "herdr 已安裝", out)
@@ -671,7 +672,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     check_chain(add, cfg, role_ws)
     check_agent_settings(add, cfg)
     check_language(add, cfg)
-    src = os.path.join(os.path.expanduser(wsc["ws_dir"]), "src") if wsc.get("ws_dir") else REPO_ROOT
+    src = target.path(os.path.expanduser(wsc["ws_dir"])) if wsc.get("ws_dir") else REPO_ROOT
     check_policy(add, cfg, settings_files, src=src)
     check_global_skills(add, os.path.expanduser("~"))
     try:
@@ -687,7 +688,7 @@ def collect(cfg, run=run, which=shutil.which, scan_root=None, sleep=time.sleep, 
     if wsc.get("ws_dir"):
         wsd = os.path.expanduser(wsc["ws_dir"])
         check_trust(add, wsd, need, os.path.expanduser("~"), init_ws=wsd)
-        check_trust(add, os.path.join(wsd, "src"), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")
+        check_trust(add, target.path(wsd), need, os.path.expanduser("~"), init_ws=wsd, label="資料夾信任（src，lead 的工作目錄）")
         check_trust(add, os.path.join(wsd, wtlayout.NEW_DIR), need, os.path.expanduser("~"),
                     auto_worktrees=bool((cfg.get("trust") or {}).get("auto_worktrees", False)))
         check_trust_scope(add, wsd, need, os.path.expanduser("~"))

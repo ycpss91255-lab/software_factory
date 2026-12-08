@@ -1,15 +1,15 @@
 # herdr-tracks 操作邊界政策（#161）。預設值隨 skill 提供；使用者可複製一份並在設定檔 [policy] file 指定。
 # 判定：deny 先於 allow；都沒涵蓋的視為「未涵蓋」＝禁止並上報（不猜）。改動需記錄為決策（#124）。
-# 路徑佔位：{worktree}＝該 issue 的 worktree/<issue>/<slug>（#238），{box}＝該任務暫存目錄，{ws}＝<name>_ws，
+# 路徑佔位：{worktree}＝該 issue 的 worktree/<issue>/<slug>（#238），{box}＝該任務暫存目錄，{ws}＝<name>_ws，{target}＝目標 repo（init 記錄在 <ws>/.herdr-tracks/settings/target_dir.json，預設 <ws>/src），
 #           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
 version = 1
 
 [paths]
 write = ["{worktree}", "{box}"]
-read  = ["{ws}/src", "{skill}", "{config_dir}"]
+read  = ["{target}", "{skill}", "{config_dir}"]
 # 寫入禁止（讀取仍依 read 判定）：main 的工作樹只能經 PR 變更；<ws>/.herdr-tracks 是 init 與引導式設定寫入的位置
 # （init.json、settings/issue_lint_since.json…，#242），agent 不得寫，只有使用者經 init／guided.py 能改
-deny_write = ["{ws}/src", "{ws}/.herdr-tracks"]
+deny_write = ["{target}", "{ws}/.herdr-tracks"]
 # 讀寫都禁止：金鑰、各 CLI 的登入與設定檔
 deny = ["~/.ssh", "~/.gnupg", "~/.claude", "~/.codex", "~/.config/gh", "~/.config/agy", "~/.aws"]
 
@@ -26,7 +26,7 @@ untargeted = ["list", "current"]
 # <ws>/worktree/<issue>/<slug> 恰好兩層（每個 `*` ＝ 正好一層）。
 # 沒列出的角色（coordinator、builder、tester、reviewer、researcher、supervisor、admin）一律不可寫。
 [trust]
-init = ["{ws}", "{ws}/src"]
+init = ["{ws}", "{target}"]
 lead = ["{ws}/worktree/*/*"]
 
 # 過渡期：舊結構 <ws>/.worktree/<分支> 的信任記錄只准移除（清理舊 worktree 用），不准寫入。

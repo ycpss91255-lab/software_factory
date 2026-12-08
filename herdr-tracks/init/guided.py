@@ -42,6 +42,24 @@ class Question:
     default: Optional[Union[str, Callable]] = None
     explicit_consent: bool = False
     choices: tuple = ()
+    ws_validate: Optional[Callable] = None
+    ws_prompt: Optional[Callable] = None
+
+
+def prompt_for(q, ws=None):
+    if q.ws_prompt and ws:
+        try:
+            text = q.ws_prompt(ws)
+        except Exception:  # noqa: BLE001
+            text = None
+        if _text(text):
+            return text
+    return q.prompt
+
+
+def _check(q, value, ws):
+    v = q.validate(value)
+    return q.ws_validate(ws, v) if q.ws_validate and ws else v
 
 
 def _text(v):
@@ -111,7 +129,7 @@ def _load(ws, q):
             d = json.load(f)
         if not isinstance(d, dict) or d.get("key") != q.key or not isinstance(d.get("value"), str):
             raise ValueError(tr("guided.not_key_value"))
-        return "ok", q.validate(d["value"])
+        return "ok", _check(q, d["value"], ws)
     except (OSError, ValueError) as e:
         return "bad", tr("guided.unusable", path=path, error=e)
 
@@ -135,7 +153,7 @@ def write_answers(ctx, pairs):
     init.require_consent(ctx.consent)
     todo = []
     for q, raw in pairs:
-        value = q.validate(raw)
+        value = _check(q, raw, ctx.ws)
         path = settings_path(ctx.ws, q.key)
         if os.path.exists(path):
             raise init.InitError(tr("init.exists_no_overwrite", path=path))
@@ -170,8 +188,8 @@ SKIP = "/skip"
 SKIPPED = object()
 
 
-def _ask_line(q, default):
-    parts = [q.prompt]
+def _ask_line(q, default, ws=None):
+    parts = [prompt_for(q, ws)]
     if default is not None:
         parts.append(tr("guided.ask_default", default=default))
     if q.choices:
@@ -185,11 +203,11 @@ def skip_once():
     return tr("guided.skip_once", skip=SKIP)
 
 
-def _ask_one(q, inp, out, default=None):
+def _ask_one(q, inp, out, default=None, ws=None):
     if q.explicit_consent:
         default = None
     while True:
-        out.write(_ask_line(q, default))
+        out.write(_ask_line(q, default, ws))
         out.flush()
         line = inp.readline()
         if line == "":
@@ -200,7 +218,7 @@ def _ask_one(q, inp, out, default=None):
         if line == "" and default is not None:
             line = default
         try:
-            return q.validate(line)
+            return _check(q, line, ws)
         except ValueError as e:
             out.write("  " + tr("guided.invalid", error=e, help=q.help) + "\n")
 
@@ -222,7 +240,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
     if pending:
         out.write(skip_once() + "\n")
     for it, q in pending:
-        value = _ask_one(q, inp, out, default_for(q, ws))
+        value = _ask_one(q, inp, out, default_for(q, ws), ws)
         if value is SKIPPED:
             skipped.append(q.id)
         else:
@@ -245,7 +263,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
 def pending_list(ws, home=None, items=None):
     ws = os.path.abspath(ws)
     its = init.items() if items is None else items
-    return [{"item": it.name, "id": q.id, "key": q.key, "prompt": q.prompt, "help": q.help, "default": default_for(q, ws),
+    return [{"item": it.name, "id": q.id, "key": q.key, "prompt": prompt_for(q, ws), "help": q.help, "default": default_for(q, ws),
              "path": settings_path(ws, q.key)} for it, q in _pending(ws, home, its)]
 
 

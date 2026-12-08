@@ -27,8 +27,10 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import commit_lint  # noqa: E402
 import pr_gates  # noqa: E402
+import target  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
 MAX_BYTES = 64 * 1024
@@ -141,9 +143,14 @@ def ws_of(wt, run, env):
     rc, out, _ = run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"], env=env)
     common = os.path.realpath(out.strip()) if rc == 0 and out.strip() else ""
     src = os.path.dirname(common)
-    if not common or os.path.basename(common) != ".git" or os.path.basename(src) != "src":
-        raise Refused("worktree 必須是 <ws>/src 的 linked worktree（git 共用目錄為 <ws>/src/.git），無法確認 <ws>，不提交")
     ws = os.path.dirname(src)
+    try:
+        want = target.name(ws) if common else None
+    except (OSError, ValueError):
+        want = None
+    if not common or os.path.basename(common) != ".git" or not want or os.path.basename(src) != want:
+        raise Refused("worktree 必須是 <ws>/<目標 repo> 的 linked worktree（git 共用目錄為 <ws>/<目標 repo>/.git，"
+                      "目標 repo 見 <ws>/.herdr-tracks/settings/target_dir.json），無法確認 <ws>，不提交")
     if not _under(os.path.realpath(wt), os.path.join(ws, "worktree")):
         raise Refused("worktree 必須在 <ws>/worktree/<issue>/<slug>，不提交")
     return ws
