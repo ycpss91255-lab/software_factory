@@ -118,3 +118,12 @@ repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設
 - 遠端的 hook 指令要在遠端機器可執行（路徑與 python）。`lead_run` 對標為遠端的角色（`remote_roles`，目前沒有任何流程會設定，`lead_run` 仍不派遠端角色）改以 `[machine] remote_home` 為遠端 `<ws>` 組指令：skill、worktree、`--policy` 以相對 `<ws>` 的路徑接到 `remote_home`（一律斜線），`--box` 為 `remote_home/herdr_box`（與 driver 預設 `--remote-box` 相同），`--ws` 為 `remote_home`；`remote_home` 是磁碟機代號開頭（Windows）用 `python`，否則用 `python3`。路徑不在 `<ws>` 底下（例如 `[policy] file` 放在 `<ws>` 外）就拒絕組指令，不退回本機路徑；本機角色維持原指令（#612）。自我檢查經 ssh 的預設 shell 執行，抓得到沒有 python3、hook 路徑錯誤、hook 回 0；抓不到 claude 在遠端執行 hook 時所用 shell 的引號差異與 claude 版本對 hook 協定的變更（#437）。
 - 以直譯器腳本（`python3 -c`、自製腳本）間接寫檔看不出目標，不在範圍，仍由 `commit_tdd` 與 PR 閘門的測試檔限制擋下。
 - 實測（#433）：丟棄式非 git 目錄以 `--settings` 帶兩筆 hook 啟動 claude，Write 測試檔成功；Write 實作檔、`echo z > src/b.py`、`mv tests/test_x.py src/c.py` 都以「已擋下」被擋，實作檔沒有產生。
+
+## worker 載入 ws 層 harness（#623）
+
+`lead_run` 交給 `herdr_drive.py` 的參數一律帶 `--ws <ws>`。本機 worker 依 CLI 加上（#621 實測）：
+
+- claude：`--add-dir <ws>`（載入 `<ws>/.claude/skills` 與往上找到的 `CLAUDE.md`），並把 `<ws>/.claude/settings.json` 的 hooks、關閉提示建議與上面的 edit／shell guard 合併成**一份** `--settings` JSON。CLI 只認最後一個 `--settings`，所以不另加第二個；`--add-dir` 不會載入該目錄的 settings。`<ws>/.claude/settings.json` 不存在或無法解析時不啟動。
+- codex：`-c 'project_root_markers=[".herdr-tracks"]'`，讓 AGENTS.md、`.agents/skills` 與 `.codex/hooks.json` 從 `<ws>` 載入；可寫範圍不變（仍是 cwd 與 `--add-dir`）。hook 要使用者在 init 時信任一次。
+- agy：`--add-dir <ws>`。
+- 遠端（`--machine`）不帶這些參數，維持上傳設定檔的做法。
