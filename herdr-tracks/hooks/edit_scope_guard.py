@@ -5,6 +5,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+READONLY_ROLES = ("tester", "reviewer")
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
 
@@ -18,6 +19,7 @@ def parse_args(argv):
     for k in ("role", "worktree", "box", "ws", "agent"):
         ap.add_argument(f"--{k}", required=True)
     ap.add_argument("--policy")
+    ap.add_argument("--repo")
     return ap.parse_args(argv)
 
 
@@ -31,8 +33,11 @@ def _modules():
 
 
 def _ctx(a, uncovered):
-    return {"worktree": a.worktree, "box": a.box, "ws": a.ws, "agent": a.agent,
-            "result_hash": uncovered.round_hash(a.box, a.agent)}
+    ctx = {"worktree": a.worktree, "box": a.box, "ws": a.ws, "agent": a.agent,
+           "result_hash": uncovered.round_hash(a.box, a.agent)}
+    if a.repo:
+        ctx["repo"] = a.repo
+    return ctx
 
 
 def shell(a, data):
@@ -47,6 +52,10 @@ def shell(a, data):
     if a.role == "builder":
         verdict, why = policy.decide_command(policy.load(a.policy), "builder", cmd, _ctx(a, uncovered), cwd)
         return block(why) if verdict == "deny" else 0
+    if a.role in READONLY_ROLES:
+        action, why = approvals.decide(policy.load(a.policy), a.role, {"type": "command", "command": cmd},
+                                       _ctx(a, uncovered), cwd)
+        return 0 if action == "approve" else block(why or f"角色 {a.role} 的指令未獲放行（#609）")
     why = approvals.test_writer_shell(policy.load(a.policy), cmd, _ctx(a, uncovered), cwd)
     return block(why) if why else 0
 
@@ -54,7 +63,7 @@ def shell(a, data):
 def decide(a, data):
     if not isinstance(data, dict):
         return block("hook 輸入格式不符（硬規則 hook 為 fail-closed，#428）")
-    if data.get("tool_name") == "Bash" and a.role in ("test_writer", "builder"):
+    if data.get("tool_name") == "Bash" and a.role in ("test_writer", "builder") + READONLY_ROLES:
         return shell(a, data)
     key = EDIT_TOOLS.get(data.get("tool_name"))
     if key is None:

@@ -82,7 +82,23 @@ class ReplayRoleBoxAccessTest(unittest.TestCase):
                 self.assertIn(f"--role {guard_role}", guard)
                 self.assertIn(f"--box {r.box}", guard)
                 self.assertIn(f"--agent i7-claude-{axis}-r1", guard)
-                self.assertNotIn("--shell-guard", argv)
+                shell = flag(argv, "--shell-guard")
+                self.assertIsNotNone(shell)
+                g = shlex.split(shell)
+                self.assertEqual(os.path.basename(g[2]), "edit_scope_guard.py")
+                self.assertEqual(flag(g, "--role"), guard_role)
+                self.assertNotIn(flag(g, "--role"), ("builder", "test_writer"))
+                self.assertEqual(flag(g, "--role"), flag(shlex.split(guard), "--role"))
+                self.assertEqual(flag(g, "--worktree"), r.wt_path)
+                self.assertEqual(flag(g, "--box"), r.box)
+                self.assertEqual(flag(g, "--agent"), f"i7-claude-{axis}-r1")
+                self.assertEqual(flag(g, "--repo"), "o/r")
+
+    def test_non_claude_replay_roles_get_no_shell_guard(self):
+        for role, axis, _ in REPLAY_ROLES:
+            for kind in ("codex", "agy"):
+                with self.subTest(role=role, kind=kind):
+                    self.assertNotIn("--shell-guard", self.step(role, axis, kind)[1])
 
     def test_non_claude_replay_roles_get_no_edit_guard(self):
         for role, axis, _ in REPLAY_ROLES:
