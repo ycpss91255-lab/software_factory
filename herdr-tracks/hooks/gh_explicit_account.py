@@ -13,6 +13,48 @@ MESSAGE = ("已擋下：agent pane 內的 gh 指令必須明確帶帳號，不�
            "請改成：GH_TOKEN=$(gh auth token --user <你的角色帳號>) gh ...")
 
 
+AGY_TOOL = "run_command"
+AGY_FAIL = "已擋下：hook 無法判定這個 agy 工具呼叫（{why}；agy 的 guard 為 fail-closed，#629）"
+
+
+def blocked(cmd):
+    if not CALL.search(cmd):
+        return False
+    if UNSET.search(cmd):
+        return True
+    return not (TOKEN_IN_CMD.search(cmd) or os.environ.get("GH_TOKEN"))
+
+
+def agy_command(data):
+    if not isinstance(data, dict):
+        raise ValueError("輸入不是物件")
+    call = data.get("toolCall")
+    if not isinstance(call, dict):
+        raise ValueError("沒有 toolCall")
+    if call.get("name") != AGY_TOOL:
+        raise ValueError(f"未知的工具 {call.get('name')!r}")
+    args = call.get("args")
+    cmd = args.get("CommandLine") if isinstance(args, dict) else None
+    if not isinstance(cmd, str):
+        raise ValueError("沒有可判定的 CommandLine")
+    return cmd
+
+
+def agy_deny(reason):
+    print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
+    return 0
+
+
+def agy_main():
+    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
+        return 0
+    try:
+        cmd = agy_command(json.load(sys.stdin))
+        return agy_deny(MESSAGE) if blocked(cmd) else 0
+    except Exception as e:
+        return agy_deny(AGY_FAIL.format(why=f"{type(e).__name__}: {e}"))
+
+
 def main():
     if os.environ.get("HERDR_TRACKS_AGENT") != "1":
         return 0
@@ -23,16 +65,11 @@ def main():
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
     cmd = (data.get("tool_input") or {}).get("command")
-    if not isinstance(cmd, str) or not CALL.search(cmd):
-        return 0
-    if UNSET.search(cmd):
-        print(MESSAGE, file=sys.stderr)
-        return 2
-    if TOKEN_IN_CMD.search(cmd) or os.environ.get("GH_TOKEN"):
+    if not isinstance(cmd, str) or not blocked(cmd):
         return 0
     print(MESSAGE, file=sys.stderr)
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(agy_main() if sys.argv[1:] == ["--agy"] else main())
