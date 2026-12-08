@@ -15,25 +15,30 @@ def setUpModule():
 
 
 class LeadLaunchCwdTest(unittest.TestCase):
-    def test_launch_in_ws_is_refused_before_any_herdr_call(self):
+    def test_launch_in_src_is_refused_before_any_herdr_call(self):
         calls = []
         with self.assertRaises(ValueError):
-            lead.launch(7, "cfg.toml", "w1", "/work/proj_ws", "acct", coordinator="coord-main",
+            lead.launch(7, "cfg.toml", "w1", "/work/proj_ws/src", "acct", coordinator="coord-main",
                         herdr=lambda *a: calls.append(a) or {}, sleep=lambda s: None, box=_paths.tmpdir())
         self.assertEqual([], calls)
 
-    def test_launch_in_ws_with_trailing_slash_is_refused(self):
+    def test_launch_in_src_with_trailing_slash_is_refused(self):
         with self.assertRaises(ValueError):
-            lead.launch(7, "cfg.toml", "w1", "/work/proj_ws/", "acct", coordinator="coord-main",
+            lead.launch(7, "cfg.toml", "w1", "/work/proj_ws/src/", "acct", coordinator="coord-main",
                         herdr=lambda *a: {}, sleep=lambda s: None, box=_paths.tmpdir())
 
-    def test_require_src_cwd_accepts_src(self):
-        self.assertEqual("/work/proj_ws/src", lead.require_src_cwd("/work/proj_ws/src/"))
+    def test_require_ws_cwd_accepts_ws(self):
+        self.assertEqual("/work/proj_ws", lead.require_ws_cwd("/work/proj_ws/"))
 
-    def test_coordinator_dispatch_helper_refuses_ws(self):
+    def test_require_ws_cwd_refuses_other_directories(self):
+        for bad in ("/work/proj_ws/src", "/work/proj_ws/worktree/7/demo", "/elsewhere", "", None):
+            with self.assertRaises(ValueError, msg=bad):
+                lead.require_ws_cwd(bad)
+
+    def test_coordinator_dispatch_helper_refuses_src(self):
         calls = []
         with self.assertRaises(ValueError):
-            coordinator.dispatch(7, lambda argv: calls.append(argv) or (0, "{}"), cwd="/work/proj_ws", box=_paths.tmpdir())
+            coordinator.dispatch(7, lambda argv: calls.append(argv) or (0, "{}"), cwd="/work/proj_ws/src", box=_paths.tmpdir())
         self.assertEqual([], calls)
 
 
@@ -56,13 +61,13 @@ class DispatchLeadCwdTest(Env):
         self.assertEqual(rc, 0)
         return seen
 
-    def test_cwd_ws_still_launches_lead_in_src(self):
-        seen = self._dispatch(self.tmp)
-        self.assertEqual(os.path.join(self.tmp, "src"), seen["cwd"])
-        self.assertIn(f"--cwd {self.tmp}", seen["cmd"])
+    def test_lead_is_launched_in_ws(self):
+        seen = self._dispatch(os.path.join(self.tmp, "src"))
+        self.assertEqual(self.tmp, seen["cwd"])
+        self.assertIn(f"--cwd {os.path.join(self.tmp, 'src')}", seen["cmd"])
 
     def test_other_cwd_does_not_move_lead(self):
-        self.assertEqual(os.path.join(self.tmp, "src"), self._dispatch("/elsewhere")["cwd"])
+        self.assertEqual(self.tmp, self._dispatch("/elsewhere")["cwd"])
 
 
 if __name__ == "__main__":

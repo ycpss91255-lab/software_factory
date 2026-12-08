@@ -103,7 +103,7 @@ class LaunchTest(unittest.TestCase):
                 return {"result": {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}}
             return {}
         with tempfile.TemporaryDirectory() as box:
-            lead.launch(7, "cfg.toml", "w1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=herdr, sleep=lambda s: None, box=box)
+            lead.launch(7, "cfg.toml", "w1", "/work/proj_ws", "lead-acct", coordinator="coord-main", herdr=herdr, sleep=lambda s: None, box=box)
             with open(tl.table_path(box, 7), encoding="utf-8") as f:
                 self.assertEqual(json.load(f)["slots"]["lead"], "p1")
         creates = [c for c in calls if c[:2] == ("tab", "create")]
@@ -125,7 +125,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
                 return 0, "{}"
             return fh(argv)
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w/src", box=box)
+            coordinator.dispatch(7, run, cwd="/w_ws", box=box)
             self.assertTrue(os.path.exists(tl.table_path(box, 7)))
         self.assertEqual(len([c for c in fh.calls if c[:2] == ["tab", "create"]]), 1)
         self.assertEqual(fh.split_calls(), [])
@@ -138,7 +138,7 @@ class CoordinatorDispatchTest(unittest.TestCase):
         def run(argv):
             return fh(argv) if argv[2:4] not in (["agent", "start"], ["agent", "prompt"]) else (0, "{}")
         with tempfile.TemporaryDirectory() as box:
-            coordinator.dispatch(7, run, cwd="/w/src", machine="Win", box=box)
+            coordinator.dispatch(7, run, cwd="/w_ws", machine="Win", box=box)
         self.assertTrue(fh.machines["Win"])
 
 

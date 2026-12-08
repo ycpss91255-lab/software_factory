@@ -68,10 +68,11 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
             f"完成時留最終交接留言。{notify}{NO_RETURN}")
 
 
-def require_src_cwd(cwd):
+def require_ws_cwd(cwd):
     norm = str(cwd or "").rstrip("/\\")
-    if norm.replace("\\", "/").rsplit("/", 1)[-1] != "src":
-        raise ValueError(f"lead 必須在 <ws>/src 啟動（#388），收到的工作目錄是 {cwd!r}")
+    name = norm.replace("\\", "/").rsplit("/", 1)[-1]
+    if len(name) <= 3 or not name.endswith("_ws"):
+        raise ValueError(f"lead 必須在 <name>_ws 啟動（harness 在 ws 層，#620），收到的工作目錄是 {cwd!r}")
     return norm
 
 
@@ -88,7 +89,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
            coordinator=None):
     import roles
     coordinator = roles.require_coordinator(coordinator)
-    cwd = require_src_cwd(cwd)
+    cwd = require_ws_cwd(cwd)
     herdr = herdr or herdr_drive.herdr
     name = lead_name(issue)
     def run(argv):

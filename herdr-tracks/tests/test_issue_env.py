@@ -39,7 +39,7 @@ class PaneIssueEnvTest(unittest.TestCase):
         h = FakeHerdr()
         box = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, box, True)
-        lead.launch(7, "cfg.toml", "ws1", "/work/ws/src", "lead-acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
+        lead.launch(7, "cfg.toml", "ws1", "/work/proj_ws", "lead-acct", coordinator="coord-main", herdr=h, sleep=lambda s: None, box=box)
         run = next(x for x in h.calls if x[:2] == ("pane", "run"))
         self.assertIn("HERDR_TRACKS_ISSUE=7", run[-1])
 
