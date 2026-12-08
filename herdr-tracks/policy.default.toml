@@ -103,6 +103,15 @@ roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*open_pr\.py\b(?=.*\s-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$)|-title-file(?:=|\s|$)|-body-file(?:=|\s|$)))'
 reason = "open_pr.py 只收 --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>：repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支、帳號取自環境變數 GH_TOKEN，沒有 --repo、--base、--head、--title、--draft、--body 或縮寫參數。規則見政策檔 herdr-tracks/policy.default.toml（#563）"
+# ---- 合併 base（#582）：merge_base.py 以身分記錄的 builder 身分建立合併 origin/<base> 的 merge commit，只給 builder；只收 --worktree。
+# builder 直接 git commit 仍由下方 commit 規則拒絕 ----
+[[commands.deny]]
+pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_base\.py\b'
+reason = "merge_base.py 以身分記錄的 builder 身分建立 merge commit，只有 builder 可以執行；其他角色不合併 base。規則見政策檔 herdr-tracks/policy.default.toml（#582）"
+roles = ["coordinator", "lead", "tester", "test_writer", "reviewer", "researcher", "supervisor"]
+[[commands.deny]]
+pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_base\.py\b(?=.*\s-(?!-worktree(?:=|\s|$))\S*)|^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)+(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*merge_base\.py\b'
+reason = "merge_base.py 只收 --worktree <worktree>：要合併的 base 取自身分記錄、身分固定為身分記錄的 noreply 信箱，沒有 --base、--no-verify、-m 或縮寫參數，也不得以環境變數前綴改身分。合併 base 一律用 python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>；規則見政策檔 herdr-tracks/policy.default.toml（#582）"
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*push_branch\.py\b(?=.*\s(?:-(?!-config(?:=|\s|$)|-worktree(?:=|\s|$))\S*|[+:]\S*))'
 reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>：分支取自 worktree 的 HEAD，沒有 force、刪除、mirror、all、tags 或指定帳號的參數。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
