@@ -224,8 +224,8 @@ pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b(?=.*\s-
 reason = "commit_tdd.py 只收 --worktree 與 --message-file（政策檔 herdr-tracks/policy.default.toml，#303）：沒有 --amend、--no-verify、-a、--allow-empty、-m 或指定作者的參數，也不得以環境變數前綴改身分"
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*commit_tdd\.py\b'
-reason = "commit_tdd.py 只給會修改 worktree 的角色（builder 等）提交；coordinator、reviewer、researcher 不 commit。規則見政策檔 herdr-tracks/policy.default.toml（#303）"
-roles = ["coordinator", "reviewer", "researcher"]
+reason = "commit_tdd.py 只給會修改 worktree 的角色（builder 等）提交；coordinator、reviewer、驗收 tester、researcher 不 commit（#303、#603）。規則見政策檔 herdr-tracks/policy.default.toml"
+roles = ["coordinator", "reviewer", "tester", "researcher"]
 
 # ---- 改檔（#303）：worktree 的變更一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit／Write），diff 完整可審；
 # sed -i、perl -i 原地改檔（含 -i.bak、-Ei、--in-place、env／xargs 前綴、find -exec）一律拒絕，唯讀的 sed -n、perl -ne 不在此限 ----
@@ -239,7 +239,7 @@ reason = "改檔請用 CLI 內建的編輯功能（codex 為 apply_patch，claud
 pattern = '^git\s+(?:status|diff|log|show|branch|rev-parse|rev-list|ls-files|ls-remote|fetch|blame|grep|remote\s+-v|worktree\s+list)\b'
 [[commands.allow]]
 pattern = '^git\s+(?:add|commit|checkout|switch|merge|pull|stash|restore|mv|rm|push|reset|clean|worktree\s+(?:add|remove|prune))\b'
-roles = ["lead", "builder", "tester", "supervisor", "admin"]
+roles = ["lead", "builder", "supervisor", "admin"]
 [[commands.allow]]
 pattern = '^git\s+add\b'
 roles = ["test_writer"]
