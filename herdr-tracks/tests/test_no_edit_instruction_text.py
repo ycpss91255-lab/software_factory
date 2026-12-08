@@ -76,6 +76,17 @@ class ScannerTest(unittest.TestCase):
                   "請 owner 對照範本補齊內文", "請 owner 對照 templates/issue.md 補齊", "Please update the PR description", "edit the issue body"):
             self.assertTrue(edit_requests(s), s)
 
+    def test_paths_containing_edit_are_not_requests(self):
+        for s in ("執行 python3 -I /ws/.worktree/fix-637-agy-edit-guard/herdr-tracks/gates/body_lint.py pr --body-file <檔案>",
+                  "寫好描述後執行 /ws/.worktree/fix-637-agy-edit-guard/herdr-tracks/gates/body_lint.py 檢查 PR 描述",
+                  "以 .worktree/feat-1-edit-body/herdr-tracks/gates/commit_lint.py 檢查 body"):
+            self.assertEqual(edit_requests(s), [], s)
+
+    def test_requests_next_to_paths_are_still_caught(self):
+        for s in ("edit the issue body at /ws/.worktree/a-edit-b/x.md",
+                  "依 /ws/.worktree/fix-1-edit/out.txt 更新 PR 描述", "更新PR/issue描述"):
+            self.assertTrue(edit_requests(s), s)
+
     def test_prohibitions_and_comments_are_not_requests(self):
         for s in ("不編輯 PR 描述", "描述建立後不得編輯（不用 gh pr edit）", "新增的 commit 對照以留言補充",
                   "請 owner 追加留言補充「## Test seams」", "不複述 issue 本文", "do not edit the PR description",
