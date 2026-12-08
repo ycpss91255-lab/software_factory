@@ -179,8 +179,8 @@ reason = "不得切換 active 帳號或單獨取出 token；請用 GH_TOKEN=$(gh
 pattern = '\bgh\s+api\b.*(?:-X\s*|--method[ =])(?:PATCH|PUT|DELETE|POST)\b'
 reason = "不得以 gh api 修改 repo 設定、ruleset 或其他資源，請 owner 處理"
 [[commands.deny]]
-pattern = '\bgh\s+api\b.*(?:\s-f\s|\s-F\s|--field\b|--raw-field\b|--input\b)'
-reason = "gh api 只允許唯讀查詢"
+pattern = '\bgh\s+api\b.*(?:\s["\x27]?-i*[fF]|--field\b|--raw-field\b|--input\b)'
+reason = "gh api 只允許唯讀查詢；-f／-F／--field／--raw-field 不論緊貼或分開、大小寫，一律視為寫入（#589）"
 [[commands.deny]]
 pattern = '\bgh\s+api\b.*(?:rulesets?|branches/[^\s]+/protection|/settings\b)'
 reason = "不得存取 ruleset 與分支保護設定"
