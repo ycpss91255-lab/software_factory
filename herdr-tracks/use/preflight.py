@@ -612,13 +612,17 @@ def check_policy(add, cfg, settings_files=None, ws=None, global_files=None):
     except (ValueError, OSError) as e:
         add(False, "操作邊界政策", str(e), "修正 [policy] file 指定的政策檔（格式見 references/boundaries.md），或移除該設定改用預設政策")
     ws_settings = os.path.join(ws, PROJECT_SETTINGS) if ws else None
-    if settings_files is not None:
-        files = settings_files
-    else:
-        files = [ws_settings] if ws_settings else [os.path.expanduser(x) for x in DEFAULT_SETTINGS]
-    text = _read_text(files)
     fix = (f"重跑 init（項目 ws-harness），由 init 把 hook 以絕對路徑（<ws>/.herdr-tracks/app/hooks/<hook>）寫進 <ws>/{PROJECT_SETTINGS} "
            "的 PreToolUse（matcher Bash；見 references/hooks.md；預檢不會替你安裝；目標 repo 不放 hook，#620）")
+    if settings_files is None and not (ws and os.path.isdir(ws)):
+        detail = f"workspace.ws_dir 不存在：{ws}" if ws else "沒有設定 workspace.ws_dir"
+        for hook in REQUIRED_HOOKS:
+            add(False, f"必要 hook：{hook}", f"{detail}，無法確認 hook 生效；不改讀全域設定",
+                "先完成 tdd-workflow-init（設定 workspace.ws_dir，並跑項目 ws-harness 把 hook 寫進 "
+                f"<ws>/{PROJECT_SETTINGS}；見 references/hooks.md，#652）")
+        return
+    files = settings_files if settings_files is not None else [ws_settings]
+    text = _read_text(files)
     for hook in REQUIRED_HOOKS:
         add(hook in text, f"必要 hook：{hook}", "" if hook in text else "設定檔內找不到", fix)
         if not ws:
