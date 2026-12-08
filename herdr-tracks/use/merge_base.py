@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import commit_tdd  # noqa: E402
+
+USAGE = "用法：python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <該 issue 的 worktree>"
+
+
+class Refused(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+def _subprocess_run(argv, cwd=None, env=None, input=None):
+    p = subprocess.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True, errors="replace")
+    return p.returncode, p.stdout, p.stderr
+
+
+class Merge:
+    def __init__(self, wt, run, environ):
+        self.wt, self.run = wt, run
+        self.env = {k: v for k, v in environ.items() if not commit_tdd._DROP.match(k)}
+        self.env.update(GIT_TERMINAL_PROMPT="0", GIT_MERGE_AUTOEDIT="no")
+        ws = commit_tdd.ws_of(wt, run, self.env)
+        rec = commit_tdd.recorded(ws, wt)
+        if not rec:
+            raise Refused("沒有 lead_run 寫的身分記錄（<ws>/.herdr-tracks/identity/i<issue>-builder.json），"
+                          "無法確認要合併的 base 與提交身分，不合併；請由 lead 重新啟動 builder")
+        name, email, role, base = rec
+        commit_tdd.check_env(environ, name, email)
+        if role == "test_writer":
+            raise Refused("寫測試的 tester 不合併 base；合併由 builder 執行")
+        if not isinstance(base, str) or not commit_tdd.BASE_RX.match(base) or ".." in base:
+            raise Refused("身分記錄沒有合法的 base，無法確認要合併的分支，不合併；請 lead 重新派工")
+        self.base, self.target = base, f"origin/{base}"
+        self.env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
+        rc, out, _ = self.git("symbolic-ref", "--short", "-q", "HEAD")
+        self.branch = out.strip() if rc == 0 else ""
+        if not self.branch:
+            raise Refused("worktree 的 HEAD 不在任何分支上（detached HEAD），不合併")
+        if self.branch in commit_tdd.PROTECTED or self.branch == base:
+            raise Refused(f"不在 {self.branch} 上合併；一律在本 issue 的 feature branch")
+
+    def git(self, *args, input=None):
+        return self.run(["git", "-C", self.wt, *args], env=self.env, input=input)
+
+    def out(self, *args):
+        rc, out, err = self.git(*args)
+        if rc != 0:
+            raise Failed(f"git {' '.join(args)} 失敗：{err.strip()[:300]}")
+        return out
+
+    def rev(self, ref):
+        rc, out, _ = self.git("rev-parse", "-q", "--verify", ref)
+        return out.strip() if rc == 0 else None
+
+    def subject(self):
+        return f"Merge remote-tracking branch '{self.target}' into {self.branch}"
+
+    def execute(self):
+        target = self.rev(f"{self.target}^{{commit}}")
+        if not target:
+            raise Refused(f"讀不到 {self.target}：先 git fetch origin 再執行")
+        if not self.rev("MERGE_HEAD"):
+            rc, _, _ = self.git("merge-base", "--is-ancestor", target, "HEAD")
+            if rc == 0:
+                return {"status": "up_to_date", "branch": self.branch, "base": self.target}
+            rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
+            if rc != 0:
+                raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+        return self.finish()
+
+    def finish(self):
+        subject = self.subject()
+        rc, out, err = self.git("commit", "--cleanup=strip", "-F", "-", input=subject + "\n")
+        if rc != 0:
+            raise Failed(f"git commit 失敗：{(err or out).strip()[:300]}")
+        return {"status": "merged", "branch": self.branch, "sha": self.out("rev-parse", "HEAD").strip(), "subject": subject}
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(json.dumps({"status": "refused", "reason": f"參數不符：{message}；只收 --worktree"}, ensure_ascii=False))
+        sys.exit(2)
+
+
+def main(argv=None, run=None, environ=None):
+    ap = _Parser(description=USAGE, allow_abbrev=False)
+    ap.add_argument("--worktree", required=True)
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        return e.code
+    run = run or _subprocess_run
+    environ = dict(os.environ if environ is None else environ)
+    try:
+        res = Merge(os.path.abspath(a.worktree), run, environ).execute()
+    except (OSError, commit_tdd.Refused, Refused) as e:
+        print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
+        return 2
+    except Failed as e:
+        print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
+        return 1
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
