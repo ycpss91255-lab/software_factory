@@ -115,6 +115,12 @@ class ScriptsExistFromWsTest(unittest.TestCase):
     def test_installed_app_has_the_replay_tool(self):
         self.assertTrue(os.path.isfile(os.path.join(self.ws, ".herdr-tracks", "app", "tools", "accept.py")))
 
+    def test_installed_replay_tool_starts_from_the_app(self):
+        app = os.path.join(self.ws, ".herdr-tracks", "app", "tools", "accept.py")
+        p = subprocess.run([sys.executable, "-I", app, "--help"], cwd=self.ws, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr[-300:])
+        self.assertIn("--replay", p.stdout)
+
     def test_preflight_trust_hints_exist(self):
         rows = []
 
