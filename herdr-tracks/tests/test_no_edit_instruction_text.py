@@ -21,6 +21,7 @@ NEG = r"不|勿|別|禁止|無須|\bnot\b|\bnever\b|n't\b|\bno\b|\bwithout\b"
 CARRY = r"禁止|不得|不要|不用|勿|\bnever\b|\bdo not\b|n't\b"
 SENTENCE = re.compile(r"[。；;\n]|\.\s")
 CLAUSE = re.compile(r"[，、,:：（）()|｜]")
+PATH = re.compile(r"[A-Za-z0-9_.~<>{}-]*(?:/[A-Za-z0-9_.<>{}-]+)+/?")
 
 
 def edit_requests(text):
@@ -29,11 +30,12 @@ def edit_requests(text):
         carry = False
         for clause in CLAUSE.split(sentence):
             c = clause.strip()
+            bare = PATH.sub(" ", c)
             if re.search(CARRY, c, re.I):
                 carry = True
             if not c or carry or re.search(NEG, c, re.I):
                 continue
-            if (re.search(VERB, c, re.I) and re.search(TARGET, c, re.I)) or re.search(WHERE, c, re.I):
+            if (re.search(VERB, bare, re.I) and re.search(TARGET, c, re.I)) or re.search(WHERE, bare, re.I):
                 out.append(c)
     return out
 
@@ -84,7 +86,8 @@ class ScannerTest(unittest.TestCase):
 
     def test_requests_next_to_paths_are_still_caught(self):
         for s in ("edit the issue body at /ws/.worktree/a-edit-b/x.md",
-                  "依 /ws/.worktree/fix-1-edit/out.txt 更新 PR 描述", "更新PR/issue描述"):
+                  "依 /ws/.worktree/fix-1-edit/out.txt 更新 PR 描述", "更新PR/issue描述",
+                  "Please update the description/body"):
             self.assertTrue(edit_requests(s), s)
 
     def test_prohibitions_and_comments_are_not_requests(self):
