@@ -140,3 +140,8 @@ class HomePathTest(unittest.TestCase):
         source = ('p = ("" + "").join(["~/", ".claude"])\nq = (\'\' + \'\' + \'\').join((\'~/\', \'.gemini\'))\n'
                   'r = ("" + "").join([config.home, "/.claude"])')
         self.assertEqual(self.scan(source, ".py"), [1, 2])
+
+    def test_percent_named_formatting_with_literal_dict(self):
+        source = ('p = "%(h)s/.codex" % {"h": "~"}\nq = \'%(h)s/%(d)s\' % {\'d\': \'.claude\', \'h\': \'~\'}\n'
+                  'r = "%(h)s/.codex" % {"h": config.home}\ns = "%(h)s/.codex" % {**config.dirs}')
+        self.assertEqual(self.scan(source, ".py"), [1, 2])
