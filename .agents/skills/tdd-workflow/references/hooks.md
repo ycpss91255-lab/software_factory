@@ -15,6 +15,8 @@
 
 擋下時結束碼 2、說明寫到 stderr。
 
+agy 不認結束碼：`<ws>/.agents/hooks.json` 的指令帶 `--agy`（#629），hook 讀 agy 的輸入（`toolCall.name`、`toolCall.args.CommandLine`），要擋時以結束碼 0 在 stdout 輸出 `{"decision": "deny", "reason": …}`；放行時不輸出，交還 agy 預設流程（實測 `{}` 會被當成拒絕、`"allow"` 會略過 agy 的權限確認）。agy 對非 0 結束碼與輸出錯誤一律放行，所以 agy 模式在輸入壞掉、工具名稱不是 `run_command` 或判定出錯時都輸出 deny（fail-closed）。真實 agy 1.5.26 實測：缺帳號的 `gh` 指令被擋、後面串的 `touch` 沒有執行；一般指令照常執行。
+
 ## 註冊位置（repo 的 `.claude/settings.json`，#402）
 repo 已 commit 下列設定；路徑以 `$CLAUDE_PROJECT_DIR`（Claude Code 設成啟動的 checkout 根目錄）開頭，所以 `src` 與每個 worktree 各自執行自己 checkout 內的 hook，不寫死絕對路徑：
 
