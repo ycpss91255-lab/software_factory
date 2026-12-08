@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -9,6 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import commit_tdd  # noqa: E402
 
+EXIT_CONFLICT = 3
+MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
 USAGE = "用法：python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <該 issue 的 worktree>"
 
 
@@ -18,6 +21,12 @@ class Refused(Exception):
 
 class Failed(Exception):
     pass
+
+
+class Conflicted(Exception):
+    def __init__(self, files):
+        super().__init__("、".join(files))
+        self.files = files
 
 
 def _subprocess_run(argv, cwd=None, env=None, input=None):
@@ -75,11 +84,35 @@ class Merge:
             if rc == 0:
                 return {"status": "up_to_date", "branch": self.branch, "base": self.target}
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
-            if rc != 0:
+            if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
         return self.finish()
 
+    def names(self, *args):
+        return sorted({p for p in self.out(*args).splitlines() if p.strip()})
+
+    def unmerged(self):
+        return self.names("diff", "--name-only", "--diff-filter=U")
+
+    def blob(self, ref):
+        rc, out, _ = self.git("cat-file", "-p", ref)
+        return out if rc == 0 else ""
+
+    def markers(self, path):
+        sides = {ln for ref in (f"HEAD:{path}", f"MERGE_HEAD:{path}") for ln in self.blob(ref).splitlines()}
+        return any(MARKER.match(ln) and ln not in sides for ln in self.blob(f":{path}").splitlines())
+
     def finish(self):
+        left = self.unmerged()
+        if left:
+            raise Conflicted(left)
+        mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
+        ours = set(self.names("diff", "--name-only", "--no-renames", mb, "HEAD"))
+        theirs = set(self.names("diff", "--name-only", "--no-renames", mb, "MERGE_HEAD"))
+        marked = sorted(p for p in ours & theirs if self.markers(p))
+        if marked:
+            raise Refused("暫存內容仍有衝突標記（<<<<<<<、>>>>>>>、|||||||）：" + "、".join(marked)
+                          + "；編輯解完後 git add 再執行同一指令，不提交")
         subject = self.subject()
         rc, out, err = self.git("commit", "--cleanup=strip", "-F", "-", input=subject + "\n")
         if rc != 0:
@@ -110,6 +143,11 @@ def main(argv=None, run=None, environ=None):
     except Failed as e:
         print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
         return 1
+    except Conflicted as e:
+        print(json.dumps({"status": "conflicts", "files": e.files,
+                          "next": "以 CLI 內建的編輯功能解完這些檔案的衝突，git add 這些檔案，再執行同一指令；"
+                                  "無法解決時以 git merge --abort 還原並回報 blocked_real"}, ensure_ascii=False))
+        return EXIT_CONFLICT
     print(json.dumps(res, ensure_ascii=False))
     return 0
 
