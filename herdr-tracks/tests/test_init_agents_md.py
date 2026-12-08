@@ -109,6 +109,10 @@ class CheckTest(Base):
 
 
 class RegistryTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("CLAUDE.md", "# rules\n")
+
     def test_registered_required_and_manual_only(self):
         self.assertIn(init_agents_md.NAME, init_contract.REQUIRED_ITEMS)
         it = {i.name: i for i in init.items()}[init_agents_md.NAME]
