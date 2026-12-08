@@ -57,6 +57,7 @@ TRUST_PY = os.path.abspath(trust.__file__)
 
 BRANCH_TYPES = ("feat", "fix", "docs", "chore", "test", "refactor")
 REPLAY_ROLES = ("review", "tester", "final_review")
+REPLAY_DIR = "replay"
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 BUILD_SCHEMA = {
@@ -513,7 +514,9 @@ class Runner:
                 commit_tdd.write_record(self.ws, self.n, login, gname, gemail, self.config, role=rec_role,
                                        base=self.base if rec_role else None)
         elif role in REPLAY_ROLES:
-            argv += ["--add-dir", self.box]
+            replay_dir = os.path.join(self.box, REPLAY_DIR)
+            os.makedirs(replay_dir, exist_ok=True)
+            argv += ["--add-dir", replay_dir]
         st = self.settings.get(role) or {}
         if st.get("kind") not in (None, kind):
             st = {}
