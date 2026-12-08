@@ -182,9 +182,11 @@ def _hook(io, name, default, *args):
 def merge_base_feedback(err):
     base = getattr(err, "base", "") or "<base>"
     return (f"合併前檢查：{err}\n"
-            f"1. 在 PR 分支執行 git fetch origin 後 git merge origin/{base}，以 merge commit 合併（不 rebase、不 force push、不改寫已推送的歷史）。\n"
-            "2. 解決衝突，跑完測試與 commit_lint，原有測試不得刪除或弱化。\n"
-            "3. push 到同一個 PR 分支；head 改變後依規則重新驗收與審查。")
+            f"1. 在 PR 分支執行 git fetch origin 後 git merge --no-edit origin/{base}，以 merge commit 合併（不 rebase、不 force push、不改寫已推送的歷史）。\n"
+            "2. 沒有衝突時 git 直接建立 merge commit：跑完測試與 commit_lint，原有測試不得刪除或弱化。\n"
+            "3. push 到同一個 PR 分支；head 改變後依規則重新驗收與審查。\n"
+            "4. 有文字衝突時 builder 無法以允許的方式完成 merge commit（不直接 git commit，commit_tdd 不建立 Merge commit，"
+            "git merge --continue 需要編輯器）：以 git merge --abort 還原，回報 blocked_real，blockers 列出衝突的檔案，由 lead 上報。")
 
 
 def run_issue(issue, io, max_failures=MAX_FAILURES):
