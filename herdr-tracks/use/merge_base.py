@@ -9,11 +9,13 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import commit_tdd  # noqa: E402
+import tool_paths  # noqa: E402
 
 EXIT_CONFLICT = 3
 MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
-USAGE = "用法：python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <該 issue 的 worktree>"
+USAGE = f"用法：python3 -I {tool_paths.tool('use/merge_base.py')} --worktree <該 issue 的 worktree>"
 
 
 class Refused(Exception):

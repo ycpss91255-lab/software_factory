@@ -8,6 +8,7 @@ import tempfile
 
 import dockerenv
 import sandbox_image
+import tool_paths
 from init_i18n import tr
 
 ALLOWED_KEYS = ("enabled", "base_image", "extra_packages")
@@ -129,7 +130,7 @@ LIBC_SCRIPT = (
     'do [ -e "$f" ] && { echo glibc; exit 0; }; done; echo unknown')
 SAFE_RUN = ["run", "--rm", "--pull=never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--label", "herdr-tracks.preflight=1"]
-INIT_CMD = "python3 -I herdr-tracks/init/init.py --ws {ws} --config <config file>"
+INIT_CMD = "python3 -I " + tool_paths.init_tool("init.py").replace("{", "{{").replace("}", "}}") + " --ws {ws} --config <config file>"
 
 
 def find_devel_dockerfile(src):
