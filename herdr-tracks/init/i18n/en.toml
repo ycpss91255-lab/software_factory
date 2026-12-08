@@ -370,6 +370,7 @@ stale_record = "The override record {path} allows {recorded} for a different [ro
 question = "Install the harness at <ws>? (AGENTS.md and the CLAUDE.md link, the two skills, the claude/codex/agy hook settings with absolute paths, and the hook programs under .herdr-tracks/app; nothing is written into the target repo)"
 missing = "{n} harness files are missing or outdated under {ws}; they will be written there (existing files of yours are never overwritten; .herdr-tracks/app is managed by init and refreshed)"
 update = "Unmodified files from the previous version will be updated: {paths}"
+remove = "Files no longer in the install source will be removed from .herdr-tracks/app: {paths}"
 record = "The harness under {ws} is complete; init will record the hashes of the installed files so that later upgrades can update the ones you have not changed"
 conflict = "These files exist under <ws> with different content: {paths}; not overwriting; move them away or merge them yourself, then rerun init"
 unknown = "Cannot determine the harness state: {error}"
