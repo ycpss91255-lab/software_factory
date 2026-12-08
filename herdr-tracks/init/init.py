@@ -556,7 +556,7 @@ def config_arg(config):
 
 
 def interactive_command(ws, config=None):
-    return f"python3 -I herdr-tracks/init/init.py --ws {ws}{config_arg(config)}"
+    return f"python3 -I {shlex.quote(os.path.join(HERE, 'init.py'))} --ws {ws}{config_arg(config)}"
 
 
 def _pending_rows(ws, home, only):

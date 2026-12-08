@@ -34,11 +34,13 @@ def _config_arg(config):
 
 
 def _init_cmd(ws, config=None):
-    return f"python3 herdr-tracks/init/init.py --ws {ws}{_config_arg(config)}"
+    import tool_paths
+    return f"python3 -I {tool_paths.init_tool('init.py')} --ws {ws}{_config_arg(config)}"
 
 
 def _launch_cmd(ws, config=None):
-    return f"python3 -I herdr-tracks/init/init_launch.py --ws {ws}{_config_arg(config)} --herdr"
+    import tool_paths
+    return f"python3 -I {tool_paths.init_tool('init_launch.py')} --ws {ws}{_config_arg(config)} --herdr"
 
 
 def _result(ws, blocked, problems, warnings, missing=(), outdated=False, config=None):

@@ -12,6 +12,7 @@ import lead_io  # noqa: E402
 import report  # noqa: E402
 import seams  # noqa: E402
 import team_layout  # noqa: E402
+import tool_paths  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ESCALATION_KINDS = report.KINDS
@@ -38,7 +39,7 @@ def notify_text(coordinator):
     return (f"lead_run 上報（結束碼 2 或 3）時，stdout 在結果 JSON 之後多一行固定格式 `<標籤> #<n> <留言連結>`："
             f"以 SendMessage 把這一行原樣送給 {who}，不加任何其他內容；done 不送，沒有這一行也不送。"
             f"其他要給 coordinator 或其他 issue lead（i<m>-claude-lead）的訊息，一律先以 "
-            f"python3 -I herdr-tracks/use/session_message.py（skill 的相對路徑，同 references/lead.md；不寫絕對路徑以免帶出家目錄）記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
+            f"python3 -I {tool_paths.ws_tool('use/session_message.py')}（相對於 <ws> 的安裝位置，同 references/lead.md；不寫絕對路徑以免帶出家目錄）記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
 
 
 def lead_name(issue):
@@ -182,7 +183,7 @@ def _hook(io, name, default, *args):
 
 def merge_base_feedback(err, command=None):
     base = getattr(err, "base", "") or "<base>"
-    cmd = command or "python3 -I <skill>/herdr-tracks/use/merge_base.py --worktree <worktree>"
+    cmd = command or f"python3 -I {tool_paths.tool('use/merge_base.py')} --worktree <worktree>"
     return (f"合併前檢查：{err}\n"
             f"1. 在 PR 分支執行 git fetch origin 後，以固定入口合併 origin/{base}：{cmd}\n"
             f"   它做的是 git merge --no-edit origin/{base} 的同等合併並以 merge commit 提交（不 rebase、不 force push、不改寫已推送的歷史）；"
