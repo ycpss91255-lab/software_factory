@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
+import tool_paths  # noqa: E402
 
 KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "destructive", "merge")
 AUTHORITY = {
@@ -129,7 +130,7 @@ def format_comment(d, date, basis="", reason=""):
     return "\n".join(lines) + "\n"
 
 
-REFS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".agents", "skills", "tdd-workflow", "references")
+REFS_DIR = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "references")
 _DECISION_TITLE = re.compile(r"^\S+ (決定|依 owner 回覆執行)（")
 
 
