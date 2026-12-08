@@ -15,8 +15,9 @@ def _is_source(root):
 
 def skills_dir(root=None):
     root = root or ROOT
-    up = [os.pardir] if _is_source(root) else [os.pardir, os.pardir]
-    return os.path.abspath(os.path.join(root, *up, ".agents", "skills"))
+    if _is_source(root):
+        return os.path.abspath(os.path.join(root, os.pardir, "skills"))
+    return os.path.abspath(os.path.join(root, os.pardir, os.pardir, ".agents", "skills"))
 
 
 def source_root(root=None):

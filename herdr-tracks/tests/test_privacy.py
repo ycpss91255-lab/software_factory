@@ -15,7 +15,7 @@ PATTERNS = {
 }
 
 
-SKILLS = os.path.abspath(os.path.join(ROOT, "..", ".agents", "skills"))
+SKILLS = os.path.abspath(os.path.join(ROOT, "..", "skills"))
 
 
 def tracked_files():

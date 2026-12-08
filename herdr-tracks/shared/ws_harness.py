@@ -10,7 +10,7 @@ import tool_paths
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_SRC = os.path.abspath(os.path.join(HERE, ".."))
-SKILLS_SRC = os.path.abspath(os.path.join(APP_SRC, "..", ".agents", "skills"))
+SKILLS_SRC = os.path.abspath(os.path.join(APP_SRC, "..", "skills"))
 SKILLS = ("tdd-workflow", "tdd-workflow-init")
 AGENTS_TEMPLATE = os.path.join(SKILLS_SRC, "tdd-workflow-init", "templates", "ws", "AGENTS.md")
 APP_PARTS = ("hooks", "gates", "shared", "use", "tools", "VERSION", "policy.default.toml")
@@ -84,7 +84,7 @@ def _read(path):
 def _sources(src):
     if src is None or os.path.abspath(src) == APP_SRC:
         return APP_SRC, SKILLS_SRC, AGENTS_TEMPLATE
-    skills = os.path.abspath(os.path.join(src, "..", ".agents", "skills"))
+    skills = os.path.abspath(os.path.join(src, "..", "skills"))
     return os.path.abspath(src), skills, os.path.join(skills, "tdd-workflow-init", "templates", "ws", "AGENTS.md")
 
 

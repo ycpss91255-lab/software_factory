@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow-init"),
-          "tdd-workflow": os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow")}
+SKILLS = {"tdd-workflow-init": os.path.join(ROOT, "..", "skills", "tdd-workflow-init"),
+          "tdd-workflow": os.path.join(ROOT, "..", "skills", "tdd-workflow")}
 CODE_DIRS = {n: os.path.join(ROOT, n) for n in ("init", "use", "shared")}
 INIT_SIDE = ("init", "init_items", "init_templates", "guided")
 WRITE_NAMES = ("write_marker", "apply_item", "require_consent", "question_item", "_next_marker")
@@ -74,7 +74,7 @@ class SkillDirsTest(unittest.TestCase):
         self.assertIn("先到 tdd-workflow-init", use_desc)
 
     def test_exactly_two_skills_and_shared_is_not_a_skill(self):
-        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "..", ".agents", "skills"))), sorted(SKILLS))
+        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "..", "skills"))), sorted(SKILLS))
         for d in CODE_DIRS.values():
             self.assertFalse(os.path.exists(os.path.join(d, "SKILL.md")), d)
 

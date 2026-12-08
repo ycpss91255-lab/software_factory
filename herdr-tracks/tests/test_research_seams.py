@@ -18,7 +18,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-FORMS = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow-init", "templates", "github", "ISSUE_TEMPLATE")
+FORMS = os.path.join(HERE, "..", "..", "skills", "tdd-workflow-init", "templates", "github", "ISSUE_TEMPLATE")
 
 
 class ResearchLintTest(unittest.TestCase):

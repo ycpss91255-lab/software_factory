@@ -11,7 +11,7 @@ import skill_links  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "init", "init_skills.py")
-SKILLS_SRC = os.path.join(HERE, "..", "..", ".agents", "skills")
+SKILLS_SRC = os.path.join(HERE, "..", "..", "skills")
 
 
 def sh(*cmd):

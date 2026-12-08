@@ -12,7 +12,7 @@ import wtlayout  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow-init", "templates", "github")
+DEFAULT_TEMPLATES = os.path.join(HERE, "..", "..", "skills", "tdd-workflow-init", "templates", "github")
 DEFAULT_BRANCH_NAME = "chore/herdr-tracks-templates"
 
 

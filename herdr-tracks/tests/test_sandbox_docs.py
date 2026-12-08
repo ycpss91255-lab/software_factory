@@ -7,8 +7,8 @@ import _paths  # noqa: F401
 import sandbox  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-REF = os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow", "references")
-INIT_REF = os.path.join(ROOT, "..", ".agents", "skills", "tdd-workflow-init", "references")
+REF = os.path.join(ROOT, "..", "skills", "tdd-workflow", "references")
+INIT_REF = os.path.join(ROOT, "..", "skills", "tdd-workflow-init", "references")
 
 
 def read(*parts):

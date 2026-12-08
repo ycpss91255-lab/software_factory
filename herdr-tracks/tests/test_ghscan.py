@@ -143,7 +143,7 @@ class TreeTest(unittest.TestCase):
 
     def test_default_scan_covers_skills_moved_to_agents_dir(self):
         roots = [os.path.realpath(r) for r in ghscan.default_roots()]
-        skills = os.path.realpath(os.path.join(ROOT, "..", ".agents", "skills"))
+        skills = os.path.realpath(os.path.join(ROOT, "..", "skills"))
         self.assertIn(skills, roots)
         self.assertTrue(os.path.isfile(os.path.join(skills, "tdd-workflow", "SKILL.md")))
         res = ghscan.scan_default()

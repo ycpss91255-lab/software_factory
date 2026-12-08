@@ -13,7 +13,7 @@ import wtlayout  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILLS_SRC = os.path.abspath(os.path.join(HERE, "..", "..", ".agents", "skills"))
+SKILLS_SRC = os.path.abspath(os.path.join(HERE, "..", "..", "skills"))
 DEFAULT_BRANCH_NAME = "chore/herdr-tracks-skills"
 DEST = skill_links.SOURCE_DIR
 

@@ -6,7 +6,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 GATES = os.path.join(HERE, "..", "gates")
-TEMPLATES = os.path.join(HERE, "..", "..", ".agents", "skills", "tdd-workflow", "templates")
+TEMPLATES = os.path.join(HERE, "..", "..", "skills", "tdd-workflow", "templates")
 sys.path.insert(0, GATES)
 import commit_lint  # noqa: E402
 
