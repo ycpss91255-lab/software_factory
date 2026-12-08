@@ -83,6 +83,7 @@ class Merge:
             rc, _, _ = self.git("merge-base", "--is-ancestor", target, "HEAD")
             if rc == 0:
                 return {"status": "up_to_date", "branch": self.branch, "base": self.target}
+            self.base_red(self.out("merge-base", "HEAD", target).strip(), target)
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
@@ -102,11 +103,28 @@ class Merge:
         sides = {ln for ref in (f"HEAD:{path}", f"MERGE_HEAD:{path}") for ln in self.blob(ref).splitlines()}
         return any(MARKER.match(ln) and ln not in sides for ln in self.blob(f":{path}").splitlines())
 
+    def red_locked(self):
+        if not hasattr(self, "_locked"):
+            self._locked = commit_tdd.red_files(self.wt, self.base, self.run, self.env)
+        return self._locked
+
+    def base_red(self, mb, other):
+        hit = sorted(set(self.names("diff", "--name-only", "--no-renames", mb, other)) & self.red_locked())
+        if hit:
+            raise Refused(f"{self.target} 自分岔點起也改了紅燈 commit 的測試檔：" + "、".join(hit)
+                          + "；builder 不決定紅燈測試檔的合併結果，不合併。已開始的 merge 以 git merge --abort 還原，"
+                            "回報 blocked_real，blockers 列出這些檔案，由 lead 上報")
+
     def finish(self):
         left = self.unmerged()
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
+        self.base_red(mb, "MERGE_HEAD")
+        changed = sorted(p for p in self.red_locked() if self.rev(f":{p}") != self.rev(f"HEAD:{p}"))
+        if changed:
+            raise Refused("暫存內容改了紅燈 commit 的測試檔：" + "、".join(changed)
+                          + "；紅燈測試檔維持本分支的版本（git checkout HEAD -- <檔案> 後 git add），不提交")
         ours = set(self.names("diff", "--name-only", "--no-renames", mb, "HEAD"))
         theirs = set(self.names("diff", "--name-only", "--no-renames", mb, "MERGE_HEAD"))
         marked = sorted(p for p in ours & theirs if self.markers(p))
