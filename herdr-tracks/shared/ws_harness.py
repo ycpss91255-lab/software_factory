@@ -18,6 +18,8 @@ APP_REL = os.path.join(".herdr-tracks", "app")
 SKIP_DIRS = ("__pycache__",)
 SKILL_INSTALL = "copy"
 BASH_HOOKS = ("gh_explicit_account.py",)
+AGY_EDIT_HOOK = "edit_scope_guard.py"
+AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
 AGY_HOOKS = os.path.join(".agents", "hooks.json")
@@ -54,7 +56,9 @@ def codex_hooks(ws):
 
 def agy_hooks(ws):
     hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in BASH_HOOKS]
-    return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks}]}}
+    edit = [{"type": "command", "command": hook_cmd(ws, AGY_EDIT_HOOK) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S}]
+    return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks},
+                                           *({"matcher": t, "hooks": edit} for t in AGY_EDIT_TOOLS)]}}
 
 
 def json_text(d):
