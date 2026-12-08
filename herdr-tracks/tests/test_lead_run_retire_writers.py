@@ -236,5 +236,19 @@ class ReviewPanesTest(Base):
         self.retired_log(("tester", "reviewer-standards", "reviewer-final"))
 
 
+    def test_next_round_reviewers_are_not_inherited_as_finished(self):
+        keys = ("tester", "reviewer-spec", "reviewer-standards")
+        names = self.seed_round(("builder",) + keys, 1)
+        rounds = self.pending_round(1, dict(names, **{"reviewer-final": "i7-claude-review-final"}))
+        del rounds["1"]["agents"]["final"]
+        rr.update_state(self.box, 7, writer_cycle=1, writers_done=1, rounds=rounds)
+        r = self.runner([WRONG, ok(GOOD_BUILD)])
+        r.ctx.update(pr=12, built=True, round=1)
+        res = r.verify(7)
+        self.assertNotIn("blocker", res, res)
+        self.assertIn("i7-claude-review-spec-r2", {a["name"] for a in self.fh.agents})
+        self.assertFalse(set(REVIEW) & set(self.table().get("finished") or []), self.table().get("finished"))
+
+
 if __name__ == "__main__":
     unittest.main()
