@@ -7,7 +7,6 @@ import trust
 import ws_harness
 
 HOOK_FILES = (ws_harness.CLAUDE_SETTINGS, ws_harness.CODEX_HOOKS, ws_harness.AGY_HOOKS)
-SF_MARK = os.path.join("herdr-tracks", "VERSION")
 
 
 def required(ws):
@@ -83,7 +82,7 @@ def _target_problems(ws):
         t = target.path(ws)
     except ValueError:
         return []
-    if not os.path.isdir(t) or os.path.isfile(os.path.join(t, SF_MARK)):
+    if not os.path.isdir(t):
         return []
     out = []
     for n in _has_workflow_skill(os.path.join(t, ".agents", "skills")):
