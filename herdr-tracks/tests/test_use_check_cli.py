@@ -91,6 +91,22 @@ class CliTest(WsCase):
         self.assertFalse(result["outdated"])
         self.assertNotIn("harness differs", " ".join(result["problems"] + result["warnings"] + [err]))
 
+    def test_symlinked_ws_passes_blocking_drift_check_however_it_was_installed(self):
+        for installed_by in ("real_path", "symlink"):
+            with self.subTest(installed_by=installed_by):
+                workspace = os.path.join(self.tmp, installed_by, "demo_ws")
+                os.makedirs(workspace)
+                link = os.path.join(self.home, f"{installed_by}_ws")
+                os.symlink(workspace, link, target_is_directory=True)
+                complete_marker(link if installed_by == "symlink" else workspace)
+                cfg, env = self.chain_config(
+                    f'[workspace]\nws_dir = {json.dumps(workspace)}\n[init]\noutdated = "block"\n'
+                )
+                env["HOME"] = self.home
+                rc, out, _ = self.run_cli("--ws", link, "--config", cfg, env=env)
+                self.assertEqual(rc, 0, out)
+                self.assertFalse(json.loads(out)["outdated"])
+
     def test_ws_dir_alias_cannot_hide_a_different_workspace_with_the_same_name(self):
         other = os.path.join(self.tmp, "pilot", "demo_ws")
         complete_marker(self.ws)
