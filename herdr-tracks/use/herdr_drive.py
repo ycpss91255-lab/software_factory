@@ -245,6 +245,11 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
+def inside(path, root):
+    root = os.path.realpath(root)
+    return os.path.commonpath([os.path.realpath(path), root]) == root
+
+
 NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
 NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
 CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
@@ -430,6 +435,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
                  else claude_settings(edit_guard, shell_guard, ws))
+        if ws and add_dirs:
+            add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"] + (["-c", CODEX_MARKERS] if ws else [])
