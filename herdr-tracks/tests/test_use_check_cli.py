@@ -48,6 +48,20 @@ class CliTest(WsCase):
         self.assertIn("ws_dir", message)
         self.assertRegex(result["hint"], r"(?i)fix|correct|update|edit|change|set|修正|修改")
 
+    def test_equivalent_workspace_paths_pass_on_either_side(self):
+        workspace = os.path.join(self.home, "base_ws")
+        complete_marker(workspace)
+        link = os.path.join(self.home, "alias_ws")
+        os.symlink(workspace, link, target_is_directory=True)
+        for alias in (workspace + "/", "~/base_ws", link):
+            for ws, ws_dir in ((workspace, alias), (alias, workspace)):
+                with self.subTest(ws=ws, ws_dir=ws_dir):
+                    cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(ws_dir)}\n")
+                    env["HOME"] = self.home
+                    rc, out, _ = self.run_cli("--ws", ws, "--config", cfg, env=env)
+                    self.assertEqual(rc, 0, out)
+                    self.assertTrue(json.loads(out)["ok"])
+
     def test_absent_marker_exits_6_with_example(self):
         before = snapshot(self.tmp)
         rc, out, _ = self.run_cli("--ws", self.ws)
