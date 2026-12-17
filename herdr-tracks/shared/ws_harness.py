@@ -136,6 +136,8 @@ def state_of(ws, rel, kind, want):
         return "missing"
     if os.path.islink(p) or not os.path.isfile(p):
         return "differs"
+    if kind == "app-exec" and not _mode(p) & stat.S_IXUSR:
+        return "differs"
     try:
         have = _read(p)
     except (OSError, UnicodeDecodeError):
