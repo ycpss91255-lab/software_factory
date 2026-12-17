@@ -127,7 +127,7 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 
 `lead_run` 交給 `herdr_drive.py` 的參數一律帶 `--ws <ws>`。本機 worker 依 CLI 加上（#621 實測）：
 
-- claude：`--add-dir <ws>`（載入 `<ws>/.claude/skills` 與往上找到的 `CLAUDE.md`），並把 `<ws>/.claude/settings.json` 的 hooks、關閉提示建議與上面的 edit／shell guard 合併成**一份** `--settings` JSON。CLI 只認最後一個 `--settings`，所以不另加第二個；`--add-dir` 不會載入該目錄的 settings。`<ws>/.claude/settings.json` 不存在或無法解析時不啟動。
+- claude：`--add-dir <ws>`（載入 `<ws>/.claude/skills` 與往上找到的 `CLAUDE.md`），並把 `<ws>/.claude/settings.json` 的 hooks、關閉提示建議與上面的 edit／shell guard 合併成**一份** `--settings` JSON。CLI 只認最後一個 `--settings`，所以不另加第二個；`--add-dir` 不會載入該目錄的 settings。`<ws>/.claude/settings.json` 不存在或無法解析時不啟動。lead_run 傳入的授權目錄若實際路徑在 `<ws>` 底下就不再另帶 `--add-dir`（#660）：claude 2.1.351 對含 `.git` 的附加目錄會停在「Adding a new directory」確認畫面，而 `.box` 與 `replay` 固定含 `.git`；只帶 `<ws>` 時不提示，`.box` 與 worktree 的共用 `.git` 仍可寫。`<ws>` 以外的目錄照帶；確認畫面出現時 herdr_drive 不送任何輸入，以 `trust_folder` 回報。
 - codex：`-c 'project_root_markers=[".herdr-tracks"]'`，讓 AGENTS.md、`.agents/skills` 與 `.codex/hooks.json` 從 `<ws>` 載入；可寫範圍不變（仍是 cwd 與 `--add-dir`）。hook 要使用者在 init 時信任一次。
 - agy：`--add-dir <ws>`。
 - 遠端（`--machine`）不帶這些參數，維持上傳設定檔的做法。
