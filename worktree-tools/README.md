@@ -51,3 +51,5 @@ scripts/worktree-prune.sh <name_ws> --branch <分支> --closed-unmerged   # PR �
 ```
 cd worktree-tools/tests && PYTHONPATH=. python3 -m unittest discover -s . -v
 ```
+
+每個子行程（git 與腳本）有逾時，預設 120 秒，可用環境變數 `WT_TEST_TIMEOUT`（秒）調整；逾時即失敗、指出指令，並結束該子行程 session 內的所有行程（#669）。
