@@ -341,6 +341,7 @@ WORKER_DISALLOWED = ("SendMessage",)
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 
 
+CODEX_NO_UPDATE = "check_for_update_on_startup=false"
 CODEX_MARKERS = 'project_root_markers=[".herdr-tracks"]'
 WS_SETTINGS = os.path.join(".claude", "settings.json")
 
@@ -444,7 +445,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
     elif kind == "codex":
-        base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"] + (["-c", CODEX_MARKERS] if ws else [])
+        base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
+                *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
     elif kind == "agy":
         base = ["--add-dir", ws] if ws else []
     else:

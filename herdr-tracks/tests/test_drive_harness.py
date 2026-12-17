@@ -86,7 +86,7 @@ class StartArgsWithWsTest(unittest.TestCase):
 
     def test_without_ws_args_are_unchanged(self):
         self.assertEqual(hd.start_args("claude", "n"), ["--permission-mode", "auto", "-n", "n", *hd.NO_SUGGEST_ARGS])
-        self.assertEqual(hd.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon"])
+        self.assertEqual(hd.start_args("codex", "n"), ["-s", "workspace-write", "-a", "on-request", "--no-daemon", "-c", "check_for_update_on_startup=false"])
         self.assertEqual(hd.start_args("agy", "n"), [])
 
 
