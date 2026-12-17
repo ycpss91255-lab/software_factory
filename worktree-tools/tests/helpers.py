@@ -1,6 +1,8 @@
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,14 +14,45 @@ GIT_ENV = {
 }
 
 
+def session_pids(sid):
+    pids = []
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as f:
+                state, _, _, session = f.read().rpartition(")")[2].split()[:4]
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if int(session) == sid and state != "Z":
+            pids.append(int(name))
+    return pids
+
+
+def kill_session(sid, wait_s=5):
+    deadline = time.monotonic() + wait_s
+    while (pids := session_pids(sid)) and time.monotonic() < deadline:
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.02)
+
+
 def run(cmd, cwd=None, env=None, check=True):
     e = dict(os.environ, **GIT_ENV)
     e.update(env or {})
     limit = float(os.environ.get("WT_TEST_TIMEOUT", "120"))
-    try:
-        p = subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True, timeout=limit)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"{cmd} 逾時（{limit:g} 秒）") from None
+    with subprocess.Popen(cmd, cwd=cwd, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as child:
+        try:
+            out, err = child.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            kill_session(child.pid)
+            raise RuntimeError(f"{cmd} 逾時（{limit:g} 秒），已結束它的所有子行程") from None
+        except BaseException:
+            kill_session(child.pid)
+            raise
+    p = subprocess.CompletedProcess(cmd, child.returncode, out, err)
     if check and p.returncode != 0:
         raise RuntimeError(f"{cmd} 失敗：{p.stderr}")
     return p
