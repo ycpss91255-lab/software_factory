@@ -1,0 +1,84 @@
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+
+COMMAND = "指令"
+SUMMARY = "失敗輸出摘要"
+HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
+SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
+REPLAY_ENV_IGNORED = {"TMPDIR"}
+
+
+def section(message, name):
+    indented = re.search(rf"^{name}[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", message, re.M)
+    if indented:
+        return indented.group(1)
+    lines = message.split("\n")
+    for index, line in enumerate(lines):
+        head = re.match(rf"{name}[:：](.*)", line)
+        if not head:
+            continue
+        content = [head.group(1)] if head.group(1).strip() else []
+        for following in lines[index + 1:]:
+            if not following.strip() or HEADER.match(following):
+                break
+            content.append(following)
+        if content:
+            return "\n".join(content)
+    return ""
+
+
+def parse_replay_line(line):
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        raise ValueError("指令的引號不平衡") from None
+    if "|" in toks:
+        cut = toks.index("|")
+        if toks[cut + 1:cut + 2] != ["tail"] or "|" in toks[cut + 1:]:
+            raise ValueError("指令只能以 | tail 結尾")
+        toks = toks[:cut]
+    if toks[-1:] == ["2>&1"]:
+        toks = toks[:-1]
+    where = ""
+    if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
+        where = toks[1]
+        if os.path.isabs(where) or ".." in Path(where).parts:
+            raise ValueError("cd 只能切到 repo 內的相對目錄")
+        toks = toks[3:]
+    env = {}
+    while toks and re.fullmatch(r"[A-Za-z_]\w*=\S*", toks[0]):
+        key, value = toks.pop(0).split("=", 1)
+        if key in REPLAY_ENV_IGNORED:
+            continue
+        if key not in REPLAY_ENV:
+            raise ValueError(f"不支援的環境變數 {key}")
+        env[key] = value
+    if not toks or not re.fullmatch(r"python3?(?:\.\d+)?", toks[0]):
+        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
+    rest = toks[1:]
+    if rest[:1] == ["-I"]:
+        rest = rest[1:]
+    if rest[:2] not in (["-m", "unittest"], ["-m", "pytest"]):
+        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
+    if any(re.search(r"[;&|<>`$]", tok) for tok in rest):
+        raise ValueError("指令含 shell 控制字元")
+    return where, env, [sys.executable, "-I", *rest]
+
+
+def replay_commands(message):
+    found = section(message, COMMAND)
+    if not found:
+        raise ValueError("紅 commit 本文沒有「指令」段")
+    lines = [line.strip() for line in found.splitlines()]
+    commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
+    if not commands:
+        raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
+    return [(line, parse_replay_line(line)) for line in commands]
+
+
+def summary_names(message):
+    return list(dict.fromkeys(SUMMARY_NAME.findall(section(message, SUMMARY))))

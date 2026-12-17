@@ -18,6 +18,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 from pr_gates import PRIVACY  # noqa: E402
+from red_message import replay_commands, summary_names  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -27,15 +28,10 @@ COMMIT_PRIVACY = (
     *PRIVACY.values(),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
-COMMAND_SECTION = re.compile(r"^指令[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
-SUMMARY_SECTION = re.compile(r"^失敗輸出摘要[:：][ \t]*\n((?:[ \t]+\S.*(?:\n|$))+)", re.M)
-SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
                   "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
-REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
-REPLAY_ENV_IGNORED = {"TMPDIR"}
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
 REPLAY_TAIL = 20
@@ -163,55 +159,6 @@ def git_in(repo, *args):
     return result.stdout.strip()
 
 
-def parse_replay_line(line):
-    try:
-        toks = shlex.split(line)
-    except ValueError:
-        raise ValueError("指令的引號不平衡") from None
-    if "|" in toks:
-        cut = toks.index("|")
-        if toks[cut + 1:cut + 2] != ["tail"] or "|" in toks[cut + 1:]:
-            raise ValueError("指令只能以 | tail 結尾")
-        toks = toks[:cut]
-    if toks[-1:] == ["2>&1"]:
-        toks = toks[:-1]
-    where = ""
-    if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
-        where = toks[1]
-        if os.path.isabs(where) or ".." in Path(where).parts:
-            raise ValueError("cd 只能切到 repo 內的相對目錄")
-        toks = toks[3:]
-    env = {}
-    while toks and re.fullmatch(r"[A-Za-z_]\w*=\S*", toks[0]):
-        key, value = toks.pop(0).split("=", 1)
-        if key in REPLAY_ENV_IGNORED:
-            continue
-        if key not in REPLAY_ENV:
-            raise ValueError(f"不支援的環境變數 {key}")
-        env[key] = value
-    if not toks or not re.fullmatch(r"python3?(?:\.\d+)?", toks[0]):
-        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
-    rest = toks[1:]
-    if rest[:1] == ["-I"]:
-        rest = rest[1:]
-    if rest[:2] not in (["-m", "unittest"], ["-m", "pytest"]):
-        raise ValueError("只支援 python3 [-I] -m unittest|pytest …")
-    if any(re.search(r"[;&|<>`$]", tok) for tok in rest):
-        raise ValueError("指令含 shell 控制字元")
-    return where, env, [sys.executable, "-I", *rest]
-
-
-def replay_commands(message):
-    found = COMMAND_SECTION.search(message)
-    if not found:
-        raise ValueError("紅 commit 本文沒有「指令」段")
-    lines = [line.strip() for line in found.group(1).splitlines()]
-    commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
-    if not commands:
-        raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
-    return [(line, parse_replay_line(line)) for line in commands]
-
-
 def changed_lines(repo, red, where):
     diff = git_in(repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{red}^", red, "--", where)
     lines, path = {}, None
@@ -319,8 +266,7 @@ def run_at(clone, tmp, sha, commands):
 
 
 def red_reason(message, output):
-    found = SUMMARY_SECTION.search(message)
-    names = list(dict.fromkeys(SUMMARY_NAME.findall(found.group(1)))) if found else []
+    names = summary_names(message)
     if not names:
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
     seen = [name for name in names if re.search(
