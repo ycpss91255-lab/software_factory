@@ -335,6 +335,7 @@ def turn_start_error(text):
     return None
 
 
+PROMPT_UNTIL = ("--until", "working", "--until", "idle", "--until", "done", "--until", "blocked")
 WORKER_DISALLOWED = ("SendMessage",)
 
 
@@ -817,7 +818,7 @@ def run():
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
-                            a.name, msg, "--wait", "--timeout", "600000", kind=a.kind)
+                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind)
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))

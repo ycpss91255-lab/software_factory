@@ -165,6 +165,8 @@ class DriveFailed(RuntimeError):
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
+ROUND_POLL_S = 480
+ROUND_SLICE_S = 10
 
 
 def screen_key(screen):
@@ -1164,23 +1166,7 @@ class Runner:
             final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
             steps = [s for s in steps if s["axis"] != round_restart.FINAL]
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
-            done, blocked = {}, []
-            for s in steps:
-                try:
-                    done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
-                                                 poll_s=0)
-                except Waiting as w:
-                    if w.reason != "running":
-                        blocked.append(w)
-            if blocked:
-                cmds = [c for w in blocked for c in w.approve_cmds]
-                raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
-            results = []
-            for s in steps:
-                results.append(done[s["name"]] if s["name"] in done else
-                               self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA))
-                round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
-                                            workspace=self.workspace)
+            results = self._collect_round(steps, tasks, rnd)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                need_rerun=pr_gates.is_behavior_change(snap) and not self.no_red())
             if final:
@@ -1196,6 +1182,39 @@ class Runner:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
+
+    def _poll_steps(self, steps, tasks, done, poll_s):
+        blocked = []
+        for s in steps:
+            try:
+                done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
+                                             poll_s=poll_s)
+            except Waiting as w:
+                if w.reason != "running":
+                    blocked.append(w)
+                    if poll_s:
+                        break
+        return blocked
+
+    def _collect_round(self, steps, tasks, rnd):
+        done, pending, left = {}, list(steps), ROUND_POLL_S
+        blocked = self._poll_steps(pending, tasks, done, 0)
+        while not blocked:
+            for s in [s for s in pending if s["name"] in done]:
+                round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
+                                            workspace=self.workspace)
+            pending = [s for s in pending if s["name"] not in done]
+            if not pending:
+                return [done[s["name"]] for s in steps]
+            poll_s = ROUND_SLICE_S if len(pending) > 1 else left
+            if left < max(1, poll_s * len(pending)):
+                raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
+            left -= poll_s * len(pending)
+            blocked = self._poll_steps(pending, tasks, done, poll_s)
+            if blocked:
+                blocked = self._poll_steps([s for s in pending if s["name"] not in done], tasks, done, 0) or blocked
+        cmds = [c for w in blocked for c in w.approve_cmds]
+        raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
 
     def _final_review(self, step, rnd, results, o):
         r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], self.final_task(rnd, results, o),
