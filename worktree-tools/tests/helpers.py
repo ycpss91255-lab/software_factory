@@ -15,7 +15,11 @@ GIT_ENV = {
 def run(cmd, cwd=None, env=None, check=True):
     e = dict(os.environ, **GIT_ENV)
     e.update(env or {})
-    p = subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True)
+    limit = float(os.environ.get("WT_TEST_TIMEOUT", "120"))
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{cmd} 逾時（{limit:g} 秒）") from None
     if check and p.returncode != 0:
         raise RuntimeError(f"{cmd} 失敗：{p.stderr}")
     return p
