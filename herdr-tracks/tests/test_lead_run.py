@@ -436,6 +436,22 @@ class MainTest(unittest.TestCase):
                          ["i7-codex-test-writer", "i7-claude-test-writer-r2", "i7-codex-builder"])
         self.assertEqual(plan["lead"], "lead-acct")
 
+    def test_dry_run_expands_tilde_in_worktree_path(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        home = _paths.tmpdir()
+        cfg = self.write_cfg(home)
+        ws = os.path.join(home, "p_ws")
+        complete_marker(ws)
+        buf = io.StringIO()
+        with patch.dict(os.environ, HOME=home), redirect_stdout(buf):
+            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo",
+                                "--ws", "~/p_ws", "--cwd", home, "--dry-run"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertEqual(json.loads(buf.getvalue())["worktree"], os.path.join(ws, "worktree", "7", "demo"))
+
     def test_bad_slug_exit_1(self):
         tmp = _paths.tmpdir()
         cfg = self.write_cfg(tmp)
