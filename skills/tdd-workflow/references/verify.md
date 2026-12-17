@@ -46,7 +46,7 @@ python3 -I -m unittest discover -s tests -v
 ## 預檢
 
 ```
-python3 -I use/preflight.py config.example.toml
+python3 -I .herdr-tracks/app/use/preflight.py <clone>/herdr-tracks/config.example.toml
 ```
 
 範例檔的 repo 是佔位字串 `owner/repo`，所以會有 1 項不通過（17/18）；換成真實 repo 後應全數通過。
@@ -70,7 +70,7 @@ schema.json：
 執行：
 
 ```
-python3 -I use/herdr_drive.py --name ctest-claude --task-file $PWD/task.md --schema-file $PWD/schema.json \
+python3 -I .herdr-tracks/app/use/herdr_drive.py --name ctest-claude --task-file $PWD/task.md --schema-file $PWD/schema.json \
   --use-pane <遠端 pane id> --machine <label> --ssh-target <user@host> --ssh-key ~/.ssh/id_ed25519_herdr \
   --remote-home C:/Users/<user> --remote-box <遠端工作資料夾>/.box --cwd 'C:\Users\<user>\<遠端工作資料夾>' \
   --box $PWD/.box --timeout-s 240

@@ -66,12 +66,12 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 `dispatch`（單一 `--issue` 與批次 `--issues`）暫不支援 `--machine`：lead 只會在本機啟動，帶 `--machine` 以結束碼 1 拒絕，不啟動、不呼叫 herdr、不寫狀態表與佇列（#497）。`status --refresh`、`watch`、`sweep` 的 `--machine` 不變。
 
 ```
-python3 -I use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior]
-python3 -I use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
-python3 -I use/coordinator.py expand   --state <檔> [--dry-run]
-python3 -I use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
-python3 -I use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
-python3 -I use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
+python3 -I .herdr-tracks/app/use/coordinator.py dispatch --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --state <檔> [--base <預設分支>] [--branch-type feat|fix|docs|chore|test|refactor] [--no-behavior]
+python3 -I .herdr-tracks/app/use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
+python3 -I .herdr-tracks/app/use/coordinator.py expand   --state <檔> [--dry-run]
+python3 -I .herdr-tracks/app/use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
+python3 -I .herdr-tracks/app/use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
+python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - **啟動位置（#388、#620，程式強制）：** coordinator（main session）與 lead 一律在 `<name>_ws` 啟動，skill、hook 與指示從 init 安裝在 `<ws>` 層的 harness 載入。`dispatch` 依 `--ws` 把 lead 的 pane 開在 `<ws>`，`--cwd` 只交給 `lead_run.py` 當 reviewer／tester 的工作目錄（通常是目標 repo）；`lead.launch` 與 `coordinator.dispatch` 在任何 herdr 呼叫之前檢查工作目錄是 `<name>_ws`（basename 以 `_ws` 結尾），`src` 或其他目錄一律拒絕。worker 由 `herdr_drive.py --ws <ws>` 帶載入 harness 的參數，見 `hooks.md`「worker 載入 ws 層 harness（#623）」。
 - `dispatch`：以 lead 帳號開 `i<n>` tab 與 `i<n>-claude-lead`，prompt 要求在 pane 執行 `lead_run.py`（`lead.launch(..., cmd=...)`）；狀態記為「進行中」。只讀設定檔，不讀 issue 內文。

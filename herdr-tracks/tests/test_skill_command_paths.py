@@ -1,0 +1,82 @@
+import os
+import re
+import shutil
+import tempfile
+import unittest
+
+from test_ws_tool_paths import install
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+SKILLS = os.path.join(REPO, "skills")
+COMMAND = re.compile(r"\bpython3?(?:\.\d+)?(?:[\s\\]+-[A-Za-z]+)*[\s\\]+[\"']?([^\s\"'`|（）]+\.py)\b")
+
+
+def commands(text):
+    return [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in COMMAND.finditer(text)]
+
+
+def unresolved(text, ws):
+    out = []
+    for line, script in commands(text):
+        path = script.replace("\\", "/")
+        for name, root in (("<ws>/", ws), ("<clone>/", REPO)):
+            if path.startswith(name):
+                path = os.path.join(root, path[len(name):])
+        if not os.path.isfile(os.path.join(ws, path)):
+            out.append((line, script))
+    return out
+
+
+class SkillCommandPathsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.ws = os.path.join(self.tmp, "demo_ws")
+        os.makedirs(self.ws)
+        install(self.ws)
+
+    def test_every_script_in_skill_commands_exists_from_ws(self):
+        found, bad = 0, []
+        for folder, _, names in os.walk(SKILLS):
+            for name in sorted(names):
+                path = os.path.join(folder, name)
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                found += len(commands(text))
+                bad += [f"{os.path.relpath(path, REPO)}:{line} {script}" for line, script in unresolved(text, self.ws)]
+        self.assertTrue(found, "沒有掃描到任何指令")
+        self.assertFalse(bad, "從 <ws> 執行找不到檔案：\n" + "\n".join(bad))
+
+    def test_unresolved_path_is_found_in_every_markdown_form(self):
+        samples = {
+            "表格": "| 預檢 | python3 -I use/preflight.py a.toml |",
+            "表格內的行內程式碼": "| 預檢 | `python3 -I use/preflight.py` |",
+            "程式碼區塊": "```bash\npython3 -I use/preflight.py a.toml\n```",
+            "行內程式碼": "先跑 `python3 -I use/preflight.py a.toml`。",
+            "沒有 -I": "`python3 use/preflight.py`",
+            "環境變數前綴": "`GH_TOKEN=x python3 -I use/preflight.py`",
+            "換行接續": "```\npython3 -I \\\n  use/preflight.py\n```",
+            "引號": 'python3 -I "use/preflight.py"',
+        }
+        for form, text in samples.items():
+            with self.subTest(form=form):
+                self.assertEqual([script for _, script in unresolved(text, self.ws)], ["use/preflight.py"])
+
+    def test_paths_outside_use_and_missing_files_are_found(self):
+        for script in ("shared/policy.py", "herdr-tracks/use/preflight.py", "herdr-tracks\\shared\\trust.py",
+                       "<ws>/.herdr-tracks/app/use/no_such.py", "<clone>/herdr-tracks/init/no_such.py", "<x>/use/preflight.py"):
+            with self.subTest(script=script):
+                self.assertEqual(unresolved(f"`python3 -I {script}`", self.ws), [(1, script)])
+
+    def test_resolvable_paths_and_plain_mentions_are_accepted(self):
+        for text in ("`python3 -I .herdr-tracks/app/use/preflight.py a.toml`",
+                     "`python3 -I <ws>/.herdr-tracks/app/use/preflight.py`",
+                     "`python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`",
+                     "唯一入口是 `use/coordinator.py dispatch`",
+                     "`python3 -I -m unittest discover -s tests -p test_x.py`"):
+            with self.subTest(text=text):
+                self.assertEqual(unresolved(text, self.ws), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

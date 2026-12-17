@@ -60,10 +60,10 @@ i<n> tab（54 行）
 
 ## 命令列
 ```
-python3 -I use/team_layout.py ensure --tab i7 --role builder --box <box> [--instance N] [--workspace W] [--machine M] [--cwd C] [--env K=V] [--research] [--ratio 0.5] [--warn-panes 8]
-python3 -I use/team_layout.py retire --tab i7 --role tester --box <box> [--instance N]
-python3 -I use/team_layout.py forget --issue 7 --box <box>
-python3 -I use/team_layout.py show   --tab i7 --box <box>
+python3 -I .herdr-tracks/app/use/team_layout.py ensure --tab i7 --role builder --box <box> [--instance N] [--workspace W] [--machine M] [--cwd C] [--env K=V] [--research] [--ratio 0.5] [--warn-panes 8]
+python3 -I .herdr-tracks/app/use/team_layout.py retire --tab i7 --role tester --box <box> [--instance N]
+python3 -I .herdr-tracks/app/use/team_layout.py forget --issue 7 --box <box>
+python3 -I .herdr-tracks/app/use/team_layout.py show   --tab i7 --box <box>
 ```
 結束碼 0 成功（stdout 為 JSON，`ensure` 含 `pane_id`、`created`、`warnings`）；1 錯誤（非 `i<n>` tab、不合法角色、非研究類要 researcher、lead 位消失、tab 太矮，或 lead 縮到 40 後 worker 欄寬仍低於 60）。
 

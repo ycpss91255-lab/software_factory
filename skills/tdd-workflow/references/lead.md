@@ -6,7 +6,7 @@
 lead agent 不自己摸索流程，而是在自己的 pane 執行 `use/lead_run.py`，由它走完 `run_issue`：
 
 ```
-python3 -I use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--decision "<使用者的決定>"] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
+python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> [--base <分支>] [--decision "<使用者的決定>"] [--no-behavior] [--skip-issue-lint [原因]] [--dry-run]
 ```
 - 建 worktree（`worktree-add.sh`）→ 驅動 builder（`herdr_drive.py`，任務含紅綠證據與 Test seams）→ PR 閘門（`pr_gates`，#126）→ 驅動 reviewer 的 Spec 與 Standards 與 tester（各自帳號、全新 context）→ 退回修正或合併（`--merge`）→ 清理（`cleanup.py`，清理留言貼回 issue）→ 最終交接留言（forge 上的唯一完成記錄；lead 不回傳 coordinator，#371）。
 - 所有 agent 都由 `herdr_drive.py` 在 herdr 內啟動，名稱 `i<n>-<agent>-builder`、`-review-spec`、`-review-standards`、`-tester`（reviewer 與 tester 第 2 輪起名稱加 `-r<輪次>`，見「每輪重啟（#247）」）；帳號依設定檔的角色（builder、reviewer、tester），lead 自己的帳號用於 gh；合併由 `lead_run` 內部呼叫（`lead_io`），lead 的 Bash 不自己下 `gh pr merge`（政策只對 admin 放行，#254）。

@@ -53,8 +53,8 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 software_factory 缺少的 `needs-decision`、`needs-info`、`ready-for-human`、`needs-triage`、`wontfix`，用 `use/label_sync.py` 補建，描述與顏色取自 base，不自行改寫：
 
 ```
-python3 use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號>            # dry-run，只列出
-python3 use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號> --apply    # 真的建立
+python3 -I .herdr-tracks/app/use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號>            # dry-run，只列出
+python3 -I .herdr-tracks/app/use/label_sync.py --source <org>/base --target <org>/software_factory --user <admin 帳號> --apply    # 真的建立
 ```
 
 只新增：只執行 `gh label list` 與 `gh label create`，永不使用 `--force`，目標已有的同名標籤一律不碰。
