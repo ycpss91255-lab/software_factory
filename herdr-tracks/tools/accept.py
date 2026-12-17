@@ -15,9 +15,12 @@ import sys
 import tempfile
 
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 from pr_gates import PRIVACY  # noqa: E402
+import tool_paths  # noqa: E402
+
+ROOT = Path(tool_paths.clone_dir() or os.getcwd())
 
 NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com")
 COMMIT_PRIVACY = (

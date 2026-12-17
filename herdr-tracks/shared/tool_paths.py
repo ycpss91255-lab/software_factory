@@ -21,6 +21,11 @@ def skills_dir(root=None):
     return os.path.abspath(os.path.join(root, os.pardir, os.pardir, ".agents", "skills"))
 
 
+def clone_dir(root=None):
+    root = root or ROOT
+    return os.path.dirname(root) if _is_source(root) else None
+
+
 def worktree_scripts(root=None):
     root = root or ROOT
     base = os.path.join(root, os.pardir) if _is_source(root) else root
