@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
+import red_message  # noqa: E402
 
 SHA_LINE = r"[0-9a-f]{7,40}"
 RED_SUBJECT = re.compile(r"^test\([^)]+\): red\s+[—-]\s+\S")
@@ -33,8 +34,8 @@ SECTIONS = {
     "refactor": ("指令", "整理前後測試", "未改行為與測試檔"),
 }
 EXAMPLE = {
-    "red": "test(<範圍>): red — <行為>（#n）\n\n指令：\n  <跑測試的指令>\n\n失敗輸出摘要：\n  <已遮蔽的失敗輸出>\n\n"
-           "為何因預期原因失敗：\n  <說明>\n\n對應 seam：<介面>",
+    "red": "test(<範圍>): red — <行為>（#n）\n\n指令：\n  python3 -I -m unittest discover -s tests -p test_x.py\n\n"
+           "失敗輸出摘要：\n  FAIL: test_add\n  <已遮蔽的失敗輸出>\n\n為何因預期原因失敗：\n  <說明>\n\n對應 seam：<介面>",
     "green": "fix(<範圍>): <行為>（#n）\n\n指令：\n  <同一個指令>\n\n通過輸出：\n  <通過輸出>\n\nRed: <紅 commit 的 SHA>",
     "refactor": "refactor(<範圍>): （REFACTOR）<整理>（#n）\n\n指令：\n  <整理前後都跑的指令>\n\n整理前後測試：\n  <整理前綠、整理後綠>\n\n"
                 "未改行為與測試檔：\n  <確認>\n\nGreen: <綠 commit 的 SHA>",
@@ -79,6 +80,18 @@ def _section_text(text, name):
     return None
 
 
+def _replay_errors(text):
+    errs = []
+    if _section_text(text, red_message.COMMAND):
+        try:
+            red_message.replay_commands(text)
+        except ValueError as e:
+            errs.append(f"accept.py --replay 無法重跑這個紅燈：{e}")
+    if _section_text(text, red_message.SUMMARY) and not red_message.summary_names(text):
+        errs.append("失敗輸出摘要沒有列出失敗的測試名稱（例如 FAIL: test_add），accept.py --replay 無法比對紅燈原因")
+    return errs
+
+
 def check(message):
     text = _clean(message)
     s = _subject(text)
@@ -97,6 +110,8 @@ def check(message):
     for name in SECTIONS.get(k, ()):
         if not _section_text(text, name):
             errs.append(f"{k} commit 本文缺必填段落「{name}：」或內容為空")
+    if k == "red":
+        errs += _replay_errors(text)
     if k == "green" and not RED_REF.search(text):
         errs.append("綠 commit 缺 Red: <紅 commit SHA>（7 到 40 位十六進位）")
     if k == "refactor" and not GREEN_REF.search(text):
