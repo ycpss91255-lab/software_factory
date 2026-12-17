@@ -58,7 +58,7 @@
 | 沙箱 | 未見獨立沙箱旗標 | `-s, --sandbox <read-only｜workspace-write｜danger-full-access>` | `--sandbox`（終端機限制） |
 | 略過所有核准（**本工具一律不用**） | `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` |
 | 額外授權目錄 | `--add-dir <dirs…>` | `--add-dir <DIR>` | `--add-dir <DIR>`（可重複；1.5.25 實查，#410） |
-| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`；本機帶 `<ws>` 時不重複帶其下的目錄，#660） | `-s workspace-write -a on-request --no-daemon`（+ `--add-dir`） | 無（+ `--add-dir`） |
+| 本工具的啟動參數 | `--permission-mode auto -n <name>`（+ `--add-dir`） | `-s workspace-write -a on-request --no-daemon`（+ `--add-dir`） | 無（+ `--add-dir`） |
 
 - codex 用 `-a never` 會讓需要沙箱外權限的指令直接失敗而不是詢問，builder 的 commit（寫共用 `.git`）與網路操作會被擋，所以維持 `on-request`，改以 `--add-dir` 預先授權 worktree 的共用 `.git`，其餘提示交給 `approvals.py` 依政策判定。
 - codex 一律帶 `--no-daemon`（#417）：不帶 `-c` 也不帶 `--no-daemon` 的互動 codex 會接上機器上已在執行的共用 app-server daemon（可能由別的 shell 啟動、版本不同），工具指令繼承 daemon 的環境而不是 pane 的，`GH_TOKEN`、`HERDR_TRACKS_AGENT`、`HERDR_TRACKS_ISSUE`、`GIT_*` 都傳不進去：gh 可能以錯誤帳號執行，依環境變數判定範圍的政策也會失效（#408 查出）。`--no-daemon` 讓 codex 在本程序執行 app-server。實測（codex-cli 0.173.0，2026-12-07，丟棄式非 git 目錄，pane 先設好三個變數，只印 set／unset）：帶 `--no-daemon` → 三個都 `set`，rollout 記為 `cli_version 0.173.0`、`source cli`；不帶 → 三個都 `unset`，rollout 記為 `cli_version 0.174.0`、`source vscode`（即共用 daemon）。codex 更新後 daemon 行為若改變，測試抓不到，以此實測方式重驗。
