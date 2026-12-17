@@ -308,6 +308,60 @@ class ReplayRedReasonTest(unittest.TestCase):
         self.assertIn("紅燈原因：未比對", out)
 
 
+def body_message(command, summary):
+    return (f"test(calc): red — add 相加（#1）\n\n{command}\n\n{summary}\n\n"
+            "為何因預期原因失敗：\nadd 尚未實作\n\n對應 seam：calc.add\n")
+
+
+class ReplayMessageLayoutTest(unittest.TestCase):
+    def replay_with(self, command, summary):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        r.green(r.commit(body_message(command, summary), r.wt))
+        return r.replay()
+
+    def test_command_on_the_header_line_and_unindented_summary_are_replayed(self):
+        for colon in ("：", ":"):
+            with self.subTest(colon=colon):
+                status, out = self.replay_with(f"指令{colon}{DISCOVER}",
+                                               f"失敗輸出摘要{colon}\nFAIL: test_add\nAssertionError: 0 != 3")
+                self.assertEqual(status, 0, out)
+                self.assertIn("紅燈原因：符合（test_add）", out)
+
+    def test_unindented_command_lines_are_replayed_until_the_blank_line(self):
+        status, out = self.replay_with(f"指令：\n{DISCOVER}\n（在 repo 根目錄執行）", "失敗輸出摘要：FAIL: test_add")
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add）", out)
+
+    def test_unindented_summary_naming_another_test_is_still_rejected(self):
+        status, out = self.replay_with(f"指令：{DISCOVER}", "失敗輸出摘要：\nFAIL: test_subtract")
+        self.assertEqual(status, 1, out)
+        self.assertRegex(out, r"紅燈原因：不符.*test_subtract")
+
+    def test_same_line_commands_keep_the_whitelist_and_shell_checks(self):
+        for command, reason in ((f"{DISCOVER} && touch x", "shell 控制字元"), (f"{DISCOVER}; touch x", "shell 控制字元"),
+                                (f"{DISCOVER} | tee x", "| tail"), (f"{DISCOVER} $(id)", "shell 控制字元"),
+                                ("bash run.sh", "只支援"), (f"cd /tmp && {DISCOVER}", "相對目錄"),
+                                (f"PATH=x {DISCOVER}", "環境變數")):
+            for colon in ("：", ":"):
+                with self.subTest(command=command, colon=colon):
+                    status, out = self.replay_with(f"指令{colon}{command}", "失敗輸出摘要：\nFAIL: test_add")
+                    self.assertEqual(status, 1, out)
+                    self.assertIn("無法重跑", out)
+                    self.assertIn(reason, out)
+
+    def test_indented_section_still_ends_at_the_first_unindented_line(self):
+        status, out = self.replay_with(f"指令：\n  {DISCOVER}\nbash run.sh", "失敗輸出摘要：\n  FAIL: test_add\ntest_other")
+        self.assertEqual(status, 0, out)
+        self.assertIn("紅燈原因：符合（test_add）", out)
+        self.assertNotIn("test_other", out)
+
+    def test_empty_command_section_does_not_borrow_the_next_section(self):
+        status, out = self.replay_with(f"指令：\n失敗輸出摘要：\n{DISCOVER}", "對應 seam：x")
+        self.assertEqual(status, 1, out)
+        self.assertIn("無法重跑", out)
+
+
 class ReplayNarrowTest(unittest.TestCase):
     def test_full_suite_red_is_replayed_on_its_own_tests_so_interleaved_reds_do_not_block_earlier_greens(self):
         r = ReplayRepo(self)
