@@ -10,7 +10,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 
 程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`init_sandbox_image.py` 沙箱映像項目、`init_agents_md.py` 目標 repo 的 AGENTS.md 項目、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`agents_md.py` AGENTS.md 判定、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#281、#287、#292、#333。
 
-指令路徑（#624）：`<ws>/.herdr-tracks/app/…` 是 init 安裝在工作區的程式（`use/`、`gates/`、`shared/`、`tools/`、`hooks/`），從 `<ws>` 執行可寫成 `.herdr-tracks/app/…`；`<clone>/herdr-tracks/init/…` 是 software_factory clone 內的 init（clone 位置記錄在 `<ws>/.herdr-tracks/app/source.json`），init 一律從 clone 執行。程式產生的提示與任務文字已帶入實際路徑。
+指令路徑（#624）：`<ws>/.herdr-tracks/app/…` 是 init 安裝在工作區的程式（`use/`、`gates/`、`shared/`、`tools/`、`hooks/`、`worktree-tools/scripts/`），從 `<ws>` 執行可寫成 `.herdr-tracks/app/…`；`<clone>/herdr-tracks/init/…` 是 software_factory clone 內的 init（clone 位置記錄在 `<ws>/.herdr-tracks/app/source.json`），init 一律從 clone 執行。程式產生的提示與任務文字已帶入實際路徑。
 
 ## 規則
 

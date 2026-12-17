@@ -26,7 +26,7 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 ```bash
 # 先 dry-run（預設）
 python3 -I use/cleanup.py --issue 7 --pr 12 --repo <org>/<repo> --gh-user <admin帳號> \
-  --ws <name>_ws --branch feat/7-demo --prune tools/../worktree-tools/scripts/worktree-prune.sh --box <box>
+  --ws <name>_ws --branch feat/7-demo --prune <ws>/.herdr-tracks/app/worktree-tools/scripts/worktree-prune.sh --box <box>
 # 確認後執行，並輸出清理留言
 python3 -I use/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
 ```

@@ -2,7 +2,7 @@
 
 ## 一鍵驗收
 
-從乾淨的 linked worktree 根目錄執行。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。`--branch` 必須以 `--base <ref>` 指定比較基底（PR 的目標分支，例如 `origin/agent` 或 `origin/milestone/vX.Y.0`），沒給就以參數錯誤拒絕；`--pr` 使用 `refs/remotes/origin/<基底分支>`，也可用 `--base` 覆寫。驗收前請更新基底 ref。
+從乾淨的 linked worktree 根目錄執行，驗收對象就是該 worktree（#657）。腳本在檢出前拒絕主工作樹，並在驗收 worktree 留下 detached HEAD。`--branch` 必須以 `--base <ref>` 指定比較基底（PR 的目標分支，例如 `origin/agent` 或 `origin/milestone/vX.Y.0`），沒給就以參數錯誤拒絕；`--pr` 使用 `refs/remotes/origin/<基底分支>`，也可用 `--base` 覆寫。驗收前請更新基底 ref。
 
 ```sh
 python3 -I <ws>/.herdr-tracks/app/tools/accept.py --branch '<分支>' --base 'origin/<PR 目標分支>'
