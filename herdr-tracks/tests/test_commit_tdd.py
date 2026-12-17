@@ -21,6 +21,7 @@ RED = """test(policy): red — builder 的 commit 只經 commit_tdd.py（#303）
   python3 -I -m unittest discover -s herdr-tracks/tests -p test_commit_tdd.py
 
 失敗輸出摘要：
+  ERROR: test_commit_tdd (unittest.loader._FailedTest)
   ModuleNotFoundError: No module named 'commit_tdd'
 
 為何因預期原因失敗：

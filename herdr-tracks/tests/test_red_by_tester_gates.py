@@ -7,7 +7,7 @@ import pr_gates  # noqa: E402
 
 R = "a1b2c3d4" * 5
 G = "e5f6a7b8" * 5
-RED_MSG = "指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
+RED_MSG = "指令：\n  python3 -I -m unittest discover -s tests\n\n失敗輸出摘要：\n  FAIL: test_new\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
 GREEN_MSG = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + R + "\n"
 CFG = {"test_writer_accounts": ["tw-acct"], "builder_account": "bld-acct"}
 

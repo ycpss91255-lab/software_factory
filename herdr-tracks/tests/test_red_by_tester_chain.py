@@ -301,7 +301,7 @@ class AcceptanceTesterTest(unittest.TestCase):
 
 
 def built_snap(red_author):
-    red_msg = "指令：\n  t\n\n失敗輸出摘要：\n  FAIL\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
+    red_msg = "指令：\n  python3 -I -m unittest discover -s tests\n\n失敗輸出摘要：\n  FAIL: test_new\n\n為何因預期原因失敗：\n  尚未實作\n\n對應 seam：x\n"
     green_msg = "指令：\n  t\n\n通過輸出：\n  OK\n\nRed: " + "a" * 40 + "\n"
     return {"title": "t", "body": GOOD_BODY, "comments": [], "diff": "",
             "files": [{"path": "src/a.py", "additions": 1, "deletions": 0}],
