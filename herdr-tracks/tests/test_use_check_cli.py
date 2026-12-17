@@ -32,6 +32,22 @@ class CliTest(WsCase):
         self.assertTrue(json.loads(out)["ok"])
         self.assertEqual(snapshot(self.tmp), before)
 
+    def test_ws_dir_pointing_to_another_workspace_blocks_with_correction_hint(self):
+        other = os.path.join(self.tmp, "pilot_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(other)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        result = json.loads(out)
+        self.assertEqual(rc, 6, out)
+        self.assertFalse(result.get("ok", False))
+        message = " ".join(result["problems"] + [result["hint"]])
+        self.assertIn(self.ws, message)
+        self.assertIn(other, message)
+        self.assertIn("ws_dir", message)
+        self.assertRegex(result["hint"], r"(?i)fix|correct|update|edit|change|set|修正|修改")
+
     def test_absent_marker_exits_6_with_example(self):
         before = snapshot(self.tmp)
         rc, out, _ = self.run_cli("--ws", self.ws)
