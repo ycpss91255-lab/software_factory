@@ -5,6 +5,35 @@ from unittest import mock
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
+from test_state_before_submit import STALLED, SentDrive  # noqa: E402
+
+RULE = "─" * 60
+DIALOG = f"""{RULE}
+ Adding a new directory:
+
+ /x_ws/.box
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run
+ commands, and so can the git settings of its repository. Your answer holds for this session. Starting Claude Code in
+ this directory and trusting it there lasts, and covers its whole repository or everything below it.
+
+ Security guide: https://code.claude.com/docs/en/security
+
+ ❯ No, start without it
+   Yes, add it
+
+ enter to confirm · esc to exit
+"""
+NARROW_DIALOG = DIALOG.replace("Adding a new directory", "Adding a new\n directory")
+TALK = f"""● 已處理「Adding a new directory」確認畫面的問題。
+
+{RULE}
+❯
+{RULE}
+  Opus | Ctx 3%
+"""
 
 
 def add_dirs(argv):
@@ -71,6 +100,36 @@ class ClaudeAddDirInsideWsTest(unittest.TestCase):
     def test_remote_claude_keeps_every_directory(self):
         with mock.patch.object(hd, "MACHINE", "Win"):
             self.assertEqual(self.dirs(self.git, self.box), [self.git, self.box])
+
+
+class ScreenDrive(SentDrive):
+    def __init__(self, text):
+        super().__init__(STALLED)
+        self.text = text
+
+    def screen(self, name, lines=80):
+        return self.text
+
+
+class AddDirectoryDialogTest(unittest.TestCase):
+    def test_dialog_is_classified_as_an_untrusted_folder(self):
+        for text in (DIALOG, NARROW_DIALOG):
+            self.assertEqual(hd.classify_block(text)["reason"], "trust_folder")
+
+    def test_dialog_after_start_is_reported_without_sending_anything(self):
+        for text in (DIALOG, NARROW_DIALOG):
+            d = ScreenDrive(text)
+            code, data = d.run(kind="claude")
+            self.assertEqual((d.prompts, d.keys), ([], []))
+            self.assertEqual(code, 3, data)
+            self.assertEqual(data["status"], "blocked", data)
+            self.assertEqual(data["reason"], "trust_folder", data)
+            self.assertFalse(os.path.exists(d.state_path))
+
+    def test_conversation_mentioning_the_dialog_still_gets_the_task(self):
+        d = ScreenDrive(TALK)
+        d.run(kind="claude")
+        self.assertEqual(len(d.prompts), 1)
 
 
 if __name__ == "__main__":
