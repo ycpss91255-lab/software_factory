@@ -64,6 +64,25 @@ class HelperTimeoutTest(WsCase):
         self.assertIn("逾時", err)
         self.assertIn("'git', 'push', '-q', 'origin', 'main'", err)
 
+    def assert_times_out_without_leftovers(self, script):
+        rc, err = self.call("bash", "-c", script)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("逾時", err)
+        self.assertTrue(self.recorded(), "樣本沒有啟動子行程")
+        self.assertEqual([pid for pid in self.recorded() if alive(pid)], [], "逾時後仍有殘留行程")
+
+    def test_grandchild_holding_the_output_pipe_does_not_outlive_the_timeout(self):
+        self.assert_times_out_without_leftovers(f"sleep 120 & echo $! >> '{self.pids}'; exit 0")
+
+    def test_grandchild_in_its_own_process_group_does_not_outlive_the_timeout(self):
+        self.assert_times_out_without_leftovers(
+            f"timeout 120 bash -c 'echo $$ >> \"{self.pids}\"; exec sleep 120'; true")
+
+    def test_process_in_another_session_holding_the_pipe_does_not_block_the_failure(self):
+        rc, err = self.call("bash", "-c", f"setsid bash -c 'echo $$ >> \"{self.pids}\"; exec sleep 120' & wait")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("逾時", err)
+
 
 if __name__ == "__main__":
     unittest.main()
