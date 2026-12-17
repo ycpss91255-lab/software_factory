@@ -112,6 +112,68 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(commit_lint.check(RED + "\n# git 的註解行不算\n"), [])
 
 
+def red_with(command, summary):
+    return (f"test(policy): red — 引號不平衡要上報（#7）\n\n{command}\n\n{summary}\n\n"
+            "為何因預期原因失敗：\n  尚未檢查引號平衡\n\n對應 seam：policy.decide_command\n")
+
+
+COMMAND = "python3 -I -m unittest discover -s tests -p test_x.py"
+NAMED = "失敗輸出摘要：\n  FAIL: test_unbalanced"
+
+
+class ReplayableRedTest(unittest.TestCase):
+    def lint(self, message):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write(message)
+        self.addCleanup(os.unlink, f.name)
+        p = subprocess.run([sys.executable, "-I", os.path.join(GATES, "commit_lint.py"), f.name],
+                           capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_red_whose_command_cannot_be_replayed_is_refused(self):
+        for content in (f" {COMMAND} && touch x", f" {COMMAND}; {COMMAND}", f" {COMMAND} || true", f" {COMMAND} | tee x",
+                        f" {COMMAND} > out.txt", f" {COMMAND} $(id)", f"\n  {COMMAND}\n  bash run.sh", " bash run.sh",
+                        "（同上一個紅燈）", "\n  （在 repo 根目錄執行全套）"):
+            for colon in ("：", ":"):
+                with self.subTest(content=content, colon=colon):
+                    status, out = self.lint(red_with(f"指令{colon}{content}", NAMED))
+                    self.assertEqual(status, 1, out)
+                    self.assertIn("accept.py --replay", out)
+
+    def test_empty_command_section_followed_by_the_next_header_is_refused(self):
+        status, out = self.lint(red_with(f"指令：\n{NAMED}", "補充說明"))
+        self.assertEqual(status, 1, out)
+        self.assertIn("沒有「指令」段", out)
+
+    def test_red_summary_without_a_failing_test_name_is_refused_with_a_correct_example(self):
+        for colon in ("：", ":"):
+            for summary in (f"失敗輸出摘要{colon}\n  FAILED (failures=1)", f"失敗輸出摘要{colon}尚未實作，所以失敗",
+                            f"失敗輸出摘要{colon}\n  test_x.py 有一個案例失敗",
+                            f"失敗輸出摘要{colon}\n為何因預期原因失敗：\n  test_unbalanced 尚未實作"):
+                with self.subTest(summary=summary):
+                    status, out = self.lint(red_with(f"指令：\n  {COMMAND}", summary))
+                    self.assertEqual(status, 1, out)
+                    self.assertIn("測試名稱", out)
+                    self.assertRegex(out, r"指令：\n\s+python3 -I -m unittest ")
+                    self.assertRegex(out, r"失敗輸出摘要：\n\s+FAIL: test_")
+
+    def test_every_layout_the_replay_accepts_passes(self):
+        for colon in ("：", ":"):
+            for command in (f"指令{colon}{COMMAND}", f"指令{colon}\n{COMMAND}", f"指令{colon}\n  {COMMAND}",
+                            f"指令{colon}\n  cd sub && PYTHONDONTWRITEBYTECODE=1 {COMMAND} 2>&1 | tail -n 5"):
+                for summary in (f"失敗輸出摘要{colon}FAIL: test_unbalanced", f"失敗輸出摘要{colon}\nFAIL: test_unbalanced",
+                                f"失敗輸出摘要{colon}\n  FAIL: test_unbalanced"):
+                    with self.subTest(command=command, summary=summary):
+                        status, out = self.lint(red_with(command, summary))
+                        self.assertEqual(status, 0, out)
+
+    def test_the_printed_example_itself_passes(self):
+        _, out = self.lint("test(x): red — 沒有本文（#7）\n")
+        example = "\n".join(line[4:] for line in out.split("  範例：\n", 1)[1].splitlines())
+        status, out = self.lint(example.replace("#n", "#7"))
+        self.assertEqual(status, 0, out)
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, text):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
