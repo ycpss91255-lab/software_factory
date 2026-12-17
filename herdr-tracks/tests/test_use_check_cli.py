@@ -62,6 +62,23 @@ class CliTest(WsCase):
                     self.assertEqual(rc, 0, out)
                     self.assertTrue(json.loads(out)["ok"])
 
+    def test_ws_dir_alias_cannot_hide_a_different_workspace_with_the_same_name(self):
+        other = os.path.join(self.tmp, "pilot", "demo_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        os.symlink(other, os.path.join(self.home, "demo_ws"), target_is_directory=True)
+        cfg, env = self.chain_config('[workspace]\nws_dir = "~/demo_ws/"\n')
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", other, "--config", cfg, env=env)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(json.loads(out)["ok"])
+
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        self.assertEqual(rc, 6, out)
+        result = json.loads(out)
+        self.assertFalse(result.get("ok", False))
+        self.assertIn("ws_dir", " ".join(result["problems"] + [result["hint"]]))
+
     def test_absent_marker_exits_6_with_example(self):
         before = snapshot(self.tmp)
         rc, out, _ = self.run_cli("--ws", self.ws)
