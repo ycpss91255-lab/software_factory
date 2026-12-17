@@ -6,6 +6,8 @@ import unittest
 
 from init_helpers import WsCase, complete_marker, fake_gh_env, init
 
+import trust
+
 APP = os.path.join(".herdr-tracks", "app")
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="led"\nbuilder="bld"\ntest_writer="tw"\n'
@@ -121,6 +123,15 @@ class ExecutableBitTest(AppCase):
         self.assertIn("worktree-add.sh", " ".join(res["warnings"]))
         self.install()
         self.assertEqual(self.walk()["error"], "")
+
+
+class WorktreeTrustFromAppTest(AppCase):
+    def test_installed_worktree_add_records_trust_with_the_installed_trust_tool(self):
+        self.write_config(f'[workspace]\nws_dir="{self.ws}"\n[trust]\nauto_worktrees=true\nkinds=["agy"]\n')
+        add = self.app("worktree-tools", "scripts", "worktree-add.sh")
+        p = self.sh("env", f"HERDR_TRACKS_CONFIG={self.cfg}", add, self.ws, "feat/7-demo")
+        target = os.path.join(self.ws, "worktree", "7", "demo")
+        self.assertEqual(trust.state("agy", self.home, target, strict=True), "trusted", p.stderr)
 
 
 if __name__ == "__main__":
