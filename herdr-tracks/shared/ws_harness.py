@@ -28,7 +28,8 @@ AGY_FLAG = "--agy"
 HOOK_TIMEOUT_S = 30
 MANIFEST = os.path.join(".herdr-tracks", "harness.json")
 DIFF_LIMIT = 4000
-RECORDED = ("file", "app")
+APP_KINDS = ("app", "app-exec")
+RECORDED = ("file", *APP_KINDS)
 CODEX_MARKERS = 'project_root_markers=[".herdr-tracks"]'
 
 
@@ -81,6 +82,10 @@ def _read(path):
         return f.read()
 
 
+def _app_file(path):
+    return ("app-exec" if os.stat(path).st_mode & stat.S_IXUSR else "app"), _read(path)
+
+
 def _sources(src):
     if src is None or os.path.abspath(src) == APP_SRC:
         return APP_SRC, SKILLS_SRC, AGENTS_TEMPLATE
@@ -103,10 +108,11 @@ def entries(ws, src=None):
             out.append((dest, "link", sdir))
         else:
             out += [(os.path.join(dest, rel), "file", _read(os.path.join(sdir, rel))) for rel in _files(sdir)]
-    for part in APP_PARTS:
-        pdir = os.path.join(app_src, part)
+    parts = [(part, os.path.join(app_src, part)) for part in APP_PARTS]
+    parts.append((tool_paths.WORKTREE_SCRIPTS, tool_paths.worktree_scripts(app_src)))
+    for part, pdir in parts:
         rels = _files(pdir) if os.path.isdir(pdir) else [""]
-        out += [(os.path.normpath(os.path.join(APP_REL, part, rel)), "app", _read(os.path.normpath(os.path.join(pdir, rel))))
+        out += [(os.path.normpath(os.path.join(APP_REL, part, rel)), *_app_file(os.path.normpath(os.path.join(pdir, rel))))
                 for rel in rels]
     out.append((os.path.join(APP_REL, tool_paths.SOURCE_FILE), "app", json_text(tool_paths.source_record(app_src))))
     return out
@@ -116,7 +122,7 @@ def extra_app_files(ws, ents):
     root = app_dir(ws)
     if not os.path.isdir(root):
         return []
-    want = {rel for rel, kind, _ in ents if kind == "app"}
+    want = {rel for rel, kind, _ in ents if kind in APP_KINDS}
     return [rel for rel in (os.path.join(APP_REL, r) for r in _files(root)) if rel not in want]
 
 
@@ -183,7 +189,7 @@ def inspect(ws, with_diff=False):
     ents = entries(ws)
     for rel, kind, want in ents:
         st = state_of(ws, rel, kind, want)
-        if st == "missing" or (st == "differs" and kind == "app"):
+        if st == "missing" or (st == "differs" and kind in APP_KINDS):
             todo.append((rel, kind, want))
         elif st == "differs" and kind == "file" and _untouched(ws, rel, man.get(rel)):
             todo.append((rel, "update", want))

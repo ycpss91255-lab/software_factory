@@ -70,7 +70,7 @@ def apply(ctx):
         elif kind == "remove":
             _remove(ctx, path)
         elif kind != "record":
-            ctx.write_text(path, want, overwrite=kind in ("app", "update"))
+            ctx.write_text(path, want, overwrite=kind in (*ws_harness.APP_KINDS, "update"), executable=kind == "app-exec")
     ctx.write_text(os.path.join(ctx.ws, ws_harness.MANIFEST), ws_harness.manifest_text(ctx.ws), overwrite=True)
 
 

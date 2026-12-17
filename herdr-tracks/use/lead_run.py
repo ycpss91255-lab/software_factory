@@ -45,6 +45,7 @@ import body_lint  # noqa: E402
 import no_comment_lint  # noqa: E402
 import policy  # noqa: E402
 import target  # noqa: E402
+import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
@@ -1794,8 +1795,8 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--base", default=None, help="PR 的目標分支；沒給就取 repo 預設分支（設定檔 [workspace] default_branch 優先，其次查 gh）")
     ap.add_argument("--box", help="任務檔與結果檔目錄（預設 <ws>/.box；絕不放在 src 或 worktree 內，#211、#214）")
     ap.add_argument("--driver", default=os.path.join(HERE, "herdr_drive.py"))
-    ap.add_argument("--prune", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-prune.sh"))
-    ap.add_argument("--add", default=os.path.join(HERE, "..", "..", "worktree-tools", "scripts", "worktree-add.sh"))
+    ap.add_argument("--prune", default=os.path.join(tool_paths.worktree_scripts(), "worktree-prune.sh"))
+    ap.add_argument("--add", default=os.path.join(tool_paths.worktree_scripts(), "worktree-add.sh"))
     ap.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     ap.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
                     help="已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380）；保留旗標只為相容舊指令（給了只警告）")
