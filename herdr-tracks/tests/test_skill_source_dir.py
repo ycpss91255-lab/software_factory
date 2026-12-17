@@ -23,6 +23,10 @@ class SkillSourceDirTest(unittest.TestCase):
     def test_repo_no_longer_has_agents_skills(self):
         self.assertFalse(os.path.lexists(os.path.join(REPO, ".agents", "skills")))
 
+    def test_repo_has_no_claude_harness(self):
+        for rel in ((".claude", "settings.json"), (".claude", "skills")):
+            self.assertFalse(os.path.lexists(os.path.join(REPO, *rel)), rel)
+
     def test_checkout_skills_dir_is_the_source_dir(self):
         self.assertEqual(os.path.realpath(tool_paths.skills_dir()), SOURCE)
 

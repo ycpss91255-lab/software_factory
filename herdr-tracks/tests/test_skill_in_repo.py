@@ -38,11 +38,6 @@ def rows(home, env=None):
 
 
 class RepoLayoutTest(unittest.TestCase):
-    def test_claude_skills_is_one_relative_link_to_agents_skills(self):
-        p = os.path.join(REPO, ".claude", "skills")
-        self.assertTrue(os.path.islink(p))
-        self.assertEqual(os.path.join("..", ".agents", "skills"), os.readlink(p))
-
     def test_old_source_location_is_gone(self):
         self.assertFalse(os.path.lexists(os.path.join(REPO, "herdr-tracks", "skills")))
 

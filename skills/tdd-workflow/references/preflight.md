@@ -111,7 +111,7 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 | 全域 `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）（#388） | 擋下：全域 skill 優先，會蓋過 repo 內的版本；請使用者自行 `rm -r`，預檢不刪 |
 | 新鏈路帳號由 use 預檢強制（#432）：`[forge.accounts]` 缺 `test_writer`、`acceptance`、`final_reviewer` 任一個，相對角色共用帳號（#314、#414），或帳號沒有在 gh 登入（`gh auth token --user <帳號> --hostname <[forge] host>`，不看環境變數裡的 token） | 擋下，一次列出缺少的帳號鍵、共用的角色組與未登入的帳號；`hint` 指出要在設定檔 `[forge.accounts]` 補上的鍵（init 不處理帳號，只有帳號問題時不指向 init，`error` 開頭為 `account settings are incomplete`，#440）；`lead_run --dry-run` 不探測 gh 登入，其餘照查 |
 | `<ws>` 層 harness 不齊或失效（#626）：缺 `AGENTS.md`、`CLAUDE.md`、`.claude/skills`、`.claude/settings.json`、`.codex/hooks.json`、`.agents/hooks.json`、兩個 skill 的 `SKILL.md` 或 `.herdr-tracks/app`；三份 hook 設定無法解析，或指令含 `$CLAUDE_PROJECT_DIR`、相對路徑、不存在的程式 | 擋下，逐項列出，提示重跑 init（項目 `ws-harness`） |
-| 目標 repo 內仍有 harness（#626）：`.agents/skills/tdd-workflow*`、`.claude/skills` 連到它、`.claude/settings.json` 註冊 herdr-tracks hook；目標是 software_factory 本身（有 `herdr-tracks/VERSION`）時豁免 | 擋下：harness 改在 `<ws>` 層（#620），請使用者從 repo 移除 |
+| 目標 repo 內仍有 harness（#626）：`.agents/skills/tdd-workflow*`、`.claude/skills` 連到它、`.claude/settings.json` 註冊 herdr-tracks hook；software_factory 本身也一樣檢查，不豁免（#648，SF 的 skill 原始碼在 `skills/`，不算 harness） | 擋下：harness 改在 `<ws>` 層（#620），請使用者從 repo 移除 |
 | 資料夾信任缺漏（claude 缺 `<ws>` 或目標、codex 缺 `<ws>`、agy 缺 `<ws>` 或目標），或 codex 尚未信任 `<ws>` 的 hook（#626） | 警告（標準錯誤，仍放行）；codex hook 信任由使用者在終端機選 Trust all |
 | 其他（ws 不存在、註冊表載入失敗、版本字串無法比較、讀檔失敗、預檢本身例外） | 擋下（fail-closed：讀不到或解析不了一律視為未完成） |
 
