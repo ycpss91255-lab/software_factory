@@ -12,8 +12,9 @@ TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):
-    def run_cli(self, *args, env=None):
-        p = subprocess.run([sys.executable, "-I", TOOL, *args], capture_output=True, text=True, env=env)
+    def run_cli(self, *args, env=None, cwd=None):
+        p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
+                           capture_output=True, text=True, env=env, cwd=cwd)
         return p.returncode, p.stdout, p.stderr
 
     def chain_config(self, extra=""):
@@ -106,6 +107,14 @@ class CliTest(WsCase):
         result = json.loads(out)
         self.assertFalse(result.get("ok", False))
         self.assertIn("ws_dir", " ".join(result["problems"] + [result["hint"]]))
+
+    def test_empty_ws_does_not_fall_back_to_complete_current_workspace(self):
+        complete_marker(self.ws)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(self.ws)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", "", "--config", cfg, env=env, cwd=self.ws)
+        self.assertEqual(rc, 6, out)
+        self.assertIn("ws does not exist", " ".join(json.loads(out)["problems"]))
 
     def test_absent_marker_exits_6_with_example(self):
         before = snapshot(self.tmp)
