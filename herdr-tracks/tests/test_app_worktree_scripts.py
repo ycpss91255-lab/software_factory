@@ -89,5 +89,39 @@ class LeadRunWorktreeFromAppTest(AppCase):
         self.assertFalse(res["left"], res)
 
 
+class ExecutableBitTest(AppCase):
+    def setUp(self):
+        super().setUp()
+        self.add = self.app("worktree-tools", "scripts", "worktree-add.sh")
+
+    def use_check(self):
+        p = self.sh(sys.executable, "-I", self.app("use", "use_check.py"), "--ws", self.ws, "--config", self.cfg, check=False)
+        return json.loads(p.stdout)
+
+    def test_fresh_install_is_not_outdated(self):
+        res = self.use_check()
+        self.assertEqual((res["outdated"], res["warnings"]), (False, []))
+
+    def test_script_without_the_executable_bit_is_outdated_and_named(self):
+        os.chmod(self.add, 0o600)
+        res = self.use_check()
+        self.assertTrue(res["outdated"], res)
+        self.assertIn("worktree-add.sh", " ".join(res["warnings"]))
+
+    def test_rerunning_init_restores_the_executable_bit(self):
+        os.chmod(self.add, 0o600)
+        self.install()
+        self.assertTrue(os.access(self.add, os.X_OK))
+        self.assertEqual(self.walk()["error"], "")
+
+    def test_missing_script_is_outdated_and_rerunning_init_restores_it(self):
+        os.remove(self.add)
+        res = self.use_check()
+        self.assertTrue(res["outdated"], res)
+        self.assertIn("worktree-add.sh", " ".join(res["warnings"]))
+        self.install()
+        self.assertEqual(self.walk()["error"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
