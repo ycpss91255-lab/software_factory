@@ -6,6 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 APP_REL = os.path.join(".herdr-tracks", "app")
 SOURCE_FILE = "source.json"
+WORKTREE_SCRIPTS = os.path.join("worktree-tools", "scripts")
 SOURCE_PLACEHOLDER = "<clone>/herdr-tracks"
 
 
@@ -18,6 +19,17 @@ def skills_dir(root=None):
     if _is_source(root):
         return os.path.abspath(os.path.join(root, os.pardir, "skills"))
     return os.path.abspath(os.path.join(root, os.pardir, os.pardir, ".agents", "skills"))
+
+
+def clone_dir(root=None):
+    root = root or ROOT
+    return os.path.dirname(root) if _is_source(root) else None
+
+
+def worktree_scripts(root=None):
+    root = root or ROOT
+    base = os.path.join(root, os.pardir) if _is_source(root) else root
+    return os.path.abspath(os.path.join(base, WORKTREE_SCRIPTS))
 
 
 def source_root(root=None):

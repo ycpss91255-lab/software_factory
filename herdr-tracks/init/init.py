@@ -93,16 +93,18 @@ def require_consent(consent):
         raise ConsentRequired(consent_help())
 
 
-def _atomic_write(path, text):
+def _atomic_write(path, text, executable=False):
     d = os.path.dirname(path)
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".init-")
     with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
         f.write(text)
+    if executable:
+        os.chmod(tmp, 0o700)
     os.replace(tmp, path)
 
 
-def _write_text(self, path, text, overwrite=False):
+def _write_text(self, path, text, overwrite=False, executable=False):
     require_consent(self.consent)
     root = os.path.realpath(self.ws)
     real = os.path.realpath(path)
@@ -111,7 +113,7 @@ def _write_text(self, path, text, overwrite=False):
     ensure_outside_git(path)
     if os.path.exists(path) and not overwrite:
         raise InitError(tr("init.exists_no_overwrite", path=path))
-    _atomic_write(path, text)
+    _atomic_write(path, text, executable)
     return path
 
 

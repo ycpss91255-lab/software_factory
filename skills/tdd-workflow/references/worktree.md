@@ -52,8 +52,8 @@ worktree 相關參數（完整說明見 `references/lead.md` 與 `use/lead_run.p
 | 參數 | 意義 | 預設 |
 |---|---|---|
 | `--ws` | `<name>_ws` 路徑（必填） | — |
-| `--add` | `worktree-tools/scripts/worktree-add.sh`（#35） | repo 內的同名腳本 |
-| `--prune` | `worktree-tools/scripts/worktree-prune.sh`（#36） | repo 內的同名腳本 |
+| `--add` | `worktree-add.sh`（#35） | 與 lead_run 同一份安裝：從 app 執行取 `<ws>/.herdr-tracks/app/worktree-tools/scripts/`，從 clone 執行取 repo 的 `worktree-tools/scripts/`（#657） |
+| `--prune` | `worktree-prune.sh`（#36） | 同上 |
 | `--box` | 任務檔與結果檔目錄（不得在 `src` 或 worktree 內） | `<ws>/.box` |
 
 - lead 在 builder 啟動前建立 worktree，builder 的 pane `--cwd` 就是該 worktree，不碰 `src`。

@@ -123,7 +123,11 @@ else
   (cd "$TARGET" && gh pr checkout "$PR") || { git -C "$SRC" worktree remove "$TARGET" 2>/dev/null; fail 1 "gh pr checkout $PR 失敗，已移除暫時的 worktree"; }
 fi
 if [ -n "${HERDR_TRACKS_CONFIG:-}" ]; then
-  TRUST_PY="${TRUST_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../herdr-tracks/shared/trust.py}"
+  if [ -z "${TRUST_PY:-}" ]; then
+    TOOLS_PARENT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+    TRUST_PY="$TOOLS_PARENT/herdr-tracks/shared/trust.py"
+    [ -f "$TRUST_PY" ] || TRUST_PY="$TOOLS_PARENT/shared/trust.py"
+  fi
   python3 "$TRUST_PY" --path "$TARGET" --role lead --auto-config "$HERDR_TRACKS_CONFIG" >&2 \
     || echo "worktree-add: 警告：trust 處理失敗（$TARGET 可能尚未信任，agent 第一次啟動會卡在信任提示）" >&2
 fi
