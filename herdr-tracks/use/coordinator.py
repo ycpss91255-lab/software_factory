@@ -656,7 +656,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     one.add_argument("--issue", type=int)
     one.add_argument("--issues", help="一次派出多個 issue：<編號>[:<slug>],…；先排入佇列再 expand（#317）")
     d.add_argument("--slug", help="--issue 時必填")
-    d.add_argument("--ws", required=True)
+    d.add_argument("--ws", type=os.path.expanduser, required=True)
     d.add_argument("--cwd", required=True)
     d.add_argument("--base", default=None, help="明確指定 base 分支；沒給就由 lead_run.py 解析 repo 預設分支")
     d.add_argument("--branch-type", choices=("feat", "fix", "docs", "chore", "test", "refactor"),

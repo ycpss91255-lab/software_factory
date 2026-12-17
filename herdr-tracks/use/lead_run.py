@@ -1789,7 +1789,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
     ap.add_argument("--slug", required=True)
-    ap.add_argument("--ws", required=True, help="<name>_ws 目錄")
+    ap.add_argument("--ws", type=os.path.expanduser, required=True, help="<name>_ws 目錄")
     ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
     ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
     ap.add_argument("--base", default=None, help="PR 的目標分支；沒給就取 repo 預設分支（設定檔 [workspace] default_branch 優先，其次查 gh）")
