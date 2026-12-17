@@ -107,6 +107,10 @@ def _harness_drift(ws, limit=10):
     import ws_harness
     try:
         d = ws_harness.drift(ws)
+        if d:
+            resolved = os.path.realpath(ws)
+            if resolved != ws and ws_harness.drift(resolved) == []:
+                return False, []
     except (OSError, UnicodeDecodeError) as e:
         return False, [f"Cannot read the harness install source ({type(e).__name__}: {e}), "
                        "so the <ws> harness content was not compared; rerun init (item ws-harness)"]
@@ -190,7 +194,7 @@ def global_skill_hint(bad):
 
 
 def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
-    ws = os.path.realpath(os.path.expanduser(ws))
+    ws = os.path.expanduser(ws)
     workspace = (cfg or {}).get("workspace", {})
     if not isinstance(workspace, dict) or not isinstance(workspace.get("ws_dir", ""), str):
         raise ValueError("workspace.ws_dir must be a path string")
@@ -199,10 +203,11 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
     init_blocked = res["blocked"]
     init_hint = res["hint"]
     hints = [init_hint] if (init_blocked or res["outdated"]) and init_hint else []
-    if ws_dir:
+    if ws_dir and ws:
+        resolved = os.path.realpath(ws)
         configured = os.path.realpath(os.path.expanduser(ws_dir))
-        if configured != ws:
-            problem = f"--ws ({ws}) differs from workspace.ws_dir ({configured})"
+        if configured != resolved:
+            problem = f"--ws ({resolved}) differs from workspace.ws_dir ({configured})"
             res["workspace_problems"] = [problem]
             res["problems"].append(problem)
             where = os.path.abspath(config) if config else "the config file"
