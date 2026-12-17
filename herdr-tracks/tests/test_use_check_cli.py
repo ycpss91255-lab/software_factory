@@ -75,6 +75,21 @@ class CliTest(WsCase):
                     self.assertEqual(rc, 0, out)
                     self.assertTrue(json.loads(out)["ok"])
 
+    def test_workspace_installed_and_checked_via_symlink_has_no_harness_drift(self):
+        link = os.path.join(self.home, "alias_ws")
+        os.symlink(self.ws, link, target_is_directory=True)
+        complete_marker(link)
+        cfg, env = self.chain_config(
+            f'[workspace]\nws_dir = {json.dumps(self.ws)}\n[init]\noutdated = "block"\n'
+        )
+        env["HOME"] = self.home
+        rc, out, err = self.run_cli("--ws", link, "--config", cfg, env=env)
+        self.assertEqual(rc, 0, out)
+        result = json.loads(out)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["outdated"])
+        self.assertNotIn("harness differs", " ".join(result["problems"] + result["warnings"] + [err]))
+
     def test_ws_dir_alias_cannot_hide_a_different_workspace_with_the_same_name(self):
         other = os.path.join(self.tmp, "pilot", "demo_ws")
         complete_marker(self.ws)
