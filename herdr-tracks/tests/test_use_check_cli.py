@@ -48,6 +48,19 @@ class CliTest(WsCase):
         self.assertIn("ws_dir", message)
         self.assertRegex(result["hint"], r"(?i)fix|correct|update|edit|change|set|修正|修改")
 
+    def test_ws_dir_mismatch_hint_points_to_the_config_file_not_to_init(self):
+        other = os.path.join(self.tmp, "pilot_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(other)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        result = json.loads(out)
+        self.assertIn(cfg, result["hint"])
+        self.assertNotIn("init.py", result["hint"])
+        self.assertNotIn("init_launch.py", result["hint"])
+        self.assertEqual(rc, 6, out)
+
     def test_equivalent_workspace_paths_pass_on_either_side(self):
         workspace = os.path.join(self.home, "base_ws")
         complete_marker(workspace)
