@@ -91,9 +91,11 @@ def screen(name, lines=80):
     return text
 
 
+TRUST_SCREEN = re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace|"
+                          r"adding\s+a\s+new\s+directory", re.I)
 BLOCK_RULES = [
     ("trust_folder",
-     re.compile(r"trust this folder|do you trust|quick safety check|untrusted contents|trusted workspace", re.I),
+     TRUST_SCREEN,
      "資料夾尚未被該 CLI 信任：下層 pane 需要人介入屬規則或工具缺陷，以 needs-coordinator 上報，由 coordinator 修正信任設定（trust.py、[trust] auto_worktrees）；不請使用者在下層 pane 確認，driver 不會代按（#380）"),
     ("outside_cwd",
      re.compile(r"outside (of )?(the |your )?(working|current) director|outside the cwd|read.{0,40}outside", re.I),
@@ -245,6 +247,11 @@ def approval_args(kind, add_dirs=None):
     return args
 
 
+def inside(path, root):
+    root = os.path.realpath(root)
+    return os.path.commonpath([os.path.realpath(path), root]) == root
+
+
 NO_SUGGEST_ARGS = ["--settings", '{"promptSuggestionEnabled":false}']
 NO_SUGGEST_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
 CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
@@ -290,7 +297,10 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
             scr = read() or ""
             if parse_prompt(strip_input_box(scr)):
                 return {"waiting": "approval_prompt"}
-            if not input_box(scr):
+            box = input_box(scr)
+            if box is None and TRUST_SCREEN.search(scr):
+                return {"waiting": "trust_folder"}
+            if not box:
                 break
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
@@ -430,6 +440,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
         hooks = (remote_claude_settings(edit_guard, shell_guard, settings_file) if MACHINE
                  else claude_settings(edit_guard, shell_guard, ws))
+        if ws and add_dirs:
+            add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon"] + (["-c", CODEX_MARKERS] if ws else [])
@@ -807,8 +819,7 @@ def run():
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
-            c = classify_block(scr) if sent["waiting"] == "approval_prompt" else {
-                "reason": "input_not_cleared", "hint": INPUT_HINT}
+            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
