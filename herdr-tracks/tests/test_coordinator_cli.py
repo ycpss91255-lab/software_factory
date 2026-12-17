@@ -57,6 +57,28 @@ class DispatchTest(Env):
         t = coordinator.StatusTable.load(self.state)
         self.assertEqual(t.rows[7]["state"], "進行中")
 
+    def test_dispatch_expands_tilde_in_lead_ws_and_default_box(self):
+        import shlex
+        from unittest.mock import patch
+
+        seen = {}
+
+        def launcher(issue, config_path, workspace, cwd, gh_user, **kw):
+            seen.update(cwd=cwd, cmd=kw["cmd"], box=kw["box"])
+            return f"i{issue}-claude-lead"
+
+        home = _paths.tmpdir()
+        ws = os.path.join(home, "p_ws")
+        complete_marker(ws)
+        with patch.dict(os.environ, HOME=home):
+            rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
+                           "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)
+        self.assertEqual(rc, 0, out)
+        args = shlex.split(seen["cmd"])
+        self.assertIn("--ws", args)
+        self.assertEqual((args[args.index("--ws") + 1], seen["cwd"], seen["box"]),
+                         (ws, ws, os.path.join(ws, ".box")))
+
     def test_dispatch_does_not_read_issue_content(self):
         calls = []
 

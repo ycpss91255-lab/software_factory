@@ -436,6 +436,43 @@ class MainTest(unittest.TestCase):
                          ["i7-codex-test-writer", "i7-claude-test-writer-r2", "i7-codex-builder"])
         self.assertEqual(plan["lead"], "lead-acct")
 
+    def test_dry_run_expands_tilde_in_worktree_path(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        home = _paths.tmpdir()
+        cfg = self.write_cfg(home)
+        ws = os.path.join(home, "p_ws")
+        complete_marker(ws)
+        buf = io.StringIO()
+        with patch.dict(os.environ, HOME=home), redirect_stdout(buf):
+            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo",
+                                "--ws", "~/p_ws", "--cwd", home, "--dry-run"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertEqual(json.loads(buf.getvalue())["worktree"], os.path.join(ws, "worktree", "7", "demo"))
+
+    def test_dry_run_reads_workspace_settings_through_tilde(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        home = _paths.tmpdir()
+        cfg = self.write_cfg(home)
+        ws = os.path.join(home, "p_ws")
+        complete_marker(ws)
+        settings = os.path.join(ws, ".herdr-tracks", "settings")
+        os.makedirs(settings, exist_ok=True)
+        with open(os.path.join(settings, "issue_lint_since.json"), "w", encoding="utf-8") as f:
+            json.dump({"key": "issue_lint_since", "value": "9"}, f)
+        buf = io.StringIO()
+        with patch.dict(os.environ, HOME=home), redirect_stdout(buf):
+            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo",
+                                "--ws", "~/p_ws", "--cwd", home, "--dry-run"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        lint = json.loads(buf.getvalue())["issue_lint"]
+        self.assertEqual((lint["since"], lint["exempt"]), (9, True))
+
     def test_bad_slug_exit_1(self):
         tmp = _paths.tmpdir()
         cfg = self.write_cfg(tmp)

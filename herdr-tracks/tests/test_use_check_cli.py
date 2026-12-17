@@ -12,8 +12,9 @@ TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):
-    def run_cli(self, *args, env=None):
-        p = subprocess.run([sys.executable, "-I", TOOL, *args], capture_output=True, text=True, env=env)
+    def run_cli(self, *args, env=None, cwd=None):
+        p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
+                           capture_output=True, text=True, env=env, cwd=cwd)
         return p.returncode, p.stdout, p.stderr
 
     def chain_config(self, extra=""):
@@ -31,6 +32,105 @@ class CliTest(WsCase):
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(out)["ok"])
         self.assertEqual(snapshot(self.tmp), before)
+
+    def test_ws_dir_pointing_to_another_workspace_blocks_with_correction_hint(self):
+        other = os.path.join(self.tmp, "pilot_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(other)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        result = json.loads(out)
+        self.assertEqual(rc, 6, out)
+        self.assertFalse(result.get("ok", False))
+        message = " ".join(result["problems"] + [result["hint"]])
+        self.assertIn(self.ws, message)
+        self.assertIn(other, message)
+        self.assertIn("ws_dir", message)
+        self.assertRegex(result["hint"], r"(?i)fix|correct|update|edit|change|set|修正|修改")
+
+    def test_ws_dir_mismatch_hint_points_to_the_config_file_not_to_init(self):
+        other = os.path.join(self.tmp, "pilot_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(other)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        result = json.loads(out)
+        self.assertIn(cfg, result["hint"])
+        self.assertNotIn("init.py", result["hint"])
+        self.assertNotIn("init_launch.py", result["hint"])
+        self.assertEqual(rc, 6, out)
+
+    def test_equivalent_workspace_paths_pass_on_either_side(self):
+        workspace = os.path.join(self.home, "base_ws")
+        complete_marker(workspace)
+        link = os.path.join(self.home, "alias_ws")
+        os.symlink(workspace, link, target_is_directory=True)
+        for alias in (workspace + "/", "~/base_ws", link):
+            for ws, ws_dir in ((workspace, alias), (alias, workspace)):
+                with self.subTest(ws=ws, ws_dir=ws_dir):
+                    cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(ws_dir)}\n")
+                    env["HOME"] = self.home
+                    rc, out, _ = self.run_cli("--ws", ws, "--config", cfg, env=env)
+                    self.assertEqual(rc, 0, out)
+                    self.assertTrue(json.loads(out)["ok"])
+
+    def test_workspace_installed_and_checked_via_symlink_has_no_harness_drift(self):
+        link = os.path.join(self.home, "alias_ws")
+        os.symlink(self.ws, link, target_is_directory=True)
+        complete_marker(link)
+        cfg, env = self.chain_config(
+            f'[workspace]\nws_dir = {json.dumps(self.ws)}\n[init]\noutdated = "block"\n'
+        )
+        env["HOME"] = self.home
+        rc, out, err = self.run_cli("--ws", link, "--config", cfg, env=env)
+        self.assertEqual(rc, 0, out)
+        result = json.loads(out)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["outdated"])
+        self.assertNotIn("harness differs", " ".join(result["problems"] + result["warnings"] + [err]))
+
+    def test_symlinked_ws_passes_blocking_drift_check_however_it_was_installed(self):
+        for installed_by in ("real_path", "symlink"):
+            with self.subTest(installed_by=installed_by):
+                workspace = os.path.join(self.tmp, installed_by, "demo_ws")
+                os.makedirs(workspace)
+                link = os.path.join(self.home, f"{installed_by}_ws")
+                os.symlink(workspace, link, target_is_directory=True)
+                complete_marker(link if installed_by == "symlink" else workspace)
+                cfg, env = self.chain_config(
+                    f'[workspace]\nws_dir = {json.dumps(workspace)}\n[init]\noutdated = "block"\n'
+                )
+                env["HOME"] = self.home
+                rc, out, _ = self.run_cli("--ws", link, "--config", cfg, env=env)
+                self.assertEqual(rc, 0, out)
+                self.assertFalse(json.loads(out)["outdated"])
+
+    def test_ws_dir_alias_cannot_hide_a_different_workspace_with_the_same_name(self):
+        other = os.path.join(self.tmp, "pilot", "demo_ws")
+        complete_marker(self.ws)
+        complete_marker(other)
+        os.symlink(other, os.path.join(self.home, "demo_ws"), target_is_directory=True)
+        cfg, env = self.chain_config('[workspace]\nws_dir = "~/demo_ws/"\n')
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", other, "--config", cfg, env=env)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(json.loads(out)["ok"])
+
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        self.assertEqual(rc, 6, out)
+        result = json.loads(out)
+        self.assertFalse(result.get("ok", False))
+        self.assertIn("ws_dir", " ".join(result["problems"] + [result["hint"]]))
+
+    def test_empty_ws_does_not_fall_back_to_complete_current_workspace(self):
+        complete_marker(self.ws)
+        cfg, env = self.chain_config(f"[workspace]\nws_dir = {json.dumps(self.ws)}\n")
+        env["HOME"] = self.home
+        rc, out, _ = self.run_cli("--ws", "", "--config", cfg, env=env, cwd=self.ws)
+        self.assertEqual(rc, 6, out)
+        self.assertIn("ws does not exist", " ".join(json.loads(out)["problems"]))
 
     def test_absent_marker_exits_6_with_example(self):
         before = snapshot(self.tmp)
