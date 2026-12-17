@@ -58,7 +58,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 
 - 不設獨立 refactor 角色：refactor 由 builder 做成可選的 REFACTOR commit；是否需要整理，由 reviewer 的 Standards 面向（code smell 當判斷題）提出，reviewer 不自己改，需要時回給 builder 或另開 issue。
 - 大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。
-- 驗證：`python3 use/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
+- 驗證：`python3 -I <ws>/.herdr-tracks/app/use/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
 - 為何不另設角色：agent 傾向不自己做 refactor、也容易把 refactor 與行為變更混在一起；多一個角色會增加帳號、issue 與協調成本，而「測試仍綠」的安全網已可由 CI 與 reviewer 驗證。之後若有大型架構整理的需求，再評估獨立角色（輸入為綠色分支、smell 清單與明確範圍，輸出為只含 REFACTOR commit 的 PR，帳號與 builder 不同）。
 
 ### Test seams：先約定要測的介面（#121）
@@ -70,7 +70,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 - 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法（#312：issue 內文不編輯，由 lead 或 admin 追加留言提供同名段落，lead 重跑時併入判定；或關閉後另開）；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
 - builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
 - Standards reviewer 檢查「測試只用了約定的 seam」。
-- 解析工具：`python3 shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
+- 解析工具：`python3 -I <ws>/.herdr-tracks/app/shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
 
 ### 完成前的本機測試與紅綠證據（#118、#226）
 

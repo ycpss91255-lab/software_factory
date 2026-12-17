@@ -47,7 +47,7 @@ supervisor 決定（2026-12-03）
 使用者與 coordinator 在對話中討論；決定之後，coordinator 以 `coordinator.py decide` 把決定記錄到相關 issue 或 PR，只在對話裡的決定同樣視為沒發生。
 
 ```bash
-python3 -I use/coordinator.py decide --config <設定檔> --issue <n> --kind return --basis "<依據：規則、issue 或 contract 位置>" [--by owner] "<決定>"
+python3 -I .herdr-tracks/app/use/coordinator.py decide --config <設定檔> --issue <n> --kind return --basis "<依據：規則、issue 或 contract 位置>" [--by owner] "<決定>"
 ```
 
 - 實際決定者寫在標題與標記（#377，程式強制）：`--by` 預設 `coordinator`，留言標題「coordinator 決定（日期）」、標記 `[decision:coordinator-<hash>]`；只有使用者在對話中親自決定的才給 `--by owner`（「owner 決定（日期）」、`[decision:owner-<hash>]`）。`--pr <n>` 留在 PR。以 lead 帳號（coordinator 讀寫 forge 用的帳號）留言；缺 `--basis`、類型不在決定者權限內（coordinator 只能 `approve`、`reject`、`return`）或含個資時拒絕，不留言。
@@ -55,8 +55,8 @@ python3 -I use/coordinator.py decide --config <設定檔> --issue <n> --kind ret
 - 問使用者前先查已決議內容（#377，程式強制）：先跑 `decisions.py lookup <關鍵字>…`（搜尋本 skill 的 `references/`、已關閉 issue 的標題與內文、所有 issue 的決策留言，列出命中位置），再把結果交給 `relay_to_user`（或 `coordinator.py relay --lookup-file`）。缺 lookup 結果、「已查」是空的、沒搜 references 或 issue、關鍵字都不在問題裡就拒絕送出；無命中照送，請求附「已查：…」一行。已決議的事不再問使用者，照決議做並以 `decide` 記錄依據。
 
 ```bash
-python3 -I use/decisions.py lookup 紅綠 commit --config <設定檔> > <box>/lookup.json
-python3 -I use/coordinator.py relay --line "needs-decision #<n> <連結>" --question "<要問的事>" --lookup-file <box>/lookup.json
+python3 -I .herdr-tracks/app/use/decisions.py lookup 紅綠 commit --config <設定檔> > <box>/lookup.json
+python3 -I .herdr-tracks/app/use/coordinator.py relay --line "needs-decision #<n> <連結>" --question "<要問的事>" --lookup-file <box>/lookup.json
 ```
 
 lookup 只比對字面：語意相近但用詞不同的決議查不到，關鍵字由 coordinator 選。
@@ -66,7 +66,7 @@ lookup 只比對字面：語意相近但用詞不同的決議查不到，關鍵�
 
 ```bash
 GH_TOKEN=$(gh auth token --user <admin帳號>) gh api repos/<org>/<repo>/issues/<n>/comments --paginate --jq '[.[].body]' > <box>/i<n>.comments.json
-python3 -I use/decisions.py audit --comments-file <box>/i<n>.comments.json
+python3 -I .herdr-tracks/app/use/decisions.py audit --comments-file <box>/i<n>.comments.json
 ```
 
 輸出 JSON：`missing`（區塊有決定、卻沒有決策留言）、`unauthorized`（無權決定）、`invalid`（結構不合格，或 `blocked` 卻沒列 blockers 與 decisions）、`complete`。有任何一項就標未完成，結束碼為 1。

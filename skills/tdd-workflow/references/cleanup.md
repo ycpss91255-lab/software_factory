@@ -25,10 +25,10 @@ workflow 完成後，本機 worktree、herdr 的 tab／pane／agent、遠端暫�
 ## 用法
 ```bash
 # 先 dry-run（預設）
-python3 -I use/cleanup.py --issue 7 --pr 12 --repo <org>/<repo> --gh-user <admin帳號> \
-  --ws <name>_ws --branch feat/7-demo --prune <ws>/.herdr-tracks/app/worktree-tools/scripts/worktree-prune.sh --box <box>
+python3 -I .herdr-tracks/app/use/cleanup.py --issue 7 --pr 12 --repo <org>/<repo> --gh-user <admin帳號> \
+  --ws <ws> --branch feat/7-demo --prune <ws>/.herdr-tracks/app/worktree-tools/scripts/worktree-prune.sh --box <box>
 # 確認後執行，並輸出清理留言
-python3 -I use/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
+python3 -I .herdr-tracks/app/use/cleanup.py ... --execute --comment-out <box>/i7.cleanup.md
 ```
 遠端另加 `--machine <標籤> --ssh-target <user@host> --ssh-key <私鑰> --remote-box <遠端家目錄下的相對目錄>`。`--gh-user` 的 token 只在行程內取得，不出現在參數列與輸出。
 
@@ -44,8 +44,8 @@ PR 關閉但未合併（例如決定改用乾淨分支重做）時，worktree �
 任一不符就**整份計畫拒絕**，不關 pane、不刪任何東西，並在輸出的 `reason` 列出所有原因（先推送或處理未提交內容再重試）。放行後 worktree 以 `worktree-prune.sh --branch <分支> --closed-unmerged` 刪除（唯一用 `branch -D` 的情形，prune 自己仍檢查未提交與未推送）；本機分支與 worktree 都已不存在時不執行 prune，該項列為未清理並說明不需刪除（#505），其餘項目（pane、信任記錄等）與一般清理相同。遠端分支與舊 PR 不動。
 
 ```bash
-python3 -I use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged            # 先 dry-run
-python3 -I use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged --execute
+python3 -I .herdr-tracks/app/use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged            # 先 dry-run
+python3 -I .herdr-tracks/app/use/cleanup.py --issue 7 --pr 12 ... --closed-unmerged --execute
 ```
 
 ## 清理留言

@@ -162,7 +162,7 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 workflow 不自己實作角色與帳號規則，只讀 `use/roles.py` 的輸出：
 
 ```
-python3 -I use/roles.py <設定檔> [--ws <ws>]   # 輸出 JSON：roles、chain、accounts、separation_violations、vendor_violations、chain_vendor_violations、same_vendor_override、vendor_warnings、start_args
+python3 -I .herdr-tracks/app/use/roles.py <設定檔> [--ws <ws>]   # 輸出 JSON：roles、chain、accounts、separation_violations、vendor_violations、chain_vendor_violations、same_vendor_override、vendor_warnings、start_args
 ```
 
 - 結束碼：0 正常、1 有相對角色共用帳號或同廠牌違規（`chain_vendor_violations`，#414；`same_vendor_override` 生效時不算）、2 設定有誤（stdout 為 `{"error": ...}`）。`--ws` 讓角色記錄與同廠牌覆寫的 init 記錄生效。

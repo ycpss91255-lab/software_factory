@@ -3,7 +3,7 @@
 唯讀：不修改 SSH 授權、shell 設定、登入狀態，也不啟動或移除任何 herdr machine。
 
 ```
-python3 -I use/preflight.py herdr-tracks.toml
+python3 -I .herdr-tracks/app/use/preflight.py herdr-tracks.toml
 ```
 
 結束碼 0＝全部通過、1＝有失敗。每個失敗項會印「→ 補法」。補法由使用者決定、執行；skill 不代做授權類動作。
@@ -23,7 +23,7 @@ python3 -I use/preflight.py herdr-tracks.toml
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；`[forge] separation` 只能加嚴（與預設合併，不能移除預設配對）；帳號比對不分大小寫。沒設定的 tester 不比對 |
 | 最小權限 `<角色>=<帳號>` | agent 帳號（admin 以外的角色）對 repo 是 ADMIN：agent 不得為 admin（admin 可繞過分支保護）。請 owner 把該帳號降到 WRITE 以下，且不要放進 ruleset 的 bypass 名單 |
 | ruleset bypass 名單 | 以 admin 帳號唯讀讀取 ruleset 的 bypass actor。**只回報、不當作失敗**：讀不到（需 admin 權限）或有 bypass actor 時顯示「無法判定」並列出類型，因為無法把 actor 對應到個別帳號；請 owner 自行確認 agent 帳號不在其中 |
-| gh 呼叫皆帶明確帳號 | `use/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`，或讓模組所有 subprocess 呼叫都經由一個對 gh 指令缺 `GH_TOKEN` 就 raise 的 runner（ghscan 以 AST 認定）。Python 註解內的文字不算帶帳號（#442）。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I use/ghscan.py` |
+| gh 呼叫皆帶明確帳號 | `use/ghscan.py` 掃描工具與 skill 內的 gh 呼叫（Python 的 `["gh", …]`、Markdown 圍欄範例、JS 以 gh 開頭的行），沒有 `GH_TOKEN` 或 `--user` 的就列出檔案與行號。補法：寫成 `GH_TOKEN=$(gh auth token --user <帳號>) gh …`，Python 用 `run(["gh", …], env={"GH_TOKEN": 權杖})`，或讓模組所有 subprocess 呼叫都經由一個對 gh 指令缺 `GH_TOKEN` 就 raise 的 runner（ghscan 以 AST 認定）。Python 註解內的文字不算帶帳號（#442）。行內說明文字與 `gh auth …` 不檢查；也可單獨執行 `python3 -I .herdr-tracks/app/use/ghscan.py` |
 | gh active 帳號／遠端 gh active 帳號（資訊列） | 只顯示目前 gh 的 active 帳號（`gh auth status`），**永遠視為通過、不影響結束碼**。active 帳號不在設定檔任何角色中就提示「與本工具無關，可自由切換」；在其中也註明本工具不依賴它。提醒：同一台機器上 `gh auth logout` 或重新 login 會改變 token 存放區，可能讓某個角色的 token 消失（「gh 帳號」登入檢查會偵測到）。遠端與本機的 active 各自獨立 |
 | 合併方式：只允許 merge commit | repo 仍允許 squash 或 rebase，或沒開 merge commit。請 owner 到 Settings → General → Pull Requests 只勾 Allow merge commits（預檢不修改設定） |
 | merge 後自動刪除分支 | repo 沒開啟 `delete_branch_on_merge`：遠端 head 分支合併後會殘留。請 owner 到 Settings → General → Pull Requests 勾選 Automatically delete head branches（預檢不修改設定）。讀不到設定或權限不足時顯示「無法判定」並視為通過。分工：**遠端分支由平台刪，本機 worktree 與分支由 `worktree-prune.sh` 刪**（#36、#114） |
@@ -119,4 +119,4 @@ issue team（一個 issue 開啟的所有 herdr agent）啟動前的輕量預檢
 - 擋下時 stdout 印 JSON：`status: init-incomplete`、`error`、`missing`（缺的項目名）、`problems`、`hint`。`hint` 含修正指令範例：先 `python3 <clone>/herdr-tracks/init/init.py --ws <ws> --config <設定檔>`（唯讀 dry-run；有設定檔時 init 與 `init_launch.py --herdr` 的指令一律帶同一個 `--config`，#440）看計畫，再請使用者在終端機自行執行同一個指令進入互動模式；非互動腳本（CI）才用 `--apply --yes`，agent 環境一律拒絕；缺項由使用者逐項回答（#252、#275），agent 不代填。
 - **全程唯讀**：不寫標記、不備份損毀標記、不建立任何檔案。測試以目錄樹快照比對。
 - **沒有略過旗標**：沒有 `--skip-init-check` 之類的旗標，也沒有環境變數；既有旗標（`--dry-run`、`--no-behavior`、`--skip-issue-lint`、`--ignore-pr` 等）都不能繞過。測試涵蓋未啟動任何 agent、未呼叫 herdr、未動狀態表。
-- 單獨執行：`python3 -I use/use_check.py --ws <ws> --config <設定檔>`，結束碼 0 放行、6 擋下、1 設定檔錯誤；沒給設定檔就沒有新鏈路帳號，一律擋下（#432）。
+- 單獨執行：`python3 -I .herdr-tracks/app/use/use_check.py --ws <ws> --config <設定檔>`，結束碼 0 放行、6 擋下、1 設定檔錯誤；沒給設定檔就沒有新鏈路帳號，一律擋下（#432）。
