@@ -66,7 +66,7 @@ reason = "lead 啟動前讀取 src 的資料夾信任紀錄（存在家目錄設
 [[allow]]
 path = "use/preflight.py"
 line = 'DEFAULT_SETTINGS = ("~/.claude/settings.json", "~/.claude/settings.local.json")'
-reason = "預檢讀取 claude 全域設定確認 hook 已註冊（#382 盤點：只讀，寫入由使用者做）；待 hook 移到 <ws> 的子 issue 再移除"
+reason = "預檢讀取 claude 全域設定，只用來警告 hook 在全域與 <ws> 重複註冊；hook 是否生效只看 <ws>，不看全域（#620、#652）；只讀，移除由使用者做"
 
 [[allow]]
 path = "use/preflight.py"
