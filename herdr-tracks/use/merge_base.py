@@ -106,11 +106,12 @@ class Merge:
             rc, _, _ = self.git("diff", "--cached", "--quiet", "HEAD")
             if rc != 0:
                 raise Refused("暫存區有尚未提交的內容，不開始合併；先以 commit_tdd 提交或 git restore --staged 還原")
-            self.base_red(self.out("merge-base", "HEAD", target).strip(), target)
+        tree = self.base_red(target)
+        if not heads:
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
-        return self.finish()
+        return self.finish(tree)
 
     def merge_heads(self):
         path = self.out("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
@@ -140,23 +141,37 @@ class Merge:
                             if self.role == "builder" else set())
         return self._locked
 
-    def base_red(self, mb, other):
-        hit = sorted(set(self.names("diff", "--name-only", "--no-renames", mb, other)) & self.red_locked())
+    def base_red(self, target):
+        locked = self.red_locked()
+        if not locked:
+            return None
+        rc, out, err = self.git("merge-tree", "--write-tree", "--name-only", "HEAD", target)
+        if rc not in (0, 1) or not out.strip():
+            raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
+        tree, *conflicts = out.partition("\n\n")[0].splitlines()
+        hit = locked.intersection(conflicts)
+        stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
+        for row in stats.splitlines():
+            added, deleted, path = row.split("\t", 2)
+            if path in locked and (deleted != "0" or added == "0"):
+                hit.add(path)
         if hit:
-            raise Refused(f"{self.target} 自分岔點起也改了紅燈 commit 的測試檔：" + "、".join(hit)
+            raise Refused("紅燈 commit 的測試檔有衝突或非純新增變更：" + "、".join(sorted(hit))
                           + "；builder 不決定紅燈測試檔的合併結果，不合併。已開始的 merge 以 git merge --abort 還原，"
                             "回報 blocked_real，blockers 列出這些檔案，由 lead 上報")
+        return tree
 
-    def finish(self):
+    def finish(self, tree):
         left = self.unmerged()
+        if tree:
+            changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
+            hit = sorted(self.red_locked().intersection(changed + left))
+            if hit:
+                raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
+                              + "；以 git merge --abort 還原並回報 blocked_real")
         if left:
             raise Conflicted(left)
         mb = self.out("merge-base", "HEAD", "MERGE_HEAD").strip()
-        self.base_red(mb, "MERGE_HEAD")
-        changed = sorted(p for p in self.red_locked() if self.rev(f":{p}") != self.rev(f"HEAD:{p}"))
-        if changed:
-            raise Refused("暫存內容改了紅燈 commit 的測試檔：" + "、".join(changed)
-                          + "；紅燈測試檔維持本分支的版本（git checkout HEAD -- <檔案> 後 git add），不提交")
         ours = set(self.names("diff", "--name-only", "--no-renames", mb, "HEAD"))
         theirs = set(self.names("diff", "--name-only", "--no-renames", mb, "MERGE_HEAD"))
         extra = sorted(set(self.names("diff", "--cached", "--name-only", "--no-renames", "HEAD")) - theirs)
