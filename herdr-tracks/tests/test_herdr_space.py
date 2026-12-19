@@ -222,6 +222,60 @@ def check_script_input():
         case.doCleanups()
 
 
+INIT_TAB_HINT = r"(?i)\binit[\x60'\" ]*(tab|分頁)"
+
+
+def space_item_names():
+    import init
+
+    return [it.name for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+
+
+def check_script_init():
+    import init
+
+    case = InitSpaceTest()
+    try:
+        case.setUp()
+        case.assertTrue(sys.stdin.isatty())
+        argv = ["--ws", case.ws, "--home", case.home]
+        for name in space_item_names():
+            argv += ["--only", name]
+        init.main(argv)
+        case.assertFalse([c for c in case.workspace_commands if c[0] == "create"])
+        case.assertFalse(case.record.exists())
+    finally:
+        case.doCleanups()
+
+
+class InitEntrySpaceTest(SpaceCase):
+    def test_piped_script_around_init_does_not_create_space(self):
+        program = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                   "from test_herdr_space import check_script_init; check_script_init()")
+        cmd = [sys.executable, "-I", "-c", program, str(Path(__file__).resolve().parent)]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CODEX_", "CLAUDE", "HERDR_TRACKS_"))}
+        result = subprocess.run(["script", "-qec", shlex.join(cmd), "/dev/null"], input="\ny\ny\n",
+                                env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertRegex(result.stdout, INIT_TAB_HINT)
+
+    def test_interactive_init_flows_do_not_create_space_for_claude(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        for flow in (init.interact_all, init.interact):
+            with self.subTest(flow=flow.__name__):
+                out = io.StringIO()
+                try:
+                    flow(self.ws, FakeTTY("\ny\ny\n"), out, home=self.home, only=space_item_names(),
+                         env={"CLAUDECODE": "1"})
+                except (guided.AgentRefused, guided.NotInteractive) as exc:
+                    out.write(str(exc))
+                self.assertFalse([c for c in self.workspace_commands if c[0] == "create"])
+                self.assertFalse(self.record.exists())
+                self.assertRegex(out.getvalue(), INIT_TAB_HINT)
+
+
 class DispatchMissingSpaceTest(DispatchCase):
     def test_dispatch_never_falls_back_to_another_space(self):
         self.spaces.append({"workspace_id": "w8", "label": "project"})
