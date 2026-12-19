@@ -18,6 +18,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import herdr_space  # noqa: E402
 
 LEAD = "lead"
 LEFT = (LEAD, "reviewer-spec", "reviewer-standards")
@@ -175,9 +176,16 @@ class Herdr:
     def _ws(self):
         return ["--workspace", self.workspace] if self.workspace else []
 
-    def find_tab(self, n):
+    def find_tab(self, n, box=None):
+        code = herdr_space.box_code(box)
+        if code:
+            table, _ = load_table(box, n)
+            owned = {a.get("tab_id") for a in self.call("agent", "list")["agents"]
+                     if (a.get("name") or "").startswith(herdr_space.prefix(code, n))}
+            if table:
+                owned.add(table["tab_id"])
         for t in self.call("tab", "list", *self._ws()).get("tabs", []):
-            if issue_of_label(t.get("label")) == n:
+            if issue_of_label(t.get("label")) == n and (not code or t["tab_id"] in owned):
                 return t["tab_id"]
         return None
 
@@ -307,23 +315,55 @@ def _rebalance(h, t):
     return changed
 
 
+def slot_name(code, n, key):
+    role, instance = split_key(key)
+    if role == "tester" and instance > 1:
+        return herdr_space.agent_name(code, n, "test-writer", instance - 1)
+    role = role.replace("reviewer-", "review-").replace("researcher", "research")
+    return herdr_space.agent_name(code, n, role, instance)
+
+
+def repair_labels(h, t, box, requested=None):
+    code = herdr_space.box_code(box)
+    if not code:
+        return False
+    n = t["issue"]
+    agents = {a["pane_id"]: a.get("name") for a in h.agents(t["tab_id"])}
+    labels = {p["pane_id"]: p.get("label") for p in h.call("pane", "list", *h._ws()).get("panes", [])
+              if not h.workspace or p.get("workspace_id", h.workspace) == h.workspace}
+    changed = False
+    for key, pane in t["slots"].items():
+        name = agents.get(pane) or (requested or {}).get(key) or slot_name(code, n, key)
+        if not name.startswith(herdr_space.prefix(code, n)):
+            raise TeamLayoutError(f"{pane} 已由 {name} 使用")
+        if any(label == name and other != pane for other, label in labels.items()):
+            raise TeamLayoutError(f"{name} @ {h.workspace} 已有同名標籤")
+        if labels.get(pane) != name:
+            h.call("pane", "rename", pane, name)
+            record(box, n, f"pane {pane} 標籤改為 {name}")
+            changed = True
+    return changed
+
+
 def rebalance(tab, box, *, workspace=None, machine=None, run=None):
     n = issue_of_label(tab)
     if n is None:
         return False
     t, _ = load_table(box, n)
-    if not t or LEAD not in t["slots"] or not t["column"]:
+    if not t or LEAD not in t["slots"] or (not t["column"] and not herdr_space.box_code(box)):
         return False
     h = Herdr(run, machine, workspace)
-    tab_id = h.find_tab(n)
+    tab_id = h.find_tab(n, box)
     if tab_id is None or tab_id != t.get("tab_id"):
         return False
     live = set(h.tab_panes(tab_id))
     if t["slots"][LEAD] not in live:
         return False
     t["column"] = [k for k in t["column"] if t["slots"].get(k) in live]
+    t["slots"] = {k: p for k, p in t["slots"].items() if p in live}
     before = t.get("ratio")
-    changed = _rebalance(h, t)
+    renamed = repair_labels(h, t, box)
+    changed = _rebalance(h, t) or renamed
     if not changed and t.get("ratio") == before:
         return False
     save_table(box, n, t)
@@ -345,7 +385,9 @@ def _retire_finished(h, t, box, n, tab_id, names=(), only=None):
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
-    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED}
+    prefix = herdr_space.prefix(herdr_space.box_code(box), n)
+    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED
+               or not (a.get("name") or "").startswith(prefix)}
     out, closed = [], set()
     for k in keys:
         pane = t["slots"][k]
@@ -389,7 +431,7 @@ def _mark(tab, box, keys, workspace, machine, run):
     if not t:
         return None
     h = Herdr(run, machine, workspace)
-    tab_id = h.find_tab(n)
+    tab_id = h.find_tab(n, box)
     if tab_id is None or tab_id != t.get("tab_id"):
         return None
     live = set(h.tab_panes(tab_id))
@@ -431,9 +473,9 @@ def _rebuild(h, n, box, tab_id, research, ratio, reason):
     found = {}
     for a in h.agents(tab_id):
         role = role_of_agent(a.get("name"))
-        if role and a.get("pane_id") in live and re.match(rf"i{n}-", a.get("name") or ""):
+        if role and a.get("pane_id") in live and (a.get("name") or "").startswith(herdr_space.prefix(herdr_space.box_code(box), n)):
             found.setdefault(role, a["pane_id"])
-    if LEAD not in found and live:
+    if LEAD not in found and live and not herdr_space.box_code(box):
         lay = h.layout(sorted(live)[0])
         rects = {p["pane_id"]: p["rect"] for p in lay["panes"]}
         found[LEAD] = min(rects, key=lambda p: (rects[p]["x"], rects[p]["y"]))
@@ -445,7 +487,7 @@ def _rebuild(h, n, box, tab_id, research, ratio, reason):
 
 
 def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd=None, env=(), research=False,
-                ratio=DEFAULT_RATIO, warn_panes=DEFAULT_WARN_PANES, run=None, warn=None):
+                ratio=DEFAULT_RATIO, warn_panes=DEFAULT_WARN_PANES, run=None, warn=None, agent_name=None):
     n = issue_of_label(tab)
     if n is None:
         raise TeamLayoutError(f"只處理 `i<n>` 命名的 tab：{tab!r}")
@@ -456,7 +498,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         raise TeamLayoutError("ratio 必須在 0.05 到 0.95 之間")
     h = Herdr(run, machine, workspace)
     warnings = []
-    tab_id = h.find_tab(n)
+    tab_id = h.find_tab(n, box)
     created = False
     t, problem = load_table(box, n)
     if tab_id is None:
@@ -468,10 +510,11 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
             ensure_slot(tab, LEAD, box, workspace=workspace, machine=machine, cwd=cwd, env=env, research=research,
                         ratio=ratio, warn_panes=warn_panes, run=run, warn=warn)
             return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
-                               env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn)
+                               env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn, agent_name=agent_name)
         tab_id, root = h.create_tab(f"i{n}", cwd, env)
         t = new_table(n, tab_id, workspace, machine, research, ratio)
         t["slots"][LEAD] = root
+        repair_labels(h, t, box)
         save_table(box, n, t)
         return {"pane_id": root, "tab_id": tab_id, "created": True, "warnings": warnings}
     if t is None:
@@ -507,12 +550,13 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         save_table(box, n, t)
         if retired:
             return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
-                               env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn)
+                               env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn, agent_name=agent_name)
     if order and any(len(col) > cap for col in target):
         _refuse(box, n, f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，每欄最多 {cap} 個 {MIN_ROWS} 行的 pane；{key} 未建立")
     if min(ratio, 1 - ratio) * tab_w < MIN_WIDTH / 2:
         ratio = DEFAULT_RATIO
     reflow(h, t, target, rects, ratio, cwd, env)
+    repair_labels(h, t, box, {key: agent_name})
     t["column"] = order
     t["research"] = bool(t.get("research") or research)
     if created and isinstance(t.get("finished"), list):
@@ -539,6 +583,10 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
         return False
     h = Herdr(run, machine, workspace)
     pane = t["slots"].pop(key)
+    code = herdr_space.box_code(box)
+    if code and any(a.get("pane_id") == pane and not (a.get("name") or "").startswith(herdr_space.prefix(code, n))
+                    for a in h.agents(t["tab_id"])):
+        raise TeamLayoutError(f"{pane} 不屬於本工作區")
     t["column"] = [k for k in t["column"] if k != key]
     try:
         h.close(pane)
@@ -549,10 +597,12 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
 
 
 def role_of_agent(name):
-    m = re.fullmatch(r"i\d+-[a-z0-9]+-(.+?)(?:-r\d+)?", name or "")
+    m = re.fullmatch(r"(?:[a-z0-9_][a-z0-9_-]{0,4}-i\d+|i\d+-[a-z0-9]+)-(.+?)(?:-r\d+)?", name or "")
     if not m:
         return None
     role = m.group(1).replace("review-", "reviewer-")
+    if role == "research":
+        return "researcher"
     return role if role in ROLES else None
 
 

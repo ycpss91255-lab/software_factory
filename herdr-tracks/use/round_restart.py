@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
 import team_layout  # noqa: E402
+import herdr_space  # noqa: E402
 
 
 class RestartFailed(Exception):
@@ -89,21 +90,22 @@ def _agent_records(rec):
     return a if isinstance(a, dict) else {}
 
 
-def _stale(h, tab_id, lrole):
-    return [a for a in h.agents(tab_id) if team_layout.role_of_agent(a.get("name")) == lrole]
+def _stale(h, tab_id, lrole, prefix):
+    return [a for a in h.agents(tab_id) if team_layout.role_of_agent(a.get("name")) == lrole
+            and (a.get("name") or "").startswith(prefix)]
 
 
-def _purge(h, tab_id, lrole, retries):
-    found = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole)]
+def _purge(h, tab_id, lrole, retries, prefix):
+    found = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole, prefix)]
     for _ in range(retries + 1):
-        for a in _stale(h, tab_id, lrole):
+        for a in _stale(h, tab_id, lrole, prefix):
             try:
                 h.close(a["pane_id"])
             except team_layout.TeamLayoutError:
                 pass
-        if not _stale(h, tab_id, lrole):
+        if not _stale(h, tab_id, lrole, prefix):
             return found
-    left = "、".join(f"{lrole}（pane {a['pane_id']}）" for a in _stale(h, tab_id, lrole))
+    left = "、".join(f"{lrole}（pane {a['pane_id']}）" for a in _stale(h, tab_id, lrole, prefix))
     raise RestartFailed(f"舊 agent 關不掉（已重試 {retries} 次）：{left}；不派工，請人工處理後重跑")
 
 
@@ -123,16 +125,17 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
     h = team_layout.Herdr(run, machine, workspace)
     retired = []
     try:
-        tab_id = h.find_tab(issue)
+        tab_id = h.find_tab(issue, box)
+        prefix = herdr_space.prefix(herdr_space.box_code(box), issue)
         if tab_id is not None:
             for axis in names:
                 lrole = layout_role(axis)
-                old = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole)]
+                old = [(a.get("name"), a["pane_id"]) for a in _stale(h, tab_id, lrole, prefix)]
                 try:
                     team_layout.retire_slot(tab, lrole, box, workspace=workspace, machine=machine, run=run)
                 except team_layout.TeamLayoutError:
                     pass
-                for name, pane in dict.fromkeys(old + _purge(h, tab_id, lrole, retries)):
+                for name, pane in dict.fromkeys(old + _purge(h, tab_id, lrole, retries, prefix)):
                     retired.append({"round": prev_round, "axis": axis, "name": name, "pane": pane, "result": "closed"})
     except team_layout.TeamLayoutError as e:
         raise RestartFailed(f"herdr 呼叫失敗，無法確認舊 agent 已關閉：{_plain(e)[:160]}") from e
@@ -146,7 +149,7 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
 def confirm_fresh(issue, tab, box, rnd, axis, name, run, workspace=None, machine=None):
     h = team_layout.Herdr(run, machine, workspace)
     try:
-        tab_id = h.find_tab(issue)
+        tab_id = h.find_tab(issue, box)
         a = next((x for x in h.agents(tab_id) if x.get("name") == name), None) if tab_id is not None else None
     except team_layout.TeamLayoutError as e:
         raise RestartFailed(f"herdr 呼叫失敗，無法確認 {identity(axis, rnd)} 是新 agent：{_plain(e)[:160]}") from e
