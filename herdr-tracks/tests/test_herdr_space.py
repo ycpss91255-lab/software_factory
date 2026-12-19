@@ -119,3 +119,25 @@ class InitSpaceTest(SpaceCase):
                 else:
                     self.assertIn("new-team", [s["label"] for s in self.spaces])
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "new-team")
+
+
+class DispatchMissingSpaceTest(SpaceCase):
+    def test_dispatch_never_falls_back_to_another_space(self):
+        complete_marker(self.ws, home=self.home)
+        cfg = Path(self.tmp, "config.toml")
+        cfg.write_text(CFG, encoding="utf-8")
+        argv = ["dispatch", "--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws,
+                "--cwd", self.tmp, "--state", os.path.join(self.tmp, "state.json")]
+        self.spaces.append({"workspace_id": "w8", "label": "project"})
+        for value in ("deleted", "project"):
+            with self.subTest(value=value):
+                self.configure(value)
+                with patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"), \
+                        patch.object(team_layout, "ensure_slot", side_effect=SystemExit("slot")) as slot, \
+                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    try:
+                        coordinator.main(argv, now=100)
+                    except SystemExit:
+                        pass
+                slot.assert_not_called()
+
