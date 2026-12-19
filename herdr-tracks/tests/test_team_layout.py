@@ -43,12 +43,12 @@ class Base(unittest.TestCase):
         r = self.fh.rects(tid)[0]
         return sorted((p for p in r if r[p]["x"] > 0), key=lambda p: r[p]["y"])
 
-    def assert_review_columns(self, slots):
+    def assert_review_columns(self, slots, extras=()):
         rects = self.fh.rects(self.tid())[0]
         self.assertCountEqual(rects, slots.values())
         half = self.fh.w // 2
         for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
-                         (half, ("builder", "tester"))):
+                         (half, ("builder", "tester") + extras)):
             column = sorted((p for p in rects if rects[p]["x"] == x), key=lambda p: rects[p]["y"])
             self.assertEqual(column, [slots[role] for role in roles])
             for pane in column:
@@ -109,15 +109,15 @@ class SplitOrderTest(Base):
         c = self.fh.split_calls()[0]
         self.assertAlmostEqual(float(c[c.index("--ratio") + 1]), 0.5)
 
-    def test_each_next_role_splits_previous_right_pane_down(self):
+    def test_each_next_role_splits_previous_pane_in_its_column(self):
         p = self.team()
         calls = self.fh.split_calls()
         self.assertEqual(len(calls), 4)
-        prev = p["lead"]
-        for c, role in zip(calls, RIGHT):
-            self.assertEqual(c[c.index("--pane") + 1], prev)
+        parents = ("lead", "builder", "lead", "reviewer-spec")
+        for c, role, parent in zip(calls, RIGHT, parents):
+            self.assertEqual(c[c.index("--pane") + 1], p[parent])
             self.assertEqual(c[c.index("--direction") + 1], "right" if role == "builder" else "down")
-            prev = p[role]
+        self.assert_review_columns(p)
 
     def test_all_splits_no_focus(self):
         self.team()
@@ -136,23 +136,30 @@ class SplitOrderTest(Base):
 
     def test_heights_roughly_equal(self):
         p = self.team()
-        hs = self.fh.heights(self.tid(), [p[x] for x in RIGHT])
-        self.assertLessEqual(max(hs) - min(hs), 2, hs)
+        for roles in (("lead", "reviewer-spec", "reviewer-standards"), ("builder", "tester")):
+            hs = self.fh.heights(self.tid(), [p[x] for x in roles])
+            self.assertLessEqual(max(hs) - min(hs), 2, hs)
+        self.assert_review_columns(p)
 
     def test_missing_middle_roles_keep_relative_order(self):
-        self.ens("lead")
+        lead = self.ens("lead")["pane_id"]
         a = self.ens("reviewer-standards")["pane_id"]
         b = self.ens("builder")["pane_id"]
         c = self.ens("reviewer-spec")["pane_id"]
-        self.assertEqual(self.order_by_y(self.tid()), [b, c, a])
+        rects = self.fh.rects(self.tid())[0]
+        left = sorted((q for q in rects if rects[q]["x"] == 0), key=lambda q: rects[q]["y"])
+        self.assertEqual(left, [lead, c, a])
+        self.assertEqual(self.order_by_y(self.tid()), [b])
         self.assertEqual(self.table()["column"], ["builder", "reviewer-spec", "reviewer-standards"])
 
-    def test_right_side_unlimited_with_extra_instances(self):
+    def test_right_side_fits_extra_instances_up_to_capacity(self):
         self.fh = FakeHerdr(width=400, height=64)
         p = self.team()
         extras = [self.ens("tester", instance=i)["pane_id"] for i in (2, 3)]
         order = self.order_by_y(self.tid())
-        self.assertEqual(order, [p[x] for x in RIGHT] + extras)
+        self.assertEqual(order, [p["builder"], p["tester"]] + extras)
+        p.update(zip(("tester#2", "tester#3"), extras))
+        self.assert_review_columns(p, ("tester#2", "tester#3"))
         self.assertEqual(self.table()["column"][-2:], ["tester#2", "tester#3"])
         hs = self.fh.heights(self.tid(), order)
         self.assertLessEqual(max(hs) - min(hs), 2, hs)
@@ -161,13 +168,16 @@ class SplitOrderTest(Base):
         self.fh = FakeHerdr(width=400, height=64)
         p = self.team()
         before = {x: self.fh.rects(self.tid())[0][p[x]]["y"] for x in RIGHT}
-        self.ens("tester", instance=2)
-        self.assertEqual(self.order_by_y(self.tid())[:4], [p[x] for x in RIGHT])
+        p["tester#2"] = self.ens("tester", instance=2)["pane_id"]
+        self.assert_review_columns(p, ("tester#2",))
+        self.assertEqual(self.table()["slots"], p)
+        for role in ("reviewer-spec", "reviewer-standards"):
+            self.assertEqual(self.fh.rects(self.tid())[0][p[role]]["y"], before[role])
         self.assertEqual(self.table()["slots"]["tester"], p["tester"])
         self.assertTrue(all(isinstance(v, int) for v in before.values()))
 
     def test_many_panes_warn_but_still_created(self):
-        self.fh = FakeHerdr(width=400, height=64)
+        self.fh = FakeHerdr(width=400, height=112)
         self.ens("lead")
         for r in RIGHT:
             self.ens(r)
@@ -180,6 +190,7 @@ class SplitOrderTest(Base):
         self.assertEqual(len(self.warns), 1)
         self.assertIn("9", self.warns[0])
         self.assertEqual(len(self.table()["column"]), 9)
+        self.assertEqual(len(self.order_by_y(self.tid())), 7)
 
     def test_warn_threshold_configurable(self):
         self.ens("lead")
@@ -200,33 +211,33 @@ class MinRowsTest(Base):
             p[f"{role}#{inst}" if inst > 1 else role] = self.ens(role, instance=inst)["pane_id"]
         return p
 
-    def test_pilot8_five_workers_in_54_rows_each_at_least_15_rows(self):
+    def test_pilot8_five_workers_in_54_rows_each_at_least_16_rows(self):
         p = self.pilot8()
         hs = self.fh.heights(self.tid(), self.workers(p))
-        self.assertGreaterEqual(min(hs), 15, hs)
+        self.assertGreaterEqual(min(hs), 16, hs)
+        self.assert_review_columns(p, ("tester#2",))
 
-    def test_more_workers_still_at_least_15_rows(self):
-        p = self.pilot8(extra=(("reviewer-final", 1), ("tester", 3)))
+    def test_more_workers_still_at_least_16_rows(self):
+        p = self.pilot8(height=80, extra=(("reviewer-final", 1), ("tester", 3)))
         hs = self.fh.heights(self.tid(), self.workers(p))
         self.assertEqual(len(hs), 7)
-        self.assertGreaterEqual(min(hs), 15, hs)
+        self.assertGreaterEqual(min(hs), 16, hs)
+        self.assert_review_columns(p, ("reviewer-final", "tester#2", "tester#3"))
 
-    def test_overflow_keeps_lead_full_height_and_width_and_workers_right_of_lead(self):
+    def test_five_workers_share_two_equal_columns_with_lead(self):
         p = self.pilot8()
         r = self.fh.rects(self.tid())[0]
-        self.assertEqual(r[p["lead"]], {"x": 0, "y": 0, "width": 480, "height": 54})
-        cols = sorted({r[q]["x"] for q in self.workers(p)})
-        self.assertGreater(len(cols), 1)
-        self.assertGreaterEqual(min(cols), 480)
-        ws = {r[q]["width"] for q in self.workers(p)}
-        self.assertLessEqual(max(ws) - min(ws), 1, ws)
-        self.assertEqual(sum(next(r[q]["width"] for q in self.workers(p) if r[q]["x"] == x) for x in cols), 960 - 480)
+        self.assert_review_columns(p, ("tester#2",))
+        self.assertEqual(r[p["lead"]]["y"], 0)
+        for x in (0, 480):
+            heights = [pane["height"] for pane in r.values() if pane["x"] == x]
+            self.assertEqual(sum(heights), 54)
+            self.assertLessEqual(max(heights) - min(heights), 2)
 
     def test_overflow_reading_order_follows_column_order(self):
         p = self.pilot8()
-        r = self.fh.rects(self.tid())[0]
-        order = sorted(self.workers(p), key=lambda q: (r[q]["y"], r[q]["x"]))
-        self.assertEqual(order, [self.table()["slots"][k] for k in self.table()["column"]])
+        self.assert_review_columns(p, ("tester#2",))
+        self.assertEqual(self.table()["slots"], p)
         self.assertEqual(self.table()["column"], list(RIGHT) + ["tester#2"])
 
     def test_overflow_restart_returns_to_same_place(self):
@@ -237,26 +248,51 @@ class MinRowsTest(Base):
         new = self.ens("reviewer-spec")["pane_id"]
         after = self.fh.rects(self.tid())[0]
         self.assertEqual(after[new], spots["reviewer-spec"])
+        self.assertEqual(after[new]["x"], 0)
         for k, q in p.items():
             if k != "reviewer-spec":
                 self.assertEqual(after[q], spots[k], k)
 
-    def test_capacity_boundary_heights_never_below_15(self):
+    def fill_to_capacity(self, height):
+        self.fh = FakeHerdr(width=960, height=height)
+        if height < 48:
+            self.ens("lead")
+            with self.assertRaises(tl.TeamLayoutError):
+                for role in ("builder", "reviewer-spec", "reviewer-standards"):
+                    self.ens(role)
+            return self.table()["slots"]
+        p = self.team(RIGHT + ("reviewer-final",))
+        for instance in range(2, height // 16):
+            p[f"tester#{instance}"] = self.ens("tester", instance=instance)["pane_id"]
+        self.assertEqual(len(self.order_by_y(self.tid())), height // 16)
+        return p
+
+    def test_capacity_boundary_heights_refuse_overflow_without_splitting(self):
         for height in range(16, 121):
             self._d.cleanup()
             self._d = tempfile.TemporaryDirectory()
             self.box = self._d.name
-            p = self.pilot8(height=height, extra=(("reviewer-final", 1), ("tester", 3), ("tester", 4)))
-            hs = self.fh.heights(self.tid(), self.workers(p))
-            self.assertGreaterEqual(min(hs), 15, (height, hs))
+            p = self.fill_to_capacity(height)
+            before = self.fh.rects(self.tid())[0]
+            self.assertCountEqual(before, p.values())
+            self.assertGreaterEqual(min(r["height"] for r in before.values()), 16, height)
+            n = len(self.fh.split_calls())
+            with self.assertRaises(tl.TeamLayoutError):
+                if height < 48:
+                    missing = next(k for k in ("builder", "reviewer-spec", "reviewer-standards") if k not in p)
+                    self.ens(missing)
+                else:
+                    self.ens("tester", instance=height // 16)
+            self.assertEqual(len(self.fh.split_calls()), n)
+            self.assertEqual(self.fh.rects(self.tid())[0], before)
 
     def test_every_worker_at_least_16_visible_rows(self):
         for height in range(16, 121):
             self._d.cleanup()
             self._d = tempfile.TemporaryDirectory()
             self.box = self._d.name
-            p = self.pilot8(height=height, extra=(("reviewer-final", 1), ("tester", 3), ("tester", 4)))
-            hs = self.fh.heights(self.tid(), self.workers(p))
+            p = self.fill_to_capacity(height)
+            hs = self.fh.heights(self.tid(), list(p.values()))
             self.assertGreaterEqual(min(hs), 16, (height, hs))
 
     def test_15_row_tab_refuses_without_split(self):
@@ -295,18 +331,25 @@ class MinRowsTest(Base):
         for k, q in p.items():
             self.fh.add_agent(names[k], q)
         tl.retire_slot("i7", "tester", self.box, run=self.fh)
+        p["tester"] = self.ens("tester")["pane_id"]
+        self.assert_review_columns(p, ("tester#2",))
+        for k in p:
+            if k != "tester":
+                self.assertEqual(self.table()["slots"][k], p[k])
+                self.assertIn((names[k], p[k]), [(a["name"], a["pane_id"]) for a in self.fh.agents])
+        self.fh.add_agent(names["tester"], p["tester"])
+        tl.retire_slot("i7", "builder", self.box, run=self.fh)
         n = len(self.fh.calls)
-        self.ens("tester")
+        self.ens("builder")
         self.assertTrue([c for c in self.fh.calls[n:] if c[:2] == ["pane", "swap"]])
         agents = {a["name"]: a["pane_id"] for a in self.fh.agents}
         slots = self.table()["slots"]
         for k in p:
-            if k != "tester":
+            if k != "builder":
                 self.assertEqual(agents[names[k]], p[k], k)
                 self.assertEqual(slots[k], p[k], k)
-        r = self.fh.rects(self.tid())[0]
-        order = sorted((q for q in slots.values() if q != slots["lead"]), key=lambda q: (r[q]["y"], r[q]["x"]))
-        self.assertEqual(order, [slots[k] for k in self.table()["column"]])
+        self.assert_review_columns(slots, ("tester#2",))
+        self.assertEqual(self.table()["column"], list(RIGHT) + ["tester#2"])
 
     def test_overflow_keeps_agents_alive(self):
         p = self.pilot8()
@@ -373,7 +416,11 @@ class RestartTest(Base):
         p = self.team()
         self.fh.kill_pane(p["reviewer-standards"])
         new = self.ens("reviewer-standards")
-        self.assertEqual(self.order_by_y(self.tid())[-1], new["pane_id"])
+        self.assertTrue(new["created"])
+        self.assertNotEqual(new["pane_id"], p["reviewer-standards"])
+        p["reviewer-standards"] = new["pane_id"]
+        self.assert_review_columns(p)
+        self.assertEqual(self.table()["slots"], p)
 
     def test_live_pane_reused_for_restart_in_same_pane(self):
         p = self.team()
