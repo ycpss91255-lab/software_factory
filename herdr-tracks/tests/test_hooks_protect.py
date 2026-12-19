@@ -18,6 +18,7 @@ class ProtectTests(unittest.TestCase):
             "herdr --machine m workspace create --label demo",
             "printf 'y\\n' | herdr workspace create --label demo",
             "printf 'y\\n' | script -qec 'herdr workspace create --label demo' /dev/null",
+            "printf 'y\\n' | script -qec'herdr workspace create --label demo' /dev/null",
         )
         env = dict(os.environ, HERDR_TRACKS_AGENT="1")
         env.pop("HERDR_TRACKS_ISSUE", None)
