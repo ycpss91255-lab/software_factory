@@ -262,7 +262,7 @@ class MinRowsTest(Base):
                     self.ens(role)
             return self.table()["slots"]
         p = self.team(RIGHT + ("reviewer-final",))
-        for instance in range(2, height // 16):
+        for instance in range(2, height // 16 - 1):
             p[f"tester#{instance}"] = self.ens("tester", instance=instance)["pane_id"]
         self.assertEqual(len(self.order_by_y(self.tid())), height // 16)
         return p
