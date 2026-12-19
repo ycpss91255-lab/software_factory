@@ -140,6 +140,22 @@ class WsHarnessTest(WsCase):
             "printf 'y\\n' | herdr workspace create --label demo",
             "printf 'y\\n' | script -qec 'herdr workspace create --label demo' /dev/null",
             "printf 'y\\n' | script -qec'herdr workspace create --label demo' /dev/null",
+            "herdr --session s workspace create",
+            "script --comm 'herdr workspace create --label demo' /dev/null",
+            r"herdr workspace create --label $'it\'s'",
+            "echo 'herdr workspace create' | bash",
+            "bash <<<'herdr workspace create'",
+            "ksh -c 'herdr workspace create'",
+            "setsid herdr workspace create",
+            "flock /tmp/demo.lock herdr workspace create",
+            "watch herdr workspace create",
+            "env -i herdr workspace create",
+            "# don't\nherdr workspace create",
+            "herdr workspace \\\ncreate",
+            "bash <<'EOF'\nherdr workspace create\nEOF",
+            "HeRdR WoRkSpAcE CrEaTe",
+            "herdr   workspace   create",
+            "herdr\tworkspace\tcreate",
         )
         env = {k: v for k, v in os.environ.items() if k not in ("HERDR_TRACKS_AGENT", "HERDR_TRACKS_ISSUE")}
         for path, key, tool in (
