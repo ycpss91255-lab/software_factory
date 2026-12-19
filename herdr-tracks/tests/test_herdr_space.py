@@ -11,7 +11,7 @@ from test_use_check_coordinator import CFG
 
 import coordinator
 import guided
-import team_layout
+import lead_run
 
 
 def setUpModule():
@@ -23,10 +23,19 @@ class SpaceCase(WsCase):
         super().setUp()
         self.record = Path(guided.settings_path(self.ws, "herdr_space"))
         self.spaces = [{"workspace_id": "w1", "label": "env"}, {"workspace_id": "w7", "label": "project"}]
+        self.tabs = []
         run = subprocess.run
 
         def fake_run(argv, *args, **kwargs):
             if isinstance(argv, list) and os.path.basename(argv[0]) == "herdr":
+                if argv[1] != "workspace":
+                    result = {}
+                    if argv[1:3] == ["tab", "list"]:
+                        result = {"tabs": []}
+                    if argv[1:3] == ["tab", "create"]:
+                        self.tabs.append(argv)
+                        result = {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
                 if argv[1:3] == ["workspace", "create"]:
                     label = argv[argv.index("--label") + 1]
                     created = {"workspace_id": "w9", "label": label}
@@ -44,20 +53,42 @@ class SpaceCase(WsCase):
         self.record.write_text(json.dumps({"key": "herdr_space", "value": value}), encoding="utf-8")
 
 
-class DispatchSpaceTest(SpaceCase):
-    def test_dispatch_routes_lead_to_configured_space(self):
-        self.configure("project")
+class DispatchCase(SpaceCase):
+    def setUp(self):
+        super().setUp()
         complete_marker(self.ws, home=self.home)
         cfg = Path(self.tmp, "config.toml")
         cfg.write_text(CFG, encoding="utf-8")
-        argv = ["dispatch", "--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws,
-                "--cwd", self.tmp, "--state", os.path.join(self.tmp, "state.json")]
-        with patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"), \
-                patch.object(team_layout, "ensure_slot", side_effect=SystemExit("slot")) as slot, \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            with self.assertRaisesRegex(SystemExit, "slot"):
-                coordinator.main(argv, now=100)
-        self.assertEqual(slot.call_args.kwargs["workspace"], "w7")
+        self.args = ["--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws, "--cwd", self.tmp]
+        self.err = self.enterContext(redirect_stderr(io.StringIO()))
+        self.out = self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"))
+
+    def dispatch(self):
+        return coordinator.main(["dispatch", *self.args, "--state", os.path.join(self.tmp, "state.json")], now=100)
+
+    def assert_workspace(self, workspace):
+        self.assertEqual(len(self.tabs), 1)
+        tab = self.tabs[0]
+        self.assertEqual(tab[tab.index("--label") + 1], "i7")
+        self.assertEqual(tab[tab.index("--workspace") + 1], workspace)
+
+
+class DispatchSpaceTest(DispatchCase):
+    def test_dispatch_routes_lead_to_configured_space(self):
+        self.configure("project")
+        self.assertEqual(self.dispatch(), 0, self.out.getvalue())
+        self.assert_workspace("w7")
+
+    def test_dispatch_warns_when_using_environment_space(self):
+        self.assertEqual(self.dispatch(), 0, self.out.getvalue())
+        self.assert_workspace("w1")
+        self.assertRegex(self.err.getvalue(), r"(?i)(warning|警告).*herdr space")
+
+    def test_lead_run_warns_before_starting_workflow(self):
+        lead_run.main(self.args, home=os.path.join(self.tmp, "untrusted"))
+        self.assertEqual(json.loads(self.out.getvalue())["reason"], "trust_folder")
+        self.assertRegex(self.err.getvalue(), r"(?i)(warning|警告).*herdr space")
 
 
 class SpaceGateTest(SpaceCase):
@@ -121,25 +152,14 @@ class InitSpaceTest(SpaceCase):
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "new-team")
 
 
-class DispatchMissingSpaceTest(SpaceCase):
+class DispatchMissingSpaceTest(DispatchCase):
     def test_dispatch_never_falls_back_to_another_space(self):
-        complete_marker(self.ws, home=self.home)
-        cfg = Path(self.tmp, "config.toml")
-        cfg.write_text(CFG, encoding="utf-8")
-        argv = ["dispatch", "--config", str(cfg), "--issue", "7", "--slug", "demo", "--ws", self.ws,
-                "--cwd", self.tmp, "--state", os.path.join(self.tmp, "state.json")]
         self.spaces.append({"workspace_id": "w8", "label": "project"})
         for value in ("deleted", "project"):
             with self.subTest(value=value):
                 self.configure(value)
-                with patch.dict(os.environ, HOME=self.home, HERDR_WORKSPACE_ID="w1"), \
-                        patch.object(team_layout, "ensure_slot", side_effect=SystemExit("slot")) as slot, \
-                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                    try:
-                        coordinator.main(argv, now=100)
-                    except SystemExit:
-                        pass
-                slot.assert_not_called()
+                self.assertEqual(self.dispatch(), 6)
+                self.assertEqual(self.tabs, [])
 
 
 class InitMissingDefaultSpaceTest(SpaceCase):
@@ -160,4 +180,3 @@ class InitMissingDefaultSpaceTest(SpaceCase):
                 else:
                     self.assertIn("demo_ws", labels)
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "demo_ws")
-
