@@ -41,7 +41,7 @@ GH_TOKEN=$(gh auth token --user '<user>') python3 -I <ws>/.herdr-tracks/app/tool
 python3 -I -m unittest discover -s tests -v
 ```
 
-預期：`Ran 19 tests ... OK`（`test_drive.py` 10 個、`test_preflight.py` 9 個）。只需 Python 3.11 以上（用到 `tomllib`），不需額外套件。
+確認 `Ran … tests` 顯示有執行測試、測試摘要以 `OK` 開頭，且指令結束碼為 `0`。只需 Python 3.11 以上（用到 `tomllib`），不需額外套件。
 
 ## 預檢
 
@@ -49,7 +49,11 @@ python3 -I -m unittest discover -s tests -v
 python3 -I .herdr-tracks/app/use/preflight.py <clone>/herdr-tracks/config.example.toml
 ```
 
-範例檔的 repo 是佔位字串 `owner/repo`，所以會有 1 項不通過（17/18）；換成真實 repo 後應全數通過。
+範例檔使用佔位值 `owner/repo` 和 `example-*` 帳號，預檢可能不通過。檢查項目和結果會隨設定與執行環境而變。請改用實際設定檔，依結束碼判讀：
+
+- `0`：全部通過，末行的通過數等於總數。
+- `1`：有項目未通過。依各個 `✗` 下方的 `→` 提示修正後重跑。
+- `2`：無法讀取設定檔，請檢查路徑、讀取權限與 TOML 格式。
 
 ## Windows 端對端
 
