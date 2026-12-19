@@ -139,6 +139,27 @@ class CliTest(unittest.TestCase):
         p = self.run_cli("issue", issue(seams_text=product))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_test_only_changes_require_user_approval(self):
+        original = (
+            "- 盤點（2026-12-17，`60ba569`）：`herdr-tracks/tests` 直接呼叫 `subprocess.run`／"
+            "`check_output`／`check_call` 134 處，其中 106 處、57 個檔案沒有 `timeout`。"
+            "例如 `test_wtlayout.py` 對暫存 bare repo 的 `git push`。\n"
+            "- 改經由同一個有逾時的 helper，逾時時結束整個 session 並指出指令"
+            "（做法可沿用 #669 的 `worktree-tools/tests/helpers.py`）。\n"
+            "- 斷言不變，不刪既有測試。"
+        )
+        table = "| 修改檔案 | 工作 |\n|---|---|\n| `pkg/Tests/unit/helpers.py` | 加上逾時 |"
+        for content in (original, table, "修改 test_wtlayout.py，尚未取得使用者核准。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+        for content in (original + "\n使用者核准：2026-12-19 明確要求只修改上述測試檔。",
+                        table + "\n| `pkg/run.py` | 加上逾時 |"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
