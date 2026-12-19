@@ -10,7 +10,7 @@ description: 以 herdr 平行開發 issue 的日常流程（研究→實作→re
 
 在 herdr pane 內驅動多個 agent（claude、codex、agy）平行處理 issue，所有進度記錄在 forge（GitHub）的 issue／PR。可在本機或 herdr 已存的 SSH 遠端機器上執行。
 
-程式與測試在 software_factory 的 `agent` 分支 `herdr-tracks/`（`use/` 日常流程、`shared/` 兩個 skill 共用、`init/` 屬於 tdd-workflow-init）：`use/herdr_drive.py`（驅動 agent）、`use/preflight.py`（預檢）、`use/roles.py`（角色分配）、`config.example.toml`、`tests/`。母 issue #85。
+程式與測試在 software_factory 的 `agent` 分支 `<clone>/herdr-tracks/`（`use/` 日常流程、`shared/` 兩個 skill 共用、`init/` 屬於 tdd-workflow-init）：`use/herdr_drive.py`（驅動 agent）、`use/preflight.py`（預檢）、`use/roles.py`（角色分配）、`config.example.toml`、`tests/`。母 issue #85。
 
 指令路徑（#624）：`<ws>/.herdr-tracks/app/…` 是 init 安裝在工作區的程式（`use/`、`gates/`、`shared/`、`tools/`、`hooks/`、`worktree-tools/scripts/`），從 `<ws>` 執行可寫成 `.herdr-tracks/app/…`；`<clone>/herdr-tracks/init/…` 是 software_factory clone 內的 init（clone 位置記錄在 `<ws>/.herdr-tracks/app/source.json`），init 一律從 clone 執行。程式產生的提示與任務文字已帶入實際路徑。
 

@@ -108,7 +108,7 @@ remote_home = "C:/Users/<user>"
 
 ## init 標記落後（#251）
 
-- `[init] outdated` 決定「標記的 `skill_version` 低於目前 `herdr-tracks/VERSION`」時 use 預檢怎麼處理：`"warn"`（**預設**，沒寫就是它）只在標準錯誤警告並放行，`"block"` 擋下並回結束碼 6。其他值是設定錯誤（結束碼 1），不會默默當成 warn。
+- `[init] outdated` 決定「標記的 `skill_version` 低於目前 `.herdr-tracks/app/VERSION`」時 use 預檢怎麼處理：`"warn"`（**預設**，沒寫就是它）只在標準錯誤警告並放行，`"block"` 擋下並回結束碼 6。其他值是設定錯誤（結束碼 1），不會默默當成 warn。
 - lead_run 與 coordinator dispatch 讀同一份 `--config`；範例見 `config.example.toml`。
 
 ## 沙箱（#280，上層 #154）

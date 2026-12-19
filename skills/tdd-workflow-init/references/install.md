@@ -9,7 +9,7 @@
 | `<ws>/.agents/skills/tdd-workflow-init/` | `<ws>/.claude/skills/tdd-workflow-init`（經資料夾連結） | `/tdd-workflow-init` | 一次性設定（第一次設定、設定缺項、預檢失敗） |
 | `<ws>/.agents/skills/tdd-workflow/` | `<ws>/.claude/skills/tdd-workflow`（經資料夾連結） | `/tdd-workflow` | 日常平行跑 issue（只預檢、不做設定） |
 
-兩個 skill 的 `version` 都等於 `herdr-tracks/VERSION`，由測試強制。
+兩個 skill 的 `version` 都等於 `<clone>/herdr-tracks/VERSION`，由測試強制。
 
 ## software_factory 本身（#648）
 
@@ -35,7 +35,7 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 ## 範圍
 
 - 不寫入 `~/.claude/`（skill、`settings.json`、hook 都不動）；全域殘留只由預檢提示，由使用者移除。
-- 必要的 hook（`gh_explicit_account.py`）由 repo 的 `.claude/settings.json` 提供（#402），不要加進全域 `~/.claude/settings.json`；全域也有註冊時預檢只警告，由使用者自行移除。其他 hook 範本（`herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
+- 必要的 hook（`gh_explicit_account.py`）由 repo 的 `.claude/settings.json` 提供（#402），不要加進全域 `~/.claude/settings.json`；全域也有註冊時預檢只警告，由使用者自行移除。其他 hook 範本（`<clone>/herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
 - 設定檔 `herdr-tracks.toml` 放在使用的專案內，只存帳號名稱，不存 token（見 tdd-workflow skill 的 `references/config.md`）。
 
 ## 安裝後確認
@@ -57,7 +57,7 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 
 ## init 框架與標記（#250）
 
-安裝後的一次性設定用 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：預設一次說明全部項目（寫入什麼、寫到哪、為何必要），需要的數值在同一輪回答（Enter 採用建議值），最後只問一次「全部套用？[y/N]」，只有 y 才寫入；輸入 `e` 改為逐項確認（#400）。逐項確認時先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
+安裝後的一次性設定用 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：使用者在終端機直接執行即進入互動模式：預設一次說明全部項目（寫入什麼、寫到哪、為何必要），需要的數值在同一輪回答（Enter 採用建議值），最後只問一次「全部套用？[y/N]」，只有 y 才寫入；輸入 `e` 改為逐項確認（#400）。逐項確認時先顯示計畫，逐項詢問（一般項目提示 `[Y/n/s]`，只按 Enter 等同 y；高風險同意如沙箱的 `agree-non-rootless` 由 `explicit_consent` 強制，必須親手輸入、Enter 不算），預覽將寫入的位置與內容，最後確認提示 `[Y/n]`（Enter 或 y 才寫入）；Enter 預設只在 TTY 生效；同意只能來自終端機輸入，agent 環境（`HERDR_TRACKS_AGENT`）拒絕，agent 只能跑 dry-run 看計畫，再請使用者自行執行。無 TTY 時只 dry-run 並列待回答清單（結束碼 3）。`--apply --yes` 只保留給非互動腳本（CI、自動化），agent 環境一律拒絕，政策也 deny agent 執行（缺 `--yes` 會被拒絕）；細節見 `init-settings.md` 的「init 互動模式（#275）」。結果記在 `<ws>/.herdr-tracks/init.json`，skill 版本取自 `<clone>/herdr-tracks/VERSION`。`<ws>` 不可在任何 git 工作樹內。註冊表介面、強制點與標記格式見 `init-settings.md`。
 
 ## 用 `init_launch.py` 準備 init 指令（#292）
 

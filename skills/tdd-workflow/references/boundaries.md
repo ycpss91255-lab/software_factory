@@ -1,6 +1,6 @@
 # 操作邊界：agent 可以做與禁止做的事（#161）
 
-範圍由一份政策檔定義：`herdr-tracks/policy.default.toml`（隨 skill 提供）。使用者可複製後修改，並在設定檔 `[policy] file = "<路徑>"` 指定。政策的**判定只有三種**；核准提示（`approvals.py`）再把未涵蓋的指令交給程式分類（#305，見下方「未涵蓋指令的程式分類」）：
+範圍由一份政策檔定義：`.herdr-tracks/app/policy.default.toml`（隨 skill 提供）。使用者可複製後修改，並在設定檔 `[policy] file = "<路徑>"` 指定。政策的**判定只有三種**；核准提示（`approvals.py`）再把未涵蓋的指令交給程式分類（#305，見下方「未涵蓋指令的程式分類」）：
 
 | 判定 | 意思 | 核准提示的處理 |
 |---|---|---|
@@ -8,7 +8,7 @@
 | deny | 明確禁止，附理由 | 拒絕（送 `esc`），agent 改用允許的寫法 |
 | uncovered | 政策沒涵蓋 | **不再一律上報**：只影響本 issue worktree 或 `<box>`、可還原、無對外寫入 → 自動放行並記錄；違反 contract 或非重大 → 拒絕（送 `esc`），理由指向允許的做法；只有固定的重大清單才上報 |
 
-被拒絕或未涵蓋時（#295）：**不要請人手動核准單一指令**。改用政策允許的寫法（例如推送用 `push_branch.py`、測試照原樣跑全套）；確實需要新規則時，在 blocked 回報引用理由，並指出政策檔（預設 `herdr-tracks/policy.default.toml`，或設定檔 `[policy] file`）要補哪一條。未涵蓋的理由訊息本身也會帶這段指引。
+被拒絕或未涵蓋時（#295）：**不要請人手動核准單一指令**。改用政策允許的寫法（例如推送用 `push_branch.py`、測試照原樣跑全套）；確實需要新規則時，在 blocked 回報引用理由，並指出政策檔（預設 `.herdr-tracks/app/policy.default.toml`，或設定檔 `[policy] file`）要補哪一條。未涵蓋的理由訊息本身也會帶這段指引。
 
 deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴格的一段。改動政策屬於決策，要記錄（#124）。
 
@@ -103,7 +103,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 
 ```python
 import policy
-pol = policy.load(path=None)                     # 預設讀 herdr-tracks/policy.default.toml
+pol = policy.load(path=None)                     # 預設讀 .herdr-tracks/app/policy.default.toml
 policy.decide_path(pol, path, "read"|"write", ctx)                 # -> (verdict, reason)
 policy.decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False)   # -> (verdict, reason)
 policy.decide_trust(pol, role, path, ctx)        # -> (verdict, reason)；角色可否寫入或移除該路徑的信任記錄（#180）

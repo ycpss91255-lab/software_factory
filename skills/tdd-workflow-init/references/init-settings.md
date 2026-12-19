@@ -134,7 +134,7 @@ init 的入口是 `python3 -I <clone>/herdr-tracks/init/init.py --ws <ws>`：逐
  "items": {"<name>": {"version": 1, "state": "done", "completed_at": "<ISO 時間>"}}}
 ```
 
-- `skill_version` 取自 `herdr-tracks/VERSION`；`init.compare_versions(a, b)` 以數字比較 X.Y.Z（供 #251 判斷版本落後；不是 X.Y.Z 回傳 None）。
+- `skill_version` 取自 `<clone>/herdr-tracks/VERSION`；`init.compare_versions(a, b)` 以數字比較 X.Y.Z（供 #251 判斷版本落後；不是 X.Y.Z 回傳 None）。
 - 未完成（missing、conflict）的項目 `completed_at` 為 null；已完成的項目沿用原完成時間，所以第二次執行不改檔。
 - 損毀（無法解析、頂層缺欄位或型別錯、schema 不符）時：`load_marker` 回傳 `status: corrupt` 且不含任何項目，**不當作已完成**；項目仍照 `check` 的實際結果判定；同意寫入時先備份為 `init.json.corrupt-<時間>` 再重建。個別壞掉的項目記錄丟棄並列在 `problems`。
 
@@ -175,7 +175,7 @@ lang = "en"        # "zh_TW"（預設，沒寫就是它）或 "en"
 
 - 只看設定檔（`init.py`／`guided.py`／`init_launch.py` 的 `--config`，沒給時看 `HERDR_TRACKS_CONFIG`），**不讀系統 locale**（`LANG`、`LC_ALL` 不影響）；沒有設定檔也是 `zh_TW`。其他值會在標準錯誤警告並改用 `zh_TW`。
 - 範圍：`init/` 全部、`shared/sandbox.py`、`shared/dockerenv.py`（沙箱預檢與 docker 守門的訊息）、`init_launch.py` 的輸出。按鍵字母（`[Y/n/s]`、`[y/n/s]`、`[Y/n]`、`/skip`、`agree-non-rootless`）、Enter 預設 y（#291）、結束碼、JSON 欄位名與旗標兩種語系都相同。
-- 字串放在語系檔 `herdr-tracks/init/i18n/zh_TW.toml` 與 `en.toml`（`en` 與 #292 的英文原文逐字相同），程式以鍵取字串（`shared/init_i18n.py` 的 `tr`）。兩份語系檔的鍵與佔位必須一致；萬一 `zh_TW` 缺鍵，該句退回英文並在標準錯誤警告。
+- 字串放在語系檔 `<clone>/herdr-tracks/init/i18n/zh_TW.toml` 與 `en.toml`（`en` 與 #292 的英文原文逐字相同），程式以鍵取字串（`shared/init_i18n.py` 的 `tr`）。兩份語系檔的鍵與佔位必須一致；萬一 `zh_TW` 缺鍵，該句退回英文並在標準錯誤警告。
 - 強制（測試）：`tests/test_init_i18n.py` 檢查兩份語系檔鍵與佔位一致、原始碼用到的鍵都存在；`tests/english_scope.py` 掃描範圍內的程式檔與 `en.toml`，中文只允許出現在 `zh_TW.toml`。繞過測試：程式檔寫中文字串、語系檔少一鍵或多一鍵，都會失敗。
 
 **互動模式與非互動旗標的差異：**
@@ -262,9 +262,9 @@ docker 沙箱啟用時，若 docker 不是 rootless（agent 容器背後是 root
 
 ## 沙箱映像 sandbox-image（#281）
 
-沙箱啟用時，agent 容器用的映像是「外包一層」：以使用者在 `[sandbox] base_image` 指定的映像為 `FROM`，只加 claude、codex、agy 三個 CLI（版本固定在 `herdr-tracks/sandbox/versions.toml`）。日後改用 base 的 `devel-agent` stage 是另一個 issue，不在此處理。
+沙箱啟用時，agent 容器用的映像是「外包一層」：以使用者在 `[sandbox] base_image` 指定的映像為 `FROM`，只加 claude、codex、agy 三個 CLI（版本固定在 `<clone>/herdr-tracks/sandbox/versions.toml`）。日後改用 base 的 `devel-agent` stage 是另一個 issue，不在此處理。
 
-- **內容**：`herdr-tracks/sandbox/Dockerfile.agent` 只有 `ARG BASE_IMAGE`、`FROM ${BASE_IMAGE}` 與 `COPY` 三個執行檔；不含 docker、ssh、憑證、token（程式會檢查 Dockerfile 結構：基底不是 `${BASE_IMAGE}`、裝 docker 或 ssh、複製憑證路徑、`ADD`、token 類 `ENV` 都拒絕）。三個執行檔由 host 端程式下載並驗 sha512，放進 daemon 看得到的固定路徑 `<ws>/.box/sandbox-image` 後建置（`--pull=false --network none`，唯一建置參數是 `BASE_IMAGE`，不含 token 或登入檔），建完清掉該目錄。只支援 linux-x64。
+- **內容**：`<clone>/herdr-tracks/sandbox/Dockerfile.agent` 只有 `ARG BASE_IMAGE`、`FROM ${BASE_IMAGE}` 與 `COPY` 三個執行檔；不含 docker、ssh、憑證、token（程式會檢查 Dockerfile 結構：基底不是 `${BASE_IMAGE}`、裝 docker 或 ssh、複製憑證路徑、`ADD`、token 類 `ENV` 都拒絕）。三個執行檔由 host 端程式下載並驗 sha512，放進 daemon 看得到的固定路徑 `<ws>/.box/sandbox-image` 後建置（`--pull=false --network none`，唯一建置參數是 `BASE_IMAGE`，不含 token 或登入檔），建完清掉該目錄。只支援 linux-x64。
 - **`versions.toml`**：每個 CLI 一段，`version`（`X.Y.Z`，不接受範圍或 latest）、`url`（https 且含版本）、`sha512`、`member`；少一個 CLI、未固定、雜湊格式錯都是錯誤。
 - **項目 `sandbox-image` v1**：`check` 唯讀，`docker image inspect` 檢查映像存在、標籤正確、版本相符：相符為 done，缺或落後（`outdated`）為 missing，標籤錯（有 `herdr-tracks.issue` 或沒有 `herdr-tracks.shared=1`）或 docker 查不到為 conflict；可重複執行，冪等（已相符不重建）。沒有 `--config`、沙箱未啟用、或 repo 沒有 devel stage（不適用）一律算 done，不呼叫 docker、不建置。
 - **同意與強制方式**：只在 init **互動模式**（TTY）使用者輸入 y 並於預覽確認後才建置，程式強制：項目是 `interactive_only`（`init.run` 對它永遠不 apply，除非 `interact` 傳入 `apply_only`，所以 `--apply --yes` 只會回報 `refused` 與原因）、`apply` 自己再檢查同意與互動標記與 agent 環境、`interact` 先於任何讀寫拒絕 agent 環境與非 TTY、項目是 `explicit_consent`（Enter 不算）。繞過測試涵蓋：無 TTY、agent 環境、帶旗標、直接呼叫 apply，預期都不建置並說明原因。

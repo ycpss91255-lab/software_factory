@@ -1,6 +1,6 @@
 # PR 品質閘門（#126）
 
-把「單一事件、最小單元、紅綠證據」這類標準變成可量測的指標，分三層。工具：`herdr-tracks/gates/pr_gates.py`，唯讀，不連 GitHub，輸入是一份 PR 快照 JSON。
+把「單一事件、最小單元、紅綠證據」這類標準變成可量測的指標，分三層。工具：`.herdr-tracks/app/gates/pr_gates.py`，唯讀，不連 GitHub，輸入是一份 PR 快照 JSON。
 
 ## 三層
 

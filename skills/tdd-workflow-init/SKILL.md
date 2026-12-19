@@ -8,7 +8,7 @@ description: tdd-workflow 的一次性設定：詢問並記錄目標 repo 路徑
 
 tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第一次設定、設定缺項或預檢要求重跑時使用；日常派工與執行在 `tdd-workflow`，這個 skill 不啟動任何 issue team。
 
-程式在 software_factory 的 `agent` 分支 `herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`init_sandbox_image.py` 沙箱映像項目、`init_agents_md.py` 目標 repo 的 AGENTS.md 項目、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`agents_md.py` AGENTS.md 判定、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#281、#287、#292、#333。
+程式在 software_factory 的 `agent` 分支 `<clone>/herdr-tracks/`：`init/`（`init.py` 框架與互動模式、`init_launch.py` 準備 init 指令、`init_items.py` 項目註冊表、`init_templates.py`、`init_sandbox_image.py` 沙箱映像項目、`init_agents_md.py` 目標 repo 的 AGENTS.md 項目、`guided.py` 引導式設定）；與 `tdd-workflow` 共用的 `shared/`（`init_contract.py` 標記格式與版本契約、`agents_md.py` AGENTS.md 判定、`policy.py`、`trust.py`、`wtlayout.py`）。issue #250、#252、#275、#281、#287、#292、#333。
 
 指令路徑（#624）：`<ws>/.herdr-tracks/app/…` 是 init 安裝在工作區的程式（`use/`、`gates/`、`shared/`、`tools/`、`hooks/`、`worktree-tools/scripts/`），從 `<ws>` 執行可寫成 `.herdr-tracks/app/…`；`<clone>/herdr-tracks/init/…` 是 software_factory clone 內的 init（clone 位置記錄在 `<ws>/.herdr-tracks/app/source.json`），init 一律從 clone 執行。程式產生的提示與任務文字已帶入實際路徑。
 
@@ -16,7 +16,7 @@ tdd-workflow（日常平行跑 issue 的流程）的一次性設定。只在第�
 
 - 同意只能來自使用者在終端機（TTY）的輸入。agent 只能跑不帶 `--apply` 的 dry-run 看計畫，再請使用者自行執行；`--apply --yes` 只給非互動腳本，agent 一律拒絕，政策也 deny（`policy.default.toml`）。
 - 只寫已同意的項目；已存在的檔不覆蓋；`<ws>` 不可在任何 git 工作樹內；不修改 `~/.claude/settings.json`、hook 或其他 skill。
-- 版本只由 init 寫入 `init.json`（`skill_version` 取自 `herdr-tracks/VERSION`）；`tdd-workflow` 只讀並在不一致時停下，請使用者回到這裡重跑（`[init] outdated = warn|block`）。
+- 版本只由 init 寫入 `init.json`（`skill_version` 取自 `<clone>/herdr-tracks/VERSION`）；`tdd-workflow` 只讀並在不一致時停下，請使用者回到這裡重跑（`[init] outdated = warn|block`）。
 
 ## 步驟
 

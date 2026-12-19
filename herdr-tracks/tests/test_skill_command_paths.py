@@ -6,13 +6,23 @@ import unittest
 
 from test_ws_tool_paths import install
 
+try:
+    from skill_prose_paths import prose_arguments
+except ModuleNotFoundError as exc:
+    if exc.name != "skill_prose_paths":
+        raise
+
+    def prose_arguments(text):
+        return []
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SKILLS = os.path.join(REPO, "skills")
 COMMAND = re.compile(r"\bpython3?(?:\.\d+)?(?:[\s\\]+-[A-Za-z]+)*[\s\\]+[\"']?([^\s\"'`|（）]+\.py)\b")
 
 
 def commands(text):
-    return [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in COMMAND.finditer(text)]
+    scripts = [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in COMMAND.finditer(text)]
+    return scripts + prose_arguments(text)
 
 
 def unresolved(text, ws):
@@ -61,6 +71,35 @@ class SkillCommandPathsTest(unittest.TestCase):
         for form, text in samples.items():
             with self.subTest(form=form):
                 self.assertEqual([script for _, script in unresolved(text, self.ws)], ["use/preflight.py"])
+
+    def test_prose_flags_report_only_unresolved_arguments(self):
+        trust = "herdr-tracks/shared/trust.py"
+        samples = {
+            "lead.md 行內程式碼": (
+                "- 清理時 `cleanup.py` 帶 `--trust-script herdr-tracks/shared/trust.py`"
+                "（以 trust 模組的實際位置解析，#373），移除該 worktree 的信任記錄；沒給 `--config` 就不帶。",
+                trust,
+            ),
+            "表格": ("| 清理 | --trust-script herdr-tracks/shared/trust.py |", trust),
+            "行內參數": ("預檢時帶 --script herdr-tracks/use/preflight.py。", "herdr-tracks/use/preflight.py"),
+        }
+        for form, (text, script) in samples.items():
+            with self.subTest(form=form):
+                source = f"原始碼位於 `{script}`。"
+                installed = text.replace("herdr-tracks/", ".herdr-tracks/app/")
+                self.assertEqual(unresolved("\n".join((source, text, installed)), self.ws), [(2, script)])
+
+    def test_prose_flags_in_code_block_and_equals_form_are_found(self):
+        script = "herdr-tracks/shared/trust.py"
+        samples = {
+            "程式碼區塊": f"```\ncleanup.py --trust-script {script}\n```",
+            "等號": f"清理時帶 `--trust-script={script}`。",
+            "表格內的行內程式碼": f"| 清理 | `--trust-script {script}` |",
+        }
+        for form, text in samples.items():
+            with self.subTest(form=form):
+                found = [s for _, s in unresolved(text, self.ws)]
+                self.assertEqual(found, [script])
 
     def test_paths_outside_use_and_missing_files_are_found(self):
         for script in ("shared/policy.py", "herdr-tracks/use/preflight.py", "herdr-tracks\\shared\\trust.py",
