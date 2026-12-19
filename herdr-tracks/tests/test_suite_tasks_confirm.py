@@ -11,6 +11,10 @@ def make_runner():
 
 
 class SuiteTasksConfirmTest(unittest.TestCase):
+    def test_acceptance_task_gives_the_record_line_the_gate_accepts(self):
+        task = make_runner().review_task("tester", 12)
+        self.assertTrue("完整測試通過：test --all (exit 0)" in task, "驗收任務沒有給出合併閘門認得的紀錄行")
+
     def test_non_acceptance_tasks_only_give_the_partial_run_command(self):
         runner = make_runner()
         local = {
