@@ -141,3 +141,23 @@ class DispatchMissingSpaceTest(SpaceCase):
                         pass
                 slot.assert_not_called()
 
+
+class InitMissingDefaultSpaceTest(SpaceCase):
+    def test_default_space_absent_is_created_only_after_confirmation(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        items = [it for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+        for consent in ("n", "y"):
+            with self.subTest(consent=consent):
+                out = io.StringIO()
+                guided.session(self.ws, FakeTTY(f"\n{consent}\ny\n"), out, home=self.home, items=items, env={})
+                self.assertRegex(out.getvalue().lower(), r"creat|建立")
+                labels = [s["label"] for s in self.spaces]
+                if consent == "n":
+                    self.assertFalse(self.record.exists())
+                    self.assertNotIn("demo_ws", labels)
+                else:
+                    self.assertIn("demo_ws", labels)
+                    self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "demo_ws")
+
