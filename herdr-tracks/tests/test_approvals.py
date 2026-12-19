@@ -12,6 +12,7 @@ import _paths  # noqa: F401
 import approvals  # noqa: E402
 import herdr_drive  # noqa: E402
 import policy  # noqa: E402
+from test_send_input_prompt import SEND_INPUT  # noqa: E402
 
 CTX = {"worktree": "/w/demo_ws/.worktree/feat-1-x", "box": "/w/demo_ws/.box", "ws": "/w/demo_ws",
        "skill": "/s/skill", "config_dir": "/c"}
@@ -141,6 +142,12 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(len(e), 1)
         self.assertEqual((e[0]["role"], e[0]["action"], e[0]["verdict"]), ("builder", "approved", "allow"))
         self.assertEqual(e[0]["ts"], "2026-12-04T01:02:03Z")
+
+    def test_terminal_input_rejected_with_noninteractive_alternative(self):
+        res, h = self.run_handle(SEND_INPUT, role="test_writer")
+        self.assertEqual(res["action"], "rejected")
+        self.assertEqual(h.keys(), [("p9", "esc")])
+        self.assertRegex(res["basis"], r"git add\s+(?!-)[^\s]+|git commit\s+-(?:m|F)\b")
 
     def test_denied_command_sends_esc_not_y(self):
         res, h = self.run_handle(CODEX_SCREEN.format(cmd="git push origin agent"))
