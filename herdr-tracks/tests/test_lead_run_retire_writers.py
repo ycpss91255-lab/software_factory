@@ -64,6 +64,14 @@ class Base(unittest.TestCase):
         tid = next(iter(self.fh.tabs))
         return set(self.fh._leaves(self.fh.tabs[tid]["root"]))
 
+    def assert_review_positions(self):
+        slots = self.table()["slots"]
+        rects = self.fh.rects(next(iter(self.fh.tabs)))[0]
+        for key, pane in slots.items():
+            expected = 0 if key in ("lead", "reviewer-spec", "reviewer-standards") else 92
+            self.assertEqual(rects[pane]["x"], expected, key)
+            self.assertGreaterEqual(rects[pane]["height"], 16, key)
+
     def seed(self, keys):
         for k in keys:
             role, inst = tl.split_key(k)
@@ -113,7 +121,9 @@ class FreshChainTest(Base):
 
 class ResumeTest(Base):
     def test_pilot_a_rerun_retires_leftover_writers_before_reviewer_standards(self):
+        self.fh.h = 80
         self.seed(("tester#2", "tester#3", "builder", "tester#4", "tester#5", "reviewer-spec"))
+        self.assert_review_positions()
         rr.update_state(self.box, 7, writer_cycle=2, writers_done=2)
         r = self.runner()
         res = r.verify(7)
@@ -123,7 +133,9 @@ class ResumeTest(Base):
         self.assertFalse(set(WRITERS) & set(self.drive.slots_at["i7-codex-builder"]))
 
     def test_pilot_b_rerun_retires_cycle_one_writers_before_the_next_writer(self):
+        self.fh.h = 64
         self.seed(("tester#2", "tester#3", "builder", "reviewer-spec", "reviewer-standards", "tester"))
+        self.assert_review_positions()
         rr.update_state(self.box, 7, writer_cycle=2, writers_done=1)
         r = self.runner()
         res = r.verify(7)
@@ -133,7 +145,9 @@ class ResumeTest(Base):
         self.assertNotIn("tester#3", self.drive.slots_at["i7-codex-test-writer-r3"])
 
     def test_pilot_b_rerun_with_a_pending_fix_retires_finished_writers_before_the_builder(self):
+        self.fh.h = 64
         self.seed(("tester#2", "tester#3", "builder", "reviewer-spec", "reviewer-standards", "tester"))
+        self.assert_review_positions()
         rounds = {"1": {"pr": 12, "head": "abc", "verdict": {"review": "return", "feedback": "補相鄰字串字面值"},
                         "fix": {"feedback": "補相鄰字串字面值", "done": False}}}
         rr.update_state(self.box, 7, writer_cycle=2, writers_done=1, rounds=rounds)
@@ -192,8 +206,10 @@ class ReviewPanesTest(Base):
             self.assertEqual(self.table()["slots"][k], before[k])
             self.assertIn(before[k], self.live())
 
-    def test_pilot_c_184x54_rerun_creates_both_cycle_three_writers(self):
+    def test_pilot_c_184x64_rerun_creates_both_cycle_three_writers(self):
+        self.fh.h = 64
         names = self.seed_round(("builder",) + REVIEW + ("tester#6",), 2)
+        self.assert_review_positions()
         self.assertEqual(self.table()["column"],
                          ["builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final", "tester#6"])
         before = dict(self.table()["slots"])
@@ -222,7 +238,9 @@ class ReviewPanesTest(Base):
         self.keeps_lead_and_builder(before)
 
     def test_bypass_blocked_reviewer_is_not_closed_and_is_logged(self):
+        self.fh.h = 64
         names = self.seed_round(("builder",) + REVIEW + ("tester#6",), 2)
+        self.assert_review_positions()
         pane = self.table()["slots"]["reviewer-spec"]
         next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
         rr.update_state(self.box, 7, writer_cycle=3, writers_done=2, rounds=self.pending_round(2, names))

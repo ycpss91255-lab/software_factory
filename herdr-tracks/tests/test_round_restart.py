@@ -114,9 +114,14 @@ class StartRoundTest(unittest.TestCase):
             t.launch(role, nm)
         tab = t.table()
         self.assertEqual(tab["column"], ORDER)
-        ys = [t.fh.rects(tid)[0][tab["slots"][k]]["y"] for k in ORDER]
-        self.assertEqual(ys, sorted(ys))
-        self.assertEqual(len(set(ys)), 4)
+        rects = t.fh.rects(tid)[0]
+        for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
+                         (t.fh.w // 2, ("builder", "tester"))):
+            panes = [rects[tab["slots"][role]] for role in roles]
+            self.assertEqual([p["x"] for p in panes], [x] * len(roles))
+            ys = [p["y"] for p in panes]
+            self.assertEqual(ys, sorted(ys))
+            self.assertEqual(len(set(ys)), len(roles))
         self.assertEqual(t.live(), sorted(["i7-claude-lead", "i7-codex-builder", "i7-claude-tester-r2",
                                            "i7-claude-review-spec-r2", "i7-claude-review-standards-r2"]))
 

@@ -28,11 +28,11 @@ class ExistingTeamRebalanceTest(unittest.TestCase):
         self._d = tempfile.TemporaryDirectory()
         self.addCleanup(self._d.cleanup)
         self.box = self._d.name
-        self.fh = FakeHerdr(width=184, height=54)
-        with mock.patch.object(tl, "MIN_COLS", 40):
-            tl.ensure_slot("i7", "lead", self.box, run=self.fh)
-            for role, inst in SIX:
-                tl.ensure_slot("i7", role, self.box, instance=inst, run=self.fh, warn=lambda m: None)
+        self.fh = FakeHerdr(width=184, height=64)
+        lead = tl.ensure_slot("i7", "lead", self.box, run=self.fh)["pane_id"]
+        for role, inst in SIX:
+            tl.ensure_slot("i7", role, self.box, instance=inst, run=self.fh, warn=lambda m: None)
+        tl.Herdr(run=self.fh).resize(lead, "right", 0.25)
 
     def widths(self):
         t = tl.load_table(self.box, 7)[0]
@@ -53,7 +53,9 @@ class ExistingTeamRebalanceTest(unittest.TestCase):
         workers, lead = self.widths()
         self.assertGreaterEqual(min(workers), 60, workers)
         self.assertGreaterEqual(lead, 40)
-        self.assertLess(tl.load_table(self.box, 7)[0]["ratio"], 0.5)
+        self.assertEqual(lead, 92)
+        self.assertEqual(workers, [92] * 6)
+        self.assertEqual(tl.load_table(self.box, 7)[0]["ratio"], 0.5)
 
     def test_bypass_rebalance_never_splits_closes_or_starts_anything(self):
         before = sorted(self.fh._leaves(self.fh.tabs[next(iter(self.fh.tabs))]["root"]))
