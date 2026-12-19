@@ -275,6 +275,20 @@ class InitEntrySpaceTest(SpaceCase):
                 self.assertFalse(self.record.exists())
                 self.assertRegex(out.getvalue(), INIT_TAB_HINT)
 
+    def test_per_item_init_flow_alone_does_not_create_space_for_claude(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        out = io.StringIO()
+        try:
+            init.interact(self.ws, FakeTTY("\ny\ny\n"), out, home=self.home, only=space_item_names(),
+                          env={"CLAUDECODE": "1"})
+        except (guided.AgentRefused, guided.NotInteractive) as exc:
+            out.write(str(exc))
+        self.assertFalse([c for c in self.workspace_commands if c[0] == "create"])
+        self.assertFalse(self.record.exists())
+        self.assertRegex(out.getvalue(), INIT_TAB_HINT)
+
 
 class DispatchMissingSpaceTest(DispatchCase):
     def test_dispatch_never_falls_back_to_another_space(self):
