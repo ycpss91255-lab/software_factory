@@ -14,3 +14,14 @@ class InteractiveAddRolesTest(unittest.TestCase):
                     verdict, reason = policy.decide_command(pol, role, cmd, CTX)
                     self.assertEqual(verdict, "deny")
                     self.assertRegex(reason, r"git add\s+(?!-)\S+")
+
+
+class InteractiveCommitRolesTest(unittest.TestCase):
+    def test_interactive_commit_denied_for_admin_and_supervisor(self):
+        pol = policy.load()
+        for role in ("admin", "supervisor"):
+            for cmd in ("git commit", "git commit -a"):
+                with self.subTest(role=role, cmd=cmd):
+                    verdict, reason = policy.decide_command(pol, role, cmd, CTX)
+                    self.assertEqual(verdict, "deny")
+                    self.assertRegex(reason, r"git commit\s+-(?:m|F)\b")
