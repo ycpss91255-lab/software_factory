@@ -47,3 +47,8 @@ class SuiteVerifierTest(unittest.TestCase):
         self.assertIn("a" * 40, final)
         self.assertIn("--replay", final)
         self.assertTrue(any("unittest discover" in line and " -p " not in line for line in final.splitlines()))
+
+    def test_ci_replaces_all_local_full_suite_runs(self):
+        assignments = tasks("full-suite")
+        self.check_partial(assignments)
+        self.assertTrue("CI" in assignments["final"], "最後把關沒有交代由 CI 驗證")
