@@ -548,6 +548,14 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         order.insert(plan_insert(order, key), key)
     target = role_columns(order)
     lead = t["slots"][LEAD]
+    if key == LEAD and herdr_space.box_code(box) and any(
+            a.get("pane_id") == lead and a.get("workspace_id") == workspace
+            and a.get("name") == f"i{n}-claude-lead" for a in h.agents(tab_id)):
+        replacement = h.split(lead, "down", DEFAULT_RATIO, cwd, env)
+        h.close(lead)
+        t["slots"][LEAD] = lead = replacement
+        save_table(box, n, t)
+        created = True
     rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
     tab_h = max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
     tab_w = _tab_width(rects)
