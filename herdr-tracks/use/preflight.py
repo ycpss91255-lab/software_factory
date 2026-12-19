@@ -133,8 +133,10 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
         writer = "final_reviewer"
     elif accounts.get("test_writer") and accounts.get("acceptance"):
         writer = "acceptance"
+    reason = ""
     if role == writer and not f.get("full_suite_ci_check", "").strip():
         need = max(need, "WRITE", key=PERM_RANK.__getitem__)
+        reason = "，此帳號負責寫入 full-suite 提交狀態"
     rc, out, _ = gh(["repo", "view", repo, "--json", "viewerPermission"])
     data = _json(out) if rc == 0 else None
     perm = data.get("viewerPermission") if isinstance(data, dict) else None
@@ -142,7 +144,7 @@ def check_permissions(add, role, acct, f, gh, prefix=""):
         add(False, f"{prefix}權限 {role}={acct}", "無法查詢", f"確認 {acct} 可存取 {repo}（需 ≥{need}）且 token 有 repo scope")
     else:
         add(PERM_RANK.get(perm, 0) >= PERM_RANK[need], f"{prefix}權限 {role}={acct}", f"{perm}（需要 ≥{need}）",
-            f"請 owner 把 {acct} 加為 {repo} 的 collaborator，權限 {need} 以上")
+            f"請 owner 把 {acct} 加為 {repo} 的 collaborator，權限 {need} 以上{reason}")
     rc, out, _ = gh(["api", "-i", f"repos/{repo}"])
     scopes = _scopes(out) if rc == 0 else None
     if scopes is None:
