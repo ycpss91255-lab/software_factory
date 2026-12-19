@@ -393,6 +393,14 @@ def shell_command(words):
     return None
 
 
+def mentions_space_creation(command):
+    text = re.sub(r"\\\r?\n", "", command).lower()
+    for candidate in (text, re.sub(r"""['"\\]""", "", text)):
+        if "herdr" in candidate and re.search(r"\bworkspace\s+create\b", candidate):
+            return True
+    return False
+
+
 def creates_space(words, depth=0):
     inner = shell_command(words)
     if inner and depth < 12:
@@ -678,6 +686,8 @@ def _compound_deny(pol, role, segs):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
+    if mentions_space_creation(cmd):
+        return "deny", SPACE_CONSENT
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}

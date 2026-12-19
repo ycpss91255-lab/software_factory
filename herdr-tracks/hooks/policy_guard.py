@@ -8,7 +8,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
-from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, shell_command
+from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
@@ -195,6 +195,8 @@ def _pr_args(args):
 
 
 def _decide(command, depth, *, space_only=False):
+    if mentions_space_creation(command):
+        return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
         return "deny", "Shell 指令巢狀層數超過檢查上限"
     try:
