@@ -127,6 +127,14 @@ def _scopes(text):
 def check_permissions(add, role, acct, f, gh, prefix=""):
     repo = f["repo"]
     need = f.get("min_permission", {}).get(role) or DEFAULT_MIN.get(role, "READ")
+    accounts = f.get("accounts", {})
+    writer = "tester"
+    if accounts.get("final_reviewer"):
+        writer = "final_reviewer"
+    elif accounts.get("test_writer") and accounts.get("acceptance"):
+        writer = "acceptance"
+    if role == writer and not f.get("full_suite_ci_check", "").strip():
+        need = max(need, "WRITE", key=PERM_RANK.__getitem__)
     rc, out, _ = gh(["repo", "view", repo, "--json", "viewerPermission"])
     data = _json(out) if rc == 0 else None
     perm = data.get("viewerPermission") if isinstance(data, dict) else None
