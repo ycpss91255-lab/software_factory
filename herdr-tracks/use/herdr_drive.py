@@ -133,7 +133,7 @@ def herdr_code(text):
 def classify_block(text):
     text = strip_input_box(text)
     p = parse_prompt(text)
-    if p and p["type"] in ("command", "edit"):
+    if p and p["type"] in ("command", "edit", "terminal_input"):
         return {"reason": "approval_prompt", "hint": APPROVAL_HINT}
     if p and p["type"] == "read_outside":
         return {"reason": "outside_cwd", "hint": dict((r, h) for r, _, h in BLOCK_RULES)["outside_cwd"]}
