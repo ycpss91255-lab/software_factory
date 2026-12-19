@@ -8,6 +8,7 @@ import subprocess
 import approvals
 import herdr_drive
 import herdr_space
+import team_layout
 
 STUCK_STATE = "疑似卡住"
 APPROVAL_STATE = "疑似卡住（核准提示）"
@@ -110,7 +111,12 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
         agents = {}
         for a in listed:
             name = a.get("name") or ""
-            if not name.startswith(herdr_space.prefix(herdr_space.code_for(ws) or herdr_space.box_code(box), n)) or not a.get("pane_id"):
+            if not a.get("pane_id"):
+                continue
+            if herdr_space.code_for(ws) or herdr_space.box_code(box):
+                if not team_layout.registered(box or os.path.join(ws, ".box"), n, a):
+                    continue
+            elif not name.startswith(f"i{n}-"):
                 continue
             try:
                 rc, text = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "visible"]))
