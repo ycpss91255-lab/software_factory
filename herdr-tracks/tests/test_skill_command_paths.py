@@ -6,13 +6,23 @@ import unittest
 
 from test_ws_tool_paths import install
 
+try:
+    from skill_prose_paths import prose_arguments
+except ModuleNotFoundError as exc:
+    if exc.name != "skill_prose_paths":
+        raise
+
+    def prose_arguments(text):
+        return []
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SKILLS = os.path.join(REPO, "skills")
 COMMAND = re.compile(r"\bpython3?(?:\.\d+)?(?:[\s\\]+-[A-Za-z]+)*[\s\\]+[\"']?([^\s\"'`|（）]+\.py)\b")
 
 
 def commands(text):
-    return [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in COMMAND.finditer(text)]
+    scripts = [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in COMMAND.finditer(text)]
+    return scripts + prose_arguments(text)
 
 
 def unresolved(text, ws):
