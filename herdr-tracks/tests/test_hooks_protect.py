@@ -1,11 +1,52 @@
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 HOOK = Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py"
 
 
 class ProtectTests(unittest.TestCase):
+    def test_workspace_creation_requires_user_consent_for_all_agents(self):
+        commands = (
+            "herdr workspace create --label demo",
+            """herdr 'workspace' "create" --label demo""",
+            "bash -c 'herdr workspace create --label demo'",
+            "herdr --machine m workspace create --label demo",
+            "printf 'y\\n' | herdr workspace create --label demo",
+            "printf 'y\\n' | script -qec 'herdr workspace create --label demo' /dev/null",
+        )
+        env = dict(os.environ, HERDR_TRACKS_AGENT="1")
+        env.pop("HERDR_TRACKS_ISSUE", None)
+        for issue in (None, "690"):
+            if issue:
+                env["HERDR_TRACKS_ISSUE"] = issue
+            for command in commands:
+                with self.subTest(issue=issue, command=command):
+                    event = {"tool_name": "Bash", "tool_input": {"command": command}}
+                    result = subprocess.run([sys.executable, "-I", str(HOOK)], env=env,
+                                            input=json.dumps(event), text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertRegex(result.stderr, r"(?i)space.*(使用者同意|user consent)")
+
+    def test_workspace_creation_denied_for_agent_without_pane_marker(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_TRACKS_", "CODEX_", "CLAUDE"))}
+        env["CLAUDECODE"] = "1"
+
+        def run_hook(command):
+            event = {"tool_name": "Bash", "tool_input": {"command": command}}
+            return subprocess.run([sys.executable, "-I", str(HOOK)], env=env,
+                                  input=json.dumps(event), text=True, capture_output=True)
+
+        listed = run_hook("herdr workspace list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        created = run_hook("herdr workspace create --label demo")
+        self.assertEqual(created.returncode, 2, created.stderr)
+        self.assertRegex(created.stderr, r"(?i)space.*(使用者同意|user consent)")
+
     def assert_verdicts(self, expected, commands):
         self.assertTrue(HOOK.is_file(), "保護 hook 尚未提供 decide(command)")
         spec = importlib.util.spec_from_file_location("policy_guard", HOOK)
