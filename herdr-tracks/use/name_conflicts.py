@@ -35,11 +35,16 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
         agents = h.call("agent", "list")["agents"]
         panes = h.call("pane", "list", *h._ws())["panes"]
         if not caller and not dispatch and slots:
+            current_pane = os.environ.get("HERDR_PANE_ID")
+            coordinators = {p["pane_id"]: p.get("cwd") for p in panes
+                            if p.get("pane_id") and p.get("label") == coord
+                            and p.get("workspace_id", workspace) == workspace}
             src = os.path.join(os.path.dirname(box), "src")
-            candidates = {p["pane_id"] for p in panes if p.get("pane_id") and p.get("label") == coord
-                          and p.get("workspace_id", workspace) == workspace and p.get("cwd") == src}
-            if len(candidates) == 1:
-                caller = allowed[coord] = candidates.pop()
+            candidates = [pane for pane, cwd in coordinators.items() if cwd == src]
+            if current_pane in coordinators and os.environ.get("HERDR_WORKSPACE_ID", workspace) == workspace:
+                caller = allowed[coord] = current_pane
+            elif len(candidates) == 1:
+                caller = allowed[coord] = candidates[0]
         for row in agents:
             name, pane = row.get("name"), row.get("pane_id")
             if name not in expected:
