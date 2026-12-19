@@ -807,7 +807,7 @@ class Runner:
         evidence = self._chain_evidence() if self.writes_red() else self._evidence()
         cycle = self.ctx.get("writer_cycle", 1)
         if self.writes_red() and cycle > 1:
-            body += (f"\n\n你先前回報測試有誤；寫測試的 tester 已處理（第 {cycle} 輪測試，結論見 issue 的交接留言）。"
+            body += (f"\n\n寫測試的 tester 已處理第 {cycle} 輪測試，結論見 issue 的交接留言。"
                      "重新讀取分支上的紅燈 commit 後繼續；"
                      + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
@@ -915,6 +915,8 @@ class Runner:
             head += "\n依 issue 的 Test seams 寫測試。"
         if feedback:
             head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+        if self.ctx.get("cap"):
+            head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
         task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
@@ -1069,6 +1071,31 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
+    def record_cap(self, feedback):
+        if self.ctx["pr"]:
+            round_restart.update_state(self.box, self.n, cap={
+                "pr": self.ctx["pr"], "feedback": feedback,
+                "decision": round_restart.decision_key(self.owner_decisions())})
+
+    def resume_cap(self, state, pr):
+        cap = state.get("cap")
+        if not cap or cap["pr"] != pr["number"]:
+            return
+        key = round_restart.decision_key(self.owner_decisions())
+        if key and key != cap["decision"] and not state.get("tests_wrong_hold"):
+            head = pr.get("headRefOid")
+            if not head:
+                self._hold("修正前無法確認 PR head", "coordinator_decision")
+                return
+            cap.update(decision=key, head=head, done=False)
+            changes = {}
+            if self.writes_red():
+                cycle = state.get("writer_cycle", 1) + 1
+                changes.update(writer_cycle=cycle, writer_base=cycle, writer_feedback=None)
+            round_restart.update_state(self.box, self.n, cap=cap, **changes)
+        if "head" in cap:
+            self.ctx["cap"] = cap
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
@@ -1089,6 +1116,7 @@ class Runner:
                                          "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
                                          f"或關閉本 issue 後另開（另開前用 python3 -I {_tool('gates/body_lint.py')} issue <內文檔> 檢查）。",
                                          "options": None, "recommendation": None}}
+            cap = self.ctx.get("cap")
             if self.writes_red():
                 self.reopen_writers()
             done = None
@@ -1098,17 +1126,24 @@ class Runner:
                 if isinstance(done, int):
                     self.retire_writers(done)
             rewrote = False
-            if self.writes_red() and not self.ctx.get("tests_written") and (not self.ctx["built"] or isinstance(done, int)):
+            if self.writes_red() and not self.ctx.get("tests_written") and (
+                    not self.ctx["built"] or isinstance(done, int) or cap):
                 rewrote = self.ctx["built"]
                 self.ensure_worktree()
                 self._writers(self.ctx.get("writer_cycle", 1), self.writer_feedback())
                 if self.ctx["blocker"]:
                     return self._held()
-            if not self.ctx["built"]:
+            if cap and not cap["done"]:
+                self._builder(cap["feedback"])
+                if self.ctx["blocker"]:
+                    return self._held()
+                cap.update(done=True)
+                round_restart.update_state(self.box, self.n, cap=cap)
+            elif not self.ctx["built"]:
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
-            if rewrote and not self._fix_pending():
+            elif rewrote and not self._fix_pending():
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
@@ -1123,6 +1158,13 @@ class Runner:
                 binding, bad = self._binding()
             except lead_io.GhError as e:
                 return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
+            if cap:
+                head = (binding or {}).get("head_sha")
+                if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
+                    return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
+                                      f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
+                round_restart.update_state(self.box, self.n, cap=None)
+                self.ctx.pop("cap")
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
             try:
@@ -1589,13 +1631,15 @@ class Runner:
             self.closed_unmerged = True
             return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
-        rounds = round_restart.read_state(self.box, self.n).get("rounds")
+        state = round_restart.read_state(self.box, self.n)
+        rounds = state.get("rounds")
         built = built or any(isinstance(rec, dict) and rec.get("pr") == n
                              for rec in (rounds.values() if isinstance(rounds, dict) else ()))
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
-        if not built:
+        self.resume_cap(state, pr)
+        if not built and not self.ctx.get("cap"):
             return {"stage": "start"}
         self.ctx.update(pr=n, built=True, round=self.fix_rounds())
         return {"stage": "verify"}
@@ -1689,6 +1733,7 @@ class Runner:
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
+        io.record_cap = self.record_cap
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
         io.decision_authors = sorted(self.trusted_authors())
