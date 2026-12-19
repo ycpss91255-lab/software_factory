@@ -6,8 +6,8 @@
 
 ## 派工與監控
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
-- `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `i<n>-claude-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
-- `coordinator.watch(n, run)`：以 `herdr agent wait` 監控 lead。
+- `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `<代號>-i<n>-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
+- `coordinator.watch(n, run, box=…)` 以 `herdr agent wait` 監控本區 lead。派工時狀態表會記下該 issue 的暫存目錄。`watch`、`status --refresh` 與 `sweep` 可用 `--ws` 或 `--box` 指定工作區，省略時沿用派工記錄。舊狀態若無記錄，可從 `.box` 內的狀態檔推得位置。若仍無法辨識且查到帶代號的同編號 lead，請明示工作區再重試。無 forge 讀取器的舊版 `watch` 會直接等待舊名，請明示 `--ws`。
 
 ## 以 token 換時間：無相依就全部展開（#317）
 能並行的工作立即全部派出，不以用量為由排隊；只有真正相依才依序。這由程式判斷與強制，不靠 agent 記憶或提示：
@@ -35,7 +35,7 @@
 - **不經輸入框（#368，程式強制）：** 任何程式都不對 coordinator 名稱組 `agent prompt`；原始碼掃描擋下（名稱經變數轉手也追得到）。
 - **forge 讀取器（`use/forge_state.py`）：** 依設定檔 `[forge] type` 建立（目前只有 github；gitlab 尚未實作，丟 NotImplementedError），以 lead 帳號的 `LeadIO.gh` 唯讀讀取：`issue view --json state,labels,comments`，需要時再 `pr view --json state`；另有 `issue list`（`decisions.py lookup` 查已決議內容，#377）；其他 gh 指令一律拒絕（`ForgeWriteRefused`）。判讀（`forge_state.classify`，純函式）：
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
-  - **只認本輪的完成回報（#517）：** `<box>/lead-<n>.state.json` 記有本輪分支（#504 換到 `-r<k>` 開新一輪時寫入）時，完成回報帶的 PR 須以 `pr view --json headRefName` 確認 head 分支等於本輪分支才算完成；上一輪 PR 的回報不算，避免進行中的新一輪被關閉。回報沒有 PR、issue 已關閉、或沒有本輪分支（第一輪、`status`／`watch` 沒給 `--box` 也沒給 `--ws`）時照舊。
+  - **只認本輪的完成回報（#517）：** `<box>/lead-<n>.state.json` 記有本輪分支（#504 換到 `-r<k>` 開新一輪時寫入）時，完成回報帶的 PR 須以 `pr view --json headRefName` 確認 head 分支等於本輪分支才算完成；上一輪 PR 的回報不算，避免進行中的新一輪被關閉。回報沒有 PR、issue 已關閉、或沒有本輪分支（例如第一輪）時照舊。
   - **只認派工之後的完成回報（#517）：** 完成回報留言的時間（`createdAt`）早於狀態表該列的 `dispatched_at` 時不算完成，與本輪分支比對並用，補上 lead_run 寫入本輪分支之前的空窗。重新派工已完成（或已有關閉紀錄）的列時，`dispatched_at` 改記本次時間並清掉舊的關閉紀錄，新一輪完成後照常整組關閉。
   - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
@@ -71,7 +71,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py dispatch --config <設定檔> --
 python3 -I .herdr-tracks/app/use/coordinator.py dispatch --config <設定檔> --issues <n>[:<slug>],… --ws <ws> --cwd <cwd> --state <檔> [其餘同上]
 python3 -I .herdr-tracks/app/use/coordinator.py expand   --state <檔> [--dry-run]
 python3 -I .herdr-tracks/app/use/coordinator.py status   --state <檔> [--refresh [--machine <label>] [--config <設定檔>]] [--stale-timeout <秒>] [--stuck [--stuck-after <角色>=<秒> …] [--ws <ws>]]
-python3 -I .herdr-tracks/app/use/coordinator.py watch    --issue <n> --state <檔> [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
+python3 -I .herdr-tracks/app/use/coordinator.py watch    --issue <n> --state <檔> [--ws <ws> | --box <box>] [--timeout-ms 600000] [--machine <label>] [--config <設定檔>]
 python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws> [--config <設定檔>] [--interval 30] [--resource-interval 60] [--machine <label>] [--stuck-after <角色>=<秒> …] [--no-desktop] [--once | --iterations <n>]
 ```
 - **啟動位置（#388、#620，程式強制）：** coordinator（main session）與 lead 一律在 `<name>_ws` 啟動，skill、hook 與指示從 init 安裝在 `<ws>` 層的 harness 載入。`dispatch` 依 `--ws` 把 lead 的 pane 開在 `<ws>`，`--cwd` 只交給 `lead_run.py` 當 reviewer／tester 的工作目錄（通常是目標 repo）；`lead.launch` 與 `coordinator.dispatch` 在任何 herdr 呼叫之前檢查工作目錄是 `<name>_ws`（basename 以 `_ws` 結尾），`src` 或其他目錄一律拒絕。worker 由 `herdr_drive.py --ws <ws>` 帶載入 harness 的參數，見 `hooks.md`「worker 載入 ws 層 harness（#623）」。

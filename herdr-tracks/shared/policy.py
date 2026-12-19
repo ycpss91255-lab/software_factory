@@ -336,13 +336,22 @@ NO_RETURN_REASON = ("lead 與 issue team 不回傳 coordinator（#371）：完�
                     "coordinator 需要時自己查 forge；不得以 herdr 傳訊給 coordinator")
 
 
-def _no_coordinator_message(toks, issue, own_ids):
+def _herdr_issue(name, code):
+    scoped = re.fullmatch(r"([a-z0-9]{1,5})-i(\d+)-[a-z0-9-]+", name)
+    if scoped:
+        return int(scoped[2]) if scoped[1] == code else -1
+    old = _HERDR_NAME.match(name)
+    if old:
+        return -1 if code and "-" in name else int(old[1])
+    return None
+
+
+def _no_coordinator_message(toks, issue, own_ids, code=None):
     if toks[1:3] == ["agent", "prompt"]:
         target = next((t for t in toks[3:] if not t.startswith("-")), None)
         if target is None:
             return None
-        m = _HERDR_NAME.match(target)
-        if not ((m and int(m.group(1)) == int(issue)) or (_HERDR_ID.match(target) and target in own_ids)):
+        if not (_herdr_issue(target, code) == int(issue) or (_HERDR_ID.match(target) and target in own_ids)):
             return f"agent prompt 的對象 {target[:40]!r} 不是自己 issue 的 agent；{NO_RETURN_REASON}"
     if toks[1:3] == ["pane", "run"] and any(re.search(r"\bherdr\b", t) for t in toks[3:]):
         return f"pane run 內不得再呼叫 herdr；{NO_RETURN_REASON}"
@@ -411,7 +420,9 @@ def _herdr(pol, role, toks, ctx):
                         f"要放棄 issue 請用 python3 -I {_tool('use/lead_run.py')} --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
                         "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
     own_ids = set(ctx.get("herdr_ids") or ())
-    no_return = _no_coordinator_message(toks, issue, own_ids)
+    import herdr_space
+    code = herdr_space.code_for(ctx.get("ws"))
+    no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
     own = foreign = 0
@@ -420,11 +431,11 @@ def _herdr(pol, role, toks, ctx):
             foreign += 1
             continue
         t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
-        m = _HERDR_NAME.match(t)
+        target_issue = _herdr_issue(t, code)
         if _HERDR_ID.match(t):
             ok = t in own_ids
-        elif m:
-            ok = int(m.group(1)) == int(issue)
+        elif target_issue is not None:
+            ok = target_issue == int(issue)
         else:
             continue
         own, foreign = own + ok, foreign + (not ok)
@@ -547,6 +558,49 @@ def _deny_hit(r, plain, canon, ctx, cwd):
     return any(_in_ws_box(m.group("path"), ctx, cwd) for text in (plain, canon) for m in r["rx"].finditer(text))
 
 
+def _interactive_git_option(option):
+    return (option.startswith("--patc") and "--patch".startswith(option)
+            or option.startswith("--intera") and "--interactive".startswith(option)
+            or option.startswith("--e") and "--edit".startswith(option))
+
+
+def _interactive_git(toks):
+    if not toks or os.path.basename(toks[0]) != "git":
+        return None
+    args = iter(toks[1:])
+    for subcommand in args:
+        if subcommand in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            next(args, None)
+        elif not subcommand.startswith("-"):
+            break
+    else:
+        return None
+    if subcommand not in ("add", "commit"):
+        return None
+    commit_hint = "禁止互動式提交，請改用 git commit -m <訊息> 或 git commit -F <檔案>"
+    needs_editor = True
+    for arg in args:
+        if arg == "--":
+            break
+        option = arg.split("=", 1)[0]
+        if subcommand == "add":
+            if _interactive_git_option(option) or re.match(r"-[A-Za-z]*[pie]", arg):
+                return "禁止互動式暫存，請改用 git add <檔案>"
+            continue
+        if (_interactive_git_option(option) or option == "--reedit-message"
+                or re.match(r"^-[asvqinobz]*[epc]", arg)):
+            return commit_hint
+        if arg in ("--no-edit", "--dry-run", "--short", "--porcelain", "--long"):
+            needs_editor = False
+        if option in ("--message", "--file", "--reuse-message") or re.match(r"^-[asvqinob]*[mFC]", arg):
+            needs_editor = False
+            if arg in ("--message", "--file", "--reuse-message") or re.fullmatch(r"-[asvqinob]*[mFC]", arg):
+                next(args, None)
+    if subcommand == "commit" and needs_editor:
+        return commit_hint
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -594,6 +648,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     htoks = _canon_tokens(body)
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
+    interactive = _interactive_git(htoks)
+    if interactive:
+        return "deny", interactive
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks and htoks[0] == "herdr":

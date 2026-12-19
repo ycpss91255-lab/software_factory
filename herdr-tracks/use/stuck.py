@@ -7,6 +7,8 @@ import subprocess
 
 import approvals
 import herdr_drive
+import herdr_space
+import team_layout
 
 STUCK_STATE = "疑似卡住"
 APPROVAL_STATE = "疑似卡住（核准提示）"
@@ -23,7 +25,8 @@ _DUR_RUN = re.compile(r"<d>(?:\s*<d>)+")
 
 
 def role_of(name):
-    parts = (name or "").split("-", 2)
+    name = re.sub(r"^[a-z0-9_][a-z0-9_-]{0,4}-(i\d+)-", r"\1-role-", name or "")
+    parts = name.split("-", 2)
     rest = parts[2] if len(parts) == 3 and parts[0][:1] == "i" else ""
     if rest.startswith("review"):
         return "review"
@@ -89,7 +92,7 @@ def handoff_marker(box, n):
     if not box:
         return None
     items = []
-    for p in sorted(glob.glob(os.path.join(box, f"i{n}-*.result.json"))):
+    for p in sorted(glob.glob(os.path.join(box, herdr_space.prefix(herdr_space.box_code(box), n) + "*.result.json"))):
         try:
             items.append(f"{os.path.basename(p)}:{os.stat(p).st_mtime_ns}")
         except OSError:
@@ -108,7 +111,12 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
         agents = {}
         for a in listed:
             name = a.get("name") or ""
-            if not name.startswith(f"i{n}-") or not a.get("pane_id"):
+            if not a.get("pane_id"):
+                continue
+            if herdr_space.code_for(ws) or herdr_space.box_code(box):
+                if not team_layout.registered(box or os.path.join(ws, ".box"), n, a):
+                    continue
+            elif not name.startswith(f"i{n}-"):
                 continue
             try:
                 rc, text = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "visible"]))

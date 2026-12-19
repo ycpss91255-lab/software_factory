@@ -14,6 +14,26 @@ def P():
     return policy.load()
 
 
+class InteractiveGitTest(unittest.TestCase):
+    def test_interactive_add_abbreviations_and_combined_options_denied(self):
+        pol = P()
+        for cmd in ("git add --patc", "git add --interact", "git add -pU3"):
+            with self.subTest(cmd=cmd):
+                verdict, reason = policy.decide_command(pol, "test_writer", cmd, CTX)
+                self.assertEqual(verdict, "deny")
+                self.assertIn("git add <檔案>", reason)
+
+    def test_interactive_add_denied_with_file_alternative(self):
+        pol = P()
+        for cmd in ("git add -p tests/test_example.py", "git add --patch", "git add -i",
+                    "git add --interactive", "git -C . add -p", "git status && git add -p",
+                    "git add -p && git status"):
+            with self.subTest(cmd=cmd):
+                verdict, reason = policy.decide_command(pol, "test_writer", cmd, CTX)
+                self.assertEqual(verdict, "deny")
+                self.assertRegex(reason, r"git add\s+(?!-)\S+")
+
+
 class LoadTest(unittest.TestCase):
     def test_default_policy_loads_and_has_rules(self):
         p = P()

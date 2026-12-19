@@ -103,6 +103,8 @@ help_home = "home directory that holds the agent settings (used when checking it
 help_json = "without a TTY, print the pending list as JSON"
 
 [items]
+code_prompt = "Workspace code for agent names"
+code_help = "Use 1–5 lowercase ASCII letters or digits."
 space_prompt = "Herdr space for issue tabs"
 space_defer = "Creating a space requires user consent. Please answer in the init tab yourself."
 space_help = "Enter an existing unique space name or a new name. Names cannot start with a hyphen (-)."

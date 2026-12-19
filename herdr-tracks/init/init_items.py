@@ -184,7 +184,10 @@ def space_name(value):
 def space_items():
     q = guided.Question("herdr-space", herdr_space.KEY, tr("items.space_prompt"), tr("items.space_help"),
                         space_name, default=os.path.basename)
-    return [guided.question_item("herdr-space", init_contract.REQUIRED_ITEMS["herdr-space"], [q], q.prompt)]
+    code = guided.Question("workspace-code", herdr_space.CODE_KEY, tr("items.code_prompt"), tr("items.code_help"),
+                           herdr_space.validate_code, default=herdr_space.default_code)
+    return [guided.question_item(item.id, init_contract.REQUIRED_ITEMS[item.id], [item], item.prompt)
+            for item in (q, code)]
 
 
 PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,

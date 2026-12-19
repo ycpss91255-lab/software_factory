@@ -157,6 +157,8 @@ def write_answers(ctx, pairs):
     todo = []
     for q, raw in pairs:
         value = _check(q, raw, ctx.ws)
+        if q.key == herdr_space.CODE_KEY:
+            herdr_space.check_available(ctx.ws, value)
         path = settings_path(ctx.ws, q.key)
         if os.path.exists(path):
             raise init.InitError(tr("init.exists_no_overwrite", path=path))
