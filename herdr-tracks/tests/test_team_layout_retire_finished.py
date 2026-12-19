@@ -57,14 +57,16 @@ class Base(unittest.TestCase):
 
 
 class PilotHistoryTest(Base):
-    def test_pilot_a_184x54_adds_reviewer_standards_after_retiring_finished_writers(self):
-        self.history(PILOT_A)
+    def test_pilot_a_reviewer_fits_before_next_right_slot_retires_finished_writers(self):
+        self.history(PILOT_A, height=80)
         before = dict(self.table()["slots"])
         self.mark(PILOT_A_WRITERS)
+        standards = self.ens("reviewer-standards")["pane_id"]
+        self.assertTrue(set(before.values()) <= self.live())
         try:
-            self.ens("reviewer-standards")
+            self.ens("tester")
         except tl.TeamLayoutError as e:
-            self.fail(f"reviewer-standards 應可建立：{e}")
+            self.fail(f"tester 應可建立：{e}")
         t = self.table()
         for k in ("lead", "builder", "reviewer-spec"):
             self.assertEqual(t["slots"][k], before[k])
@@ -73,12 +75,14 @@ class PilotHistoryTest(Base):
             self.assertNotIn(k, t["slots"])
             self.assertNotIn(before[k], self.live())
         self.assertIn("reviewer-standards", t["column"])
+        self.assertEqual(t["slots"]["reviewer-standards"], standards)
+        self.assertIn(t["slots"]["tester"], self.live())
         self.assertEqual(t.get("finished", []), [])
         for k in PILOT_A_WRITERS:
             self.assertIn(k, self.log())
 
-    def test_pilot_b_184x54_adds_the_next_writer_after_retiring_finished_writers(self):
-        self.history(PILOT_B)
+    def test_pilot_b_184x64_adds_the_next_writer_after_retiring_finished_writers(self):
+        self.history(PILOT_B, height=64)
         before = dict(self.table()["slots"])
         self.mark(PILOT_B_WRITERS)
         try:
@@ -86,6 +90,7 @@ class PilotHistoryTest(Base):
         except tl.TeamLayoutError as e:
             self.fail(f"tester#4 應可建立：{e}")
         t = self.table()
+        self.assertIn(t["slots"]["tester#4"], self.live())
         for k in ("lead", "builder", "reviewer-spec", "reviewer-standards", "tester"):
             self.assertEqual(t["slots"][k], before[k])
         for k in PILOT_B_WRITERS:
@@ -93,39 +98,41 @@ class PilotHistoryTest(Base):
             self.assertNotIn(before[k], self.live())
 
     def test_bypass_without_finished_marks_pilot_a_is_still_refused(self):
-        self.history(PILOT_A)
+        self.history(PILOT_A, height=80)
         n = len(self.fh.split_calls())
         with self.assertRaises(tl.TeamLayoutError):
-            self.ens("reviewer-standards")
+            self.ens("tester")
         self.assertEqual(len(self.fh.split_calls()), n)
         self.assertEqual(len(self.live()), 7)
 
     def test_bypass_lead_and_builder_marked_finished_are_never_retired(self):
-        self.history(PILOT_A)
+        self.history(PILOT_A, height=80)
         before = dict(self.table()["slots"])
         self.mark(("lead", "builder"))
         with self.assertRaises(tl.TeamLayoutError):
-            self.ens("reviewer-standards")
+            self.ens("tester")
         self.assertIn(before["lead"], self.live())
         self.assertIn(before["builder"], self.live())
 
     def test_bypass_blocked_finished_agent_is_kept_and_logged(self):
-        self.history(PILOT_A)
+        self.history(PILOT_A, height=80)
         kept = self.block("tester#4")
         self.mark(PILOT_A_WRITERS)
-        self.ens("reviewer-standards")
+        self.ens("tester")
         self.assertIn(kept, self.live())
         self.assertEqual(self.table()["slots"]["tester#4"], kept)
         self.assertIn("tester#4", self.table().get("finished", []))
+        for key in ("tester#2", "tester#3", "tester#5"):
+            self.assertNotIn(key, self.table()["slots"])
         self.assertIn("blocked", self.log())
 
     def test_bypass_all_finished_agents_blocked_still_refuses_without_closing(self):
-        self.history(PILOT_A)
+        self.history(PILOT_A, height=80)
         panes = {self.block(k) for k in PILOT_A_WRITERS}
         self.mark(PILOT_A_WRITERS)
         n = len(self.fh.split_calls())
         with self.assertRaises(tl.TeamLayoutError):
-            self.ens("reviewer-standards")
+            self.ens("tester")
         self.assertEqual(len(self.fh.split_calls()), n)
         self.assertLessEqual(panes, self.live())
         self.assertIn("blocked", self.log())
