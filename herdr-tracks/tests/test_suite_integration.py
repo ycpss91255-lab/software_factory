@@ -90,3 +90,18 @@ esac
             self.assertIn("(exit 1) tests=1", rows[0]["description"])
         with self.subTest("merge"):
             self.assertIsNotNone(self.guard())
+
+    def test_only_verifier_success_for_configured_suite_allows_merge(self):
+        (self.repo / "checks/test_required.py").write_text(
+            "import unittest\nclass Required(unittest.TestCase):\n"
+            "    def test_one(self): self.assertTrue(True)\n"
+            "    def test_two(self): self.assertTrue(True)\n")
+        result = subprocess.run(self.command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(self.log.read_text())
+        self.assertEqual(rows[0]["state"], "success")
+        self.assertIsNone(self.guard())
+        rows[0]["creator"]["login"] = "bld"
+        self.log.write_text(json.dumps(rows))
+        self.assertIn("full-suite", self.guard())
+        self.assertIn("(exit 0) tests=2", rows[0]["description"])
