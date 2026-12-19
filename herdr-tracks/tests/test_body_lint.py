@@ -233,6 +233,18 @@ class CliTest(unittest.TestCase):
                 p = self.run_cli("issue", issue().replace("新增解析函式。", content))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_approval_not_yet_obtained_is_not_a_record(self):
+        change = "修改 test_scan.py 的逾時設定。\n使用者核准："
+        p = self.run_cli("issue", issue().replace("新增解析函式。", change + "尚未取得"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = issue().replace("新增解析函式。", change + "為尚未設逾時的子行程加上逾時。")
+        p = self.run_cli("issue", approved)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        p = self.run_cli("issue", approved.replace("`demo.run(x)`", "`test_scan.py`"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
