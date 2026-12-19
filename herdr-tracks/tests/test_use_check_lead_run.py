@@ -14,6 +14,7 @@ import init  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
+import name_conflicts  # noqa: E402
 from init_helpers import complete_marker, snapshot  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -55,6 +56,24 @@ class Env(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err), mock.patch.dict(os.environ, env or {}):
             rc = lead_run.main(argv, home=self.home)
         return rc, out.getvalue(), err.getvalue()
+
+
+class ConflictReportTest(Env):
+    def test_exit_8_reports_conflict_on_issue(self):
+        complete_marker(self.ws, home=self.home)
+        self.started.side_effect = name_conflicts.Conflict("名稱衝突：sf-i7-builder @ w1 (p8)")
+        forge = self.io.return_value
+        forge.has_label.return_value = forge.has_comment.return_value = False
+        forge.issue_comment_records.return_value = []
+        forge.labels.return_value = []
+        labels, comments = set(), []
+        forge.add_label.side_effect = lambda issue, label: labels.add((issue, label))
+        forge.comment.side_effect = lambda issue, body: comments.append((issue, body)) or "url"
+        with mock.patch.object(lead_run, "src_trust_block", return_value=None):
+            rc, out, err = self.run_main()
+        self.assertEqual(rc, 8, out + err)
+        self.assertIn((7, "needs-coordinator"), labels)
+        self.assertTrue(any(issue == 7 and "sf-i7-builder" in body for issue, body in comments), comments)
 
 
 class BlockedTest(Env):
