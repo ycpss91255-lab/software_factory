@@ -50,9 +50,17 @@ class Base(unittest.TestCase):
 
 
 class MinColsTest(Base):
-    def test_single_column_at_the_limit_is_split(self):
-        self.grow(120, 54, ("builder",))
-        self.assertGreaterEqual(min(self.worker_widths()), 60)
+    def test_two_equal_columns_require_at_least_124_even_at_height_54(self):
+        for width in (120, 123):
+            with self.subTest(width=width), tempfile.TemporaryDirectory() as box:
+                self.box = box
+                self.grow(width, 54, ())
+                self.assertIn(str(width), self.assert_refused("builder"))
+        self.box = self._d.name
+        self.grow(124, 54, ("builder",))
+        self.assertEqual(self.worker_widths(), [62])
+        rects = self.fh.rects(next(iter(self.fh.tabs)))[0]
+        self.assertEqual(sorted((p["x"], p["width"]) for p in rects.values()), [(0, 62), (62, 62)])
 
     def test_bypass_single_column_one_below_the_limit_with_the_minimum_lead_is_refused(self):
         self.grow(101, 54, ())
