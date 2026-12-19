@@ -15,6 +15,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -37,6 +38,8 @@ import decisions  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import team_layout  # noqa: E402
+import name_conflicts  # noqa: E402
+import herdr_space  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import preflight  # noqa: E402
@@ -402,6 +405,10 @@ _ANY_PR = object()
 
 
 class Runner:
+    @functools.cached_property
+    def code(self):
+        return herdr_space.code_for(self.ws)
+
     def __init__(self, io, drive, sh, snapshot, resolved, issue, slug, repo, ws, cwd, box, driver, workspace,
                  base="main", prune=None, add=None, no_behavior=False, branch_type="feat", config=None,
                  ignore_prs=(), issue_lint_since=None, skip_issue_lint=False, herdr_run=None, clock=None, policy_file=None,
@@ -428,9 +435,14 @@ class Runner:
         self._research = None
 
     def builder_name(self):
+        if self.code:
+            return herdr_space.agent_name(self.code, self.n, "builder")
         return f"i{self.n}-{self.roles['coding']}-builder"
 
     def reviewer_name(self, axis, rnd=1):
+        if self.code:
+            role = "tester" if axis == "tester" else f"review-{axis}"
+            return herdr_space.agent_name(self.code, self.n, role, rnd)
         return round_restart.agent_name(self.n, self.kind_of(axis), axis, rnd)
 
     def kind_of(self, axis):
@@ -475,7 +487,9 @@ class Runner:
         out = []
         for k, cli in enumerate(writers, 1):
             seq = (cycle - 1) * len(writers) + k
-            out.append({"name": f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"), "kind": cli,
+            name = (herdr_space.agent_name(self.code, self.n, "test-writer", seq) if self.code else
+                    f"i{self.n}-{cli}-test-writer" + ("" if seq == 1 else f"-r{seq}"))
+            out.append({"name": name, "kind": cli,
                         "gh_user": self.acct["test_writer"], "role": "test_writer", "axis": None, "instance": seq + 1,
                         "order": k})
         return out
@@ -496,6 +510,12 @@ class Runner:
         return out
 
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
+        if self.code:
+            rnd = self.ctx.get("round") or 1
+            names = [s["name"] for s in self.steps(rnd) if s["role"] != "test_writer"]
+            if role == "test_writer":
+                names.extend(s["name"] for s in self.writer_steps(self.ctx.get("writer_cycle", 1)))
+            name_conflicts.check(self.code, self.n, self.workspace, self.box, self.herdr_run, names + [name])
         os.makedirs(self.box, exist_ok=True)
         task_f, schema_f = os.path.join(self.box, f"{name}.task.md"), os.path.join(self.box, f"{name}.schema.json")
         with open(task_f, "w", encoding="utf-8") as f:
@@ -1972,7 +1992,10 @@ def main(argv=None, run=None, home=None):
     if a.abandon is not None:
         return run_abandon(runner, io, a, box)
     try:
-        res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting,))
+        res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
+    except name_conflicts.Conflict as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        return name_conflicts.EXIT
     except Waiting as w:
         out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
         if w.approve_cmd:

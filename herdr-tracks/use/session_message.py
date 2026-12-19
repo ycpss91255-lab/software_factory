@@ -31,7 +31,11 @@ _LEAD = re.compile(r"^i(\d+)-claude-lead$")
 
 
 def check_recipient(to, kind, issue, coordinator):
-    m = _LEAD.match(to or "")
+    if coordinator and coordinator.endswith("-coordinator"):
+        code = re.escape(coordinator.removesuffix("-coordinator"))
+        m = re.fullmatch(rf"{code}-i(\d+)-lead", to or "")
+    else:
+        m = _LEAD.match(to or "")
     if m:
         if int(m.group(1)) == issue:
             raise ValueError(f"收件者 {to} 是自己")
@@ -126,7 +130,7 @@ def main(argv=None, io=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         roles.load_roles(cfg)
-        coordinator = roles.coordinator_session(cfg)
+        coordinator = roles.coordinator_session(cfg, os.path.dirname(os.path.abspath(a.config)))
         if io is None and a.text is not None:
             import lead_io
             acct = roles.resolve_accounts(cfg).get("lead")

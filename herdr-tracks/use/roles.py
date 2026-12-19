@@ -6,6 +6,7 @@ _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 import role_chain  # noqa: E402
+import herdr_space  # noqa: E402
 import tool_paths  # noqa: E402
 
 AGENTS = role_chain.AGENTS
@@ -128,12 +129,17 @@ COORDINATOR_REQUIRED = ("設定缺少 [coordinator] name：coordinator 以 claud
                         "不猜預設名稱（猜錯會送到不存在的 session，#380）")
 
 
-def coordinator_session(cfg):
+def coordinator_session(cfg, ws=None):
+    code = herdr_space.code_for(ws)
+    if code:
+        return f"{code}-coordinator"
     name = _coordinator_table(cfg).get("name")
     return None if name is None else validate_session_name(name)
 
 
 def require_coordinator(name):
+    if isinstance(name, str) and re.fullmatch("[a-z0-9_][a-z0-9_-]{0,4}-coordinator", name):
+        return name
     if not name:
         raise ValueError(COORDINATOR_REQUIRED)
     return validate_session_name(name)
@@ -335,7 +341,7 @@ def resolve_all(cfg, ws=None):
     from herdr_drive import start_args
     return {
         "roles": load_roles(cfg),
-        "coordinator": coordinator_session(cfg),
+        "coordinator": coordinator_session(cfg, ws),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "chain": load_chain(cfg, ws),

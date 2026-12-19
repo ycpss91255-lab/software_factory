@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 import herdr_drive  # noqa: E402
+import herdr_space  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402,F401
 import policy  # noqa: E402
 import report  # noqa: E402
@@ -390,6 +391,9 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
 
 
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
+    code = herdr_space.code_for(ctx.get("ws")) or herdr_space.box_code(ctx.get("box"))
+    if code and not re.fullmatch(rf"{re.escape(code)}-i[0-9]+-[a-z0-9-]+", agent):
+        return {"action": "none", "reason": "非本工作區 agent"}
     pane = _pane_of(herdr, agent)
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
