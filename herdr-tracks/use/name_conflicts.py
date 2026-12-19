@@ -25,6 +25,11 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
     allowed = {coord: caller} if caller else {}
     for key, pane in slots.items():
         allowed[team_layout.slot_name(code, issue, key)] = pane
+
+    def registered(row):
+        return bool(row.get("pane_id") and row.get("workspace_id") == workspace and table and table.get("tab_id")
+                and row.get("tab_id") == table["tab_id"] and row.get("pane_id") in slots.values())
+
     conflicts = []
     try:
         agents = h.call("agent", "list")["agents"]
@@ -34,18 +39,21 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
             if name not in expected:
                 continue
             wid = row.get("workspace_id")
-            if name == coord and not caller and row.get("cwd") == os.path.dirname(box):
+            if name == coord:
+                if not caller and row.get("cwd") == os.path.dirname(box):
+                    allowed[name] = pane
+                if pane and allowed.get(name) == pane:
+                    continue
+            elif registered(row):
                 allowed[name] = pane
-            if (wid == workspace and table and row.get("tab_id") == table["tab_id"]
-                    and pane in slots.values() and name != coord):
-                allowed[name] = pane
-            if not pane or allowed.get(name) != pane or (wid != workspace and name != coord):
-                conflicts.append(f"{name} @ {wid} ({pane})")
+                continue
+            conflicts.append(f"{name} @ {wid} ({pane})")
         for row in panes:
             name = row.get("label")
             if row.get("workspace_id", workspace) != workspace or name not in expected:
                 continue
-            if not row.get("pane_id") or allowed.get(name) != row["pane_id"]:
+            if (not row.get("pane_id") or allowed.get(name) != row["pane_id"]
+                    or (name != coord and not registered(row))):
                 conflicts.append(f"{name} @ {workspace} ({row.get('pane_id')})")
         if conflicts:
             raise Conflict("名稱衝突：" + "、".join(conflicts))
