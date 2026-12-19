@@ -1906,6 +1906,7 @@ def main(argv=None, run=None, home=None):
             return sandbox_blocked(sbx, a, repo, cfg)
 
     if not a.dry_run and a.abandon is None:
+        use_check.warn_space_fallback(pre)
         blocked = src_trust_block(resolved, a.ws, home or os.path.expanduser("~"))
         if blocked:
             print(json.dumps(blocked, ensure_ascii=False))

@@ -17,6 +17,7 @@ OUTDATED_MODES = ("warn", "block")
 DEFAULT_OUTDATED = "warn"
 CHAIN_ACCOUNTS = ("test_writer", "acceptance", "final_reviewer")
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
+SPACE_WARNING = "No herdr space configured. Using --workspace or HERDR_WORKSPACE_ID."
 
 
 def outdated_mode(cfg):
@@ -257,8 +258,13 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
             if wid:
                 res["herdr_workspace_id"] = wid
             else:
-                res["warnings"].append("No herdr space configured. Using --workspace or HERDR_WORKSPACE_ID.")
+                res["warnings"].append(SPACE_WARNING)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res
+
+
+def warn_space_fallback(pre):
+    if SPACE_WARNING in pre["warnings"]:
+        print(f"Warning: {SPACE_WARNING}", file=sys.stderr)
 
 
 def blocked_payload(res):

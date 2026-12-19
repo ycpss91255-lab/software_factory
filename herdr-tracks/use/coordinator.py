@@ -789,6 +789,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             return 1
         if launcher is None:
             import lead
+            use_check.warn_space_fallback(pre)
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
