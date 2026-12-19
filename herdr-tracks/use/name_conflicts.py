@@ -34,15 +34,21 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
     try:
         agents = h.call("agent", "list")["agents"]
         panes = h.call("pane", "list", *h._ws())["panes"]
+        if not caller and not dispatch and slots:
+            src = os.path.join(os.path.dirname(box), "src")
+            candidates = {p["pane_id"] for p in panes if p.get("pane_id") and p.get("label") == coord
+                          and p.get("workspace_id", workspace) == workspace and p.get("cwd") == src}
+            if len(candidates) == 1:
+                caller = allowed[coord] = candidates.pop()
         for row in agents:
             name, pane = row.get("name"), row.get("pane_id")
             if name not in expected:
                 continue
             wid = row.get("workspace_id")
             if name == coord:
-                if not caller and row.get("cwd") == os.path.dirname(box):
+                if not caller and wid == workspace and row.get("cwd") == os.path.dirname(box):
                     allowed[name] = pane
-                if pane and allowed.get(name) == pane:
+                if pane and wid == workspace and allowed.get(name) == pane:
                     continue
             elif registered(row):
                 allowed[name] = pane
