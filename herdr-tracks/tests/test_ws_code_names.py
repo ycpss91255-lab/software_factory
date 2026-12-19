@@ -38,6 +38,15 @@ class RoleNames(WsCase):
             self.runner("abcde", 99999).reviewer_name("standards", 10)
 
     def test_invalid_saved_code_cannot_form_name(self):
-        for code in ("", "abcdef", "SF", "-sf", "s.f"):
+        for code in ("", "abcdef", "SF", "-sf", "s.f", "s-f", "s_f"):
             with self.subTest(code=code), self.assertRaises(ValueError):
                 self.runner(code).builder_name()
+
+    def test_numeric_initial_is_valid(self):
+        for code in ("7", "9abc0"):
+            with self.subTest(code=code):
+                try:
+                    name = self.runner(code).builder_name()
+                except ValueError as exc:
+                    self.fail(f"{code} 應可組名：{exc}")
+                self.assertEqual(name, f"{code}-i680-builder")
