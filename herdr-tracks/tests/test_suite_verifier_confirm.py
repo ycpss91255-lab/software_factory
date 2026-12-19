@@ -25,3 +25,12 @@ class SuiteVerifierConfirmTest(unittest.TestCase):
         final = tasks.tasks("matrix-suite-q7")["final"]
         self.assertIn("a" * 40, final)
         self.assertTrue("matrix-suite-q7" in final, "最後把關任務沒有指出要查的 CI 檢查名稱")
+
+    def test_fenced_example_does_not_prove_full_suite_success(self):
+        partial = gate.record(command="test --changed")
+        partial["body"] = (
+            "只跑部分測試：test --changed (exit 0)\n"
+            "紀錄範例：\n```text\n完整測試通過：test --all (exit 0)\n```\n"
+            + partial["body"].split("\n", 1)[1]
+        )
+        self.assertEqual(gate.verdict([partial]), 1)
