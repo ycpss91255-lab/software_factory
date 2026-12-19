@@ -271,6 +271,13 @@ class CliTest(unittest.TestCase):
         p = self.run_cli("issue", approved)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_fixed_format_approval_rejects_plain_text(self):
+        seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
+        content = "修改 test_scan.py 的逾時設定。\n使用者核准：要求將該測試的逾時上限改為 30 秒。"
+        p = self.run_cli("issue", issue(seams_text=seam).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
