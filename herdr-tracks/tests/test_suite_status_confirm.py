@@ -1,7 +1,9 @@
 import re
 import unittest
 
+import _paths
 import test_gates as fixtures
+import test_lead_run as tlr
 import pr_gates
 from test_suite_status import success, verdict
 from test_suite_verifier import tasks
@@ -59,6 +61,25 @@ class SuiteStatusConfirmTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(judge(statuses, [claim]), 1)
         self.assertEqual(judge([success("acc")], []), 0)
+
+    def test_without_final_review_the_acceptance_tester_gets_the_status_script(self):
+        runner, _, _ = tlr.make(_paths.tmpdir())
+        runner.ctx.update(pr=12, round=2, head="a" * 40)
+        others = {
+            "builder": runner.build_task(),
+            "fix": runner.build_task("修正缺漏"),
+            "spec": runner.review_task("spec", 12),
+            "standards": runner.review_task("standards", 12),
+            "final": runner.final_task(2, [], {}),
+        }
+        for role, task in others.items():
+            with self.subTest(role=role):
+                self.assertFalse(has_script(task), "非最終驗證者拿到完整測試腳本指令")
+        task = runner.review_task("tester", 12)
+        self.assertTrue("full-suite" in task, "缺固定 context")
+        self.assertTrue("commit status" in task.lower() or "提交狀態" in task, "未交代完整測試的提交狀態")
+        self.assertTrue(any(SCRIPT.search(line) and "a" * 40 in line for line in task.splitlines()),
+                        "缺指定 head 的完整測試腳本指令")
 
 
 if __name__ == "__main__":
