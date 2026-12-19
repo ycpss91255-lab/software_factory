@@ -226,6 +226,13 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
 
+    def test_issue_mixed_changes_with_extensionless_product_paths(self):
+        for path in ("herdr-tracks/gates", ".github/CODEOWNERS", "docker/Dockerfile"):
+            with self.subTest(path=path):
+                content = f"修改 `{path}` 與 `test_scan.py` 的逾時處理。"
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
