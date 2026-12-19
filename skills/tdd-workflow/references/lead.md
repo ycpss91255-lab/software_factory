@@ -93,7 +93,9 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **閘門或審查達上限後（#714）**，上報時保存 PR 編號、決定雜湊與最後回饋。請先用 `coordinator.py decide` 在 issue 記錄帶有 `--kind` 的決定，再重跑 lead。若要用 `--decision` 轉述，決定者與文字要和原留言一致，才能沿用原標記。只轉述一般文字會產生無類型留言。
   - 重跑時讀取最新可信的 owner 或 coordinator 決定。新決定須有唯一一行 `類型：return` 或 `類型：approve`。缺少、重複或其他類型都停止上報，不沿用舊決定的類型。
   - `return` 以派工前的 PR head 為準，先交給寫測試的 tester，再交給 builder。未啟用紅燈鏈路時直接派 builder。兩者都收到決定全文與最後回饋。中斷時接續未完成的修正。builder 回報完成後，head 未變就停止，同一決定不重派。之後推送新 head 可直接進入閘門與審查流程，另給新的 `return` 則再派一次修正。
-  - `approve` 不派修正，閘門通過後可重審同一個 head。修正後因 head 未變而停止時，也可用新的 `approve` 重審。
+  - 修正期間若寫測試受阻或兩次 `tests_wrong` 後上報，仍先檢查最新決定的類型。新的 `return` 會開一輪寫測試，解除 `tests_wrong_hold` 時一併交付 builder 指出的測試缺口。
+  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。
+  - builder 證據不齊而再次上報時，保留修正前的 head，以證據缺口更新最後回饋。同一個 `return` 重跑時仍須確認 head 已變更才開審查。
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 
 ## 啟動（全部用 herdr）
