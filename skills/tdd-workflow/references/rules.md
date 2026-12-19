@@ -72,6 +72,19 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 - Standards reviewer 檢查「測試只用了約定的 seam」。
 - 解析工具：`python3 -I <ws>/.herdr-tracks/app/shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
 
+### 測試範圍（#59、#295、#594、#696）
+
+開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。使用 unittest 時執行 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
+
+合併前，每個 PR head 只跑一次完整測試。依以下順序選擇執行者。
+
+1. 有 CI 的 repo 在設定檔 `[forge]` 填入 `full_suite_ci_check = "full-suite"`，將範例值換成執行完整測試的 GitHub Check Run 名稱。所有角色都不在本機跑完整測試。合併前核對當前 head 的指定檢查，只有狀態為 `completed` 且結論為 `success` 才通過，留言不能替代 CI。
+2. 未指定 CI 時，兩階段審查由最後把關者跑 `test --all`，單階段由驗收 tester 負責。先確認工作樹乾淨且 HEAD 等於審查對象。使用 unittest 時，每個測試目錄各執行一次 `python3 -I -m unittest discover -s <測試目錄> -q`。其他角色引用結果，尚未完成時註明待驗證。
+
+本機完整測試的執行者在 PR 交接留言記錄指令與退出碼。只有全部成功才在 JSON 前獨立寫一行 `完整測試通過：test --all (exit 0)`。合併前核對該帳號最新的對應角色交接、PR 編號、完整 head SHA、成功狀態與紀錄行。相同 head 補交接時保留原通過紀錄，head 改變後須重新驗證。
+
+所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
+
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
 builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD 證據一律記錄在 **commit 訊息本文**，reviewer 與 tester 能直接驗證，不必相信自述；`gates/pr_gates.py` 以 SHA 串成的鏈核對。範本在 `.agents/skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`（`git config commit.template <檔>` 或 `git commit -t <檔>`），格式檢查是 `gates/commit_lint.py`，`.agents/skills/tdd-workflow/templates/commit-msg.sh` 可作 commit-msg hook。
