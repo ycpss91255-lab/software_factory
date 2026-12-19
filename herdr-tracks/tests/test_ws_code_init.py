@@ -41,3 +41,21 @@ class InitCode(WsCase):
                 self.assertFalse(self.path.exists())
         guided.write_answers(ctx, [(self.questions[0], "sf")])
         self.assertEqual(json.loads(self.path.read_text())["value"], "sf")
+
+    def test_code_alphabet(self):
+        for code in ("s-f", "s_f", "7", "9abc0"):
+            with self.subTest(code=code):
+                ws = Path(self.tmp, code + "_ws")
+                ws.mkdir()
+                ctx = init.Context(str(ws), self.home, True)
+                path = Path(guided.settings_path(str(ws), "workspace_code"))
+                if code in ("s-f", "s_f"):
+                    with self.assertRaises((ValueError, init.InitError)):
+                        guided.write_answers(ctx, [(self.questions[0], code)])
+                    self.assertFalse(path.exists())
+                    continue
+                try:
+                    guided.write_answers(ctx, [(self.questions[0], code)])
+                except (ValueError, init.InitError) as exc:
+                    self.fail(f"{code} 應可寫入：{exc}")
+                self.assertEqual(json.loads(path.read_text())["value"], code)
