@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -37,6 +38,15 @@ class StandaloneConflictCheck(DispatchCase):
 
     def check(self):
         return name_conflicts.main(["--ws", self.ws, "--issue", "7"])
+
+    def test_legacy_layout_accepts_live_coordinator_in_src(self):
+        row = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
+               "cwd": str(Path(self.ws, "src"))}
+        self.agents.append(dict(row, name="sf-coordinator"))
+        self.panes.append(dict(row, label="sf-coordinator"))
+        self.panes.append({"workspace_id": "w7", "tab_id": "t1", "pane_id": "p1", "label": "sf-i7-lead"})
+        with patch.dict(os.environ, HERDR_PANE_ID="p1", HERDR_WORKSPACE_ID="w7"):
+            self.assertEqual(self.check(), 0, self.err.getvalue())
 
     def assert_moved_builder_reported(self):
         rc = self.check()
