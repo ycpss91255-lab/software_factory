@@ -24,6 +24,8 @@ import no_comment_lint  # noqa: E402
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
                  "累積足夠的 PR 資料後再依實際分布調整，可用設定檔覆寫。")
 
+FULL_SUITE_PASS = "完整測試通過：test --all (exit 0)"
+
 DEFAULTS = {
     "max_commit_lines": 300,
     "max_commit_files": 15,
@@ -332,6 +334,30 @@ def handoff_failures(pr, cfg):
     return out
 
 
+def gate_full_suite(pr, cfg):
+    head = pr.get("head_sha") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        return _res("full_suite", "gate", "fail", "缺少完整的 PR head SHA")
+    check = cfg.get("full_suite_ci_check")
+    if check:
+        runs = [r for r in pr.get("check_runs") or [] if r.get("name") == check and r.get("head_sha") == head]
+        passed = runs and all(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs)
+        return _res("full_suite", "gate", "pass" if passed else "fail",
+                    f"CI {check} 在 {head} " + ("通過" if passed else "缺少成功紀錄"))
+    final = cfg.get("final_reviewer_account")
+    verifier = (final or cfg.get("tester_account") or "").strip().lower()
+    phase, role = ("review", "reviewer") if final else ("test", "tester")
+    for author, raw, body in _latest_handoffs(pr, cfg):
+        if not verifier or (author or "").strip().lower() != verifier or handoff.check_raw(raw):
+            continue
+        data = json.loads(raw)
+        if (data["phase"] == phase and data["role"] == role and data["status"] == "ok"
+                and pr.get("number") and data["pr"] == pr["number"] and data["head_sha"] == head
+                and FULL_SUITE_PASS in body.splitlines()):
+            return _res("full_suite", "gate", "pass", f"最終驗證者在 {head} 完整測試通過")
+    return _res("full_suite", "gate", "fail", f"缺少最終驗證者在 {head} 的完整測試通過紀錄")
+
+
 def gate_handoff(pr, cfg):
     blocks = [raw for _, raw, _ in _latest_handoffs(pr, cfg)]
     if not blocks:
@@ -384,6 +410,8 @@ def evaluate(pr, config=None):
              gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
+    if cfg.get("require_full_suite"):
+        gates.append(gate_full_suite(pr, cfg))
     return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)
 
 
