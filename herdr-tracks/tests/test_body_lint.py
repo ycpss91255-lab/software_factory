@@ -278,6 +278,16 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_interface_field_is_required_before_and_after_fielded_seams(self):
+        suffix = "｜抓得到：輸出｜抓不到：效能"
+        fielded = f"- 介面：use/lead_run.py{suffix}"
+        for seams_text, hint in ((f"- lead.md{suffix}\n{fielded}", "介面"),
+                                 (f"{fielded}\n- 介面：python3 -I herdr-tracks/tests/test_body_lint.py{suffix}", "產品")):
+            with self.subTest(seams_text=seams_text):
+                p = self.run_cli("issue", issue(seams_text=seams_text))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
