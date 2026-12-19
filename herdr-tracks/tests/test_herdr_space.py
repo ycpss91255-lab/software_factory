@@ -78,3 +78,21 @@ class SpaceGateTest(SpaceCase):
                     self.assertIsNone(rc, result)
                     if not value:
                         self.assertIn("space", " ".join(result["warnings"]).lower())
+
+
+class InitSpaceTest(SpaceCase):
+    def test_guided_space_lists_choices_and_saves_default_or_selection(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        self.spaces.append({"workspace_id": "w4", "label": "demo_ws"})
+        items = [it for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+        for answer, expected in [("", "demo_ws"), ("project", "project")]:
+            with self.subTest(answer=answer):
+                out = io.StringIO()
+                guided.session(self.ws, FakeTTY(answer + "\ny\n"), out, home=self.home, items=items, env={})
+                self.assertIn("project", out.getvalue())
+                self.assertIn("env", out.getvalue())
+                self.assertTrue(self.record.is_file())
+                self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], expected)
+                self.record.unlink()
