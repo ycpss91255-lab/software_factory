@@ -64,6 +64,12 @@ class ProtectTests(unittest.TestCase):
             "(herdr workspace create --label demo)",
         ))
 
+    def test_workspace_creation_denied_when_shell_option_values_precede_command(self):
+        self.assert_unmarked_creation_denied((
+            "bash -o pipefail -c 'herdr workspace create --label demo'",
+            "script /dev/null -qec 'herdr workspace create --label demo'",
+        ))
+
     def assert_verdicts(self, expected, commands):
         self.assertTrue(HOOK.is_file(), "保護 hook 尚未提供 decide(command)")
         spec = importlib.util.spec_from_file_location("policy_guard", HOOK)
