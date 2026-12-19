@@ -160,6 +160,22 @@ class CliTest(unittest.TestCase):
                 p = self.run_cli("issue", issue().replace("新增解析函式。", content))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_seam_rejects_test_directory_and_any_test_line(self):
+        suffix = "｜抓得到：掃描結果｜抓不到：效能"
+        product = "\n".join(f"- {i}{suffix}" for i in (
+            "`use/latest_run.py` 的結束碼", "`contests/rank.py` 的結束碼",
+            "`shared/attest_rules.py` 的訊息", "`[roles] test_writers` 的設定值"))
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, seams_text in (("##", f"- `herdr-tracks/tests/` 的掃描輸入{suffix}"),
+                              ("###", f"- worktree-tools/Tests/ 的掃描輸入{suffix}"),
+                              ("##", f"{SEAM}\n- `test_scan.py` 的掃描輸入{suffix}"),
+                              ("###", f"- `pkg/tests/scan.py` 的掃描輸入{suffix}\n{SEAM}")):
+            with self.subTest(seams_text=seams_text):
+                p = self.run_cli("issue", issue(h, seams_text=seams_text))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
