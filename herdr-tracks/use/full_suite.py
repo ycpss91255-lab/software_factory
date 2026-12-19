@@ -2,8 +2,10 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+import tomllib
 
 CONTEXT = "full-suite"
 CI_ACCOUNT = "github-actions[bot]"
@@ -36,9 +38,9 @@ def passed(row):
                 and re.fullmatch(r"test --all \(exit 0\) tests=[1-9]\d*", str(row.get("description") or "")))
 
 
-def _run(cmd, timeout=120):
+def _run(cmd, timeout=120, *, authenticated=False):
     env = {k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP"}}
-    if cmd[0] == "gh":
+    if authenticated:
         if not os.environ.get("GH_TOKEN"):
             raise ValueError("需要最終驗證者的 GH_TOKEN")
         env.update(GH_TOKEN=os.environ["GH_TOKEN"], GH_PROMPT_DISABLED="1")
@@ -46,7 +48,7 @@ def _run(cmd, timeout=120):
 
 
 def _output(*cmd):
-    result = _run(cmd)
+    result = _run(cmd, authenticated=cmd[0] == "gh")
     if result.returncode:
         raise ValueError(f"{cmd[0]} {cmd[1]} 失敗，退出碼 {result.returncode}")
     return result.stdout.strip()
@@ -75,26 +77,27 @@ def _publish(repo, head, state, code, count):
     print(head, CONTEXT, state, description)
 
 
-def _discover():
-    roots = set()
-    for path in _output("git", "ls-files", "-z").split("\0"):
-        parts = path.split("/")
-        if "tests" in parts and parts[-1].startswith("test") and path.endswith(".py"):
-            roots.add("/".join(parts[:parts.index("tests") + 1]))
-    if not roots:
-        raise ValueError("沒有可執行的 unittest 測試目錄")
-    count = code = 0
-    for root in sorted(roots):
-        cmd = [sys.executable, "-I", "-m", "unittest", "discover", "-s", root, "-q"]
-        print(" ".join(cmd), flush=True)
-        result = _run(cmd, timeout=1800)
-        print(result.stdout, end="")
-        print(result.stderr, end="", file=sys.stderr)
-        totals = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.M)
-        ran = int(totals[-1]) if totals else 0
-        count += ran
-        code = code or result.returncode or (0 if ran else 1)
-    return code, count
+def _suite_command(config):
+    forge = {}
+    if config:
+        with open(config, "rb") as stream:
+            forge = tomllib.load(stream).get("forge", {})
+    command = forge.get("full_suite_command", "python3 -I -m unittest discover -s tests")
+    if not isinstance(command, str) or not command.strip() or len(command.splitlines()) != 1:
+        raise ValueError("forge.full_suite_command 必須是非空的單行指令")
+    return shlex.split(command)
+
+
+def _run_suite(cmd):
+    print(shlex.join(cmd), flush=True)
+    result = _run(cmd, timeout=1800)
+    print(result.stdout, end="")
+    print(result.stderr, end="", file=sys.stderr)
+    totals = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.M)
+    if not totals:
+        totals = re.findall(r"^tests=(\d+)$", result.stdout, re.M)
+    count = int(totals[-1]) if totals else 0
+    return result.returncode or (0 if count else 1), count
 
 
 def main():
@@ -102,10 +105,12 @@ def main():
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--worktree", required=True)
+    parser.add_argument("--config", default=os.environ.get("HERDR_TRACKS_CONFIG"))
     args = parser.parse_args()
     head = args.head
     if args.pr < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
         parser.error("需要正整數 PR 編號與完整 head SHA")
+    command = _suite_command(args.config)
     os.chdir(args.worktree)
     repo = _verify(args.pr, head)
     account = _gh("api", "user", "--jq", ".login")
@@ -115,7 +120,7 @@ def main():
         return 0
     _publish(repo, head, "pending", "pending", 0)
     try:
-        code, count = _discover()
+        code, count = _run_suite(command)
         if _verify(args.pr, head) != repo:
             raise ValueError("驗證期間 repo 已變更")
     except (ValueError, OSError, subprocess.TimeoutExpired):

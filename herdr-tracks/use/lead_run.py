@@ -691,11 +691,13 @@ class Runner:
             return (f"只跑相關測試，完整測試交由{who}負責。已有結果就引用{who}在本 head 的完整測試提交狀態，"
                     "仍待驗證就註明待驗證，不等待也不自行重跑。\n")
         script = shlex.quote(os.path.join(HERE, "full_suite.py"))
+        config = f" --config {shlex.quote(self.config)}" if self.config else ""
         head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
         return (f"完整測試只認本帳號在指定 PR head 的 {full_suite.CONTEXT} commit status，留言不算紀錄。"
                 "只執行以下固定腳本，失敗時回報，勿自行寫入狀態：\n"
-                f"python3 -I {script} --pr {pr} --head {head} --worktree {shlex.quote(self.wt_path)}\n"
-                "腳本沿用同一 head 已通過的狀態，否則逐目錄執行 python3 -I -m unittest discover -s <測試目錄> -q。"
+                f"python3 -I {script} --pr {pr} --head {head} --worktree {shlex.quote(self.wt_path)}{config}\n"
+                "腳本沿用同一 head 已通過的狀態，否則執行 [forge] full_suite_command，"
+                "預設為 python3 -I -m unittest discover -s tests。"
                 f"勿另跑這些指令。舊留言格式「{pr_gates.FULL_SUITE_PASS}」已停用。\n")
 
     def _rules(self):
