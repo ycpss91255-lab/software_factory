@@ -46,3 +46,14 @@ class WorkspaceWatchState(DispatchCase):
         self.add_lead("sf-i7-lead")
         self.assertEqual(self.watch(), 0, self.out.getvalue())
         self.assertEqual(self.waits, ["sf-i7-lead"])
+
+    def test_watch_without_workspace_reports_error_instead_of_guessing(self):
+        table = coordinator.StatusTable()
+        table.dispatched(7, 100)
+        table.save(self.state)
+        for name in ("sf-i7-lead", "base-i7-lead", "i7-claude-lead"):
+            self.add_lead(name)
+        rc = self.watch()
+        self.assertEqual(self.waits, [])
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(self.out.getvalue() + self.err.getvalue(), r"工作區|--ws|--box|workspace")
