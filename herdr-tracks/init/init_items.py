@@ -5,6 +5,7 @@ import sys
 import tomllib
 
 import guided
+import herdr_space
 import init
 import init_agents_md
 import init_contract
@@ -173,7 +174,19 @@ def target_items():
     return [guided.question_item("target-repo", init_contract.REQUIRED_ITEMS["target-repo"], [q], tr("items.target_question"))]
 
 
-PROVIDERS = [core_items, lint_since_items, target_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
+def space_name(value):
+    if not value.strip():
+        raise ValueError(tr("items.space_help"))
+    return value.strip()
+
+
+def space_items():
+    q = guided.Question("herdr-space", herdr_space.KEY, tr("items.space_prompt"), tr("items.space_help"),
+                        space_name, default=os.path.basename)
+    return [guided.question_item("herdr-space", init_contract.REQUIRED_ITEMS["herdr-space"], [q], q.prompt)]
+
+
+PROVIDERS = [core_items, lint_since_items, target_items, space_items, init_harness.harness_items, init_sandbox.sandbox_items, init_sandbox_image.sandbox_image_items,
              init_agents_md.agents_md_items, init_roles.role_items]
 
 

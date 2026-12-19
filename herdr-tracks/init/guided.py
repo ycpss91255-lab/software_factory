@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 if __name__ == "__main__":
     sys.modules.setdefault("guided", sys.modules[__name__])
 import init  # noqa: E402
+import herdr_space  # noqa: E402
 from init_i18n import tr  # noqa: E402
 
 ID_RX = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -45,6 +46,7 @@ class Question:
     choices: tuple = ()
     ws_validate: Optional[Callable] = None
     ws_prompt: Optional[Callable] = None
+    create_space: Optional[str] = None
 
 
 def prompt_for(q, ws=None):
@@ -162,6 +164,16 @@ def write_answers(ctx, pairs):
     for q, path, value in todo:
         init.ensure_outside_git(path)
     for q, path, value in todo:
+        if q.key == herdr_space.KEY:
+            try:
+                rows = herdr_space.spaces()
+                if not herdr_space.resolve(value, rows) and q.create_space == value:
+                    herdr_space.run("create", "--label", value, "--cwd", ctx.ws, "--no-focus")
+                    rows = herdr_space.spaces()
+                if not herdr_space.resolve(value, rows):
+                    raise ValueError(tr("items.space_help"))
+            except ValueError as exc:
+                raise init.InitError(str(exc)) from exc
         ctx.write_text(path, json.dumps({"key": q.key, "value": value}, ensure_ascii=False, indent=2) + "\n")
     return [p for _, p, _ in todo]
 
@@ -205,6 +217,14 @@ def skip_once():
 
 
 def _ask_one(q, inp, out, default=None, ws=None):
+    if q.key == herdr_space.KEY:
+        q.create_space = None
+        try:
+            rows = herdr_space.spaces()
+        except ValueError as exc:
+            out.write(str(exc) + "\n")
+            return SKIPPED
+        out.write(tr("items.space_list", names=", ".join(str(r["label"]) for r in rows if r.get("label"))) + "\n")
     if q.explicit_consent:
         default = None
     while True:
@@ -219,7 +239,14 @@ def _ask_one(q, inp, out, default=None, ws=None):
         if line == "" and default is not None:
             line = default
         try:
-            return _check(q, line, ws)
+            value = _check(q, line, ws)
+            if q.key == herdr_space.KEY and not herdr_space.resolve(value, rows):
+                out.write(tr("items.space_create", name=value))
+                out.flush()
+                if inp.readline().strip().lower() not in ("y", "yes"):
+                    return SKIPPED
+                q.create_space = value
+            return value
         except ValueError as e:
             out.write("  " + tr("guided.invalid", error=e, help=q.help) + "\n")
 

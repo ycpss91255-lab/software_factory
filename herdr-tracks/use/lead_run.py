@@ -1922,7 +1922,8 @@ def main(argv=None, run=None, home=None):
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
-                    a.ws, a.cwd, box, a.driver, a.workspace, base=base, prune=a.prune, add=a.add,
+                    a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),
+                    base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
                     ignore_prs=a.ignore_pr, issue_lint_since=lint_since, skip_issue_lint=skip_reason is not None,
                     policy_file=policy.config_file(cfg))
