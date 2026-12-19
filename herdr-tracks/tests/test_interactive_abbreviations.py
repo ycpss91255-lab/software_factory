@@ -23,3 +23,14 @@ class InteractiveCommitAbbreviationTest(unittest.TestCase):
                 verdict, reason = policy.decide_command(pol, "lead", cmd, CTX)
                 self.assertEqual(verdict, "deny")
                 self.assertRegex(reason, r"git commit\s+-(?:m|F)\b")
+
+
+class OptionTerminatorTest(unittest.TestCase):
+    def test_only_options_before_double_dash_are_interactive(self):
+        pol = policy.load()
+        for cmd, expected in (("git add --patc -- AGENTS.md", "deny"),
+                              ("git add -- --patc", "allow"),
+                              ("git add -- -p", "allow")):
+            with self.subTest(cmd=cmd):
+                verdict, _ = policy.decide_command(pol, "test_writer", cmd, CTX)
+                self.assertEqual(verdict, expected)
