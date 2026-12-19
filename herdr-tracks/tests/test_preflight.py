@@ -274,6 +274,11 @@ class PermissionTest(unittest.TestCase):
         f = dict(CFG["forge"], accounts={"admin": "a1", "supervisor": "a3", "builder": "a2",
                                          "reviewer": "r1", "tester": "t1", "researcher": "s1"})
         perms = {"r1": "TRIAGE", "t1": "TRIAGE", "s1": "TRIAGE"}
+        self.assertEqual(names(self._local({"forge": f}, perms=perms), False), ["權限 tester=t1"])
+        writer = self._local({"forge": f}, perms=dict(perms, t1="WRITE"))
+        self.assertEqual(names(writer, False), [])
+        self.assertIn("權限 tester=t1", names(self._local({"forge": f}, perms=dict(perms, t1="READ")), False))
+        f = dict(f, full_suite_ci_check="full-suite")
         self.assertEqual(names(self._local({"forge": f}, perms=perms), False), [])
         low = self._local({"forge": f}, perms=dict(perms, t1="READ"))
         self.assertIn("權限 tester=t1", names(low, False))

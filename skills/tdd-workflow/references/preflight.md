@@ -18,7 +18,7 @@ python3 -I .herdr-tracks/app/use/preflight.py herdr-tracks.toml
 | 操作邊界政策 | 政策檔格式錯誤（版本、正規表示式、deny 缺 reason、未知角色）。修正 `[policy] file` 指定的檔案，或移除該設定改用預設政策；格式見 `boundaries.md` |
 | 全域 skill 不得與 repo 內 skill 同名 | `~/.claude/skills/`（有設 `CLAUDE_CONFIG_DIR` 時是它底下的 `skills/`）留有 `tdd-workflow` 或 `tdd-workflow-init`（含壞掉的連結）。全域 skill 優先於 repo 內 `.claude/skills`（連結到 `.agents/skills`）的版本，會蓋過分支上的 skill（#388）。由使用者自行 `rm -r` 該項目（預檢不刪）；skill 改由 repo 提供，見 tdd-workflow-init 的 `references/install.md` |
 | 必要 hook：gh_explicit_account.py | 這個 hook 沒有出現在 `~/.claude/settings.json` 或 `settings.local.json`。預檢不會替你安裝；步驟見 `hooks.md`（唯讀檢查，只讀設定檔） |
-| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫 |
+| 權限 `<角色>=<帳號>` | 該帳號對 repo 的權限低於最低要求（依 #53：admin≥MAINTAIN、builder≥WRITE、lead≥WRITE、supervisor／reviewer／tester／researcher≥TRIAGE）。請 owner 把帳號加為 collaborator 並給足權限；最低要求可在 `[forge.min_permission]` 覆寫。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。 |
 | token scope `<角色>=<帳號>` | classic token 缺 `repo`（或 `public_repo`）scope：由該帳號自己 `gh auth refresh -s repo`。回應沒有 `X-OAuth-Scopes`（fine-grained token）時顯示「無法判定」並視為通過 |
 | 帳號分離 `A≠B` | 立場相對的兩個角色（預設 builder 對 tester／reviewer／supervisor／lead，以及 lead 對 reviewer）解析後用了同一個帳號，包含回退到 supervisor 造成的相同。把其中一個角色改用不同的 GitHub 帳號（`[forge.accounts]`）；`[forge] separation` 只能加嚴（與預設合併，不能移除預設配對）；帳號比對不分大小寫。沒設定的 tester 不比對 |
 | 最小權限 `<角色>=<帳號>` | agent 帳號（admin 以外的角色）對 repo 是 ADMIN：agent 不得為 admin（admin 可繞過分支保護）。請 owner 把該帳號降到 WRITE 以下，且不要放進 ruleset 的 bypass 名單 |

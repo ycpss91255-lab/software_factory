@@ -72,6 +72,19 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 - Standards reviewer 檢查「測試只用了約定的 seam」。
 - 解析工具：`python3 -I <ws>/.herdr-tracks/app/shared/seams.py < issue內文`（輸出 JSON，缺漏結束碼 1）。
 
+### 測試範圍（#59、#295、#594、#696）
+
+開發時，寫測試的 tester 與 builder 只跑 `test --changed`。以 `git diff --name-only origin/<基底>...HEAD` 從上游分支的 merge-base 找出變更，加上未提交的修改，逐檔驗證本 issue 修改的測試與相關測試。使用 unittest 時執行 `python3 -I -m unittest discover -s <測試目錄> -p <檔名> -q`。審查時沿用 `accept.py --replay` 重現紅綠，範圍限於紅 commit 修改的測試。
+
+合併前，每個 PR head 只跑一次完整測試。依以下順序選擇執行者。
+
+1. 有 CI 的 repo 在設定檔 `[forge]` 填入 `full_suite_ci_check = "full-suite"`。任何非空名稱都會啟用 CI 模式，所有角色只跑相關測試。由 CI 在 PR head 寫入 GitHub commit status，context 固定為 `full-suite`。建立者預設為 `github-actions[bot]`，其他 CI 請設定 `full_suite_ci_account`。
+2. 未指定 CI 時，兩階段審查由最後把關者負責，單階段由驗收 tester 負責。最終驗證者使用任務指定的 `python3 -I <ws>/.herdr-tracks/app/use/full_suite.py --pr <編號> --head <完整 SHA> --worktree <工作樹> --config <設定檔>`。腳本使用該角色的 `GH_TOKEN`，需要讀取 PR 和讀寫提交狀態的權限。腳本核對 PR head 與乾淨工作樹，沿用同一建立者在相同 head 的最新成功結果，否則執行 `[forge] full_suite_command`（預設 `python3 -I -m unittest discover -s tests`），再次核對 head 後寫入結果。
+
+合併前以 PR head 的 commit status 清單依建立者與固定 context 篩選，只採計最新一筆。必須為 `success`，描述格式為 `test --all (exit 0) tests=4250`，其中測試數換成實跑的正整數。查詢失敗、沒有符合的狀態、尚在執行或測試失敗均不得合併。留言、Check Run 與其他帳號的狀態均不能代替這筆紀錄。head 改變後須重新驗證。
+
+所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
+
 ### 完成前的本機測試與紅綠證據（#118、#226）
 
 builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD 證據一律記錄在 **commit 訊息本文**，reviewer 與 tester 能直接驗證，不必相信自述；`gates/pr_gates.py` 以 SHA 串成的鏈核對。範本在 `.agents/skills/tdd-workflow/templates/commit-red.txt`、`commit-green.txt`、`commit-refactor.txt`（`git config commit.template <檔>` 或 `git commit -t <檔>`），格式檢查是 `gates/commit_lint.py`，`.agents/skills/tdd-workflow/templates/commit-msg.sh` 可作 commit-msg hook。
@@ -142,7 +155,7 @@ python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --work
 
 ### 權限與不使用 fork（#112，依 #53）
 
-- 最低權限：admin≥MAINTAIN（連結 sub-issue、合併）；builder=WRITE（直接推 feature branch 到主 repo 的 `origin`、開 PR，**不使用 fork**）；lead≥WRITE（issue lead 專用帳號，須與 builder、reviewer 不同）；reviewer、tester、researcher（含舊別名 supervisor）≥TRIAGE（管理 issue 與 sub-issue、留言、review）。
+- 最低權限：admin≥MAINTAIN（連結 sub-issue、合併）；builder=WRITE（直接推 feature branch 到主 repo 的 `origin`、開 PR，**不使用 fork**）；lead≥WRITE（issue lead 專用帳號，須與 builder、reviewer 不同）；reviewer、tester、researcher（含舊別名 supervisor）≥TRIAGE（管理 issue 與 sub-issue、留言、review）。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。
 - agent 帳號（admin 以外）不得為 admin、不得在 ruleset 的 bypass 名單；builder 有寫入權，所以 `main` 必須有 ruleset（需 PR、禁直接 push 與 force push）。預檢會檢查，細節見 `preflight.md`。
 - 與 seggpt 原做法不同：seggpt 讓 agent 只有 pull、推到自己的 fork 再開 PR；本工具依 #53 不用 fork（fork 的 PR 會被當外部 PR，受 #83 限制）。
 - 與 #53 的 `GH_CONFIG_DIR` 建議的關係：#53 建議 agent 用獨立 `GH_CONFIG_DIR`（裡面只有 agent 帳號的 token），讓 agent 沒有可切換到高權限帳號的路徑；本工具的 #99 規則是「每個 gh 呼叫都帶明確帳號」，兩者互補：#99 保證手動切換 active 帳號不會影響工作中的 agent，`GH_CONFIG_DIR` 則進一步限制 agent 能取得哪些 token。後者只是慣例層級的隔離（同一個作業系統使用者仍讀得到其他設定檔），目前不強制，要啟用就在 agent 的 pane 啟動前設定該變數。
