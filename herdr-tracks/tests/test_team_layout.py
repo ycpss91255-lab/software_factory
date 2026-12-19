@@ -43,6 +43,18 @@ class Base(unittest.TestCase):
         r = self.fh.rects(tid)[0]
         return sorted((p for p in r if r[p]["x"] > 0), key=lambda p: r[p]["y"])
 
+    def assert_review_columns(self, slots):
+        rects = self.fh.rects(self.tid())[0]
+        self.assertCountEqual(rects, slots.values())
+        half = self.fh.w // 2
+        for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
+                         (half, ("builder", "tester"))):
+            column = sorted((p for p in rects if rects[p]["x"] == x), key=lambda p: rects[p]["y"])
+            self.assertEqual(column, [slots[role] for role in roles])
+            for pane in column:
+                self.assertEqual(rects[pane]["width"], half)
+                self.assertGreaterEqual(rects[pane]["height"], 16)
+
 
 class PureTest(unittest.TestCase):
     def test_issue_of_label(self):
@@ -119,13 +131,8 @@ class SplitOrderTest(Base):
         self.assertEqual(c[c.index("--cwd") + 1], "/w")
         self.assertEqual(c[c.index("--env") + 1], "A=1")
 
-    def test_layout_lead_left_full_height_right_top_down_in_order(self):
-        p = self.team()
-        tid = self.tid()
-        r = self.fh.rects(tid)[0]
-        self.assertEqual(r[p["lead"]]["height"], self.fh.h)
-        self.assertEqual(r[p["lead"]]["x"], 0)
-        self.assertEqual(self.order_by_y(tid), [p[x] for x in RIGHT])
+    def test_layout_reviewers_below_lead_builder_above_tester_on_right(self):
+        self.assert_review_columns(self.team())
 
     def test_heights_roughly_equal(self):
         p = self.team()
