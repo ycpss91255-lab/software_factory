@@ -73,6 +73,19 @@ class StandaloneConflictCheck(DispatchCase):
         self.assertIn("sf-coordinator @ w8 (p5)", report)
         self.assertNotIn("(p0)", report)
 
+    def test_legacy_layout_reports_second_coordinator_in_same_workspace(self):
+        own = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
+               "cwd": str(Path(self.ws, "worktree", "7", "demo"))}
+        other = {"workspace_id": "w7", "tab_id": "t9", "pane_id": "p9", "cwd": str(Path(self.ws, "src"))}
+        for row in (own, other):
+            self.agents.append(dict(row, name="sf-coordinator"))
+            self.panes.append(dict(row, label="sf-coordinator"))
+        with patch.dict(os.environ, HERDR_PANE_ID="p0", HERDR_WORKSPACE_ID="w7"):
+            self.assertEqual(self.check(), 8, self.err.getvalue())
+        report = self.err.getvalue().strip().splitlines()[-1]
+        self.assertIn("sf-coordinator @ w7 (p9)", report)
+        self.assertNotIn("(p0)", report)
+
     def assert_moved_builder_reported(self):
         rc = self.check()
         self.assertEqual(rc, 8, self.err.getvalue())
