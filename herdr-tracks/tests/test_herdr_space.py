@@ -53,3 +53,28 @@ class DispatchSpaceTest(SpaceCase):
             with self.assertRaisesRegex(SystemExit, "slot"):
                 coordinator.main(argv, now=100)
         self.assertEqual(slot.call_args.kwargs["workspace"], "w7")
+
+
+class SpaceGateTest(SpaceCase):
+    def test_preflight_checks_space_before_dispatch(self):
+        import use_check
+        from init_helpers import CHAIN_CFG
+
+        complete_marker(self.ws, home=self.home)
+        for value, matches, blocked in [(None, 0, False), ("", 0, False), ("deleted", 0, True),
+                                        ("project", 1, False), ("project", 2, True)]:
+            with self.subTest(value=value, matches=matches):
+                if value is not None:
+                    self.configure(value)
+                if matches == 2:
+                    self.spaces.append({"workspace_id": "w8", "label": "project"})
+                rc, result = use_check.gate(self.ws, CHAIN_CFG, err=io.StringIO(), home=self.home,
+                                            logged_in=lambda *_: True)
+                if blocked:
+                    self.assertEqual(rc, use_check.USE_BLOCKED_EXIT)
+                    self.assertIn(value, " ".join(result["problems"]))
+                    self.assertIn("init", result["hint"])
+                else:
+                    self.assertIsNone(rc, result)
+                    if not value:
+                        self.assertIn("space", " ".join(result["warnings"]).lower())
