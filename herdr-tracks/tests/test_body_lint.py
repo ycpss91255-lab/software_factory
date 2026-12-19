@@ -126,6 +126,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("pr", PR).returncode, 0)
         self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
 
+    def test_issue_approval_requires_a_concrete_request(self):
+        change = "修改 test_scan.py 的逾時設定。\n使用者核准："
+        for record in ("尚未核准", "待核准"):
+            with self.subTest(record=record):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", change + record))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = change + "要求將該測試的逾時上限改為 30 秒。"
+        p = self.run_cli("issue", issue().replace("新增解析函式。", approved))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_issue_seam_requires_product_interface(self):
         suffix = "｜抓得到：敘述中的指令參數仍用 repo 相對路徑｜抓不到：純描述原始碼位置的文字（應允許）"
         for interface in ("`test_skill_command_paths.py` 的掃描輸入", "TEST_SCAN.PY",
