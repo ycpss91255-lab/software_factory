@@ -48,6 +48,19 @@ class StandaloneConflictCheck(DispatchCase):
         with patch.dict(os.environ, HERDR_PANE_ID="p1", HERDR_WORKSPACE_ID="w7"):
             self.assertEqual(self.check(), 0, self.err.getvalue())
 
+    def test_legacy_layout_recognizes_calling_coordinator_after_cwd_change(self):
+        own = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
+               "cwd": str(Path(self.ws, "src", "herdr-tracks"))}
+        self.agents.append(dict(own, name="sf-coordinator"))
+        self.panes.append(dict(own, label="sf-coordinator"))
+        with patch.dict(os.environ, HERDR_PANE_ID="p0", HERDR_WORKSPACE_ID="w7"):
+            self.assertEqual(self.check(), 0, self.err.getvalue())
+            self.agents.append(dict(own, name="sf-coordinator", workspace_id="w8", pane_id="p5"))
+            self.assertEqual(self.check(), 8, self.err.getvalue())
+        report = self.err.getvalue().strip().splitlines()[-1]
+        self.assertIn("sf-coordinator @ w8 (p5)", report)
+        self.assertNotIn("(p0)", report)
+
     def test_legacy_layout_reports_only_other_workspace_coordinator(self):
         own = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0", "cwd": str(Path(self.ws, "src"))}
         other = {"workspace_id": "w8", "tab_id": "t5", "pane_id": "p5",
