@@ -27,6 +27,7 @@ research  = "agy"       # 研究查詢
 type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
+# full_suite_command = "python3 -I -m unittest discover -s tests"
 # full_suite_ci_check = "full-suite"  # 有 CI 負責完整測試才啟用，commit status 的 context 固定為 full-suite
 # full_suite_ci_account = "github-actions[bot]"  # CI 寫入 commit status 的帳號
 # separation = [["admin", "builder"]]  # 可省略；只能加嚴：與預設相對組合併，不能移除預設配對
@@ -152,7 +153,8 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 ## forge 帳號
 
-- 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。
+- 無 CI 時，`[forge] full_suite_command` 應涵蓋 repo 的全部測試。腳本從 `--config` 讀取設定，省略時使用 `HERDR_TRACKS_CONFIG`。預設測試目錄為 `tests`，其他佈局請指定完整指令。腳本在工作樹根目錄拆分引數後直接執行，不經 shell。多個測試目錄可由 repo 提供一支腳本彙總，任一失敗就回傳非零。測試數取自 stderr 最後一筆符合 `Ran N tests in …` 的摘要，沒有摘要時取 stdout 最後一筆獨立的 `tests=N`。只有退出碼為零且測試數為正才會寫入成功。
+- 帳號角色對應的最低權限（預檢會檢查，可用 `[forge.min_permission]` 覆寫）：依 #53：admin 需 MAINTAIN 以上（連結 sub-issue、合併）；builder 需 WRITE（直接推 feature branch 到主 repo、開 PR，**不使用 fork**）；lead 需 WRITE 以上（建立 branch、更新 issue／PR 狀態與回報；須是獨立帳號，不得與 builder、reviewer 共用）；reviewer、tester、researcher（含舊別名 supervisor）需 TRIAGE 以上（管理 issue 與 sub-issue、留言、review）。**agent 帳號（admin 以外的角色）不得是 repo 的 admin，也不得放進 ruleset 的 bypass 名單**。token 還需要 `repo`（或 `public_repo`）scope。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
 - **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，以及新鏈路（#414）的 `builder≠test_writer`、`builder≠acceptance`、`builder≠final_reviewer`、`lead≠final_reviewer`（三個新帳號鍵不回退，皆必填：test_writer（#428）、acceptance 與 final_reviewer（#432）；寫測試的 tester 不論幾位共用 `test_writer`，code reviewer 沿用 `reviewer`），`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
 - **可 import 的介面**（供 workflow 使用）：`use/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
