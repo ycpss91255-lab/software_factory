@@ -14,8 +14,10 @@ import init  # noqa: E402
 import lead  # noqa: E402
 import lead_io  # noqa: E402
 import lead_run  # noqa: E402
-import name_conflicts  # noqa: E402
+import team_layout  # noqa: E402
 from init_helpers import complete_marker, snapshot  # noqa: E402
+from test_lead_run import GOOD_ISSUE  # noqa: E402
+from test_ws_code_names import configure_code  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
        '[workspace]\ndefault_branch="main"\n'
@@ -27,7 +29,7 @@ def setUpModule():
     fake_gh_login()
 
 
-class Env(unittest.TestCase):
+class Workspace(unittest.TestCase):
     EXTRA_CFG = ""
 
     def setUp(self):
@@ -40,15 +42,6 @@ class Env(unittest.TestCase):
         self.cfg = os.path.join(self.tmp, "c.toml")
         with open(self.cfg, "w", encoding="utf-8") as f:
             f.write(CFG + self.EXTRA_CFG)
-        self.started = mock.Mock(side_effect=AssertionError("init 未完成卻啟動了 workflow"))
-        self.io = mock.MagicMock()
-        for target, m in (("run_issue_safe", self.started),):
-            p = mock.patch.object(lead, target, m)
-            p.start()
-            self.addCleanup(p.stop)
-        p = mock.patch.object(lead_io, "LeadIO", self.io)
-        p.start()
-        self.addCleanup(p.stop)
 
     def run_main(self, *extra, env=None):
         out, err = io.StringIO(), io.StringIO()
@@ -58,22 +51,51 @@ class Env(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
 
-class ConflictReportTest(Env):
+class Env(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.started = self.enterContext(mock.patch.object(lead, "run_issue_safe",
+                                                          side_effect=AssertionError("init 未完成卻啟動了 workflow")))
+        self.io = self.enterContext(mock.patch.object(lead_io, "LeadIO"))
+
+
+class ConflictReportTest(Workspace):
     def test_exit_8_reports_conflict_on_issue(self):
         complete_marker(self.ws, home=self.home)
-        self.started.side_effect = name_conflicts.Conflict("名稱衝突：sf-i7-builder @ w1 (p8)")
-        forge = self.io.return_value
-        forge.has_label.return_value = forge.has_comment.return_value = False
-        forge.issue_comment_records.return_value = []
-        forge.labels.return_value = []
+        configure_code(self.ws, "sf")
+        os.makedirs(os.path.join(self.ws, "worktree", "7", "demo"))
+        table = team_layout.new_table(7, "t1", "w1", None, False, 0.5)
+        table["slots"]["lead"] = "p1"
+        team_layout.save_table(os.path.join(self.ws, ".box"), 7, table)
+        own = {"workspace_id": "w1", "tab_id": "t0", "pane_id": "p0",
+               "cwd": os.path.join(self.ws, "worktree", "7", "demo")}
+        other = {"workspace_id": "w1", "tab_id": "t8", "pane_id": "p8"}
+        agents = [dict(own, name="sf-coordinator"), dict(other, name="sf-i7-builder")]
+        panes = [dict(own, label="sf-coordinator"), other,
+                 {"workspace_id": "w1", "tab_id": "t1", "pane_id": "p1", "label": "sf-i7-lead"}]
+
+        def herdr(argv):
+            data = {("agent", "list"): {"agents": agents}, ("pane", "list"): {"panes": panes}}
+            return 0, json.dumps({"result": data[tuple(argv[:2])]})
+
+        self.enterContext(mock.patch.object(team_layout, "subprocess_run", herdr))
+        forge = lead_io.LeadIO("o/r", "lead-acct", run=lambda argv, env: (1, "unexpected gh"))
+        self.enterContext(mock.patch.object(lead_io, "LeadIO", return_value=forge))
+        forge.issue_body = mock.Mock(return_value=GOOD_ISSUE)
+        forge.issue_comments = mock.Mock(return_value=[])
+        forge.issue_comment_records = mock.Mock(return_value=[])
+        forge.labels = mock.Mock(return_value=[])
+        forge.pr_state = mock.Mock(return_value=None)
         labels, comments = set(), []
-        forge.add_label.side_effect = lambda issue, label: labels.add((issue, label))
-        forge.comment.side_effect = lambda issue, body: comments.append((issue, body)) or "url"
-        with mock.patch.object(lead_run, "src_trust_block", return_value=None):
-            rc, out, err = self.run_main()
+        forge.add_label = lambda issue, label: labels.add((issue, label))
+        forge.comment = lambda issue, body: comments.append((issue, body)) or "url"
+        rc, out, err = self.run_main("--workspace", "w1", env={"HERDR_PANE_ID": "p0", "HERDR_WORKSPACE_ID": "w1"})
         self.assertEqual(rc, 8, out + err)
         self.assertIn((7, "needs-coordinator"), labels)
         self.assertTrue(any(issue == 7 and "sf-i7-builder" in body for issue, body in comments), comments)
+        for issue, body in comments:
+            if issue == 7 and "sf-i7-builder" in body:
+                self.assertNotIn("sf-coordinator", body)
 
 
 class BlockedTest(Env):
