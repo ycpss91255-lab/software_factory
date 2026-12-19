@@ -176,6 +176,18 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_test_directory_only_changes_require_user_approval(self):
+        for content in ("修改 `use/latest_run.py` 的逾時處理。", "修改 `contests/rank.py` 的排序。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, content in (("##", "擴充 `herdr-tracks/tests/` 的掃描邏輯。"),
+                           ("###", "加強 worktree-tools/Tests/ 的逾時處理。")):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue(h).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
