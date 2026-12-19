@@ -505,6 +505,12 @@ def _deny_hit(r, plain, canon, ctx, cwd):
     return any(_in_ws_box(m.group("path"), ctx, cwd) for text in (plain, canon) for m in r["rx"].finditer(text))
 
 
+def _interactive_git_option(option):
+    return (option.startswith("--patc") and "--patch".startswith(option)
+            or option.startswith("--intera") and "--interactive".startswith(option)
+            or option.startswith("--e") and "--edit".startswith(option))
+
+
 def _interactive_git(toks):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
@@ -523,12 +529,13 @@ def _interactive_git(toks):
     for arg in args:
         if arg == "--":
             break
+        option = arg.split("=", 1)[0]
         if subcommand == "add":
-            if arg in ("--patch", "--interactive", "--edit") or re.fullmatch(r"-[A-Za-z]*[pie][A-Za-z]*", arg):
+            if _interactive_git_option(option) or re.match(r"-[A-Za-z]*[pie]", arg):
                 return "禁止互動式暫存，請改用 git add <檔案>"
             continue
-        option = arg.split("=", 1)[0]
-        if option in ("--edit", "--interactive", "--patch", "--reedit-message") or re.match(r"^-[asvqinob]*[epc]", arg):
+        if (_interactive_git_option(option) or option == "--reedit-message"
+                or re.match(r"^-[asvqinobz]*[epc]", arg)):
             return commit_hint
         if arg in ("--no-edit", "--dry-run", "--short", "--porcelain", "--long"):
             needs_editor = False
