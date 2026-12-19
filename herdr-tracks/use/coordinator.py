@@ -789,12 +789,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             return 1
         if launcher is None:
             import lead
+            use_check.warn_space_fallback(pre)
             launcher = lead.launch
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
-            name = launcher(a.issue, a.config, a.workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
+            workspace = pre.get("herdr_workspace_id", a.workspace)
+            name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord)
         except Exception as e:  # noqa: BLE001
             reason, hint = classify_failure(str(e))

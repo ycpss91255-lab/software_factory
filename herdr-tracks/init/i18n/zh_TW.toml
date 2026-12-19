@@ -103,6 +103,10 @@ help_home = "放 agent 設定的家目錄（檢查項目時使用）"
 help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 
 [items]
+space_prompt = "派工分頁使用的 herdr space"
+space_help = "請輸入唯一的現有 space 名稱或新名稱，名稱不可用短橫線（-）開頭。"
+space_list = "現有 space 有 {names}"
+space_create = "套用設定時建立 space「{name}」嗎？[y/N] "
 trust_unparsable = "{kind} 的設定檔無法解析，不修改它（請先自行修好）"
 trust_conflict = "無法判斷，或不可信任：{error}"
 trust_done = "ws 已信任（claude、codex、agy），目標 repo 已信任（claude、agy）"

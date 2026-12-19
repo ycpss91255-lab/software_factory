@@ -103,6 +103,10 @@ help_home = "home directory that holds the agent settings (used when checking it
 help_json = "without a TTY, print the pending list as JSON"
 
 [items]
+space_prompt = "Herdr space for issue tabs"
+space_help = "Enter an existing unique space name or a new name. Names cannot start with a hyphen (-)."
+space_list = "Existing spaces: {names}"
+space_create = "Create space {name} when applying these settings? [y/N] "
 trust_unparsable = "The {kind} settings file cannot be parsed; not modifying it (fix it yourself first)"
 trust_conflict = "Cannot determine, or must not be trusted: {error}"
 trust_done = "ws is trusted (claude, codex, agy) and the target repo is trusted (claude, agy)"

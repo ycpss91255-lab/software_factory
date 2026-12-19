@@ -102,6 +102,21 @@ class ExecutableBitTest(AppCase):
 
     def test_fresh_install_is_not_outdated(self):
         res = self.use_check()
+        self.assertEqual((res["outdated"], res["blocked"]), (False, False))
+        self.assertEqual(len(res["warnings"]), 1)
+        self.assertIn("space", res["warnings"][0].lower())
+
+        settings = os.path.join(self.ws, ".herdr-tracks", "settings")
+        os.makedirs(settings, exist_ok=True)
+        with open(os.path.join(settings, "herdr_space.json"), "w", encoding="utf-8") as f:
+            json.dump({"key": "herdr_space", "value": "demo_ws"}, f)
+        herdr = os.path.join(self.tmp, "herdr")
+        with open(herdr, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\n[ "$*" = "workspace list" ] || exit 1\n')
+            f.write("""echo '{"result":{"workspaces":[{"workspace_id":"w7","label":"demo_ws"}]}}'\n""")
+        os.chmod(herdr, 0o700)
+        self.env["PATH"] = self.tmp + os.pathsep + self.env["PATH"]
+        res = self.use_check()
         self.assertEqual((res["outdated"], res["warnings"]), (False, []))
 
     def test_script_without_the_executable_bit_is_outdated_and_named(self):

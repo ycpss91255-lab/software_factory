@@ -17,6 +17,7 @@ OUTDATED_MODES = ("warn", "block")
 DEFAULT_OUTDATED = "warn"
 CHAIN_ACCOUNTS = ("test_writer", "acceptance", "final_reviewer")
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
+SPACE_WARNING = "No herdr space configured. Using --workspace or HERDR_WORKSPACE_ID."
 
 
 def outdated_mode(cfg):
@@ -72,6 +73,8 @@ def _check(ws, outdated, config=None):
         return _result(ws, True, [f"init marker is corrupt ({m['reason']}), treating init as not finished: {m['path']}"], [], config=config)
     problems, missing = [f"Invalid item record in the marker: {p}" for p in m["problems"]], []
     for it in contract.items():
+        if it.name == "herdr-space":
+            continue
         e = m["items"].get(it.name)
         if e is None:
             missing.append(it.name)
@@ -243,7 +246,25 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         res["hint"] = " ".join(hints)
     for w in res["warnings"]:
         print(f"Warning: {w}. {init_hint}", file=err or sys.stderr)
+    if not res["blocked"]:
+        import herdr_space
+        try:
+            wid = herdr_space.configured_id(ws)
+        except (OSError, ValueError) as exc:
+            res["blocked"], res["ok"] = True, False
+            res["problems"].append(str(exc))
+            res["hint"] = f"Check herdr_space.json and rerun init: {_init_cmd(ws, config)}"
+        else:
+            if wid:
+                res["herdr_workspace_id"] = wid
+            else:
+                res["warnings"].append(SPACE_WARNING)
     return (USE_BLOCKED_EXIT if res["blocked"] else None), res
+
+
+def warn_space_fallback(pre):
+    if SPACE_WARNING in pre["warnings"]:
+        print(f"Warning: {SPACE_WARNING}", file=sys.stderr)
 
 
 def blocked_payload(res):
