@@ -79,6 +79,18 @@ class SkillCommandPathsTest(unittest.TestCase):
                 installed = text.replace("herdr-tracks/", ".herdr-tracks/app/")
                 self.assertEqual(unresolved("\n".join((source, text, installed)), self.ws), [(2, script)])
 
+    def test_prose_flags_in_code_block_and_equals_form_are_found(self):
+        script = "herdr-tracks/shared/trust.py"
+        samples = {
+            "程式碼區塊": f"```\ncleanup.py --trust-script {script}\n```",
+            "等號": f"清理時帶 `--trust-script={script}`。",
+            "表格內的行內程式碼": f"| 清理 | `--trust-script {script}` |",
+        }
+        for form, text in samples.items():
+            with self.subTest(form=form):
+                found = [s for _, s in unresolved(text, self.ws)]
+                self.assertEqual(found, [script])
+
     def test_paths_outside_use_and_missing_files_are_found(self):
         for script in ("shared/policy.py", "herdr-tracks/use/preflight.py", "herdr-tracks\\shared\\trust.py",
                        "<ws>/.herdr-tracks/app/use/no_such.py", "<clone>/herdr-tracks/init/no_such.py", "<x>/use/preflight.py"):
