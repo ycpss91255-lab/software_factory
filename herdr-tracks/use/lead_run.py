@@ -1089,7 +1089,8 @@ class Runner:
                           if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
             kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
             if kinds == ["approve"]:
-                round_restart.update_state(self.box, self.n, cap=None, tests_wrong_hold=None,
+                approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
+                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None,
                                            writer_feedback=None, writers_done=None)
                 return
             if kinds != ["return"]:
@@ -1176,7 +1177,6 @@ class Runner:
                 if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
                     return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
                                       f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
-                round_restart.update_state(self.box, self.n, cap=None)
                 self.ctx.pop("cap")
             if bad:
                 return {"gates_ok": False, "review": "return", "feedback": bad}
