@@ -222,6 +222,133 @@ class RedTestLockTest(Repo):
         self.assertTrue(self.merging())
 
 
+class RedTestUnionTest(Repo):
+    path = "tests/test_shared.py"
+    common = "def test_shared():\n    assert 1 == 1\n    assert 2 == 2\n"
+    ours = "\ndef test_feature():\n    assert 3 == 3\n    assert 5 == 5\n"
+    theirs = "def test_base():\n    assert 4 == 4\n\n"
+
+    def setUp(self):
+        super().setUp()
+        self.advance_base(self.path, self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
+        self.put(self.wt, self.path, self.common + self.ours)
+        self.commit(self.wt, RED_MSG)
+        self.before = self.head()
+
+    def assert_refused(self):
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn(self.path, res["reason"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_disjoint_additions_preserve_both_sides(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(self.parents(), [self.before, self.git(self.wt, "rev-parse", "origin/agent")])
+        self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
+                         (self.theirs + self.common + self.ours).strip())
+
+    def test_product_conflict_can_be_resolved_with_both_test_additions(self):
+        self.put(self.wt, "x.py", "y = 2\n")
+        self.commit(self.wt, GREEN_MSG)
+        before = self.head()
+        self.put(self.src, "x.py", "y = 3\n")
+        self.advance_base(self.path, self.theirs + self.common)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 3, text)
+        self.assertEqual(res["files"], ["x.py"])
+        self.assertEqual(self.head(), before)
+        self.put(self.wt, "x.py", "y = 5\n")
+        self.git(self.wt, "add", "x.py")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
+                         (self.theirs + self.common + self.ours).strip())
+
+    def test_clean_deletion_of_one_assertion_is_refused(self):
+        self.advance_base(self.path, self.common.replace("    assert 1 == 1\n", ""))
+        self.assert_refused()
+
+    def test_clean_edit_of_an_existing_assertion_is_refused(self):
+        self.advance_base(self.path, self.common.replace("1 == 1", "True"))
+        self.assert_refused()
+
+    def test_rename_is_refused(self):
+        self.git(self.src, "mv", self.path, "tests/test_moved.py")
+        self.advance_base("tests/test_moved.py", self.common)
+        self.assert_refused()
+
+    def test_unresolved_red_test_conflict_is_refused(self):
+        self.advance_base(self.path, self.common + self.theirs)
+        self.assert_refused()
+
+    def test_staged_conflict_markers_among_additions_are_refused(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        marked = "<<<<<<< HEAD\n=======\n" + self.theirs + ">>>>>>> origin/agent\n"
+        self.put(self.wt, self.path, marked + self.common + self.ours)
+        self.git(self.wt, "add", self.path)
+        self.assert_refused()
+
+    def test_staged_deletion_of_a_feature_assertion_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.put(self.wt, self.path, self.theirs + self.common + self.ours.replace("    assert 3 == 3\n", ""))
+        self.git(self.wt, "add", self.path)
+        self.assert_refused()
+
+
+class RedTestRepeatedLineTest(Repo):
+    path = "tests/test_shared.py"
+    common = "def test_shared():\n    assert 1 == 1\n    assert 2 == 2\n"
+    ours = "\ndef test_feature():\n    assert 1 == 1\n    assert 3 == 3\n"
+    theirs = "def test_base():\n    assert 1 == 1\n\n"
+
+    def setUp(self):
+        super().setUp()
+        self.advance_base(self.path, self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
+        self.put(self.wt, self.path, self.common + self.ours)
+        self.commit(self.wt, RED_MSG)
+        self.before = self.head()
+
+    def assert_refused(self):
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn(self.path, res["reason"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_additions_repeating_existing_lines_preserve_both_sides(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(self.parents(), [self.before, self.git(self.wt, "rev-parse", "origin/agent")])
+        self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
+                         (self.theirs + self.common + self.ours).strip())
+
+    def test_clean_deletion_of_one_repeated_assertion_is_refused(self):
+        self.advance_base(self.path, self.common.replace("    assert 1 == 1\n", ""))
+        self.assert_refused()
+
+    def test_moving_an_assertion_into_an_added_test_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common.replace("    assert 1 == 1\n", ""))
+        self.assert_refused()
+
+    def test_staged_deletion_of_a_repeated_feature_assertion_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.put(self.wt, self.path, self.theirs + self.common + self.ours.replace("    assert 1 == 1\n", ""))
+        self.git(self.wt, "add", self.path)
+        self.assert_refused()
+
+
 class ScopeTest(ConflictRepo):
     def test_staged_changes_the_merge_did_not_bring_are_refused(self):
         self.main()
