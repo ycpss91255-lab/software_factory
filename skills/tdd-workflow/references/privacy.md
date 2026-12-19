@@ -11,7 +11,7 @@ repo、issue、PR、留言、commit 訊息**不放**：
 
 ## 自動檢查
 
-`tests/test_privacy.py` 掃描 `herdr-tracks/` 底下所有檔案，命中內網 IP、家目錄路徑、非 noreply 信箱、Windows 登入名、主機名就失敗。新增範例時先自己跑：
+`tests/test_privacy.py` 掃描 `<clone>/herdr-tracks/` 底下所有檔案，命中內網 IP、家目錄路徑、非 noreply 信箱、Windows 登入名、主機名就失敗。新增範例時先自己跑：
 
 ```
 python3 -I -m unittest discover -s tests -p "test_privacy.py"

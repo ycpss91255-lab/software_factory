@@ -35,7 +35,7 @@ GH_TOKEN=$(gh auth token --user '<user>') python3 -I <ws>/.herdr-tracks/app/tool
 
 ## 單元測試（不連真實主機、不跑真實 agent）
 
-在 `herdr-tracks/` 目錄：
+在 `<clone>/herdr-tracks/` 目錄：
 
 ```
 python3 -I -m unittest discover -s tests -v
