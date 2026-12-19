@@ -32,9 +32,7 @@ import herdr_space  # noqa: E402
 import wtlayout  # noqa: E402
 
 
-def owned_agent(issue, name, code=None):
-    if code:
-        return bool(name) and name.startswith(herdr_space.prefix(code, issue))
+def owned_agent(issue, name):
     return bool(name) and re.fullmatch(rf"i{issue}-[a-z0-9]+-[a-z0-9][a-z0-9-]*", name) is not None
 
 
@@ -47,8 +45,18 @@ def is_lead(name):
     return bool(name) and name.endswith("-lead")
 
 
-def residual_agents(issue, agents, code=None):
-    return [a["name"] for a in agents if owned_agent(issue, a.get("name"), code) and not is_lead(a["name"])]
+def workers(issue, agents, box=None):
+    if box:
+        table, _ = team_layout.load_table(box, issue)
+        if not table:
+            return []
+        lead = table["slots"].get("lead")
+        return [a for a in agents if a.get("pane_id") != lead and team_layout.registered(box, issue, a)]
+    return [a for a in agents if owned_agent(issue, a.get("name")) and not is_lead(a["name"])]
+
+
+def residual_agents(issue, agents, box=None):
+    return [a["name"] for a in workers(issue, agents, box)]
 
 
 def _herdr(machine):
@@ -73,20 +81,19 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
     h = _herdr(machine)
     items, skipped, tab_skipped = [], [], []
     code = herdr_space.code_for(ws)
-    mine = [a for a in agents if owned_agent(issue, a.get("name"), code) and not is_lead(a["name"])]
+    registry = (box or os.path.join(ws, ".box")) if code else None
+    mine = workers(issue, agents, registry)
     closed_panes = set()
     for t in tabs:
-        if not owned_tab(issue, t.get("label")):
+        if registry or not owned_tab(issue, t.get("label")):
             continue
         inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
-        if code and not inside:
-            continue
-        foreign = [a for a in inside if not owned_agent(issue, a.get("name"), code)]
+        foreign = [a for a in inside if not owned_agent(issue, a.get("name"))]
         if foreign:
             tab_skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）",
                                 "reason": "內有非本 issue 的 agent，tab 保留，只關閉屬於本 issue 的 pane"})
             continue
-        if any(is_lead(a.get("name")) and owned_agent(issue, a.get("name"), code) for a in inside):
+        if any(is_lead(a.get("name")) and owned_agent(issue, a.get("name")) for a in inside):
             tab_skipped.append({"what": f"tab {t['tab_id']}（{t['label'].split()[-1]}）與 lead",
                                 "reason": "lead 無法關閉自己；lead 與 tab 由 coordinator 在收到 done 回報後關閉，這裡只關閉其餘 agent 的 pane"})
             continue
@@ -146,7 +153,7 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
                           "verify": ["ssh", *opts, ssh_target, f'if exist "{rw}" (exit 1) else (exit 0)']})
         else:
             skipped.append({"what": f"遠端 worktree {rw}", "reason": "不在 worktree\\<issue>\\<slug>（或過渡期的 .worktree）底下，不刪除"})
-    if box and any(f in (os.path.basename(team_layout.table_path(box, issue)), os.path.basename(team_layout.log_path(box, issue))) for f in box_files):
+    if not code and box and any(f in (os.path.basename(team_layout.table_path(box, issue)), os.path.basename(team_layout.log_path(box, issue))) for f in box_files):
         items.append({"kind": "layout", "id": box, "issue": issue, "name": os.path.basename(team_layout.table_path(box, issue)), "command": None})
     if box and box_files:
         mine_files = sorted(f for f in box_files if f.startswith((herdr_space.prefix(code, issue), f"i{issue}-")))
@@ -160,7 +167,7 @@ def plan(issue, pr_state, agents, tabs, ws, branch, prune, machine=None, ssh_tar
         tmp = os.path.join(box, "tmp")
         live = os.path.abspath(comment_out) if comment_out else None
         left = [os.path.join(tmp, f) for f in sorted(tmp_files)
-                if f.startswith(herdr_space.prefix(code, issue)) and os.path.abspath(os.path.join(tmp, f)) != live]
+                if f.startswith((herdr_space.prefix(code, issue), f"i{issue}-cleanup-")) and os.path.abspath(os.path.join(tmp, f)) != live]
         if left:
             items.append({"kind": "local_files", "id": tmp, "name": f"tmp/i{issue}-*", "paths": left, "command": None})
     if phase == "agents":
@@ -501,7 +508,8 @@ def main(argv=None):
             pass
     if a.execute:
         try:
-            result["residual"] = residual_agents(a.issue, collect(_json_run, a.machine)[0], herdr_space.code_for(a.ws))
+            registry = (a.box or os.path.join(a.ws, ".box")) if herdr_space.code_for(a.ws) else None
+            result["residual"] = residual_agents(a.issue, collect(_json_run, a.machine)[0], registry)
         except Exception:  # noqa: BLE001
             result["residual"] = None
     print(json.dumps({"dry_run": not a.execute, **result}, ensure_ascii=False, indent=2))
