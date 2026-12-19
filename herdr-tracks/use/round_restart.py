@@ -147,7 +147,10 @@ def start_round(issue, tab, box, rnd, names, run, clock, workspace=None, machine
     agents = {a: {"id": identity(a, rnd), "name": nm} for a, nm in names.items()}
     rounds = dict(_rounds(state))
     rounds[str(rnd)] = {"started": started, "restarted": True, "agents": agents, "retired": retired, **(target or {})}
-    update_state(box, issue, rounds=rounds)
+    changes = {"rounds": rounds}
+    if target and target.get("pr") and target["pr"] == (state.get("cap") or {}).get("pr"):
+        changes["cap"] = None
+    update_state(box, issue, **changes)
     return {"resumed": False, "started": started, "retired": retired, "agents": agents}
 
 
