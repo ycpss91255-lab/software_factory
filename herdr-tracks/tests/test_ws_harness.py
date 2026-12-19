@@ -147,6 +147,8 @@ class WsHarnessTest(WsCase):
             "bash <<<'herdr workspace create'",
             "ksh -c 'herdr workspace create'",
             "setsid herdr workspace create",
+            'setsid herdr workspace "create"',
+            r"setsid herdr workspace c\reate",
             "flock /tmp/demo.lock herdr workspace create",
             "watch herdr workspace create",
             "env -i herdr workspace create",
