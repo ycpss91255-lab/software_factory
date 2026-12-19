@@ -143,7 +143,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
             act["binding"] = result["binding"]
         return act
     if failures >= max_failures:
-        return {"action": "escalate", "escalation": {
+        return {"action": "escalate", "cap_feedback": result.get("feedback", ""), "escalation": {
             "kind": "coordinator_decision",
             "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}；最後的回饋：{result.get('feedback', '')}"}}
     return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
@@ -207,6 +207,8 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     while True:
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
+        if "cap_feedback" in act:
+            _hook(io, "record_cap", None, act["cap_feedback"])
         if act["action"] == "return":
             before = _hook(io, "fix_rounds", None, issue)
             io.fix(issue, act["feedback"])
