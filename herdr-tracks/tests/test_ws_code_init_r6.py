@@ -38,3 +38,6 @@ class DefaultCode(WsCase):
         for name in ("a-b_ws", "a_b_ws"):
             with self.subTest(name=name):
                 self.assertRegex(self.accept_default(name), r"\A[a-z0-9]{1,5}\Z")
+
+    def test_default_keeps_leading_digit(self):
+        self.assertEqual(self.accept_default("3d_ws"), "3d")
