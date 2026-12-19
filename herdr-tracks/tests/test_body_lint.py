@@ -258,6 +258,19 @@ class CliTest(unittest.TestCase):
         p = self.run_cli("issue", issue(seams_text=valid))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_test_only_approval_requires_comment_link(self):
+        seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
+        body = issue(seams_text=seam).replace("新增解析函式。", "修改 test_scan.py 的逾時設定。\n使用者核准：")
+        url = "https://github.com/ycpss91255-lab/software_factory/issues/691"
+        for record in (url, url + "#issuecomment-"):
+            with self.subTest(record=record):
+                p = self.run_cli("issue", body.replace("使用者核准：", f"使用者核准：{record}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = body.replace("使用者核准：", f"使用者核准：{url}#issuecomment-123456789")
+        p = self.run_cli("issue", approved)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
