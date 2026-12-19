@@ -1,19 +1,6 @@
 #!/usr/bin/env python3
 __doc__ = """issue team 版面腳本（#271）：一個 issue 開啟的所有 herdr agent 放在同一個 `i<n>` tab，版面固定、只由本檔建立。
 
-版面：左側 lead 佔滿高度；右側由上到下依角色槽位固定排列：
-  researcher（研究類才有）、builder、tester、reviewer-spec、reviewer-standards。
-同角色的額外實例（key 為 `<角色>#<序號>`，例如第二個 tester）往下追加在最底，不重排既有 pane。
-每個 worker pane 至少 16 行（#522）：依 lead 高度算每欄容量（高度 // 16），超過就由 lead 向右開新欄，
-依 column 順序由左而右、由上而下排成多欄（只用 split／swap／close，不關既有 agent pane）；
-tab 矮於 16 行時不建立、寫入 layout log 並結束碼 1。pane 數超過警示門檻（預設 8）只印警告，仍然建立。
-
-位置表 `<box>/team-<n>.layout.json`：角色 key → pane id，與右側由上到下的順序；重啟時重用同一位置：
-舊 pane 還在就回傳它（同 pane 重新 start），已消失就依順序補在原位；表損毀就從 herdr 現況重建並記錄。
-只處理標籤為 `i<n>` 的 tab（herdr 可能在標籤前加圖示，取最後一個以空白分隔的字）；agent 命名維持 `i<n>-<cli>-<role>`。
-所有 pane 一律 --no-focus。herdr 以注入的 run(argv)->(rc, out) 呼叫（argv 不含 herdr 本身），測試用假的；
-`--machine` 時所有呼叫都轉發到該已存 SSH machine。
-
 用法：team_layout.py ensure --tab i7 --role builder --box <box> [--instance 2] [--workspace W] [--machine M]
                               [--cwd C] [--env K=V] [--research] [--ratio 0.5] [--warn-panes 8]
       team_layout.py retire --tab i7 --role tester --box <box> [--instance N]   關閉該位置的 pane（重啟前先關舊的）
@@ -33,14 +20,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bounded_run  # noqa: E402
 
 LEAD = "lead"
-RIGHT_ROLES = ("researcher", "builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
-ROLES = (LEAD,) + RIGHT_ROLES
+LEFT = (LEAD, "reviewer-spec", "reviewer-standards")
+ROLES = (LEAD, "researcher", "builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
 DEFAULT_RATIO = 0.5
 DEFAULT_WARN_PANES = 8
 MIN_ROWS = 16
 MIN_COLS = 60
-MIN_LEAD_COLS = 40
-RESIZE_SLACK = 1
+MIN_WIDTH = 2 * (MIN_COLS + 2)
 VERSION = 1
 
 
@@ -85,8 +71,12 @@ def border_targets(y0, height, k):
     return [y0 + round((j + 1) * height / k) for j in range(k - 1)]
 
 
-def grid(order, ncols):
-    return [[order[i] for i in range(j, len(order), ncols)] for j in range(ncols)]
+def role_columns(order):
+    left = [LEAD]
+    right = []
+    for key in order:
+        (left if split_key(key)[0] in LEFT else right).append(key)
+    return [left, right]
 
 
 def columns_of(rects, panes):
@@ -262,85 +252,31 @@ def equalize(h, panes, max_steps=None, floor=0):
             return
 
 
-def widen(h, lead, tops, ratio, max_steps=None):
-    panes = [lead] + list(tops)
-    if len(panes) < 2:
-        return
-    for _ in range(max_steps or 6 * len(panes)):
-        lay = h.layout(lead)
-        rects = {p["pane_id"]: p["rect"] for p in lay["panes"]}
-        row = sorted((p for p in panes if p in rects), key=lambda p: rects[p]["x"])
-        if len(row) < 2:
-            return
-        x0 = rects[row[0]]["x"]
-        total = rects[row[-1]]["x"] + rects[row[-1]]["width"] - x0
-        lead_w = round(ratio * total)
-        targets = [x0 + lead_w] + [x0 + lead_w + round((j + 1) * (total - lead_w) / (len(row) - 1))
-                                   for j in range(len(row) - 2)]
-        moved = False
-        for j, target in reversed(list(enumerate(targets))):
-            r = rects[row[j]]
-            border = r["x"] + r["width"]
-            d = target - border
-            if abs(d) <= 1:
-                continue
-            sp = next((s for s in lay.get("splits", []) if s.get("direction") == "right"
-                       and s["rect"]["y"] <= r["y"] < s["rect"]["y"] + s["rect"]["height"]
-                       and s["rect"]["x"] <= border <= s["rect"]["x"] + s["rect"]["width"]
-                       and abs(s["rect"]["x"] + round(s["ratio"] * s["rect"]["width"]) - border) <= 1), None)
-            if not sp:
-                continue
-            amt = abs(d) / sp["rect"]["width"]
-            if d > 0:
-                h.resize(row[j], "right", amt)
-            else:
-                h.resize(row[j + 1], "left", amt)
-            moved = True
-            break
-        if not moved:
-            return
-
-
-def reflow(h, lead, order, slots, new_key, ncols, current, cwd=None, env=()):
-    target = grid(order, ncols)
-    cells = [list(c) for c in current]
-    while len(cells) < ncols:
-        cells.insert(0, [h.split(lead, "right", 0.5, cwd, env)])
-    base = len(cells) - ncols
-    for j in range(ncols):
-        col = cells[base + j]
-        while len(col) < len(target[j]):
-            col.append(h.split(col[-1], "down", 0.5, cwd, env))
-    live = {slots[k] for k in order if k != new_key}
+def reflow(h, t, target, rects, ratio, cwd, env):
+    slots = t["slots"]
+    cells = columns_of(rects, slots.values())
+    if len(cells) == 1 and target[1]:
+        lead = slots[LEAD]
+        cells = [[lead], [h.split(lead, "right", ratio, cwd, env)], cells[0][1:]]
+    for col, roles in zip(cells, target):
+        while len(col) < len(roles):
+            col.append(h.split(col[-1], "down", DEFAULT_RATIO, cwd, env))
+    live = set(slots.values())
     spare = [p for col in cells for p in col if p not in live]
-    slots[new_key] = spare[0]
-    pos = {p: (ci, ri) for ci, col in enumerate(cells) for ri, p in enumerate(col)}
-    for j in range(ncols):
-        for r, key in enumerate(target[j]):
-            want, ci = slots[key], base + j
-            have = cells[ci][r]
-            if have == want:
-                continue
-            wc, wr = pos[want]
-            h.swap(want, have)
-            cells[ci][r], cells[wc][wr] = want, have
-            pos[want], pos[have] = (ci, r), (wc, wr)
-    for ci, col in enumerate(cells):
-        keep = len(target[ci - base]) if ci >= base else 0
-        for p in col[keep:]:
-            h.close(p)
-    final = [[slots[k] for k in col] for col in target]
-    for col in final:
-        equalize(h, col, floor=MIN_ROWS)
-    return final
-
-
-def fit_ratio(tab_w, ratio, ncols):
-    col = MIN_COLS + RESIZE_SLACK * (2 if ncols > 1 else 1)
-    if (tab_w - round(ratio * tab_w)) // ncols >= (col if ncols > 1 else MIN_COLS):
-        return ratio
-    lead_w = tab_w - col * ncols
-    return lead_w / tab_w if lead_w >= MIN_LEAD_COLS + RESIZE_SLACK else None
+    pos = {p: (i, j) for i, col in enumerate(cells) for j, p in enumerate(col)}
+    for i, roles in enumerate(target):
+        for j, key in enumerate(roles):
+            if key not in slots:
+                slots[key] = spare.pop()
+            want = slots[key]
+            have = cells[i][j]
+            if want != have:
+                src_col, src_row = pos[want]
+                h.swap(want, have)
+                cells[i][j], cells[src_col][src_row] = want, have
+                pos[want], pos[have] = (i, j), (src_col, src_row)
+    for pane in spare:
+        h.close(pane)
 
 
 def _tab_width(rects):
@@ -348,21 +284,27 @@ def _tab_width(rects):
 
 
 def _rebalance(h, t):
-    lead = t["slots"].get(LEAD)
-    workers = [t["slots"][k] for k in t["column"]]
-    if not lead or not workers:
-        return
-    rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
-    current = columns_of(rects, workers)
-    if not current:
-        return
-    ratio = t.get("ratio", DEFAULT_RATIO)
-    fitted = fit_ratio(_tab_width(rects), ratio, len(current))
-    narrow = min(rects[c[0]]["width"] for c in current) < MIN_COLS
-    if fitted is None or (fitted == ratio and not narrow):
-        return
-    t["ratio"] = fitted
-    widen(h, lead, [c[0] for c in current], fitted)
+    lead = t["slots"][LEAD]
+    layout = h.layout(lead)
+    rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
+    cols = columns_of(rects, t["slots"].values())
+    changed = False
+    if len(cols) == 2:
+        width = _tab_width(rects)
+        split = next((s for s in layout["splits"] if s["direction"] == "right"
+                      and s["rect"]["width"] == width), None)
+        if split:
+            delta = DEFAULT_RATIO - split["ratio"]
+            if delta and rects[lead]["width"] != round(width * DEFAULT_RATIO):
+                if delta > 0:
+                    h.resize(lead, "right", delta)
+                else:
+                    h.resize(cols[1][0], "left", -delta)
+                changed = True
+            t["ratio"] = DEFAULT_RATIO
+    for col in cols:
+        equalize(h, col, floor=MIN_ROWS)
+    return changed
 
 
 def rebalance(tab, box, *, workspace=None, machine=None, run=None):
@@ -381,8 +323,8 @@ def rebalance(tab, box, *, workspace=None, machine=None, run=None):
         return False
     t["column"] = [k for k in t["column"] if t["slots"].get(k) in live]
     before = t.get("ratio")
-    _rebalance(h, t)
-    if t.get("ratio") == before:
+    changed = _rebalance(h, t)
+    if not changed and t.get("ratio") == before:
         return False
     save_table(box, n, t)
     return True
@@ -542,70 +484,47 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     for k in [k for k, p in t["slots"].items() if p not in live]:
         del t["slots"][k]
     t["column"] = [k for k in t["column"] if k in t["slots"]]
-    if key in t["slots"]:
-        _rebalance(h, t)
-        save_table(box, n, t)
-        return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if LEAD not in t["slots"]:
         raise TeamLayoutError(f"i{n} 的 lead 位已消失，不自動重建（lead 是版面的根）；請人工處理")
-    column = t["column"]
-    idx = plan_insert(column, key)
+    created = key not in t["slots"]
+    order = t["column"].copy()
+    if created:
+        order.insert(plan_insert(order, key), key)
+    target = role_columns(order)
     lead = t["slots"][LEAD]
     rects = {p["pane_id"]: p["rect"] for p in h.layout(lead)["panes"]}
-    tab_h = rects[lead]["height"]
-    cap = tab_h // MIN_ROWS
-    if cap < 1:
-        _refuse(box, n, f"i{n} tab 只有 {tab_h} 行，放不下至少 {MIN_ROWS} 行的 {key} pane；未建立，請放大終端機後重試")
-    ncols = -(-(len(column) + 1) // cap)
+    tab_h = max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
     tab_w = _tab_width(rects)
-    lead_ratio = t.get("ratio", ratio) if column else ratio
-    fitted = fit_ratio(tab_w, lead_ratio, ncols)
-    if fitted is None and _finished(t):
-        retired = _retire_finished(h, t, box, n, tab_id)
+    cap = tab_h // MIN_ROWS
+    if order and tab_w < MIN_WIDTH:
+        _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立")
+    finished = _finished(t)
+    if len(target[1]) > cap and finished:
+        reclaim = set(target[1])
+        if "reviewer-final" in finished:
+            reclaim.update(target[0])
+        retired = _retire_finished(h, t, box, n, tab_id, only=reclaim)
         save_table(box, n, t)
         if retired:
             return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
                                env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn)
-    if fitted is None:
-        col_w =(tab_w - round(lead_ratio * tab_w)) // ncols
-        _refuse(box, n, f"i{n} tab 寬 {tab_w}，worker 欄寬只有 {col_w}（{ncols} 欄），lead 縮到下限 {MIN_LEAD_COLS} "
-                        f"後每欄仍低於下限 {MIN_COLS}，核准提示會折行並被收合；{key} 未建立，請放大終端機後重試")
-    current = columns_of(rects, [t["slots"][k] for k in column])
-    if isinstance(t.get("finished"), list):
+    if order and any(len(col) > cap for col in target):
+        _refuse(box, n, f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，每欄最多 {cap} 個 {MIN_ROWS} 行的 pane；{key} 未建立")
+    if min(ratio, 1 - ratio) * tab_w < MIN_WIDTH / 2:
+        ratio = DEFAULT_RATIO
+    reflow(h, t, target, rects, ratio, cwd, env)
+    t["column"] = order
+    t["research"] = bool(t.get("research") or research)
+    if created and isinstance(t.get("finished"), list):
         t["finished"] = [k for k in t["finished"] if k != key]
-    if ncols == 1 and len(current) <= 1:
-        if not column:
-            new = h.split(lead, "right", fitted, cwd, env)
-            t["ratio"] = fitted
-        elif idx == 0:
-            top = t["slots"][column[0]]
-            new = h.split(top, "down", 0.5, cwd, env)
-            h.swap(new, top)
-        else:
-            new = h.split(t["slots"][column[idx - 1]], "down", 0.5, cwd, env)
-        column.insert(idx, key)
-        t["slots"][key] = new
-        t["research"] = bool(t.get("research") or research)
-        save_table(box, n, t)
-        equalize(h, [t["slots"][k] for k in column], floor=MIN_ROWS)
-        if fitted != t.get("ratio", fitted):
-            t["ratio"] = fitted
-            save_table(box, n, t)
-            widen(h, lead, [t["slots"][column[0]]], fitted)
-    else:
-        t["ratio"] = fitted
-        column.insert(idx, key)
-        final = reflow(h, lead, column, t["slots"], key, ncols, current, cwd, env)
-        new = t["slots"][key]
-        t["research"] = bool(t.get("research") or research)
-        save_table(box, n, t)
-        widen(h, lead, [c[0] for c in final], t.get("ratio", ratio))
-    if len(column) > warn_panes:
-        msg = f"i{n} 右側已有 {len(column)} 個 pane（警示門檻 {warn_panes}）；仍然建立"
+    _rebalance(h, t)
+    save_table(box, n, t)
+    if created and len(order) > warn_panes:
+        msg = f"i{n} 已有 {len(order)} 個 worker pane（警示門檻 {warn_panes}）；仍然建立"
         warnings.append(msg)
         record(box, n, msg)
         (warn or (lambda m: print(f"警告：{m}", file=sys.stderr)))(msg)
-    return {"pane_id": new, "tab_id": tab_id, "created": True, "warnings": warnings}
+    return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": created, "warnings": warnings}
 
 
 def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run=None):
