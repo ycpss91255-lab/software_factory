@@ -117,7 +117,7 @@ def kind_from_labels(labels, default="feature"):
     return "research" if "research" in (labels or ()) else default
 
 
-PATH_TOKEN = re.compile(r"[a-z0-9_.*-]+(?:/[a-z0-9_.*-]+)*/?", re.I | re.ASCII)
+PATH_TOKEN = re.compile(r"[\w.*-]+(?:/[\w.*-]+)*/?")
 PRODUCT_FILE = re.compile(r".+\.(?:py|md|sh|bash|toml|json|ya?ml|txt|ini|cfg|js|ts)$")
 UNAPPROVED = r"(?:未|沒有|尚無|待|不)(?:取得|獲得|獲|經|核准|同意|確認)|拒絕|否決|不予核准"
 APPROVAL = re.compile(
@@ -126,11 +126,14 @@ APPROVAL = re.compile(
 
 
 def _test_targets(body):
-    for path in PATH_TOKEN.findall(body.lower().replace("\\", "/")):
+    for token in PATH_TOKEN.findall(body.lower().replace("\\", "/")):
+        path = token.rstrip(".")
+        while len(path) > 2 and path[0] in "*_" and path[0] == path[-1]:
+            path = path[1:-1].rstrip(".")
         parts = path.split("/")
-        if "tests" in parts or re.fullmatch(r"test_.*\.py", parts[-1]):
+        if ("/" in path and "tests" in parts) or re.fullmatch(r"test_.*\.py", parts[-1]):
             yield True
-        elif PRODUCT_FILE.fullmatch(path) or path.endswith("/"):
+        elif "/" in path or PRODUCT_FILE.fullmatch(path):
             yield False
 
 
