@@ -126,6 +126,68 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("pr", PR).returncode, 0)
         self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
 
+    def test_issue_seam_requires_product_interface(self):
+        suffix = "｜抓得到：敘述中的指令參數仍用 repo 相對路徑｜抓不到：純描述原始碼位置的文字（應允許）"
+        for interface in ("`test_skill_command_paths.py` 的掃描輸入", "TEST_SCAN.PY",
+                          "`herdr-tracks/tests/helpers.py`", "worktree-tools/TeStS/helpers.py",
+                          "pkg/tests/nested/scan.py"):
+            with self.subTest(interface=interface):
+                p = self.run_cli("issue", issue(seams_text=f"- {interface}{suffix}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+        product = "- `lead.md` 的內容｜抓得到：`test_skill_command_paths.py` 掃描的參數｜抓不到：效能"
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_test_only_changes_require_user_approval(self):
+        original = (
+            "- 盤點（2026-12-17，`60ba569`）：`herdr-tracks/tests` 直接呼叫 `subprocess.run`／"
+            "`check_output`／`check_call` 134 處，其中 106 處、57 個檔案沒有 `timeout`。"
+            "例如 `test_wtlayout.py` 對暫存 bare repo 的 `git push`。\n"
+            "- 改經由同一個有逾時的 helper，逾時時結束整個 session 並指出指令"
+            "（做法可沿用 #669 的 `worktree-tools/tests/helpers.py`）。\n"
+            "- 斷言不變，不刪既有測試。"
+        )
+        table = "| 修改檔案 | 工作 |\n|---|---|\n| `pkg/Tests/unit/helpers.py` | 加上逾時 |"
+        for content in (original, table, "修改 test_wtlayout.py，尚未取得使用者核准。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+        for content in (original + "\n使用者核准：2026-12-19 明確要求只修改上述測試檔。",
+                        table + "\n| `pkg/run.py` | 加上逾時 |"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_seam_rejects_test_directory_and_any_test_line(self):
+        suffix = "｜抓得到：掃描結果｜抓不到：效能"
+        product = "\n".join(f"- {i}{suffix}" for i in (
+            "`use/latest_run.py` 的結束碼", "`contests/rank.py` 的結束碼",
+            "`shared/attest_rules.py` 的訊息", "`[roles] test_writers` 的設定值"))
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, seams_text in (("##", f"- `herdr-tracks/tests/` 的掃描輸入{suffix}"),
+                              ("###", f"- worktree-tools/Tests/ 的掃描輸入{suffix}"),
+                              ("##", f"{SEAM}\n- `test_scan.py` 的掃描輸入{suffix}"),
+                              ("###", f"- `pkg/tests/scan.py` 的掃描輸入{suffix}\n{SEAM}")):
+            with self.subTest(seams_text=seams_text):
+                p = self.run_cli("issue", issue(h, seams_text=seams_text))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_test_directory_only_changes_require_user_approval(self):
+        for content in ("修改 `use/latest_run.py` 的逾時處理。", "修改 `contests/rank.py` 的排序。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, content in (("##", "擴充 `herdr-tracks/tests/` 的掃描邏輯。"),
+                           ("###", "加強 worktree-tools/Tests/ 的逾時處理。")):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue(h).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
