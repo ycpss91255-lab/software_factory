@@ -24,6 +24,7 @@ class SpaceCase(WsCase):
         self.record = Path(guided.settings_path(self.ws, "herdr_space"))
         self.spaces = [{"workspace_id": "w1", "label": "env"}, {"workspace_id": "w7", "label": "project"}]
         self.tabs = []
+        self.workspace_commands = []
         run = subprocess.run
 
         def fake_run(argv, *args, **kwargs):
@@ -36,6 +37,7 @@ class SpaceCase(WsCase):
                         self.tabs.append(argv)
                         result = {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}
                     return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
+                self.workspace_commands.append(argv[2:])
                 if argv[1:3] == ["workspace", "create"]:
                     label = argv[argv.index("--label") + 1]
                     created = {"workspace_id": "w9", "label": label}
@@ -117,6 +119,22 @@ class SpaceGateTest(SpaceCase):
 
 
 class InitSpaceTest(SpaceCase):
+    def assert_rejected_space(self, name):
+        import init
+        from test_target_repo import FakeTTY
+
+        items = [it for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+        guided.session(self.ws, FakeTTY(f"{name}\ny\ny\n"), io.StringIO(), home=self.home, items=items, env={})
+        self.assertTrue(self.workspace_commands)
+        self.assertFalse([cmd for cmd in self.workspace_commands if name in cmd])
+        self.assertFalse(self.record.exists())
+
+    def test_leading_dash_is_rejected_before_herdr(self):
+        self.assert_rejected_space("-team")
+
+    def test_long_option_is_rejected_before_herdr(self):
+        self.assert_rejected_space("--help")
+
     def test_guided_space_lists_choices_and_saves_default_or_selection(self):
         import init
         from test_target_repo import FakeTTY
