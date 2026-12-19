@@ -129,14 +129,14 @@ reason = "push_branch.py 只收 --config <設定檔> 與 --worktree <worktree>�
 pattern = '^(?:\S*/)?git(?:\s+(?:-C\s*\S+|-c\s*\S+|--?[\w-]+(?:=\S+)?))*?\s+push\b'
 reason = "builder 不直接 git push：推送自己的 feature 分支一律用 python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --worktree <worktree>（帳號取自設定檔的 builder、只推 (feat|fix|docs|chore|test|refactor)/<n>-<slug>、不 force、不刪除），不得自行拼 credential helper。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 roles = ["builder", "test_writer"]
-# ---- 測試指令（#295）：全套測試照原樣跑，不得隱藏警告；-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings 一律拒絕 ----
+# ---- 測試指令（#295、#696）----
 [[commands.deny]]
 pattern = '^(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*PYTHONWARNINGS=|^(?:\S*/)?python[\d.]*(?=\s.*\s-m\s*(?:unittest|pytest)\b).*?\s-[A-Za-z]*W|^(?:(?:\S*/)?python[\d.]*\s+(?:\S+\s+)*?-m\s*pytest|(?:\S*/)?pytest)\b.*(?:\s-[A-Za-z]*W|\s-p\s*no:warnings|\s--disable-warnings|filterwarnings)'
-reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings）；請照原樣跑全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>）。規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+reason = "測試不得隱藏警告（-W、PYTHONWARNINGS、pytest 的 --disable-warnings／-p no:warnings／filterwarnings）。依任務範圍執行 python3 -I -m unittest discover -s <測試目錄> [-p <檔名>] [-q]。規則見政策檔 herdr-tracks/policy.default.toml（#295、#696）"
 # accept.py --pr 會對真實 PR 操作（讀取並回寫驗收結果），builder 不執行；不論腳本放在哪個目錄、旗標寫成 --pr=、縮寫 --p（#295）
 [[commands.deny]]
 pattern = '^(?:\S*/)?(?:python[\d.]*\s+(?:-\S+\s+)*)?\S*accept\.py\b.*\s--pr?(?=[\s=]|$)'
-reason = "builder 不得執行 accept.py --pr：它會對真實 PR 操作，PR 的驗收不由 builder 執行。builder 只在本機跑測試（python3 -I -m unittest discover -s <測試目錄> [-q]）；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
+reason = "builder 不得執行 accept.py --pr：它會對真實 PR 操作，PR 的驗收不由 builder 執行。builder 只在本機跑相關測試（python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]）；規則見政策檔 herdr-tracks/policy.default.toml（#295）"
 roles = ["builder", "test_writer"]
 # ---- 重跑紅綠只經 accept.py --replay（#572）：reviewer（spec、standards、最後把關）與驗收 tester 只可執行固定形狀（參數順序固定）；
 # --pr 與其他形狀、自拼快照（mktemp、git worktree add、git archive）一律拒絕，PR 的驗收結果由 lead 回報 ----
