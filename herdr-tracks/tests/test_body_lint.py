@@ -245,6 +245,19 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_each_seam_requires_a_product_interface_field(self):
+        first = "- 介面：use/lead_run.py｜抓得到：test_scan.py｜抓不到：tests/helpers.py"
+        suffix = "｜抓得到：輸出｜抓不到：效能"
+        for field, hint in (("lead.md", "介面"), ("介面：", "介面"),
+                            ("介面：test_scan.py", "產品"), ("介面：tests/helpers.py", "產品")):
+            with self.subTest(field=field):
+                p = self.run_cli("issue", issue(seams_text=f"{first}\n- {field}{suffix}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
+        valid = f"{first}\n- 介面：python3 gates/body_lint.py issue demo.md{suffix}"
+        p = self.run_cli("issue", issue(seams_text=valid))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
