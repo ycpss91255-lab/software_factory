@@ -505,6 +505,42 @@ def _deny_hit(r, plain, canon, ctx, cwd):
     return any(_in_ws_box(m.group("path"), ctx, cwd) for text in (plain, canon) for m in r["rx"].finditer(text))
 
 
+def _interactive_git(toks):
+    if not toks or os.path.basename(toks[0]) != "git":
+        return None
+    args = iter(toks[1:])
+    for subcommand in args:
+        if subcommand in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            next(args, None)
+        elif not subcommand.startswith("-"):
+            break
+    else:
+        return None
+    if subcommand not in ("add", "commit"):
+        return None
+    commit_hint = "禁止互動式提交，請改用 git commit -m <訊息> 或 git commit -F <檔案>"
+    needs_editor = True
+    for arg in args:
+        if arg == "--":
+            break
+        if subcommand == "add":
+            if arg in ("--patch", "--interactive", "--edit") or re.fullmatch(r"-[A-Za-z]*[pie][A-Za-z]*", arg):
+                return "禁止互動式暫存，請改用 git add <檔案>"
+            continue
+        option = arg.split("=", 1)[0]
+        if option in ("--edit", "--interactive", "--patch", "--reedit-message") or re.match(r"^-[asvqinob]*[epc]", arg):
+            return commit_hint
+        if arg in ("--no-edit", "--dry-run", "--short", "--porcelain", "--long"):
+            needs_editor = False
+        if option in ("--message", "--file", "--reuse-message") or re.match(r"^-[asvqinob]*[mFC]", arg):
+            needs_editor = False
+            if arg in ("--message", "--file", "--reuse-message") or re.fullmatch(r"-[asvqinob]*[mFC]", arg):
+                next(args, None)
+    if subcommand == "commit" and needs_editor:
+        return commit_hint
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -550,6 +586,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    interactive = _interactive_git(htoks)
+    if interactive:
+        return "deny", interactive
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks and htoks[0] == "herdr":
