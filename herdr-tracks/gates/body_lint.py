@@ -119,7 +119,10 @@ def kind_from_labels(labels, default="feature"):
 
 PATH_TOKEN = re.compile(r"[a-z0-9_.*-]+(?:/[a-z0-9_.*-]+)*/?", re.I | re.ASCII)
 PRODUCT_FILE = re.compile(r".+\.(?:py|md|sh|bash|toml|json|ya?ml|txt|ini|cfg|js|ts)$")
-APPROVAL = re.compile(r"^[ \t]*(?:[-*][ \t]+)?使用者核准[：:][ \t]*\S", re.M)
+UNAPPROVED = r"(?:未|沒有|尚無|待|不)(?:取得|獲得|獲|經|核准|同意|確認)|拒絕|否決|不予核准"
+APPROVAL = re.compile(
+    rf"^[ \t]*(?:[-*][ \t]+)?使用者核准[：:](?![^\r\n]*(?:{UNAPPROVED}))[ \t]*\S", re.M
+)
 
 
 def _test_targets(body):
