@@ -117,6 +117,20 @@ def kind_from_labels(labels, default="feature"):
     return "research" if "research" in (labels or ()) else default
 
 
+PATH_TOKEN = re.compile(r"[a-z0-9_.*-]+(?:/[a-z0-9_.*-]+)*/?", re.I | re.ASCII)
+PRODUCT_FILE = re.compile(r".+\.(?:py|md|sh|bash|toml|json|ya?ml|txt|ini|cfg|js|ts)$")
+APPROVAL = re.compile(r"^[ \t]*(?:[-*][ \t]+)?使用者核准[：:][ \t]*\S", re.M)
+
+
+def _test_targets(body):
+    for path in PATH_TOKEN.findall(body.lower().replace("\\", "/")):
+        parts = path.split("/")
+        if "tests" in parts or re.fullmatch(r"test_.*\.py", parts[-1]):
+            yield True
+        elif PRODUCT_FILE.fullmatch(path) or path.endswith("/"):
+            yield False
+
+
 def check_issue(text, kind="feature"):
     if kind not in KINDS:
         raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
@@ -131,8 +145,14 @@ def check_issue(text, kind="feature"):
             errs.append(f"「{title}」段落是空的")
     seam = _section(text, "Test seams")
     if seam and kind != "research":
-        _, serrs = seams.parse_seams(text)
+        parsed, serrs = seams.parse_seams(text)
         errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
+        for item in parsed:
+            if any(_test_targets(item["interface"])):
+                errs.append(f"Test seams：請將「{item['interface']}」改為產品的公開介面或內容")
+    targets = set(_test_targets(_section(text, "內容") or ""))
+    if targets == {True} and not APPROVAL.search(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
+        errs.append("內容只修改測試檔或測試目錄，請在 issue 另起一行記錄「使用者核准：具體要求」")
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
