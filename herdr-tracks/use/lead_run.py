@@ -1073,9 +1073,10 @@ class Runner:
 
     def record_cap(self, feedback):
         if self.ctx["pr"]:
-            round_restart.update_state(self.box, self.n, cap={
-                "pr": self.ctx["pr"], "feedback": feedback,
-                "decision": round_restart.decision_key(self.owner_decisions())})
+            cap = self.ctx.get("cap")
+            if not cap or cap["pr"] != self.ctx["pr"]:
+                cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
+            round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback})
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
@@ -1083,12 +1084,13 @@ class Runner:
             return
         found = self.owner_decisions()
         key = round_restart.decision_key(found)
-        if key and key != cap["decision"] and not state.get("tests_wrong_hold"):
+        if key and key != cap["decision"]:
             latest = next(body for _, did, body in reversed(found)
                           if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
             kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
             if kinds == ["approve"]:
-                round_restart.update_state(self.box, self.n, cap=None)
+                round_restart.update_state(self.box, self.n, cap=None, tests_wrong_hold=None,
+                                           writer_feedback=None, writers_done=None)
                 return
             if kinds != ["return"]:
                 self._hold("達上限後的最新決定必須明列類型：return 或 approve", "coordinator_decision")
@@ -1101,7 +1103,8 @@ class Runner:
             changes = {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
-                changes.update(writer_cycle=cycle, writer_base=cycle, writer_feedback=None)
+                changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
+                               writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
             round_restart.update_state(self.box, self.n, cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
