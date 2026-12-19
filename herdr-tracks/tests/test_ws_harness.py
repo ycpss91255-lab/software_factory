@@ -193,6 +193,47 @@ class WsHarnessTest(WsCase):
                             self.assertTrue(reasons, "workspace create was allowed")
                             self.assertRegex("\n".join(reasons), r"(?i)space.*(使用者同意|user consent)")
 
+    def assert_default_hooks_deny_space_creation(self, *commands_to_deny):
+        self.go(dry_run=False, consent=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("HERDR_TRACKS_AGENT", "HERDR_TRACKS_ISSUE")}
+        for path, key, tool in (
+            (".claude/settings.json", "hooks", "Bash"),
+            (".codex/hooks.json", "hooks", "Bash"),
+            (".agents/hooks.json", "herdr-tracks", "run_command"),
+        ):
+            with open(self.p(path), encoding="utf-8") as f:
+                groups = json.load(f)[key]["PreToolUse"]
+            hooks = [hook["command"] for group in groups if group["matcher"] == tool for hook in group["hooks"]]
+            for marked in (False, True):
+                for command in commands_to_deny:
+                    with self.subTest(path=path, marked=marked, command=command):
+                        if tool == "Bash":
+                            event = {"tool_name": tool, "tool_input": {"command": command}}
+                        else:
+                            event = {"toolCall": {"name": tool, "args": {"CommandLine": command}}}
+                        reasons = []
+                        for hook in hooks:
+                            result = subprocess.run(
+                                shlex.split(hook), cwd=self.ws, input=json.dumps(event), text=True,
+                                env=dict(env, HERDR_TRACKS_AGENT="1") if marked else env, capture_output=True)
+                            if tool == "Bash":
+                                self.assertIn(result.returncode, (0, 2), result.stderr)
+                                if result.returncode == 2:
+                                    reasons.append(result.stderr)
+                            else:
+                                self.assertEqual(result.returncode, 0, result.stderr)
+                                reply = json.loads(result.stdout or "{}")
+                                if reply.get("decision") == "deny":
+                                    reasons.append(reply["reason"])
+                        self.assertTrue(reasons, "workspace create was allowed")
+                        self.assertRegex("\n".join(reasons), r"(?i)space.*(使用者同意|user consent)")
+
+    def test_default_hooks_deny_space_creation_split_inside_a_word_by_line_continuation(self):
+        self.assert_default_hooks_deny_space_creation(
+            "herdr workspace cre\\\nate",
+            "herdr work\\\nspace create",
+        )
+
     def test_init_never_writes_the_target_repo(self):
         before = snapshot(self.src)
         branches = git(self.src, "branch", "--format=%(refname:short)")
