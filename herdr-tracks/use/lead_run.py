@@ -672,7 +672,7 @@ class Runner:
                 "先確認本機 HEAD 與指定 SHA 一致且工作樹乾淨。每個測試目錄各執行一次 "
                 "python3 -I -m unittest discover -s <測試目錄> -q，記錄指令與退出碼。"
                 "本帳號在相同 head 已有成功紀錄時沿用並保留紀錄行。失敗時回報並要求修正。"
-                "只有全部通過才在交接 JSON 前獨立寫一行：\n"
+                "只有全部通過才在交接 JSON 前、Markdown 程式碼區塊外獨立寫一行：\n"
                 f"{pr_gates.FULL_SUITE_PASS}\n")
 
     def _rules(self):

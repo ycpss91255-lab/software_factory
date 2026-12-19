@@ -334,6 +334,23 @@ def handoff_failures(pr, cfg):
     return out
 
 
+def _has_suite_record(body, raw):
+    fence = None
+    found = False
+    for line in handoff.before_block(body, raw).splitlines():
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            run, suffix = marker.groups()
+            if fence is None:
+                if run[0] == "~" or "`" not in suffix:
+                    fence = run
+            elif run.startswith(fence) and not suffix.strip():
+                fence = None
+        elif fence is None and line == FULL_SUITE_PASS:
+            found = True
+    return found and fence is None
+
+
 def gate_full_suite(pr, cfg):
     head = pr.get("head_sha") or ""
     if not re.fullmatch(r"[0-9a-f]{40}", head):
@@ -353,7 +370,7 @@ def gate_full_suite(pr, cfg):
         data = json.loads(raw)
         if (data["phase"] == phase and data["role"] == role and data["status"] == "ok"
                 and pr.get("number") and data["pr"] == pr["number"] and data["head_sha"] == head
-                and FULL_SUITE_PASS in body.splitlines()):
+                and _has_suite_record(body, raw)):
             return _res("full_suite", "gate", "pass", f"最終驗證者在 {head} 完整測試通過")
     return _res("full_suite", "gate", "fail", f"缺少最終驗證者在 {head} 的完整測試通過紀錄")
 
