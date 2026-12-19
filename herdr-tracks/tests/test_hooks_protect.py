@@ -48,6 +48,22 @@ class ProtectTests(unittest.TestCase):
         self.assertEqual(created.returncode, 2, created.stderr)
         self.assertRegex(created.stderr, r"(?i)space.*(使用者同意|user consent)")
 
+    def assert_unmarked_creation_denied(self, commands):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_TRACKS_", "CODEX_", "CLAUDE"))}
+        for command in commands:
+            with self.subTest(command=command):
+                event = {"tool_name": "Bash", "tool_input": {"command": command}}
+                result = subprocess.run([sys.executable, "-I", str(HOOK)], env=env,
+                                        input=json.dumps(event), text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, r"(?i)space.*(使用者同意|user consent)")
+
+    def test_workspace_creation_denied_after_another_denied_or_grouped_command(self):
+        self.assert_unmarked_creation_denied((
+            "git push origin main; herdr workspace create --label demo",
+            "(herdr workspace create --label demo)",
+        ))
+
     def assert_verdicts(self, expected, commands):
         self.assertTrue(HOOK.is_file(), "保護 hook 尚未提供 decide(command)")
         spec = importlib.util.spec_from_file_location("policy_guard", HOOK)
