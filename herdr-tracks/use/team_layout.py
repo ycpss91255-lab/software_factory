@@ -25,10 +25,12 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 LEAD = "lead"
 RIGHT_ROLES = ("researcher", "builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
@@ -162,7 +164,7 @@ def record(box, n, msg):
 
 
 def subprocess_run(argv):
-    p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    p = bounded_run.capture(["herdr", *argv])
     return p.returncode, (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
 
 

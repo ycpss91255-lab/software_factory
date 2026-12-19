@@ -2,8 +2,10 @@
 import argparse
 import json
 import os
-import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 REQUIRED = ("needs-decision", "needs-info", "ready-for-human", "needs-triage", "wontfix")
 _ALLOWED = (("gh", "label", "list"), ("gh", "label", "create"), ("gh", "auth", "token"))
@@ -12,7 +14,7 @@ _ALLOWED = (("gh", "label", "list"), ("gh", "label", "create"), ("gh", "auth", "
 def _run(cmd, env=None):
     e = dict(os.environ)
     e.update(env or {})
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
+    p = bounded_run.run(cmd, env=e, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
 
 

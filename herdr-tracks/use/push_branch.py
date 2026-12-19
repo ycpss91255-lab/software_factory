@@ -17,9 +17,11 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import roles  # noqa: E402
@@ -38,7 +40,7 @@ class Refused(Exception):
 
 
 def _subprocess_run(argv, cwd=None, env=None):
-    p = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
+    p = bounded_run.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -119,6 +121,9 @@ def main(argv=None, run=None, environ=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         rc, branch, acct, out, err = push(cfg, os.path.abspath(a.worktree), run, environ)
+    except bounded_run.CommandTimeout as e:
+        print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
+        return 1
     except (OSError, ValueError, tomllib.TOMLDecodeError, Refused) as e:
         print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
         return 2

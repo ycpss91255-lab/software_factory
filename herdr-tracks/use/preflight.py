@@ -3,6 +3,7 @@ import glob, json, os, re, shlex, shutil, subprocess, sys, time, tomllib, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import push_branch  # noqa: E402
@@ -263,7 +264,7 @@ def active_detail(active, roles_of, where="", extra=""):
 
 
 def _git(src, *args):
-    p = subprocess.run(["git", "--no-optional-locks", "-C", src, *args], capture_output=True, text=True,
+    p = bounded_run.run(["git", "--no-optional-locks", "-C", src, *args], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     return p.returncode, p.stdout.strip()
 
@@ -816,4 +817,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except bounded_run.CommandTimeout as e:
+        sys.exit(str(e))

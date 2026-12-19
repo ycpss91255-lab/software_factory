@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
 
@@ -57,7 +58,7 @@ def hbase():
 
 
 def herdr(*args, check=True):
-    p = subprocess.run([*hbase(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    p = bounded_run.run([*hbase(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and p.returncode != 0:
         raise RuntimeError(f"herdr {' '.join(args)} 失敗：{p.stderr.strip() or p.stdout.strip()}")
     if p.returncode != 0:
@@ -70,7 +71,7 @@ def herdr(*args, check=True):
 
 
 def agent_status(name):
-    p = subprocess.run([*hbase(), "agent", "get", name], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    p = bounded_run.run([*hbase(), "agent", "get", name], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if p.returncode != 0:
         return None
     return json.loads(p.stdout)["result"]["agent"]["agent_status"]
@@ -82,7 +83,7 @@ def _blank(text):
 
 def screen(name, lines=80):
     def read(*args):
-        p = subprocess.run([*hbase(), "agent", "read", name, *args],
+        p = bounded_run.run([*hbase(), "agent", "read", name, *args],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         return p.stdout
     text = read("--source", "visible")
@@ -160,20 +161,23 @@ def _ssh_opts():
 
 
 def scp_put(local, name):
-    r = subprocess.run(["scp", "-q", *_ssh_opts(), local, f"{SSH['target']}:{SSH['box']}/{name}"],
+    r = bounded_run.run(["scp", "-q", *_ssh_opts(), local, f"{SSH['target']}:{SSH['box']}/{name}"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError(f"scp 上傳失敗：{r.stderr.strip()}")
 
 
 def scp_get(name, local):
-    r = subprocess.run(["scp", "-q", *_ssh_opts(), f"{SSH['target']}:{SSH['box']}/{name}", local],
+    r = bounded_run.run(["scp", "-q", *_ssh_opts(), f"{SSH['target']}:{SSH['box']}/{name}", local],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode == 0
 
 
 def ssh_run(cmd, stdin=None, timeout=None):
-    return subprocess.run(["ssh", *_ssh_opts(), SSH["target"], cmd], input=stdin, timeout=timeout,
+    argv = ["ssh", *_ssh_opts(), SSH["target"], cmd]
+    if timeout is None:
+        return bounded_run.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return subprocess.run(argv, input=stdin, timeout=timeout,
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 

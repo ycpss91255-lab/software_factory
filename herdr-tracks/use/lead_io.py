@@ -2,12 +2,12 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
 import report  # noqa: E402
@@ -65,8 +65,11 @@ _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", 
 
 
 def _default_run(cmd, env=None, stdin=None):
-    p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       env={**os.environ, **(env or {})})
+    try:
+        p = bounded_run.run(cmd, input=stdin, env={**os.environ, **(env or {})},
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except bounded_run.CommandTimeout as e:
+        raise GhError(str(e)) from e
     if p.returncode == 0:
         return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()

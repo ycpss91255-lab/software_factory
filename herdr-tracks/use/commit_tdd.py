@@ -21,13 +21,13 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
+import bounded_run  # noqa: E402
 import commit_lint  # noqa: E402
 import pr_gates  # noqa: E402
 import target  # noqa: E402
@@ -45,7 +45,7 @@ class Refused(Exception):
 
 
 def _subprocess_run(argv, cwd=None, env=None, input=None):
-    p = subprocess.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True)
+    p = bounded_run.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -271,6 +271,9 @@ def main(argv=None, run=None, environ=None):
     environ = dict(os.environ if environ is None else environ)
     try:
         rc, branch, subject, sha, out, err = commit(os.path.abspath(a.worktree), a.message_file, run, environ)
+    except bounded_run.CommandTimeout as e:
+        print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
+        return 1
     except (OSError, UnicodeDecodeError, Refused) as e:
         print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
         return 2

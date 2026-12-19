@@ -2,13 +2,13 @@ import argparse
 import json
 import os
 import shlex
-import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
@@ -517,7 +517,7 @@ def refine_reason(n, run, machine, reason, hint):
 
 
 def _herdr_run(argv):
-    p = subprocess.run(["herdr", *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    p = bounded_run.capture(["herdr", *argv])
     if p.returncode == 0:
         return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()

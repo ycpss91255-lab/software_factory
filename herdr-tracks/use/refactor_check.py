@@ -12,8 +12,10 @@ __doc__ = """檢查 REFACTOR commit 沒有修改測試檔（#120）。唯讀：�
 import argparse
 import os
 import re
-import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 _TEST_DIRS = {"tests", "test", "__tests__"}
 _TEST_NAME = re.compile(r"(^test_.*|.*_test\.[A-Za-z0-9]+|.*\.(test|spec)\.[A-Za-z0-9]+|.*\.bats)$")
@@ -37,7 +39,7 @@ def is_test_path(path):
 
 
 def _git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
+    return bounded_run.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
 
 
 def check_range(repo, rng):
@@ -67,4 +69,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except bounded_run.CommandTimeout as e:
+        sys.exit(str(e))
