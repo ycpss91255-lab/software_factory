@@ -129,6 +129,16 @@ def load_table(box, n):
     return t, None
 
 
+def registered(box, n, row, slot=None):
+    table, _ = load_table(box, n)
+    if not table or not table.get("tab_id") or table["tab_id"] != row.get("tab_id"):
+        return False
+    if row.get("workspace_id") and table.get("workspace") and row["workspace_id"] != table["workspace"]:
+        return False
+    pane = row.get("pane_id")
+    return bool(pane) and (pane == table["slots"].get(slot) if slot else pane in table["slots"].values())
+
+
 def save_table(box, n, t):
     os.makedirs(box, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=box, prefix=f".team-{n}.", suffix=".tmp")
@@ -180,12 +190,15 @@ class Herdr:
         code = herdr_space.box_code(box)
         if code:
             table, _ = load_table(box, n)
-            owned = {a.get("tab_id") for a in self.call("agent", "list")["agents"]
-                     if (a.get("name") or "").startswith(herdr_space.prefix(code, n))}
-            if table:
-                owned.add(table["tab_id"])
+            if not table or not table.get("tab_id") or table.get("machine") != self.machine:
+                return None
+            if self.workspace and table.get("workspace") != self.workspace:
+                return None
         for t in self.call("tab", "list", *self._ws()).get("tabs", []):
-            if issue_of_label(t.get("label")) == n and (not code or t["tab_id"] in owned):
+            if code:
+                if t["tab_id"] == table["tab_id"]:
+                    return t["tab_id"]
+            elif issue_of_label(t.get("label")) == n:
                 return t["tab_id"]
         return None
 
@@ -381,13 +394,11 @@ def _finished(t):
 
 def _retire_finished(h, t, box, n, tab_id, names=(), only=None):
     keys = [k for k in _finished(t) if only is None or k in only]
-    wanted = set(names)
+    wanted = set() if herdr_space.box_code(box) else set(names)
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
-    prefix = herdr_space.prefix(herdr_space.box_code(box), n)
-    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED
-               or not (a.get("name") or "").startswith(prefix)}
+    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED}
     out, closed = [], set()
     for k in keys:
         pane = t["slots"][k]
@@ -473,9 +484,9 @@ def _rebuild(h, n, box, tab_id, research, ratio, reason):
     found = {}
     for a in h.agents(tab_id):
         role = role_of_agent(a.get("name"))
-        if role and a.get("pane_id") in live and (a.get("name") or "").startswith(herdr_space.prefix(herdr_space.box_code(box), n)):
+        if role and a.get("pane_id") in live and (a.get("name") or "").startswith(f"i{n}-"):
             found.setdefault(role, a["pane_id"])
-    if LEAD not in found and live and not herdr_space.box_code(box):
+    if LEAD not in found and live:
         lay = h.layout(sorted(live)[0])
         rects = {p["pane_id"]: p["rect"] for p in lay["panes"]}
         found[LEAD] = min(rects, key=lambda p: (rects[p]["x"], rects[p]["y"]))
@@ -518,6 +529,8 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         save_table(box, n, t)
         return {"pane_id": root, "tab_id": tab_id, "created": True, "warnings": warnings}
     if t is None:
+        if herdr_space.box_code(box):
+            raise TeamLayoutError("缺少位置表，無法確認分頁")
         if problem:
             warnings.append(problem)
         t = _rebuild(h, n, box, tab_id, research, ratio, problem or "位置表不存在")
@@ -584,8 +597,7 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
     h = Herdr(run, machine, workspace)
     pane = t["slots"].pop(key)
     code = herdr_space.box_code(box)
-    if code and any(a.get("pane_id") == pane and not (a.get("name") or "").startswith(herdr_space.prefix(code, n))
-                    for a in h.agents(t["tab_id"])):
+    if code and (h.find_tab(n, box) != t["tab_id"] or pane not in h.tab_panes(t["tab_id"])):
         raise TeamLayoutError(f"{pane} 不屬於本工作區")
     t["column"] = [k for k in t["column"] if k != key]
     try:
@@ -597,7 +609,7 @@ def retire_slot(tab, role, box, *, instance=1, workspace=None, machine=None, run
 
 
 def role_of_agent(name):
-    m = re.fullmatch(r"(?:[a-z0-9_][a-z0-9_-]{0,4}-i\d+|i\d+-[a-z0-9]+)-(.+?)(?:-r\d+)?", name or "")
+    m = re.fullmatch(r"(?:[a-z0-9]{1,5}-i\d+|i\d+-[a-z0-9]+)-(.+?)(?:-r\d+)?", name or "")
     if not m:
         return None
     role = m.group(1).replace("review-", "reviewer-")
