@@ -336,7 +336,11 @@ def resolve_all(cfg, ws=None):
     check = ((cfg or {}).get("forge") or {}).get("full_suite_ci_check", "")
     if not isinstance(check, str) or len(check.splitlines()) > 1:
         raise ValueError("forge.full_suite_ci_check 必須是單行 CI 檢查名稱")
+    ci_account = ((cfg or {}).get("forge") or {}).get("full_suite_ci_account")
+    if ci_account is not None and (not isinstance(ci_account, str) or not ci_account.strip()):
+        raise ValueError("forge.full_suite_ci_account 必須是 CI 建立者帳號")
     return {
+        "full_suite_ci_account": ci_account.strip() if ci_account else None,
         "full_suite_ci_check": check.strip(),
         "roles": load_roles(cfg),
         "coordinator": coordinator_session(cfg),

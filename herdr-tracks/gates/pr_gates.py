@@ -20,6 +20,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 import handoff  # noqa: E402
+import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
 
 DEFAULTS_NOTE = ("警示門檻為保守的起始值，尚未以真實資料校準（待校準）；"
@@ -380,6 +381,21 @@ def gate_full_suite(pr, cfg):
     head = pr.get("head_sha") or ""
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         return _res("full_suite", "gate", "fail", "缺少完整的 PR head SHA")
+    if cfg.get("full_suite_ci_check"):
+        account = cfg.get("full_suite_ci_account") or full_suite.CI_ACCOUNT
+    else:
+        account = cfg.get("final_reviewer_account") or cfg.get("tester_account")
+    row = full_suite.latest(pr.get("statuses") or [], head, account)
+    if full_suite.passed(row):
+        return _res("full_suite", "gate", "pass", f"{head} {full_suite.CONTEXT} {row['description']}")
+    state = row.get("state") if row else "缺少指定建立者的狀態"
+    return _res("full_suite", "gate", "fail", f"{head} {full_suite.CONTEXT} 未通過（{state}）")
+
+
+def _legacy_suite_snapshot(pr, cfg):
+    head = pr.get("head_sha") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        return _res("full_suite", "gate", "fail", "缺少完整的 PR head SHA")
     check = cfg.get("full_suite_ci_check")
     if check:
         runs = [r for r in pr.get("check_runs") or [] if r.get("name") == check and r.get("head_sha") == head]
@@ -453,7 +469,7 @@ def evaluate(pr, config=None):
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
     if cfg.get("require_full_suite"):
-        gates.append(gate_full_suite(pr, cfg))
+        gates.append(gate_full_suite(pr, cfg) if "statuses" in pr else _legacy_suite_snapshot(pr, cfg))
     return gates + [warn_evidence_in_description(pr), warn_merge_overlap(pr, cfg)] + warnings(pr, cfg)
 
 
@@ -502,6 +518,7 @@ def main(argv=None):
         print(__doc__)
         return 2
     pr = json.load(open(argv[0], encoding="utf-8"))
+    pr.setdefault("statuses", [])
     res = evaluate(pr, cfg)
     print(render(res))
     if show_list:
