@@ -218,7 +218,23 @@ def skip_once():
     return tr("guided.skip_once", skip=SKIP)
 
 
-def _ask_one(q, inp, out, default=None, ws=None):
+def _script_ancestor():
+    if not sys.platform.startswith("linux"):
+        return False
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as stat:
+                name, _, fields = stat.read().rpartition(b") ")
+            if name.partition(b"(")[2] == b"script":
+                return True
+            pid = int(fields.split()[1])
+        except (OSError, ValueError, IndexError):
+            return True
+    return False
+
+
+def _ask_one(q, inp, out, default=None, ws=None, env=None):
     if q.key == herdr_space.KEY:
         q.create_space = None
         try:
@@ -243,6 +259,11 @@ def _ask_one(q, inp, out, default=None, ws=None):
         try:
             value = _check(q, line, ws)
             if q.key == herdr_space.KEY and not herdr_space.resolve(value, rows):
+                environ = os.environ if env is None else env
+                if (any(environ.get(k) for k in ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SESSION_ID"))
+                        or _script_ancestor()):
+                    out.write(tr("items.space_defer") + "\n")
+                    return SKIPPED
                 out.write(tr("items.space_create", name=value))
                 out.flush()
                 if inp.readline().strip().lower() not in ("y", "yes"):
@@ -258,11 +279,22 @@ def is_agent(env=None):
     return environ.get(AGENT_ENV, "").strip().lower() not in ("", "0", "false")
 
 
+def require_interactive(inp, out, env, registry, only, command, *, guided_mode=False):
+    agent = is_agent(env)
+    if not agent and init._is_tty(inp):
+        return
+    selected = (it for it in init.items(registry) if only is None or it.name in only)
+    if any(q.key == herdr_space.KEY for it in selected for q in it.questions):
+        out.write(tr("items.space_defer") + "\n")
+    if agent:
+        key = "guided.agent" if guided_mode else "init.interact_agent"
+        raise AgentRefused(tr(key, env=AGENT_ENV, command=command))
+    key = "guided.not_tty" if guided_mode else "init.interact_not_tty"
+    raise NotInteractive(tr(key, command=command))
+
+
 def session(ws, inp, out, home=None, items=None, only=None, env=None, config=None):
-    if is_agent(env):
-        raise AgentRefused(tr("guided.agent", env=AGENT_ENV, command=answer_command(ws, config)))
-    if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise NotInteractive(tr("guided.not_tty", command=answer_command(ws, config)))
+    require_interactive(inp, out, env, items, only, answer_command(ws, config), guided_mode=True)
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     answers, skipped = [], []
@@ -270,7 +302,7 @@ def session(ws, inp, out, home=None, items=None, only=None, env=None, config=Non
     if pending:
         out.write(skip_once() + "\n")
     for it, q in pending:
-        value = _ask_one(q, inp, out, default_for(q, ws), ws)
+        value = _ask_one(q, inp, out, default_for(q, ws), ws, env)
         if value is SKIPPED:
             skipped.append(q.id)
         else:
@@ -309,6 +341,8 @@ def render_pending(ws, rows, command=None):
         default = tr("guided.ask_default", default=r["default"]) if r["default"] is not None else ""
         lines.append(tr("guided.pending_row", item=r["item"], id=r["id"], prompt=r["prompt"], default=default,
                         path=r["path"]))
+    if any(r.get("key") == herdr_space.KEY for r in rows):
+        lines.append(tr("items.space_defer"))
     lines.append(tr("guided.pending_footer", command=command or answer_command(ws)))
     return "\n".join(lines)
 

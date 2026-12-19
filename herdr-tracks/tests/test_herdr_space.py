@@ -1,7 +1,9 @@
 import io
 import json
 import os
+import shlex
 import subprocess
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -119,6 +121,46 @@ class SpaceGateTest(SpaceCase):
 
 
 class InitSpaceTest(SpaceCase):
+    def check_automated_answers(self, inp, env):
+        import init
+
+        items = [it for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+        out = io.StringIO()
+        try:
+            guided.session(self.ws, inp, out, home=self.home, items=items, env=env)
+        except (guided.AgentRefused, guided.NotInteractive) as exc:
+            out.write(str(exc))
+        self.assertFalse([c for c in self.workspace_commands if c[0] == "create"])
+        self.assertFalse(self.record.exists())
+        self.assertRegex(out.getvalue(), r"(?i)\binit[\x60'\" ]*(tab|分頁)")
+
+    def test_script_cannot_confirm_space_creation(self):
+        program = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                   "from test_herdr_space import check_script_input; check_script_input()")
+        cmd = [sys.executable, "-I", "-c", program, str(Path(__file__).resolve().parent)]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CODEX_", "CLAUDE", "HERDR_TRACKS_AGENT"))}
+        result = subprocess.run(["script", "-qec", shlex.join(cmd), "/dev/null"], input="\ny\ny\n",
+                                env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_claude_tty_must_defer_space_creation_to_init_tab(self):
+        from test_target_repo import FakeTTY
+
+        self.check_automated_answers(FakeTTY("\ny\ny\n"), {"CLAUDECODE": "1"})
+
+    def test_codex_tty_must_defer_space_creation_to_init_tab(self):
+        from test_target_repo import FakeTTY
+
+        self.check_automated_answers(FakeTTY("\ny\ny\n"), {"CODEX_THREAD_ID": "demo"})
+
+    def test_agent_refusal_directs_user_to_init_tab(self):
+        from test_target_repo import FakeTTY
+
+        self.check_automated_answers(FakeTTY("\ny\ny\n"), {"HERDR_TRACKS_AGENT": "1"})
+
+    def test_piped_answers_direct_user_to_init_tab(self):
+        self.check_automated_answers(io.StringIO("\ny\ny\n"), {})
+
     def assert_rejected_space(self, name):
         import init
         from test_target_repo import FakeTTY
@@ -168,6 +210,84 @@ class InitSpaceTest(SpaceCase):
                 else:
                     self.assertIn("new-team", [s["label"] for s in self.spaces])
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "new-team")
+
+
+def check_script_input():
+    case = InitSpaceTest()
+    try:
+        case.setUp()
+        case.assertTrue(sys.stdin.isatty())
+        case.check_automated_answers(sys.stdin, os.environ)
+    finally:
+        case.doCleanups()
+
+
+INIT_TAB_HINT = r"(?i)\binit[\x60'\" ]*(tab|分頁)"
+
+
+def space_item_names():
+    import init
+
+    return [it.name for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+
+
+def check_script_init():
+    import init
+
+    case = InitSpaceTest()
+    try:
+        case.setUp()
+        case.assertTrue(sys.stdin.isatty())
+        argv = ["--ws", case.ws, "--home", case.home]
+        for name in space_item_names():
+            argv += ["--only", name]
+        init.main(argv)
+        case.assertFalse([c for c in case.workspace_commands if c[0] == "create"])
+        case.assertFalse(case.record.exists())
+    finally:
+        case.doCleanups()
+
+
+class InitEntrySpaceTest(SpaceCase):
+    def test_piped_script_around_init_does_not_create_space(self):
+        program = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                   "from test_herdr_space import check_script_init; check_script_init()")
+        cmd = [sys.executable, "-I", "-c", program, str(Path(__file__).resolve().parent)]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CODEX_", "CLAUDE", "HERDR_TRACKS_"))}
+        result = subprocess.run(["script", "-qec", shlex.join(cmd), "/dev/null"], input="\ny\ny\n",
+                                env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertRegex(result.stdout, INIT_TAB_HINT)
+
+    def test_interactive_init_flows_do_not_create_space_for_claude(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        for flow in (init.interact_all, init.interact):
+            with self.subTest(flow=flow.__name__):
+                out = io.StringIO()
+                try:
+                    flow(self.ws, FakeTTY("\ny\ny\n"), out, home=self.home, only=space_item_names(),
+                         env={"CLAUDECODE": "1"})
+                except (guided.AgentRefused, guided.NotInteractive) as exc:
+                    out.write(str(exc))
+                self.assertFalse([c for c in self.workspace_commands if c[0] == "create"])
+                self.assertFalse(self.record.exists())
+                self.assertRegex(out.getvalue(), INIT_TAB_HINT)
+
+    def test_per_item_init_flow_alone_does_not_create_space_for_claude(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        out = io.StringIO()
+        try:
+            init.interact(self.ws, FakeTTY("\ny\ny\n"), out, home=self.home, only=space_item_names(),
+                          env={"CLAUDECODE": "1"})
+        except (guided.AgentRefused, guided.NotInteractive) as exc:
+            out.write(str(exc))
+        self.assertFalse([c for c in self.workspace_commands if c[0] == "create"])
+        self.assertFalse(self.record.exists())
+        self.assertRegex(out.getvalue(), INIT_TAB_HINT)
 
 
 class DispatchMissingSpaceTest(DispatchCase):

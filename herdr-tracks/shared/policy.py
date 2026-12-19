@@ -363,6 +363,48 @@ def _tool(rel):
     return tool_paths.tool(rel)
 
 
+SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+
+
+def shell_command(words):
+    if not words:
+        return None
+    shell = os.path.basename(words[0])
+    if shell not in {"bash", "sh", "zsh", "dash", "script"}:
+        return None
+    options = iter(words[1:])
+    for option in options:
+        if option == "--":
+            break
+        if option.startswith("--command="):
+            return option.partition("=")[2]
+        if option == "--command":
+            return next(options, None)
+        if shell == "script":
+            match = re.match(r"^-[^-c]*c(.*)$", option, re.S)
+            if match:
+                return match[1] or next(options, None)
+        elif option in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            next(options, None)
+        elif not option.startswith(("-", "+")):
+            break
+        elif not option.startswith("--") and "c" in option[1:]:
+            return next(options, None)
+    return None
+
+
+def creates_space(words, depth=0):
+    inner = shell_command(words)
+    if inner and depth < 12:
+        return any(creates_space(_canon_tokens(seg), depth + 1) for seg in _split(inner))
+    if not words or os.path.basename(words[0]) != "herdr":
+        return False
+    args = words[1:]
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] == "--machine" else 1:]
+    return args[:1] == ["workspace"] and len(args) > 1 and re.split(r"[<>]", args[1])[0] == "create"
+
+
 def _herdr(pol, role, toks, ctx):
     cfg = pol["herdr"]
     if role in cfg["unrestricted"]:
@@ -604,6 +646,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    if creates_space(htoks):
+        return "deny", SPACE_CONSENT
     interactive = _interactive_git(htoks)
     if interactive:
         return "deny", interactive
