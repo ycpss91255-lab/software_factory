@@ -686,8 +686,6 @@ def _compound_deny(pol, role, segs):
 def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
-    if mentions_space_creation(cmd):
-        return "deny", SPACE_CONSENT
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
