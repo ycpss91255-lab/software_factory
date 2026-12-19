@@ -20,6 +20,8 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 ## issue、PR、commit
 
+**產品範圍（#691）**　issue 以維護 skill 文件、腳本、hook 或設定為目標。Test seams 只填產品的公開介面或內容，不得指向測試檔或測試目錄。檢查工具本身是測試時，由寫測試者在紅燈加強檢查，builder 只修被檢查的產品。不得為測試另寫測試。只有使用者明確要求並在 issue 留下「使用者核准：具體要求」的紀錄，才可開以修改測試工具為目標的 issue。格式與閘門判定見 `issue-scope.md`。
+
 1. **先記錄再做**：先開 issue（或在既有 issue 留言）寫清楚現象與目標，才開始改；先開 issue 再 push。
 2. **單一事件**：一個 issue、一個 PR 只處理一件事；順手發現的另開 issue。PR 以 `Closes #n` 引用 issue。
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
