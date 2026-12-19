@@ -175,9 +175,10 @@ def target_items():
 
 
 def space_name(value):
-    if not value.strip():
+    value = value.strip()
+    if not value or value.startswith("-"):
         raise ValueError(tr("items.space_help"))
-    return value.strip()
+    return value
 
 
 def space_items():

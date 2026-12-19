@@ -104,7 +104,7 @@ help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 
 [items]
 space_prompt = "派工分頁使用的 herdr space"
-space_help = "請輸入唯一的現有 space 名稱或新名稱。"
+space_help = "請輸入唯一的現有 space 名稱或新名稱，名稱不可用短橫線（-）開頭。"
 space_list = "現有 space 有 {names}"
 space_create = "套用設定時建立 space「{name}」嗎？[y/N] "
 trust_unparsable = "{kind} 的設定檔無法解析，不修改它（請先自行修好）"
