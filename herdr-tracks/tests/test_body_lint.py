@@ -150,6 +150,15 @@ class CliTest(unittest.TestCase):
         p = self.run_cli("issue", issue(seams_text=product))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_unicode_test_paths(self):
+        seam = SEAM.replace("`demo.run(x)`", "test_掃描.py")
+        change = "修改 tests/掃描/helpers.py 的逾時設定。"
+        for body, hint in ((issue(seams_text=seam), "產品"), (issue().replace("新增解析函式。", change), "核准")):
+            with self.subTest(hint=hint):
+                p = self.run_cli("issue", body)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
+
     def test_issue_test_only_changes_require_user_approval(self):
         original = (
             "- 盤點（2026-12-17，`60ba569`）：`herdr-tracks/tests` 直接呼叫 `subprocess.run`／"
