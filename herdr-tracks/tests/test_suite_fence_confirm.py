@@ -12,6 +12,13 @@ def comment(narrative):
 
 
 class SuiteFenceConfirmTest(unittest.TestCase):
+    def test_pass_line_inside_html_code_is_not_a_record(self):
+        block = f"<pre><code>\n{PASS}\n</code></pre>"
+        visible = f"<pre><code>\nRan 3 tests\n</code></pre>\n\n{PASS}"
+        self.assertEqual(gate.verdict([comment(visible)]), 0)
+        partial = "只跑部分測試：test --changed (exit 0)\n" + block
+        self.assertEqual(gate.verdict([comment(partial)]), 1)
+
     def test_pass_line_in_any_fenced_block_is_not_a_record(self):
         real = "相關輸出：\n```text\nRan 3 tests\n```\n" + PASS
         self.assertEqual(gate.verdict([comment(real)]), 0)
