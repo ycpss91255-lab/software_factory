@@ -126,6 +126,19 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("pr", PR).returncode, 0)
         self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
 
+    def test_issue_seam_requires_product_interface(self):
+        suffix = "｜抓得到：敘述中的指令參數仍用 repo 相對路徑｜抓不到：純描述原始碼位置的文字（應允許）"
+        for interface in ("`test_skill_command_paths.py` 的掃描輸入", "TEST_SCAN.PY",
+                          "`herdr-tracks/tests/helpers.py`", "worktree-tools/TeStS/helpers.py",
+                          "pkg/tests/nested/scan.py"):
+            with self.subTest(interface=interface):
+                p = self.run_cli("issue", issue(seams_text=f"- {interface}{suffix}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+        product = "- `lead.md` 的內容｜抓得到：`test_skill_command_paths.py` 掃描的參數｜抓不到：效能"
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
         self.assertEqual(p.returncode, 1)
