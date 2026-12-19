@@ -27,6 +27,8 @@ research  = "agy"       # 研究查詢
 type = "github"         # github | gitlab（gitlab 尚未實作）
 host = "github.com"
 repo = "owner/repo"
+# full_suite_ci_check = "full-suite"  # 有 CI 負責完整測試才啟用，commit status 的 context 固定為 full-suite
+# full_suite_ci_account = "github-actions[bot]"  # CI 寫入 commit status 的帳號
 # separation = [["admin", "builder"]]  # 可省略；只能加嚴：與預設相對組合併，不能移除預設配對
 
 [forge.accounts]        # 角色 → 帳號

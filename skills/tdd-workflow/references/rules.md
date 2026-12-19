@@ -78,10 +78,10 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 
 合併前，每個 PR head 只跑一次完整測試。依以下順序選擇執行者。
 
-1. 有 CI 的 repo 在設定檔 `[forge]` 填入 `full_suite_ci_check = "full-suite"`，將範例值換成執行完整測試的 GitHub Check Run 名稱。所有角色都不在本機跑完整測試。合併前核對當前 head 的指定檢查，只有狀態為 `completed` 且結論為 `success` 才通過，留言不能替代 CI。
-2. 未指定 CI 時，兩階段審查由最後把關者跑 `test --all`，單階段由驗收 tester 負責。先確認工作樹乾淨且 HEAD 等於審查對象。使用 unittest 時，每個測試目錄各執行一次 `python3 -I -m unittest discover -s <測試目錄> -q`。其他角色引用結果，尚未完成時註明待驗證。
+1. 有 CI 的 repo 在設定檔 `[forge]` 填入 `full_suite_ci_check = "full-suite"`。任何非空名稱都會啟用 CI 模式，所有角色只跑相關測試。由 CI 在 PR head 寫入 GitHub commit status，context 固定為 `full-suite`。建立者預設為 `github-actions[bot]`，其他 CI 請設定 `full_suite_ci_account`。
+2. 未指定 CI 時，兩階段審查由最後把關者負責，單階段由驗收 tester 負責。最終驗證者使用任務指定的 `python3 -I <ws>/.herdr-tracks/app/use/full_suite.py --pr <編號> --head <完整 SHA> --worktree <工作樹>`。腳本使用該角色的 `GH_TOKEN`，需要讀取 PR 和讀寫提交狀態的權限。腳本核對 PR head 與乾淨工作樹，沿用同一建立者在相同 head 的最新成功結果，否則對 Git 追蹤的 `tests` 目錄逐一執行 `python3 -I -m unittest discover -s <測試目錄> -q`，再次核對 head 後寫入結果。
 
-本機完整測試的執行者在 PR 交接留言記錄指令與退出碼。只有全部成功才在交接 JSON 前的可見正文獨立寫一行 `完整測試通過：test --all (exit 0)`。Markdown 圍欄、HTML 程式碼區塊及 HTML 註解內的範例均不採計。合併前核對該帳號最新的對應角色交接、PR 編號、完整 head SHA、成功狀態與紀錄行。相同 head 補交接時保留原通過紀錄，head 改變後須重新驗證。
+合併前以 PR head 的 commit status 清單依建立者與固定 context 篩選，只採計最新一筆。必須為 `success`，描述格式為 `test --all (exit 0) tests=4250`，其中測試數換成實跑的正整數。查詢失敗、沒有符合的狀態、尚在執行或測試失敗均不得合併。留言、Check Run 與其他帳號的狀態均不能代替這筆紀錄。head 改變後須重新驗證。
 
 所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
 
