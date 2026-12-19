@@ -139,9 +139,14 @@ class RoundRestartTest(unittest.TestCase):
         self.two_rounds_after(s)
         tab = s.table()
         self.assertEqual(tab["column"], ORDER)
-        ys = [s.fh.rects(tid)[0][tab["slots"][k]]["y"] for k in ORDER]
-        self.assertEqual(ys, sorted(ys))
-        self.assertEqual(len(set(ys)), 4)
+        rects = s.fh.rects(tid)[0]
+        for x, roles in ((0, ("lead", "reviewer-spec", "reviewer-standards")),
+                         (s.fh.w // 2, ("builder", "tester"))):
+            panes = [rects[tab["slots"][role]] for role in roles]
+            self.assertEqual([p["x"] for p in panes], [x] * len(roles))
+            ys = [p["y"] for p in panes]
+            self.assertEqual(ys, sorted(ys))
+            self.assertEqual(len(set(ys)), len(roles))
 
     def test_every_round_up_to_five_is_fresh(self):
         s = Setup()
