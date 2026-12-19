@@ -180,6 +180,17 @@ class CliTest(unittest.TestCase):
                 p = self.run_cli("issue", issue().replace("新增解析函式。", content))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_issue_markdown_and_punctuation_around_test_paths(self):
+        for path in ("**test_scan.py**", "**tests/**", "_test_scan.py_", "test_scan.py.", "test_*.py"):
+            with self.subTest(path=path, section="Test seams"):
+                p = self.run_cli("issue", issue(seams_text=SEAM.replace("`demo.run(x)`", path)))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+            with self.subTest(path=path, section="內容"):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", f"修改 {path}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_issue_seam_rejects_test_directory_and_any_test_line(self):
         suffix = "｜抓得到：掃描結果｜抓不到：效能"
         product = "\n".join(f"- {i}{suffix}" for i in (
