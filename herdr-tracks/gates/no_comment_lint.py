@@ -3,9 +3,11 @@ import ast
 import io
 import os
 import re
-import subprocess
 import sys
 import tokenize
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 USAGE = ("用法：no_comment_lint.py --range <base>..<head> [--repo <目錄>]\n"
          "      no_comment_lint.py --all [--rev <revision>] [--repo <目錄>]\n"
@@ -208,7 +210,7 @@ def check_diff(diff, read):
 
 
 def _git(repo, *args):
-    p = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args],
+    p = bounded_run.run(["git", "-C", repo, "-c", "core.quotepath=off", *args],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, p.stdout, p.stderr
 

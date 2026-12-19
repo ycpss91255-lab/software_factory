@@ -3,9 +3,11 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -31,7 +33,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _subprocess_run(argv, env=None):
-    p = subprocess.run(argv, env=env, capture_output=True, text=True)
+    p = bounded_run.run(argv, env=env, capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -126,7 +128,7 @@ def main(argv=None, run=_subprocess_run, environ=None):
         res, rc = open_pr(sys.argv[1:] if argv is None else argv, run, environ)
     except Refused as e:
         res, rc = {"status": "refused", "reason": str(e)}, 2
-    except (Failed, ValueError) as e:
+    except (Failed, ValueError, bounded_run.CommandTimeout) as e:
         res, rc = {"status": "failed", "reason": str(e)}, 1
     token = (environ.get("GH_TOKEN") or "").strip()
     text = json.dumps(res, ensure_ascii=False)

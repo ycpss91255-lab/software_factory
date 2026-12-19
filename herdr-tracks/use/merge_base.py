@@ -3,13 +3,13 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
+import bounded_run  # noqa: E402
 import commit_tdd  # noqa: E402
 import tool_paths  # noqa: E402
 
@@ -33,7 +33,7 @@ class Conflicted(Exception):
 
 
 def _subprocess_run(argv, cwd=None, env=None, input=None):
-    p = subprocess.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True, errors="replace")
+    p = bounded_run.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True, errors="replace")
     return p.returncode, p.stdout, p.stderr
 
 
@@ -194,7 +194,7 @@ def main(argv=None, run=None, environ=None):
     except (OSError, ValueError, KeyError, commit_tdd.Refused, Refused) as e:
         print(json.dumps({"status": "refused", "reason": str(e)}, ensure_ascii=False))
         return 2
-    except Failed as e:
+    except (Failed, bounded_run.CommandTimeout) as e:
         print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
         return 1
     except Conflicted as e:

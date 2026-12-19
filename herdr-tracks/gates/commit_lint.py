@@ -14,8 +14,10 @@ __doc__ = """commit 訊息格式檢查（#226）：紅、綠、整理三種 comm
 import argparse
 import os
 import re
-import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import bounded_run  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pr_gates import PRIVACY  # noqa: E402
@@ -131,7 +133,7 @@ def _report(label, message, errs):
 
 
 def check_range(repo, rng):
-    out = subprocess.run(["git", "-C", repo, "log", "--no-merges", "--reverse", "--format=%H%x1f%B%x1e", rng],
+    out = bounded_run.run(["git", "-C", repo, "log", "--no-merges", "--reverse", "--format=%H%x1f%B%x1e", rng],
                          capture_output=True, text=True, check=True).stdout
     bad = []
     for rec in out.split("\x1e"):
@@ -169,4 +171,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except bounded_run.CommandTimeout as e:
+        sys.exit(str(e))
