@@ -138,7 +138,7 @@ def coordinator_session(cfg, ws=None):
 
 
 def require_coordinator(name):
-    if isinstance(name, str) and re.fullmatch("[a-z0-9_][a-z0-9_-]{0,4}-coordinator", name):
+    if isinstance(name, str) and re.fullmatch("[a-z0-9]{1,5}-coordinator", name):
         return name
     if not name:
         raise ValueError(COORDINATOR_REQUIRED)

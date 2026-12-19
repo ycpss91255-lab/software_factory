@@ -10,14 +10,14 @@ ROLES = ("lead", "test-writer", "builder", "tester", "review-spec", "review-stan
 
 
 def validate_code(code):
-    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,4}", code):
+    if not isinstance(code, str) or not re.fullmatch(r"[a-z0-9]{1,5}", code):
         raise ValueError("Invalid workspace code")
     return code
 
 
 def default_code(ws):
     stem = os.path.basename(ws).removesuffix("_ws").lower()
-    return re.sub("[^a-z0-9_-]", "", stem).lstrip("-_0123456789")[:5] or None
+    return re.sub("[^a-z0-9]", "", stem)[:5] or None
 
 
 def code_for(ws):

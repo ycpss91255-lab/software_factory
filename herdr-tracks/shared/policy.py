@@ -337,7 +337,7 @@ NO_RETURN_REASON = ("lead 與 issue team 不回傳 coordinator（#371）：完�
 
 
 def _herdr_issue(name, code):
-    scoped = re.fullmatch(r"([a-z0-9_][a-z0-9_-]{0,4})-i(\d+)-[a-z0-9-]+", name)
+    scoped = re.fullmatch(r"([a-z0-9]{1,5})-i(\d+)-[a-z0-9-]+", name)
     if scoped:
         return int(scoped[2]) if scoped[1] == code else -1
     old = _HERDR_NAME.match(name)
