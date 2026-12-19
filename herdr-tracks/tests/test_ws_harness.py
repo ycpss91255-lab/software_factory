@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import unittest
@@ -91,6 +92,44 @@ class WsHarnessTest(WsCase):
         for rel in ((".claude", "settings.json"), (".codex", "hooks.json"), (".agents", "hooks.json")):
             self.assertTrue(os.path.isfile(self.p(*rel)), rel)
         self.assertTrue(os.path.isfile(self.p(".herdr-tracks", "app", "hooks", "gh_explicit_account.py")))
+
+    def test_default_hooks_require_consent_to_create_space_even_without_pane_marker(self):
+        self.go(dry_run=False, consent=True)
+        command = "herdr workspace create --label demo"
+        bash = {"tool_name": "Bash", "tool_input": {"command": command}}
+        agy = {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+        for path, key, tool, event in (
+            (".claude/settings.json", "hooks", "Bash", bash),
+            (".codex/hooks.json", "hooks", "Bash", bash),
+            (".agents/hooks.json", "herdr-tracks", "run_command", agy),
+        ):
+            with open(self.p(path), encoding="utf-8") as f:
+                groups = json.load(f)[key]["PreToolUse"]
+            for marked in (False, True):
+                with self.subTest(path=path, marked=marked):
+                    env = dict(os.environ)
+                    env.pop("HERDR_TRACKS_AGENT", None)
+                    env.pop("HERDR_TRACKS_ISSUE", None)
+                    if marked:
+                        env["HERDR_TRACKS_AGENT"] = "1"
+                    reasons = []
+                    for group in groups:
+                        if group["matcher"] != tool:
+                            continue
+                        for hook in group["hooks"]:
+                            result = subprocess.run(shlex.split(hook["command"]), cwd=self.ws, env=env,
+                                                    input=json.dumps(event), text=True, capture_output=True)
+                            if tool == "Bash":
+                                self.assertIn(result.returncode, (0, 2), result.stderr)
+                                if result.returncode == 2:
+                                    reasons.append(result.stderr)
+                            else:
+                                self.assertEqual(result.returncode, 0, result.stderr)
+                                reply = json.loads(result.stdout or "{}")
+                                if reply.get("decision") == "deny":
+                                    reasons.append(reply["reason"])
+                    self.assertTrue(reasons, "workspace create was allowed")
+                    self.assertRegex("\n".join(reasons), r"(?i)space.*(使用者同意|user consent)")
 
     def test_init_never_writes_the_target_repo(self):
         before = snapshot(self.src)
