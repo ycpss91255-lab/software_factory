@@ -35,6 +35,18 @@ class LabelLayout(WsCase):
         builder = self.ensure("builder")
         self.assertEqual(self.labels, {lead: "sf-i680-lead", builder: "sf-i680-builder"})
 
+    def test_recorded_tab_wins_over_earlier_similarly_named_agent(self):
+        _, outside = self.herdr.add_tab("i680")
+        lead = self.ensure("lead")
+        self.herdr.add_agent("sf-i680-lead", outside)
+        self.labels[lead] = "changed"
+        try:
+            selected = self.ensure("lead")
+        except team_layout.TeamLayoutError as exc:
+            self.fail(f"位置表已記錄仍存在的 lead：{exc}")
+        self.assertEqual(selected, lead)
+        self.assertEqual(self.labels, {lead: "sf-i680-lead"})
+
     def test_ensure_and_rebalance_repair_renamed_pane(self):
         self.ensure("lead")
         pane = self.ensure("builder")
