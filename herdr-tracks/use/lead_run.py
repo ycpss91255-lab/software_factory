@@ -1081,8 +1081,18 @@ class Runner:
         cap = state.get("cap")
         if not cap or cap["pr"] != pr["number"]:
             return
-        key = round_restart.decision_key(self.owner_decisions())
+        found = self.owner_decisions()
+        key = round_restart.decision_key(found)
         if key and key != cap["decision"] and not state.get("tests_wrong_hold"):
+            latest = next(body for _, did, body in reversed(found)
+                          if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
+            kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
+            if kinds == ["approve"]:
+                round_restart.update_state(self.box, self.n, cap=None)
+                return
+            if kinds != ["return"]:
+                self._hold("達上限後的最新決定必須明列類型：return 或 approve", "coordinator_decision")
+                return
             head = pr.get("headRefOid")
             if not head:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
@@ -1639,7 +1649,7 @@ class Runner:
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         self.resume_cap(state, pr)
-        if not built and not self.ctx.get("cap"):
+        if not built and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
         self.ctx.update(pr=n, built=True, round=self.fix_rounds())
         return {"stage": "verify"}
