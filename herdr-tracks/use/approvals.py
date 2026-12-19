@@ -233,6 +233,8 @@ def _quote_head(text):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
+    if t == "terminal_input":
+        return "reject", "禁止送出終端機輸入，請改用 git add <檔案> 或 git commit -m <訊息> 等非互動寫法", "contract", "terminal_input"
     if t == "trust":
         return "escalate", "信任資料夾提示不代按（#168、#180）：下層 pane 需要人介入屬規則或工具缺陷，lead 以 needs-coordinator 上報，由 coordinator 修正信任設定；不請使用者操作下層 pane（#380）", "major", "trust"
     if t == "command" and prompt.get("collapsed"):
@@ -431,7 +433,7 @@ def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
     if not pane:
         return None
     prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
-    if prompt is None or prompt.get("type") not in ("command", "edit"):
+    if prompt is None or prompt.get("type") not in ("command", "edit", "terminal_input"):
         return None
     _send(herdr, pane, REJECT_KEY)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
