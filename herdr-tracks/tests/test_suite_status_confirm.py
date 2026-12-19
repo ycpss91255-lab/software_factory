@@ -1,6 +1,8 @@
 import re
 import unittest
 
+import test_gates as fixtures
+import pr_gates
 from test_suite_status import success, verdict
 from test_suite_verifier import tasks
 from test_suite_verifier_gate import record
@@ -42,6 +44,21 @@ class SuiteStatusConfirmTest(unittest.TestCase):
         }.items():
             with self.subTest(case=case):
                 self.assertEqual(verdict(statuses), 0)
+
+    def test_without_final_review_the_acceptance_tester_status_proves_full_suite(self):
+        config = {"require_full_suite": True, "tester_account": "acc", "final_reviewer_account": None,
+                  "trusted_authors": ["acc", "builder"]}
+
+        def judge(statuses, comments):
+            snapshot = fixtures.pr(comments=comments)
+            snapshot.update(head_sha=fixtures.G, number=12, statuses=statuses, check_runs=[])
+            return pr_gates.exit_code(pr_gates.evaluate(snapshot, config))
+
+        claim = record(author="acc", phase="test", role="tester")
+        for case, statuses in {"missing": [], "builder": [success("builder")]}.items():
+            with self.subTest(case=case):
+                self.assertEqual(judge(statuses, [claim]), 1)
+        self.assertEqual(judge([success("acc")], []), 0)
 
 
 if __name__ == "__main__":
