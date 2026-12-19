@@ -1,9 +1,10 @@
-# Git 與 GitHub 保護 hook（#157）
+# Git、GitHub 與 herdr 保護 hook（#157、#690）
 
 `policy_guard.py` 是 Claude Code 的 PreToolUse hook 範本。在有 `HERDR_TRACKS_AGENT=1` 的 pane 中，它會檢查 Bash 工具的指令文字。拒絕時以結束碼 2 擋下工具呼叫，並在 stderr 顯示固定理由。
 
 | 指令 | 判定 |
 | --- | --- |
+| `herdr workspace create`，含 `--machine`、`bash -c` 與 `script -qec` 包裝 | 所有角色一律拒絕，即使沒有 `HERDR_TRACKS_AGENT=1`。請使用者自行在 init tab 回答。 |
 | 推送至 `agent` 或 `main`、可能涵蓋主線的批次推送、強制推送 | 拒絕 |
 | `gh pr merge` 使用 `--admin` | 拒絕 |
 | `gh api` 寫入，或存取 ruleset、分支保護、設定端點 | 拒絕 |

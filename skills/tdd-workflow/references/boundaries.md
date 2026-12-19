@@ -67,6 +67,7 @@ deny 先於 allow；複合指令（`;`、`&&`、`||`、`|`、換行）取最嚴�
 | 非 admin 角色的 `gh pr close`、`gh issue close`，或以 `gh api` 設 `state=closed`、graphql `closeIssue`／`closePullRequest`（#254） | 關閉只由 admin 執行 |
 | 非 admin 角色的 `gh pr merge`、`gh api` 的 `/merge`、graphql `mergePullRequest`／`enablePullRequestAutoMerge`（#254） | 合併只允許 `lead_run` 內部呼叫與 admin |
 | scoped 角色（除 coordinator、admin 外）自己 issue 的 `herdr tab close`、`herdr pane close`（#243） | 關閉由 lead 的狀態機在 PR 關閉後自動整組執行，放棄用 `lead_run.py --abandon "<原因>"`；deny 訊息附指令範例 |
+| `herdr workspace create`（#690） | 所有 agent 都禁止，包含 coordinator 與 admin。`unrestricted` 不豁免此規則。建立 space 需使用者同意，請使用者自行在 init tab 回答。不得透過引號、`bash -c`、`--machine`、管線或 `script` 代為建立。 |
 | 他人 issue 的 herdr 指令、沒有 `HERDR_TRACKS_ISSUE` 的 herdr 指令、`herdr server／workspace／session／config …` 等非 tab／pane／agent 子命令（#254） | 只限自己 issue 的 issue team，coordinator 與 admin 除外 |
 | `rm`／`rmdir` 指向 worktree 根、`.git`，或含 `.git` 檔的目錄（#254） | 移除 worktree 用 `git worktree remove` |
 | 測試加 `-W`（含 `-IW…`）、`PYTHONWARNINGS=`，或 pytest 的 `--disable-warnings`、`-p no:warnings`、`filterwarnings`（#295） | 不得隱藏警告；照原樣跑全套（`approvals.py` 送 `esc`，不上報） |
