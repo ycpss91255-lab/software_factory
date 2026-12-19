@@ -34,3 +34,12 @@ class SuiteVerifierConfirmTest(unittest.TestCase):
             + partial["body"].split("\n", 1)[1]
         )
         self.assertEqual(gate.verdict([partial]), 1)
+
+    def test_pass_line_after_handoff_json_does_not_prove_full_suite_success(self):
+        partial = gate.record(command="test --changed")
+        partial["body"] = (
+            "只跑部分測試：test --changed (exit 0)\n"
+            + partial["body"].split("\n", 1)[1]
+            + "\n完整測試通過：test --all (exit 0)"
+        )
+        self.assertEqual(gate.verdict([partial]), 1)
