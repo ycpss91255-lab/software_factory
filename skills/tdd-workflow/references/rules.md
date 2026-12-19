@@ -81,7 +81,7 @@ issue 開立時先在「## Test seams」欄位約定要測的公開介面，buil
 1. 有 CI 的 repo 在設定檔 `[forge]` 填入 `full_suite_ci_check = "full-suite"`，將範例值換成執行完整測試的 GitHub Check Run 名稱。所有角色都不在本機跑完整測試。合併前核對當前 head 的指定檢查，只有狀態為 `completed` 且結論為 `success` 才通過，留言不能替代 CI。
 2. 未指定 CI 時，兩階段審查由最後把關者跑 `test --all`，單階段由驗收 tester 負責。先確認工作樹乾淨且 HEAD 等於審查對象。使用 unittest 時，每個測試目錄各執行一次 `python3 -I -m unittest discover -s <測試目錄> -q`。其他角色引用結果，尚未完成時註明待驗證。
 
-本機完整測試的執行者在 PR 交接留言記錄指令與退出碼。只有全部成功才在 JSON 前獨立寫一行 `完整測試通過：test --all (exit 0)`。合併前核對該帳號最新的對應角色交接、PR 編號、完整 head SHA、成功狀態與紀錄行。相同 head 補交接時保留原通過紀錄，head 改變後須重新驗證。
+本機完整測試的執行者在 PR 交接留言記錄指令與退出碼。只有全部成功才在交接 JSON 前、Markdown 程式碼區塊外獨立寫一行 `完整測試通過：test --all (exit 0)`。合併前核對該帳號最新的對應角色交接、PR 編號、完整 head SHA、成功狀態與紀錄行。相同 head 補交接時保留原通過紀錄，head 改變後須重新驗證。
 
 所有角色都不得用 `-W` 或 `PYTHONWARNINGS` 隱藏警告。過濾輸出時保留測試的退出碼。
 
