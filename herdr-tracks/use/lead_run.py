@@ -50,6 +50,7 @@ import policy  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
+import full_suite  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
 import sandbox  # noqa: E402
@@ -337,7 +338,7 @@ def _base_files(io, repo, parents):
 
 
 def fetch_snapshot(io, repo, pr):
-    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews"))
+    info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews,headRefOid"))
     commits = []
     for c in info.get("commits", []):
         detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
@@ -365,7 +366,8 @@ def fetch_snapshot(io, repo, pr):
                                       f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={head}")
             except lead_io.GhError:
                 continue
-    return {"title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
+    return {"number": pr, "head_sha": info.get("headRefOid"), "statuses": [],
+            "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
             "comments": _comments_and_reviews(info)}
@@ -673,6 +675,31 @@ class Runner:
             parts += ["--policy", there(self.policy_file)]
         return subprocess.list2cmdline(parts) if windows else " ".join(shlex.quote(x) for x in parts)
 
+    def _changed_tests(self):
+        return (f"推送前只跑 test --changed：以 git diff --name-only origin/{self.base}...HEAD 從 merge-base 找出變更，"
+                "加上未提交的修改，只跑本 issue 修改的測試檔與相關測試。"
+                "逐檔執行 python3 -I -m unittest discover -s <測試目錄> -p <檔名> [-q]，記錄紅綠結果。")
+
+    def _suite_task(self, axis, pr):
+        check = self.R.get("full_suite_ci_check")
+        if check:
+            return (f"完整測試由 CI「{check}」負責，核對本 PR head 的 {full_suite.CONTEXT} commit status。"
+                    "本機只跑相關測試，留言與 Check Run 均不能代替提交狀態。\n")
+        verifier = round_restart.FINAL if self.two_stage() else "tester"
+        if axis != verifier:
+            who = "最後把關" if self.two_stage() else "驗收 tester"
+            return (f"只跑相關測試，完整測試交由{who}負責。已有結果就引用{who}在本 head 的完整測試提交狀態，"
+                    "仍待驗證就註明待驗證，不等待也不自行重跑。\n")
+        script = shlex.quote(os.path.join(HERE, "full_suite.py"))
+        config = f" --config {shlex.quote(self.config)}" if self.config else ""
+        head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
+        return (f"完整測試只認本帳號在指定 PR head 的 {full_suite.CONTEXT} commit status，留言不算紀錄。"
+                "只執行以下固定腳本，失敗時回報，勿自行寫入狀態：\n"
+                f"python3 -I {script} --pr {pr} --head {head} --worktree {shlex.quote(self.wt_path)}{config}\n"
+                "腳本沿用同一 head 已通過的狀態，否則執行 [forge] full_suite_command，"
+                "預設為 python3 -I -m unittest discover -s tests。"
+                f"勿另跑這些指令。舊留言格式「{pr_gates.FULL_SUITE_PASS}」已停用。\n")
+
     def _rules(self):
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
@@ -687,7 +714,7 @@ class Runner:
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
 - builder 推送自己的 feature 分支一律用（固定參數；帳號取自設定檔的 builder，只推 {self.branch} 這類 feature 分支、不 force）：{push}
   不得自己拼 credential helper（git -c credential.*、GIT_ASKPASS 等），也不得直接 git push，政策會拒絕（#295）。
-- 跑測試照原樣執行全套：python3 -I -m unittest discover -s <測試目錄> [-q]（可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出；要保留失敗結束碼可在前面加 set -o pipefail;）；不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。
+- 測試不得加 -W 或 PYTHONWARNINGS 隱藏警告（政策拒絕）。可接 2>&1 | tail -n <行數>、| rg <樣式> 或 | grep -E <樣式> 過濾輸出，指令前加 set -o pipefail; 保留失敗結束碼。
 - 指令被政策拒絕或未涵蓋時：不要請人手動核准單一指令。未涵蓋的指令由程式分類（#305）：只影響本 worktree 或 <ws>/.box、可還原、無對外寫入的會自動放行；違反 contract 或非重大（無法判定、對外連線、工作區外讀取…）的會被拒絕（esc），照拒絕理由改用政策允許的寫法；只有重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報。確實需要時在 blocked 回報引用理由，並指出政策檔（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則。
 {self._tdd_line()}
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
@@ -832,7 +859,8 @@ class Runner:
                      + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
-        task = "\n\n".join(x for x in (self._rules(), head + body, self._decision_text(found), self._seam_text(), evidence) if x)
+        task = "\n\n".join(x for x in (self._rules(), self._changed_tests(), head + body, self._decision_text(found),
+                                       self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
     def merge_base_command(self, issue=None):
@@ -912,6 +940,7 @@ class Runner:
                     "結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
         tester = axis == "tester"
+        common += self._suite_task(axis, pr)
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
                                   self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
 
@@ -938,7 +967,8 @@ class Runner:
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
-        task = "\n\n".join(x for x in (self._rules(), head, self._decision_text(self.owner_decisions()), self._seam_text()) if x)
+        task = "\n\n".join(x for x in (self._rules(), self._changed_tests(), head,
+                                       self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
     def retire_writers(self, upto):
@@ -1069,8 +1099,13 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
-    def gate_config(self):
+    def gate_config(self, *, merging=False):
         cfg = {"trusted_authors": self.handoff_authors(), "require_red": not self.no_red()}
+        if merging:
+            cfg.update(require_full_suite=True, full_suite_ci_check=self.R.get("full_suite_ci_check"),
+                       full_suite_ci_account=self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT,
+                       tester_account=self.account_of("tester"),
+                       final_reviewer_account=self.account_of(round_restart.FINAL) if self.two_stage() else None)
         if self.writes_red():
             cfg.update(test_writer_accounts=[self.acct["test_writer"]], builder_account=self.acct.get("builder"))
         return cfg
@@ -1315,17 +1350,27 @@ class Runner:
     def handoff_problem(self, pr, head=None):
         if not pr:
             return "沒有對應的 PR，無法在合併前重檢交接留言，不合併"
+        cfg = dict(pr_gates.DEFAULTS, **self.gate_config(merging=True))
         try:
             snap = self.snapshot(pr)
+            if "head_sha" in snap or "full_suite_ci_check" in self.R:
+                sha = snap.get("head_sha")
+                if not re.fullmatch(r"[0-9a-f]{40}", sha or "") or (head and sha != head):
+                    return "無法確認完整測試對應的 PR head，不合併"
+                snap["statuses"] = full_suite.statuses(self.io.gh, self.repo, sha)
         except Exception as e:  # noqa: BLE001
-            return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言，不合併"
-        g = pr_gates.gate_handoff(snap, dict(pr_gates.DEFAULTS, **self.gate_config()))
+            return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言或提交狀態，不合併"
+        g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
         final = self._final_handoff(snap) if self.two_stage() and head else None
         if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
             return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
                     f"不是綁定的 PR head {str(head)[:12]}，不合併")
+        if "statuses" in snap:
+            suite = pr_gates.gate_full_suite(snap, cfg)
+            if suite["status"] == "fail":
+                return suite["detail"]
         return None
 
     def _final_handoff(self, snap):
@@ -1361,7 +1406,7 @@ class Runner:
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
                 "fixes 逐條寫要修正的問題與位置，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
-                + "需要親自確認紅綠時，" + self._replay())
+                + self._suite_task(round_restart.FINAL, pr) + "需要親自確認紅綠時，" + self._replay())
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
@@ -1415,7 +1460,7 @@ class Runner:
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
                 "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
-                "結尾區塊照下面骨架填寫。" + fill)
+                "完整測試依提交狀態判定，補留言不重跑。結尾區塊照下面骨架填寫。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
                                   head, ident)
 
