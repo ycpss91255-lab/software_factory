@@ -32,6 +32,21 @@ class ProtectTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertRegex(result.stderr, r"(?i)space.*(使用者同意|user consent)")
 
+    def test_workspace_creation_denied_for_agent_without_pane_marker(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_TRACKS_", "CODEX_", "CLAUDE"))}
+        env["CLAUDECODE"] = "1"
+
+        def run_hook(command):
+            event = {"tool_name": "Bash", "tool_input": {"command": command}}
+            return subprocess.run([sys.executable, "-I", str(HOOK)], env=env,
+                                  input=json.dumps(event), text=True, capture_output=True)
+
+        listed = run_hook("herdr workspace list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        created = run_hook("herdr workspace create --label demo")
+        self.assertEqual(created.returncode, 2, created.stderr)
+        self.assertRegex(created.stderr, r"(?i)space.*(使用者同意|user consent)")
+
     def assert_verdicts(self, expected, commands):
         self.assertTrue(HOOK.is_file(), "保護 hook 尚未提供 decide(command)")
         spec = importlib.util.spec_from_file_location("policy_guard", HOOK)
