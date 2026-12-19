@@ -354,6 +354,18 @@ def _tool(rel):
     return tool_paths.tool(rel)
 
 
+SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+
+
+def creates_space(words):
+    if not words or os.path.basename(words[0]) != "herdr":
+        return False
+    args = words[1:]
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] == "--machine" else 1:]
+    return args[:1] == ["workspace"] and len(args) > 1 and re.split(r"[<>]", args[1])[0] == "create"
+
+
 def _herdr(pol, role, toks, ctx):
     cfg = pol["herdr"]
     if role in cfg["unrestricted"]:
@@ -550,6 +562,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    if creates_space(htoks):
+        return "deny", SPACE_CONSENT
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
     if htoks and htoks[0] == "herdr":

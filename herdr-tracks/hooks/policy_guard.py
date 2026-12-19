@@ -8,7 +8,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
-from policy import _canon_tokens, _mask_data, _split
+from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space
 
 GIT_VALUE_OPTIONS = {
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
@@ -216,11 +216,18 @@ def _decide(command, depth):
             verdict, reason = _decide(" ".join(words[1:]), depth + 1)
             if verdict == "deny":
                 return verdict, reason
-        if os.path.basename(words[0]) in {"bash", "sh", "zsh", "dash"}:
+        if creates_space(words):
+            return "deny", SPACE_CONSENT
+        if os.path.basename(words[0]) in {"bash", "sh", "zsh", "dash", "script"}:
             for i, option in enumerate(words[1:], start=1):
+                if option.startswith("--command="):
+                    verdict, reason = _decide(option.partition("=")[2], depth + 1)
+                    if verdict == "deny":
+                        return verdict, reason
+                    break
                 if option == "--" or not option.startswith("-"):
                     break
-                if not option.startswith("--") and "c" in option[1:] and i + 1 < len(words):
+                if (option == "--command" or (not option.startswith("--") and "c" in option[1:])) and i + 1 < len(words):
                     verdict, reason = _decide(words[i + 1], depth + 1)
                     if verdict == "deny":
                         return verdict, reason
@@ -251,8 +258,6 @@ def decide(command):
 
 
 def main():
-    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
-        return 0
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -264,6 +269,8 @@ def main():
     if not isinstance(command, str):
         return 0
     verdict, reason = decide(command)
+    if os.environ.get("HERDR_TRACKS_AGENT") != "1" and reason != SPACE_CONSENT:
+        return 0
     if verdict == "deny":
         print("已擋下：" + reason, file=sys.stderr)
         return 2
