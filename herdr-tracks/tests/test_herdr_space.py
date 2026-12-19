@@ -27,6 +27,11 @@ class SpaceCase(WsCase):
 
         def fake_run(argv, *args, **kwargs):
             if isinstance(argv, list) and os.path.basename(argv[0]) == "herdr":
+                if argv[1:3] == ["workspace", "create"]:
+                    label = argv[argv.index("--label") + 1]
+                    created = {"workspace_id": "w9", "label": label}
+                    self.spaces.append(created)
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"result": {"workspace": created}}), "")
                 self.assertEqual(argv[1:], ["workspace", "list"])
                 data = json.dumps({"result": {"workspaces": self.spaces}})
                 return subprocess.CompletedProcess(argv, 0, data, "")
@@ -96,3 +101,21 @@ class InitSpaceTest(SpaceCase):
                 self.assertTrue(self.record.is_file())
                 self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], expected)
                 self.record.unlink()
+
+    def test_new_space_requires_confirmation_before_saving(self):
+        import init
+        from test_target_repo import FakeTTY
+
+        items = [it for it in init.items() if any(q.key == "herdr_space" for q in it.questions)]
+        for consent in ("n", "y"):
+            with self.subTest(consent=consent):
+                out = io.StringIO()
+                inp = FakeTTY(f"new-team\n{consent}\ny\n")
+                guided.session(self.ws, inp, out, home=self.home, items=items, env={})
+                self.assertRegex(out.getvalue().lower(), r"creat|建立")
+                if consent == "n":
+                    self.assertFalse(self.record.exists())
+                    self.assertNotIn("new-team", [s["label"] for s in self.spaces])
+                else:
+                    self.assertIn("new-team", [s["label"] for s in self.spaces])
+                    self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["value"], "new-team")
