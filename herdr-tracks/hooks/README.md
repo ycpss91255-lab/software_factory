@@ -12,6 +12,8 @@
 
 ## 安裝與停用
 
+init 安裝的 Claude Code、Codex 與 agy 預設命令 hook 已透過 `gh_explicit_account.py` 呼叫 `policy_guard.py` 的 space 檢查。更新既有工作區時，請由使用者重跑 init 同步程式。下列選用設定另啟用 Git 與 GitHub 保護，移除它仍會保留預設的 space 檢查。
+
 在 Claude Code 的使用者或專案 `settings.json` 中，將下列設定加入現有的 `hooks.PreToolUse` 陣列。把 `<repo>` 換成 repo 的絕對路徑，並保留其他 hook 規則。
 
 ```json
