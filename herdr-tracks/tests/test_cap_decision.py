@@ -1,6 +1,7 @@
 import unittest
 
 import _paths  # noqa: F401
+import decisions
 import lead
 import lead_io
 import lead_run
@@ -69,13 +70,17 @@ class CapScenario(unittest.TestCase):
         self.assertEqual(result["status"], "blocked", result)
         return drive
 
-    def reach_cap(self, gate=False):
+    def stop_at_cap(self, gate=False):
         self.tmp = _paths.tmpdir()
         self.io = CapIO()
         self.run_lead(push="b" * 40, gate=gate)
         report = self.io.records[-1]["body"]
         self.assertIn("超過上限", report)
         self.assertIn("閘門未通過" if gate else "新程式碼還有問題", report)
+
+    def reach_cap(self, gate=False):
+        self.stop_at_cap(gate)
+        self.io.comment(7, decisions.coordinator_comment("return", "#714", DECISION, "2026-12-20"))
         self.assertIsNone(lead_run.apply_decision(self.io, 7, DECISION))
 
 

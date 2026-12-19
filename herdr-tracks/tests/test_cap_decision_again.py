@@ -1,4 +1,4 @@
-from test_cap_decision import BUILDER, CapScenario, lead_run
+from test_cap_decision import BUILDER, CapScenario, decisions, lead_run
 from test_red_by_tester_chain import names
 
 
@@ -10,6 +10,7 @@ class NextDecisionCapTest(CapScenario):
         self.reach_cap()
         first = names(self.run_lead())
         self.assertEqual(first[-1:], [BUILDER], first)
+        self.io.comment(7, decisions.coordinator_comment("return", "#714", NEXT_DECISION, "2026-12-20"))
         self.assertIsNone(lead_run.apply_decision(self.io, 7, NEXT_DECISION))
         drive = self.run_lead(push="c" * 40)
         order = names(drive)
