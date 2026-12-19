@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -9,6 +10,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import herdr_space  # noqa: E402
+import name_conflicts  # noqa: E402
+import team_layout  # noqa: E402
 import report  # noqa: E402
 import sandbox  # noqa: E402
 import use_check  # noqa: E402
@@ -28,7 +32,10 @@ STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-inf
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
 
 
-def lead_name(n):
+def lead_name(n, box=None):
+    code = herdr_space.box_code(box)
+    if code:
+        return herdr_space.agent_name(code, n, "lead")
     return f"i{n}-claude-lead"
 
 
@@ -41,6 +48,10 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     import lead
     import team_layout
     cwd = lead.require_ws_cwd(cwd)
+    code = herdr_space.code_for(cwd)
+    if code:
+        box = box or herdr_drive.default_box(cwd)
+        name_conflicts.check(code, n, workspace, box, run, name_conflicts.planned(code, n), dispatch=True)
     got = team_layout.ensure_slot(f"i{n}", "lead", box or herdr_drive.default_box(None), workspace=workspace,
                                   machine=machine, cwd=cwd, run=run)
     pane = got["pane_id"]
@@ -50,10 +61,10 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
         return {"error": out} if rc else {}
     herdr_drive.wait_shell_ready(call, pane, lambda m: herdr_drive.shell_ready_cmd(m, bool(machine)))
     def start():
-        rc, out = run(_h(machine, ["agent", "start", lead_name(n), "--kind", kind, "--pane", pane, "--timeout", "120000",
+        rc, out = run(_h(machine, ["agent", "start", lead_name(n, box), "--kind", kind, "--pane", pane, "--timeout", "120000",
                                    *extra]))
         if rc:
-            raise RuntimeError(f"herdr agent start {lead_name(n)} 失敗：{out}")
+            raise RuntimeError(f"herdr agent start {lead_name(n, box)} 失敗：{out}")
     def read(*args):
         rc, out = run(_h(machine, args))
         try:
@@ -65,26 +76,26 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                                                          close=bool(got.get("created"))),
                                  idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
     import lead
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind)
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
-        raise RuntimeError(f"herdr agent prompt {lead_name(n)} 未送出：agent_blocked（{sent['waiting']}，#356）")
+        raise RuntimeError(f"herdr agent prompt {lead_name(n, box)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
 
-def _prompt_lead(n, text, run, machine=None, kind="claude"):
+def _prompt_lead(n, text, run, machine=None, kind="claude", box=None):
     import herdr_drive
 
     def read():
-        rc, out = run(_h(machine, ["agent", "read", lead_name(n), "--source", "visible"]))
+        rc, out = run(_h(machine, ["agent", "read", lead_name(n, box), "--source", "visible"]))
         return out if rc == 0 else ""
-    return herdr_drive.prompt_agent(lambda argv: run(_h(machine, argv)), read, lead_name(n), text, kind=kind)
+    return herdr_drive.prompt_agent(lambda argv: run(_h(machine, argv)), read, lead_name(n, box), text, kind=kind)
 
 
-def watch(n, run, machine=None, timeout_ms=600000):
-    return run(_h(machine, ["agent", "wait", lead_name(n), "--timeout", str(timeout_ms)]))
+def watch(n, run, machine=None, timeout_ms=600000, box=None):
+    return run(_h(machine, ["agent", "wait", lead_name(n, box), "--timeout", str(timeout_ms)]))
 
 
-def forward_reply(n, text, run, machine=None):
-    sent = _prompt_lead(n, text, run, machine)
+def forward_reply(n, text, run, machine=None, box=None):
+    sent = _prompt_lead(n, text, run, machine, box=box)
     return sent["result"] if "result" in sent else (1, f"agent_blocked: {sent['waiting']}（#356，未送出）")
 
 
@@ -122,7 +133,7 @@ class StatusTable:
         if changed and state in NOTIFY_STATES:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
 
-    def dispatched(self, n, now, config=None):
+    def dispatched(self, n, now, config=None, box=None):
         prev = self.rows.get(n) or {}
         finished = prev.get("state") == "完成" or "closed" in prev
         self._set(n, "進行中", now)
@@ -132,6 +143,8 @@ class StatusTable:
         self.rows[n].setdefault("dispatched_at", now)
         if config:
             self.rows[n]["config"] = os.path.abspath(config)
+        if box:
+            self.rows[n]["box"] = os.path.abspath(box)
 
     def on_forge(self, n, fs, now):
         state = STATE_BY_FORGE.get((fs or {}).get("kind"))
@@ -290,7 +303,7 @@ def refresh(n, run, machine, table, now, forge=None, box=None):
         agents = None
     if agents is None:
         return "unknown"
-    mine = next((a for a in agents if a.get("name") == lead_name(n)), None)
+    mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
         return "alive"
@@ -392,20 +405,49 @@ def _owned_label(n, label):
     return bool(parts) and parts[-1] == f"i{n}"
 
 
-def close_issue_resources(n, run, machine=None):
+def recorded_targets(n, run, machine, box):
+    table, problem = team_layout.load_table(box, n)
+    if problem:
+        raise RuntimeError(problem)
+    if not table:
+        return []
+    if table.get("machine") != machine or not table.get("tab_id"):
+        raise RuntimeError("位置表與目標機器或分頁不符")
+    h = team_layout.Herdr(run, machine, table.get("workspace"))
+    tab = table["tab_id"]
+    panes = h.call("pane", "list", *h._ws())["panes"]
+    live = {p["pane_id"] for p in panes if p.get("tab_id") == tab
+            and (not h.workspace or p.get("workspace_id", h.workspace) == h.workspace)}
+    recorded = set(table["slots"].values())
+    if live and live <= recorded:
+        return [("tab", tab)]
+    return [("pane", pane) for pane in sorted(live & recorded)]
+
+
+def close_issue_resources(n, run, machine=None, box=None):
+    if herdr_space.box_code(box):
+        closed = []
+        for kind, target in recorded_targets(n, run, machine, box):
+            rc, _ = run(_h(machine, [kind, "close", target]))
+            if rc == 0:
+                closed.append(f"{kind} {target}")
+        return closed
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
         if rc != 0:
             raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
         return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
-    mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
+    code = herdr_space.box_code(box)
+    live_tabs = {t["tab_id"] for t in tabs}
+    mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
+            and (not code or a.get("tab_id") in live_tabs)]
     closed, closed_panes = [], set()
     for t in tabs:
         if not _owned_label(n, t.get("label")):
             continue
         inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
-        if any(a not in mine for a in inside):
+        if (code and not inside) or any(a not in mine for a in inside):
             continue
         run(_h(machine, ["tab", "close", t["tab_id"]]))
         closed.append(f"tab {t['tab_id']}")
@@ -418,8 +460,10 @@ def close_issue_resources(n, run, machine=None):
     return closed
 
 
-def residual_resources(n, run, machine=None):
+def residual_resources(n, run, machine=None, box=None):
     try:
+        if herdr_space.box_code(box):
+            return [f"{kind} {target}" for kind, target in recorded_targets(n, run, machine, box)]
         out = []
         rc, txt = run(_h(machine, ["agent", "list"]))
         if rc != 0:
@@ -431,10 +475,14 @@ def residual_resources(n, run, machine=None):
         tabs = json.loads(txt)["result"]["tabs"]
     except Exception:  # noqa: BLE001
         return ["無法確認：herdr 輸出無法解析"]
-    mine = [a for a in agents if (a.get("name") or "").startswith(f"i{n}-")]
+    code = herdr_space.box_code(box)
+    live_tabs = {t["tab_id"] for t in tabs}
+    mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
+            and (not code or a.get("tab_id") in live_tabs)]
     out += [f"agent {a['name']}" for a in mine]
     for t in tabs:
-        if _owned_label(n, t.get("label")) and all(a in mine for a in agents if a.get("tab_id") == t["tab_id"]):
+        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
+        if _owned_label(n, t.get("label")) and (inside or not code) and all(a in mine for a in inside):
             out.append(f"tab {t['tab_id']}")
     return out
 
@@ -442,18 +490,17 @@ def residual_resources(n, run, machine=None):
 def close_verified(n, run, machine=None, box=None):
     closed = []
     try:
-        closed += close_issue_resources(n, run, machine)
+        closed += close_issue_resources(n, run, machine, box)
     except Exception:  # noqa: BLE001
         pass
-    residual = residual_resources(n, run, machine)
+    residual = residual_resources(n, run, machine, box)
     if residual:
         try:
-            closed += close_issue_resources(n, run, machine)
+            closed += close_issue_resources(n, run, machine, box)
         except Exception:  # noqa: BLE001
             pass
-        residual = residual_resources(n, run, machine)
-    if box:
-        import team_layout
+        residual = residual_resources(n, run, machine, box)
+    if box and not residual:
         try:
             if team_layout.forget(box, n):
                 closed.append(f"位置表 team-{n}.layout.json")
@@ -477,17 +524,17 @@ def close_summary(n, res):
     return f"關閉 #{n}：已關閉 {done}；殘留：{left}"
 
 
-def sweep(table, run, machine=None, extra=()):
+def sweep(table, run, machine=None, extra=(), box=None):
     cands = sorted({n for n, r in table.rows.items() if r["state"] == "完成"} | set(extra))
     out = []
     for n in cands:
-        left = residual_resources(n, run, machine)
+        left = residual_resources(n, run, machine, box or table.rows.get(n, {}).get("box"))
         if left:
             out.append({"issue": n, "items": left})
     return out
 
 
-def read_issue_screens(n, run, machine=None, lines=80):
+def read_issue_screens(n, run, machine=None, lines=80, box=None):
     import herdr_drive
     try:
         rc, out = run(_h(machine, ["agent", "list"]))
@@ -496,7 +543,12 @@ def read_issue_screens(n, run, machine=None, lines=80):
         return ""
     texts = []
     for a in agents:
-        if not (a.get("name") or "").startswith(f"i{n}-") or not a.get("pane_id"):
+        if not a.get("pane_id"):
+            continue
+        if herdr_space.box_code(box):
+            if not team_layout.registered(box, n, a):
+                continue
+        elif not (a.get("name") or "").startswith(f"i{n}-"):
             continue
         try:
             rc, out = run(_h(machine, ["pane", "read", a["pane_id"], "--source", "visible"]))
@@ -509,9 +561,9 @@ def read_issue_screens(n, run, machine=None, lines=80):
     return "\n".join(texts)
 
 
-def refine_reason(n, run, machine, reason, hint):
+def refine_reason(n, run, machine, reason, hint, box=None):
     import herdr_drive
-    text = read_issue_screens(n, run, machine)
+    text = read_issue_screens(n, run, machine, box=box)
     c = herdr_drive.classify_block(text)
     return (reason, hint) if c["reason"] == "unknown" else (c["reason"], c["hint"])
 
@@ -543,13 +595,29 @@ def _warn_state_in_worktree(state):
               "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
 
 
-def _team_box(a):
+def _team_box(a, row=None):
     import herdr_drive
     box = getattr(a, "box", None)
     if box:
         return box
     ws = getattr(a, "ws", None)
-    return herdr_drive.default_box(ws) if ws else None
+    if ws:
+        return herdr_drive.default_box(ws)
+    if row and row.get("box"):
+        return row["box"]
+    parent = os.path.dirname(os.path.abspath(a.state))
+    return parent if os.path.basename(parent) == ".box" else None
+
+
+def unresolved_team(n, run, machine, box):
+    if box:
+        return False
+    try:
+        rc, out = run(_h(machine, ["agent", "list"]))
+        rows = json.loads(out)["result"]["agents"] if not rc else []
+        return any(re.fullmatch(rf"[a-z0-9]{{1,5}}-i{n}-lead", row.get("name") or "") for row in rows)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 MACHINE_UNSUPPORTED = ("dispatch 暫不支援 --machine（#497）：lead 只會在本機啟動，遠端派工尚未實作；"
@@ -685,9 +753,9 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     ex.add_argument("--dry-run", action="store_true", help="只列出會派出哪些 issue，不派工")
     for p in (d, st, w, r, sw, ex):
         p.add_argument("--state", required=True, help="狀態表存檔路徑")
-    for p in (d, st, r, sw):
+    for p in (d, st, w, r, sw):
         p.add_argument("--box", help="issue team 位置表所在的 box（預設 <ws>/.box；整組關閉時刪除位置表，#271）")
-    for p in (st, r, sw):
+    for p in (st, w, r, sw):
         p.add_argument("--ws", help="工作區根（用來推 box；dispatch 本來就有）")
     for p in (st, w):
         p.add_argument("--config", help="讀 forge 用的設定檔（#371）；沒給就用派工時記在狀態表的設定檔")
@@ -796,17 +864,26 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
+            code = herdr_space.code_for(a.ws)
+            if code:
+                writers = len(resolved["chain"].get("test_writers") or ())
+                try:
+                    names = name_conflicts.planned(code, a.issue, writers=writers)
+                    name_conflicts.check(code, a.issue, workspace, _team_box(a), run, names, dispatch=True)
+                except (name_conflicts.Conflict, ValueError) as exc:
+                    _emit({"blocked": a.issue, "error": str(exc)})
+                    return name_conflicts.EXIT
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
                             coordinator=coord)
         except Exception as e:  # noqa: BLE001
             reason, hint = classify_failure(str(e))
             try:
-                reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint)
+                reason, hint = refine_reason(a.issue, run or _herdr_run, a.machine, reason, hint, _team_box(a))
             except Exception:  # noqa: BLE001
                 pass
             result = {"error": str(e)[:300], "blocked": a.issue, "reason": reason, "hint": hint}
             try:
-                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine)
+                result["closed"] = close_issue_resources(a.issue, run or _herdr_run, a.machine, _team_box(a))
             except Exception as ce:  # noqa: BLE001
                 result["closed"] = []
                 result["cleanup_error"] = str(ce)[:200]
@@ -817,7 +894,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             for m in notes:
                 print(m)
             return BLOCKED_EXIT
-        t.dispatched(a.issue, ts, config=a.config)
+        t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
         t.save(a.state)
         _emit({"dispatched": a.issue, "agent": name})
         return 0
@@ -825,12 +902,12 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "sweep":
         run = run or _herdr_run
         extra = [int(x) for x in a.done.split(",") if x.strip().isdigit()]
-        found = sweep(t, run, a.machine, extra)
+        found = sweep(t, run, a.machine, extra, _team_box(a))
         _emit({"orphans": found})
         if a.close:
             for o in found:
                 n = o["issue"]
-                res = close_verified(n, run, a.machine, _team_box(a))
+                res = close_verified(n, run, a.machine, _team_box(a, t.rows.get(n)))
                 if n in t.rows:
                     t.on_closed(n, ts, res["closed"], res["residual"])
                 print(close_summary(n, res))
@@ -839,14 +916,18 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
 
     if a.cmd == "watch":
         run = run or _herdr_run
-        rc, out = watch(a.issue, run, a.machine, a.timeout_ms)
+        box = _team_box(a, t.rows.get(a.issue))
+        fg = forge_for(a.issue)
+        if fg is not None and unresolved_team(a.issue, run, a.machine, box):
+            _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
+            return 1
+        rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
             status = None
-        fg = forge_for(a.issue)
         if fg is not None or not status:
-            refresh(a.issue, run, a.machine, t, ts, forge=fg, box=_team_box(a))
+            refresh(a.issue, run, a.machine, t, ts, forge=fg, box=box)
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
@@ -866,15 +947,21 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.refresh:
         run = run or _herdr_run
         for n in sorted(t.rows):
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=_team_box(a))
+            if t.rows[n].get("closed"):
+                continue
+            box = _team_box(a, t.rows[n])
+            if unresolved_team(n, run, a.machine, box):
+                _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
+                return 1
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box)
         for n in sorted(t.rows):
-            res = close_and_record(n, run, a.machine, t, ts, _team_box(a))
+            res = close_and_record(n, run, a.machine, t, ts, _team_box(a, t.rows[n]))
             if res is not None:
                 print(close_summary(n, res))
     if a.stuck:
         run = run or _herdr_run
-        box = _team_box(a)
         for n in sorted(t.rows):
+            box = _team_box(a, t.rows[n])
             if t.rows[n]["state"] in LIVE_STATES:
                 t.check_stuck(n, stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git), ts, lim)
     if a.stale_timeout:

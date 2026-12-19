@@ -336,13 +336,22 @@ NO_RETURN_REASON = ("lead 與 issue team 不回傳 coordinator（#371）：完�
                     "coordinator 需要時自己查 forge；不得以 herdr 傳訊給 coordinator")
 
 
-def _no_coordinator_message(toks, issue, own_ids):
+def _herdr_issue(name, code):
+    scoped = re.fullmatch(r"([a-z0-9]{1,5})-i(\d+)-[a-z0-9-]+", name)
+    if scoped:
+        return int(scoped[2]) if scoped[1] == code else -1
+    old = _HERDR_NAME.match(name)
+    if old:
+        return -1 if code and "-" in name else int(old[1])
+    return None
+
+
+def _no_coordinator_message(toks, issue, own_ids, code=None):
     if toks[1:3] == ["agent", "prompt"]:
         target = next((t for t in toks[3:] if not t.startswith("-")), None)
         if target is None:
             return None
-        m = _HERDR_NAME.match(target)
-        if not ((m and int(m.group(1)) == int(issue)) or (_HERDR_ID.match(target) and target in own_ids)):
+        if not (_herdr_issue(target, code) == int(issue) or (_HERDR_ID.match(target) and target in own_ids)):
             return f"agent prompt 的對象 {target[:40]!r} 不是自己 issue 的 agent；{NO_RETURN_REASON}"
     if toks[1:3] == ["pane", "run"] and any(re.search(r"\bherdr\b", t) for t in toks[3:]):
         return f"pane run 內不得再呼叫 herdr；{NO_RETURN_REASON}"
@@ -369,7 +378,9 @@ def _herdr(pol, role, toks, ctx):
                         f"要放棄 issue 請用 python3 -I {_tool('use/lead_run.py')} --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
                         "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
     own_ids = set(ctx.get("herdr_ids") or ())
-    no_return = _no_coordinator_message(toks, issue, own_ids)
+    import herdr_space
+    code = herdr_space.code_for(ctx.get("ws"))
+    no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
     own = foreign = 0
@@ -378,11 +389,11 @@ def _herdr(pol, role, toks, ctx):
             foreign += 1
             continue
         t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
-        m = _HERDR_NAME.match(t)
+        target_issue = _herdr_issue(t, code)
         if _HERDR_ID.match(t):
             ok = t in own_ids
-        elif m:
-            ok = int(m.group(1)) == int(issue)
+        elif target_issue is not None:
+            ok = target_issue == int(issue)
         else:
             continue
         own, foreign = own + ok, foreign + (not ok)
