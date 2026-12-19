@@ -103,7 +103,10 @@ help_home = "放 agent 設定的家目錄（檢查項目時使用）"
 help_json = "沒有 TTY 時，以 JSON 輸出待回答清單"
 
 [items]
+code_prompt = "agent 名稱使用的工作區代號"
+code_help = "限 1 至 5 個小寫英文字母或數字。"
 space_prompt = "派工分頁使用的 herdr space"
+space_defer = "建立 space 需使用者同意，請使用者自行在 init tab 回答。"
 space_help = "請輸入唯一的現有 space 名稱或新名稱，名稱不可用短橫線（-）開頭。"
 space_list = "現有 space 有 {names}"
 space_create = "套用設定時建立 space「{name}」嗎？[y/N] "

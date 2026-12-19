@@ -3,7 +3,9 @@
 **由 init 寫在 `<ws>`（#622、#648）**：本 hook 由 init 的 `ws-harness` 項目註冊在 `<ws>/.claude/settings.json`；從 `<ws>` 啟動的 Claude Code 直接載入，worker 由 herdr_drive 以合併後的 `--settings` 帶入（見下方〈worker 載入 ws 層 harness〉）。目標 repo（含 software_factory 本身）不放 hook；不需要、也不應該加進全域 `~/.claude/settings.json`。這個 skill 不修改你的任何全域 Claude 設定檔。
 
 ## 做什麼
-`hooks/gh_explicit_account.py` 是 Claude Code 的 PreToolUse hook。只在 agent 角色的 pane 生效（`herdr_drive.py` 啟動 pane 時設 `HERDR_TRACKS_AGENT=1`），其他 session 不受影響：
+Claude Code、Codex 與 agy 的預設命令 hook `hooks/gh_explicit_account.py` 會先檢查是否建立 space（#690）。即使沒有 `HERDR_TRACKS_AGENT=1`，也會擋下 `herdr workspace create` 並提示使用者自行在 init tab 回答。`herdr workspace list` 不受這項檢查影響。
+
+下表的 gh 帳號檢查只在 `herdr_drive.py` 設定 `HERDR_TRACKS_AGENT=1` 的 pane 生效。
 
 | 情況 | 結果 |
 |---|---|
@@ -40,7 +42,7 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 
 ## 停用
 - 從 `<ws>/.claude/settings.json` 移除那一筆（init 重跑會再寫回；移除後預檢會 ✗）；或
-- 暫時不想擋：不要在該 pane 設 `HERDR_TRACKS_AGENT`（這個變數只由 `herdr_drive.py` 啟動的 pane 設定）。
+- 未設定 `HERDR_TRACKS_AGENT` 的 pane 只停用 gh 帳號檢查，建立 space 仍須使用者同意。
 
 ## 限制
 - 以指令文字判斷，行內引號中的 `gh …` 也可能被當成呼叫（偏保守）

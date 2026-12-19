@@ -2,6 +2,7 @@
 import re
 
 _CODEX_Q = re.compile(r"Would you like to run the following command\?")
+_CODEX_INPUT_Q = re.compile(r"^\s*Would you like to send input to terminal \d+\?\s*$")
 _CODEX_EDIT_Q = re.compile(r"Would you like to make the following edits\?")
 _CLAUDE_READ_Q = re.compile(r"Allow this read outside the working directories\?")
 _TRUST_Q = re.compile(r"Quick safety check|Is this a project you created or one you trust|Yes, I trust this folder")
@@ -136,6 +137,8 @@ def parse_prompt(screen):
     if _TRUST_Q.search(text):
         return {"type": "trust"}
     for i, ln in enumerate(lines):
+        if _question(lines, i, _CODEX_INPUT_Q):
+            return {"type": "terminal_input"}
         k = _question(lines, i, _CODEX_EDIT_Q)
         if k:
             rest = lines[i + k:]

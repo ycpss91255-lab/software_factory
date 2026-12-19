@@ -1,0 +1,60 @@
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+from init_helpers import fake_gh_login
+from test_herdr_space import DispatchCase
+from test_ws_code_names import configure_code
+import name_conflicts
+import team_layout
+
+
+def setUpModule():
+    fake_gh_login()
+
+
+class StandaloneConflictCheck(DispatchCase):
+    def setUp(self):
+        super().setUp()
+        configure_code(self.ws, "sf")
+        self.configure("project")
+        table = team_layout.new_table(7, "t1", "w7", None, False, 0.5)
+        table.update(slots={"lead": "p1", "builder": "p2"}, column=["builder"])
+        team_layout.save_table(str(Path(self.ws, ".box")), 7, table)
+        self.agents = []
+        self.panes = []
+        run = subprocess.run
+
+        def fake(argv, *args, **kwargs):
+            if isinstance(argv, list) and Path(argv[0]).name == "herdr":
+                if argv[1:3] in (["agent", "list"], ["pane", "list"]):
+                    data = {"agents": self.agents, "panes": self.panes}
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"result": data}), "")
+            return run(argv, *args, **kwargs)
+
+        self.enterContext(patch.object(subprocess, "run", fake))
+
+    def check(self):
+        return name_conflicts.main(["--ws", self.ws, "--issue", "7"])
+
+    def assert_moved_builder_reported(self):
+        rc = self.check()
+        self.assertEqual(rc, 8, self.err.getvalue())
+        report = self.err.getvalue().strip().splitlines()[-1]
+        self.assertIn("sf-i7-builder", report)
+        self.assertRegex(report, r"\b(w7|project)\b")
+
+    def test_builder_agent_on_unregistered_tab_is_reported(self):
+        self.agents.append({"name": "sf-i7-builder", "workspace_id": "w7", "tab_id": "t9", "pane_id": "p2"})
+        self.assert_moved_builder_reported()
+
+    def test_builder_label_on_unregistered_tab_is_reported(self):
+        self.panes.append({"label": "sf-i7-builder", "workspace_id": "w7", "tab_id": "t9", "pane_id": "p2"})
+        self.assert_moved_builder_reported()
+
+    def test_builder_on_registered_position_passes(self):
+        row = {"workspace_id": "w7", "tab_id": "t1", "pane_id": "p2"}
+        self.agents.append(dict(row, name="sf-i7-builder"))
+        self.panes.append(dict(row, label="sf-i7-builder"))
+        self.assertEqual(self.check(), 0, self.err.getvalue())

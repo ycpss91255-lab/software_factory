@@ -73,11 +73,13 @@ class CliNoTtyTest(WsCase):
         out, _ = self.go("--json")
         d = json.loads(out)
         self.assertEqual(d["exit_code"], 3)
-        self.assertEqual([r["id"] for r in d["pending"]], ["issue-lint-since", "target-repo", "herdr-space", "demo-label"])
+        self.assertEqual([r["id"] for r in d["pending"]],
+                         ["issue-lint-since", "target-repo", "herdr-space", "workspace-code", "demo-label"])
         self.assertIsNone(d["pending"][0]["default"])
         self.assertIsNone(d["pending"][1]["default"])
         self.assertEqual(d["pending"][2]["default"], "demo_ws")
         self.assertEqual(d["pending"][3]["default"], "demo")
+        self.assertEqual(d["pending"][4]["default"], "demo")
         self.assertIn("guided.py", d["answer_with"])
 
     def test_piped_answers_are_ignored_not_used(self):
@@ -94,6 +96,10 @@ class CliNoTtyTest(WsCase):
         subprocess.run(["git", "init", "-q", os.path.join(self.ws, "src")], check=True)
         guided.write_answers(init.Context(self.ws, self.home, True), [(item.questions[0], "demo"), (lint.questions[0], "242"),
                                                                     (tgt.questions[0], "src")])
+        out, _ = self.go("--json")
+        self.assertEqual([r["id"] for r in json.loads(out)["pending"]], ["herdr-space", "workspace-code"])
+        with open(guided.settings_path(self.ws, "workspace_code"), "w", encoding="utf-8") as f:
+            json.dump({"key": "workspace_code", "value": "demo"}, f)
         out, _ = self.go("--json")
         self.assertEqual([r["id"] for r in json.loads(out)["pending"]], ["herdr-space"])
         with open(guided.settings_path(self.ws, "herdr_space"), "w", encoding="utf-8") as f:

@@ -119,8 +119,10 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 ## 命名與 herdr 配置
 
-- agent 名稱：`i<issue>-<role>-<task>`，例如 `i35-codex-builder`、`i35-claude-supervisor`、`i35-claude-review-export`、`i37-agy-research`。
-- 一個 issue 一個 herdr tab，標籤 `i<issue>`；tab 不存在就建立，存在就切分最大的 pane。
+- init 在 herdr space 之後詢問工作區代號，寫入 `workspace_code`。代號只接受 1 至 5 個小寫英文字母或數字，可用數字開頭。預設移除工作區目錄名稱的 `_ws` 後綴，轉小寫，去除非英數字元後取前五字。例如 `3-d_ws` 取 `3d`。若其他工作區已用該代號，請另選一個。
+- coordinator 以 `<代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。issue team 用 `<代號>-i<issue>-<角色>`，角色為 `lead`、`test-writer`、`builder`、`tester`、`review-spec`、`review-standards`、`review-final`、`research`。第二輪起加 `-r<輪次>`，例如 `sf-i680-review-spec-r2`。完整名稱超過 32 字即拒絕，五位數 issue 若要跑到第十輪，代號最多四字。
+- 每個工作區在設定的 space 各建 `i<issue>` 分頁。派工前核對 coordinator 的 pane，團隊一律由 `team_layout.ensure_slot` 建立 pane。標籤跟隨 agent 名稱，重整版面與啟動階段時修正並記入 layout log。清理、核准、版面與掃除依建立時寫入 `<ws>/.box/team-<n>.layout.json` 的 `tab_id` 和 `slots` 內的 pane ID 操作。名稱只供顯示與唯一性檢查。缺少位置表時不依同名對象送按鍵或關閉，共用分頁保留未登記的 pane。
+- 可在工作區執行 `python3 -I .herdr-tracks/app/use/name_conflicts.py --ws . --issue 680 --round 2 --writers 2` 預查。dispatch 和 lead_run 啟動前也會列出名稱，核對所有 space 的 agent 與同一 space 的 pane 標籤。若衝突或無法核對，結束碼為 8，請先處理列出的名稱與 space 再重試。
 
 ## 角色分工（預設）
 
