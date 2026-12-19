@@ -242,6 +242,11 @@ class WsHarnessTest(WsCase):
             "H=herdr; $H workspace create",
         )
 
+    def test_default_hooks_deny_wrapped_space_creation_with_single_quoted_word(self):
+        self.assert_default_hooks_deny_space_creation(
+            "setsid herdr workspace 'create'",
+        )
+
     def test_init_never_writes_the_target_repo(self):
         before = snapshot(self.src)
         branches = git(self.src, "branch", "--format=%(refname:short)")
