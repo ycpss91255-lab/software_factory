@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -31,3 +32,29 @@ class ReviewLayoutTest(Base):
 
     def test_review_fits_two_equal_columns_at_124(self):
         self.check_review(124)
+
+    def check_legacy_team(self, with_table):
+        self.fh = FakeHerdr(width=154, height=48)
+        tid, lead = self.fh.add_tab("i7")
+        herdr = tl.Herdr(run=self.fh)
+        builder = herdr.split(lead, "right", 0.5)
+        spec = herdr.split(builder, "down", 1 / 3)
+        standards = herdr.split(spec, "down", 0.5)
+        slots = {"lead": lead, "builder": builder, "reviewer-spec": spec, "reviewer-standards": standards}
+        for role, pane in slots.items():
+            self.fh.add_agent("i7-codex-" + role.replace("reviewer-", "review-"), pane)
+        if with_table:
+            legacy = {"version": 1, "issue": 7, "tab": "i7", "tab_id": tid, "workspace": None,
+                      "machine": None, "research": False, "ratio": 0.5, "slots": slots,
+                      "column": ["builder", "reviewer-spec", "reviewer-standards"]}
+            with open(tl.table_path(self.box, 7), "w", encoding="utf-8") as stream:
+                json.dump(legacy, stream)
+        self.assertEqual(self.ens("reviewer-spec")["pane_id"], spec)
+        self.assertEqual(self.table()["slots"], slots)
+        self.assert_layout(slots, ("builder",))
+
+    def test_rerun_converts_version_one_team(self):
+        self.check_legacy_team(with_table=True)
+
+    def test_rebuild_from_live_agents_converts_old_layout(self):
+        self.check_legacy_team(with_table=False)
