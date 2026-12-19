@@ -35,3 +35,18 @@ class SuiteStatusTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(verdict(statuses, comments=[record()]), 1)
         self.assertEqual(verdict([passed]), 0)
+
+    def test_ci_requires_full_suite_commit_status_on_current_head(self):
+        passed = success("github-actions[bot]")
+        check = {"name": "full-suite", "head_sha": fixtures.G,
+                 "status": "completed", "conclusion": "success"}
+        for case, statuses in {
+            "check_run_only": [],
+            "old_head": [dict(passed, sha=fixtures.R)],
+            "other_context": [dict(passed, context="changed-only")],
+            "pending": [dict(passed, state="pending")],
+            "failure": [dict(passed, state="failure")],
+        }.items():
+            with self.subTest(case=case):
+                self.assertEqual(verdict(statuses, ci=True, checks=[check]), 1)
+        self.assertEqual(verdict([passed], ci=True), 0)
