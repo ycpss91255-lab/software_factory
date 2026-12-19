@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tomllib
+from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
@@ -334,9 +335,30 @@ def handoff_failures(pr, cfg):
     return out
 
 
+class _SuiteHTML(HTMLParser):
+    EXCLUDED = {"pre", "code", "script", "style", "textarea", "template", "title", "xmp", "iframe"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.excluded = []
+        self.found = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.EXCLUDED or "hidden" in dict(attrs):
+            self.excluded.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.excluded and self.excluded[-1] == tag:
+            self.excluded.pop()
+
+    def handle_data(self, data):
+        if not self.excluded and f"\n{FULL_SUITE_PASS}\n" in data:
+            self.found = True
+
+
 def _has_suite_record(body, raw):
     fence = None
-    found = False
+    prose = []
     for line in handoff.before_block(body, raw).splitlines():
         marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
         if marker:
@@ -346,9 +368,12 @@ def _has_suite_record(body, raw):
                     fence = run
             elif run.startswith(fence) and not suffix.strip():
                 fence = None
-        elif fence is None and line == FULL_SUITE_PASS:
-            found = True
-    return found and fence is None
+        elif fence is None:
+            prose.append(line)
+    html = _SuiteHTML()
+    html.feed("\n" + "\n".join(prose) + "\n")
+    html.close()
+    return html.found and fence is None and not html.excluded
 
 
 def gate_full_suite(pr, cfg):
