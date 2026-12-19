@@ -347,8 +347,9 @@ class RestartTest(Base):
         self.assertNotIn("tester", self.table()["slots"])
         new = self.ens("tester")
         self.assertTrue(new["created"])
-        order = self.order_by_y(tid)
-        self.assertEqual(order, [p["builder"], new["pane_id"], p["reviewer-spec"], p["reviewer-standards"]])
+        p["tester"] = new["pane_id"]
+        self.assert_review_columns(p)
+        self.assertEqual(self.table()["slots"], p)
         self.assertEqual(self.table()["column"], list(RIGHT))
 
     def test_vanished_pane_rebuilt_at_original_position(self):
@@ -356,8 +357,10 @@ class RestartTest(Base):
         self.fh.kill_pane(p["reviewer-spec"])
         new = self.ens("reviewer-spec")
         self.assertTrue(new["created"])
-        self.assertEqual(self.order_by_y(self.tid()),
-                         [p["builder"], p["tester"], new["pane_id"], p["reviewer-standards"]])
+        self.assertNotEqual(new["pane_id"], p["reviewer-spec"])
+        p["reviewer-spec"] = new["pane_id"]
+        self.assert_review_columns(p)
+        self.assertEqual(self.table()["slots"], p)
 
     def test_vanished_top_pane_rebuilt_on_top(self):
         p = self.team()
