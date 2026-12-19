@@ -93,6 +93,12 @@ class PathTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_unrestricted_roles_can_list_but_cannot_create_workspaces(self):
+        for role in ("coordinator", "admin"):
+            with self.subTest(role=role):
+                self.assertEqual(self.d("herdr workspace list", role), "allow")
+                self.assertEqual(self.d("herdr workspace create --label demo", role), "deny")
+
     def d(self, cmd, role="builder", **kw):
         return policy.decide_command(P(), role, cmd, CTX, **kw)[0]
 
