@@ -1,6 +1,7 @@
 import unittest
 
 import test_gates as fixtures
+import test_suite_verifier as tasks
 import test_suite_verifier_gate as gate
 
 
@@ -19,3 +20,8 @@ class SuiteVerifierConfirmTest(unittest.TestCase):
         mention["body"] = mention["body"].replace(
             "完整測試通過：test --all (exit 0)", "尚未執行，所以不能寫「完整測試通過：test --all (exit 0)」。")
         self.assertEqual(gate.verdict([mention]), 1)
+
+    def test_final_reviewer_task_names_the_configured_ci_check(self):
+        final = tasks.tasks("matrix-suite-q7")["final"]
+        self.assertIn("a" * 40, final)
+        self.assertTrue("matrix-suite-q7" in final, "最後把關任務沒有指出要查的 CI 檢查名稱")
