@@ -303,6 +303,52 @@ class RedTestUnionTest(Repo):
         self.assert_refused()
 
 
+class RedTestRepeatedLineTest(Repo):
+    path = "tests/test_shared.py"
+    common = "def test_shared():\n    assert 1 == 1\n    assert 2 == 2\n"
+    ours = "\ndef test_feature():\n    assert 1 == 1\n    assert 3 == 3\n"
+    theirs = "def test_base():\n    assert 1 == 1\n\n"
+
+    def setUp(self):
+        super().setUp()
+        self.advance_base(self.path, self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
+        self.put(self.wt, self.path, self.common + self.ours)
+        self.commit(self.wt, RED_MSG)
+        self.before = self.head()
+
+    def assert_refused(self):
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertIn(self.path, res["reason"])
+        self.assertEqual(self.head(), self.before)
+
+    def test_additions_repeating_existing_lines_preserve_both_sides(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(self.parents(), [self.before, self.git(self.wt, "rev-parse", "origin/agent")])
+        self.assertEqual(self.git(self.wt, "show", f"HEAD:{self.path}"),
+                         (self.theirs + self.common + self.ours).strip())
+
+    def test_clean_deletion_of_one_repeated_assertion_is_refused(self):
+        self.advance_base(self.path, self.common.replace("    assert 1 == 1\n", ""))
+        self.assert_refused()
+
+    def test_moving_an_assertion_into_an_added_test_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common.replace("    assert 1 == 1\n", ""))
+        self.assert_refused()
+
+    def test_staged_deletion_of_a_repeated_feature_assertion_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-commit", "origin/agent")
+        self.put(self.wt, self.path, self.theirs + self.common + self.ours.replace("    assert 1 == 1\n", ""))
+        self.git(self.wt, "add", self.path)
+        self.assert_refused()
+
+
 class ScopeTest(ConflictRepo):
     def test_staged_changes_the_merge_did_not_bring_are_refused(self):
         self.main()
