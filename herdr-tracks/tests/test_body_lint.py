@@ -207,6 +207,13 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_tests_in_prose_is_not_a_directory(self):
+        seam = SEAM.replace("`demo.run(x)`", "`demo.run(x)` 回報的 tests 數量")
+        for body in (issue(seams_text=seam), issue().replace("新增解析函式。", "新增解析函式，完成後 tests 全過。")):
+            with self.subTest(body=body):
+                p = self.run_cli("issue", body)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_issue_test_directory_only_changes_require_user_approval(self):
         for content in ("修改 `use/latest_run.py` 的逾時處理。", "修改 `contests/rank.py` 的排序。"):
             with self.subTest(content=content):
