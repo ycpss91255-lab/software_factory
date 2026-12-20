@@ -83,6 +83,21 @@ class PremiseGateTest(unittest.TestCase):
         self.assertEqual(status(res, "red_tests_only"), "fail")
 
 
+    def test_builder_cannot_delete_an_unrelated_existing_test_in_green(self):
+        from test_gates import BODY
+
+        change = green()
+        pr = snap([red(), change])
+        pr["body"] = BODY
+        pr["files"].extend(pr["commits"][0]["files"])
+        self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 0)
+
+        deleted = {"path": "tests/test_old.py", "additions": 0, "deletions": 8}
+        change["files"].append(deleted)
+        pr["files"].append(deleted)
+        self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 1)
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
