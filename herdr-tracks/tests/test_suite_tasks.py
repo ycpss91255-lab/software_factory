@@ -5,6 +5,22 @@ import test_lead_run as tlr
 
 
 class SuiteTasksTest(unittest.TestCase):
+    def test_role_tasks_reference_repair_workflow(self):
+        runner, _, _ = tlr.make(_paths.tmpdir())
+        runner.ctx.update(pr=12, round=2, head="a" * 40)
+        tasks = {
+            "writer": runner.writer_task({"order": 1, "gh_user": "tw"}, None),
+            "builder": runner.build_task(),
+            "fix": runner.build_task("修正缺漏"),
+            "final": runner.final_task(2, [], {}),
+        }
+        for axis in ("spec", "standards", "tester"):
+            tasks[axis] = runner.review_task(axis, 12)
+        for role, task in tasks.items():
+            with self.subTest(role=role):
+                self.assertTrue("root cause" in task.lower() or "根本原因" in task, "未提及 root cause")
+                self.assertTrue("最小範例" in task, "未提及最小範例")
+
     def test_only_acceptance_runs_the_full_suite(self):
         runner, _, _ = tlr.make(_paths.tmpdir())
         runner.ctx.update(pr=12, round=2, head="a" * 40)
