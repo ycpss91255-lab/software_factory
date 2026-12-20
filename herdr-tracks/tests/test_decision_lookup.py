@@ -81,6 +81,10 @@ class LookupTest(unittest.TestCase):
     def test_revision_comment(self):
         self.assert_decision_comment_hit("Revision 12")
 
+    def test_revision_heading_comment(self):
+        self.assert_decision_comment_hit("## Revision 1：owner 已決定，升級為全部 repo 的標準（2026-11-29）")
+        self.assert_decision_comment_hit("## Revision 1：owner 已決定，升級為全部 repo 的標準(2026-11-29)")
+
     def test_owner_heading_comment(self):
         self.assert_decision_comment_hit("## owner 決定（2026-12-05）")
         self.assert_decision_comment_hit("## owner 決定(2026-12-05)")
