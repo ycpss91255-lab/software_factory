@@ -98,6 +98,28 @@ class PremiseGateTest(unittest.TestCase):
         self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 1)
 
 
+    def test_builder_cannot_change_existing_tests_in_any_commit_form(self):
+        from test_gates import BODY
+
+        modified = {"path": "tests/test_old.py", "additions": 2, "deletions": 5}
+        removed = {"path": "tests/test_old.py", "additions": 0, "deletions": 8}
+        moved = {"path": "src/old.py", "previous_filename": "tests/test_old.py", "additions": 0, "deletions": 0}
+        for label, subject, file in (("green-modify", None, modified),
+                                     ("other-delete", "chore(x): 清理（#7）", removed),
+                                     ("green-rename-out", None, moved)):
+            with self.subTest(case=label):
+                commits = [red(), green()]
+                if subject:
+                    commits.append(green(sha="d" * 40, subject=subject, body="", files=()))
+                pr = snap(commits)
+                pr["body"] = BODY
+                self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 0)
+
+                commits[-1]["files"].append(file)
+                pr["files"].append(file)
+                self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 1)
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
