@@ -190,6 +190,8 @@ def commit(wt, msg_file, run, environ):
     base = rec[3] if rec else None
     env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)
     msg, subject = read_message(msg_file, box)
+    if role != "test_writer" and commit_lint.kind(msg) == "premise":
+        raise Refused("測試調整只能由寫測試的 tester 提交（#720）")
     if role == "builder" and commit_lint.kind(msg) == "red":
         raise Refused("新鏈路的紅燈由寫測試的 tester 提交，builder 不提交紅燈 commit；認為測試有誤就回報 blocked（#426）")
     rc, branch, _ = run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"], env=env)
@@ -216,8 +218,8 @@ def commit(wt, msg_file, run, environ):
 
 
 def test_writer_scope(wt, msg, run, env):
-    if commit_lint.kind(msg) != "red":
-        raise Refused("寫測試的 tester 只提交紅燈 commit（test(<範圍>): red — …），綠燈與整理由 builder 提交（#426）")
+    if commit_lint.kind(msg) not in commit_lint.WRITER_KINDS:
+        raise Refused("寫測試的 tester 只提交紅燈或測試調整（premise），綠燈與整理由 builder 提交（#720）")
     rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
@@ -249,9 +251,17 @@ def builder_red_lock(wt, base, run, env):
     rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
-    bad = sorted({p.strip() for p in out.splitlines() if p.strip() in locked})
+    paths = set(out.splitlines())
+    tests = {p for p in paths if pr_gates.TEST_RX.search(p)}
+    if tests - locked:
+        rc, added, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames",
+                            "--diff-filter=A"], env=env)
+        if rc != 0:
+            raise Refused("無法確認新增的測試檔")
+        tests.difference_update(added.splitlines())
+    bad = sorted((paths & locked) | tests)
     if bad:
-        raise Refused("builder 不得修改紅燈 commit 的測試檔：" + "、".join(bad)
+        raise Refused("builder 不得修改紅燈或既有測試檔：" + "、".join(bad)
                       + "；認為測試有誤就回報 blocked（tests_wrong），由寫測試的 tester 修正（#428）")
 
 

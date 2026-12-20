@@ -317,6 +317,8 @@ def review_result(results, pr_shas=(), need_rerun=True):
 
 def _snapshot_file(f):
     out = {"path": f["filename"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+    if f.get("status"):
+        out["status"] = f["status"]
     if f.get("previous_filename"):
         out["previous_filename"] = f["previous_filename"]
     return out

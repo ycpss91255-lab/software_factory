@@ -121,6 +121,8 @@ def gate_chain(pr, cfg=None):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
     cl = _commit_lint()
     commits, kinds = pr.get("commits", []), _kinds(pr)
+    if kinds and set(kinds) == {"premise"} and not code_files(pr):
+        return _res("commit_chain", "gate", "skip", "只有測試調整，不參與紅綠配對")
     errs, referenced = [], set()
     if "red" not in kinds:
         errs.append("找不到紅 commit")
@@ -226,23 +228,32 @@ def _own_commits(pr):
     return [c for c in pr.get("commits", []) if not is_merge(c)]
 
 
+def _check_test_roles(pr, cfg):
+    return cfg.get("require_red", True) or any(
+        _commit_lint().kind(_full(c)) == "premise" or
+        any(p and TEST_RX.search(p) for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")))
+        for c in _own_commits(pr))
+
+
 def gate_red_author(pr, cfg):
     writers = {str(a).lower() for a in cfg.get("test_writer_accounts") or () if a}
-    if not cfg.get("require_red", True):
+    if not _check_test_roles(pr, cfg):
         return _res("red_by_test_writer", "gate", "skip", NO_RED)
     if not writers:
+        if "premise" in _kinds(pr):
+            return _res("red_by_test_writer", "gate", "fail", "未設定 test_writer 帳號，無法核對測試調整作者")
         return _res("red_by_test_writer", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
     builder = str(cfg.get("builder_account") or "").lower()
     errs = []
     for c in _own_commits(pr):
-        who, red = commit_author(c), cl.kind(_full(c)) == "red"
-        if red and who not in writers:
-            errs.append(f"紅燈 commit {c.get('sha', '')[:7]} 的作者 {who or '不明'} 不是 test_writer 帳號")
-        elif not red and who != builder:
+        who, kind = commit_author(c), cl.kind(_full(c))
+        if kind in cl.WRITER_KINDS and who not in writers:
+            errs.append(f"{kind} commit {c.get('sha', '')[:7]} 的作者 {who or '不明'} 不是 test_writer 帳號")
+        elif kind not in cl.WRITER_KINDS and who != builder:
             errs.append(f"commit {c.get('sha', '')[:7]} 的作者 {who or '不明'} 不是 builder 帳號")
     return _res("red_by_test_writer", "gate", "fail" if errs else "pass",
-                "；".join(errs) or "紅燈由 test_writer 帳號提交，其餘由 builder 帳號提交")
+                "；".join(errs) or "紅燈與測試調整由 test_writer 帳號提交，其餘由 builder 帳號提交")
 
 
 def _red_locked(pr):
@@ -270,33 +281,38 @@ def warn_merge_overlap(pr, cfg):
                 "；".join(msgs) or "merge commit 沒有改到紅燈測試檔")
 
 
+def _existing_test_change(f):
+    return (f.get("previous_filename") or f.get("deletions", 0) or
+            f.get("status") in ("modified", "removed", "renamed", "changed"))
+
+
 def gate_builder_tests(pr, cfg):
-    if not cfg.get("require_red", True):
+    if not _check_test_roles(pr, cfg):
         return _res("builder_no_red_test_change", "gate", "skip", NO_RED)
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("builder_no_red_test_change", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
     own = _own_commits(pr)
-    reds = [c for c in own if cl.kind(_full(c)) == "red"]
     locked = _red_locked(pr)
-    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if c not in reds
-                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p in locked}
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if cl.kind(_full(c)) not in cl.WRITER_KINDS
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename"))
+                  if p and (p in locked or (TEST_RX.search(p) and _existing_test_change(f)))}
                  | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
                     if p not in set(c.get("base_files") or ())})
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
-                ("紅燈以外的 commit 修改了紅燈 commit 的測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈 commit 的測試檔")
+                ("builder 修改了紅燈或既有測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈或既有測試檔")
 
 
 def gate_red_tests_only(pr, cfg):
-    if not cfg.get("require_red", True):
+    if not _check_test_roles(pr, cfg):
         return _res("red_tests_only", "gate", "skip", NO_RED)
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
-    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) == "red"
+    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) in cl.WRITER_KINDS
                   for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not TEST_RX.search(p)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
-                ("紅燈 commit 修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈 commit 只修改測試檔")
+                ("紅燈或測試調整修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈與測試調整只修改測試檔")
 
 
 def gate_privacy(pr):
