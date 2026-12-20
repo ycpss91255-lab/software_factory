@@ -1178,7 +1178,13 @@ class Runner:
                                          "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = [] if not self.lint_applies() else body_lint.check_issue(text, "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
+                if self.lint_applies():
+                    kind = "bug" if self.branch.startswith("fix/") else "feature"
+                    labels = ["research"] if research else []
+                    has_label = getattr(self.io, "has_label", None)
+                    if has_label and has_label(issue, "bug"):
+                        labels.append("bug")
+                    errs = body_lint.check_issue_submission(text, kind, labels)
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
                                          "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"

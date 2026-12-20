@@ -32,6 +32,7 @@ import tool_paths  # noqa: E402
 TEMPLATES = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
 ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
+REPAIR_SECTIONS = ("Root cause", "最小範例")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
 
 
@@ -52,7 +53,7 @@ def _sections(text, titles):
     return out
 
 
-def with_supplements(body, comments, titles=ISSUE_SECTIONS):
+def with_supplements(body, comments, titles=ISSUE_SECTIONS + REPAIR_SECTIONS):
     text = body or ""
     for c in comments or ():
         for t, content in _sections(str(c or ""), titles).items():
@@ -142,6 +143,25 @@ def check_issue(text, kind="feature"):
     return errs + _privacy(text)
 
 
+def _has_evidence(body):
+    if re.search(r"https?://[^\s<>`]+|(?<![\w./-])(?=[\w./-]*[^\W\d])[\w./-]+:[1-9]\d*(?!\d)", body):
+        return True
+    blocks = re.findall(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)^ {0,3}\1[ \t]*\r?$", body, re.M | re.S)
+    return any(block.strip() for _, block in blocks)
+
+
+def check_issue_submission(text, kind, labels):
+    errs = check_issue(text, kind_from_labels(labels, kind))
+    if kind == "bug" or any(label.casefold() == "bug" for label in labels):
+        for title in REPAIR_SECTIONS:
+            body = _section(text, title)
+            if body is None:
+                errs.append(f"缺少「## {title}」段落")
+            elif not _has_evidence(body):
+                errs.append(f"「{title}」須附指令輸出區塊、檔案:行號或連結")
+    return errs
+
+
 def check_pr(text):
     errs = []
     ids = sorted(set(pr_gates.CLOSES_RX.findall(text)))
@@ -193,8 +213,8 @@ def main(argv=None):
     except OSError as e:
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
-    kind = kind_from_labels([x.strip() for x in a.labels.split(",") if x.strip()], a.kind)
-    errs = check_issue(text, kind) if a.mode == "issue" else check_pr(text)
+    labels = [x.strip() for x in a.labels.split(",") if x.strip()]
+    errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")
