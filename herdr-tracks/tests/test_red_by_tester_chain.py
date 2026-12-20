@@ -145,6 +145,9 @@ class ReviewReturnTest(unittest.TestCase):
             return ok(finding("spec", [item]))
 
         drive.on("review-spec", rejected("空輸入崩潰"), rejected(second), ok(finding("spec")))
+        return self.run_reviews(drive, source)
+
+    def run_reviews(self, drive, source):
         runner, _, _ = make(_paths.tmpdir(), drive=drive, io=source, resolved=CHAIN)
         io = LeadFakeIO([])
         io.verify = runner.verify
@@ -159,6 +162,24 @@ class ReviewReturnTest(unittest.TestCase):
         self.assertEqual((status, rounds), ("blocked", 2))
         self.assertRegex(report, r"(?im)^#{2,3}[ \t]+root cause[ \t]*\n\s*(?!#)\S")
         self.assertIn("空輸入崩潰", report)
+
+    def test_second_identical_requirements_failure_reports_root_cause(self):
+        def rejected(reason):
+            checks = [dict(check) for check in finding("spec")["checks"]]
+            next(c for c in checks if c["id"] == "requirements_met").update({"pass": False, "reason": reason})
+            return ok(finding("spec", checks=checks))
+
+        def review(second):
+            drive = chain_drive()
+            drive.on("review-spec", rejected("缺少輸入驗證"), rejected(second), ok(finding("spec")))
+            return self.run_reviews(drive, FakeIO())
+
+        status, report, rounds = review("缺少錯誤訊息")
+        self.assertEqual((status, rounds), ("done", 3), report)
+        status, report, rounds = review("缺少輸入驗證")
+        self.assertEqual((status, rounds), ("blocked", 2), report)
+        self.assertRegex(report, r"(?im)^#{2,3}[ \t]+root cause[ \t]*\n\s*(?!#)\S")
+        self.assertIn("缺少輸入驗證", report)
 
 
 class RecordsIO(FakeIO):
