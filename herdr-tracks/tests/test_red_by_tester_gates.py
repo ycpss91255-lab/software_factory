@@ -105,6 +105,28 @@ class PremiseGateTest(unittest.TestCase):
             with self.subTest(deleted=deleted, check="commit_chain"):
                 self.assertIn(status(res, "commit_chain"), ("fail",) if deleted else ("pass", "skip"))
 
+    def test_base_sync_cannot_hide_an_edit_on_top_of_a_test_modified_by_base(self):
+        path = "tests/test_b.py"
+        for case, edited in (("premise", True), ("red_green", True), ("premise", False)):
+            synced = path if edited else "tests/test_a.py"
+            own = [premise()] if case == "premise" else [red(), green()]
+            merge = green(sha="d" * 40, subject="Merge branch 'agent'", body="", files=())
+            merge.update(parents=[own[-1]["sha"], "f" * 40], base_files=[synced])
+            added = {"path": synced, "status": "modified", "additions": 1, "deletions": 0}
+            merge["files"].append(added)
+            pr = snap([*own, merge])
+            pr["files"] = [file for commit in own for file in commit["files"]]
+            if edited:
+                pr["files"].append(added)
+            res = pr_gates.evaluate(pr, CFG)
+            with self.subTest(case=case, edited=edited, check="builder_no_red_test_change"):
+                self.assertEqual(status(res, "builder_no_red_test_change"), "fail" if edited else "pass")
+            if case == "premise":
+                with self.subTest(case=case, edited=edited, check="is_behavior_change"):
+                    self.assertIs(pr_gates.is_behavior_change(pr), edited)
+                with self.subTest(case=case, edited=edited, check="commit_chain"):
+                    self.assertIn(status(res, "commit_chain"), ("fail",) if edited else ("pass", "skip"))
+
     def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
