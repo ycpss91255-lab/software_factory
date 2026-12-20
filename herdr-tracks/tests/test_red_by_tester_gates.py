@@ -120,6 +120,14 @@ class PremiseGateTest(unittest.TestCase):
                 self.assertEqual(pr_gates.exit_code(pr_gates.evaluate(pr, CFG)), 1)
 
 
+    def test_premise_cannot_move_implementation_into_the_tests(self):
+        change = premise()
+        change["files"].append({"path": "tests/a.py", "previous_filename": "src/a.py",
+                                "additions": 0, "deletions": 0})
+        res = pr_gates.evaluate(snap([red(), green(), change]), CFG)
+        self.assertEqual(status(res, "red_tests_only"), "fail")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
