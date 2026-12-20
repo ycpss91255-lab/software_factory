@@ -85,6 +85,10 @@ class LookupTest(unittest.TestCase):
         self.assert_decision_comment_hit("## owner 決定（2026-12-05）")
         self.assert_decision_comment_hit("## owner 決定(2026-12-05)")
 
+    def test_owner_heading_with_subject_comment(self):
+        self.assert_decision_comment_hit("## owner 決定：決策記錄在 issue，不再新增 ADR（2026-11-29）")
+        self.assert_decision_comment_hit("## owner 決定：決策記錄在 issue，不再新增 ADR(2026-11-29)")
+
     def test_user_decision_comment(self):
         self.assert_decision_comment_hit("使用者決定（2026-12-05）")
         self.assert_decision_comment_hit("使用者決定(2026-12-05)")
