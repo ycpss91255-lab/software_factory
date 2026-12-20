@@ -2,6 +2,10 @@
 
 每個 issue 一個 lead：herdr 裡的長駐 agent `i<n>-claude-lead`，在 `i<n>` tab 內全權負責該 issue 到完成。coordinator（與使用者互動的 main session）只派工與追蹤狀態，不審核內容（#141）。
 
+## 修復派工（#712）
+
+派工前依 [修復順序](rules.md#每次修復的順序712) 核對 Root cause 與最小範例。確認寫測試者用該範例重現失敗，實作者再做最小修正。同一問題第 2 次退回，先重新核對根因與指令輸出。第二次 `tests_wrong` 或審查達上限時，上報的 `## Root cause` 段落須列出回報依據。
+
 ## 命令列入口（#164）
 lead agent 不自己摸索流程，而是在自己的 pane 執行 `use/lead_run.py`，由它走完 `run_issue`：
 

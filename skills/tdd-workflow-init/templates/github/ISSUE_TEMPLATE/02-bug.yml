@@ -14,7 +14,15 @@ body:
     id: content
     attributes:
       label: 內容
-      description: 做什麼；大型 issue 改開 parent／sub-issue（見 issue-scope）。
+      description: 說明修復範圍後，依下列格式填寫兩段，每段各附指令輸出區塊、檔案:行號或連結。
+      placeholder: |
+        說明要修復的行為
+
+        ## Root cause
+        說明根因並附根據
+
+        ## 最小範例
+        用圍欄程式碼區塊記錄重現或驗證的指令與輸出
     validations:
       required: true
   - type: textarea
