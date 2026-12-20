@@ -60,6 +60,11 @@ class LookupTest(unittest.TestCase):
                 result = decisions.lookup(["發版門檻", "候選方案"], self.refs, [issue(300, "OPEN", body)])
                 self.assertEqual([], [w for w in self.wheres(result) if w.startswith("#300:")])
 
+    def test_unchecked_item_mentioning_decision_does_not_match_open_issue(self):
+        body = "## 包含內容\n- 規模上限（數值於本 issue 決定）\n## 驗收標準\n- [ ] 規模上限數值已決定並寫入文件"
+        result = decisions.lookup(["規模上限"], self.refs, [issue(51, "OPEN", body)])
+        self.assertEqual([], [w for w in self.wheres(result) if w.startswith("#51:")])
+
     def test_open_issue_grading_table(self):
         body = "## 包含內容\n1. **分級表**\n| merge | CI，完整測試 |\n已決定：保留必要檢查"
         result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
