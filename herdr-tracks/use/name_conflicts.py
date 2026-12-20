@@ -51,9 +51,9 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
                 continue
             wid = row.get("workspace_id")
             if name == coord:
-                if not caller and wid == workspace and row.get("cwd") == os.path.dirname(box):
+                if not caller and row.get("cwd") == os.path.dirname(box):
                     allowed[name] = pane
-                if pane and wid == workspace and allowed.get(name) == pane:
+                if pane and allowed.get(name) == pane:
                     continue
             elif registered(row):
                 allowed[name] = pane
