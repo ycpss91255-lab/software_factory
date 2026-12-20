@@ -138,6 +138,19 @@ def _test_targets(body):
             yield False
 
 
+def _is_test_interface(target):
+    if any(_test_targets(target)):
+        return True
+    args = [word.strip("`'\"*").lower() for word in target.split()]
+    if args == ["tests"]:
+        return True
+    for index, arg in enumerate(args):
+        if arg.replace("\\", "/").rsplit("/", 1)[-1] in {"unittest", "pytest", "discover"}:
+            return any(re.fullmatch(r"(?:\w+\.)*(?:tests|test_\w+)(?:\.\w+)*", value)
+                       for value in args[index + 1:])
+    return False
+
+
 def check_issue(text, kind="feature"):
     if kind not in KINDS:
         raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
@@ -159,7 +172,7 @@ def check_issue(text, kind="feature"):
             target = interface.removeprefix("介面：").strip()
             if not interface.startswith("介面：") or EMPTY.fullmatch(target):
                 errs.append(f"Test seams：請將「{interface}」寫成「介面：產品檔案路徑或指令」")
-            elif any(_test_targets(target)):
+            elif _is_test_interface(target):
                 errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
     content = re.sub(APPROVAL_FIELD + r".*$", "", _section(text, "內容") or "", flags=re.M)
     targets = set(_test_targets(re.sub(r"https?://\S+", "", content, flags=re.I)))
