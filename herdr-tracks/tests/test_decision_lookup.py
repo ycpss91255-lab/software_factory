@@ -58,6 +58,18 @@ class LookupTest(unittest.TestCase):
         result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
         self.assertIn("#59:3", self.wheres(result))
 
+    def assert_decision_comment_hit(self, marker):
+        for prefix in ("", "議題背景\n\n"):
+            with self.subTest(marker=marker, prefix=prefix):
+                body = f"{prefix}{marker}\n\n發版前執行全量變異測試"
+                comments = [("owner", body), ("owner", "正在討論全量變異測試")]
+                result = decisions.lookup(["全量變異測試"], self.refs, [issue(16, "OPEN", comments=comments)])
+                self.assertIn("https://github.com/o/r/issues/16#issuecomment-1", self.wheres(result))
+                self.assertNotIn("https://github.com/o/r/issues/16#issuecomment-2", self.wheres(result))
+
+    def test_revision_comment(self):
+        self.assert_decision_comment_hit("Revision 12")
+
     def test_dropping_a_source_loses_its_hit(self):
         self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
         empty = tempfile.mkdtemp()
