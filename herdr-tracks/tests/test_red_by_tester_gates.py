@@ -128,6 +128,12 @@ class PremiseGateTest(unittest.TestCase):
         self.assertEqual(status(res, "red_tests_only"), "fail")
 
 
+    def test_premise_body_without_a_reason_section_is_rejected(self):
+        change = dict(premise(), body="順手調整舊案例。")
+        res = pr_gates.evaluate(snap([red(), green(), change]), CFG)
+        self.assertEqual(status(res, "commit_messages"), "fail")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
