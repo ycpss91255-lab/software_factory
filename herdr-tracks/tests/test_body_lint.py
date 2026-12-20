@@ -278,6 +278,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_approval_ignores_comment_link_outside_the_record(self):
+        content = "修改 test_scan.py 的逾時設定。\n使用者核准：要求將該測試的逾時上限改為 30 秒。"
+        body = issue(seams_text=PRODUCT_SEAM, extra=f"\n- 參考：{APPROVAL_LINK}")
+        p = self.run_cli("issue", body.replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_issue_test_only_approval_requires_comment_link(self):
         seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
         body = issue(seams_text=seam).replace("新增解析函式。", "修改 test_scan.py 的逾時設定。\n使用者核准：")
