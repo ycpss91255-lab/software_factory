@@ -282,7 +282,7 @@ def classify_finding(f, pr_shas):
 
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
-    lines, sugg, pre = [], [], []
+    lines, sugg, pre, problems = [], [], [], []
     for axis in ("spec", "standards"):
         if axis not in by:
             lines.append(f"缺少 {axis} 面向的 review 結果")
@@ -299,6 +299,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
+                problems.append([f["file"].strip(), " ".join(f["issue"].split())])
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
             elif kind == "suggestion":
                 sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
@@ -307,7 +308,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     fb = "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
-    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre}
+    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems}
 
 
 def review_result(results, pr_shas=(), need_rerun=True):
@@ -774,7 +775,8 @@ class Runner:
             records = []
         trusted = self.trusted_authors()
         extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
-        return body_lint.with_supplements(body, extra) if extra else body
+        supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
+        return body_lint.with_supplements(body, supplements) if supplements else body
 
     def _seam_text(self):
         sm, errs = seams.parse_seams(self.issue_text(self.n))
@@ -1297,7 +1299,7 @@ class Runner:
                 o = self._final_review(final, rnd, results, o)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"))
+                                         decision=self.ctx.get("decision"), problems=o["problems"])
             self.ctx["verdict_round"] = rnd
             return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
         except DriveFailed as e:
@@ -1349,7 +1351,7 @@ class Runner:
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
         fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
-        return dict(o, ok=False, feedback=fb)
+        return dict(o, ok=False, feedback=fb, problems=[["最後把關", " ".join(x.split())] for x in items])
 
     def merge_guard(self, issue, binding=None):
         if self.two_stage():
@@ -1563,6 +1565,13 @@ class Runner:
                                     v.get("pre_existing") or [], binding)
 
     def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None):
+        if not ok:
+            state = round_restart.read_state(self.box, self.n)
+            repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"])
+            if repeated:
+                why = "；".join(f"{file}: {problem}" for file, problem in repeated)
+                return self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
+                                  "coordinator_decision")
         pre = self.ctx.setdefault("pre_existing", [])
         pre += [x for x in pre_existing if x not in pre]
         res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,
