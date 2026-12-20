@@ -165,6 +165,14 @@ class RepairIssueTest(unittest.TestCase):
             with self.subTest(cause=cause, example=example):
                 self.assertEqual(self.lint(cause, example), 1)
 
+    def test_repair_rejects_chinese_numeric_fields_as_file_references(self):
+        for cause, example in [
+            ("## Root cause\n重現步驟:1 開啟程式後壞掉", self.example),
+            (self.cause, "## 最小範例\n退出碼:1"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
     def test_repair_rejects_reworded_headings_without_evidence(self):
         for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
             with self.subTest(heading=heading):
