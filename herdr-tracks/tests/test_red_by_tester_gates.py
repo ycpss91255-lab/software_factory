@@ -42,6 +42,21 @@ def premise(author="tw-acct", path="tests/test_a.py", additions=1):
 
 
 class PremiseGateTest(unittest.TestCase):
+    def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
+        for extra in (False, True):
+            with self.subTest(extra=extra):
+                change = premise()
+                merge = green(sha="d" * 40, subject="Merge branch 'agent'", body="", files=("src/base.py",))
+                merge.update(parents=[change["sha"], "f" * 40], base_files=["src/base.py"])
+                pr = snap([change, merge])
+                pr["files"] = list(change["files"])
+                if extra:
+                    code = {"path": "src/a.py", "additions": 2, "deletions": 1}
+                    merge["files"].append(code)
+                    pr["files"].append(code)
+                res = pr_gates.evaluate(pr, CFG)
+                self.assertIn(status(res, "commit_chain"), ("fail",) if extra else ("pass", "skip"))
+
     def test_writer_can_change_or_delete_tests_after_green_without_another_pair(self):
         for change in (premise(), premise("tw-acct", "tests/test_old.py", 0)):
             with self.subTest(files=change["files"]):
