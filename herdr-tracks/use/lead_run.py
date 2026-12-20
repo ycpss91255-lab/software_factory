@@ -293,6 +293,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                problems.append([axis, c["id"], " ".join(c["reason"].split())])
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
@@ -1301,7 +1302,9 @@ class Runner:
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"])
             self.ctx["verdict_round"] = rnd
-            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
+            previous = self.ctx.get("last_review")
+            self.ctx["last_review"] = rnd
+            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous)
         except DriveFailed as e:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:
@@ -1564,12 +1567,12 @@ class Runner:
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
                                     v.get("pre_existing") or [], binding)
 
-    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None):
+    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None):
         if not ok:
             state = round_restart.read_state(self.box, self.n)
-            repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"])
+            repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"], previous_review)
             if repeated:
-                why = "；".join(f"{file}: {problem}" for file, problem in repeated)
+                why = "；".join(": ".join(problem) for problem in repeated)
                 return self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
                                   "coordinator_decision")
         pre = self.ctx.setdefault("pre_existing", [])

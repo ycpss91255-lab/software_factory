@@ -326,16 +326,17 @@ def round_record(state, rnd):
 _TARGET_KEYS = ("pr", "head", "patch_id", "decision")
 
 
-def repeated_problems(state, rnd):
+def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
     if not problems:
         return []
-    for _, previous in _previous(state, rnd):
+    for number, previous in _previous(state, rnd):
         if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
             continue
         if (previous.get("fix") or {}).get("done"):
-            common = [p for p in problems if p in previous.get("problems", [])]
+            common = [p for p in problems if p in previous.get("problems", [])
+                      and (len(p) == 2 or number == previous_review)]
             if common:
                 return common
     return []
