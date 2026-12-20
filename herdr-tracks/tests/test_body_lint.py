@@ -102,15 +102,27 @@ class RepairIssueTest(unittest.TestCase):
                 [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue", path,
                  "--kind", kind, "--labels", labels], capture_output=True, text=True)
             self.assertIn(result.returncode, (0, 1), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
             return result.returncode
 
     def test_repair_requires_root_cause(self):
         self.assertEqual(self.lint(self.cause, self.example), 0)
         self.assertEqual(self.lint(self.example), 1)
 
-
     def test_repair_requires_minimal_example(self):
         self.assertEqual(self.lint(self.cause), 1)
+
+    def test_repair_requires_evidence_in_each_section(self):
+        linked = "### Root cause\nhttps://example.org/reports/17"
+        self.assertEqual(self.lint(linked, "#" + self.example), 0)
+        for cause, example in [
+            ("## Root cause\n見上面", self.example),
+            (self.cause, "## 最小範例\n見上面"),
+            ("### Root cause\n見上面", "#" + self.example),
+            (linked, "### 最小範例\n見上面"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
 
 
 class PrLintTest(unittest.TestCase):
