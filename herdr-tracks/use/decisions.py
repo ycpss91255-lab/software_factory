@@ -138,12 +138,20 @@ _DECISION_TITLE = re.compile(
     r"Revision[ \t]+\d+\b|使用者決定[（(]|補充[（(]使用者決定[）)])",
     re.MULTILINE,
 )
-_DECISION_BODY = re.compile(r"已決定|^#{1,6}[ \t]+決議(?:[：:\s]|$)", re.MULTILINE)
+_DECISION_BODY = re.compile(r"(?<![非未待])已決定|^#{1,6}[ \t]+決議(?:[：:\s]|$)")
+_UNCHECKED_ITEM = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+\[ \]\s+")
 
 
 def _is_decision_comment(body):
     body = str(body or "")
     return bool(_MARKER_RE.search(body) or _DECISION_TITLE.search(body))
+
+
+def _has_decision(body):
+    return any(
+        not _UNCHECKED_ITEM.match(line) and (_DECISION_BODY.search(line) or _is_decision_comment(line))
+        for line in body.splitlines()
+    )
 
 
 def lookup(keywords, refs_dir, issues):
@@ -179,7 +187,7 @@ def lookup(keywords, refs_dir, issues):
         body = str(x.get("body") or "")
         if state == "CLOSED":
             scan(f"#{n} 標題", x.get("title"))
-        if state == "CLOSED" or (state == "OPEN" and (_DECISION_BODY.search(body) or _is_decision_comment(body))):
+        if state == "CLOSED" or (state == "OPEN" and _has_decision(body)):
             for i, line in enumerate(body.splitlines(), 1):
                 scan(f"#{n}:{i}", line)
         for c in x.get("comments") or ():
