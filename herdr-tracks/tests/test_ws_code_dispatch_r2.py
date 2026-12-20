@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -41,10 +42,21 @@ class DispatchSameIssue(DispatchCase):
         self.assertEqual(self.starts, ["sf-i7-lead"])
 
     def test_dispatch_replaces_legacy_lead_without_closing_team_tab(self):
+        self.assert_legacy_lead_replaced()
+
+    def test_dispatch_from_coordinator_in_another_workspace_replaces_legacy_lead(self):
+        self.spaces.append({"workspace_id": "w9", "label": "control"})
+        with patch.dict(os.environ, HERDR_WORKSPACE_ID="w9", HERDR_PANE_ID="w9:p0"):
+            self.assert_legacy_lead_replaced(coordinator={"name": "sf-coordinator", "workspace_id": "w9",
+                                                          "tab_id": "w9:t0", "pane_id": "w9:p0", "cwd": self.tmp})
+
+    def assert_legacy_lead_replaced(self, coordinator=None):
         herdr = FakeHerdr()
         tab, old = herdr.add_tab("i7")
         herdr.add_agent("i7-claude-lead", old)
         herdr.agents[0]["workspace_id"] = "w7"
+        if coordinator:
+            herdr.agents.append(coordinator)
         _, result = herdr(["pane", "split", "--pane", old, "--direction", "right"])
         builder = json.loads(result)["result"]["pane"]["pane_id"]
         table = team_layout.new_table(7, tab, "w7", None, False, 0.5)
