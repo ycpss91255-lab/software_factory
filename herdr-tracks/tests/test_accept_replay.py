@@ -124,6 +124,26 @@ class ReplayRepo:
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
+        for extra in (False, True):
+            with self.subTest(extra=extra):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3))
+                r.commit("chore: 既有測試（#1）")
+                r.git("merge", "--ff-only", "base", cwd=r.wt)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+                r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+                r.write("sub/calc.py", "def add(a, b):\n    return a + b\n")
+                r.commit("feat(sub): 支援加法（#1）")
+                r.git("merge", "--no-commit", "--no-ff", "base", cwd=r.wt)
+                if extra:
+                    r.write("calc.py", "def add(a, b):\n    return a * b\n", r.wt)
+                r.commit("Merge branch 'base'", r.wt)
+
+                status, out = r.replay()
+                self.assertEqual(status, 1 if extra else 0, out)
+                self.assertEqual(os.listdir(r.box), [])
+
     def test_premise_only_range_needs_no_failing_snapshot(self):
         r = ReplayRepo(self)
         r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
