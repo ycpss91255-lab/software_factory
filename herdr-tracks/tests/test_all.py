@@ -77,3 +77,14 @@ class TestAll(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 totals = re.findall(r"^tests=(\d+)$", result.stdout, re.M)
                 self.assertEqual(totals[-1:], ["2"], result.stdout)
+
+    def test_missing_suite_still_reports_total(self):
+        for missing, present in (self.suites, self.suites[::-1]):
+            with self.subTest(missing=missing.parent.name):
+                shutil.rmtree(missing)
+                present.mkdir(exist_ok=True)
+                self.fixture(present, True, True)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                totals = re.findall(r"^tests=(\d+)$", result.stdout, re.M)
+                self.assertEqual(totals[-1:], ["2"], result.stdout)
