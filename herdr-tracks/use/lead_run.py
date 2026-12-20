@@ -756,7 +756,7 @@ class Runner:
 - 綠 commit：主旨 feat|fix(<範圍>): <行為>（#n）；本文必填：同一指令的通過輸出，以及 Red: <紅 commit SHA>。
 - 整理（可選）：主旨 refactor(<範圍>): （REFACTOR）<整理>（#n）；本文必填：整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 Green: <綠 commit SHA>。
 - 紅燈若是靠修改程式或 fixture 才製造出來的，在紅 commit 本文附 diff 證明該修改確實生效。輸出先遮蔽 secret 與個資（<REDACTED>、<user>、<host>）。
-- 一個行為對應一組紅綠 commit：先寫一個會失敗的測試、看它失敗、再寫最小實作；不先寫完所有測試再寫實作。
+- 每個行為都要有紅綠證據。依 #141 的分工（取代 #9 的垂直切片順序），由寫測試的 tester 先確認失敗原因並集中提交紅燈，builder 再寫剛好讓測試通過的程式碼，綠燈後才重構。
 - PR 描述在建立時一次寫好：Closes #n，加上 ## 事件（單一事件說明）、## Commit 對照表（每個行為的紅／綠／整理 SHA 與連結）、## Test seams、## 未涵蓋、## 檢查結果（一行：隱私掃描與全部測試的結論）。不重貼測試輸出；描述建立後不得編輯（不用 gh pr edit）。
 - 之後的補充、退回修正新增的 commit 對照，一律用留言；修正以新增 commit 完成，各自先紅後綠。
 - 格式檢查（建立前）：commit 訊息可用 python3 -I {_tool('gates/commit_lint.py')} --repo . --range <base>..HEAD 檢查；PR 描述先寫成檔，跑 python3 -I {_tool('gates/body_lint.py')} pr <描述檔>，通過後以 open_pr.py 開 PR（見上方固定入口）；沒通過就依輸出的範例修正（描述建立後不得編輯，所以建立前一次寫對）。
