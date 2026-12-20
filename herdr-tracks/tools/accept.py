@@ -234,13 +234,25 @@ def narrow(repo, red, commands):
     return [(shown(*run), run) for run in runs]
 
 
+def _base_sync(repo, sha, parents):
+    if len(parents[sha]) != 2 or parents[sha][1] in parents:
+        return False
+    return not git_in(repo, "show", "--remerge-diff", "--format=", "--raw", "--no-ext-diff", sha)
+
+
 def replay_pairs(repo, base, target):
-    commits = git_in(repo, "rev-list", "--reverse", f"{base}..{target}").split()
+    history = git_in(repo, "rev-list", "--reverse", "--parents", f"{base}..{target}")
+    parents = {sha: rest for sha, *rest in (line.split() for line in history.splitlines())}
+    commits = list(parents)
     pairs = []
-    premise_only = bool(commits)
+    premise_only = True
+    has_premise = False
     for index, green in enumerate(commits):
+        if premise_only and _base_sync(repo, green, parents):
+            continue
         message = git_in(repo, "log", "-1", "--format=%B", green)
-        if commit_lint.kind(message) == "premise":
+        if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
+            has_premise = True
             paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
             if commit_lint.check(message) or not paths or not all(TEST_RX.search(p) for p in paths):
                 raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
@@ -252,7 +264,7 @@ def replay_pairs(repo, base, target):
             except ValueError:
                 red = ref
             pairs.append((red, green, red in commits[:index]))
-    return pairs, premise_only
+    return pairs, has_premise and premise_only
 
 
 def run_at(clone, tmp, sha, commands):
