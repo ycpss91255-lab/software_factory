@@ -393,6 +393,14 @@ def shell_command(words):
     return None
 
 
+def mentions_space_creation(command):
+    text = re.sub(r"\\\r?\n", "", command).lower()
+    for candidate in (text, re.sub(r"""['"\\]""", "", text)):
+        if "herdr" in candidate and re.search(r"\bworkspace\s+create\b", candidate):
+            return True
+    return False
+
+
 def creates_space(words, depth=0):
     inner = shell_command(words)
     if inner and depth < 12:
