@@ -78,7 +78,7 @@ def is_behavior_change(pr):
         return True
     if any(not TEST_RX.search(p) for c in own for p in _paths(c.get("files", []))):
         return True
-    return any(not _base_sync(c) for c in pr.get("commits", []) if is_merge(c))
+    return any(len(c["parents"]) != 2 or _merge_extras(pr, c) for c in pr.get("commits", []) if is_merge(c))
 
 
 def _section(body, title):
@@ -124,11 +124,14 @@ def code_files(pr):
                    if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
 
 
-def _base_sync(c):
-    if len(c.get("parents") or ()) != 2:
-        return False
-    inherited = set(c.get("base_files") or ())
-    return all(p in inherited for p in _paths(c.get("files", [])))
+def _merge_extras(pr, c):
+    if "remerge_paths" in c:
+        return set(c["remerge_paths"])
+    touched = set(_paths(c.get("files", [])))
+    inherited = set(c.get("base_files") or ()) if len(c["parents"]) == 2 else set()
+    own = {p for commit in _own_commits(pr) for p in _paths(commit.get("files", []))}
+    unexplained = set(_paths(pr.get("files", []))) - own
+    return (touched - inherited) | (touched & unexplained)
 
 
 def gate_chain(pr, cfg=None):
@@ -249,9 +252,9 @@ def _own_commits(pr):
 
 def _check_test_roles(pr, cfg):
     return cfg.get("require_red", True) or any(
-        _commit_lint().kind(_full(c)) == "premise" or
-        any(p and TEST_RX.search(p) for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")))
-        for c in _own_commits(pr))
+        any(TEST_RX.search(p) for p in _merge_extras(pr, c)) if is_merge(c) else
+        _commit_lint().kind(_full(c)) == "premise" or any(TEST_RX.search(p) for p in _paths(c.get("files", [])))
+        for c in pr.get("commits", []))
 
 
 def gate_red_author(pr, cfg):
@@ -314,14 +317,15 @@ def gate_builder_tests(pr, cfg):
     locked = _red_locked(pr)
     bad = set()
     for c in pr.get("commits", []):
-        if not is_merge(c) and cl.kind(_full(c)) in cl.WRITER_KINDS:
+        if is_merge(c):
+            for p in _merge_extras(pr, c):
+                if p in locked or TEST_RX.search(p):
+                    bad.add(f"{c.get('sha', '')[:7]}:{p}")
             continue
-        inherited = set(c.get("base_files") or ()) if is_merge(c) else set()
+        if cl.kind(_full(c)) in cl.WRITER_KINDS:
+            continue
         for f in c.get("files", []):
-            paths = {f["path"], f.get("previous_filename")} - {None}
-            if paths <= inherited:
-                continue
-            for p in paths:
+            for p in _paths([f]):
                 if p in locked or (TEST_RX.search(p) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",

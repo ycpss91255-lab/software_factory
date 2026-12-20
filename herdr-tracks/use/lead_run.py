@@ -339,7 +339,19 @@ def _base_files(io, repo, parents):
     return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
 
 
-def fetch_snapshot(io, repo, pr):
+def _remerge_paths(worktree, sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("合併提交 SHA 不合法")
+    try:
+        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--name-only",
+                                 "--no-renames", "--no-ext-diff", "-z", sha, "--"],
+                                capture_output=True, check=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"無法比對 {sha[:7]} 與自動合併結果") from exc
+    return [p.decode("utf-8") for p in result.stdout.split(b"\0") if p]
+
+
+def fetch_snapshot(io, repo, pr, worktree=None):
     info = json.loads(io.gh("pr", "view", str(pr), "-R", repo, "--json", "title,body,files,comments,commits,reviews,headRefOid"))
     commits = []
     for c in info.get("commits", []):
@@ -355,6 +367,8 @@ def fetch_snapshot(io, repo, pr):
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
+            if worktree and len(parents) == 2:
+                commits[-1]["remerge_paths"] = _remerge_paths(worktree, c["oid"])
             base = _base_files(io, repo, parents)
             if base is not None:
                 commits[-1]["base_files"] = base
@@ -2047,7 +2061,8 @@ def main(argv=None, run=None, home=None):
 
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
-    runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr), resolved, a.issue, a.slug, repo,
+    runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
+                    resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),
                     base=base, prune=a.prune, add=a.add,
                     no_behavior=a.no_behavior, branch_type=a.branch_type, config=a.config,
