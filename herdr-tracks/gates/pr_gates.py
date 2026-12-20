@@ -63,8 +63,22 @@ def _res(name, level, status, detail=""):
     return {"name": name, "level": level, "status": status, "detail": detail}
 
 
+def _paths(files):
+    return (p for f in files for p in (f["path"], f.get("previous_filename")) if p)
+
+
 def is_behavior_change(pr):
-    return any(not DOC_RX.search(f["path"]) for f in pr.get("files", []))
+    paths = list(_paths(pr.get("files", [])))
+    if all(DOC_RX.search(p) for p in paths):
+        return False
+    if not all(TEST_RX.search(p) for p in paths):
+        return True
+    own = _own_commits(pr)
+    if not own or any(_commit_lint().kind(_full(c)) != "premise" for c in own):
+        return True
+    if any(not TEST_RX.search(p) for c in own for p in _paths(c.get("files", []))):
+        return True
+    return any(not _base_sync(c) for c in pr.get("commits", []) if is_merge(c))
 
 
 def _section(body, title):
@@ -114,8 +128,7 @@ def _base_sync(c):
     if len(c.get("parents") or ()) != 2:
         return False
     inherited = set(c.get("base_files") or ())
-    return all(p in inherited for f in c.get("files", [])
-               for p in (f["path"], f.get("previous_filename")) if p)
+    return all(p in inherited for p in _paths(c.get("files", [])))
 
 
 def gate_chain(pr, cfg=None):
@@ -126,12 +139,9 @@ def gate_chain(pr, cfg=None):
                         "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
         return _res("commit_chain", "gate", "skip", NO_RED)
     if not is_behavior_change(pr):
-        return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
+        return _res("commit_chain", "gate", "skip", "只改文件或只有測試調整，不需要紅綠鏈")
     cl = _commit_lint()
     commits, kinds = pr.get("commits", []), _kinds(pr)
-    own_kinds = {k for c, k in zip(commits, kinds) if not is_merge(c)}
-    if own_kinds == {"premise"} and not code_files(pr) and all(_base_sync(c) for c in commits if is_merge(c)):
-        return _res("commit_chain", "gate", "skip", "只有測試調整，不參與紅綠配對")
     errs, referenced = [], set()
     if "red" not in kinds:
         errs.append("找不到紅 commit")
