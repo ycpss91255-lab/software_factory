@@ -209,6 +209,18 @@ class ReplayRejectTest(unittest.TestCase):
         r.commit("docs: 說明（#1）", r.wt)
         self.assert_rejected(r, "沒有紅綠 commit 對")
 
+    def test_premise_does_not_let_an_unpaired_implementation_pass_replay(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+        r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+
+        status, out = r.replay()
+        self.assertEqual(status, 0, out)
+
+        r.write("calc.py", "def add(a, b):\n    return a * b\n", r.wt)
+        r.commit("chore(calc): 改相加實作（#1）", r.wt)
+        self.assert_rejected(r, "沒有紅綠 commit 對")
+
     def test_red_line_pointing_outside_the_branch_is_rejected(self):
         r = ReplayRepo(self)
         base = r.git("rev-parse", "HEAD")
