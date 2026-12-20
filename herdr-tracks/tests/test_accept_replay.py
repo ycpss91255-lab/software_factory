@@ -124,6 +124,18 @@ class ReplayRepo:
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_premise_only_range_needs_no_failing_snapshot(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        base = r.commit("chore: 既有測試（#1）", r.wt)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+        r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+
+        status, out = r.replay("--base", base)
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(os.listdir(r.box), [])
+
     def test_each_pair_fails_at_red_and_passes_at_green_in_a_box_snapshot_that_is_removed(self):
         r = ReplayRepo(self)
         red1 = r.red()
