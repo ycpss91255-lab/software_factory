@@ -53,6 +53,13 @@ class LookupTest(unittest.TestCase):
         self.assertFalse([x for x in w if x.startswith("#300")])
         self.assertNotIn("https://github.com/o/r/issues/301#issuecomment-2", w)
 
+    def test_negated_decision_does_not_match_any_open_issue_line(self):
+        for prefix in ("非", "未", "尚未", "待"):
+            with self.subTest(prefix=prefix):
+                body = f"發版門檻：{prefix}已決定\n候選方案：加跑整合測試"
+                result = decisions.lookup(["發版門檻", "候選方案"], self.refs, [issue(300, "OPEN", body)])
+                self.assertEqual([], [w for w in self.wheres(result) if w.startswith("#300:")])
+
     def test_open_issue_grading_table(self):
         body = "## 包含內容\n1. **分級表**\n| merge | CI，完整測試 |\n已決定：保留必要檢查"
         result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
