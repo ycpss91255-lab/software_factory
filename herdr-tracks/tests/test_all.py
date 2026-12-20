@@ -17,6 +17,8 @@ class TestAll(unittest.TestCase):
 
     def fixture(self, suite, *outcomes):
         source = "import unittest\n\nclass Sample(unittest.TestCase):\n"
+        if not outcomes:
+            source += "    pass\n"
         for index, passed in enumerate(outcomes):
             source += f"    def test_{index}(self):\n        self.assertTrue({passed})\n"
         (suite / "test_sample.py").write_text(source, encoding="utf-8")
