@@ -48,3 +48,12 @@ class TestAll(unittest.TestCase):
                 result = self.run_script()
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("tests=2", result.stdout.splitlines())
+
+    def test_missing_suite_is_failure(self):
+        for missing, present in (self.suites, self.suites[::-1]):
+            with self.subTest(missing=missing.parent.name):
+                shutil.rmtree(missing, ignore_errors=False)
+                present.mkdir(exist_ok=True)
+                self.fixture(present, True)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
