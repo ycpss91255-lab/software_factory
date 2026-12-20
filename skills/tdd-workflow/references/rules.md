@@ -105,7 +105,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 
 - pr_gates 核對：每個紅 commit 至少被一個綠 commit 的 `Red:` 行引用；綠 commit 的每一行 `Red:` 都要指向此 PR 歷史中、位於它之前的紅 commit，任何一行不合格即失敗，沒有 `Red:` 的綠 commit 也失敗（#555）；描述中的 SHA 都存在、對照表涵蓋所有紅綠整理 commit、REFACTOR 沒動測試檔。
 - 紅燈若靠修改程式或 fixture 製造，在紅 commit 本文附 `diff` 證明修改確實生效；輸出先遮蔽 secret 與個資（`<REDACTED>`、`<user>`、`<host>`）。
-- 一個行為對應一組紅綠 commit，不先寫完所有測試再寫實作。新鏈路（#426）的紅燈由寫測試的 tester 集中在前，builder 的一個實作若同時讓多個紅燈通過，以一個綠 commit 帶多行 `Red:` 如實對應，不為了配對拆出空的綠 commit（#555）。
+- 每個行為都要有紅綠證據。新鏈路（#426）依 #141 的分工取代 #9 的垂直切片順序。寫測試的 tester 先確認失敗原因並集中提交紅燈，builder 再寫剛好讓測試通過的程式碼，綠燈後才重構。同一實作若讓多個紅燈通過，以一個綠 commit 帶多行 `Red:` 如實對應，不為了配對拆出空的綠 commit（#555）。
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
 - **PR 描述**在建立時一次寫好（範本 `.agents/skills/tdd-workflow/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
 - **之後的補充一律用留言**：tester 在拋棄式 worktree 檢出紅 SHA 確認失敗、再檢出綠 SHA 確認通過；Spec／Standards reviewer 的結論；退回修正新增的 commit 對照。

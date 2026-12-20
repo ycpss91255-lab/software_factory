@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+total = 0
+failed = False
+for suite in ("herdr-tracks/tests", "worktree-tools/tests"):
+    print(suite, flush=True)
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", "unittest", "discover", "-s", suite, "-q"],
+        cwd=Path(__file__).resolve().parent,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+    )
+    print(result.stderr, end="")
+    summaries = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.MULTILINE)
+    count = int(summaries[-1]) if summaries else 0
+    total += count
+    if result.returncode or not count:
+        failed = True
+
+print(f"tests={total}")
+sys.exit(int(failed))
