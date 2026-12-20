@@ -111,6 +111,13 @@ class TestsWrongTest(unittest.TestCase):
         first, second = d.tasks["i7-codex-builder"]
         self.assertNotEqual(first, second)
 
+    def test_second_tests_wrong_reports_root_cause(self):
+        drive = chain_drive(builder=[self.wrong(), self.wrong()])
+        runner, _, _ = make(self.tmp, drive=drive, resolved=CHAIN)
+        result = runner.verify(7)
+        self.assertEqual(result["reason"], "coordinator_decision")
+        self.assertRegex(result["blocker"], r"(?im)^#{2,3}[ \t]+root cause[ \t]*\n\s*(?!#)\S")
+
     def test_second_tests_wrong_stops_for_the_coordinator(self):
         d = chain_drive(builder=[self.wrong(), self.wrong()])
         r, d, _ = make(self.tmp, drive=d, resolved=CHAIN)
