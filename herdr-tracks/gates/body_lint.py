@@ -118,10 +118,12 @@ def kind_from_labels(labels, default="feature"):
 
 
 PATH_TOKEN = re.compile(r"[\w.*-]+(?:/[\w.*-]+)*/?")
+TEST_PATH = re.compile(r"(?<![a-z0-9_.-])(?:tests/|test_[\w.*-]*\.py(?![a-z0-9_.-]))")
 PRODUCT_FILE = re.compile(r".+\.(?:py|md|sh|bash|toml|json|ya?ml|txt|ini|cfg|js|ts)$")
-UNAPPROVED = r"(?:未|沒有|尚無|待|不)(?:取得|獲得|獲|經|核准|同意|確認)|拒絕|否決|不予核准"
+APPROVAL_FIELD = r"^[ \t]*(?:[-*][ \t]+)?使用者核准：[ \t]*"
 APPROVAL = re.compile(
-    rf"^[ \t]*(?:[-*][ \t]+)?使用者核准[：:](?![^\r\n]*(?:{UNAPPROVED}))[ \t]*\S", re.M
+    APPROVAL_FIELD + r"https://github\.com/[A-Za-z0-9-]+/[\w.-]+/issues/[1-9][0-9]*"
+    r"#issuecomment-[1-9][0-9]*[ \t]*\r?$", re.M
 )
 
 
@@ -130,10 +132,9 @@ def _test_targets(body):
         path = token.rstrip(".")
         while len(path) > 2 and path[0] in "*_" and path[0] == path[-1]:
             path = path[1:-1].rstrip(".")
-        parts = path.split("/")
-        if ("/" in path and "tests" in parts) or re.fullmatch(r"test_.*\.py", parts[-1]):
+        if TEST_PATH.search(path) or path.endswith("/tests"):
             yield True
-        elif "/" in path or PRODUCT_FILE.fullmatch(path):
+        elif PRODUCT_FILE.fullmatch(path) or ("/" in path and re.search(r"[a-z]", path)):
             yield False
 
 
@@ -160,9 +161,10 @@ def check_issue(text, kind="feature"):
                 errs.append(f"Test seams：請將「{interface}」寫成「介面：產品檔案路徑或指令」")
             elif any(_test_targets(target)):
                 errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
-    targets = set(_test_targets(_section(text, "內容") or ""))
+    content = re.sub(APPROVAL_FIELD + r".*$", "", _section(text, "內容") or "", flags=re.M)
+    targets = set(_test_targets(re.sub(r"https?://\S+", "", content, flags=re.I)))
     if targets == {True} and not APPROVAL.search(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
-        errs.append("內容只修改測試檔或測試目錄，請在 issue 另起一行記錄「使用者核准：具體要求」")
+        errs.append("內容只修改測試檔或測試目錄，請另起一行填寫「使用者核准：」並附上使用者核准留言的 GitHub 連結（含 #issuecomment-編號）")
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")
