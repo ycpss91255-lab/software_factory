@@ -232,6 +232,15 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, output)
                 self.assertRegex(output.partition("範例")[0], r"產品.*介面")
 
+    def test_issue_interface_test_targets_are_rejected_beyond_reported_samples(self):
+        for target in ("`tests`", "Tests", "python3 -I -m unittest test_seams", "pytest -q tests"):
+            with self.subTest(target=target):
+                seam = f"- 介面：{target}｜抓得到：輸出｜抓不到：效能"
+                p = self.run_cli("issue", issue(seams_text=seam))
+                output = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, output)
+                self.assertRegex(output.partition("範例")[0], r"產品.*介面")
+
     def test_issue_tests_in_prose_is_not_a_directory(self):
         seam = "- 介面：demo.py 回報的 tests 數量｜抓得到：輸入輸出對應｜抓不到：效能"
         for body in (issue(seams_text=seam),
