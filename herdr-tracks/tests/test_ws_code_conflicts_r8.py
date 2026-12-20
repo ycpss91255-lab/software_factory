@@ -49,6 +49,12 @@ class StandaloneConflictCheck(DispatchCase):
         with patch.dict(os.environ, HERDR_WORKSPACE_ID="w7", HERDR_PANE_ID="p1"):
             self.assertEqual(self.check(), 0, self.err.getvalue())
 
+    def test_legacy_layout_accepts_coordinator_at_ws_root_in_another_workspace(self):
+        self.agents.append({"name": "sf-coordinator", "workspace_id": "w9",
+                            "tab_id": "w9:t0", "pane_id": "w9:p0", "cwd": self.ws})
+        with patch.dict(os.environ, HERDR_WORKSPACE_ID="w7", HERDR_PANE_ID="p1"):
+            self.assertEqual(self.check(), 0, self.err.getvalue())
+
     def test_legacy_layout_accepts_live_coordinator_in_src(self):
         row = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
                "cwd": str(Path(self.ws, "src"))}
