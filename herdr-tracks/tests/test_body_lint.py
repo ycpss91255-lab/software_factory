@@ -12,6 +12,7 @@ import body_lint  # noqa: E402
 import seams  # noqa: E402
 
 SEAM = "- `demo.run(x)`｜抓得到：輸入輸出對應｜抓不到：效能"
+PRODUCT_SEAM = "- 介面：use/lead_run.py｜抓得到：輸入輸出對應｜抓不到：效能"
 
 
 def issue(h="##", seams_text=SEAM, drop=None, extra=""):
@@ -122,9 +123,14 @@ class CliTest(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_ok_exit_0(self):
-        self.assertEqual(self.run_cli("issue", issue()).returncode, 0)
+        self.assertEqual(self.run_cli("issue", issue(seams_text=PRODUCT_SEAM)).returncode, 0)
         self.assertEqual(self.run_cli("pr", PR).returncode, 0)
         self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
+
+    def test_issue_rejects_only_seam_without_interface_field(self):
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM.replace("介面：", "")))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("介面", (p.stdout + p.stderr).partition("範例")[0])
 
     def test_issue_approval_requires_a_concrete_request(self):
         change = "修改 test_scan.py 的逾時設定。\n使用者核准："
