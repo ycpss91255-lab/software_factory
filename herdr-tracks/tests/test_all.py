@@ -66,3 +66,14 @@ class TestAll(unittest.TestCase):
                 self.fixture(present, True)
                 result = self.run_script()
                 self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_zero_tests_in_one_suite_is_failure(self):
+        source = "import unittest\n\nclass Sample(unittest.TestCase):\n    pass\n"
+        for empty, populated in (self.suites, self.suites[::-1]):
+            with self.subTest(empty=empty.parent.name):
+                (empty / "test_sample.py").write_text(source, encoding="utf-8")
+                self.fixture(populated, True, True)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                totals = re.findall(r"^tests=(\d+)$", result.stdout, re.M)
+                self.assertEqual(totals[-1:], ["2"], result.stdout)
