@@ -358,9 +358,9 @@ def _keep_original(issue, io, original, error):
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
 
-def _escalate(issue, io, escalation):
+def _escalate(issue, io, escalation, *, url=None):
     incomplete = []
-    url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+    url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
     e = _redacted(original)
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"

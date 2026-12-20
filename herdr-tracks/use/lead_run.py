@@ -2097,7 +2097,9 @@ def main(argv=None, run=None, home=None):
     try:
         res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
     except name_conflicts.Conflict as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
+                             url=f"https://github.com/{repo}/issues/{a.issue}")
+        emit_result({**res, "error": str(exc)})
         return name_conflicts.EXIT
     except Waiting as w:
         out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
