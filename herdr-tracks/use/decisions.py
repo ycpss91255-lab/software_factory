@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import handoff  # noqa: E402
+import target  # noqa: E402
 import tool_paths  # noqa: E402
 
 KINDS = ("approve", "reject", "return", "skip", "scope_change", "seam_change", "destructive", "merge")
@@ -131,12 +132,18 @@ def format_comment(d, date, basis="", reason=""):
 
 
 REFS_DIR = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "references")
-_DECISION_TITLE = re.compile(r"^\S+ (決定|依 owner 回覆執行)（")
+_DECISION_TITLE = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(?:"
+    r"\S+[ \t]+(?:決定|依 owner 回覆執行)[（(]|owner 決定[：:]|"
+    r"Revision[ \t]+\d+\b|使用者決定[（(]|補充[（(]使用者決定[）)])",
+    re.MULTILINE,
+)
+_DECISION_BODY = re.compile(r"已決定|^#{1,6}[ \t]+決議(?:[：:\s]|$)", re.MULTILINE)
 
 
 def _is_decision_comment(body):
     body = str(body or "")
-    return bool(_MARKER_RE.search(body) or _DECISION_TITLE.match(body.lstrip()))
+    return bool(_MARKER_RE.search(body) or _DECISION_TITLE.search(body))
 
 
 def lookup(keywords, refs_dir, issues):
@@ -158,12 +165,22 @@ def lookup(keywords, refs_dir, issues):
         with open(os.path.join(refs_dir, f), encoding="utf-8") as fh:
             for i, line in enumerate(fh, 1):
                 scan(f"references/{f}:{i}", line)
+    cwd = os.getcwd()
+    repo = target.path(cwd) if os.path.isfile(target.record_path(cwd)) else cwd
+    agents = os.path.join(repo, "AGENTS.md")
+    if os.path.isfile(agents):
+        with open(agents, encoding="utf-8") as fh:
+            for i, line in enumerate(fh, 1):
+                scan(f"AGENTS.md:{i}", line)
     issues = [x for x in issues or () if isinstance(x, dict)]
     for x in issues:
         n = x.get("number")
-        if str(x.get("state") or "").upper() == "CLOSED":
+        state = str(x.get("state") or "").upper()
+        body = str(x.get("body") or "")
+        if state == "CLOSED":
             scan(f"#{n} 標題", x.get("title"))
-            for i, line in enumerate(str(x.get("body") or "").splitlines(), 1):
+        if state == "CLOSED" or (state == "OPEN" and (_DECISION_BODY.search(body) or _is_decision_comment(body))):
+            for i, line in enumerate(body.splitlines(), 1):
                 scan(f"#{n}:{i}", line)
         for c in x.get("comments") or ():
             if isinstance(c, dict) and _is_decision_comment(c.get("body")):
