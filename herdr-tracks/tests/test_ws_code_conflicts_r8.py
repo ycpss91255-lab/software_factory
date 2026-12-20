@@ -39,6 +39,16 @@ class StandaloneConflictCheck(DispatchCase):
     def check(self):
         return name_conflicts.main(["--ws", self.ws, "--issue", "7"])
 
+    def test_recorded_coordinator_in_another_workspace_is_allowed(self):
+        box = str(Path(self.ws, ".box"))
+        table, _ = team_layout.load_table(box, 7)
+        table["coordinator_pane"] = "w9:p0"
+        team_layout.save_table(box, 7, table)
+        self.agents.append({"name": "sf-coordinator", "workspace_id": "w9",
+                            "tab_id": "w9:t0", "pane_id": "w9:p0", "cwd": self.tmp})
+        with patch.dict(os.environ, HERDR_WORKSPACE_ID="w7", HERDR_PANE_ID="p1"):
+            self.assertEqual(self.check(), 0, self.err.getvalue())
+
     def test_legacy_layout_accepts_live_coordinator_in_src(self):
         row = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
                "cwd": str(Path(self.ws, "src"))}
