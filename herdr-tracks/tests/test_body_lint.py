@@ -272,6 +272,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
 
+    def test_issue_approval_rejects_comment_id_with_trailing_letters(self):
+        content = f"修改 test_scan.py 的逾時設定。\n使用者核准：{APPROVAL_LINK}abc"
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
     def test_issue_test_only_approval_requires_comment_link(self):
         seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
         body = issue(seams_text=seam).replace("新增解析函式。", "修改 test_scan.py 的逾時設定。\n使用者核准：")
