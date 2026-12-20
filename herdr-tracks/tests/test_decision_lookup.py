@@ -4,7 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
@@ -52,6 +52,75 @@ class LookupTest(unittest.TestCase):
         w = self.wheres(decisions.lookup(["紅綠分開"], self.refs, ISSUES))
         self.assertFalse([x for x in w if x.startswith("#300")])
         self.assertNotIn("https://github.com/o/r/issues/301#issuecomment-2", w)
+
+    def test_negated_decision_does_not_match_any_open_issue_line(self):
+        for prefix in ("非", "未", "尚未", "待"):
+            with self.subTest(prefix=prefix):
+                body = f"發版門檻：{prefix}已決定\n候選方案：加跑整合測試"
+                result = decisions.lookup(["發版門檻", "候選方案"], self.refs, [issue(300, "OPEN", body)])
+                self.assertEqual([], [w for w in self.wheres(result) if w.startswith("#300:")])
+
+    def test_unchecked_item_mentioning_decision_does_not_match_open_issue(self):
+        body = "## 包含內容\n- 規模上限（數值於本 issue 決定）\n## 驗收標準\n- [ ] 規模上限數值已決定並寫入文件"
+        result = decisions.lookup(["規模上限"], self.refs, [issue(51, "OPEN", body)])
+        self.assertEqual([], [w for w in self.wheres(result) if w.startswith("#51:")])
+
+    def test_open_issue_grading_table(self):
+        body = "## 包含內容\n1. **分級表**\n| merge | CI，完整測試 |\n已決定：保留必要檢查"
+        result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
+        self.assertIn("#59:3", self.wheres(result))
+
+    def test_open_issue_dated_decision_items(self):
+        for dated, inline in (("（2026-11-26）", "（已決定，推翻先前決議）"), ("(2026-11-26)", "(已決定，推翻先前決議)")):
+            with self.subTest(dated=dated):
+                body = ("## 包含內容\n"
+                        "| merge | CI，完整測試 | 必要檢查 |\n"
+                        f"6. **release 的重型檢查{inline}**\n"
+                        "## 待討論\n"
+                        f"- 已決定{dated}：release 加跑系統整合測試\n")
+                result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
+                self.assertIn("#59:2", self.wheres(result))
+
+    def assert_decision_comment_hit(self, marker):
+        for prefix in ("", "議題背景\n\n"):
+            with self.subTest(marker=marker, prefix=prefix):
+                body = f"{prefix}{marker}\n\n發版前執行全量變異測試"
+                comments = [("owner", body), ("owner", "正在討論全量變異測試")]
+                result = decisions.lookup(["全量變異測試"], self.refs, [issue(16, "OPEN", comments=comments)])
+                self.assertIn("https://github.com/o/r/issues/16#issuecomment-1", self.wheres(result))
+                self.assertNotIn("https://github.com/o/r/issues/16#issuecomment-2", self.wheres(result))
+
+    def test_revision_comment(self):
+        self.assert_decision_comment_hit("Revision 12")
+
+    def test_revision_heading_comment(self):
+        self.assert_decision_comment_hit("## Revision 1：owner 已決定，升級為全部 repo 的標準（2026-11-29）")
+        self.assert_decision_comment_hit("## Revision 1：owner 已決定，升級為全部 repo 的標準(2026-11-29)")
+
+    def test_owner_heading_comment(self):
+        self.assert_decision_comment_hit("## owner 決定（2026-12-05）")
+        self.assert_decision_comment_hit("## owner 決定(2026-12-05)")
+
+    def test_owner_heading_with_subject_comment(self):
+        self.assert_decision_comment_hit("## owner 決定：決策記錄在 issue，不再新增 ADR（2026-11-29）")
+        self.assert_decision_comment_hit("## owner 決定：決策記錄在 issue，不再新增 ADR(2026-11-29)")
+
+    def test_user_decision_comment(self):
+        self.assert_decision_comment_hit("使用者決定（2026-12-05）")
+        self.assert_decision_comment_hit("使用者決定(2026-12-05)")
+
+    def test_user_supplement_comment(self):
+        self.assert_decision_comment_hit("補充（使用者決定）")
+        self.assert_decision_comment_hit("補充(使用者決定)")
+
+    def test_target_repo_agents_clause(self):
+        with tempfile.TemporaryDirectory() as repo:
+            with open(os.path.join(repo, "AGENTS.md"), "w", encoding="utf-8") as f:
+                f.write("# 合併規範\n- 發版分支須雙人複核\n")
+            with chdir(repo):
+                result = decisions.lookup(["雙人複核"], self.refs, [])
+            hits = [h["text"] for h in result["hits"] if "AGENTS.md" in h["where"]]
+            self.assertIn("- 發版分支須雙人複核", hits)
 
     def test_dropping_a_source_loses_its_hit(self):
         self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
