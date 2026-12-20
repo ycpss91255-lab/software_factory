@@ -155,6 +155,16 @@ class RepairIssueTest(unittest.TestCase):
                 with self.subTest(cause=cause, example=example):
                     self.assertEqual(self.lint(cause, example), 1)
 
+    def test_repair_rejects_quantities_as_line_numbers(self):
+        self.assertEqual(self.lint("## Root cause\n見 src/demo.py:17。", self.example), 0)
+        for cause, example in [
+            ("## Root cause\n逾時:30秒", self.example),
+            (self.cause, "## 最小範例\n重試:3次"),
+            ("## Root cause\nsrc/demo.py:30秒", self.example),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
     def test_repair_rejects_reworded_headings_without_evidence(self):
         for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
             with self.subTest(heading=heading):
