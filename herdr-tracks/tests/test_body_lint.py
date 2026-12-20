@@ -89,6 +89,26 @@ class IssueLintTest(unittest.TestCase):
             body_lint.check_issue(issue(), "chore")
 
 
+class RepairIssueTest(unittest.TestCase):
+    cause = "## Root cause\n空輸入仍取首項，見 `demo.py:17`。"
+    example = "## 最小範例\n```text\n$ python3 demo.py ''\nIndexError\n```"
+
+    def lint(self, *sections, kind="bug", labels=""):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "issue.md")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("\n\n".join([issue(), *sections]))
+            result = subprocess.run(
+                [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue", path,
+                 "--kind", kind, "--labels", labels], capture_output=True, text=True)
+            self.assertIn(result.returncode, (0, 1), result.stderr)
+            return result.returncode
+
+    def test_repair_requires_root_cause(self):
+        self.assertEqual(self.lint(self.cause, self.example), 0)
+        self.assertEqual(self.lint(self.example), 1)
+
+
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
         self.assertEqual(body_lint.check_pr(PR), [])
