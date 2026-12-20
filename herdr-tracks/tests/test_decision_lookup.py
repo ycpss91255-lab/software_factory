@@ -74,6 +74,10 @@ class LookupTest(unittest.TestCase):
         self.assert_decision_comment_hit("## owner 決定（2026-12-05）")
         self.assert_decision_comment_hit("## owner 決定(2026-12-05)")
 
+    def test_user_decision_comment(self):
+        self.assert_decision_comment_hit("使用者決定（2026-12-05）")
+        self.assert_decision_comment_hit("使用者決定(2026-12-05)")
+
     def test_dropping_a_source_loses_its_hit(self):
         self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
         empty = tempfile.mkdtemp()
