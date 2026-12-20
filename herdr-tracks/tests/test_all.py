@@ -47,6 +47,14 @@ class TestAll(unittest.TestCase):
                     self.fixture(suite, suite != failing)
                 result = self.run_script()
                 self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_empty_suite_is_failure(self):
+        for empty, populated in (self.suites, self.suites[::-1]):
+            with self.subTest(empty=empty.parent.name):
+                self.fixture(empty)
+                self.fixture(populated, True)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("tests=2", result.stdout.splitlines())
 
     def test_missing_suite_is_failure(self):
