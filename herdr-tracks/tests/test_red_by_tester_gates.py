@@ -84,6 +84,27 @@ class PremiseGateTest(unittest.TestCase):
                 pr["files"] = [file for commit in commits for file in commit["files"] if file["path"] != synced]
                 self.assertIs(pr_gates.is_behavior_change(pr), expected)
 
+    def test_base_sync_cannot_hide_deletion_of_a_test_modified_by_base(self):
+        path = "tests/test_b.py"
+        for deleted in (False, True):
+            change = premise()
+            merge = green(sha="d" * 40, subject="Merge branch 'agent'", body="", files=())
+            merge.update(parents=[change["sha"], "f" * 40], base_files=[path])
+            pr = snap([change, merge])
+            pr["files"] = list(change["files"])
+            if deleted:
+                merge["files"].append({"path": path, "status": "removed", "additions": 0, "deletions": 8})
+                pr["files"].append({"path": path, "status": "removed", "additions": 0, "deletions": 9})
+            else:
+                merge["files"].append({"path": path, "status": "modified", "additions": 2, "deletions": 1})
+            res = pr_gates.evaluate(pr, CFG)
+            with self.subTest(deleted=deleted, check="is_behavior_change"):
+                self.assertIs(pr_gates.is_behavior_change(pr), deleted)
+            with self.subTest(deleted=deleted, check="builder_no_red_test_change"):
+                self.assertEqual(status(res, "builder_no_red_test_change"), "fail" if deleted else "pass")
+            with self.subTest(deleted=deleted, check="commit_chain"):
+                self.assertIn(status(res, "commit_chain"), ("fail",) if deleted else ("pass", "skip"))
+
     def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
