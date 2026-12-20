@@ -152,10 +152,14 @@ def check_issue(text, kind="feature"):
     seam = _section(text, "Test seams")
     if seam and kind != "research":
         parsed, serrs = seams.parse_seams(text)
-        errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
+        errs += [f"Test seams：{e}（格式：介面：檔案路徑或指令｜抓得到：…｜抓不到：…）" for e in serrs]
         for item in parsed:
-            if any(_test_targets(item["interface"])):
-                errs.append(f"Test seams：請將「{item['interface']}」改為產品的公開介面或內容")
+            interface = item["interface"]
+            target = interface.removeprefix("介面：").strip()
+            if not interface.startswith("介面：") or EMPTY.fullmatch(target):
+                errs.append(f"Test seams：請將「{interface}」寫成「介面：產品檔案路徑或指令」")
+            elif any(_test_targets(target)):
+                errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
     targets = set(_test_targets(_section(text, "內容") or ""))
     if targets == {True} and not APPROVAL.search(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
         errs.append("內容只修改測試檔或測試目錄，請在 issue 另起一行記錄「使用者核准：具體要求」")
