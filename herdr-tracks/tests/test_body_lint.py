@@ -146,6 +146,15 @@ class RepairIssueTest(unittest.TestCase):
                 sample = f"{fence}text\n## Root cause\ndemo.py:17\n## 最小範例\ndemo.py:18\n{fence}"
                 self.assertEqual(self.lint(sample), 1)
 
+    def test_repair_rejects_fenced_prose_as_command_output(self):
+        for body in ("```text\n見上面\n```", "~~~\n空輸入時的處理邏輯有誤。\n~~~"):
+            for cause, example in [
+                ("## Root cause\n" + body, self.example),
+                (self.cause, "## 最小範例\n" + body),
+            ]:
+                with self.subTest(cause=cause, example=example):
+                    self.assertEqual(self.lint(cause, example), 1)
+
     def test_repair_rejects_reworded_headings_without_evidence(self):
         for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
             with self.subTest(heading=heading):
