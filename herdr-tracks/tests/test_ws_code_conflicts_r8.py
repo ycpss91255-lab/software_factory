@@ -70,6 +70,18 @@ class StandaloneConflictCheck(DispatchCase):
         self.assertIn("sf-coordinator @ w8 (w8:p5)", report)
         self.assertNotIn("(w9:p0)", report)
 
+    def test_legacy_layout_does_not_list_ws_root_coordinator_with_namesake(self):
+        own = {"name": "sf-coordinator", "workspace_id": "w9", "tab_id": "w9:t0", "pane_id": "w9:p0",
+               "cwd": self.ws}
+        other = dict(own, workspace_id="w8", tab_id="w8:t5", pane_id="w8:p5",
+                     cwd=str(Path(self.tmp, "other_ws", "src")))
+        self.agents.extend([own, other])
+        with patch.dict(os.environ, HERDR_WORKSPACE_ID="w7", HERDR_PANE_ID="p1"):
+            self.assertEqual(self.check(), 8, self.err.getvalue())
+        report = self.err.getvalue().strip().splitlines()[-1]
+        self.assertIn("sf-coordinator @ w8 (w8:p5)", report)
+        self.assertNotIn("(w9:p0)", report)
+
     def test_legacy_layout_accepts_live_coordinator_in_src(self):
         row = {"workspace_id": "w7", "tab_id": "t0", "pane_id": "p0",
                "cwd": str(Path(self.ws, "src"))}
