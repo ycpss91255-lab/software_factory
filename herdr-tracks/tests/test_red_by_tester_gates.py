@@ -67,6 +67,23 @@ class PremiseGateTest(unittest.TestCase):
                 pr["files"] = change["files"]
                 self.assertIs(pr_gates.is_behavior_change(pr), expected)
 
+    def test_review_exempts_synced_base_tests_but_not_other_test_changes(self):
+        synced = "tests/test_base.py"
+        for case, expected in (("clean_sync", False), ("merge_edits_a_test", True), ("chore_edits_a_test", True)):
+            with self.subTest(case=case):
+                change = premise()
+                merge = green(sha="d" * 40, subject="Merge branch 'agent'", body="", files=(synced,))
+                merge.update(parents=[change["sha"], "f" * 40], base_files=[synced])
+                commits = [change, merge]
+                if case == "merge_edits_a_test":
+                    merge["files"].append({"path": "tests/test_old.py", "additions": 1, "deletions": 0})
+                if case == "chore_edits_a_test":
+                    commits.append(green(sha="e" * 40, subject="chore(x): 調整測試（#7）", body="",
+                                         files=("tests/test_old.py",)))
+                pr = snap(commits)
+                pr["files"] = [file for commit in commits for file in commit["files"] if file["path"] != synced]
+                self.assertIs(pr_gates.is_behavior_change(pr), expected)
+
     def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
