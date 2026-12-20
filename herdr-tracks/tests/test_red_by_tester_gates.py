@@ -57,6 +57,16 @@ class PremiseGateTest(unittest.TestCase):
                 pr["files"] = [file for commit in commits for file in commit["files"]]
                 self.assertIs(pr_gates.is_behavior_change(pr), True)
 
+    def test_review_exempts_a_premise_rename_only_within_the_tests(self):
+        for old, expected in (("tests/test_old.py", False), ("src/a.py", True)):
+            with self.subTest(previous=old):
+                change = premise()
+                change["files"] = [{"path": "tests/test_new.py", "previous_filename": old,
+                                    "additions": 0, "deletions": 0}]
+                pr = snap([change])
+                pr["files"] = change["files"]
+                self.assertIs(pr_gates.is_behavior_change(pr), expected)
+
     def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
