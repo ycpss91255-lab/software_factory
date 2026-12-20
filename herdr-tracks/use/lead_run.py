@@ -185,8 +185,8 @@ class WorkerNeedsHuman(DriveFailed):
 RestartFailed = round_restart.RestartFailed
 
 
-SEAM_FORMAT_HINT = ("格式：每個 seam 一行，三個欄位都必填：`介面｜抓得到：<能抓到的問題>｜抓不到：<抓不到的問題>`，"
-                    "例如 `decide(command)｜抓得到：判定錯誤｜抓不到：hook 是否被真實載入`。")
+SEAM_FORMAT_HINT = ("每個 seam 一行，三個欄位都必填，格式為 `介面：<檔案路徑或指令>｜抓得到：<能抓到的問題>｜抓不到：<抓不到的問題>`，"
+                    "例如 `介面：hooks/policy_guard.py｜抓得到：判定錯誤｜抓不到：hook 是否被真實載入`。")
 
 
 def exit_code(status):
