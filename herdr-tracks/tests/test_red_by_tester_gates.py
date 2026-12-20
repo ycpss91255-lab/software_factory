@@ -69,6 +69,20 @@ class PremiseGateTest(unittest.TestCase):
                 self.assertEqual(status(res, "commit_messages"), "fail")
 
 
+    def test_only_writer_can_submit_premise_even_outside_red_files(self):
+        for author in ("bld-acct", "someone"):
+            with self.subTest(author=author):
+                change = premise(author, "tests/test_old.py", 0)
+                res = pr_gates.evaluate(snap([red(), green(), change]), CFG)
+                self.assertEqual(status(res, "red_by_test_writer"), "fail")
+
+    def test_premise_cannot_include_implementation_files(self):
+        change = premise()
+        change["files"].append({"path": "src/a.py", "additions": 0, "deletions": 1})
+        res = pr_gates.evaluate(snap([red(), green(), change]), CFG)
+        self.assertEqual(status(res, "red_tests_only"), "fail")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
