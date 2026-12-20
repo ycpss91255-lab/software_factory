@@ -4,7 +4,9 @@ import unittest
 
 import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
+import lead  # noqa: E402
 import lead_run  # noqa: E402
+from test_lead import FakeIO as LeadFakeIO  # noqa: E402
 from test_lead_run import GOOD_BODY, GOOD_BUILD, RESOLVED, FakeDrive, FakeIO, finding, make, ok  # noqa: E402
 
 CHAIN = json.loads(json.dumps(RESOLVED))
@@ -125,6 +127,38 @@ class TestsWrongTest(unittest.TestCase):
         self.assertEqual(res["reason"], "coordinator_decision")
         self.assertIn("test_a 的預期值與 issue 不符", res["blocker"])
         self.assertEqual(len([n for n in names(d) if "test-writer" in n]), 4)
+
+
+class ReviewReturnTest(unittest.TestCase):
+    def review(self, second):
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        commit = {"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
+                  "author_email": CHAIN["accounts"]["builder"] + "@users.noreply.github.com",
+                  "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}
+        source = FakeIO()
+        source.snap = dict(source.snap, commits=[commit])
+        drive = chain_drive()
+
+        def rejected(problem):
+            item = {"file": "x.py", "issue": problem, "fix": "修正輸入檢查", "severity": "blocker",
+                    "repro": {"command": "python3 -I x.py", "output": "AssertionError", "sha": sha[:7]}}
+            return ok(finding("spec", [item]))
+
+        drive.on("review-spec", rejected("空輸入崩潰"), rejected(second), ok(finding("spec")))
+        runner, _, _ = make(_paths.tmpdir(), drive=drive, io=source, resolved=CHAIN)
+        io = LeadFakeIO([])
+        io.verify = runner.verify
+        io.fix = runner.fix
+        result = lead.run_issue(7, io)
+        return result["status"], io.comments[-1], sum("review-spec" in name for name in names(drive))
+
+    def test_second_return_of_same_review_problem_reports_root_cause(self):
+        status, report, rounds = self.review("負數未拒絕")
+        self.assertEqual((status, rounds), ("done", 3), report)
+        status, report, rounds = self.review("空輸入崩潰")
+        self.assertEqual((status, rounds), ("blocked", 2))
+        self.assertRegex(report, r"(?im)^#{2,3}[ \t]+root cause[ \t]*\n\s*(?!#)\S")
+        self.assertIn("空輸入崩潰", report)
 
 
 class RecordsIO(FakeIO):
