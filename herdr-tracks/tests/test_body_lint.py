@@ -332,6 +332,15 @@ class CliTest(unittest.TestCase):
         self.assertIn("範例", out)
         self.assertIn("## Test seams", out)
 
+    def test_bad_issue_example_seams_use_interface_field(self):
+        p = self.run_cli("issue", issue(drop="內容"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        shown, errs = seams.parse_seams(p.stdout.partition("範例")[2])
+        self.assertEqual(errs, [])
+        self.assertTrue(shown, p.stdout)
+        for item in shown:
+            self.assertRegex(item["interface"], r"^介面：\s*\S")
+
     def test_bad_pr_exit_1_with_example(self):
         p = self.run_cli("pr", "Closes #7\n")
         self.assertEqual(p.returncode, 1)
