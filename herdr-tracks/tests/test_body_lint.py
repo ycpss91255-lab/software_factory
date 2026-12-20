@@ -129,6 +129,17 @@ class RepairIssueTest(unittest.TestCase):
         self.assertEqual(self.lint(self.cause, self.example, kind="feature", labels="priority,bug"), 0)
         self.assertEqual(self.lint(kind="feature", labels="priority,bug"), 1)
 
+    def test_repair_rejects_any_section_without_evidence(self):
+        linked = "## 最小範例\nhttps://example.org/reports/18"
+        self.assertEqual(self.lint(self.cause, linked), 0)
+        for body in ("空輸入時的處理邏輯有誤。", "", "_No response_"):
+            for cause, example in [
+                ("## Root cause\n" + body, self.example),
+                (self.cause, "## 最小範例\n" + body),
+            ]:
+                with self.subTest(cause=cause, example=example):
+                    self.assertEqual(self.lint(cause, example), 1)
+
 
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
