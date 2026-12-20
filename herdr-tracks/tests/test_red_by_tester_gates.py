@@ -134,6 +134,16 @@ class PremiseGateTest(unittest.TestCase):
         self.assertEqual(status(res, "commit_messages"), "fail")
 
 
+    def test_premise_does_not_exempt_other_commits_from_the_red_chain(self):
+        change = premise(additions=0)
+        alone = pr_gates.evaluate(snap([change]), CFG)
+        self.assertIn(status(alone, "commit_chain"), ("pass", "skip"))
+
+        code = green(sha="d" * 40, subject="chore(x): 改實作（#7）", body="")
+        mixed = pr_gates.evaluate(snap([change, code]), CFG)
+        self.assertEqual(status(mixed, "commit_chain"), "fail")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
