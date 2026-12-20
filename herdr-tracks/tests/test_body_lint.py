@@ -13,6 +13,7 @@ import seams  # noqa: E402
 
 SEAM = "- `demo.run(x)`｜抓得到：輸入輸出對應｜抓不到：效能"
 PRODUCT_SEAM = "- 介面：use/lead_run.py｜抓得到：輸入輸出對應｜抓不到：效能"
+APPROVAL_LINK = "https://github.com/ycpss91255-lab/software_factory/issues/691#issuecomment-7879291655"
 
 
 def issue(h="##", seams_text=SEAM, drop=None, extra=""):
@@ -139,8 +140,8 @@ class CliTest(unittest.TestCase):
                 p = self.run_cli("issue", issue().replace("新增解析函式。", change + record))
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
-        approved = change + "要求將該測試的逾時上限改為 30 秒。"
-        p = self.run_cli("issue", issue().replace("新增解析函式。", approved))
+        approved = change + APPROVAL_LINK
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", approved))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_issue_seam_requires_product_interface(self):
@@ -180,10 +181,10 @@ class CliTest(unittest.TestCase):
                 p = self.run_cli("issue", issue().replace("新增解析函式。", content))
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
-        for content in (original + "\n使用者核准：2026-12-19 明確要求只修改上述測試檔。",
-                        table + "\n| `pkg/run.py` | 加上逾時 |"):
+        for content, seam in ((original + "\n使用者核准：" + APPROVAL_LINK, PRODUCT_SEAM),
+                              (table + "\n| `pkg/run.py` | 加上逾時 |", SEAM)):
             with self.subTest(content=content):
-                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                p = self.run_cli("issue", issue(seams_text=seam).replace("新增解析函式。", content))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_issue_markdown_and_punctuation_around_test_paths(self):
@@ -244,10 +245,10 @@ class CliTest(unittest.TestCase):
         p = self.run_cli("issue", issue().replace("新增解析函式。", change + "尚未取得"))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
-        approved = issue().replace("新增解析函式。", change + "為尚未設逾時的子行程加上逾時。")
+        approved = issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", change + APPROVAL_LINK)
         p = self.run_cli("issue", approved)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        p = self.run_cli("issue", approved.replace("`demo.run(x)`", "`test_scan.py`"))
+        p = self.run_cli("issue", approved.replace("use/lead_run.py", "`test_scan.py`"))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
 
@@ -263,6 +264,13 @@ class CliTest(unittest.TestCase):
         valid = f"{first}\n- 介面：python3 gates/body_lint.py issue demo.md{suffix}"
         p = self.run_cli("issue", issue(seams_text=valid))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_approval_rejects_nonnumeric_comment_id(self):
+        link = APPROVAL_LINK.rsplit("-", 1)[0] + "-abc"
+        content = f"修改 test_scan.py 的逾時設定。\n使用者核准：{link}"
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
 
     def test_issue_test_only_approval_requires_comment_link(self):
         seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
