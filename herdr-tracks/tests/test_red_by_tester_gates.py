@@ -42,6 +42,21 @@ def premise(author="tw-acct", path="tests/test_a.py", additions=1):
 
 
 class PremiseGateTest(unittest.TestCase):
+    def test_review_exempts_a_test_only_premise_edit(self):
+        change = premise()
+        pr = snap([change])
+        pr["files"] = change["files"]
+        self.assertIs(pr_gates.is_behavior_change(pr), False)
+
+    def test_review_requires_red_evidence_for_implementation_changes(self):
+        mixed = premise()
+        mixed["files"].extend(green()["files"])
+        for case, commits in (("premise_with_code", [mixed]), ("red_green", [red(), green()])):
+            with self.subTest(case=case):
+                pr = snap(commits)
+                pr["files"] = [file for commit in commits for file in commit["files"]]
+                self.assertIs(pr_gates.is_behavior_change(pr), True)
+
     def test_premise_after_base_sync_needs_a_pair_only_for_extra_code(self):
         for extra in (False, True):
             with self.subTest(extra=extra):
@@ -56,6 +71,7 @@ class PremiseGateTest(unittest.TestCase):
                     pr["files"].append(code)
                 res = pr_gates.evaluate(pr, CFG)
                 self.assertIn(status(res, "commit_chain"), ("fail",) if extra else ("pass", "skip"))
+                self.assertIs(pr_gates.is_behavior_change(pr), extra)
 
     def test_writer_can_change_or_delete_tests_after_green_without_another_pair(self):
         for change in (premise(), premise("tw-acct", "tests/test_old.py", 0)):
@@ -155,12 +171,15 @@ class PremiseGateTest(unittest.TestCase):
         pr["files"] = list(change["files"])
         alone = pr_gates.evaluate(pr, CFG)
         self.assertIn(status(alone, "commit_chain"), ("pass", "skip"))
+        with self.subTest(case="premise_deletion"):
+            self.assertIs(pr_gates.is_behavior_change(pr), False)
 
         code = green(sha="d" * 40, subject="chore(x): 改實作（#7）", body="")
         pr["commits"].append(code)
         pr["files"].extend(code["files"])
         mixed = pr_gates.evaluate(pr, CFG)
         self.assertEqual(status(mixed, "commit_chain"), "fail")
+        self.assertIs(pr_gates.is_behavior_change(pr), True)
 
 
 class RedAuthorGateTest(unittest.TestCase):
