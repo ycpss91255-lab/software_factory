@@ -136,11 +136,15 @@ class PremiseGateTest(unittest.TestCase):
 
     def test_premise_does_not_exempt_other_commits_from_the_red_chain(self):
         change = premise(additions=0)
-        alone = pr_gates.evaluate(snap([change]), CFG)
+        pr = snap([change])
+        pr["files"] = list(change["files"])
+        alone = pr_gates.evaluate(pr, CFG)
         self.assertIn(status(alone, "commit_chain"), ("pass", "skip"))
 
         code = green(sha="d" * 40, subject="chore(x): 改實作（#7）", body="")
-        mixed = pr_gates.evaluate(snap([change, code]), CFG)
+        pr["commits"].append(code)
+        pr["files"].extend(code["files"])
+        mixed = pr_gates.evaluate(pr, CFG)
         self.assertEqual(status(mixed, "commit_chain"), "fail")
 
 
