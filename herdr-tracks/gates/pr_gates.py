@@ -110,6 +110,14 @@ def code_files(pr):
                    if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
 
 
+def _base_sync(c):
+    if len(c.get("parents") or ()) != 2:
+        return False
+    inherited = set(c.get("base_files") or ())
+    return all(p in inherited for f in c.get("files", [])
+               for p in (f["path"], f.get("previous_filename")) if p)
+
+
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
         code = code_files(pr)
@@ -121,7 +129,8 @@ def gate_chain(pr, cfg=None):
         return _res("commit_chain", "gate", "skip", "只改文件，不需要紅綠鏈")
     cl = _commit_lint()
     commits, kinds = pr.get("commits", []), _kinds(pr)
-    if kinds and set(kinds) == {"premise"} and not code_files(pr):
+    own_kinds = {k for c, k in zip(commits, kinds) if not is_merge(c)}
+    if own_kinds == {"premise"} and not code_files(pr) and all(_base_sync(c) for c in commits if is_merge(c)):
         return _res("commit_chain", "gate", "skip", "只有測試調整，不參與紅綠配對")
     errs, referenced = [], set()
     if "red" not in kinds:
