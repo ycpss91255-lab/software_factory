@@ -140,6 +140,14 @@ class RepairIssueTest(unittest.TestCase):
                 with self.subTest(cause=cause, example=example):
                     self.assertEqual(self.lint(cause, example), 1)
 
+    def test_repair_rejects_reworded_headings_without_evidence(self):
+        for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.lint(heading + "\n見上面", self.example), 1)
+        for heading in ("## 最小範例：", "**最小範例**", "## 最小重現"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.lint(self.cause, heading + "\n見上面"), 1)
+
 
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
