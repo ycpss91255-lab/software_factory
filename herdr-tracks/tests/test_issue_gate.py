@@ -10,7 +10,7 @@ import policy  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
 
 SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"
-FORM_RENDERED = ("### 任務目標\n\n做 demo\n\n### 內容\n\n新增 demo\n\n### Test seams\n\n- 介面X｜抓得到：A｜抓不到：B\n\n"
+FORM_RENDERED = ("### 任務目標\n\n做 demo\n\n### 內容\n\n新增 demo\n\n### Test seams\n\n- 介面：介面X.py｜抓得到：A｜抓不到：B\n\n"
                  "### 驗收標準\n\n- [ ] demo 可用\n\n### 相關\n\n- 上層：#1\n")
 
 
