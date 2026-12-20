@@ -398,10 +398,7 @@ def _preview(out, plan, items, answers, ws):
 
 def interact(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
     import guided
-    if guided.is_agent(env):
-        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws, config)))
-    if not (hasattr(inp, "isatty") and inp.isatty()):
-        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws, config)))
+    guided.require_interactive(inp, out, env, registry, only, interactive_command(ws, config))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -423,7 +420,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
             for q in item.questions:
                 if guided._load(ws, q)[0] != "absent":
                     continue
-                v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws)
+                v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws, env)
                 if v is guided.SKIPPED:
                     skipped.append(item.name)
                 else:
@@ -483,10 +480,7 @@ def _plan_once(out, plan, ws, bulk, values, risky, excluded, done):
 
 def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, options=None, now=None, config=None):
     import guided
-    if guided.is_agent(env):
-        raise guided.AgentRefused(tr("init.interact_agent", env=guided.AGENT_ENV, command=interactive_command(ws, config)))
-    if not _is_tty(inp):
-        raise guided.NotInteractive(tr("init.interact_not_tty", command=interactive_command(ws, config)))
+    guided.require_interactive(inp, out, env, registry, only, interactive_command(ws, config))
     ws = os.path.abspath(ws)
     home = home or os.path.expanduser("~")
     plan = run(ws, dry_run=True, registry=registry, home=home, options=options, only=only, now=now)
@@ -512,7 +506,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
         for q in item.questions:
             if guided._load(ws, q)[0] != "absent":
                 continue
-            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws)
+            v = guided._ask_one(q, inp, out, None if item.explicit_consent else guided.default_for(q, ws), ws, env)
             if v is guided.SKIPPED:
                 skipped.append(item.name)
             else:

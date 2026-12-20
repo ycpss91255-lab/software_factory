@@ -31,7 +31,11 @@ _LEAD = re.compile(r"^i(\d+)-claude-lead$")
 
 
 def check_recipient(to, kind, issue, coordinator):
-    m = _LEAD.match(to or "")
+    if coordinator and coordinator.endswith("-coordinator"):
+        code = re.escape(coordinator.removesuffix("-coordinator"))
+        m = re.fullmatch(rf"{code}-i(\d+)-lead", to or "")
+    else:
+        m = _LEAD.match(to or "")
     if m:
         if int(m.group(1)) == issue:
             raise ValueError(f"收件者 {to} 是自己")
@@ -70,6 +74,10 @@ def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=
     return {"to": to, "message": msg}
 
 
+def configured_coordinator(cfg, path):
+    return roles.coordinator_session(cfg, os.path.dirname(os.path.abspath(path)))
+
+
 def verify_main(argv, io):
     ap = argparse.ArgumentParser(prog="session_message.py verify")
     ap.add_argument("--config", required=True)
@@ -84,7 +92,7 @@ def verify_main(argv, io):
         if parsed is None or report.format_session_message(*parsed) != a.message:
             raise ValueError("訊息格式不合法")
         kind, issue, url = parsed
-        check_recipient(a.to, kind, issue, roles.coordinator_session(cfg))
+        check_recipient(a.to, kind, issue, configured_coordinator(cfg, a.config))
         acct = roles.resolve_accounts(cfg).get("lead")
         repo = (cfg.get("forge") or {}).get("repo")
         if not isinstance(acct, str) or not acct or not isinstance(repo, str) or not repo:
@@ -126,7 +134,7 @@ def main(argv=None, io=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         roles.load_roles(cfg)
-        coordinator = roles.coordinator_session(cfg)
+        coordinator = configured_coordinator(cfg, a.config)
         if io is None and a.text is not None:
             import lead_io
             acct = roles.resolve_accounts(cfg).get("lead")

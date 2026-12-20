@@ -6,6 +6,7 @@ _SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 import role_chain  # noqa: E402
+import herdr_space  # noqa: E402
 import tool_paths  # noqa: E402
 
 AGENTS = role_chain.AGENTS
@@ -128,12 +129,17 @@ COORDINATOR_REQUIRED = ("設定缺少 [coordinator] name：coordinator 以 claud
                         "不猜預設名稱（猜錯會送到不存在的 session，#380）")
 
 
-def coordinator_session(cfg):
+def coordinator_session(cfg, ws=None):
+    code = herdr_space.code_for(ws)
+    if code:
+        return f"{code}-coordinator"
     name = _coordinator_table(cfg).get("name")
     return None if name is None else validate_session_name(name)
 
 
 def require_coordinator(name):
+    if isinstance(name, str) and re.fullmatch("[a-z0-9]{1,5}-coordinator", name):
+        return name
     if not name:
         raise ValueError(COORDINATOR_REQUIRED)
     return validate_session_name(name)
@@ -333,9 +339,17 @@ def resolve_all(cfg, ws=None):
     if here not in sys.path:
         sys.path.insert(0, here)
     from herdr_drive import start_args
+    check = ((cfg or {}).get("forge") or {}).get("full_suite_ci_check", "")
+    if not isinstance(check, str) or len(check.splitlines()) > 1:
+        raise ValueError("forge.full_suite_ci_check 必須是單行 CI 檢查名稱")
+    ci_account = ((cfg or {}).get("forge") or {}).get("full_suite_ci_account")
+    if ci_account is not None and (not isinstance(ci_account, str) or not ci_account.strip()):
+        raise ValueError("forge.full_suite_ci_account 必須是 CI 建立者帳號")
     return {
+        "full_suite_ci_account": ci_account.strip() if ci_account else None,
+        "full_suite_ci_check": check.strip(),
         "roles": load_roles(cfg),
-        "coordinator": coordinator_session(cfg),
+        "coordinator": coordinator_session(cfg, ws),
         "accounts": resolve_accounts(cfg),
         "separation_violations": [list(v) for v in check_separation(cfg)],
         "chain": load_chain(cfg, ws),

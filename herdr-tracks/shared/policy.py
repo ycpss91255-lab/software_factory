@@ -336,13 +336,22 @@ NO_RETURN_REASON = ("lead 與 issue team 不回傳 coordinator（#371）：完�
                     "coordinator 需要時自己查 forge；不得以 herdr 傳訊給 coordinator")
 
 
-def _no_coordinator_message(toks, issue, own_ids):
+def _herdr_issue(name, code):
+    scoped = re.fullmatch(r"([a-z0-9]{1,5})-i(\d+)-[a-z0-9-]+", name)
+    if scoped:
+        return int(scoped[2]) if scoped[1] == code else -1
+    old = _HERDR_NAME.match(name)
+    if old:
+        return -1 if code and "-" in name else int(old[1])
+    return None
+
+
+def _no_coordinator_message(toks, issue, own_ids, code=None):
     if toks[1:3] == ["agent", "prompt"]:
         target = next((t for t in toks[3:] if not t.startswith("-")), None)
         if target is None:
             return None
-        m = _HERDR_NAME.match(target)
-        if not ((m and int(m.group(1)) == int(issue)) or (_HERDR_ID.match(target) and target in own_ids)):
+        if not (_herdr_issue(target, code) == int(issue) or (_HERDR_ID.match(target) and target in own_ids)):
             return f"agent prompt 的對象 {target[:40]!r} 不是自己 issue 的 agent；{NO_RETURN_REASON}"
     if toks[1:3] == ["pane", "run"] and any(re.search(r"\bherdr\b", t) for t in toks[3:]):
         return f"pane run 內不得再呼叫 herdr；{NO_RETURN_REASON}"
@@ -352,6 +361,56 @@ def _no_coordinator_message(toks, issue, own_ids):
 def _tool(rel):
     import tool_paths
     return tool_paths.tool(rel)
+
+
+SPACE_CONSENT = "建立 space 需使用者同意，請使用者自行在 init tab 回答"
+
+
+def shell_command(words):
+    if not words:
+        return None
+    shell = os.path.basename(words[0])
+    if shell not in {"bash", "sh", "zsh", "dash", "script"}:
+        return None
+    options = iter(words[1:])
+    for option in options:
+        if option == "--":
+            break
+        if option.startswith("--command="):
+            return option.partition("=")[2]
+        if option == "--command":
+            return next(options, None)
+        if shell == "script":
+            match = re.match(r"^-[^-c]*c(.*)$", option, re.S)
+            if match:
+                return match[1] or next(options, None)
+        elif option in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            next(options, None)
+        elif not option.startswith(("-", "+")):
+            break
+        elif not option.startswith("--") and "c" in option[1:]:
+            return next(options, None)
+    return None
+
+
+def mentions_space_creation(command):
+    text = re.sub(r"\\\r?\n", "", command).lower()
+    for candidate in (text, re.sub(r"""['"\\]""", "", text)):
+        if "herdr" in candidate and re.search(r"\bworkspace\s+create\b", candidate):
+            return True
+    return False
+
+
+def creates_space(words, depth=0):
+    inner = shell_command(words)
+    if inner and depth < 12:
+        return any(creates_space(_canon_tokens(seg), depth + 1) for seg in _split(inner))
+    if not words or os.path.basename(words[0]) != "herdr":
+        return False
+    args = words[1:]
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] == "--machine" else 1:]
+    return args[:1] == ["workspace"] and len(args) > 1 and re.split(r"[<>]", args[1])[0] == "create"
 
 
 def _herdr(pol, role, toks, ctx):
@@ -369,7 +428,9 @@ def _herdr(pol, role, toks, ctx):
                         f"要放棄 issue 請用 python3 -I {_tool('use/lead_run.py')} --config <設定檔> --issue <n> --slug <slug> --ws <ws> --cwd <cwd> --abandon \"<原因>\"，"
                         "它會記錄原因並整組關閉（只允許 PR 已關閉未合併或尚無 PR）")
     own_ids = set(ctx.get("herdr_ids") or ())
-    no_return = _no_coordinator_message(toks, issue, own_ids)
+    import herdr_space
+    code = herdr_space.code_for(ctx.get("ws"))
+    no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
     own = foreign = 0
@@ -378,11 +439,11 @@ def _herdr(pol, role, toks, ctx):
             foreign += 1
             continue
         t = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
-        m = _HERDR_NAME.match(t)
+        target_issue = _herdr_issue(t, code)
         if _HERDR_ID.match(t):
             ok = t in own_ids
-        elif m:
-            ok = int(m.group(1)) == int(issue)
+        elif target_issue is not None:
+            ok = target_issue == int(issue)
         else:
             continue
         own, foreign = own + ok, foreign + (not ok)
@@ -593,6 +654,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    if creates_space(htoks):
+        return "deny", SPACE_CONSENT
     interactive = _interactive_git(htoks)
     if interactive:
         return "deny", interactive

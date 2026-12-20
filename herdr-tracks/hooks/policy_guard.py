@@ -8,7 +8,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
-from policy import _canon_tokens, _mask_data, _split
+from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
     "-c", "-C", "--git-dir", "--work-tree", "--namespace",
@@ -142,7 +142,7 @@ def _unwrap(words):
     return words
 
 
-def _substitutions(command, start=0, end=None, depth=0):
+def _substitutions(command, start=0, end=None, depth=0, *, split_groups=False):
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("命令替換層數超過檢查上限")
     quote = None
@@ -159,7 +159,7 @@ def _substitutions(command, start=0, end=None, depth=0):
         if quote != "'" and (char == "`" or command.startswith("$(", i)):
             closer = "`" if char == "`" else ")"
             offset = 1 if char == "`" else 2
-            body, children, i = _substitutions(command, i + offset, closer, depth + 1)
+            body, children, i = _substitutions(command, i + offset, closer, depth + 1, split_groups=split_groups)
             nested.extend(children)
             nested.append(body)
             outer.append("__substitution__")
@@ -170,7 +170,9 @@ def _substitutions(command, start=0, end=None, depth=0):
             elif char in "(){}" and (
                 char in "()" or (i == 0 or command[i - 1] in " \t\n;|&")
             ):
-                raise ValueError("含不支援的 Shell 群組語法")
+                if not split_groups:
+                    raise ValueError("含不支援的 Shell 群組語法")
+                char = ";"
         elif char == quote:
             quote = None
         outer.append(char)
@@ -192,16 +194,18 @@ def _pr_args(args):
     return args
 
 
-def _decide(command, depth):
+def _decide(command, depth, *, space_only=False):
+    if mentions_space_creation(command):
+        return "deny", SPACE_CONSENT
     if depth > MAX_SHELL_DEPTH:
         return "deny", "Shell 指令巢狀層數超過檢查上限"
     try:
-        outer, nested, _ = _substitutions(_mask_data(command))
+        outer, nested, _ = _substitutions(_mask_data(command), split_groups=space_only)
     except ValueError as error:
         return "deny", str(error)
     for body in nested:
-        verdict, reason = _decide(body, depth + 1)
-        if verdict == "deny":
+        verdict, reason = _decide(body, depth + 1, space_only=space_only)
+        if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
             return verdict, reason
     for segment in _split(outer):
         words = _canon_tokens(segment)
@@ -210,21 +214,17 @@ def _decide(command, depth):
         words = _unwrap(words)
         if not words:
             continue
-        if "$" in words[0] or "__substitution__" in words[0]:
+        if not space_only and ("$" in words[0] or "__substitution__" in words[0]):
             return "deny", "無法解析指令名稱的 Shell 展開"
-        if words[0] == "eval":
-            verdict, reason = _decide(" ".join(words[1:]), depth + 1)
-            if verdict == "deny":
+        if creates_space(words):
+            return "deny", SPACE_CONSENT
+        inner = " ".join(words[1:]) if words[0] == "eval" else shell_command(words)
+        if inner:
+            verdict, reason = _decide(inner, depth + 1, space_only=space_only)
+            if verdict == "deny" and (not space_only or reason == SPACE_CONSENT):
                 return verdict, reason
-        if os.path.basename(words[0]) in {"bash", "sh", "zsh", "dash"}:
-            for i, option in enumerate(words[1:], start=1):
-                if option == "--" or not option.startswith("-"):
-                    break
-                if not option.startswith("--") and "c" in option[1:] and i + 1 < len(words):
-                    verdict, reason = _decide(words[i + 1], depth + 1)
-                    if verdict == "deny":
-                        return verdict, reason
-                    break
+        if space_only:
+            continue
         if words[0] == "gh" and words[1:2] == ["pr"]:
             args = _pr_args(words[2:])
             if args[:1] == ["merge"] and any(
@@ -250,9 +250,13 @@ def decide(command):
     return _decide(command, 0)
 
 
+def space_denial(command):
+    if _decide(command, 0, space_only=True) == ("deny", SPACE_CONSENT):
+        return SPACE_CONSENT
+    return None
+
+
 def main():
-    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
-        return 0
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -263,8 +267,10 @@ def main():
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0
-    verdict, reason = decide(command)
-    if verdict == "deny":
+    reason = space_denial(command)
+    if not reason and os.environ.get("HERDR_TRACKS_AGENT") == "1":
+        _, reason = decide(command)
+    if reason:
         print("已擋下：" + reason, file=sys.stderr)
         return 2
     return 0

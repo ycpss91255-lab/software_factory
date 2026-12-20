@@ -4,6 +4,8 @@
 
 ## 派工用的 herdr space
 
+建立 space 需使用者同意（#690）。請使用者在 init tab 的互動終端機親自回答。agent 不得代答、送入預填答案或執行 `herdr workspace create`。偵測到 agent 環境（如 `HERDR_TRACKS_AGENT`、`CLAUDECODE`、`CODEX_THREAD_ID`）、非終端機輸入或 Linux 的 `script` 包裝時，init 不建立 space，並提示使用者回到 init tab。
+
 互動式 init 列出現有 space。按 Enter 採用工作區同名的 `<name>_ws`，也可輸入其他名稱。名稱不存在時，只有同意建立並在最後確認套用，才會建立 space 並把名稱存到 `<ws>/.herdr-tracks/settings/herdr_space.json`。同名多筆時請先改名或選用其他唯一名稱。
 
 略過這題仍可沿用原有派工方式，use 預檢會列出警告。已儲存的名稱查無唯一對應時會停止派工。請使用者恢復唯一的同名 space，或由使用者將原設定檔移到備份位置後重跑互動式 init 重新選擇。

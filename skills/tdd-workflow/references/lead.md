@@ -89,7 +89,13 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 由 lead 程式判定（`round_restart.reusable_verdict`／`verdict_trusted`／`record_verdict`／`decision_key`、`Runner._pick_round`）。
 - **缺 head 不沿用：** 與 `same_target` 一致，上一輪記錄沒有 `head`、或沿用來源（`reused_from` 一路往回）有缺 head 的輪次，一律不沿用、開新一輪；patch-id 相同也一樣（修正前的記錄可能已被改寫）。
 - **既有輪次不可變：** `record_verdict` 只寫當輪；該輪已有結果只能寫入完全相同的內容，開輪時寫下的 PR、head、patch-id、決定不得改值，違反丟 `RoundImmutable`（不寫入，`verify` 上報）。
-- **新決定開新一輪：** `--decision` 記下的 owner 決定（`[decision:owner-<hash>]`）以內容雜湊記入輪次；雜湊不同，同一個 head 也開新一輪審查，同一組決定重跑不重開。lead 自己記錄的決定不算。
+- **新決定開新一輪：** `--decision` 記下的 owner 或 coordinator 決定以內容雜湊記入輪次。一般情況下，雜湊不同，同一個 head 也開新一輪審查，同一組決定重跑不重開。lead 自己記錄的決定不算。
+- **閘門或審查達上限後（#714）**，上報時保存 PR 編號、決定雜湊與最後回饋。請先用 `coordinator.py decide` 在 issue 記錄帶有 `--kind` 的決定，再重跑 lead。若要用 `--decision` 轉述，決定者與文字要和原留言一致，才能沿用原標記。只轉述一般文字會產生無類型留言。
+  - 重跑時讀取最新可信的 owner 或 coordinator 決定。新決定須有唯一一行 `類型：return` 或 `類型：approve`。缺少、重複或其他類型都停止上報，不沿用舊決定的類型。
+  - `return` 以派工前的 PR head 為準，先交給寫測試的 tester，再交給 builder。未啟用紅燈鏈路時直接派 builder。兩者都收到決定全文與最後回饋。中斷時接續未完成的修正。builder 回報完成後，head 未變就停止，同一決定不重派。之後推送新 head 可直接進入閘門與審查流程，另給新的 `return` 則再派一次修正。
+  - 修正期間若寫測試受阻或兩次 `tests_wrong` 後上報，仍先檢查最新決定的類型。新的 `return` 會開一輪寫測試，解除 `tests_wrong_hold` 時一併交付 builder 指出的測試缺口。
+  - `approve` 取消待續的寫測試與修正工作，解除 `tests_wrong_hold`，直接檢查閘門。閘門通過後可重審同一個 head。
+  - builder 證據不齊而再次上報時，保留修正前的 head，以證據缺口更新最後回饋。同一個 `return` 重跑時仍須確認 head 已變更才開審查。
 - **審查任務：** 有 owner 決定時附上決定全文與 PR 最新 5 則留言，讓 reviewer 判斷不改程式碼的處理；這份內容在開輪時記入狀態檔，重跑接續同一輪時沿用（任務 hash 不變）。
 
 ## 啟動（全部用 herdr）
@@ -192,7 +198,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 - builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
 - 驗收輪的 reviewer 與 tester 同時停在核准提示時，stdout 另帶 `approve_cmds`：每位停住的角色各一個指令（已含 `approve_cmd`），逐一全部執行再重跑。其他角色仍在工作時也一樣立即回報（#665）。lead_run 每次重跑都先查過每一位角色，tester 等後面的角色不會被前一位反覆卡住而無人處理（approvals 接線由測試強制，#422）。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3 依「上報」處理：重大清單交給人（`ready-for-human`）；信任資料夾等下層 pane 需要人介入的提示屬規則或工具缺陷，以 `needs-coordinator` 上報（`session_message.py --type needs-coordinator`），不請使用者操作下層 pane（#380）。
-- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `.herdr-tracks/app/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、開 PR 用 `open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>`（#563）、reviewer 與驗收 tester 重跑紅綠用 `accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <SHA>]`（#572）、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），全套測試照原樣跑 `python3 -I -m unittest discover -s <測試目錄> [-q]`；隱藏警告的測試變體、builder 的 `accept.py --pr`、reviewer 與 tester 自拼快照重跑紅綠（`mktemp`、`git worktree add`、`git archive`）、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
+- 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `.herdr-tracks/app/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、開 PR 用 `open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>`（#563）、reviewer 與驗收 tester 重跑紅綠用 `accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <SHA>]`（#572）、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），開發時只跑相關測試，收尾由最終驗證者使用 `full_suite.py --pr <編號> --head <SHA> --worktree <工作樹> --config <設定檔>` 或由 CI 寫入 `full-suite` 提交狀態；隱藏警告的測試變體、builder 的 `accept.py --pr`、reviewer 與 tester 自拼快照重跑紅綠（`mktemp`、`git worktree add`、`git archive`）、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - 指令中的長字詞（#547）：任務共同規則與交派訊息提醒 agent 避免超過換行寬度的單一字詞（gh api 改用 `-f`／`-F` 或環境變數）；仍被硬切時 approvals 先暫時加寬 pane 重讀（見 `boundaries.md`「核准提示與按鍵」），讀不出完整指令才上報。
 - codex 檔案編輯提示（#346）：寫入路徑全部位於本 issue 的 worktree 或 <box> 才放行（選 1，不選 don't ask again）；任一路徑在外、`..` 跳出、符號連結指向外部或無法解析一律拒絕（送 `esc`）。提示辨識與 `lead_run.py` 的 blocked 歸類共用 `use/approval_prompt.py`，lead 拿到 `approve_cmd` 的畫面 approvals 一定認得。Destination 路徑折行時，不以 `/` 開頭的續行接回前一段；以 `/` 開頭的續行只在接回後完全等於問句上方「• Added／Edited／Deleted <路徑> (+N -M)」標頭列出的路徑時才接回（#523），沒有佐證就當成另一個路徑（寧可誤拒，不把工作區外的第二個路徑接成工作區內路徑）。
 - 多檔編輯提示（#553）：codex 一次寫多個檔案時，編輯提示的每個 `Destination:` 行各算一個寫入路徑（路徑在同行、下一行或折行皆同），各自判定；agent 一次寫自己本輪的留言檔與結果檔會放行，夾帶其他檔案仍以 role 拒絕。

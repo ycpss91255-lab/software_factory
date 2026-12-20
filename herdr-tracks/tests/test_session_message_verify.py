@@ -6,6 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from test_session_message import BASE_CFG, CMT, _paths, session_message
+from test_ws_code_names import configure_code
 import lead_io
 
 
@@ -28,6 +29,33 @@ class ForgeRead:
 
 
 class VerifyTest(unittest.TestCase):
+    def test_workspace_recipients_round_trip_with_old_config_name(self):
+        ws = _paths.tmpdir()
+        configure_code(ws, "sf")
+        cfg = os.path.join(ws, "config.toml")
+        with open(cfg, "w", encoding="utf-8") as config:
+            config.write(BASE_CFG % '[coordinator]\nname="main"\n')
+        for kind, recipient in (("needs-info", "sf-coordinator"), ("cross-issue", "sf-i9-lead")):
+            with self.subTest(kind=kind):
+                with redirect_stdout(io.StringIO()) as buf:
+                    rc = session_message.main(["--config", cfg, "--issue", "7", "--type", kind,
+                                               "--to", recipient, "--comment-url", CMT])
+                self.assertEqual(rc, 0, buf.getvalue())
+                payload, line = buf.getvalue().splitlines()
+                self.assertEqual(json.loads(payload), {"to": recipient, "message": line})
+                self.assertEqual(line, f"{kind} #7 {CMT}")
+                for target in (recipient.replace("sf-", "base-"), "main", recipient):
+                    with self.subTest(target=target), redirect_stdout(io.StringIO()) as result:
+                        rc = session_message.main(["verify", "--config", cfg, "--to", target,
+                                                   "--message", line], io=ForgeRead())
+                        data = json.loads(result.getvalue())
+                        if target == recipient:
+                            self.assertEqual(rc, 0, data)
+                            self.assertEqual(data, {"type": kind, "issue": 7, "comment_url": CMT})
+                        else:
+                            self.assertEqual(rc, 1, data)
+                            self.assertIn("error", data)
+
     def verify(self, message, recipient="main", forge=None, *, real_reader=False):
         cfg = os.path.join(_paths.tmpdir(), "config.toml")
         with open(cfg, "w", encoding="utf-8") as config:

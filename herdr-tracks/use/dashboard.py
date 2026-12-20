@@ -13,6 +13,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coordinator  # noqa: E402
 import stuck  # noqa: E402
+import herdr_space  # noqa: E402
 
 DEFAULT_INTERVAL = 30
 RESOURCE_INTERVAL = 60
@@ -117,7 +118,7 @@ def notify(events, run, box, desktop=True, which=shutil.which):
             desktop_notify(m, run, which)
 
 
-def list_agents(run, machine=None):
+def list_agents(run, machine=None, code=None):
     try:
         rc, out = run((["--machine", machine] if machine else []) + ["agent", "list"])
         listed = json.loads(out)["result"]["agents"] if rc == 0 else None
@@ -128,7 +129,9 @@ def list_agents(run, machine=None):
     by = {}
     for a in listed:
         name = a.get("name") or ""
-        head = name.split("-", 1)[0]
+        if code and not name.startswith(code + "-"):
+            continue
+        head = (name[len(code) + 1:] if code else name).split("-", 1)[0]
         if head[:1] == "i" and head[1:].isdigit() and "-" in name:
             by.setdefault(int(head[1:]), []).append((stuck.role_of(name), a.get("agent_status") or "unknown"))
     return by
@@ -149,7 +152,7 @@ def lead_rounds(box, n):
 
 def result_files(box, n):
     out = []
-    for p in glob.glob(os.path.join(box, f"i{n}-*.result.json")) if box else []:
+    for p in glob.glob(os.path.join(box, herdr_space.prefix(herdr_space.box_code(box), n) + "*.result.json")) if box else []:
         try:
             s = os.stat(p)
         except OSError:
@@ -424,7 +427,7 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, lim=None, deskto
         if isinstance(probes.get(str(n)), dict):
             row["probe"] = probes[str(n)]
         try:
-            if co.refresh(n, g, machine, t, now, forge=forge) == "unknown":
+            if co.refresh(n, g, machine, t, now, forge=forge, box=box) == "unknown":
                 unobserved.add(n)
         except Exception:  # noqa: BLE001
             unobserved.add(n)
@@ -438,7 +441,7 @@ def tick(state_path, run, now, box=None, ws=None, machine=None, lim=None, deskto
                 unobserved.add(n)
         if isinstance(row.get("probe"), dict):
             probes[str(n)] = row["probe"]
-    by = list_agents(g, machine)
+    by = list_agents(g, machine, herdr_space.code_for(ws) or herdr_space.box_code(box))
     rows = []
     for n in sorted(t.rows):
         row = t.rows[n]

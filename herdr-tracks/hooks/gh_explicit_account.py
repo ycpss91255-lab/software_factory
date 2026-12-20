@@ -4,6 +4,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from policy_guard import space_denial
+
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
         "codespace|org|status|browse|alias|extension|ssh-key|gpg-key")
 CALL = re.compile(rf"(?:^|[\s;&|(`]|\$\()gh\s+(?:{SUBS})\b")
@@ -45,29 +48,39 @@ def agy_deny(reason):
     return 0
 
 
+def denial(cmd):
+    reason = space_denial(cmd)
+    if reason:
+        return "已擋下：" + reason
+    if os.environ.get("HERDR_TRACKS_AGENT") == "1" and blocked(cmd):
+        return MESSAGE
+    return None
+
+
 def agy_main():
-    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
-        return 0
     try:
         cmd = agy_command(json.load(sys.stdin))
-        return agy_deny(MESSAGE) if blocked(cmd) else 0
+        reason = denial(cmd)
+        return agy_deny(reason) if reason else 0
     except Exception as e:
+        if os.environ.get("HERDR_TRACKS_AGENT") != "1":
+            return 0
         return agy_deny(AGY_FAIL.format(why=f"{type(e).__name__}: {e}"))
 
 
 def main():
-    if os.environ.get("HERDR_TRACKS_AGENT") != "1":
-        return 0
     try:
         data = json.load(sys.stdin)
     except ValueError:
         return 0
     if not isinstance(data, dict) or data.get("tool_name") != "Bash":
         return 0
-    cmd = (data.get("tool_input") or {}).get("command")
-    if not isinstance(cmd, str) or not blocked(cmd):
+    args = data.get("tool_input")
+    cmd = args.get("command") if isinstance(args, dict) else None
+    reason = denial(cmd) if isinstance(cmd, str) else None
+    if not reason:
         return 0
-    print(MESSAGE, file=sys.stderr)
+    print(reason, file=sys.stderr)
     return 2
 
 

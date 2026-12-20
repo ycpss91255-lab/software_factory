@@ -668,7 +668,7 @@ def ensure_agent(a):
             raise RuntimeError(f"無法由 agent 名稱 {a.name!r} 判斷版面角色；請用 --role 指定（{', '.join(team_layout.ROLES)}）")
         got = team_layout.ensure_slot(a.tab, role, getattr(a, "box", None) or default_box(None),
                                       instance=getattr(a, "instance", None) or 1, workspace=a.workspace,
-                                      machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)))
+                                      machine=MACHINE, cwd=a.cwd, research=bool(getattr(a, "research", False)), agent_name=a.name)
         pane, new_pane = got["pane_id"], bool(got.get("created"))
     else:
         target, direction = pick_pane(a.split_in)

@@ -36,6 +36,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 import herdr_drive  # noqa: E402
+import herdr_space  # noqa: E402
+import team_layout  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402,F401
 import policy  # noqa: E402
 import report  # noqa: E402
@@ -313,10 +315,22 @@ def _log(path, entry):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _pane_of(herdr, agent):
+def _pane_of(herdr, agent, box=None, issue=None, ws=None):
+    code = herdr_space.code_for(ws) or herdr_space.box_code(box)
+    if code:
+        box = box or os.path.join(ws, ".box")
+        match = re.fullmatch(rf"{code}-i([0-9]+)-([a-z-]+?)(?:-r([0-9]+))?", agent)
+        if not match or (issue is not None and str(issue) != match[1]):
+            return None
+        issue = int(match[1])
+        slot = team_layout.role_of_agent(agent)
+        if match[2] == "test-writer":
+            slot = team_layout.slot_key("tester", int(match[3] or 1) + 1)
+        if not slot:
+            return None
     r = herdr("agent", "list")
     for a in (r.get("result") or {}).get("agents", []):
-        if a.get("name") == agent:
+        if a.get("name") == agent and (not code or team_layout.registered(box, issue, a, slot)):
             return a.get("pane_id")
     return None
 
@@ -392,7 +406,7 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
 
 
 def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
-    pane = _pane_of(herdr, agent)
+    pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
     prompt = parse_prompt(_read_screen(herdr, pane))
@@ -429,7 +443,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
 
 
 def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
-    pane = _pane_of(herdr, agent)
+    box = os.path.dirname(audit_file) if audit_file else None
+    pane = _pane_of(herdr, agent, box)
     if not pane:
         return None
     prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))

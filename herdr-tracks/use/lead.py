@@ -12,6 +12,7 @@ import lead_io  # noqa: E402
 import report  # noqa: E402
 import seams  # noqa: E402
 import team_layout  # noqa: E402
+import herdr_space  # noqa: E402
 import tool_paths  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,10 +36,12 @@ NO_RETURN = ("完成資訊只寫到 forge（最終交接留言），不通知 co
 
 
 def notify_text(coordinator):
+    lead_pattern = (coordinator.removesuffix("-coordinator") + "-i<m>-lead"
+                    if coordinator and coordinator.endswith("-coordinator") else "i<m>-claude-lead")
     who = f"coordinator session `{coordinator}`" if coordinator else "coordinator session（名稱見設定檔 [coordinator] name）"
     return (f"lead_run 上報（結束碼 2 或 3）時，stdout 在結果 JSON 之後多一行固定格式 `<標籤> #<n> <留言連結>`："
             f"以 SendMessage 把這一行原樣送給 {who}，不加任何其他內容；done 不送，沒有這一行也不送。"
-            f"其他要給 coordinator 或其他 issue lead（i<m>-claude-lead）的訊息，一律先以 "
+            f"其他要給 coordinator 或其他 issue lead（{lead_pattern}）的訊息，一律先以 "
             f"python3 -I {tool_paths.ws_tool('use/session_message.py')}（相對於 <ws> 的安裝位置，同 references/lead.md；不寫絕對路徑以免帶出家目錄）記錄在 issue 並組出固定格式一行，再以 SendMessage 原樣送出。")
 
 
@@ -60,6 +63,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
                 f"處理後以相同指令重跑即可接續，不會重複交派；"
                 f"2 或 3 = 已完成上報，送出 session message 後結束；1 = 參數或設定錯誤，回報給使用者；"
                 f"6 = use 預檢未過（init 未完成，沒有啟動任何 agent）：把 stdout 的缺項與修正指令回報給使用者，由使用者執行 init，結束；"
+                f"8 = herdr 名稱衝突或查詢失敗，停止派工並回報衝突資訊。"
                 f"7 = 沙箱預檢擋下（沒有啟動任何 agent）：把 stdout JSON 的 report 欄位（blocked #<n> <issue 連結>）以 session message 原樣送給 coordinator，結束。"
                 f"不要自己審查內容或繞過這個指令。"
                 f"{notify}{NO_RETURN}")
@@ -92,15 +96,20 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
     coordinator = roles.require_coordinator(coordinator)
     cwd = require_ws_cwd(cwd)
     herdr = herdr or herdr_drive.herdr
-    name = lead_name(issue)
+    code = herdr_space.code_for(cwd)
+    name = herdr_space.agent_name(code, issue, "lead") if code else lead_name(issue)
     def run(argv):
         try:
             return 0, json.dumps(herdr(*argv))
         except RuntimeError as e:
             return 1, str(e)
-    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(None), workspace=workspace,
+    got = team_layout.ensure_slot(tab_label(issue), "lead", box or herdr_drive.default_box(cwd), workspace=workspace,
                                   cwd=cwd, run=run)
     pane = got["pane_id"]
+    if code and box and os.environ.get("HERDR_PANE_ID"):
+        table, _ = team_layout.load_table(box, issue)
+        table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
+        team_layout.save_table(box, issue, table)
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
@@ -143,7 +152,7 @@ def judge(result, failures, max_failures=MAX_FAILURES):
             act["binding"] = result["binding"]
         return act
     if failures >= max_failures:
-        return {"action": "escalate", "escalation": {
+        return {"action": "escalate", "cap_feedback": result.get("feedback", ""), "escalation": {
             "kind": "coordinator_decision",
             "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}；最後的回饋：{result.get('feedback', '')}"}}
     return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
@@ -207,6 +216,8 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     while True:
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
+        if "cap_feedback" in act:
+            _hook(io, "record_cap", None, act["cap_feedback"])
         if act["action"] == "return":
             before = _hook(io, "fix_rounds", None, issue)
             io.fix(issue, act["feedback"])
@@ -347,9 +358,9 @@ def _keep_original(issue, io, original, error):
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
 
-def _escalate(issue, io, escalation):
+def _escalate(issue, io, escalation, *, url=None):
     incomplete = []
-    url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+    url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
     e = _redacted(original)
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"

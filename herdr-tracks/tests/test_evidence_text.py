@@ -25,6 +25,10 @@ class PythonRunnerTextTest(unittest.TestCase):
         self.assertNotIn("## Red evidence", t)
         self.assertNotIn("## Green evidence", t)
 
+    def test_builder_task_allows_all_red_commits_before_implementation(self):
+        for line in self.r.build_task().splitlines():
+            self.assertNotIn("不先寫完所有測試再寫實作", line)
+
     def test_fix_rounds_add_commits_and_comment_the_table(self):
         t = self.r.build_task("1. [major] 壞了")
         self.assertIn("新增 commit", t)

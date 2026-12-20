@@ -113,6 +113,28 @@ class PathTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_unrestricted_roles_can_list_but_cannot_create_workspaces(self):
+        for role in ("coordinator", "admin"):
+            with self.subTest(role=role):
+                self.assertEqual(self.d("herdr workspace list", role), "allow")
+                self.assertEqual(self.d("herdr workspace create --label demo", role), "deny")
+
+    def test_unrestricted_roles_need_user_consent_for_wrapped_workspace_creation(self):
+        commands = (
+            """herdr 'workspace' "create" --label demo""",
+            "bash -c 'herdr workspace create --label demo'",
+            "herdr --machine m workspace create --label demo",
+            "printf 'y\\n' | herdr workspace create --label demo",
+            "printf 'y\\n' | script -qec 'herdr workspace create --label demo' /dev/null",
+            "printf 'y\\n' | script -qec'herdr workspace create --label demo' /dev/null",
+        )
+        for role in ("coordinator", "admin"):
+            for command in commands:
+                with self.subTest(role=role, command=command):
+                    verdict, reason = policy.decide_command(P(), role, command, CTX)
+                    self.assertEqual(verdict, "deny", reason)
+                    self.assertRegex(reason, r"(?i)space.*(使用者同意|user consent)")
+
     def d(self, cmd, role="builder", **kw):
         return policy.decide_command(P(), role, cmd, CTX, **kw)[0]
 

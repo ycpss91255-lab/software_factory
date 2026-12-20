@@ -43,6 +43,14 @@ def blocks(body):
     return _BLOCK.findall(body or "")
 
 
+def before_block(body, raw):
+    start = None
+    for match in _BLOCK.finditer(body):
+        if match.group(1) == raw:
+            start = match.start()
+    return body[:start] if start is not None else ""
+
+
 def check_raw(raw):
     try:
         data = json.loads(raw)
