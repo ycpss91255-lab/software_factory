@@ -58,6 +58,17 @@ class LookupTest(unittest.TestCase):
         result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
         self.assertIn("#59:3", self.wheres(result))
 
+    def test_open_issue_dated_decision_items(self):
+        for dated, inline in (("（2026-11-26）", "（已決定，推翻先前決議）"), ("(2026-11-26)", "(已決定，推翻先前決議)")):
+            with self.subTest(dated=dated):
+                body = ("## 包含內容\n"
+                        "| merge | CI，完整測試 | 必要檢查 |\n"
+                        f"6. **release 的重型檢查{inline}**\n"
+                        "## 待討論\n"
+                        f"- 已決定{dated}：release 加跑系統整合測試\n")
+                result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
+                self.assertIn("#59:2", self.wheres(result))
+
     def assert_decision_comment_hit(self, marker):
         for prefix in ("", "議題背景\n\n"):
             with self.subTest(marker=marker, prefix=prefix):
