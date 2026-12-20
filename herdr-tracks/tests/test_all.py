@@ -39,3 +39,12 @@ class TestAll(unittest.TestCase):
         summaries = re.findall(r"^Ran (\d+) tests? in ", result.stderr, re.M)
         if summaries:
             self.assertEqual(summaries[-1], "3", result.stderr)
+
+    def test_failure_in_either_suite(self):
+        for failing in self.suites:
+            with self.subTest(failing=failing.parent.name):
+                for suite in self.suites:
+                    self.fixture(suite, suite != failing)
+                result = self.run_script()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("tests=2", result.stdout.splitlines())
