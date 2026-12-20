@@ -61,6 +61,14 @@ class PremiseGateTest(unittest.TestCase):
         self.assertEqual(status(res, "red_by_test_writer"), "pass")
 
 
+    def test_premise_requires_a_reason_in_the_body(self):
+        for body in ("", "原因：  "):
+            with self.subTest(body=body):
+                change = dict(premise(), body=body)
+                res = pr_gates.evaluate(snap([red(), green(), change]), CFG)
+                self.assertEqual(status(res, "commit_messages"), "fail")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
