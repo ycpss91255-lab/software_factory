@@ -124,6 +124,11 @@ class RepairIssueTest(unittest.TestCase):
             with self.subTest(cause=cause, example=example):
                 self.assertEqual(self.lint(cause, example), 1)
 
+    def test_bug_label_requires_repair_sections_for_feature(self):
+        self.assertEqual(self.lint(kind="feature", labels="priority"), 0)
+        self.assertEqual(self.lint(self.cause, self.example, kind="feature", labels="priority,bug"), 0)
+        self.assertEqual(self.lint(kind="feature", labels="priority,bug"), 1)
+
 
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
