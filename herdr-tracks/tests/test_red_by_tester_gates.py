@@ -35,6 +35,32 @@ def status(res, name):
     return next((r["status"] for r in res if r["name"] == name), "missing")
 
 
+def premise(author="tw-acct", path="tests/test_a.py", additions=1):
+    return {"sha": "c" * 40, "subject": "test(x): premise — 調整既有測試（#7）",
+            "body": "原因：舊介面已移除，對應案例不再適用。", "author_email": noreply(author),
+            "files": [{"path": path, "additions": additions, "deletions": 2}]}
+
+
+class PremiseGateTest(unittest.TestCase):
+    def test_writer_can_change_or_delete_tests_after_green_without_another_pair(self):
+        for change in (premise(), premise("tw-acct", "tests/test_old.py", 0)):
+            with self.subTest(files=change["files"]):
+                pr = snap([red(), green(), change])
+                pr["files"].extend(change["files"])
+                res = pr_gates.evaluate(pr, CFG)
+                for name in ("commit_chain", "commit_messages", "red_by_test_writer",
+                             "builder_no_red_test_change", "red_tests_only"):
+                    self.assertEqual(status(res, name), "pass", name)
+
+    def test_writer_can_submit_only_an_existing_test_deletion(self):
+        change = premise(additions=0)
+        pr = snap([change])
+        pr["files"] = change["files"]
+        res = pr_gates.evaluate(pr, CFG)
+        self.assertIn(status(res, "commit_chain"), ("pass", "skip"))
+        self.assertEqual(status(res, "red_by_test_writer"), "pass")
+
+
 class RedAuthorGateTest(unittest.TestCase):
     def test_red_by_test_writer_and_green_by_builder_passes(self):
         res = pr_gates.evaluate(snap([red(), green()]), CFG)
