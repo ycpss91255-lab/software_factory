@@ -292,15 +292,21 @@ def gate_builder_tests(pr, cfg):
     if not any(cfg.get("test_writer_accounts") or ()):
         return _res("builder_no_red_test_change", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
-    own = _own_commits(pr)
     locked = _red_locked(pr)
-    bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in own if cl.kind(_full(c)) not in cl.WRITER_KINDS
-                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename"))
-                  if p and (p in locked or (TEST_RX.search(p) and _existing_test_change(f)))}
-                 | {f"{c.get('sha', '')[:7]}:{p}" for c, p in _merge_red_touches(pr, locked)
-                    if p not in set(c.get("base_files") or ())})
+    bad = set()
+    for c in pr.get("commits", []):
+        if not is_merge(c) and cl.kind(_full(c)) in cl.WRITER_KINDS:
+            continue
+        inherited = set(c.get("base_files") or ()) if is_merge(c) else set()
+        for f in c.get("files", []):
+            paths = {f["path"], f.get("previous_filename")} - {None}
+            if paths <= inherited:
+                continue
+            for p in paths:
+                if p in locked or (TEST_RX.search(p) and _existing_test_change(f)):
+                    bad.add(f"{c.get('sha', '')[:7]}:{p}")
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
-                ("builder 修改了紅燈或既有測試檔：" + "、".join(bad)) if bad else "builder 未修改紅燈或既有測試檔")
+                ("builder 修改了紅燈或既有測試檔：" + "、".join(sorted(bad))) if bad else "builder 未修改紅燈或既有測試檔")
 
 
 def gate_red_tests_only(pr, cfg):
