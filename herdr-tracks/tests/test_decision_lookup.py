@@ -4,7 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
@@ -81,6 +81,15 @@ class LookupTest(unittest.TestCase):
     def test_user_supplement_comment(self):
         self.assert_decision_comment_hit("補充（使用者決定）")
         self.assert_decision_comment_hit("補充(使用者決定)")
+
+    def test_target_repo_agents_clause(self):
+        with tempfile.TemporaryDirectory() as repo:
+            with open(os.path.join(repo, "AGENTS.md"), "w", encoding="utf-8") as f:
+                f.write("# 合併規範\n- 發版分支須雙人複核\n")
+            with chdir(repo):
+                result = decisions.lookup(["雙人複核"], self.refs, [])
+            hits = [h["text"] for h in result["hits"] if "AGENTS.md" in h["where"]]
+            self.assertIn("- 發版分支須雙人複核", hits)
 
     def test_dropping_a_source_loses_its_hit(self):
         self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
