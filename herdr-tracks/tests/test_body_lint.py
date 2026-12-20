@@ -109,6 +109,10 @@ class RepairIssueTest(unittest.TestCase):
         self.assertEqual(self.lint(self.example), 1)
 
 
+    def test_repair_requires_minimal_example(self):
+        self.assertEqual(self.lint(self.cause), 1)
+
+
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
         self.assertEqual(body_lint.check_pr(PR), [])
