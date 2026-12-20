@@ -173,6 +173,14 @@ class RepairIssueTest(unittest.TestCase):
             with self.subTest(cause=cause, example=example):
                 self.assertEqual(self.lint(cause, example), 1)
 
+    def test_repair_rejects_english_numeric_fields_as_file_references(self):
+        for cause, example in [
+            ("## Root cause\ntimeout:30", self.example),
+            (self.cause, "## 最小範例\nexit code:1"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
     def test_repair_rejects_reworded_headings_without_evidence(self):
         for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
             with self.subTest(heading=heading):
