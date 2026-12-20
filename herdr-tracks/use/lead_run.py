@@ -1072,12 +1072,16 @@ class Runner:
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
-        base = round_restart.read_state(self.box, self.n).get("writer_base")
+        state = round_restart.read_state(self.box, self.n)
+        base = state.get("writer_base")
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
         if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
-            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+            previous = state.get("writer_feedback")
+            context = f"\n前次回報：{previous}" if previous and previous != why else ""
+            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
+                       + lead.root_cause_report(why) + context,
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
