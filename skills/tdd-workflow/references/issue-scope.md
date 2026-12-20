@@ -10,6 +10,8 @@
 
 `gates/body_lint.py` 在建立 issue 與 lead 啟動前強制檢查每條 seam 的介面欄，遇到 `tests/` 目錄或 `test_*.py` 就拒絕。「內容」裡辨識出的路徑全是測試時，必須有上述核准紀錄。路徑比對不分大小寫。判斷修改對象時排除核准欄與網址，無副檔名的產品路徑須含斜線與英文字母。閘門只驗連結格式，reviewer 須確認實際修改對象、留言作者與核准內容。
 
+介面欄單獨填 `tests` 也算指向測試目錄。若 `unittest`、`pytest` 或 `discover` 的參數指向測試目錄或測試模組，例如 `pytest -q tests` 或 `python3 -m unittest tests.test_scan`，請改填被測產品的路徑或指令。產品介面的敘述仍可提及 tests 數量。
+
 ## 夠小（直接啟動 workflow）
 
 同時符合：
