@@ -53,6 +53,11 @@ class LookupTest(unittest.TestCase):
         self.assertFalse([x for x in w if x.startswith("#300")])
         self.assertNotIn("https://github.com/o/r/issues/301#issuecomment-2", w)
 
+    def test_open_issue_grading_table(self):
+        body = "## 包含內容\n1. **分級表**\n| merge | CI，完整測試 |\n已決定：保留必要檢查"
+        result = decisions.lookup(["完整測試", "測試分級"], self.refs, [issue(59, "OPEN", body)])
+        self.assertIn("#59:3", self.wheres(result))
+
     def test_dropping_a_source_loses_its_hit(self):
         self.assertNotIn("#226:2", self.wheres(decisions.lookup(["紅綠分開"], self.refs, [])))
         empty = tempfile.mkdtemp()
