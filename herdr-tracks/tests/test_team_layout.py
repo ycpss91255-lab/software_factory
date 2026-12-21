@@ -358,6 +358,50 @@ class MinRowsTest(Base):
 
 
 class IdempotentTest(Base):
+    def assert_reused(self, role, pane):
+        result = self.ens(role)
+        self.assertFalse(result["created"])
+        self.assertEqual(result["pane_id"], pane)
+        self.assertNotIn("未建立", "".join(result["warnings"]))
+
+    def test_narrow_tab_reuses_lead_and_builder(self):
+        self.fh = FakeHerdr(width=200, height=54)
+        panes = self.team(("builder",))
+        self.fh.w = 120
+        for role in ("lead", "builder"):
+            with self.subTest(role=role):
+                self.assert_reused(role, panes[role])
+
+    def test_narrow_tab_reuses_reviewer(self):
+        panes = self.team()
+        self.fh.w = 120
+        self.assert_reused("reviewer-spec", panes["reviewer-spec"])
+
+    def test_narrow_tab_reuses_builder_after_table_loss(self):
+        panes = self.team(("builder",))
+        self.fh.add_agent("i7-codex-builder", panes["builder"])
+        os.remove(tl.table_path(self.box, 7))
+        self.fh.w = 120
+        self.assert_reused("builder", panes["builder"])
+
+    def test_short_tab_reuses_reviewer_over_capacity(self):
+        panes = self.team()
+        self.fh.h = 32
+        self.assert_reused("reviewer-standards", panes["reviewer-standards"])
+
+    def test_narrow_tab_distinguishes_unadjustable_from_not_created(self):
+        self.fh = FakeHerdr(width=200, height=54)
+        panes = self.team(("builder",))
+        self.fh.w = 120
+        with self.assertRaises(tl.TeamLayoutError) as cm:
+            self.ens("tester")
+        self.assertIn("未建立", str(cm.exception))
+        result = self.ens("lead")
+        self.assertEqual(result["pane_id"], panes["lead"])
+        message = "".join(result["warnings"])
+        self.assertIn("既有位置無法調整", message)
+        self.assertNotIn("未建立", message)
+
     def test_same_role_twice_returns_same_pane_no_extra_split(self):
         self.ens("lead")
         a = self.ens("builder")
