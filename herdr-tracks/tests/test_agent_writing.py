@@ -25,3 +25,17 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(self.verdict(f"有新討論 {link}"), "allow")
         self.assertEqual(self.verdict(f"有新討論\n{link}"), "deny")
 
+
+class CommentTest(unittest.TestCase):
+    def assert_rejected(self, change):
+        for kind, result in (("handoff", "測試已通過。"), ("review", "審查通過。"), ("decision", "決定採用方案一。")):
+            with self.subTest(kind=kind):
+                good = result + "\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+                self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
+                self.assertEqual(body_lint.check_comment(good, kind), [])
+                self.assertTrue(body_lint.check_comment(change(good), kind))
+
+    def test_rejects_greeting(self):
+        for greeting in ("大家好！", "大家好!"):
+            self.assert_rejected(lambda body: greeting + body)
+
