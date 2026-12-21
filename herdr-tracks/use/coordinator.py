@@ -719,6 +719,7 @@ def watch_all(a, run, now, git, forge, readers):
     import stuck
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
+        limits["approval"] = 120
     except ValueError as e:
         _emit({"error": str(e)})
         return 1
