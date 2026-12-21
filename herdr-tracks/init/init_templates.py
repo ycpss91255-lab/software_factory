@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import subprocess
@@ -44,23 +45,61 @@ def template_files(src):
     return sorted(out)
 
 
-def classify(src, dest_root):
+RELEASE_HASHES = {
+    "ISSUE_TEMPLATE/01-feature.yml": [
+        "1b562d7da648a06634a6241033bbf8ddeac62b67b90c664fe80681702c03ac2d",
+        "835a68cf660f12c3deb2cebb2222bc9331e6b35c0ef07d809c0931ede854ab99"
+    ],
+    "ISSUE_TEMPLATE/02-bug.yml": [
+        "1dc6ff64d29f5c95c3bfe3d364a7f7a342320294fd919d2c3b7efeadb9566d27",
+        "0109577fb061722b72235e596094598e0357e11b4c4d3bbec215d667a26418ff",
+        "2df6171a61c8946b3e4e58c4f6c11d57aff5ff46492af791b3345d852b33e5aa"
+    ],
+    "ISSUE_TEMPLATE/03-research.yml": [
+        "875df44b2054fa1574e2a370c08644f5a0177abee803fe59507aa6fa408d475a",
+        "e813bdb34ea7bbc61958cfd509bfe9151130ac160e17b2ff36507fec24e10d30"
+    ],
+    "ISSUE_TEMPLATE/config.yml": [
+        "2edd0ffececc01863e2ca3b4c86e9b45a0d7e68963397ab7d9e2c9b345253532",
+        "b07ff5696886124a13d36a1c388e87006d59de2ddb685a335196b310557d2206",
+        "db72a97d377570da67fa810aa43cd5009beeb40e13d92aef84251a8663c4f6c7"
+    ],
+    "pull_request_template.md": [
+        "6021239738531c6c61627642f9a2d4e17c6ef944516ff7a848ef46e315086250"
+    ]
+}
+
+
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def classify(src, dest_root, installed=None):
     items = []
     for rel in template_files(src):
         with open(os.path.join(src, rel), encoding="utf-8") as f:
             want = f.read()
+        item = {"path": rel}
+        if installed is not None:
+            item["content"] = want
+        items.append(item)
         dest = os.path.join(dest_root, ".github", rel)
         if not os.path.exists(dest):
-            items.append({"path": rel, "status": "missing"})
+            item["status"] = "missing"
             continue
-        with open(dest, encoding="utf-8", errors="replace") as f:
+        with open(dest, encoding="utf-8", errors="surrogateescape",
+                  newline=None if installed is None else "") as f:
             have = f.read()
         if have == want:
-            items.append({"path": rel, "status": "identical"})
+            item["status"] = "identical"
+        elif installed is not None and digest(have) in (
+                [installed[rel]] if rel in installed else RELEASE_HASHES.get(rel, ())):
+            item["status"] = "upgrade"
         else:
+            have = have.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
             diff = "".join(difflib.unified_diff(have.splitlines(True), want.splitlines(True),
                                                 tr("templates.diff_target", path=rel), tr("templates.diff_template", path=rel)))
-            items.append({"path": rel, "status": "differs", "diff": diff})
+            item.update(status="differs", diff=diff)
     return items
 
 

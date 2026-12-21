@@ -71,26 +71,48 @@ def _diffs(files):
     return "\n".join(f["diff"].rstrip("\n") for f in files if f.get("diff"))
 
 
+def _template_plan(ctx):
+    path = os.path.join(ctx.ws, ".herdr-tracks", "template-hashes.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            installed = json.load(f)
+        if not isinstance(installed, dict):
+            raise ValueError(path)
+    except FileNotFoundError:
+        installed = {}
+    files = init_templates.classify(TEMPLATES, ctx.ws, installed)
+    hashes = {f["path"]: init_templates.digest(f["content"]) for f in files}
+    return files, path, installed, hashes
+
+
 def templates_check(ctx):
     gh = os.path.join(ctx.ws, ".github")
     try:
-        files = init_templates.classify(TEMPLATES, ctx.ws)
-    except OSError as e:
+        files, _, installed, hashes = _template_plan(ctx)
+    except (OSError, ValueError) as e:
         return init.Status("conflict", tr("items.tpl_unknown", error=e))
     if any(f["status"] == "differs" for f in files):
         return init.Status("conflict", tr("items.tpl_differs", gh=gh), _diffs(files))
+    if any(f["status"] == "upgrade" for f in files):
+        return init.Status("missing", tr("items.tpl_upgrade", gh=gh))
     n = sum(f["status"] == "missing" for f in files)
     if n:
         return init.Status("missing", tr("items.tpl_missing", n=n, gh=gh))
+    if installed != hashes:
+        return init.Status("missing", tr("items.tpl_record", gh=gh))
     return init.Status("done", tr("items.tpl_done", gh=gh))
 
 
 def templates_apply(ctx):
-    for f in init_templates.classify(TEMPLATES, ctx.ws):
-        if f["status"] != "missing":
+    files, path, _, hashes = _template_plan(ctx)
+    if any(f["status"] == "differs" for f in files):
+        return
+    for f in files:
+        if f["status"] == "identical":
             continue
-        with open(os.path.join(TEMPLATES, f["path"]), encoding="utf-8") as fh:
-            ctx.write_text(os.path.join(ctx.ws, ".github", f["path"]), fh.read())
+        ctx.write_text(os.path.join(ctx.ws, ".github", f["path"]), f["content"],
+                       overwrite=f["status"] == "upgrade")
+    ctx.write_text(path, json.dumps(hashes, indent=2) + "\n", overwrite=True)
 
 
 def core_items():
