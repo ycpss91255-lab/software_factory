@@ -22,9 +22,17 @@ def S():
 class FakeHerdr:
     def __init__(self, screens, list_rc=0):
         self.screens, self.list_rc, self.calls = dict(screens), list_rc, []
+        self.statuses = {}
 
     def agents(self):
-        return [{"name": name, "pane_id": f"p-{name}", "tab_id": "t7", "agent_status": "working"} for name in self.screens]
+        agents = []
+        for name, screen in self.screens.items():
+            agent = {"name": name, "pane_id": f"p-{name}", "tab_id": "t7"}
+            status = self.statuses.get(name, "blocked" if APPROVAL in screen else "working")
+            if status is not None:
+                agent["agent_status"] = status
+            agents.append(agent)
+        return agents
 
     def __call__(self, argv):
         argv = list(argv)
