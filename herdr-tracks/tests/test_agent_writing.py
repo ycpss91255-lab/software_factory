@@ -38,6 +38,17 @@ class RolePromptTest(unittest.TestCase):
                     self.assertEqual(self.verdict(message, role), expected)
 
 
+class PromptBypassTest(unittest.TestCase):
+    verdict = PromptTest.verdict
+
+    def test_link_must_be_inside_the_message(self):
+        link = "https://github.com/org/repo/issues/707"
+        self.assertEqual(self.verdict(f"有新討論 {link}"), "allow")
+        cmd = f"herdr agent prompt i707-claude-lead '有新討論' # {link}"
+        ctx = {"ws": "/w", "worktree": "/w/worktree/707/x", "box": "/w/.box", "issue": "707"}
+        self.assertNotEqual(policy.decide_command(policy.load(), "builder", cmd, ctx, ctx["worktree"])[0], "allow")
+
+
 class CommentTest(unittest.TestCase):
     def assert_rejected(self, change):
         for kind, result in (("handoff", "測試已通過。"), ("review", "審查通過。"), ("decision", "決定採用方案一。")):
