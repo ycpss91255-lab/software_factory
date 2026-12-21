@@ -1,0 +1,73 @@
+import json
+import unittest
+from pathlib import Path
+
+import _paths
+import policy
+from test_lead_run import GOOD_BUILD, make, ok
+from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names
+
+CATEGORY = "strengthen_tests"
+
+
+class LeadWhitelistGuard(unittest.TestCase):
+    def rule(self):
+        rules = policy.load().get("lead_whitelist", {})
+        self.assertIn(CATEGORY, rules)
+        return rules[CATEGORY]
+
+    def run_lead(self, respond=None, comment=None, policy_text=None):
+        checks = self.rule()["checks"]
+        evidence = {key: dict(command=f"verify {key}", result=f"result-{key}", passed=True) for key in checks}
+        rc, out = 0, json.dumps(dict(category=CATEGORY, allowed=True, checks=evidence))
+        if respond:
+            rc, out = respond(evidence)
+        root = Path(_paths.tmpdir())
+        extra = {}
+        if policy_text is not None:
+            extra["policy_file"] = str(root / "policy.toml")
+            Path(extra["policy_file"]).write_text(policy_text, encoding="utf-8")
+        io = RecordsIO()
+        io.comment = comment or (lambda issue, body: "https://example.test/c/1")
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="",
+                     blockers=["standards-r1 要求以真實路徑取代內部 mock"])
+        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        runner, drive, _ = make(str(root), drive=drive, resolved=CHAIN, io=io, **extra)
+        shell = runner.sh
+
+        def run(argv, timeout=None):
+            if "lead_decision.py" in [Path(str(arg)).name for arg in argv]:
+                return rc, out
+            return shell(argv, timeout=timeout)
+
+        runner.sh = run
+        result = runner.verify(7)
+        return result, names(drive).count("i7-codex-builder")
+
+    def assert_continues(self, **kw):
+        result, builds = self.run_lead(**kw)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(builds, 3)
+
+    def assert_escalates(self, **kw):
+        result, builds = self.run_lead(**kw)
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertEqual(builds, 2)
+
+    def test_inconsistent_script_answer_escalates(self):
+        self.assert_continues()
+
+        def answer(rc, change):
+            def respond(evidence):
+                change(evidence)
+                return rc, json.dumps(dict(category=CATEGORY, allowed=True, checks=evidence))
+            return respond
+
+        first = self.rule()["checks"][0]
+        for respond in (answer(1, lambda e: None), answer(0, lambda e: e[first].update(passed=False)),
+                        answer(0, lambda e: e.pop(first)), lambda e: (0, "Traceback: boom")):
+            self.assert_escalates(respond=respond)
+
+
+if __name__ == "__main__":
+    unittest.main()
