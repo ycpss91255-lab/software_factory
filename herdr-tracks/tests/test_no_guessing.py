@@ -6,6 +6,30 @@ import coordinator
 from test_coordinator_decide import FakeIO
 
 
+from test_body_lint import body_lint
+from test_handoff import blk, handoff
+from test_lead_run import make
+
+
+class CommentTest(unittest.TestCase):
+    def check(self, body):
+        self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
+        return body_lint.check_comment(body)
+
+    def test_require_evidence_per_item(self):
+        def decision(basis):
+            return f"coordinator 決定（2026-12-19）\n決定：通過\n依據：{basis}\n類型：approve"
+
+        self.assertTrue(self.check(decision("見上面")))
+        for basis in ("rules.md:12", "https://github.com/o/r/issues/59", "\n```\n$ echo ok\nok\n```"):
+            self.assertEqual(self.check(decision(basis)), [])
+        for field in ("decisions", "blockers"):
+            data = blk(**{field: ["缺少檔案 rules.md:12", "退回，見上面"]})
+            self.assertTrue(self.check(handoff.render("已查閱 rules.md:12", data)))
+        self.assertTrue(self.check("## 審查\n- 阻擋：缺少測試，見上面"))
+        self.assertEqual(self.check("## 審查\n- 阻擋：缺少測試 demo.py:7"), [])
+
+
 class EvidenceTest(unittest.TestCase):
     def test_decide_requires_locatable_basis(self):
         for basis in ("#59", "rules.md:12", "https://github.com/o/r/issues/59"):
