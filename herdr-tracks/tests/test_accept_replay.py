@@ -427,6 +427,31 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_other_author_removing_restored_test_invalidates_earlier_retraction(self):
+        r = ReplayRepo(self)
+        path = "tests/test_calc.py"
+        original = TWO_CALC.format(double=DOUBLE)
+        removed = TWO_CALC.format(double="")
+        r.write(path, removed, r.wt)
+        add = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+        r.write(path, original, r.wt)
+        double = r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt)
+        r.write(path, removed, r.wt)
+        r.commit("test(calc): premise — 撤回倍增案例（#1）\n\n原因：暫停倍增需求。", r.wt)
+        r.write(path, original, r.wt)
+        r.commit("test(calc): premise — 恢復倍增案例（#1）\n\n原因：確認保留倍增需求。", r.wt)
+        r.write(path, removed, r.wt)
+        r.git("commit", "-qam", "chore(calc): 整理案例（#1）",
+              "--author=other <other@users.noreply.github.com>", cwd=r.wt)
+        green = r.green(add, double, body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertNotIn("已由 premise 撤回", out)
+        self.assertRegex(out, rf"紅 {double[:12]}\S* 綠 {green[:12]}\S*：不通過")
+        self.assertRegex(out, rf"紅 {add[:12]}\S* 綠 {green[:12]}\S*：通過")
+
     def test_premise_retraction_requires_the_red_writer_and_a_surviving_pair(self):
         for rename, writer, remaining, broken in (
             (True, True, True, False),
