@@ -122,6 +122,13 @@ class CommandPromptTest(unittest.TestCase):
         self.assertEqual(verdict, "reject", why)
         self.assertIn("請拆成單一指令", why)
 
+    def test_other_rejected_multiple_command_prompts_say_to_split_them(self):
+        for cmd in ("ls src && rm src/impl.py", "ls src\nrm src/impl.py"):
+            with self.subTest(cmd=cmd):
+                verdict, why, _, _ = self.prompt(cmd)
+                self.assertEqual(verdict, "reject", why)
+                self.assertIn("請拆成單一指令", why)
+
     def test_codex_test_writer_command_prompts_writing_implementation_files_are_rejected(self):
         for cmd in ("rm src/impl.py", "mv tests/test_a.py src/impl.py", "mv src/impl.py tests/test_b.py",
                     "cp tests/test_a.py src/impl.py", "touch src/new.py"):
