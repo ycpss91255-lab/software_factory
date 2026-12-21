@@ -77,6 +77,29 @@ class FullRightColumnTest(Base):
         self.assert_refusal_preserves_reviewers(48, (), "tester#2")
 
 
+class ReclaimOnlyUsefulSlotsTest(Base):
+    def full_right_column(self):
+        self.history(("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final", "tester#2"),
+                     height=64)
+        return dict(self.table()["slots"])
+
+    def test_retiring_a_writer_leaves_left_reviewer_when_final_is_blocked(self):
+        before = self.full_right_column()
+        self.block("reviewer-final")
+        tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final", "tester#2"], run=self.fh)
+
+        created = self.ens("tester", instance=3)["pane_id"]
+
+        slots = self.table()["slots"]
+        self.assertEqual(slots["tester#3"], created)
+        self.assertIn(created, self.live())
+        self.assertNotIn("tester#2", slots)
+        self.assertNotIn(before["tester#2"], self.live())
+        for key in ("reviewer-spec", "reviewer-final"):
+            self.assertEqual(slots.get(key), before[key])
+            self.assertIn(before[key], self.live())
+
+
 class PilotHistoryTest(Base):
     def test_pilot_a_reviewer_fits_before_next_right_slot_retires_finished_writers(self):
         self.history(PILOT_A, height=80)
