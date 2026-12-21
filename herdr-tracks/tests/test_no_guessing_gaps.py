@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 
 import _paths  # noqa: F401
@@ -5,6 +6,8 @@ import coordinator
 from test_body_lint import body_lint
 from test_coordinator_decide import FakeIO
 from test_handoff import blk, handoff
+from test_lead_run import GOOD_BUILD, make, ok
+from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, val
 
 
 class CheckCommentCase(unittest.TestCase):
@@ -74,6 +77,28 @@ class DecideSpeculationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     coordinator.decide(io, "issue", 7, "approve", basis, text, date="2026-12-19")
                 self.assertEqual(io.posted, [])
+
+
+class FollowupTaskTest(unittest.TestCase):
+    def assert_rule(self, task, label):
+        self.assertIn("未驗證", task, label)
+        self.assertTrue("推測" in task or "猜" in task, label)
+
+    def test_redo_handoff_and_red_conflict_tasks_require_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, _, _ = make(tmp)
+            runner.ctx.update(pr=12, round=2, head="a" * 40)
+            for axis in ("spec", "standards", "tester", "final"):
+                self.assert_rule(runner.redo_handoff_task(axis, 2, ["缺欄位"]), axis)
+        with tempfile.TemporaryDirectory() as tmp:
+            conflict = dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"])
+            drive = chain_drive(builder=[ok(conflict), ok(GOOD_BUILD)])
+            drive.on("test-writer", ok(dict(WROTE, red_commits=[], summary="已解開測試衝突")))
+            runner, drive, _ = make(tmp, drive=drive, resolved=CHAIN)
+            runner.fix(7, "合併 base")
+            writer = val(drive.calls[1], "--name")
+            self.assertIn("test-writer", writer)
+            self.assert_rule(drive.tasks[writer][-1], "red_conflict")
 
 
 if __name__ == "__main__":
