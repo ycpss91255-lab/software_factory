@@ -1,4 +1,7 @@
+import os
 import re
+import subprocess
+import sys
 import unittest
 
 import _paths  # noqa: F401
@@ -147,6 +150,24 @@ class RawFirstLineTest(unittest.TestCase):
                 with self.subTest(kind=kind, lead=label):
                     self.assertEqual(body_lint.check_comment(good, kind), [])
                     self.assertTrue(body_lint.check_comment(lead + good, kind))
+
+
+class CallerRepoEvidenceTest(unittest.TestCase):
+    def test_file_evidence_is_resolved_in_the_callers_repo(self):
+        repo = _paths.tmpdir()
+        subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True, timeout=30)
+        os.makedirs(os.path.join(repo, "pkg"))
+        with open(os.path.join(repo, "pkg", "only_707.py"), "w", encoding="utf-8") as f:
+            f.write("pass\n")
+        for kind in ("handoff", "review", "decision"):
+            for ref, expected in (("`pkg/only_707.py:1`", 0), ("`AGENTS.md:1`", 1)):
+                with self.subTest(kind=kind, ref=ref):
+                    note = os.path.join(repo, "note.md")
+                    with open(note, "w", encoding="utf-8") as f:
+                        f.write(f"結論：測試通過。\n{ref}\n")
+                    result = subprocess.run([sys.executable, "-I", body_lint.__file__, kind, note],
+                                            cwd=repo, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
 
 class CommonFillerTest(unittest.TestCase):
