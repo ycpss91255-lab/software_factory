@@ -1298,7 +1298,7 @@ class Runner:
             repeat = self._pick_round(head, pid, binding)
             if repeat:
                 return repeat
-            reused = self.reuse_round(self.ctx["round"], binding, pid)
+            reused = self.reuse_round(self.ctx["round"], binding, pid, snap)
             if reused:
                 return reused
             vendor = self.final_vendor_problem()
@@ -1411,11 +1411,23 @@ class Runner:
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
         round_restart.record_stage(self.box, self.n, rnd, "final", r["verdict"])
+        if head and not self.R.get("full_suite_ci_check"):
+            round_restart.record_stage(self.box, self.n, rnd, "full_suite", row.get("state") or "missing")
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
-        fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
-        return dict(o, ok=False, feedback=fb, problems=[["最後把關", " ".join(x.split())] for x in items])
+        code = self._code_fixes(items)
+        round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
+        return dict(o, ok=False, feedback=self._final_feedback(items),
+                    problems=[["最後把關", " ".join(x.split())] for x in code])
+
+    @staticmethod
+    def _code_fixes(items):
+        return [x for x in items if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", x.strip())]
+
+    @staticmethod
+    def _final_feedback(items):
+        return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
     def merge_guard(self, issue, binding=None):
         if self.two_stage():
@@ -1484,7 +1496,8 @@ class Runner:
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
-                "fixes 逐條寫要修正的問題與位置，summary 一句話總結；" + self._post_review(pr)
+                "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
+                "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
         if self.ctx.get("head"):
@@ -1604,18 +1617,37 @@ class Runner:
             round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
             self.ctx.setdefault("refixed", set()).add(rnd)
 
-    def reuse_round(self, rnd, binding=None, pid=None):
+    def reuse_round(self, rnd, binding=None, pid=None, snap=None):
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
             self.ctx["verdict_round"] = rnd
             return self._reused_result(cur["verdict"], binding)
-        if cur.get("restarted"):
+        if cur.get("restarted") and set(cur.get("agents", {})) != {round_restart.FINAL}:
             return None
         found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid, self.ctx.get("decision"))
         if not found:
             return None
         prev, v = found
+        source = round_restart.round_record(state, prev)
+        head = self.ctx.get("head")
+        if self.two_stage() and head and head != source.get("head"):
+            while source.get("reused_from") is not None:
+                source = round_restart.round_record(state, source["reused_from"])
+            stages = source.get("stages", {})
+            fixes = stages.get("code_fixes")
+            if fixes is None and stages.get("final") == "fixes" and source.get("problems"):
+                fixes = self._code_fixes([p[1] for p in source["problems"]])
+            if fixes:
+                v = dict(v, feedback=self._final_feedback(fixes))
+            elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
+                handoff = self._final_handoff(snap or {})
+                account = self.account_of(round_restart.FINAL)
+                if self.R.get("full_suite_ci_check"):
+                    account = self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT
+                if (cur.get("restarted") or fixes == [] or (handoff and handoff.get("head_sha") != head)
+                        or not full_suite.passed(self._suite_result(head, account))):
+                    return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
@@ -1627,6 +1659,23 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding)
+
+    def _repeat_final(self, rnd, prev, v, binding):
+        vendor = self.final_vendor_problem()
+        if vendor:
+            return self._stop(vendor, "coordinator_decision")
+        rnd, steps = self.start_round(rnd, final_only=True)
+        round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
+        head = self.ctx["head"]
+        o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
+                 pre_existing=v.get("pre_existing") or [], problems=[])
+        o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
+        round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
+                                     suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
+                                     decision=self.ctx.get("decision"), problems=o["problems"])
+        self.ctx["verdict_round"] = rnd
+        self.ctx["last_review"] = rnd
+        return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
 
     def _reused_result(self, v, binding=None):
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
@@ -1667,7 +1716,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             return []
 
-    def start_round(self, rnd):
+    def start_round(self, rnd, final_only=False):
         pr = self.ctx["pr"]
         comments = self._issue_comments()
         markers = round_restart.parse_markers(comments)
@@ -1675,6 +1724,8 @@ class Runner:
         if floor > rnd:
             rnd = self.ctx["round"] = floor
         steps = [s for s in self.steps(rnd) if s["axis"]]
+        if final_only:
+            steps = [s for s in steps if s["axis"] == round_restart.FINAL]
         names = {s["axis"]: s["name"] for s in steps}
         problems = round_restart.marker_problems(markers + [(rnd, {a: round_restart.identity(a, rnd) for a in names}, pr)], pr)
         if problems:
