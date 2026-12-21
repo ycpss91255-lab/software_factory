@@ -205,7 +205,7 @@ def merge_base_feedback(err, command=None):
             f"   它做的是 git merge --no-edit origin/{base} 的同等合併並以 merge commit 提交（不 rebase、不 force push、不改寫已推送的歷史）；"
             "不直接 git commit，commit_tdd 也不建立 Merge commit。\n"
             "2. 有文字衝突時它以結束碼 3 列出衝突檔：用 CLI 內建的編輯功能解完、git add 這些檔案，再執行同一指令；"
-            "紅燈測試檔維持本分支的版本，不夾帶合併以外的修改。\n"
+            "若為 red_conflict，先停下，保留 merge，不改任何檔案，回報 red_conflict 並將 files 填入 blockers。\n"
             "3. 合併後跑完測試與 commit_lint，原有測試不得刪除或弱化；push 到同一個 PR 分支，head 改變後依規則重新驗收與審查。\n"
             "4. 它拒絕時（例如 base 也改了紅燈測試檔）以 git merge --abort 還原，回報 blocked_real，blockers 列出拒絕理由與檔案，由 lead 上報。")
 

@@ -85,7 +85,7 @@ def stable_root(root):
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
-        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong"]},
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong", "red_conflict"]},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
@@ -741,7 +741,7 @@ class Runner:
 - commit 單一職責、訊息中文、結尾引用 issue；不署名。builder 不直接 git commit（多行 -m 在核准畫面會被截斷，政策拒絕）：先 git add <paths>，用 CLI 內建的編輯功能把訊息寫進 {msg}（範本 templates/commit-*.txt），再執行（固定參數；先過 commit_lint，身分固定為該帳號的 noreply 信箱，不帶 --amend／--no-verify／-a）：{commit}
   不得用 git -c user.*，也不得用 .box 下自製腳本批次建 commit（#303）。
 - 合併 base（PR 與 {self.base} 衝突或落後時）一律用固定入口：{self.merge_base_command(self.n)}
-  它合併 origin/{self.base} 並以 merge commit 提交（身分記錄的身分，不 rebase、不 force push）；有衝突時結束碼 3 並列出衝突檔，用 CLI 內建的編輯功能解完、git add 後再執行同一指令；它拒絕（例如 base 也改了紅燈測試檔）時以 git merge --abort 還原並回報 blocked_real（#582）。
+  builder 合併 origin/{self.base} 並以 merge commit 提交（不 rebase、不 force push）。結束碼 3 若為 red_conflict，保留 merge，不動任何檔案，結果 status 回報 red_conflict，blockers 填 files 清單。一般衝突用 CLI 內建的編輯功能解完、git add 後再執行同一指令。拒絕時以 git merge --abort 還原並回報 blocked_real（#582）。
 - 程式內不寫功能說明註解（含 docstring），說明寫在 commit 訊息；只允許 shebang、編碼宣告與 noqa、type: ignore、pragma、shellcheck、env: 等標記（#415）。新增或修改的程式行由 PR 閘門 no_functional_comments 檢查，push 前可先跑 python3 -I {_tool('gates/no_comment_lint.py')} --range origin/{self.base}..HEAD --repo .。
 - 改檔一律用 CLI 內建的編輯功能（codex 為 apply_patch，claude 為 Edit）；不得用 sed -i、perl -i，或以 >、>>、tee 改寫 worktree 內的檔案（政策拒絕）。測試記錄等輸出只寫到 {box}/，不寫 /tmp 等其他位置；只看結果就接 2>&1 | tail -n <行數>（#303）。
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
@@ -1072,10 +1072,37 @@ class Runner:
         if rc != 0:
             raise DriveFailed(f"建立 worktree 失敗：{out[:300]}")
 
+    def _resolve_red(self, files):
+        cycle = self.ctx.get("writer_cycle", 1)
+        st = self.writer_steps(cycle)[0]
+        task = (self._rules() + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
+                "只解開下列紅燈測試檔，保留雙方測試，不刪除或放寬斷言。用 CLI 內建編輯功能修改後只 git add 這些檔案。"
+                "不執行合併、提交或推送。完成回報 done，red_commits 填空陣列，派工程式會驗證暫存內容。"
+                "無法完成回報 blocked_real 並列原因。\n" + "\n".join(files))
+        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                       self._with_handoff(task, "test", "tester", self.ctx.get("pr")),
+                       TESTW_SCHEMA, instance=st["instance"])
+        if r["status"] != "done":
+            self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+            return False
+        rc, out = self.sh(shlex.split(self.merge_base_command()))
+        if rc:
+            self._hold("紅燈衝突交接失敗：" + out, "unrecoverable")
+            return False
+        self.retire_writers(cycle)
+        return True
+
     def _builder(self, feedback=None):
         self.ensure_worktree()
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
+        if r["status"] == "red_conflict" and self.writes_red():
+            if not self._resolve_red(r["blockers"]):
+                return
+            resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
+                      + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
+            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                           self.build_task(resume), BUILD_SCHEMA)
         if r["status"] == "tests_wrong" and self.writes_red():
             self._tests_wrong(r, feedback)
             return
