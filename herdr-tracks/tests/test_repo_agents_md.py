@@ -66,6 +66,18 @@ class RepoAgentsMdTest(unittest.TestCase):
     def test_repo_agents_md_required_items(self):
         self.assertEqual(required_problems(REPO), [])
 
+    def test_repo_agents_md_has_no_legacy_worktree_dir(self):
+        with open(os.path.join(REPO, "AGENTS.md"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        self.assertEqual([n for n, ln in enumerate(lines, 1) if ".worktree" in ln], [])
+
+    def test_repo_agents_md_states_issue_worktree_layout(self):
+        with open(os.path.join(REPO, "AGENTS.md"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        hits = [ln for ln in lines if ln.startswith("- ") and "worktree/<issue" in ln
+                and "<slug>" in ln and "#238" in ln]
+        self.assertTrue(hits, "AGENTS.md 沒有引用 #238 的 worktree/<issue>/<slug> 條文")
+
 
 class RequiredBypassTest(unittest.TestCase):
     ITEMS = (
