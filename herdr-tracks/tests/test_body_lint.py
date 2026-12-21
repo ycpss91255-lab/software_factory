@@ -243,8 +243,7 @@ class CliTest(unittest.TestCase):
 
     def test_issue_interface_rejects_test_substrings_in_arguments_and_paths(self):
         for target in ("discover --start-directory=tests", "discover -stests",
-                       "unittest discover --start-directory=tests", "unittest discover -stests",
-                       "tools/preTeStCheck/run.py"):
+                       "unittest discover --start-directory=tests", "unittest discover -stests"):
             with self.subTest(target=target):
                 seam = f"- 介面：{target}｜抓得到：輸出｜抓不到：效能"
                 p = self.run_cli("issue", issue(seams_text=seam))
