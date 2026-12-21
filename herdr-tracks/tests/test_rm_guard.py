@@ -72,3 +72,9 @@ class RmGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 reason = self.decision(command, "ask")["permissionDecisionReason"]
                 self.assertIn(str(self.tree), reason)
+
+    def test_ask_for_link_stored_inside_tree(self):
+        (self.tree / "outlink").symlink_to(self.root / "scratch")
+        reason = self.decision("rm repo/outlink", "ask")["permissionDecisionReason"]
+        self.assertIn("outlink", reason)
+        self.assertIn(str(self.tree), reason)
