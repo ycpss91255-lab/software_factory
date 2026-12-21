@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -645,14 +646,58 @@ def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
     return p
 
 
+def worker_args(a, settings_file=None):
+    return start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
+                      getattr(a, "add_dirs", None), worker=True, edit_guard=_opt(a, "edit_guard"),
+                      shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"))
+
+
+def dispatched_worker(a, pane):
+    info = process_info(lambda *x: herdr(*x, check=False), pane)
+    expected = worker_args(a)
+    identity = _identity(a)
+    required = {"HERDR_TRACKS_AGENT": "1"}
+    if identity:
+        for role in ("AUTHOR", "COMMITTER"):
+            required[f"GIT_{role}_NAME"], required[f"GIT_{role}_EMAIL"] = identity
+    try:
+        processes = info["result"]["process_info"]["foreground_processes"]
+        for process in processes:
+            pid = process["pid"]
+            if type(pid) is not int or pid <= 0:
+                continue
+            root = Path("/proc") / str(pid)
+            argv = os.fsdecode((root / "cmdline").read_bytes()).rstrip("\0").split("\0")
+            if process.get("name") != a.kind and os.path.basename(argv[0]) != a.kind:
+                continue
+            if expected and argv[-len(expected):] != expected:
+                continue
+            env = dict(item.split("=", 1) for item in
+                       os.fsdecode((root / "environ").read_bytes()).split("\0") if "=" in item)
+            if env.get("GH_TOKEN") and required.items() <= env.items():
+                return True
+    except (OSError, KeyError, TypeError):
+        return False
+    return False
+
+
 def ensure_agent(a):
-    if agent_status(a.name) is not None:
+    existing = agent_status(a.name) is not None
+    if existing and not MACHINE and _opt(a, "task_file"):
+        pane = herdr("agent", "get", a.name)["result"]["agent"]["pane_id"]
+        if not dispatched_worker(a, pane):
+            if a.use_pane == pane:
+                a.use_pane = herdr("pane", "split", "--pane", pane, "--direction", "down",
+                                   "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
+            herdr("pane", "close", pane)
+            existing = False
+    if existing:
         if a.tab and not a.use_pane and getattr(a, "box", None):
             try:
                 team_layout.rebalance(a.tab, a.box, workspace=a.workspace, machine=MACHINE)
             except team_layout.TeamLayoutError as e:
                 print(f"警告：{a.tab} 版面重新平衡失敗：{e}", file=sys.stderr)
-        return
+        return False
     if not a.gh_user:
         raise RuntimeError("需要 --gh-user 或環境變數 HERDR_GH_USER 指定 agent 使用的 gh 帳號")
     guards = (_opt(a, "edit_guard"), _opt(a, "shell_guard"))
@@ -681,15 +726,12 @@ def ensure_agent(a):
                      close=not a.use_pane)
     try:
         start_with_retry(lambda: herdr("agent", "start", a.name, "--kind", a.kind, "--pane", pane, "--timeout", "120000",
-                                       "--", *start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
-                                                         getattr(a, "add_dirs", None), worker=True, edit_guard=guards[0],
-                                                         shell_guard=guards[1], settings_file=settings_file,
-                                                         ws=_opt(a, "ws"))),
+                                       "--", *worker_args(a, settings_file)),
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
                                                      close=new_pane),
                          idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
-        return
+        return True
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
             raise
@@ -802,7 +844,7 @@ def run():
         emit({"status": "ok", "result": data, "cached": True}, 0)
 
     try:
-        ensure_agent(a)
+        started = ensure_agent(a)
     except StartBlocked as b:
         emit({"status": "blocked", "reason": b.reason, "hint": b.hint, "screen": b.screen}, 3)
     except ShellNotReady as e:
@@ -838,7 +880,7 @@ def run():
             fail_if_turn_not_started(scr)
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
-    if state.get("hash") != h:
+    if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
             reject_superseded_prompt(a.name, _opt(a, "audit_role"),
