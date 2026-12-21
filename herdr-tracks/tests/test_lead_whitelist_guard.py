@@ -68,6 +68,16 @@ class LeadWhitelistGuard(unittest.TestCase):
                         answer(0, lambda e: e.pop(first)), lambda e: (0, "Traceback: boom")):
             self.assert_escalates(respond=respond)
 
+    def test_unrecorded_decision_does_not_continue(self):
+        self.assert_continues()
+
+        def refuse(issue, body):
+            if "[decision:lead-" in body:
+                raise RuntimeError("comment failed")
+            return "https://example.test/c/1"
+
+        self.assert_escalates(comment=refuse)
+
 
 if __name__ == "__main__":
     unittest.main()
