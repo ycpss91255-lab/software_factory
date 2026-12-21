@@ -251,12 +251,14 @@ def retraction(repo, red, green, tests, premises):
     if tests & snapshot_tests(repo, green, paths):
         return None
     author = git_in(repo, "log", "-1", "--format=%ae", red)
-    history = git_in(repo, "rev-list", "--ancestry-path", f"{red}..{green}")
+    history = git_in(repo, "rev-list", "--first-parent", "--ancestry-path", f"{red}..{green}")
     for sha in history.splitlines():
-        if sha not in premises or git_in(repo, "log", "-1", "--format=%ae", sha) != author:
+        present = tests & snapshot_tests(repo, f"{sha}^", paths)
+        if not present:
             continue
-        if tests <= snapshot_tests(repo, f"{sha}^", paths) - snapshot_tests(repo, sha, paths):
+        if present == tests and sha in premises and git_in(repo, "log", "-1", "--format=%ae", sha) == author:
             return sha
+        return None
     return None
 
 
