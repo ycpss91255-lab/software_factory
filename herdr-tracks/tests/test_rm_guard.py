@@ -118,3 +118,18 @@ class RmGuardTest(unittest.TestCase):
         ):
             with self.subTest(cwd=cwd, command=command):
                 self.assertEqual(self.reply_from(cwd, command), expected)
+
+    def test_never_allow_bypass_forms_reaching_inside_tree(self):
+        for cwd, command in (
+            (self.root, "bash -c 'rm repo/protected'"),
+            (self.root, "/bin/rm repo/protected"),
+            (self.root, 'r"m" repo/protected'),
+            (self.root, "printf 'repo/protected' | xargs rm"),
+            (self.root, "rm repo/*"),
+            (self.root, "cd repo && rm protected"),
+            (self.root, "rm scratch; rm repo/protected"),
+            (self.root, "rm scratch\nrm repo/protected"),
+            (self.tree, 'cd "$UNRESOLVED_RM_DIR" && rm -rf protected'),
+        ):
+            with self.subTest(cwd=cwd, command=command):
+                self.assertNotEqual(self.reply_from(cwd, command), "allow")
