@@ -326,14 +326,32 @@ def round_record(state, rnd):
 _TARGET_KEYS = ("pr", "head", "patch_id", "decision")
 
 
+def repeated_problems(state, rnd, previous_review=None):
+    current = round_record(state, rnd)
+    problems = current.get("problems", [])
+    if not problems:
+        return []
+    for number, previous in _previous(state, rnd):
+        if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
+            continue
+        if (previous.get("fix") or {}).get("done"):
+            common = [p for p in problems if p in previous.get("problems", [])
+                      and (len(p) == 2 or number == previous_review)]
+            if common:
+                return common
+    return []
+
+
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None):
+                   decision=None, problems=()):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     new = {"pr": pr, "patch_id": pid,
            "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
+    if problems:
+        new["problems"] = list(problems)
     if head:
         new["head"] = head
     if decision:
@@ -341,7 +359,7 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
     if reused_from is not None:
         new["reused_from"] = reused_from
     if isinstance(rec.get("verdict"), dict):
-        changed = sorted(k for k in set(new) | {k for k in _TARGET_KEYS + ("reused_from",) if k in rec}
+        changed = sorted(k for k in set(new) | {k for k in _TARGET_KEYS + ("reused_from", "problems") if k in rec}
                          if rec.get(k) != new.get(k))
     else:
         changed = sorted(k for k in new if k in rec and rec[k] != new[k])

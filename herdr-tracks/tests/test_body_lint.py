@@ -91,6 +91,117 @@ class IssueLintTest(unittest.TestCase):
             body_lint.check_issue(issue(), "chore")
 
 
+class RepairIssueTest(unittest.TestCase):
+    cause = "## Root cause\n空輸入仍取首項，見 `demo.py:17`。"
+    example = "## 最小範例\n```text\n$ python3 demo.py ''\nIndexError\n```"
+
+    def lint(self, *sections, kind="bug", labels=""):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "issue.md")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("\n\n".join([issue(), *sections]))
+            result = subprocess.run(
+                [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue", path,
+                 "--kind", kind, "--labels", labels], capture_output=True, text=True)
+            self.assertIn(result.returncode, (0, 1), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            return result.returncode
+
+    def test_repair_requires_root_cause(self):
+        self.assertEqual(self.lint(self.cause, self.example), 0)
+        self.assertEqual(self.lint(self.example), 1)
+
+    def test_repair_requires_minimal_example(self):
+        self.assertEqual(self.lint(self.cause), 1)
+
+    def test_repair_requires_evidence_in_each_section(self):
+        linked = "### Root cause\nhttps://example.org/reports/17"
+        self.assertEqual(self.lint(linked, "#" + self.example), 0)
+        for cause, example in [
+            ("## Root cause\n見上面", self.example),
+            (self.cause, "## 最小範例\n見上面"),
+            ("### Root cause\n見上面", "#" + self.example),
+            (linked, "### 最小範例\n見上面"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
+    def test_bug_label_requires_repair_sections_for_feature(self):
+        self.assertEqual(self.lint(kind="feature", labels="priority"), 0)
+        self.assertEqual(self.lint(self.cause, self.example, kind="feature", labels="priority,bug"), 0)
+        self.assertEqual(self.lint(kind="feature", labels="priority,bug"), 1)
+
+    def test_repair_rejects_any_section_without_evidence(self):
+        linked = "## 最小範例\nhttps://example.org/reports/18"
+        self.assertEqual(self.lint(self.cause, linked), 0)
+        for body in ("空輸入時的處理邏輯有誤。", "", "_No response_"):
+            for cause, example in [
+                ("## Root cause\n" + body, self.example),
+                (self.cause, "## 最小範例\n" + body),
+            ]:
+                with self.subTest(cause=cause, example=example):
+                    self.assertEqual(self.lint(cause, example), 1)
+
+    def test_repair_ignores_headings_inside_a_fence(self):
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                sample = f"{fence}text\n## Root cause\ndemo.py:17\n## 最小範例\ndemo.py:18\n{fence}"
+                self.assertEqual(self.lint(sample), 1)
+
+    def test_repair_accepts_command_output_containing_heading_lines(self):
+        for fence in ("```", "~~~"):
+            body = f"{fence}text\n$ cat issue.md\n## 內容\n修正輸入檢查\n{fence}"
+            for cause, example in [
+                ("## Root cause\n" + body, self.example),
+                (self.cause, "## 最小範例\n" + body),
+            ]:
+                with self.subTest(cause=cause, example=example):
+                    self.assertEqual(self.lint(cause, example), 0)
+
+    def test_repair_rejects_fenced_prose_as_command_output(self):
+        for body in ("```text\n見上面\n```", "~~~\n空輸入時的處理邏輯有誤。\n~~~"):
+            for cause, example in [
+                ("## Root cause\n" + body, self.example),
+                (self.cause, "## 最小範例\n" + body),
+            ]:
+                with self.subTest(cause=cause, example=example):
+                    self.assertEqual(self.lint(cause, example), 1)
+
+    def test_repair_rejects_quantities_as_line_numbers(self):
+        self.assertEqual(self.lint("## Root cause\n見 src/demo.py:17。", self.example), 0)
+        for cause, example in [
+            ("## Root cause\n逾時:30秒", self.example),
+            (self.cause, "## 最小範例\n重試:3次"),
+            ("## Root cause\nsrc/demo.py:30秒", self.example),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
+    def test_repair_rejects_chinese_numeric_fields_as_file_references(self):
+        for cause, example in [
+            ("## Root cause\n重現步驟:1 開啟程式後壞掉", self.example),
+            (self.cause, "## 最小範例\n退出碼:1"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
+    def test_repair_rejects_english_numeric_fields_as_file_references(self):
+        for cause, example in [
+            ("## Root cause\ntimeout:30", self.example),
+            (self.cause, "## 最小範例\nexit code:1"),
+        ]:
+            with self.subTest(cause=cause, example=example):
+                self.assertEqual(self.lint(cause, example), 1)
+
+    def test_repair_rejects_reworded_headings_without_evidence(self):
+        for heading in ("## Root Cause", "## Root cause：", "**Root cause**", "## 根本原因"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.lint(heading + "\n見上面", self.example), 1)
+        for heading in ("## 最小範例：", "**最小範例**", "## 最小重現"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.lint(self.cause, heading + "\n見上面"), 1)
+
+
 class PrLintTest(unittest.TestCase):
     def test_complete_pr_passes(self):
         self.assertEqual(body_lint.check_pr(PR), [])

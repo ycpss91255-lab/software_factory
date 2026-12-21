@@ -32,34 +32,63 @@ import tool_paths  # noqa: E402
 TEMPLATES = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
 ISSUE_SECTIONS = ("任務目標", "內容", "Test seams", "驗收標準", "相關")
+REPAIR_SECTIONS = ("Root cause", "最小範例")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
 
 
-def _section(text, title):
-    m = re.search(r"^#{2,3}\s*" + re.escape(title) + r"\s*$(.*?)(?=^#{2,3}\s|\Z)", text, re.S | re.M)
-    if not m:
-        return None
-    body = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S).strip()
-    return body
+def _markdown_blocks(text):
+    fence = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        end = offset + len(line)
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                yield start, end, text[start:offset], True
+                fence = None
+        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
+            fence, start = marker[1], end
+        else:
+            yield offset, end, line, False
+        offset = end
 
 
 def _sections(text, titles):
-    out = {}
-    for t in titles:
-        m = re.search(r"^#{2,3}\s*" + re.escape(t) + r"\s*$(.*?)(?=^#{2,3}\s|\Z)", text, re.S | re.M)
-        if m:
-            out[t] = m.group(1)
-    return out
+    spans = {}
+    current = None
+    for start, end, line, code in _markdown_blocks(text):
+        if code:
+            continue
+        heading = re.match(r"^ {0,3}#{2,3}[ \t]+(.+)", line)
+        if not heading:
+            continue
+        if current:
+            spans.setdefault(current, (begin, content, start))
+        title = heading[1].strip()
+        current = title if title in titles else None
+        begin, content = start, end
+    if current:
+        spans.setdefault(current, (begin, content, len(text)))
+    return spans
 
 
-def with_supplements(body, comments, titles=ISSUE_SECTIONS):
+def _section(text, title):
+    span = _sections(text, (title,)).get(title)
+    if span is None:
+        return None
+    _, start, end = span
+    return re.sub(r"<!--.*?-->", "", text[start:end], flags=re.S).strip()
+
+
+def with_supplements(body, comments, titles=ISSUE_SECTIONS + REPAIR_SECTIONS):
     text = body or ""
-    for c in comments or ():
-        for t, content in _sections(str(c or ""), titles).items():
-            block = f"## {t}\n{content.strip()}\n\n"
-            rx = re.compile(r"^#{2,3}\s*" + re.escape(t) + r"\s*$.*?(?=^#{2,3}\s|\Z)", re.S | re.M)
-            if rx.search(text):
-                text = rx.sub(lambda _m: block, text, count=1)
+    for comment in comments or ():
+        source = str(comment or "")
+        for title, (_, start, end) in _sections(source, titles).items():
+            block = f"## {title}\n{source[start:end].strip()}\n\n"
+            span = _sections(text, (title,)).get(title)
+            if span:
+                text = text[:span[0]] + block + text[span[2]:]
             else:
                 text = text.rstrip("\n") + "\n\n" + block
     return text
@@ -193,6 +222,32 @@ def check_issue(text, kind="feature"):
     return errs + _privacy(text)
 
 
+FILE_LINE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_./-]*/|[A-Za-z0-9_-]+\.)[A-Za-z0-9_.-]+:[1-9]\d*\b"
+)
+
+
+def _has_evidence(body):
+    if re.search(r"https?://[^\s<>`]+", body) or FILE_LINE.search(body):
+        return True
+    for _, _, block, code in _markdown_blocks(body):
+        if code and re.search(r"^[ \t]*\$[ \t]+\S[^\n]*\n\s*\S", block, re.M):
+            return True
+    return False
+
+
+def check_issue_submission(text, kind, labels):
+    errs = check_issue(text, kind_from_labels(labels, kind))
+    if kind == "bug" or any(label.casefold() == "bug" for label in labels):
+        for title in REPAIR_SECTIONS:
+            body = _section(text, title)
+            if body is None:
+                errs.append(f"缺少「## {title}」段落")
+            elif not _has_evidence(body):
+                errs.append(f"「{title}」須附指令輸出區塊（$ 指令後另行列出輸出）、檔案:行號或連結")
+    return errs
+
+
 def check_pr(text):
     errs = []
     ids = sorted(set(pr_gates.CLOSES_RX.findall(text)))
@@ -244,8 +299,8 @@ def main(argv=None):
     except OSError as e:
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
-    kind = kind_from_labels([x.strip() for x in a.labels.split(",") if x.strip()], a.kind)
-    errs = check_issue(text, kind) if a.mode == "issue" else check_pr(text)
+    labels = [x.strip() for x in a.labels.split(",") if x.strip()]
+    errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")

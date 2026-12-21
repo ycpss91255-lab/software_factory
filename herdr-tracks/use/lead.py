@@ -128,6 +128,12 @@ def load_seams(issue, io):
     return seams.parse_seams(io.issue_body(issue))
 
 
+def root_cause_report(feedback):
+    return ("## Root cause\n"
+            "請先依最小範例重新核對根因，確認後再修正。\n"
+            f"本輪回報的原因與依據：{feedback}")
+
+
 def judge(result, failures, max_failures=MAX_FAILURES):
     if result.get("blocker"):
         kind = result.get("reason") or "unrecoverable"
@@ -154,7 +160,8 @@ def judge(result, failures, max_failures=MAX_FAILURES):
     if failures >= max_failures:
         return {"action": "escalate", "cap_feedback": result.get("feedback", ""), "escalation": {
             "kind": "coordinator_decision",
-            "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}；最後的回饋：{result.get('feedback', '')}"}}
+            "question": f"閘門或審查連續 {failures} 次未通過，超過上限 {max_failures}。\n\n"
+                        + root_cause_report(result.get("feedback", ""))}}
     return {"action": "return", "feedback": result.get("feedback", ""), "decisions": decisions}
 
 

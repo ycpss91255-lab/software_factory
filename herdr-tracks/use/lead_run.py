@@ -282,7 +282,7 @@ def classify_finding(f, pr_shas):
 
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
-    lines, sugg, pre = [], [], []
+    lines, sugg, pre, problems = [], [], [], []
     for axis in ("spec", "standards"):
         if axis not in by:
             lines.append(f"缺少 {axis} 面向的 review 結果")
@@ -293,12 +293,14 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                problems.append([axis, c["id"], " ".join(c["reason"].split())])
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
+                problems.append([f["file"].strip(), " ".join(f["issue"].split())])
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
             elif kind == "suggestion":
                 sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
@@ -307,7 +309,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     fb = "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
-    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre}
+    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems}
 
 
 def review_result(results, pr_shas=(), need_rerun=True):
@@ -725,6 +727,8 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+- 每次修復依 rules.md 先找出 Root cause，附指令與輸出、檔案:行號或連結。再用最小範例重現問題或驗證新做法，記錄指令與輸出。以該範例作為紅燈測試，確認失敗原因後才做最小修正。各角色依分工執行或核對這些步驟。
+- 同一問題第 2 次退回時先重新核對 Root cause 與最小範例，不再逐案補洞。回報測試有誤或要求退回時，請在 blockers 或退回理由列出根因與根據。
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
 - 帳號：每個 gh 指令都以 GH_TOKEN=$(gh auth token --user <帳號>) 在行程內指定；絕不 gh auth switch/login、不把 token 寫進檔案或貼到任何地方。立場相對的角色絕不共用帳號。
 - 不合併 PR、不排 merge queue、不開 issue、不 push 到 {self.base}；一個 issue 一個 PR（Closes #{self.n}）。
@@ -788,7 +792,8 @@ class Runner:
             records = []
         trusted = self.trusted_authors()
         extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
-        return body_lint.with_supplements(body, extra) if extra else body
+        supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
+        return body_lint.with_supplements(body, supplements) if supplements else body
 
     def _seam_text(self):
         sm, errs = seams.parse_seams(self.issue_text(self.n))
@@ -1088,12 +1093,16 @@ class Runner:
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
-        base = round_restart.read_state(self.box, self.n).get("writer_base")
+        state = round_restart.read_state(self.box, self.n)
+        base = state.get("writer_base")
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
         if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
-            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返：{why}",
+            previous = state.get("writer_feedback")
+            context = f"\n前次回報：{previous}" if previous and previous != why else ""
+            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
+                       + lead.root_cause_report(why) + context,
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
@@ -1194,7 +1203,13 @@ class Runner:
                                          "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
                                          "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
                                          "options": None, "recommendation": None}}
-                errs = [] if not self.lint_applies() else body_lint.check_issue(text, "research" if research else "bug" if self.branch.startswith("fix/") else "feature")
+                if self.lint_applies():
+                    kind = "bug" if self.branch.startswith("fix/") else "feature"
+                    labels = ["research"] if research else []
+                    has_label = getattr(self.io, "has_label", None)
+                    if has_label and has_label(issue, "bug"):
+                        labels.append("bug")
+                    errs = body_lint.check_issue_submission(text, kind, labels)
                 if errs:
                     return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
                                          "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
@@ -1301,9 +1316,11 @@ class Runner:
                 o = self._final_review(final, rnd, results, o)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"))
+                                         decision=self.ctx.get("decision"), problems=o["problems"])
             self.ctx["verdict_round"] = rnd
-            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
+            previous = self.ctx.get("last_review")
+            self.ctx["last_review"] = rnd
+            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous)
         except DriveFailed as e:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:
@@ -1353,7 +1370,7 @@ class Runner:
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
         fb = "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
-        return dict(o, ok=False, feedback=fb)
+        return dict(o, ok=False, feedback=fb, problems=[["最後把關", " ".join(x.split())] for x in items])
 
     def merge_guard(self, issue, binding=None):
         if self.two_stage():
@@ -1566,7 +1583,14 @@ class Runner:
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
                                     v.get("pre_existing") or [], binding)
 
-    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None):
+    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None):
+        if not ok:
+            state = round_restart.read_state(self.box, self.n)
+            repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"], previous_review)
+            if repeated:
+                why = "；".join(": ".join(problem) for problem in repeated)
+                return self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
+                                  "coordinator_decision")
         pre = self.ctx.setdefault("pre_existing", [])
         pre += [x for x in pre_existing if x not in pre]
         res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,

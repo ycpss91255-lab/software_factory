@@ -18,7 +18,9 @@
 
 issue forms 只作用於網頁介面；`gh issue create --body-file` 與 `gh pr create --body-file` 不會套用任何範本（見下方實測），所以要在建立前自己檢查：
 
-- `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py issue <body 檔> [--kind feature|bug|research]`
+- `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py issue <body 檔> [--kind feature|bug|research] [--labels <標籤,…>]`
+- 修復分支 `fix/` 開單用 `--kind bug`，有標籤時帶上 `--labels`。修復分支或標有 `bug` 的 issue 必填 `## Root cause` 與 `## 最小範例`，每段各附指令輸出區塊、`檔案:行號` 或連結。網頁表單在「內容」說明後加入這兩段（#712）。
+- 標題寫在圍欄外。指令區塊用 `$ ` 開頭，下一行列出實際輸出。檔案行號使用含副檔名或路徑的 ASCII 檔名，例如 `src/demo.py:17` 或 `./Makefile:12`。連結使用 HTTP 或 HTTPS。
 - `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py pr <body 檔>`
 
 缺必填段落就結束碼 1，並印出缺漏與範例。
