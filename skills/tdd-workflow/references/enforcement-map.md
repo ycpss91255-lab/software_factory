@@ -96,7 +96,7 @@
 | R76 | init 不寫 repo（AGENTS.md 由 PR 補） | `init-settings.md`「init 不寫 repo」 | 硬性 | `init/init.py#manual_only` | `tests/test_init_agents_md.py::RegistryTest::test_apply_with_consent_never_writes_the_repo_and_does_not_fail`、`tests/test_init_agents_md.py::RegistryTest::test_apply_called_directly_is_refused`、`tests/test_init_agents_md.py::RegistryTest::test_cli_apply_yes_reports_manual_and_writes_nothing_in_src` | — |
 | R77 | coordinator 看板只讀 | `coordinator.md`「herdr 呼叫經 `dashboard.guard`」 | 硬性 | `use/dashboard.py#def guard` | `tests/test_dashboard.py::ReadOnlyTest::test_guard_refuses_writes_and_prompts_to_others`、`tests/test_dashboard.py::ReadOnlyTest::test_only_read_and_notify_calls_and_status_file_untouched` | — |
 | R60 | 先開 issue 再 push | `rules.md`「先開 issue 再 push」 | 未強制 | — | — | #325 |
-| R61 | `gh issue create` 必帶 `--label` 與 `--body-file` | `rules.md`「必須帶 `--label` 與 `--body-file`（org #70）」 | 未強制 | — | — | #325 |
+| R61 | 建立 issue 與 PR 都必須帶 `--label` 與 `--body-file`（PR 由 `open_pr.py` 強制，未強制項為 issue） | `rules.md`「都必須帶 `--label` 與 `--body-file`（org #70、#703）」 | 未強制 | — | — | #325 |
 | R62 | commit 不署名 | `rules.md`「；不署名。」 | 未強制 | — | — | #325 |
 | R63 | token 不寫進任何檔案 | `rules.md`「token 不寫進任何檔案」、`privacy.md`「token 與任何密鑰」 | 未強制 | — | — | #325 |
 | R64 | 共用映像不隨 issue 清理 | `init-settings.md`「共用映像不隨 issue 清理」 | 未強制 | — | — | #325 |
