@@ -68,7 +68,9 @@ class CommentIO:
         self.held = ["ready-for-human"]
 
     def issue_body(self, n):
-        return GOOD_ISSUE
+        return (GOOD_ISSUE +
+                "\n## Root cause\ndemo.py:12 直接讀取空清單的第一筆資料。\n"
+                "\n## 最小範例\ntests/test_demo.py:8 呼叫 demo([]) 時拋出 IndexError。\n")
 
     def pr_snapshot(self, pr):
         return SNAP
