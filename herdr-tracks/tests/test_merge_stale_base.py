@@ -20,7 +20,8 @@ class CurrentBaseTest(unittest.TestCase):
         run.on("gh", "api", "--paginate", "--slurp", f"repos/org/repo/commits/{SHA}/statuses?per_page=100",
                out=json.dumps([[passed]]))
         comparison = dict(status="diverged" if behind else "ahead", behind_by=behind, ahead_by=1)
-        run.on("gh", "api", f"repos/org/repo/compare/agent...{SHA}", out=json.dumps(comparison))
+        run.on("gh", "api", f"repos/org/repo/compare/agent...{SHA}",
+               rc=1 if behind is None else 0, out="HTTP 503" if behind is None else json.dumps(comparison))
         result = lead_run.lead.run_issue(7, io, max_failures=1)
         return lead_run.exit_code(result["status"]), merges(run), fixes, comments
 
@@ -30,6 +31,13 @@ class CurrentBaseTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(len(fixes), 1, comments)
         self.assertIn("origin/agent", fixes[0])
+
+    def test_base_lookup_failure_blocks_merge_with_reason(self):
+        code, merged, fixes, comments = self.run_merge(None)
+        self.assertEqual(merged, [])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(fixes, [])
+        self.assertRegex(" ".join(comments), r"目標分支|基底|base|compare|agent")
 
     def test_current_head_and_queue_still_merge(self):
         for behind, queue in [(0, False), (1, True)]:
