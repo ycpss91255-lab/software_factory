@@ -389,6 +389,19 @@ class IdempotentTest(Base):
         self.fh.h = 32
         self.assert_reused("reviewer-standards", panes["reviewer-standards"])
 
+    def test_narrow_tab_distinguishes_unadjustable_from_not_created(self):
+        self.fh = FakeHerdr(width=200, height=54)
+        panes = self.team(("builder",))
+        self.fh.w = 120
+        with self.assertRaises(tl.TeamLayoutError) as cm:
+            self.ens("tester")
+        self.assertIn("未建立", str(cm.exception))
+        result = self.ens("lead")
+        self.assertEqual(result["pane_id"], panes["lead"])
+        message = "".join(result["warnings"])
+        self.assertIn("既有位置無法調整", message)
+        self.assertNotIn("未建立", message)
+
     def test_same_role_twice_returns_same_pane_no_extra_split(self):
         self.ens("lead")
         a = self.ens("builder")
