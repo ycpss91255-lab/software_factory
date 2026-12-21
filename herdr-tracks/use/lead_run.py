@@ -1382,7 +1382,7 @@ class Runner:
 
     def _final_review(self, step, rnd, results, o, head):
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
-        followup = stages.get("suite_followup")
+        followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
             prompt = self.final_task(rnd, results, o, followup)
             r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
@@ -1395,9 +1395,9 @@ class Runner:
                 row = self._suite_result(head, step["gh_user"])
             if row.get("state") == "pending":
                 row = self._suite_result(head, step["gh_user"])
-            if followup:
-                if not full_suite.passed(row):
-                    raise DriveFailed("完整測試重新判定後仍未成功")
+            if followup and not full_suite.passed(row):
+                raise DriveFailed("完整測試重新判定後仍未成功")
+            if followup == "review":
                 break
             if row.get("state") == "pending":
                 followup = "retry"
@@ -1405,7 +1405,8 @@ class Runner:
                 followup = "review"
             else:
                 break
-            round_restart.record_stage(self.box, self.n, rnd, "suite_followup", followup)
+            stage = "suite_review" if followup == "review" else "suite_followup"
+            round_restart.record_stage(self.box, self.n, rnd, stage, followup)
         round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
@@ -1476,6 +1477,8 @@ class Runner:
 
     def final_task(self, rnd, results, o, followup=None):
         pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
+        suite = ("完整測試已成功，請核對本 head 的 full-suite 提交狀態，只重新判定，不重跑測試。\n"
+                 if followup == "review" else self._suite_task(round_restart.FINAL, pr))
         ident = round_restart.identity(round_restart.FINAL, rnd)
         task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
@@ -1483,7 +1486,7 @@ class Runner:
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
                 "fixes 逐條寫要修正的問題與位置，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
-                + self._suite_task(round_restart.FINAL, pr) + "需要親自確認紅綠時，" + self._replay())
+                + suite + "需要親自確認紅綠時，" + self._replay())
         if self.ctx.get("head"):
             task += (f"審查對象：PR head {self.ctx['head']}（patch-id {self.ctx.get('patch_id') or '未知'}）；只審這個 head，"
                      "PR head 已不是它就停止並回報。\n")
@@ -1495,8 +1498,6 @@ class Runner:
             task += "\n【第一段降為建議的發現】\n" + "\n".join(f"- {x}" for x in o["suggestions"])
         if followup == "retry":
             task += "\n完整測試中斷，請重跑一次並重新判定。"
-        elif followup == "review":
-            task += "\n完整測試已成功，請重新判定。"
         return self._with_handoff(task, "review", "reviewer", pr, self.ctx.get("head") or "", ident)
 
     @staticmethod
