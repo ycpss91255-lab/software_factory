@@ -50,6 +50,15 @@ class PromptBypassTest(unittest.TestCase):
 
 
 class CommentTest(unittest.TestCase):
+    def test_numeric_references_are_not_evidence(self):
+        for kind in ("handoff", "review", "decision"):
+            for ref in ("body_lint.py:275", "4a0dc71", "4a0dc7132db0f913549fa5687692d5fba61c6c48"):
+                with self.subTest(kind=kind, ref=ref):
+                    self.assertEqual(body_lint.check_comment(f"測試通過。\n{ref}", kind), [])
+            for ref in ("12:30", "比例 3:2", "issue:707", "退出碼:1", "1234567", "20261222"):
+                with self.subTest(kind=kind, ref=ref):
+                    self.assertTrue(body_lint.check_comment(f"測試通過。\n{ref}", kind))
+
     def assert_rejected(self, change):
         for kind, result in (("handoff", "測試已通過。"), ("review", "審查通過。"), ("decision", "決定採用方案一。")):
             with self.subTest(kind=kind):
