@@ -11,7 +11,7 @@ from test_merge_conflict_queue import status, team
 class BaseCompareEdgeTest(unittest.TestCase):
     def run_merge(self, out):
         io, run, fixes, comments = team([view(), view(state="MERGED")],
-                                        [status(), status(state="MERGED")])
+                                        [status(queue=False), status(state="MERGED", queue=False)])
         io.pr_snapshot = lambda pr: dict(fixtures.SNAP, head_sha=SHA, number=pr)
         runner, _, _ = fixtures.make(_paths.tmpdir(), io=io, repo=BIND["repo"])
         io.merge_guard = runner.merge_guard
