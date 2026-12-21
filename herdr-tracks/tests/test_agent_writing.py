@@ -50,6 +50,13 @@ class PromptBypassTest(unittest.TestCase):
 
 
 class CommentTest(unittest.TestCase):
+    def test_rejects_background_with_already(self):
+        for kind in ("handoff", "review", "decision"):
+            with self.subTest(kind=kind):
+                evidence = "\nbody_lint.py:275"
+                self.assertEqual(body_lint.check_comment("測試已通過。" + evidence, kind), [])
+                self.assertTrue(body_lint.check_comment("本次修改已涉及三個模組。" + evidence, kind))
+
     def test_numeric_references_are_not_evidence(self):
         for kind in ("handoff", "review", "decision"):
             for ref in ("body_lint.py:275", "4a0dc71", "4a0dc7132db0f913549fa5687692d5fba61c6c48"):
