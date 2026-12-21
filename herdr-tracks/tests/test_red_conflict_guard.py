@@ -12,6 +12,18 @@ class RedConflictGuardTest(Repo):
     stage = red.RedConflictTest.stage
     handoff = red.RedConflictTest.handoff
 
+    def assert_refused(self):
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(self.head(), self.before)
+
+    def test_builder_cannot_resolve_the_red_conflict_without_a_writer(self):
+        self.start()
+        commit_tdd.write_record(self.ws, 582, BLD, BLD, BLD_EMAIL, self.cfg, role="builder", base="agent")
+        self.stage(self.path, self.both)
+        self.assert_refused()
+
     def test_base_rewrite_in_a_conflicting_red_test_completes(self):
         with open(self.cfg, "a", encoding="utf-8") as f:
             f.write('test_writer = "tw-acct"\n')
