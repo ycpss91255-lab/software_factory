@@ -9,6 +9,9 @@ HOOK = Path(__file__).resolve().parents[1] / "hooks" / "coordinator_watch.py"
 
 
 class WatchPollingTest(unittest.TestCase):
+    def test_rejects_polling_after_physical_cd(self):
+        self.check_tools("cd -P .box && while true; do cat state.json; sleep 30; done", 2)
+
     def test_rejects_issue_comment_polling(self):
         self.check_tools("while true; do gh issue view 731 -c; sleep 30; done", 2)
 
