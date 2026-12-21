@@ -174,15 +174,17 @@ def changed_lines(repo, red, where):
     return lines
 
 
-def changed_tests(repo, red, path, touched):
+def changed_tests(repo, red, path, touched=None):
     try:
         tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
     except (ValueError, SyntaxError):
+        if touched is None:
+            raise ValueError(f"{red} 無法解析 {path}")
         return []
     return [f"*.{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
             for item in node.body
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
-            and touched & set(range(item.lineno, item.end_lineno + 1))]
+            and (touched is None or touched & set(range(item.lineno, item.end_lineno + 1)))]
 
 
 def discover_options(argv):
@@ -216,6 +218,7 @@ def shown(where, env, argv):
 
 def narrow(repo, red, commands):
     runs = []
+    tests = set()
     for _, (where, env, argv) in commands:
         found = discover_options(argv)
         narrowed = []
@@ -228,10 +231,33 @@ def narrow(repo, red, commands):
                     continue
                 names = changed_tests(repo, red, path, touched)
                 if names:
+                    tests.update((path, name) for name in names)
                     ks = [part for name in names for part in ("-k", name)]
                     narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
         runs += narrowed or [(where, env, argv)]
-    return [(shown(*run), run) for run in runs]
+    return [(shown(*run), run) for run in runs], tests
+
+
+def snapshot_tests(repo, sha, paths):
+    files = git_in(repo, "ls-tree", "-r", "--name-only", sha, "--", *sorted(paths))
+    return {(path, name) for path in files.splitlines() if path in paths
+            for name in changed_tests(repo, sha, path)}
+
+
+def retraction(repo, red, green, tests, premises):
+    if not tests or not premises:
+        return None
+    paths = {path for path, _ in tests}
+    if tests & snapshot_tests(repo, green, paths):
+        return None
+    author = git_in(repo, "log", "-1", "--format=%ae", red)
+    history = git_in(repo, "rev-list", "--ancestry-path", f"{red}..{green}")
+    for sha in history.splitlines():
+        if sha not in premises or git_in(repo, "log", "-1", "--format=%ae", sha) != author:
+            continue
+        if tests <= snapshot_tests(repo, f"{sha}^", paths) - snapshot_tests(repo, sha, paths):
+            return sha
+    return None
 
 
 def _base_sync(repo, sha, parents):
@@ -246,13 +272,13 @@ def replay_pairs(repo, base, target):
     commits = list(parents)
     pairs = []
     premise_only = True
-    has_premise = False
+    premises = set()
     for index, green in enumerate(commits):
         if premise_only and _base_sync(repo, green, parents):
             continue
         message = git_in(repo, "log", "-1", "--format=%B", green)
         if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
-            has_premise = True
+            premises.add(green)
             paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
             if commit_lint.check(message) or not paths or not all(TEST_RX.search(p) for p in paths):
                 raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
@@ -264,7 +290,7 @@ def replay_pairs(repo, base, target):
             except ValueError:
                 red = ref
             pairs.append((red, green, red in commits[:index]))
-    return pairs, has_premise and premise_only
+    return pairs, premises, bool(premises) and premise_only
 
 
 def run_at(clone, tmp, sha, commands):
@@ -318,7 +344,7 @@ def replay(args):
         raise ValueError(f"分支 {args.branch} 在 {target}，已不是審查對象 {args.head}")
     base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
     print(f"目標提交：{target}")
-    pairs, premise_only = replay_pairs(repo, base, target)
+    pairs, premises, premise_only = replay_pairs(repo, base, target)
     if premise_only:
         print("只有測試調整，無須重播紅綠快照")
         return 0
@@ -328,6 +354,7 @@ def replay(args):
     os.makedirs(parent, exist_ok=True)
     snapshot = tempfile.mkdtemp(prefix="replay.", dir=parent)
     failed = 0
+    withdrawn = 0
     try:
         clone, tmp = os.path.join(snapshot, "repo"), os.path.join(snapshot, "tmp")
         os.mkdir(tmp)
@@ -340,7 +367,12 @@ def replay(args):
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
-                runs = narrow(repo, red, commands)
+                runs, tests = narrow(repo, red, commands)
+                premise = retraction(repo, red, green, tests, premises)
+                if premise:
+                    withdrawn += 1
+                    print(f"{head}：已由 premise 撤回（{premise}）")
+                    continue
             except ValueError as exc:
                 failed += 1
                 print(f"{head}：不通過\n  無法重跑：{exc}")
@@ -368,10 +400,14 @@ def replay(args):
             os.rmdir(parent)
         except OSError:
             pass
-    if failed:
-        print(f"紅綠重跑不通過（{failed}／{len(pairs)} 組不通過）")
+    active = len(pairs) - withdrawn
+    if not active:
+        print("紅綠重跑不通過（全部紅燈已撤回）")
         return 1
-    print(f"紅綠重跑通過（{len(pairs)} 組）")
+    if failed:
+        print(f"紅綠重跑不通過（{failed}／{active} 組不通過）")
+        return 1
+    print(f"紅綠重跑通過（{active} 組）")
     return 0
 
 
