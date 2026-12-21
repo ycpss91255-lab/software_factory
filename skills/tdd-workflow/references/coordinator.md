@@ -13,6 +13,9 @@ python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box
 ```
 
 每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一提醒未解除時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
+
+Monitor 與背景 Bash 只放行上方單獨執行的產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 依命令結構辨識 `while`、`until`、`for` 與 `watch`，無論輪詢對象為何都會拒絕，執行 `lead_run.py` 的迴圈例外。可直接在背景啟動 lead 或用 `tail -f` 查看日誌。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
+
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
 - `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `<代號>-i<n>-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
 - `coordinator.watch(n, run, box=…)` 以 `herdr agent wait` 監控本區 lead。派工時狀態表會記下該 issue 的暫存目錄。`watch`、`status --refresh` 與 `sweep` 可用 `--ws` 或 `--box` 指定工作區，省略時沿用派工記錄。舊狀態若無記錄，可從 `.box` 內的狀態檔推得位置。若仍無法辨識且查到帶代號的同編號 lead，請明示工作區再重試。無 forge 讀取器的舊版 `watch` 會直接等待舊名，請明示 `--ws`。
@@ -93,7 +96,8 @@ python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws
 - `watch --issue`：`herdr agent wait` 後刷新該 issue：有 forge 讀取器時走「狀態隨 forge 更新」；沒有讀取器時把 agent 狀態更新進表（herdr 的 `working` 才算心跳），wait 失敗（agent 已結束或不存在）時同樣改走刷新（#187）。
 - `report`：已移除（#371）。lead 不回傳 coordinator，任何回報行一律以結束碼 1 拒絕、不動狀態表、不關閉；狀態與整組關閉改由 `status --refresh` 依 forge 判定。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘上報標籤為「需要決定」，三者都整組保留。
 - `status`：印出狀態表；加 `--refresh` 時先對每個尚未完成的 issue 從 forge 刷新（見「狀態隨 forge 更新」），forge 判定完成的整組關閉；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- 所有通知只在狀態變成完成、被擋、需要決定、疑似卡住、疑似卡住（核准提示）時輸出一次（印在該指令的輸出，不推送到別處）；`coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言、PR 狀態與 lookup 用的 issue 清單；`decide` 的決策留言經 `LeadIO` 寫入），測試以掃描確保。
+- `status` 與 `watch --issue` 在狀態變更時輸出一次通知。`watch --all --stuck` 則在需要處理時提醒，未解除時每 5 分鐘重報。通知只印在該指令的輸出，不推送到別處。
+- `coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言、PR 狀態與 lookup 用的 issue 清單；`decide` 的決策留言經 `LeadIO` 寫入），測試以掃描確保。
 
 ## 以副作用判斷卡住（#309）
 herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr 可能仍顯示 `working`，而 lead 長時間等待 builder 時也不會有回報。`status --stuck` 改看副作用，由 `stuck.py` 判定、`StatusTable.check_stuck` 寫入狀態表：
@@ -102,7 +106,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 - **正規化：** 去掉 ANSI 控制碼、spinner 字元、行尾游標（`█`、`▌`、`_` 等）、時鐘與日期、經過時間（`32s`、`1m 47s`）、多餘空白與空行。只有游標閃動或時間戳變化不算進展。
 - **角色時限（stuck-after，秒）：** lead 2400、builder 1800、tester 1200、review（含各輪 reviewer）1200、其他 1800；以 `--stuck-after builder=600` 覆寫，可重複，格式錯誤時結束碼 1、JSON 含 `error`。
 - **判定：** 第一次觀察只建立基準。某 agent 的畫面雜湊變了、新開了 agent、worktree 有新 commit 或有新的交接結果檔，都算進展：計時重設、更新時間設為現在（也算 `--stale-timeout` 的心跳），先前的疑似卡住改回進行中且不通知。所有 agent 都超過各自時限沒有進展 → 「疑似卡住」；任一 agent 畫面是核准提示（`approvals.parse_prompt` 認得的提示）且超過它的時限 → 「疑似卡住（核准提示）」（優先，其他 agent 有進展也照標）。
-- **通知：** 同一段卡住只通知 coordinator 一次（`#<n> 疑似卡住（核准提示）`）；`--refresh` 依 herdr 狀態把表改回進行中後再判定也不重複通知；有進展後再卡住才會再通知。核准提示本身仍由 `approvals.py` 依政策處理，coordinator 不代按。
+- **通知：** `status --stuck` 對同一段卡住只通知一次（`#<n> 疑似卡住（核准提示）`），有進展後再卡住才會再通知。`watch --all --stuck` 另行計時，持續卡住時每 5 分鐘重報。核准提示仍由 `approvals.py` 依政策處理，coordinator 不代按。
 - **範圍：** 只處理進行中、疑似卡住、疑似卡住（核准提示）的 issue；herdr 讀不到時不動。狀態表只存雜湊與時間，不存畫面文字。遠端時畫面照常讀取，worktree 與 box 只看 coordinator 本機的路徑（讀不到就只用畫面判定）。沒給 `--stuck` 時不讀任何畫面。
 
 ## 長時間看板（#324）
