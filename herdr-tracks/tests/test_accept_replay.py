@@ -427,6 +427,50 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_premise_retraction_requires_the_red_writer_and_a_surviving_pair(self):
+        for rename, writer, remaining, broken in (
+            (True, True, True, False),
+            (False, True, True, False),
+            (True, False, True, False),
+            (False, True, False, False),
+            (True, True, True, True),
+        ):
+            with self.subTest(rename=rename, writer=writer, remaining=remaining, broken=broken):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+                revised = TEST_CALC.format(a=0, b=0, want=0)
+                if rename:
+                    revised = revised.replace("test_add", "test_zero")
+                else:
+                    revised = revised.split("    def test_add")[0] + "    pass\n"
+                r.write(path, revised, r.wt)
+                premise = "test(calc): premise — 撤回相加案例（#1）\n\n原因：取消相加需求。"
+                if writer:
+                    change = r.commit(premise, r.wt)
+                else:
+                    r.git("commit", "-qam", premise, "--author=other <other@users.noreply.github.com>", cwd=r.wt)
+                    change = r.git("rev-parse", "HEAD", cwd=r.wt)
+                reds = [first]
+                if remaining:
+                    r.write(path, revised + DOUBLE, r.wt)
+                    reds.append(r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt))
+                result = "a" if broken else "a * 2"
+                green = r.green(*reds, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0 if writer and remaining and not broken else 1, out)
+                if writer:
+                    self.assertIn("已由 premise 撤回", out)
+                    self.assertIn(change[:7], out)
+                else:
+                    self.assertNotIn("已由 premise 撤回", out)
+                if remaining:
+                    verdict = "不通過" if broken else "通過"
+                    self.assertRegex(out, rf"紅 {reds[1][:12]}\S* 綠 {green[:12]}\S*：{verdict}")
+
     def test_full_suite_red_is_replayed_on_its_own_tests_so_interleaved_reds_do_not_block_earlier_greens(self):
         r = ReplayRepo(self)
         r.write("calc.py", "def add(a, b):\n    return 0\n\n\ndef double(a):\n    return 0\n", r.wt)
