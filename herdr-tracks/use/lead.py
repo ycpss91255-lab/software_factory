@@ -220,6 +220,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
     recorded = False
+    stale_head = None
     while True:
         res = io.verify(issue)
         act = judge(res, failures, max_failures)
@@ -238,6 +239,8 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"合併閘門拒絕：{why}"}}
             break
         try:
+            if stale_head and (act.get("binding") or {}).get("head_sha") == stale_head:
+                raise lead_io.StaleVerificationError("同步目標分支後仍是原本落後的 head，須重新驗收新提交")
             if not recorded:
                 for d in act["decisions"]:
                     io.record_decision(issue, d)
@@ -251,6 +254,8 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 break
             continue
         except lead_io.MergeConflictError as e:
+            if isinstance(e, lead_io.StaleBaseError):
+                stale_head = act["binding"]["head_sha"]
             if failures >= max_failures:
                 act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
                        f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {failures} 次未通過，達上限 {max_failures}，未合併：{e}"}}
