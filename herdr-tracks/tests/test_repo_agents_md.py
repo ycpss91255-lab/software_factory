@@ -66,6 +66,11 @@ class RepoAgentsMdTest(unittest.TestCase):
     def test_repo_agents_md_required_items(self):
         self.assertEqual(required_problems(REPO), [])
 
+    def test_repo_agents_md_has_no_legacy_worktree_dir(self):
+        with open(os.path.join(REPO, "AGENTS.md"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        self.assertEqual([n for n, ln in enumerate(lines, 1) if ".worktree" in ln], [])
+
 
 class RequiredBypassTest(unittest.TestCase):
     ITEMS = (
