@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -265,30 +266,44 @@ def check_pr(text):
 
 
 COMMENT_KINDS = ("handoff", "review", "decision")
-SHA = r"[0-9a-fA-F]{7,40}"
 COMMENT_EVIDENCE = re.compile(
-    r"https?://[^\s/]+/\S+"
-    r"|(?:[\w.-]+/+[\w.-]+|[\w-]+\.[a-zA-Z][\w-]*):[1-9]\d*\b"
-    rf"|\bcommit[ \t]+{SHA}\b|`{SHA}`"
-    rf"|^[ \t]*(?=[0-9]*[a-fA-F]){SHA}[ \t]*$",
-    re.M,
+    r"(?<![\w+.-])https://[\w-]+(?:\.[\w-]+)*"
+    r"|(?<![a-zA-Z0-9_])[0-9a-fA-F]{40}(?![a-zA-Z0-9_])"
 )
+FILE_EVIDENCE = re.compile(r"`([^`:\r\n]+):[1-9][0-9]*`")
+FILLERS = ("大家好", "各位好", "您好", "你好", "感謝", "謝謝", "辛苦了", "希望對你有幫助",
+           "希望對您有幫助", "如有任何問題", "請隨時", "總結來說", "綜上所述")
+
+
+def _has_file_evidence(prose):
+    cwd = Path.cwd()
+    root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), None)
+    if root is None:
+        return False
+    for name in FILE_EVIDENCE.findall(prose):
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or not ("/" in name or path.suffix):
+            continue
+        try:
+            target = (root / path).resolve(strict=True)
+            if target.is_relative_to(root) and target.is_file():
+                return True
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return False
 
 
 def check_comment(text, kind):
     errors = _privacy(text)
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    if not first.startswith("結論："):
+        errors.append(f"{kind} 第一個非空白行須以「結論：」開頭")
     prose = re.sub(r"^```json\s*\n.*?^```[ \t]*$", "", text, flags=re.M | re.S)
     prose = re.sub(r"^\[decision:.*?\]$", "", prose, flags=re.M).strip()
-    first = re.split(r"[。！？!?\n]", prose, maxsplit=1)[0]
-    outcome = re.search(r"結論|下一步|決定|決策|已(?:提交|推送|建立|合併|更新|解決|修復|驗證|重現)|"
-                        r"通過|完成|失敗|拒絕|退回|阻擋|卡住|待驗|需要|請|建議|同意|"
-                        r"核准|不符合|無法|阻塞|發現|必須|應先|修正|缺少|不合格|APPROVE|REQUEST_CHANGES", first)
-    if not outcome or re.match(r"^[#*\s]*(背景|前言|緣起|以下是)", first):
-        errors.append(f"{kind} 首行須寫結論或下一步")
-    if re.search(r"大家好|各位好|您好|你好|感謝|謝謝|辛苦了|希望對[你您]有幫助|如有任何問題|請隨時|總結來說|綜上所述", prose):
+    if any(phrase in prose for phrase in FILLERS):
         errors.append("請刪除開場白、客套或重複摘要")
-    if not COMMENT_EVIDENCE.search(prose):
-        errors.append("請附 commit SHA、檔案:行號或證據連結")
+    if not COMMENT_EVIDENCE.search(prose) and not _has_file_evidence(prose):
+        errors.append("請附 HTTPS 連結、庫內的 `檔案路徑:行號` 或 40 碼完整 SHA")
     return errors
 
 
