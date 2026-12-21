@@ -99,7 +99,7 @@ class RepairIssueTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "issue.md")
             with open(path, "w", encoding="utf-8") as stream:
-                stream.write("\n\n".join([issue(), *sections]))
+                stream.write("\n\n".join([issue(seams_text=PRODUCT_SEAM), *sections]))
             result = subprocess.run(
                 [sys.executable, "-I", os.path.join(GATES, "body_lint.py"), "issue", path,
                  "--kind", kind, "--labels", labels], capture_output=True, text=True)
