@@ -138,6 +138,17 @@ class RealShapeCommentTest(unittest.TestCase):
         self.assertTrue(self.check(DECISION + "\n謝謝大家！\n", "decision"))
 
 
+class RawFirstLineTest(unittest.TestCase):
+    def test_prefix_must_open_the_raw_comment(self):
+        good = "結論：測試通過。\nhttps://example.org/707"
+        leads = (("JSON 區塊", "```json\n{}\n```\n"), ("決策標記", "[decision:coordinator-0123456789]\n"))
+        for kind in ("handoff", "review", "decision"):
+            for label, lead in leads:
+                with self.subTest(kind=kind, lead=label):
+                    self.assertEqual(body_lint.check_comment(good, kind), [])
+                    self.assertTrue(body_lint.check_comment(lead + good, kind))
+
+
 class CommonFillerTest(unittest.TestCase):
     def test_rejects_common_closing_phrases(self):
         good = "結論：審查通過。\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
