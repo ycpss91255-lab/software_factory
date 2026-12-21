@@ -45,6 +45,43 @@ class EvilMergeTest(unittest.TestCase):
     def detail(self, res, name):
         return next(r for r in res if r["name"] == name)
 
+    def test_merge_may_change_existing_non_red_tests_only_from_base(self):
+        old = "tests/test_old.py"
+        for change in (
+            {"path": old, "status": "modified", "additions": 1, "deletions": 2},
+            {"path": old, "status": "removed", "additions": 0, "deletions": 8},
+            {"path": "src/old.py", "previous_filename": old, "status": "renamed",
+             "additions": 0, "deletions": 0},
+        ):
+            for inherited in (True, False):
+                with self.subTest(change=change["status"], inherited=inherited):
+                    merge = self.merge(("src/b.py",), ("src/b.py",))
+                    merge["files"].append(change)
+                    pr = snap([red(), green(), merge])
+                    pr["files"].extend(pr["commits"][0]["files"])
+                    if inherited:
+                        merge["base_files"].extend(sorted({old, change["path"]}))
+                    else:
+                        pr["files"].append(change)
+                    res = pr_gates.evaluate(pr, CFG)
+                    self.assertEqual(status(res, "builder_no_red_test_change"), "pass" if inherited else "fail")
+
+    def test_merge_adding_only_lines_to_an_existing_test_needs_that_change_from_base(self):
+        old = "tests/test_old.py"
+        for inherited in (True, False):
+            with self.subTest(inherited=inherited):
+                merge = self.merge(("src/b.py",), ("src/b.py",))
+                change = {"path": old, "status": "modified", "additions": 1, "deletions": 0}
+                merge["files"].append(change)
+                pr = snap([red(), green(), merge])
+                pr["files"].extend(pr["commits"][0]["files"])
+                if inherited:
+                    merge["base_files"].append(old)
+                else:
+                    pr["files"].append(change)
+                res = pr_gates.evaluate(pr, CFG)
+                self.assertEqual(status(res, "builder_no_red_test_change"), "pass" if inherited else "fail")
+
     def test_merge_changing_a_red_test_file_that_base_did_not_change_fails(self):
         res = pr_gates.evaluate(snap([red(), green(), self.merge(("tests/test_a.py", "src/b.py"), ("src/b.py",))]), CFG)
         r = self.detail(res, "builder_no_red_test_change")
