@@ -647,6 +647,27 @@ class CliTest(Base):
         rc, out = self.run_cli("ensure", "--tab", "i7", "--role", "builder", "--box", self.box, "--ratio", "0.4")
         self.assertEqual(rc, 0)
 
+    def test_ensure_ratio_controls_first_split_with_minimum_width(self):
+        for n, ratio in enumerate(("0.3", "0.2", "0.8", "0", "1"), start=7):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=240, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                rc, lead = self.run_cli(*args, "lead")
+                self.assertEqual(rc, 0, lead)
+                rc, builder = self.run_cli(*args, "builder", "--ratio", ratio)
+                if ratio in ("0", "1"):
+                    self.assertEqual(rc, 1)
+                    self.assertIn("ratio", builder["error"])
+                    self.assertEqual(len(self.fh.rects(self.tid(tab))[0]), 1)
+                    continue
+                self.assertEqual(rc, 0, builder)
+                rects = self.fh.rects(self.tid(tab))[0]
+                widths = tuple(rects[p["pane_id"]]["width"] for p in (lead, builder))
+                self.assertGreaterEqual(min(widths), 62)
+                if ratio == "0.3":
+                    self.assertEqual(widths, (72, 168))
+
     def test_ensure_cli_non_issue_tab_exit_1(self):
         rc, out = self.run_cli("ensure", "--tab", "seggpt", "--role", "builder", "--box", self.box)
         self.assertEqual(rc, 1)
