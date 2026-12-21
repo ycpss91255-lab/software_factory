@@ -66,6 +66,18 @@ class CommentTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(body_lint.check_comment("\n \t\n結論：A\nhttps://example.org/707", kind), [])
 
+    def test_only_fixed_evidence_formats(self):
+        sha = "4a0dc7132db0f913549fa5687692d5fba61c6c48"
+        valid = ("https://example.org/707", "`AGENTS.md:1`", "`herdr-tracks/gates/body_lint.py:271`", sha)
+        invalid = ("http://example.org/707", "herdr-tracks/gates/body_lint.py:271",
+                   "`missing-707.py:1`", "`Dockerfile:1`", "`AGENTS.md`", "`AGENTS.md:0`",
+                   "`/etc/passwd:1`", "4a0dc71", "`4a0dc71`", "commit 4a0dc71", sha[:-1], sha + "a")
+        for kind in ("handoff", "review", "decision"):
+            for ref in valid + invalid:
+                with self.subTest(kind=kind, ref=ref):
+                    errors = body_lint.check_comment(f"結論：測試通過。\n{ref}", kind)
+                    self.assertEqual(errors == [], ref in valid, errors)
+
     def test_rejects_greeting(self):
         for greeting in ("大家好！", "大家好!"):
             self.assert_rejected(lambda body: body.replace("結論：", "結論：" + greeting))
