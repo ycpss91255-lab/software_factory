@@ -155,3 +155,17 @@ class TaskTest(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertIsNotNone(re.search(r"references/[^/\s]*(?:writ|adhd)[^/\s]*\.md", task),
                                      f"{role} 缺少寫作規則引用")
+
+
+class PromptWaitOptionTest(unittest.TestCase):
+    def verdict(self, message, flags):
+        ctx = {"ws": "/w", "worktree": "/w/worktree/707/x", "box": "/w/.box", "issue": "707"}
+        cmd = f"herdr agent prompt i707-claude-lead '{message}' {flags}"
+        return policy.decide_command(policy.load(), "builder", cmd, ctx, ctx["worktree"])[0]
+
+    def test_documented_wait_options_keep_the_rule(self):
+        link = "https://github.com/org/repo/issues/707"
+        for flags in ("--wait --until blocked --until done", "--wait --timeout 5000"):
+            for message, expected in ((f"有新討論 {link}", "allow"), ("有新討論", "deny"), (f"有新討論\n{link}", "deny")):
+                with self.subTest(flags=flags, message=message):
+                    self.assertEqual(self.verdict(message, flags), expected)
