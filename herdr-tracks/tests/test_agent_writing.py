@@ -20,3 +20,8 @@ class PromptTest(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertEqual(self.verdict(f"驗收有新討論 {ref}"), "deny")
 
+    def test_requires_single_line(self):
+        link = "https://github.com/org/repo/issues/707"
+        self.assertEqual(self.verdict(f"有新討論 {link}"), "allow")
+        self.assertEqual(self.verdict(f"有新討論\n{link}"), "deny")
+
