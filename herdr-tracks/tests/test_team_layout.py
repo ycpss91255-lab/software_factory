@@ -685,6 +685,21 @@ class CliTest(Base):
                 right = (rects[panes["builder"]]["width"], rects[panes["tester"]]["width"])
                 self.assertEqual((left, right), ((expected[0],) * 2, (expected[1],) * 2))
 
+    def test_ensure_ratio_allows_exactly_minimum_column_width(self):
+        for n, ratio, expected in ((7, "0.25", (62, 186)), (8, "0.75", (186, 62)), (9, "0.2", (124, 124))):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=248, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                panes = {}
+                for role, extra in (("lead", ()), ("builder", ("--ratio", ratio)), ("tester", ())):
+                    rc, out = self.run_cli(*args, role, *extra)
+                    self.assertEqual(rc, 0, out)
+                    panes[role] = out["pane_id"]
+                rects = self.fh.rects(self.tid(tab))[0]
+                widths = tuple(rects[panes[role]]["width"] for role in ("lead", "builder", "tester"))
+                self.assertEqual(widths, (expected[0], expected[1], expected[1]))
+
     def test_ensure_cli_non_issue_tab_exit_1(self):
         rc, out = self.run_cli("ensure", "--tab", "seggpt", "--role", "builder", "--box", self.box)
         self.assertEqual(rc, 1)
