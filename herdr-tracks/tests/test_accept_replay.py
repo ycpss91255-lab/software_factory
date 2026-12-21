@@ -452,6 +452,39 @@ class ReplayNarrowTest(unittest.TestCase):
         self.assertRegex(out, rf"紅 {double[:12]}\S* 綠 {green[:12]}\S*：不通過")
         self.assertRegex(out, rf"紅 {add[:12]}\S* 綠 {green[:12]}\S*：通過")
 
+    def test_earlier_retraction_does_not_cover_a_later_removal_that_is_not_a_writer_premise(self):
+        other = "--author=other <other@users.noreply.github.com>"
+        renamed = DOUBLE.replace("test_double", "test_twice")
+        for name, final, message, author in (
+            ("other_premise", "", "test(calc): premise — 刪除倍增案例（#1）\n\n原因：暫停倍增需求。", (other,)),
+            ("other_rename", renamed, "chore(calc): 整理案例（#1）", (other,)),
+            ("writer_ordinary", "", "chore(calc): 整理案例（#1）", ()),
+        ):
+            with self.subTest(name=name):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                original = TWO_CALC.format(double=DOUBLE)
+                removed = TWO_CALC.format(double="")
+                r.write(path, removed, r.wt)
+                add = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+                r.write(path, original, r.wt)
+                double = r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt)
+                r.write(path, removed, r.wt)
+                r.commit("test(calc): premise — 撤回倍增案例（#1）\n\n原因：暫停倍增需求。", r.wt)
+                r.write(path, original, r.wt)
+                r.commit("test(calc): premise — 恢復倍增案例（#1）\n\n原因：確認保留倍增需求。", r.wt)
+                r.write(path, TWO_CALC.format(double=final), r.wt)
+                r.git("commit", "-qam", message, *author, cwd=r.wt)
+                green = r.green(add, double,
+                                body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 1, out)
+                self.assertNotIn("已由 premise 撤回", out)
+                self.assertRegex(out, rf"紅 {double[:12]}\S* 綠 {green[:12]}\S*：不通過")
+                self.assertRegex(out, rf"紅 {add[:12]}\S* 綠 {green[:12]}\S*：通過")
+
     def test_premise_retraction_requires_the_red_writer_and_a_surviving_pair(self):
         for rename, writer, remaining, broken in (
             (True, True, True, False),
