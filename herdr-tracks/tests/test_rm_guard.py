@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -78,3 +79,22 @@ class RmGuardTest(unittest.TestCase):
         reason = self.decision("rm repo/outlink", "ask")["permissionDecisionReason"]
         self.assertIn("outlink", reason)
         self.assertIn(str(self.tree), reason)
+
+    def test_ask_inside_linked_worktree(self):
+        env = {
+            "PATH": os.environ["PATH"],
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "tester",
+            "GIT_AUTHOR_EMAIL": "tester@example.invalid",
+            "GIT_COMMITTER_NAME": "tester",
+            "GIT_COMMITTER_EMAIL": "tester@example.invalid",
+        }
+        linked = self.root / "linked"
+        for args in (["commit", "-q", "--allow-empty", "-m", "base"], ["worktree", "add", "-q", linked]):
+            subprocess.run(["git", "-C", self.tree, *args], env=env, check=True)
+        (linked / "tracked").touch()
+        for command in ("rm linked/tracked", "rm -rf linked"):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn(str(linked), reason)
