@@ -124,6 +124,58 @@ class ReplayRepo:
 
 
 class ReplayPassTest(unittest.TestCase):
+    def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
+        for extra in (False, True):
+            with self.subTest(extra=extra):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3))
+                r.commit("chore: 既有測試（#1）")
+                r.git("merge", "--ff-only", "base", cwd=r.wt)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+                r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+                r.write("sub/calc.py", "def add(a, b):\n    return a + b\n")
+                r.commit("feat(sub): 支援加法（#1）")
+                r.git("merge", "--no-commit", "--no-ff", "base", cwd=r.wt)
+                if extra:
+                    r.write("calc.py", "def add(a, b):\n    return a * b\n", r.wt)
+                r.commit("Merge branch 'base'", r.wt)
+
+                status, out = r.replay()
+                self.assertEqual(status, 1 if extra else 0, out)
+                self.assertEqual(os.listdir(r.box), [])
+
+    def test_premise_sync_merge_must_keep_base_content_of_an_existing_implementation(self):
+        for rewritten in (False, True):
+            with self.subTest(rewritten=rewritten):
+                r = ReplayRepo(self)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3))
+                r.commit("chore: 既有測試（#1）")
+                r.git("merge", "--ff-only", "base", cwd=r.wt)
+                r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+                r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+                r.write("sub/calc.py", "def add(a, b):\n    return a + b\n")
+                r.commit("feat(sub): 支援加法（#1）")
+                r.git("merge", "--no-commit", "--no-ff", "base", cwd=r.wt)
+                if rewritten:
+                    r.write("sub/calc.py", "def add(a, b):\n    return a * b\n", r.wt)
+                r.commit("Merge branch 'base'", r.wt)
+
+                status, out = r.replay()
+                self.assertEqual(status, 1 if rewritten else 0, out)
+                self.assertEqual(os.listdir(r.box), [])
+
+    def test_premise_only_range_needs_no_failing_snapshot(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
+        base = r.commit("chore: 既有測試（#1）", r.wt)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+        r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+
+        status, out = r.replay("--base", base)
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(os.listdir(r.box), [])
+
     def test_each_pair_fails_at_red_and_passes_at_green_in_a_box_snapshot_that_is_removed(self):
         r = ReplayRepo(self)
         red1 = r.red()
@@ -195,6 +247,18 @@ class ReplayRejectTest(unittest.TestCase):
         r = ReplayRepo(self)
         r.write("README.md", "x\n", r.wt)
         r.commit("docs: 說明（#1）", r.wt)
+        self.assert_rejected(r, "沒有紅綠 commit 對")
+
+    def test_premise_does_not_let_an_unpaired_implementation_pass_replay(self):
+        r = ReplayRepo(self)
+        r.write("tests/test_calc.py", TEST_CALC.format(a=0, b=0, want=0), r.wt)
+        r.commit("test(calc): premise — 改用零值案例（#1）\n\n原因：目前只支援零值輸入。", r.wt)
+
+        status, out = r.replay()
+        self.assertEqual(status, 0, out)
+
+        r.write("calc.py", "def add(a, b):\n    return a * b\n", r.wt)
+        r.commit("chore(calc): 改相加實作（#1）", r.wt)
         self.assert_rejected(r, "沒有紅綠 commit 對")
 
     def test_red_line_pointing_outside_the_branch_is_rejected(self):

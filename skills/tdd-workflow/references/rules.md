@@ -45,16 +45,19 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 - 證據寫在各 commit 的訊息本文，PR 描述只放 commit 對照表（#226）。
 - 理由：監督者（另一個 agent）能直接用紅 commit 驗證「測試在修正前確實失敗」，不必信任自述。
 - 這已是決議規則（#226）：紅綠分開 commit 取代 #82 規則 4，與 repo 根目錄 `AGENTS.md` 一致。
-- 新鏈路（#426；`[forge.accounts] test_writer` 必填，#428）：紅燈 commit 由寫測試的 tester 以 `test_writer` 帳號提交，只能改測試檔；builder 從綠燈開始，不得提交紅燈，也不得修改紅燈 commit 的測試檔，認為測試有誤就回報 `tests_wrong`。流程見 `lead.md`「寫測試的 tester 與 builder 從綠燈開始（#426）」。
+- 新鏈路（#426、#428、#720）：紅燈與測試調整由寫測試的 tester 以必填的 `[forge.accounts] test_writer` 帳號提交，只能改測試檔。只有它能評估後修改或刪除既有測試。builder、reviewer 等其他角色不得修改、刪除或弱化測試。builder 從綠燈開始，認為測試有誤就回報 `tests_wrong`。流程見 `lead.md`「寫測試的 tester 與 builder 從綠燈開始（#426）」。
 - 兩段審查（#429，設定了 `final_reviewer` 帳號時）：第一段 code reviewer（Spec、Standards）通過後才由最後把關（`final_review`，全新 agent、與 builder 不同廠牌，除非 init 記錄豁免）看整個 PR 給 pass 或 fixes；fixes 退回 builder 後從第一段重跑；合併閘門要求本 head 兩段都有 pass 紀錄。流程見 `lead.md`「兩段審查（#429）」。
 
-### 三種 commit：RED、GREEN、REFACTOR（#120）
+### 紅綠、整理與測試調整 commit（#120、#720）
 
 | 種類 | 主旨 | 限制 |
 |---|---|---|
 | （RED）紅 | `test(<scope>): red — ...（#n）` | 只加會失敗的測試，先實際看到失敗 |
+| 測試調整 | `test(<scope>): premise — ...（#n）` | 由寫測試的 tester 單獨提交，免配對與重播。其他行為變更仍須先紅後綠 |
 | （GREEN）綠 | `feat/fix(<scope>): ...（#n）` | 讓測試通過的最小實作 |
 | （REFACTOR）整理，可選 | `refactor(<scope>): （REFACTOR）...（#n）` | 不得改變行為，也不得新增或修改測試的斷言（不動任何測試檔），整理前後測試都要是綠的 |
+
+只有 `premise` 的分支同步基底時，PR 閘門會比對雙親合併提交與 Git 自動合併的結果。兩者一致時仍免配對。即使雙方都改過同一個測試檔，合併時額外修改或刪除該檔仍會被拒絕。本機缺少合併提交時，建立快照會中止並指出缺少的 SHA（#720）。
 
 - 不設獨立 refactor 角色：refactor 由 builder 做成可選的 REFACTOR commit；是否需要整理，由 reviewer 的 Standards 面向（code smell 當判斷題）提出，reviewer 不自己改，需要時回給 builder 或另開 issue。
 - 大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。
@@ -91,6 +94,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 
 | 種類 | 主旨 | 本文必填 |
 |---|---|---|
+| 測試調整 | `test(<範圍>): premise — <調整>（#n）` | 以「原因：」說明修改或刪除的理由，不帶 `Red:` 或 `Green:` |
 | 紅 | `test(<範圍>): red — <行為>（#n）` | 執行的指令、失敗輸出摘要（已遮蔽）、**為何因預期的原因失敗**（避免「錯因的紅」）、對應 seam；指令要能由 `accept.py --replay` 重跑，摘要列出失敗的測試名稱（#664） |
 | 綠 | `feat／fix(<範圍>): <行為>（#n）` | 同一指令通過的輸出，以及 `Red: <紅 commit SHA>`；同一實作讓多個紅燈通過時可寫多行 `Red:`（一行一個，#555） |
 | 整理（可選） | `refactor(<範圍>): （REFACTOR）<整理>（#n）` | 整理前後測試皆綠的指令與結果、確認未改行為與未動測試檔，以及 `Green: <綠 commit SHA>` |

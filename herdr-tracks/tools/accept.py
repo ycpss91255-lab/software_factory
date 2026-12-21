@@ -17,7 +17,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
-from pr_gates import PRIVACY  # noqa: E402
+import commit_lint  # noqa: E402
+from pr_gates import PRIVACY, TEST_RX  # noqa: E402
 from red_message import replay_commands, summary_names  # noqa: E402
 import tool_paths  # noqa: E402
 
@@ -233,17 +234,37 @@ def narrow(repo, red, commands):
     return [(shown(*run), run) for run in runs]
 
 
+def _base_sync(repo, sha, parents):
+    if len(parents[sha]) != 2 or parents[sha][1] in parents:
+        return False
+    return not git_in(repo, "show", "--remerge-diff", "--format=", "--raw", "--no-ext-diff", sha)
+
+
 def replay_pairs(repo, base, target):
-    commits = git_in(repo, "rev-list", "--reverse", f"{base}..{target}").split()
+    history = git_in(repo, "rev-list", "--reverse", "--parents", f"{base}..{target}")
+    parents = {sha: rest for sha, *rest in (line.split() for line in history.splitlines())}
+    commits = list(parents)
     pairs = []
+    premise_only = True
+    has_premise = False
     for index, green in enumerate(commits):
-        for ref in RED_LINE.findall(git_in(repo, "log", "-1", "--format=%B", green)):
+        if premise_only and _base_sync(repo, green, parents):
+            continue
+        message = git_in(repo, "log", "-1", "--format=%B", green)
+        if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
+            has_premise = True
+            paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
+            if commit_lint.check(message) or not paths or not all(TEST_RX.search(p) for p in paths):
+                raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
+            continue
+        premise_only = False
+        for ref in RED_LINE.findall(message):
             try:
                 red = git_in(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
             except ValueError:
                 red = ref
             pairs.append((red, green, red in commits[:index]))
-    return pairs
+    return pairs, has_premise and premise_only
 
 
 def run_at(clone, tmp, sha, commands):
@@ -297,7 +318,10 @@ def replay(args):
         raise ValueError(f"分支 {args.branch} 在 {target}，已不是審查對象 {args.head}")
     base = git_in(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}")
     print(f"目標提交：{target}")
-    pairs = replay_pairs(repo, base, target)
+    pairs, premise_only = replay_pairs(repo, base, target)
+    if premise_only:
+        print("只有測試調整，無須重播紅綠快照")
+        return 0
     if not pairs:
         raise ValueError(f"{args.base}..{args.branch} 沒有紅綠 commit 對（綠 commit 本文的 Red: 行）")
     parent = os.path.join(box, REPLAY_DIR)

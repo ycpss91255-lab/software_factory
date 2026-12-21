@@ -25,17 +25,21 @@ import red_message  # noqa: E402
 
 SHA_LINE = r"[0-9a-f]{7,40}"
 RED_SUBJECT = re.compile(r"^test\([^)]+\): red\s+[—-]\s+\S")
+PREMISE_SUBJECT = re.compile(r"^test\([^)]+\): premise\s+[—-]\s+\S")
+WRITER_KINDS = ("red", "premise")
 REFACTOR_SUBJECT = re.compile(r"^refactor(?:\([^)]+\))?: [（(]REFACTOR[）)]\S")
 GREEN_SUBJECT = re.compile(r"^(?:feat|fix|perf)(?:\([^)]+\))?:\s+\S")
 ISSUE_REF = re.compile(r"[（(]#\d+[)）]")
 RED_REF = re.compile(r"^Red:\s*(" + SHA_LINE + r")\s*$", re.M)
 GREEN_REF = re.compile(r"^Green:\s*(" + SHA_LINE + r")\s*$", re.M)
 SECTIONS = {
+    "premise": ("原因",),
     "red": ("指令", "失敗輸出摘要", "為何因預期原因失敗", "對應 seam"),
     "green": ("指令", "通過輸出"),
     "refactor": ("指令", "整理前後測試", "未改行為與測試檔"),
 }
 EXAMPLE = {
+    "premise": "test(<範圍>): premise — <調整>（#n）\n\n原因：<修改或刪除測試的理由>",
     "red": "test(<範圍>): red — <行為>（#n）\n\n指令：\n  python3 -I -m unittest discover -s tests -p test_x.py\n\n"
            "失敗輸出摘要：\n  FAIL: test_add\n  <已遮蔽的失敗輸出>\n\n為何因預期原因失敗：\n  <說明>\n\n對應 seam：<介面>",
     "green": "fix(<範圍>): <行為>（#n）\n\n指令：\n  <同一個指令>\n\n通過輸出：\n  <通過輸出>\n\nRed: <紅 commit 的 SHA>",
@@ -61,6 +65,8 @@ def kind(message):
     s = _subject(text)
     if RED_SUBJECT.match(s):
         return "red"
+    if PREMISE_SUBJECT.match(s):
+        return "premise"
     if "（REFACTOR）" in s or "(REFACTOR)" in s:
         return "refactor"
     if RED_REF.search(text) or GREEN_SUBJECT.match(s):
@@ -114,6 +120,8 @@ def check(message):
             errs.append(f"{k} commit 本文缺必填段落「{name}：」或內容為空")
     if k == "red":
         errs += _replay_errors(text)
+    if k == "premise" and (RED_REF.search(text) or GREEN_REF.search(text)):
+        errs.append("測試調整不參與配對，不可帶 Red: 或 Green: 引用")
     if k == "green" and not RED_REF.search(text):
         errs.append("綠 commit 缺 Red: <紅 commit SHA>（7 到 40 位十六進位）")
     if k == "refactor" and not GREEN_REF.search(text):

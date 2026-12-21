@@ -12,7 +12,7 @@
 ## 流程
 
 - 日常流程依 `.agents/skills/tdd-workflow`；設定與重跑 init 依 `.agents/skills/tdd-workflow-init`。
-- 改到行為的變更先有紅燈再實作，紅綠分開 commit；不刪除或弱化既有測試。
+- 改到行為的變更先有紅燈再實作，紅綠分開 commit。只有寫測試的 tester 可以評估後修改或刪除既有測試，非紅燈調整以 premise commit 在本文說明原因。其他角色不得修改、刪除或弱化測試。
 - 只用 merge commit 合併，不 rebase、不 squash、不 force push 已推送的分支。
 - gh 指令一律明確帶帳號（`GH_TOKEN=$(gh auth token --user <帳號>) gh …`）；hook 會擋下沒帶帳號的呼叫。
 - 對外寫入、不可還原或本檔與 skill 沒寫到的重大事項，上報使用者決定。
