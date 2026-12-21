@@ -67,6 +67,14 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(self.poll(219), "")
                 self.assertNotIn("核准提示", self.poll(221))
 
+    def test_quoted_prompt_keeps_role_stall_limit(self):
+        self.herdr.screens["i7-claude-lead"] = APPROVAL
+        self.herdr.statuses["i7-claude-lead"] = "working"
+        self.assertEqual(self.poll(100), "")
+        out = self.poll(3700)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertNotIn("核准提示", out)
+
     def test_writer_approval_after_two_minutes(self):
         self.writer("", APPROVAL)
         self.assertEqual(self.poll(100), "")
