@@ -32,6 +32,24 @@ class TemplateUpgradeTest(WsCase):
         self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
         return json.loads(result.stdout)["items"][0]
 
+    def install_crlf_checkout(self):
+        (self.source / PR).write_bytes(b"first\nbody\n")
+        self.apply_templates()
+        target = self.target / PR
+        target.write_bytes(b"first\r\nbody\r\n")
+        return target
+
+    def test_crlf_checkout_matches_current_template(self):
+        target = self.install_crlf_checkout()
+        self.assertEqual(self.apply_templates()["state"], "done")
+        self.assertEqual(target.read_text(encoding="utf-8"), "first\nbody\n")
+
+    def test_crlf_checkout_upgrades_installed_template(self):
+        target = self.install_crlf_checkout()
+        (self.source / PR).write_bytes(b"second\nbody\n")
+        self.assertEqual(self.apply_templates()["state"], "done")
+        self.assertEqual(target.read_text(encoding="utf-8"), "second\nbody\n")
+
     def test_upgrade_tracks_installed_content_across_releases(self):
         for name in (FEATURE, PR):
             (self.source / name).write_bytes(b"first release\n" + (self.source / name).read_bytes())
