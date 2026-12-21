@@ -5,6 +5,8 @@ from contextlib import redirect_stderr, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator
+import team_layout
+from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
 
 
@@ -16,8 +18,17 @@ class WatchTest(unittest.TestCase):
         self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
         self.report = None
 
-    def poll(self, now):
+    def writer(self, suffix, screen):
+        configure_code(self.ws, "sf")
+        name = "sf-i7-test-writer" + suffix
+        self.herdr = FakeHerdr({"sf-i7-lead": WORK, name: screen})
+        table = team_layout.new_table(7, "t7", None, None, False, 0.5)
+        table["slots"].update({"lead": "p-sf-i7-lead", "tester#2": "p-" + name})
+        team_layout.save_table(os.path.join(self.ws, ".box"), 7, table)
+
+    def poll(self, now, *extra):
         argv = ["watch", "--all", "--stuck", "--once", "--state", self.state, "--ws", self.ws]
+        argv.extend(extra)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             try:
@@ -26,6 +37,13 @@ class WatchTest(unittest.TestCase):
                 rc = exc.code
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
+
+    def test_writer_approval_after_two_minutes(self):
+        self.writer("", APPROVAL)
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.herdr.screens["sf-i7-lead"] += "step two\n"
+        self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
 
     def test_approval_despite_lead_progress(self):
         self.herdr.screens["i7-codex-builder"] = APPROVAL
