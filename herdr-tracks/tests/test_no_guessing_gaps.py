@@ -47,6 +47,13 @@ class DecisionLayoutTest(CheckCommentCase):
         for basis in (None, "", "見上面"):
             self.assertTrue(self.check(decision_comment(basis=basis)), basis)
 
+    def test_speculative_decision_comment_rejected_even_with_reference(self):
+        self.assertEqual(self.check(decision_comment()), [])
+        for text in ("可能缺檔", "看起來缺檔", "未驗證：退回", "未驗證：或許缺檔"):
+            self.assertTrue(self.check(decision_comment(text=text)), text)
+        for basis in ("應該是 rules.md:12", "或許是 rules.md:12", "未驗證 rules.md:12"):
+            self.assertTrue(self.check(decision_comment(basis=basis)), basis)
+
 
 if __name__ == "__main__":
     unittest.main()
