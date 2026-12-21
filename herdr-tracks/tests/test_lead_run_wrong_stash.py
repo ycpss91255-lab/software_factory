@@ -60,7 +60,8 @@ class WrongStashTest(unittest.TestCase):
                               cwd=self.root, capture_output=True, text=True)
 
     def rewrite(self):
-        self.test.write_text(self.test.read_text().replace("[1]", "[1, 2]"))
+        base = self.git("show", "HEAD:test_x.py")
+        self.test.write_text(base.replace("[1]", "[1, 2]"))
         self.red = self.check_list()
         self.git("commit", "-qm", "red", "--", "test_x.py")
 
@@ -78,3 +79,15 @@ class WrongStashTest(unittest.TestCase):
         self.assertEqual(self.red.returncode, 1)
         self.assertIn("AssertionError", self.red.stderr)
         self.assertEqual(self.builders, 2, result)
+
+    def test_conflicting_test_edit_stops_restore_and_reports(self):
+        def change_test():
+            self.test.write_text(self.test.read_text().replace("[1]", "[1, 3]"))
+
+        self.change = change_test
+        self.restored = lambda: None
+        result = self.runner.verify(7)
+        self.assertEqual(self.builders, 1, result)
+        self.assertTrue(result.get("blocker"), result)
+        self.assertTrue(self.states)
+        self.assertIn("[1, 2]", self.git("show", "HEAD:test_x.py"))
