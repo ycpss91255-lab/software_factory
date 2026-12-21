@@ -56,6 +56,27 @@ class Base(unittest.TestCase):
         return pane
 
 
+class FullRightColumnTest(Base):
+    def assert_refusal_preserves_reviewers(self, height, extra, requested):
+        roles = ("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
+        self.history(roles + extra, height=height)
+        self.block("reviewer-final")
+        tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final"], run=self.fh)
+        before = self.table()["slots"]
+
+        with self.assertRaisesRegex(tl.TeamLayoutError, f"{requested} 未建立"):
+            self.ens_key(requested)
+
+        self.assertEqual(self.live(), set(before.values()))
+        self.assertEqual(self.table()["slots"], before)
+
+    def test_blocked_final_keeps_finished_left_reviewer_when_right_full(self):
+        self.assert_refusal_preserves_reviewers(64, ("tester#2",), "tester#3")
+
+    def test_blocked_final_keeps_finished_left_reviewer_when_both_full(self):
+        self.assert_refusal_preserves_reviewers(48, (), "tester#2")
+
+
 class PilotHistoryTest(Base):
     def test_pilot_a_reviewer_fits_before_next_right_slot_retires_finished_writers(self):
         self.history(PILOT_A, height=80)
