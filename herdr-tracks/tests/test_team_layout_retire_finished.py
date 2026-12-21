@@ -99,6 +99,18 @@ class ReclaimOnlyUsefulSlotsTest(Base):
             self.assertEqual(slots.get(key), before[key])
             self.assertIn(before[key], self.live())
 
+    def test_finished_writer_stays_when_retiring_it_still_cannot_fit_after_shrink(self):
+        before = self.full_right_column()
+        self.fh.h = 48
+        tl.mark_finished("i7", self.box, ["tester#2"], run=self.fh)
+
+        with self.assertRaisesRegex(tl.TeamLayoutError, "tester#3 未建立"):
+            self.ens("tester", instance=3)
+
+        self.assertIn(before["tester#2"], self.live())
+        self.assertEqual(self.table()["slots"], before)
+        self.assertEqual(self.live(), set(before.values()))
+
 
 class PilotHistoryTest(Base):
     def test_pilot_a_reviewer_fits_before_next_right_slot_retires_finished_writers(self):
