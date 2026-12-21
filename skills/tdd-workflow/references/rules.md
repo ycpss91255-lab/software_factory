@@ -57,6 +57,8 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 | （GREEN）綠 | `feat/fix(<scope>): ...（#n）` | 讓測試通過的最小實作 |
 | （REFACTOR）整理，可選 | `refactor(<scope>): （REFACTOR）...（#n）` | 不得改變行為，也不得新增或修改測試的斷言（不動任何測試檔），整理前後測試都要是綠的 |
 
+只有 `premise` 的分支同步基底時，PR 閘門會比對雙親合併提交與 Git 自動合併的結果。兩者一致時仍免配對。即使雙方都改過同一個測試檔，合併時額外修改或刪除該檔仍會被拒絕。本機缺少合併提交時，建立快照會中止並指出缺少的 SHA（#720）。
+
 - 不設獨立 refactor 角色：refactor 由 builder 做成可選的 REFACTOR commit；是否需要整理，由 reviewer 的 Standards 面向（code smell 當判斷題）提出，reviewer 不自己改，需要時回給 builder 或另開 issue。
 - 大型整理另開 issue，不混在原本的 PR（一個 PR 一個事件）。
 - 驗證：`python3 -I <ws>/.herdr-tracks/app/use/refactor_check.py <base>..<head>`（唯讀）檢查 REFACTOR commit 沒有動到測試檔，有違規結束碼 1。
