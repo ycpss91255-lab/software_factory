@@ -117,6 +117,16 @@ class RealShapeCommentTest(unittest.TestCase):
         self.assertTrue(self.check(DECISION + "\n謝謝大家！\n", "decision"))
 
 
+class CommonFillerTest(unittest.TestCase):
+    def test_rejects_common_closing_phrases(self):
+        good = "審查通過。\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+        for phrase in ("希望對你有幫助。", "如有問題請隨時告訴我。"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
+                self.assertEqual(body_lint.check_comment(good, "review"), [])
+                self.assertTrue(body_lint.check_comment(f"{good}\n{phrase}", "review"))
+
+
 class TaskTest(unittest.TestCase):
     def test_tasks_reference_writing_rules(self):
         runner, _, _ = tlr.make(_paths.tmpdir())
