@@ -175,7 +175,7 @@ class RefuseTest(Base):
         self.refused(self.argv(title_file=os.path.join(self.tmp, "missing.txt")))
 
     def test_protected_or_detached_head_refused(self):
-        for branch in ("agent", "main", "", "random-branch"):
+        for branch in ("agent", "main", "", "random-branch", "unknown/395-session-message-verify"):
             with self.subTest(branch=branch):
                 self.refused(self.argv(), FakeGh(branch=branch))
 
