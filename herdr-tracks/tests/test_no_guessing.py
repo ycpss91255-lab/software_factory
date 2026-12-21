@@ -30,6 +30,16 @@ class CommentTest(unittest.TestCase):
         self.assertEqual(self.check("## 審查\n- 阻擋：缺少測試 demo.py:7"), [])
 
 
+    def test_mark_speculation_per_item(self):
+        for word in ("應該是", "可能", "推定", "推測", "大概", "或許", "看起來"):
+            note = f"{word}缺少設定 demo.py:7"
+            marked = "未驗證：" + note
+            self.assertTrue(self.check(f"## 審查\n- {marked}\n- {note}"), word)
+            self.assertEqual(self.check(f"## 審查\n- {marked}"), [])
+            self.assertTrue(self.check(handoff.render(note, blk())), word)
+            self.assertEqual(self.check(handoff.render(marked, blk())), [])
+
+
 class EvidenceTest(unittest.TestCase):
     def test_decide_requires_locatable_basis(self):
         for basis in ("#59", "rules.md:12", "https://github.com/o/r/issues/59"):
