@@ -8,6 +8,7 @@ import _paths
 import lead
 import lead_run
 import test_suite_integration as suite
+from test_lead_run import ok
 from test_two_stage_review import FINAL_PASS, LeadIO, called, two_stage
 
 
@@ -92,6 +93,21 @@ full_suite_command = "python3 -I -c 'input(); print(\\"tests=1\\")'"
         self.assertEqual(self.run_lead(), 0)
         self.assertIn("merge", self.io.log)
         self.assertEqual(sum("review-final" in n for n in called(self.s)), 2)
+
+    def test_early_return_during_retry_can_merge_after_success(self):
+        def retry_status(*args):
+            finals = [n for n in called(self.s) if "review-final" in n]
+            if len(finals) == 2:
+                self.start(finals[-1])
+            return self.statuses(*args)
+
+        self.s.drive.on("review-final", ok(EARLY), ok(EARLY), ok(FINAL_PASS))
+        self.s.io.gh = retry_status
+        code = self.run_lead()
+        self.assertIsNotNone(self.process)
+        self.assertEqual(code, 0, self.io.log)
+        self.assertIn("merge", self.io.log)
+        self.assertEqual(sum("builder" in n for n in called(self.s)), 1)
 
     def test_final_assignment_requires_waiting_without_estimating_duration(self):
         self.row.update(state="success", description="test --all (exit 0) tests=1")
