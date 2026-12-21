@@ -1,0 +1,22 @@
+import unittest
+
+import _paths  # noqa: F401
+import policy
+import test_lead_run as tlr
+from test_body_lint import body_lint
+
+
+class PromptTest(unittest.TestCase):
+    def verdict(self, message, role="builder"):
+        ctx = {"ws": "/w", "worktree": "/w/worktree/707/x", "box": "/w/.box", "issue": "707"}
+        cmd = f"herdr agent prompt i707-claude-lead '{message}'"
+        return policy.decide_command(policy.load(), role, cmd, ctx, ctx["worktree"])[0]
+
+    def test_requires_forge_link(self):
+        for link in ("https://github.com/org/repo/issues/707#issuecomment-123",
+                     "https://gitlab.com/org/repo/-/issues/707"):
+            self.assertEqual(self.verdict(f"驗收有新討論 {link}"), "allow")
+        for ref in ("", "#707", "https://example.org/707"):
+            with self.subTest(ref=ref):
+                self.assertEqual(self.verdict(f"驗收有新討論 {ref}"), "deny")
+
