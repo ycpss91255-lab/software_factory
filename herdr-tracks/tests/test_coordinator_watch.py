@@ -1,0 +1,53 @@
+import io
+import os
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+import _paths  # noqa: F401
+import coordinator
+from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
+
+
+class WatchTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.state = os.path.join(self.ws, "state.json")
+        running().save(self.state)
+        self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
+        self.report = None
+
+    def poll(self, now):
+        argv = ["watch", "--all", "--stuck", "--once", "--state", self.state, "--ws", self.ws]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                rc = coordinator.main(argv, run=self.herdr, now=now, git=FakeGit(), forge=lambda n: self.report)
+            except SystemExit as exc:
+                rc = exc.code
+        self.assertEqual(rc, 0, err.getvalue())
+        return out.getvalue().strip()
+
+    def test_approval_despite_lead_progress(self):
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        self.poll(100)
+        self.herdr.screens["i7-claude-lead"] += "step two\n"
+        self.assertIn("#7 疑似卡住（核准提示）", self.poll(3700))
+
+    def test_quiet_until_team_stalls_then_repeat_while_unresolved(self):
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(101), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+        self.assertEqual(self.poll(3701), "")
+        self.assertIn("#7 疑似卡住", self.poll(7300))
+        self.herdr.screens["i7-codex-builder"] += "tests passed\n"
+        self.assertEqual(self.poll(7301), "")
+
+    def test_lead_escalation_includes_handoff_link(self):
+        url = "https://example.invalid/o/r/issues/7#issuecomment-9"
+        self.assertEqual(self.poll(100), "")
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        alert = self.poll(101)
+        self.assertIn("#7 需 coordinator 決定", alert)
+        self.assertIn(url, alert)
+        self.assertEqual(self.poll(102), "")
+        self.assertIn(url, self.poll(3701))

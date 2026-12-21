@@ -48,7 +48,10 @@ def _bash_entries(ws, timeout=False):
 
 
 def claude_settings(ws):
-    return {"hooks": {"PreToolUse": _bash_entries(ws)}}
+    watch = {"matcher": "Bash|Monitor", "hooks": [
+        {"type": "command", "command": hook_cmd(ws, "coordinator_watch.py")}
+    ]}
+    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch]}}
 
 
 def codex_hooks(ws):

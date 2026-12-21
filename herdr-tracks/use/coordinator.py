@@ -715,6 +715,57 @@ def run_decide(a, io=None):
     return 0
 
 
+def watch_all(a, run, now, git, forge, readers):
+    import stuck
+    try:
+        limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
+    except ValueError as e:
+        _emit({"error": str(e)})
+        return 1
+    while True:
+        ts = time.time() if now is None else now
+        table = StatusTable.load(a.state)
+        original = {n: dict(row) for n, row in table.rows.items()}
+        alerts = {}
+        for n, row in sorted(table.rows.items()):
+            if row.get("closed") or row["state"] == "完成":
+                continue
+            box = _team_box(a, row)
+            if unresolved_team(n, run, a.machine, box):
+                _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
+                return 1
+            reader = forge if forge is not None else readers(row)
+            def report(*args, **kwargs):
+                return reader(*args, **kwargs) or {}
+            refresh(n, run, a.machine, table, ts, forge=report if reader else None, box=box)
+            if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
+                row.pop("probe", None)
+                row["handoff_url"] = None
+            elif row["state"] in LIVE_STATES:
+                obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
+                table.check_stuck(n, obs, ts, limits)
+            if row["state"] not in KEEP_STATES:
+                row.pop("watch_alert", None)
+                continue
+            message = f"#{n} {row['state']}"
+            if row.get("handoff_url"):
+                message += " " + row["handoff_url"]
+            last = row.get("watch_alert", {})
+            if last.get("message") != message or ts - last["at"] >= 300:
+                alerts[n] = message
+                row["watch_alert"] = {"message": message, "at": ts}
+        current = StatusTable.load(a.state)
+        for n, row in table.rows.items():
+            if current.rows.get(n) == original[n]:
+                current.rows[n] = row
+                if n in alerts:
+                    print(alerts[n], flush=True)
+        current.save(a.state)
+        if a.once:
+            return 0
+        time.sleep(30)
+
+
 def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -738,7 +789,12 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                    help="已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380）；保留旗標只為相容（給了只警告）")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
     w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
-    w.add_argument("--issue", type=int, required=True)
+    target = w.add_mutually_exclusive_group(required=True)
+    target.add_argument("--issue", type=int)
+    target.add_argument("--all", action="store_true")
+    w.add_argument("--stuck", action="store_true")
+    w.add_argument("--stuck-after", action="append", default=[])
+    w.add_argument("--once", action="store_true")
     w.add_argument("--timeout-ms", type=int, default=600000)
     w.add_argument("--machine")
     r = sub.add_parser("report", help="已移除（#371）：lead 不回傳 coordinator；狀態與整組關閉改由 status --refresh 依 forge 判定")
@@ -809,8 +865,12 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         _emit({"error": "report 已移除（#371）：lead 不回傳 coordinator，狀態以 forge 為準；請用 status --refresh "
                         "（從 forge 讀交接留言與狀態標籤，done 時整組關閉）"})
         return 1
-    t = StatusTable.load(a.state)
     readers = forge_readers(getattr(a, "config", None))
+    if a.cmd == "watch" and a.all:
+        if not a.stuck:
+            ap.error("watch --all 需要 --stuck")
+        return watch_all(a, run or _herdr_run, now, git, forge, readers)
+    t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
         warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
 

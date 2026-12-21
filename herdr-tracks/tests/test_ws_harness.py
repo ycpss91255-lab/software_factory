@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -92,6 +93,20 @@ class WsHarnessTest(WsCase):
         for rel in ((".claude", "settings.json"), (".codex", "hooks.json"), (".agents", "hooks.json")):
             self.assertTrue(os.path.isfile(self.p(*rel)), rel)
         self.assertTrue(os.path.isfile(self.p(".herdr-tracks", "app", "hooks", "gh_explicit_account.py")))
+
+    def test_claude_registers_coordinator_watch_for_bash_and_monitor(self):
+        self.go(dry_run=False, consent=True)
+        with open(self.p(".claude", "settings.json"), encoding="utf-8") as f:
+            groups = json.load(f)["hooks"]["PreToolUse"]
+        script = self.p(".herdr-tracks", "app", "hooks", "coordinator_watch.py")
+        self.assertTrue(os.path.isfile(script))
+        for tool in ("Bash", "Monitor"):
+            with self.subTest(tool=tool):
+                self.assertTrue(any(
+                    script in shlex.split(hook["command"])
+                    for group in groups if re.fullmatch(group["matcher"], tool)
+                    for hook in group["hooks"] if hook["type"] == "command"
+                ))
 
     def test_default_hooks_require_consent_to_create_space_even_without_pane_marker(self):
         self.go(dry_run=False, consent=True)
