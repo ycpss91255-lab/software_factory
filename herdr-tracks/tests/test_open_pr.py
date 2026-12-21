@@ -179,6 +179,9 @@ class RefuseTest(Base):
             with self.subTest(branch=branch):
                 self.refused(self.argv(), FakeGh(branch=branch))
 
+    def test_unmapped_branch_type_without_issue_labels_refused(self):
+        self.refused(self.argv(), FakeGh(branch="chore/395-session-message-verify"))
+
     def test_no_base_anywhere_refused(self):
         cfg = self.write("config3.toml", f'[forge]\nhost = "github.com"\nrepo = "{REPO}"\n')
         self.refused(self.argv(config=cfg), FakeGh(origin_head=""))
