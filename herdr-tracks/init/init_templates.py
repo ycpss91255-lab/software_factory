@@ -87,8 +87,7 @@ def classify(src, dest_root, installed=None):
         if not os.path.exists(dest):
             item["status"] = "missing"
             continue
-        with open(dest, encoding="utf-8", errors="surrogateescape",
-                  newline=None if installed is None else "") as f:
+        with open(dest, encoding="utf-8", errors="surrogateescape") as f:
             have = f.read()
         if have == want:
             item["status"] = "identical"
