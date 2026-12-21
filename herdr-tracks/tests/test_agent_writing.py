@@ -47,3 +47,7 @@ class CommentTest(unittest.TestCase):
     def test_rejects_background_first(self):
         self.assert_rejected(lambda body: "背景：本次修改涉及三個模組。\n" + body)
 
+    def test_rejects_missing_evidence(self):
+        self.assert_rejected(lambda body: body.splitlines()[0])
+        self.assert_rejected(lambda body: body.splitlines()[0] + "\n證據：#707")
+
