@@ -1,0 +1,34 @@
+import io
+import os
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+import _paths  # noqa: F401
+import coordinator
+from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
+
+
+class WatchTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.state = os.path.join(self.ws, "state.json")
+        running().save(self.state)
+        self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
+        self.report = None
+
+    def poll(self, now):
+        argv = ["watch", "--all", "--stuck", "--once", "--state", self.state, "--ws", self.ws]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                rc = coordinator.main(argv, run=self.herdr, now=now, git=FakeGit(), forge=lambda n: self.report)
+            except SystemExit as exc:
+                rc = exc.code
+        self.assertEqual(rc, 0, err.getvalue())
+        return out.getvalue().strip()
+
+    def test_approval_despite_lead_progress(self):
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        self.poll(100)
+        self.herdr.screens["i7-claude-lead"] += "step two\n"
+        self.assertIn("#7 疑似卡住（核准提示）", self.poll(3700))
