@@ -75,3 +75,20 @@ full_suite_command = "python3 -I -c 'input(); print(\\"tests=1\\")'"
         self.assertEqual(code, 0, self.io.log)
         self.assertIn("merge", self.io.log)
         self.assertEqual(sum("builder" in n for n in called(self.s)), 1)
+
+    def test_interrupted_suite_retries_once_before_escalating_even_on_pass(self):
+        self.s.drive.on("review-final", (0, dict(status="ok", result=FINAL_PASS, cached=False)))
+        self.assertIn(self.run_lead(), (2, 3))
+        self.assertNotIn("merge", self.io.log)
+        self.assertEqual(sum("review-final" in n for n in called(self.s)), 2)
+
+    def test_interrupted_suite_can_merge_when_retry_succeeds(self):
+        def retry_status(*args):
+            if sum("review-final" in n for n in called(self.s)) == 2:
+                self.row.update(state="success", description="test --all (exit 0) tests=1")
+            return self.statuses(*args)
+
+        self.s.io.gh = retry_status
+        self.assertEqual(self.run_lead(), 0)
+        self.assertIn("merge", self.io.log)
+        self.assertEqual(sum("review-final" in n for n in called(self.s)), 2)
