@@ -71,3 +71,13 @@ class ReuseSuiteTest(unittest.TestCase):
 
     def test_previous_pass_requires_new_suite(self):
         self.assert_retested([])
+
+    def test_code_finding_still_blocks_merge_after_sync(self):
+        for fixes in ([BUG], [BUG, FAILURE]):
+            with self.subTest(fixes=fixes):
+                names, code, log, feedback = self.sync(fixes)
+                self.assertFalse(any("review-spec" in n or "review-standards" in n for n in names))
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("merge", log)
+                self.assertIn(BUG, feedback)
+                self.assertNotIn(FAILURE, feedback)
