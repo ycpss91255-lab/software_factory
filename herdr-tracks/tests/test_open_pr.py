@@ -106,6 +106,20 @@ class CreateTest(Base):
     def test_docs_label_without_issue_labels(self):
         self.assert_branch_label("docs", "documentation")
 
+    def test_issue_label_used_for_unmapped_branch_type(self):
+        class LabelledIssueGh(FakeGh):
+            def __call__(self, argv, env=None):
+                if list(argv[:4]) == ["gh", "issue", "view", "395"]:
+                    self.calls.append((list(argv), dict(env or {})))
+                    return 0, json.dumps({"labels": [{"name": "bug"}]}), ""
+                return super().__call__(argv, env)
+
+        gh = LabelledIssueGh(branch="chore/395-session-message-verify")
+        self.run_main(self.argv(), gh)
+        [(argv, _)] = gh.creates()
+        labels = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--label"]
+        self.assertEqual(labels, ["bug"])
+
     def test_creates_pr_from_config_repo_base_and_head_branch_and_prints_url(self):
         gh = FakeGh()
         rc, res, lines = self.run_main(self.argv(), gh)
