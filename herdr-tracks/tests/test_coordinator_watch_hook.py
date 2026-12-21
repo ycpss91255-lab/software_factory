@@ -29,3 +29,9 @@ class WatchHookTest(unittest.TestCase):
         codes = [self.check_command("Monitor", cmd) for cmd in
                  (WATCH, LOOP, f"{WATCH} & {LOOP}", "tail -f build.log")]
         self.assertEqual(codes, [0, 2, 2, 0])
+
+    def test_background_bash_cannot_bypass_dispatch_watch(self):
+        codes = [self.check_command("Bash", LOOP, run_in_background=True),
+                 self.check_command("Bash", f"({LOOP}) &"),
+                 self.check_command("Bash", "tail -f build.log", run_in_background=True)]
+        self.assertEqual(codes, [2, 2, 0])
