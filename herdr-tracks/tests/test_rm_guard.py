@@ -66,3 +66,9 @@ class RmGuardTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.hook(command), "")
+
+    def test_ask_for_work_tree_root_and_git_dir(self):
+        for command in ("rm -rf repo", "rm -rf repo/", "rm -rf repo/.git"):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn(str(self.tree), reason)
