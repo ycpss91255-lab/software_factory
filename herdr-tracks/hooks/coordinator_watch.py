@@ -8,6 +8,7 @@ WATCH = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck"
 DISPATCH = re.compile(
     r"coordinator\.py|lead_run\.py|herdr\s+(?:--machine\s+\S+\s+)?(?:agent|pane|tab)\b"
     r"|\.box/(?:[^\s]*state\.json|lead-|[^\s]*\.result\.json)|needs-(?:coordinator|decision|info)|ready-for-human|handoff_url"
+    r"""|\b(?:cd|pushd)\s+(?:--\s+)?["']?(?:[^;&|\n]*/)?\.box/?["']?(?=[\s;&|)]).*?\bstate\.json\b"""
     r"|gh\s+issue\s+(?:view|list)\b.*(?:comments|labels)", re.S)
 
 
