@@ -41,3 +41,17 @@ class RmGuardTest(unittest.TestCase):
         for command in ("rm scratch", "rm -f -- scratch 'two words'"):
             with self.subTest(command=command):
                 self.decision(command, "allow")
+
+    def test_ask_for_any_target_inside(self):
+        (self.root / "alias").symlink_to(self.tree, target_is_directory=True)
+        (self.root / "sub").mkdir()
+        for command in (
+            "rm repo/protected",
+            "rm scratch repo/protected",
+            "rm -rf sub/../repo/protected",
+            "rm alias/protected",
+        ):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn("protected", reason)
+                self.assertIn(str(self.tree), reason)
