@@ -10,64 +10,9 @@ WATCH = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck"
 def restricted(command):
     if product_watch(command):
         return False
-    return restricted_shell(command)
-
-
-def timeout_command_index(tokens, index):
-    while index < len(tokens) and tokens[index].startswith("-"):
-        option = tokens[index]
-        index += 1
-        if option == "--":
-            break
-        if option in ("-k", "-s", "--kill-after", "--signal"):
-            index += 1
-    return index + 1
-
-
-def restricted_shell(command):
-    lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=";&|()")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        tokens = list(lexer)
-    except ValueError:
+    if re.search(r"""\bcoordinator\.py["']?\s+["']?(?:status|watch)\b""", command):
         return True
-    loop = lead = False
-    start = True
-    command_index = 0
-    for i, token in enumerate(tokens):
-        if re.fullmatch(r"[;&|()]+", token):
-            start = True
-            command_index = i + 1
-            continue
-        if i < command_index:
-            continue
-        name = token.rsplit("/", 1)[-1]
-        if name == "coordinator.py" and i + 1 < len(tokens) and tokens[i + 1] in ("status", "watch"):
-            return True
-        if not start:
-            continue
-        if name == "timeout":
-            command_index = timeout_command_index(tokens, i + 1)
-            continue
-        if token in ("do", "then", "else", "{", "nohup", "exec", "command", "env", "!") or re.match(r"\w+=", token):
-            continue
-        start = False
-        if name in ("while", "until", "for", "watch"):
-            loop = True
-        if name in ("bash", "sh") and i + 2 < len(tokens) and tokens[i + 1] in ("-c", "-lc"):
-            if restricted_shell(tokens[i + 2]):
-                return True
-        if name == "lead_run.py":
-            lead = True
-        if re.fullmatch(r"python(?:3(?:\.\d+)?)?", name):
-            for arg in tokens[i + 1:]:
-                if arg in ("-I", "-u", "-B", "-O", "--"):
-                    continue
-                if arg.rsplit("/", 1)[-1] == "lead_run.py":
-                    lead = True
-                break
-    return loop and not lead
+    return "lead_run.py" not in command and bool(re.search(r"(?<![\w./-])(?:while|until|for|watch)\s", command))
 
 
 def product_watch(command):
