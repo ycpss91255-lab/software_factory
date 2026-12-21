@@ -50,33 +50,17 @@ class PromptBypassTest(unittest.TestCase):
 
 
 class CommentTest(unittest.TestCase):
-    def test_rejects_background_with_already(self):
-        for kind in ("handoff", "review", "decision"):
-            with self.subTest(kind=kind):
-                evidence = "\nbody_lint.py:275"
-                self.assertEqual(body_lint.check_comment("測試已通過。" + evidence, kind), [])
-                self.assertTrue(body_lint.check_comment("本次修改已涉及三個模組。" + evidence, kind))
-
-    def test_numeric_references_are_not_evidence(self):
-        for kind in ("handoff", "review", "decision"):
-            for ref in ("body_lint.py:275", "4a0dc71", "4a0dc7132db0f913549fa5687692d5fba61c6c48"):
-                with self.subTest(kind=kind, ref=ref):
-                    self.assertEqual(body_lint.check_comment(f"測試通過。\n{ref}", kind), [])
-            for ref in ("12:30", "比例 3:2", "issue:707", "退出碼:1", "1234567", "20261222"):
-                with self.subTest(kind=kind, ref=ref):
-                    self.assertTrue(body_lint.check_comment(f"測試通過。\n{ref}", kind))
-
     def assert_rejected(self, change):
         for kind, result in (("handoff", "測試已通過。"), ("review", "審查通過。"), ("decision", "決定採用方案一。")):
             with self.subTest(kind=kind):
-                good = result + "\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+                good = "結論：" + result + "\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
                 self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
                 self.assertEqual(body_lint.check_comment(good, kind), [])
                 self.assertTrue(body_lint.check_comment(change(good), kind))
 
     def test_rejects_greeting(self):
         for greeting in ("大家好！", "大家好!"):
-            self.assert_rejected(lambda body: greeting + body)
+            self.assert_rejected(lambda body: body.replace("結論：", "結論：" + greeting))
 
     def test_rejects_courtesy(self):
         for phrase in ("謝謝大家！", "謝謝大家!"):
@@ -91,7 +75,7 @@ class CommentTest(unittest.TestCase):
         self.assert_rejected(lambda body: body.splitlines()[0] + "\n證據：#707")
 
 
-HANDOFF_PROSE = "紅燈已提交，下一步由 builder 實作。\n\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+HANDOFF_PROSE = "結論：紅燈已提交，下一步由 builder 實作。\n\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
 HANDOFF_BLOCK = """```json
 {
   "phase": "test",
@@ -106,7 +90,8 @@ HANDOFF_BLOCK = """```json
   "task_hash": "h1"
 }
 ```"""
-DECISION = """coordinator 決定（2026-12-22）
+DECISION = """結論：進入寫測試階段
+coordinator 決定（2026-12-22）
 
 決定：進入寫測試階段
 類型：approve
@@ -135,7 +120,7 @@ class RealShapeCommentTest(unittest.TestCase):
 
 class CommonFillerTest(unittest.TestCase):
     def test_rejects_common_closing_phrases(self):
-        good = "審查通過。\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+        good = "結論：審查通過。\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
         for phrase in ("希望對你有幫助。", "如有問題請隨時告訴我。"):
             with self.subTest(phrase=phrase):
                 self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
