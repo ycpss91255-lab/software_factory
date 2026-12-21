@@ -138,6 +138,14 @@ class WorktreeMergeTest(unittest.TestCase):
         self.file.unlink()
         self.check_merge([self.path], "fail", "fail")
 
+    def test_missing_local_merge_stops_snapshot(self):
+        with tempfile.TemporaryDirectory() as stale:
+            self.git("clone", "--no-local", ".", stale)
+            self.finish_merge()
+            self.compare_available = True
+            with self.assertRaisesRegex(RuntimeError, self.merge[:7]):
+                lead_run.fetch_snapshot(self, "o/r", 3, stale)
+
 
 class CompareFailureTest(unittest.TestCase):
     def snapshot_with_compare(self, compare):
