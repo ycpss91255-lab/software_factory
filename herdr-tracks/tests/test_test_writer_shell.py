@@ -114,6 +114,12 @@ class CommandPromptTest(unittest.TestCase):
                 verdict, why, _, _ = self.prompt(f"{gh}{separator}{gh} --comments")
                 self.assertEqual(verdict, "approve", why)
 
+    def test_joined_gh_commands_without_account_say_to_split(self):
+        cmd = "gh issue view 7 gh issue view 7 --comments"
+        verdict, why, _, _ = self.prompt(cmd)
+        self.assertEqual(verdict, "reject", why)
+        self.assertIn("請拆成單一指令", why)
+
     def test_gh_commands_joined_by_a_space_are_rejected_with_split_instructions(self):
         gh = "GH_TOKEN=$(gh auth token --user tw) gh issue view 7"
         self.assertEqual(self.prompt(gh)[0], "approve")
