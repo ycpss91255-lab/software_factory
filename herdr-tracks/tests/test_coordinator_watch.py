@@ -32,3 +32,12 @@ class WatchTest(unittest.TestCase):
         self.poll(100)
         self.herdr.screens["i7-claude-lead"] += "step two\n"
         self.assertIn("#7 疑似卡住（核准提示）", self.poll(3700))
+
+    def test_quiet_until_team_stalls_then_repeat_while_unresolved(self):
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(101), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+        self.assertEqual(self.poll(3701), "")
+        self.assertIn("#7 疑似卡住", self.poll(7300))
+        self.herdr.screens["i7-codex-builder"] += "tests passed\n"
+        self.assertEqual(self.poll(7301), "")
