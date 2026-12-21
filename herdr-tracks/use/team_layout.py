@@ -560,6 +560,11 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
     tab_h = max(r["y"] + r["height"] for r in rects.values()) - min(r["y"] for r in rects.values())
     tab_w = _tab_width(rects)
     cap = tab_h // MIN_ROWS
+    if not created and order and (tab_w < MIN_WIDTH or any(len(col) > cap for col in target)):
+        warnings.append(f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，{key} 既有位置無法調整")
+        repair_labels(h, t, box, {key: agent_name})
+        save_table(box, n, t)
+        return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if order and tab_w < MIN_WIDTH:
         _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立")
     finished = _finished(t)
