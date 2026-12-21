@@ -279,6 +279,7 @@ def reflow(h, t, target, rects, ratio, cwd, env):
     if len(cells) == 1 and target[1]:
         lead = slots[LEAD]
         cells = [[lead], [h.split(lead, "right", ratio, cwd, env)], cells[0][1:]]
+        t["ratio"] = ratio
     for col, roles in zip(cells, target):
         while len(col) < len(roles):
             col.append(h.split(col[-1], "down", DEFAULT_RATIO, cwd, env))
@@ -304,6 +305,11 @@ def _tab_width(rects):
     return max(r["x"] + r["width"] for r in rects.values()) - min(r["x"] for r in rects.values())
 
 
+def _column_ratio(ratio, width):
+    left = ratio * width
+    return ratio if min(left, width - left) >= MIN_WIDTH / 2 else DEFAULT_RATIO
+
+
 def _rebalance(h, t):
     lead = t["slots"][LEAD]
     layout = h.layout(lead)
@@ -315,14 +321,15 @@ def _rebalance(h, t):
         split = next((s for s in layout["splits"] if s["direction"] == "right"
                       and s["rect"]["width"] == width), None)
         if split:
-            delta = DEFAULT_RATIO - split["ratio"]
-            if delta and rects[lead]["width"] != round(width * DEFAULT_RATIO):
+            ratio = _column_ratio(t.get("ratio", DEFAULT_RATIO), width)
+            delta = ratio - split["ratio"]
+            if delta and rects[lead]["width"] != round(width * ratio):
                 if delta > 0:
                     h.resize(lead, "right", delta)
                 else:
                     h.resize(cols[1][0], "left", -delta)
                 changed = True
-            t["ratio"] = DEFAULT_RATIO
+            t["ratio"] = ratio
     for col in cols:
         equalize(h, col, floor=MIN_ROWS)
     return changed
@@ -579,9 +586,7 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
                                env=env, research=research, ratio=ratio, warn_panes=warn_panes, run=run, warn=warn, agent_name=agent_name)
     if order and any(len(col) > cap for col in target):
         _refuse(box, n, f"i{n} tab 寬 {tab_w}、高 {tab_h} 行，每欄最多 {cap} 個 {MIN_ROWS} 行的 pane；{key} 未建立")
-    if min(ratio, 1 - ratio) * tab_w < MIN_WIDTH / 2:
-        ratio = DEFAULT_RATIO
-    reflow(h, t, target, rects, ratio, cwd, env)
+    reflow(h, t, target, rects, _column_ratio(ratio, tab_w), cwd, env)
     repair_labels(h, t, box, {key: agent_name})
     t["column"] = order
     t["research"] = bool(t.get("research") or research)
