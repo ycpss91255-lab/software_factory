@@ -144,10 +144,16 @@ def _is_test_interface(target):
     args = [word.strip("`'\"*").lower() for word in target.split()]
     if args == ["tests"]:
         return True
-    for index, arg in enumerate(args):
-        if arg.replace("\\", "/").rsplit("/", 1)[-1] in {"unittest", "pytest", "discover"}:
-            return any(re.fullmatch(r"(?:\w+\.)*(?:tests|test_\w+)(?:\.\w+)*", value)
-                       for value in args[index + 1:])
+    runner = None
+    for arg in args:
+        command = arg.replace("\\", "/").rsplit("/", 1)[-1]
+        if command in {"unittest", "pytest", "discover"}:
+            runner = command
+            continue
+        if runner == "discover":
+            arg = re.sub(r"^(?:--start-directory=|-s)", "", arg).strip("'\"")
+        if runner and re.fullmatch(r"(?:\w+\.)*(?:tests|test_\w+)(?:\.\w+)*", arg):
+            return True
     return False
 
 
