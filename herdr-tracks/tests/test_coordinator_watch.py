@@ -26,13 +26,14 @@ class WatchTest(unittest.TestCase):
         table["slots"].update({"lead": "p-sf-i7-lead", "tester#2": "p-" + name})
         team_layout.save_table(os.path.join(self.ws, ".box"), 7, table)
 
-    def poll(self, now, *extra):
+    def poll(self, now, *extra, forge=None):
         argv = ["watch", "--all", "--stuck", "--once", "--state", self.state, "--ws", self.ws]
         argv.extend(extra)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             try:
-                rc = coordinator.main(argv, run=self.herdr, now=now, git=FakeGit(), forge=lambda n: self.report)
+                rc = coordinator.main(argv, run=self.herdr, now=now, git=FakeGit(),
+                                      forge=forge or (lambda n: self.report))
             except SystemExit as exc:
                 rc = exc.code
         self.assertEqual(rc, 0, err.getvalue())
@@ -45,6 +46,18 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(101).splitlines().count(f"#7 完成 {url}"), 1)
         self.assertEqual(self.poll(102), "")
         self.assertEqual(self.poll(401), "")
+
+    def test_idle_notice_once_when_last_dispatch_finishes(self):
+        table = running()
+        table.dispatched(8, 0)
+        table.save(self.state)
+        self.herdr.screens["i8-claude-lead"] = WORK
+        reports = {7: {"kind": "done"}}
+        notice = "目前沒有進行中的派工"
+        self.assertNotIn(notice, self.poll(100, forge=reports.get))
+        reports[8] = {"kind": "done"}
+        self.assertEqual(self.poll(101, forge=reports.get).splitlines().count(notice), 1)
+        self.assertEqual(self.poll(102, forge=reports.get), "")
 
     def test_writer_approval_after_two_minutes(self):
         self.writer("", APPROVAL)
