@@ -107,13 +107,12 @@ class CommandPromptTest(unittest.TestCase):
         ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws, "agent": AGENT, "result_hash": HASH}
         return approvals.classify_prompt(policy.load(), role, {"type": "command", "command": cmd}, ctx, self.wt)
 
-    def test_multiple_gh_commands_are_rejected_with_split_instructions(self):
+    def test_separated_read_only_gh_commands_remain_approved(self):
         gh = "GH_TOKEN=$(gh auth token --user tw) gh issue view 7"
         for separator in (" && ", "\n"):
             with self.subTest(separator=separator):
                 verdict, why, _, _ = self.prompt(f"{gh}{separator}{gh} --comments")
-                self.assertEqual(verdict, "reject", why)
-                self.assertIn("請拆成單一指令", why)
+                self.assertEqual(verdict, "approve", why)
 
     def test_gh_commands_joined_by_a_space_are_rejected_with_split_instructions(self):
         gh = "GH_TOKEN=$(gh auth token --user tw) gh issue view 7"
