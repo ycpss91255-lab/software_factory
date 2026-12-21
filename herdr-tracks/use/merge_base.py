@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 import argparse
+import ast
+import hashlib
+from collections import Counter
+from pathlib import Path
 import json
 import os
 import re
@@ -32,6 +36,10 @@ class Conflicted(Exception):
         self.files = files
 
 
+class RedConflict(Conflicted):
+    pass
+
+
 def _subprocess_run(argv, cwd=None, env=None, input=None):
     p = bounded_run.run(argv, cwd=cwd, env=env, input=input, capture_output=True, text=True, errors="replace")
     return p.returncode, p.stdout, p.stderr
@@ -49,8 +57,6 @@ class Merge:
                           "無法確認要合併的 base 與提交身分，不合併；請由 lead 重新啟動 builder")
         name, email, role, base = rec
         commit_tdd.check_env(environ, name, email)
-        if role == "test_writer":
-            raise Refused("寫測試的 tester 不合併 base；合併由 builder 執行")
         if base is None:
             base = self.default_base(ws)
         if not isinstance(base, str) or not commit_tdd.BASE_RX.match(base) or ".." in base:
@@ -96,6 +102,8 @@ class Merge:
         if not target:
             raise Refused(f"讀不到 {self.target}：先 git fetch origin 再執行")
         heads = self.merge_heads()
+        if self.role == "test_writer" and not heads:
+            raise Refused("tester 只能交接進行中的紅燈測試衝突")
         if heads and heads != [target]:
             raise Refused(f"進行中的 merge（MERGE_HEAD）不是 {self.target} 的目前版本，不提交；"
                           "以 git merge --abort 還原後再執行同一指令")
@@ -111,6 +119,12 @@ class Merge:
             rc, out, err = self.git("merge", "--no-ff", "--no-commit", target)
             if rc != 0 and not (self.rev("MERGE_HEAD") and self.unmerged()):
                 raise Failed(f"git merge 失敗：{(err or out).strip()[:300]}")
+        if self.red_conflicts:
+            result = self.handoff(target, not heads)
+            if result:
+                return result
+        elif self.role == "test_writer":
+            raise Refused("沒有可交接的紅燈衝突")
         return self.finish(tree)
 
     def merge_heads(self):
@@ -138,10 +152,11 @@ class Merge:
     def red_locked(self):
         if not hasattr(self, "_locked"):
             self._locked = (commit_tdd.red_files(self.wt, self.base, self.run, self.env)
-                            if self.role == "builder" else set())
+                            if self.role in ("builder", "test_writer") else set())
         return self._locked
 
     def base_red(self, target):
+        self.red_conflicts = set()
         locked = self.red_locked()
         if not locked:
             return None
@@ -149,11 +164,12 @@ class Merge:
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
         tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        hit = locked.intersection(conflicts)
+        self.red_conflicts = locked.intersection(conflicts)
+        hit = set()
         stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
         for row in stats.splitlines():
             added, deleted, path = row.split("\t", 2)
-            if path in locked and (deleted != "0" or added == "0"):
+            if path in locked - self.red_conflicts and (deleted != "0" or added == "0"):
                 hit.add(path)
         if hit:
             raise Refused("紅燈 commit 的測試檔有衝突或非純新增變更：" + "、".join(sorted(hit))
@@ -161,11 +177,92 @@ class Merge:
                             "回報 blocked_real，blockers 列出這些檔案，由 lead 上報")
         return tree
 
+    def outside_snapshot(self):
+        paths = ["--", ".", *(":(exclude,literal)" + p for p in sorted(self.red_conflicts))]
+        digest = hashlib.sha256()
+        for args in (("ls-files", "--stage", "-z"), ("ls-files", "--others", "--exclude-standard", "-z"),
+                     ("diff", "--binary", "--no-ext-diff", "--no-textconv")):
+            digest.update(self.out(*args, *paths).encode())
+        return digest.hexdigest()
+
+    def resolution(self):
+        files = sorted(self.red_conflicts)
+        if self.unmerged_red() or self.out("diff", "--name-only", "--", *files):
+            raise Refused("紅燈測試檔尚未完整暫存")
+        return self.out("ls-files", "--stage", "-z", "--", *files)
+
+    def unmerged_red(self):
+        return self.red_conflicts.intersection(self.unmerged())
+
+    def handoff(self, target, starting):
+        path = Path(self.out("rev-parse", "--absolute-git-dir").strip()) / "red-conflict.json"
+        key = [self.rev("HEAD"), target, sorted(self.red_conflicts), (path.parent / "MERGE_HEAD").stat().st_ctime_ns]
+        if starting:
+            state = {"merge": key, "outside": self.outside_snapshot()}
+            path.write_text(json.dumps(state), encoding="utf-8")
+            raise RedConflict(sorted(self.red_conflicts))
+        if not path.exists():
+            raise Refused("缺少紅燈衝突交接記錄：" + "、".join(sorted(self.red_conflicts)))
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if state["merge"] != key:
+            raise Refused("紅燈交接不屬於目前的合併")
+        if self.role == "test_writer":
+            if "resolved" in state or state["outside"] != self.outside_snapshot():
+                raise Refused("已交接或 tester 改動了紅燈衝突以外的檔案")
+            state["resolved"] = self.resolution()
+            for file in self.red_conflicts:
+                self.check_tests(file)
+            path.write_text(json.dumps(state), encoding="utf-8")
+            return {"status": "resolved", "files": sorted(self.red_conflicts)}
+        if "resolved" not in state and self.unmerged_red() == self.red_conflicts:
+            raise RedConflict(sorted(self.red_conflicts))
+        if state.get("resolved") != self.resolution():
+            raise Refused("紅燈測試檔與 tester 交接版本不符")
+        return None
+
+    def check_tests(self, file):
+        if self.markers(file) or not self.rev(":" + file):
+            raise Refused("紅燈測試檔缺失或仍有衝突標記")
+
+        def checks(ref):
+            code = self.blob(f"{ref}:{file}")
+            if not file.endswith(".py"):
+                return Counter(line.strip() for line in code.splitlines() if re.search(r"assert|expect|test\(", line))
+            try:
+                tree = ast.parse(code)
+            except SyntaxError as e:
+                raise Refused(f"{file} 語法錯誤：{e.msg}") from e
+            result = Counter()
+            definitions = Counter()
+            test_scopes = set()
+
+            def visit(node, scope):
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    scope += (node.name,)
+                    definitions[scope] += 1
+                    if node.name.startswith("test"):
+                        result[scope] += 1
+                        test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
+                if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
+                        getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
+                    result[scope, ast.dump(node)] += 1
+                for child in ast.iter_child_nodes(node):
+                    visit(child, scope)
+            visit(tree, ())
+            if not ref:
+                for scope, count in definitions.items():
+                    if count > 1 and scope in test_scopes:
+                        raise Refused(f"{file} 同名定義覆蓋測試：{'.'.join(scope)}")
+            return result
+
+        if not (checks("HEAD") | checks("MERGE_HEAD")) <= checks(""):
+            raise Refused(f"{file} 未保留雙方測試與斷言")
+
     def finish(self, tree):
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(self.red_locked().intersection(changed + left))
+            hit = sorted(self.red_locked().intersection(changed + left) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")
@@ -212,6 +309,10 @@ def main(argv=None, run=None, environ=None):
     except (Failed, bounded_run.CommandTimeout) as e:
         print(json.dumps({"status": "failed", "reason": str(e)}, ensure_ascii=False))
         return 1
+    except RedConflict as e:
+        print(json.dumps({"status": "red_conflict", "files": e.files,
+                          "next": "保留 merge，回報 red_conflict，blockers 列出 files，交由寫測試的 tester 處理"}, ensure_ascii=False))
+        return EXIT_CONFLICT
     except Conflicted as e:
         print(json.dumps({"status": "conflicts", "files": e.files,
                           "next": "以 CLI 內建的編輯功能解完這些檔案的衝突，git add 這些檔案，再執行同一指令；"
