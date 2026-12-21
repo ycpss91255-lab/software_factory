@@ -12,9 +12,10 @@ research  = "agy"      # 研究查詢
 # final_review = "claude"              # 最後把關；須與 coding 不同廠牌；沒寫時沿用 review
 # 同廠牌例外（token 不足等）不寫在這裡：只由使用者在終端機跑 init 確認的記錄表達；寫 allow_same_vendor 是設定錯誤
 
-# 可省略；coordinator（與使用者互動的 main session，#380）。lead 以 session message 把上報送到 name；coordinator 以 claude -n <name> 啟動
+# 有工作區代號時以 claude -n <代號>-coordinator 啟動，例如 claude -n sf-coordinator。可省略整段。
+# lead 固定向此名稱上報。若 name 不同，預檢與派工會提示移除或修正 name。
 # lead（[roles] supervise）與 coordinator 暫定限 claude（session message 只有 claude 支援），其他值是設定錯誤
-# 派工（coordinator.py dispatch）時必填；沒寫就是設定錯誤，不猜預設名稱
+# 無代號時派工必填 name，以 claude -n <name> 啟動。
 [coordinator]
 name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 claude -n 相同；不得以 i<編號> 開頭
 # cli  = "claude"        # 只能是 claude

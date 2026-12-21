@@ -79,7 +79,7 @@ remote_home = "C:/Users/<user>"
 - 預檢只檢查被設定用到的 agent CLI（加上 claude）。
 - `lead_run.py` 依解析結果以 `herdr_drive.py --kind` 啟動各角色的 agent。
 - **lead 與 coordinator 限 claude（#380，暫定）**：`supervise`（lead 的 CLI）與 `[coordinator] cli`（可省略，預設 claude）不是 claude 就是設定錯誤（`roles.load_roles` 丟出原因：兩者以 Claude Code 的 session message 溝通，其他 CLI 不支援），lead_run、coordinator dispatch、預檢都拒絕。日後支援其他 CLI 再放寬。
-- `[coordinator] name`：coordinator 的 session 名稱（以 `claude -n <name>` 啟動；lead 的 session message 收件者）。**派工與啟動 lead 時必填**（`dispatch`、`lead.launch` 沒有就是設定錯誤，訊息指名 `[coordinator] name`；不猜預設名稱，猜錯會把訊息送到不存在的 session）；英數開頭、只能有英數與 `. _ -`、不得以 `i<編號>` 開頭（那是 issue team 的名稱），否則是設定錯誤。dispatch 把名稱寫進 lead 的任務文字。`[coordinator]` 只收 `name`、`cli`。
+- `[coordinator] name`：coordinator 的 session 名稱（以 `claude -n <name>` 啟動；lead 的 session message 收件者）。工作區有代號時固定使用 `<代號>-coordinator`，可省略 name。**無代號時派工與啟動 lead 必填 name**；英數開頭、只能有英數與 `. _ -`、不得以 `i<編號>` 開頭（那是 issue team 的名稱），否則是設定錯誤。dispatch 把名稱寫進 lead 的任務文字。`[coordinator]` 只收 `name`、`cli`。
 
 ## 新 TDD 鏈路的角色（#414）
 
