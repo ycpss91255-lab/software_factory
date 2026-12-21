@@ -97,12 +97,17 @@ PILOT_B_CMD = "git worktree add --detach /ws/pilot-b-anon-dir/worktree/391/verif
 
 
 class WidthHerdr:
-    def __init__(self, narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE, need_cols=80, zoomed=False, left=LEFT):
+    def __init__(self, narrow=PILOT_D_NARROW, wide=PILOT_D_WIDE, need_cols=80, zoomed=False, left=LEFT, right=None):
         self.narrow, self.wide, self.need_cols, self.zoomed, self.left = narrow, wide, need_cols, zoomed, left
         self.ratio, self.focused, self.active_tab, self.other_moved = START_RATIO, LEAD, USER_TAB, False
+        self.right = right
+        if right:
+            self.ratio = 0.5
         self.calls = []
 
     def cols(self):
+        if self.right:
+            return round(SPLIT_W * self.ratio)
         return round(SPLIT_W * (1 - self.ratio)) // 2
 
     def layout(self):
@@ -119,7 +124,7 @@ class WidthHerdr:
             return {"result": {"layout": self.layout()}}
         if args[:2] == ("pane", "neighbor"):
             d = a[a.index("--direction") + 1]
-            nb = self.left if d == "left" else None
+            nb = {"left": self.left, "right": self.right}.get(d)
             return {"result": {"neighbor": {"direction": d, "pane_id": PANE, "layout": self.layout(),
                                             **({"neighbor_pane_id": nb} if nb else {})}}}
         if args[:2] in (("pane", "zoom"), ("tab", "focus"), ("agent", "focus"), ("workspace", "focus")):
@@ -127,9 +132,13 @@ class WidthHerdr:
             return {}
         if args[:2] == ("pane", "resize"):
             target, d, amt = a[a.index("--pane") + 1], a[a.index("--direction") + 1], float(a[a.index("--amount") + 1])
-            if (target, d) == (PANE, "left"):
+            if self.right and (target, d) == (PANE, "right"):
+                self.ratio = min(0.95, self.ratio + amt)
+            elif self.right and (target, d) == (self.right, "left"):
                 self.ratio = max(0.05, self.ratio - amt)
-            elif (target, d) == (self.left, "right"):
+            elif self.left and (target, d) == (PANE, "left"):
+                self.ratio = max(0.05, self.ratio - amt)
+            elif self.left and (target, d) == (self.left, "right"):
                 self.ratio = min(0.95, self.ratio + amt)
             else:
                 self.other_moved = True
@@ -226,6 +235,22 @@ class WidenAndRereadTest(unittest.TestCase):
         res = self.run_handle(h)
         self.assertEqual(res["action"], "escalate", res)
         self.assertEqual(h.resized(), [])
+        self.assertEqual(h.keys(), [])
+
+    def test_left_column_widens_right_and_restores_after_reread(self):
+        for need_cols, code, keys in ((118, 0, [(PANE, "y")]), (SPLIT_W + 1, 3, [])):
+            with self.subTest(exit_code=code):
+                h = WidthHerdr(left=None, right="w1:p8", need_cols=need_cols)
+                rc = approvals.main(["handle", "--agent", AGENT, "--kind", "codex", "--role", "reviewer",
+                                     "--cwd", CTX["worktree"], "--worktree", CTX["worktree"],
+                                     "--audit-file", os.path.join(self.tmp, "approvals.jsonl")], herdr=h)
+                self.assertEqual(rc, code)
+                self.assertEqual(h.keys(), keys)
+                moves = [(c[c.index("--pane") + 1], c[c.index("--direction") + 1]) for c in h.resized()]
+                self.assertIn((PANE, "right"), moves)
+                self.assertIn((h.right, "left"), moves)
+                self.assertFalse(h.other_moved)
+                self.assertAlmostEqual(h.ratio, 0.5, places=6)
 
 
 if __name__ == "__main__":
