@@ -786,7 +786,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     d.add_argument("--machine")
     d.add_argument("--workspace", default=os.environ.get("HERDR_WORKSPACE_ID", "w1"))
     d.add_argument("--coordinator", dest="ignored_coordinator_name", metavar="NAME",
-                   help="已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380）；保留旗標只為相容（給了只警告）")
+                   help="已不使用：有工作區代號時使用 <代號>-coordinator，無代號時使用 [coordinator] name；保留旗標只為相容（給了只警告）")
     st = sub.add_parser("status", help="印出狀態表並套用心跳逾時")
     w = sub.add_parser("watch", help="以 herdr agent wait 監控 lead 並更新狀態")
     target = w.add_mutually_exclusive_group(required=True)
@@ -901,7 +901,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit(use_check.blocked_payload(pre))
             return rc
         if a.ignored_coordinator_name is not None:
-            print("警告：--coordinator 已不使用：coordinator 的 session 名稱改由設定檔 [coordinator] name 提供（#380），"
+            print("警告：--coordinator 已不使用：有工作區代號時使用 <代號>-coordinator，無代號時使用 [coordinator] name，"
                   "這個旗標的值不生效", file=sys.stderr)
         rc, sbx = sandbox.gate(cfg, a.ws)
         if rc:

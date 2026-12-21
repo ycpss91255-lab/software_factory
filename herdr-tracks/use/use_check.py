@@ -248,6 +248,11 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
         print(f"Warning: {w}. {init_hint}", file=err or sys.stderr)
     if not res["blocked"]:
         import herdr_space
+        import roles
+        warning = roles.coordinator_name_warning(cfg, ws)
+        if warning:
+            res["warnings"].append(warning)
+            print(f"Warning: {warning}", file=err or sys.stderr)
         try:
             wid = herdr_space.configured_id(ws)
         except (OSError, ValueError) as exc:

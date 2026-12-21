@@ -129,10 +129,24 @@ COORDINATOR_REQUIRED = ("設定缺少 [coordinator] name：coordinator 以 claud
                         "不猜預設名稱（猜錯會送到不存在的 session，#380）")
 
 
-def coordinator_session(cfg, ws=None):
+def _workspace_coordinator(ws):
     code = herdr_space.code_for(ws)
-    if code:
-        return f"{code}-coordinator"
+    return f"{code}-coordinator" if code else None
+
+
+def coordinator_name_warning(cfg, ws):
+    table = (cfg or {}).get("coordinator")
+    if isinstance(table, dict) and "name" in table:
+        expected = _workspace_coordinator(ws)
+        if expected and table["name"] != expected:
+            return (f"[coordinator] name = {table['name']!r} 與工作區指定的 {expected} 不一致，"
+                    f"請移除 name 或改為 {expected}，並以 claude -n {expected} 啟動")
+
+
+def coordinator_session(cfg, ws=None):
+    expected = _workspace_coordinator(ws)
+    if expected:
+        return expected
     name = _coordinator_table(cfg).get("name")
     return None if name is None else validate_session_name(name)
 
