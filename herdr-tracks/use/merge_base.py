@@ -233,17 +233,26 @@ class Merge:
             except SyntaxError as e:
                 raise Refused(f"{file} 語法錯誤：{e.msg}") from e
             result = Counter()
+            definitions = Counter()
+            test_scopes = set()
+
             def visit(node, scope):
                 if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                     scope += (node.name,)
+                    definitions[scope] += 1
                     if node.name.startswith("test"):
                         result[scope] += 1
+                        test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
                 if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
                         getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
                     result[scope, ast.dump(node)] += 1
                 for child in ast.iter_child_nodes(node):
                     visit(child, scope)
             visit(tree, ())
+            if not ref:
+                for scope, count in definitions.items():
+                    if count > 1 and scope in test_scopes:
+                        raise Refused(f"{file} 同名定義覆蓋測試：{'.'.join(scope)}")
             return result
 
         if not (checks("HEAD") | checks("MERGE_HEAD")) <= checks(""):
