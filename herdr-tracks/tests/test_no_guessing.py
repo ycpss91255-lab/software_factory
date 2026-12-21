@@ -49,6 +49,25 @@ class CommentTest(unittest.TestCase):
             self.assertTrue(self.check(comment(item)), item)
 
 
+class TaskTest(unittest.TestCase):
+    def test_role_tasks_require_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, _, _ = make(tmp)
+            runner.ctx.update(pr=12, round=2, head="a" * 40)
+            tasks = {
+                "writer": runner.writer_task({"order": 1, "gh_user": "tw"}, None),
+                "builder": runner.build_task(),
+                "fix": runner.build_task("修正缺漏"),
+                "final": runner.final_task(2, [], {}),
+            }
+            for axis in ("spec", "standards", "tester"):
+                tasks[axis] = runner.review_task(axis, 12)
+            for role, task in tasks.items():
+                self.assertTrue("未驗證" in task, role)
+                self.assertTrue("根據" in task or "依據" in task, role)
+                self.assertTrue("推測" in task or "猜" in task, role)
+
+
 class EvidenceTest(unittest.TestCase):
     def test_decide_requires_locatable_basis(self):
         for basis in ("#59", "rules.md:12", "https://github.com/o/r/issues/59"):
