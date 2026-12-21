@@ -668,6 +668,23 @@ class CliTest(Base):
                 if ratio == "0.3":
                     self.assertEqual(widths, (72, 168))
 
+    def test_ensure_ratio_survives_later_ensure_calls(self):
+        for n, ratio, expected in ((7, "0.3", (72, 168)), (8, "0.7", (168, 72))):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=240, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                panes = {}
+                for role, extra in (("lead", ()), ("builder", ("--ratio", ratio)), ("tester", ()),
+                                    ("reviewer-spec", ("--ratio", "0.4"))):
+                    rc, out = self.run_cli(*args, role, *extra)
+                    self.assertEqual(rc, 0, out)
+                    panes[role] = out["pane_id"]
+                rects = self.fh.rects(self.tid(tab))[0]
+                left = (rects[panes["lead"]]["width"], rects[panes["reviewer-spec"]]["width"])
+                right = (rects[panes["builder"]]["width"], rects[panes["tester"]]["width"])
+                self.assertEqual((left, right), ((expected[0],) * 2, (expected[1],) * 2))
+
     def test_ensure_cli_non_issue_tab_exit_1(self):
         rc, out = self.run_cli("ensure", "--tab", "seggpt", "--role", "builder", "--box", self.box)
         self.assertEqual(rc, 1)
