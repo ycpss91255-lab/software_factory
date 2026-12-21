@@ -9,6 +9,9 @@ HOOK = Path(__file__).resolve().parents[1] / "hooks" / "coordinator_watch.py"
 
 
 class WatchPollingTest(unittest.TestCase):
+    def test_allows_loop_running_lead(self):
+        self.check_tools("for issue in 731 732; do python3 -I .herdr-tracks/app/use/lead_run.py --config sf.toml --issue $issue; done", 0)
+
     def test_allows_lead_run(self):
         self.check_tools("python3 -I .herdr-tracks/app/use/lead_run.py --config sf.toml --issue 731", 0)
 
