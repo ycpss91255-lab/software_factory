@@ -45,6 +45,16 @@ class WatchTest(unittest.TestCase):
         self.herdr.screens["sf-i7-lead"] += "step two\n"
         self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
 
+    def test_later_round_writer_approval_after_two_minutes(self):
+        for suffix in ("-r2", "-r3"):
+            with self.subTest(suffix=suffix):
+                running().save(self.state)
+                self.writer(suffix, APPROVAL)
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                self.herdr.screens["sf-i7-lead"] += "step two\n"
+                self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
     def test_writer_tester_override(self):
         args = ("--stuck-after", "lead=60", "--stuck-after", "tester=420")
         for suffix in ("", "-r2", "-r3"):
