@@ -233,6 +233,15 @@ def _quote_head(text):
     return ""
 
 
+def _rejection_reason(cmd, reason):
+    segments = policy._split(cmd)
+    words = (uncovered._tokens(segments[0]) or []) if len(segments) == 1 else []
+    gh_commands = sum(word == "gh" and subcommand.isalpha() for word, subcommand in zip(words, words[1:]))
+    if len(segments) > 1 or gh_commands > 1:
+        return f"同一提示含多個指令，請拆成單一指令。{reason}"
+    return reason
+
+
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
     if t == "terminal_input":
@@ -258,13 +267,13 @@ def classify_prompt(pol, role, prompt, ctx, cwd=None):
         v, why, rule = r["verdict"], r["reason"], r["rule"]
         scope = test_writer_shell(pol, cmd, ctx, cwd) if role == "test_writer" and v != "deny" else None
         if scope:
-            return "reject", scope, "contract", "test_writer_scope"
+            return "reject", _rejection_reason(cmd, scope), "contract", "test_writer_scope"
         if v == "allow":
             return "approve", why or "政策允許", "policy", rule
         if v == "auto":
             return "approve", why, "auto", rule
         if v == "deny":
-            return "reject", why or "政策禁止", ("policy" if rule == "policy" else "contract"), rule
+            return "reject", _rejection_reason(cmd, why or "政策禁止"), ("policy" if rule == "policy" else "contract"), rule
         return "escalate", why, "major", rule
     if t == "edit" and prompt.get("collapsed"):
         return "escalate", ("codex 的檔案編輯提示被收合，暫時調高 pane 後仍讀不到寫入路徑（#513）：不送按鍵，避免 esc 後重試又被收合；"
