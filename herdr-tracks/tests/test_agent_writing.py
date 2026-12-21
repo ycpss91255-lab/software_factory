@@ -152,6 +152,21 @@ class RawFirstLineTest(unittest.TestCase):
                     self.assertTrue(body_lint.check_comment(lead + good, kind))
 
 
+class JsonBlockEvidenceTest(unittest.TestCase):
+    def test_sha_in_json_block_is_not_prose_evidence(self):
+        block = '```json\n{"head_sha": "4a0dc7132db0f913549fa5687692d5fba61c6c48"}\n```'
+        indented = "\n".join("  " + line for line in block.splitlines())
+        link = "https://github.com/org/repo/issues/707"
+        cases = (("縮排區塊", f"結論：測試通過。\n\n{indented}\n", False),
+                 ("頂格區塊", f"結論：測試通過。\n\n{block}\n", False),
+                 ("縮排區塊且正文有連結", f"結論：測試通過。\n{link}\n\n{indented}\n", True))
+        for kind in ("handoff", "review", "decision"):
+            for label, body, accepted in cases:
+                with self.subTest(kind=kind, case=label):
+                    errors = body_lint.check_comment(body, kind)
+                    self.assertEqual(errors == [], accepted, errors)
+
+
 class CallerRepoEvidenceTest(unittest.TestCase):
     def test_file_evidence_is_resolved_in_the_callers_repo(self):
         repo = _paths.tmpdir()
