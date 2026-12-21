@@ -19,6 +19,7 @@ import functools
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import subprocess
@@ -712,7 +713,7 @@ class Runner:
         config = f" --config {shlex.quote(self.config)}" if self.config else ""
         head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
         return (f"完整測試只認本帳號在指定 PR head 的 {full_suite.CONTEXT} commit status，留言不算紀錄。"
-                "只執行以下固定腳本，失敗時回報，勿自行寫入狀態：\n"
+                "只執行以下固定腳本，須等待腳本結束並取得結果才判定，不得自行推估耗時，失敗時回報，勿自行寫入狀態：\n"
                 f"python3 -I {script} --pr {pr} --head {head} --worktree {shlex.quote(self.wt_path)}{config}\n"
                 "腳本沿用同一 head 已通過的狀態，否則執行 [forge] full_suite_command，"
                 "預設為 python3 -I -m unittest discover -s tests。"
@@ -1313,7 +1314,8 @@ class Runner:
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
             if o["ok"] and final:
-                o = self._final_review(final, rnd, results, o)
+                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
+                o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"])
@@ -1359,9 +1361,51 @@ class Runner:
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
 
-    def _final_review(self, step, rnd, results, o):
-        r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], self.final_task(rnd, results, o),
-                       FINAL_SCHEMA)
+    def _suite_running(self, head):
+        expected = [os.path.join(HERE, "full_suite.py"), "--pr", str(self.ctx["pr"]), "--head", head,
+                    "--worktree", self.wt_path]
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                argv = os.fsdecode(path.read_bytes()).split("\0")
+            except OSError:
+                continue
+            if argv[1:2] == ["-I"] and argv[2:2 + len(expected)] == expected:
+                return True
+        return False
+
+    def _suite_result(self, head, account):
+        try:
+            rows = full_suite.statuses(self.io.gh, self.repo, head)
+        except Exception as e:
+            raise DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）") from e
+        return full_suite.latest(rows, head, account) or {}
+
+    def _final_review(self, step, rnd, results, o, head):
+        stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
+        followup = stages.get("suite_followup")
+        while True:
+            prompt = self.final_task(rnd, results, o, followup)
+            r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
+            if self.R.get("full_suite_ci_check") or not head:
+                break
+            row = self._suite_result(head, step["gh_user"])
+            pending = row.get("state") == "pending"
+            while row.get("state") == "pending" and self._suite_running(head):
+                time.sleep(5)
+                row = self._suite_result(head, step["gh_user"])
+            if row.get("state") == "pending":
+                row = self._suite_result(head, step["gh_user"])
+            if followup:
+                if not full_suite.passed(row):
+                    raise DriveFailed("完整測試重新判定後仍未成功")
+                break
+            if row.get("state") == "pending":
+                followup = "retry"
+            elif pending and full_suite.passed(row) and r["verdict"] != "pass":
+                followup = "review"
+            else:
+                break
+            round_restart.record_stage(self.box, self.n, rnd, "suite_followup", followup)
         round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
@@ -1430,7 +1474,7 @@ class Runner:
         return (f"final_review（{kind}）與 builder（{builder}）同廠牌，且沒有使用者經 init 確認的同廠牌記錄；"
                 f"不派最後把關、不合併。請在設定檔 [roles] final_review 改成不同廠牌，或請使用者在終端機執行 {roles.INIT_COMMAND}")
 
-    def final_task(self, rnd, results, o):
+    def final_task(self, rnd, results, o, followup=None):
         pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
         ident = round_restart.identity(round_restart.FINAL, rnd)
         task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
@@ -1449,6 +1493,10 @@ class Runner:
                  + "\n".join(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in results))
         if o.get("suggestions"):
             task += "\n【第一段降為建議的發現】\n" + "\n".join(f"- {x}" for x in o["suggestions"])
+        if followup == "retry":
+            task += "\n完整測試中斷，請重跑一次並重新判定。"
+        elif followup == "review":
+            task += "\n完整測試已成功，請重新判定。"
         return self._with_handoff(task, "review", "reviewer", pr, self.ctx.get("head") or "", ident)
 
     @staticmethod
