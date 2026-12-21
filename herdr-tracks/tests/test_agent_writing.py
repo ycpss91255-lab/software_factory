@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import _paths  # noqa: F401
@@ -62,5 +63,5 @@ class TaskTest(unittest.TestCase):
             tasks[axis] = runner.review_task(axis, 12)
         for role, task in tasks.items():
             with self.subTest(role=role):
-                self.assertRegex(task, r"references/[^/\s]*(?:writ|adhd)[^/\s]*\.md")
-
+                self.assertIsNotNone(re.search(r"references/[^/\s]*(?:writ|adhd)[^/\s]*\.md", task),
+                                     f"{role} 缺少寫作規則引用")
