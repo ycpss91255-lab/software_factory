@@ -27,6 +27,17 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(self.verdict(f"有新討論\n{link}"), "deny")
 
 
+class RolePromptTest(unittest.TestCase):
+    verdict = PromptTest.verdict
+
+    def test_every_issue_role_is_held_to_the_rule(self):
+        link = "https://github.com/org/repo/issues/707"
+        for role in ("lead", "supervisor", "tester", "reviewer", "researcher", "test_writer"):
+            for message, expected in ((f"有新討論 {link}", "allow"), ("有新討論", "deny"), (f"有新討論\n{link}", "deny")):
+                with self.subTest(role=role, message=message):
+                    self.assertEqual(self.verdict(message, role), expected)
+
+
 class CommentTest(unittest.TestCase):
     def assert_rejected(self, change):
         for kind, result in (("handoff", "測試已通過。"), ("review", "審查通過。"), ("decision", "決定採用方案一。")):
