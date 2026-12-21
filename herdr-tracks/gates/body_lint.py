@@ -264,6 +264,25 @@ def check_pr(text):
     return errs + _privacy(text)
 
 
+COMMENT_KINDS = ("handoff", "review", "decision")
+
+
+def check_comment(text, kind):
+    errors = _privacy(text)
+    prose = re.sub(r"^```json\s*\n.*?^```[ \t]*$", "", text, flags=re.M | re.S)
+    prose = re.sub(r"^\[decision:.*?\]$", "", prose, flags=re.M).strip()
+    first = prose.partition("\n")[0]
+    outcome = re.search(r"結論|下一步|決定|決策|已|通過|完成|失敗|拒絕|退回|阻擋|卡住|待驗|需要|請|建議|同意|"
+                        r"核准|不符合|無法|阻塞|發現|必須|應先|修正|缺少|不合格|APPROVE|REQUEST_CHANGES", first)
+    if not outcome or re.match(r"^[#*\s]*(背景|前言|緣起|以下是)", first):
+        errors.append(f"{kind} 首行須寫結論或下一步")
+    if re.search(r"大家好|各位好|您好|你好|感謝|謝謝|辛苦了|希望對[你您]有幫助|如有任何問題|請隨時|總結來說|綜上所述", prose):
+        errors.append("請刪除開場白、客套或重複摘要")
+    if not re.search(r"https?://[^\s/]+/\S+|(?<![\w#])[0-9a-fA-F]{7,40}(?!\w)|[\w./-]+:[1-9]\d*\b", prose):
+        errors.append("請附 commit SHA、檔案:行號或證據連結")
+    return errors
+
+
 def _example(mode):
     name = "issue.md" if mode == "issue" else "pr.md"
     try:
@@ -275,7 +294,7 @@ def _example(mode):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=("issue", "pr"))
+    ap.add_argument("mode", choices=("issue", "pr", *COMMENT_KINDS))
     ap.add_argument("file")
     ap.add_argument("--kind", default="feature", choices=KINDS)
     ap.add_argument("--issue", type=int, help="既有 issue 的編號（mode 為 issue）：小於 issue_lint_since 就豁免；建立前沒有編號就不要給")
@@ -300,12 +319,17 @@ def main(argv=None):
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
     labels = [x.strip() for x in a.labels.split(",") if x.strip()]
-    errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
+    if a.mode in COMMENT_KINDS:
+        errs = check_comment(text, a.mode)
+    else:
+        errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")
     for e in errs:
         print(f"    - {e}")
+    if a.mode in COMMENT_KINDS:
+        return 1
     print("\n範例（.agents/skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
     print(_example(a.mode))
     return 1
