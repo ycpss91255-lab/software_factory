@@ -8,6 +8,12 @@ from test_coordinator_watch_hook import CLI, WATCH
 class WatchHookVariantsTest(unittest.TestCase):
     check_command = base.WatchHookTest.check_command
 
+    def test_rejects_polling_relative_state_after_cd_into_box(self):
+        loop = "cd .box && while true; do cat state.json; sleep 30; done"
+        for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.check_command(tool, loop, **options), 2)
+
     def test_monitor_rejects_other_self_written_dispatch_watchers(self):
         variants = (
             f"until false; do {CLI} status --refresh --state .box/state.json; sleep 30; done",
