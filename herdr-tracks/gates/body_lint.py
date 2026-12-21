@@ -298,7 +298,7 @@ def check_comment(text, kind):
     first = next((line for line in text.splitlines() if line.strip()), "")
     if not first.startswith("結論："):
         errors.append(f"{kind} 第一個非空白行須以「結論：」開頭")
-    prose = re.sub(r"^```json\s*\n.*?^```[ \t]*$", "", text, flags=re.M | re.S)
+    prose = re.sub(r"^[ \t]*```json[ \t]*\r?\n.*?^[ \t]*```[ \t]*\r?$", "", text, flags=re.M | re.S)
     prose = re.sub(r"^\[decision:.*?\]$", "", prose, flags=re.M).strip()
     if any(phrase in prose for phrase in FILLERS):
         errors.append("請刪除開場白、客套或重複摘要")
