@@ -68,6 +68,13 @@ def config_file(cfg):
     return os.path.abspath(os.path.expanduser(pf)) if pf else None
 
 
+COMMON_CHECKS = ["scope", "gates", "reversible", "external_writes"]
+LEAD_CHECKS = {
+    "strengthen_tests": COMMON_CHECKS + ["tests_only", "test_count", "assertions", "skip", "red_names", "replay"],
+    "stash_builder": COMMON_CHECKS + ["worktree", "restore", "no_push"],
+}
+
+
 def load(path=None):
     path = path or DEFAULT
     with open(path, "rb") as f:
@@ -112,7 +119,12 @@ def load(path=None):
         if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
             raise ValueError(f"[trust_remove].{role} 必須是字串清單")
     cmds = raw.get("commands", {})
-    return {"version": 1, "source": path, "herdr": hcfg,
+    rules = raw.get("lead_whitelist", {})
+    if not isinstance(rules, dict):
+        raise ValueError("lead_whitelist 必須是表")
+    whitelist = {name: rule for name, rule in rules.items()
+                 if name in LEAD_CHECKS and rule == {"script": "lead_decision.py", "checks": LEAD_CHECKS[name]}}
+    return {"version": 1, "source": path, "herdr": hcfg, "lead_whitelist": whitelist,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
             "trust_remove": {k: list(v) for k, v in trust_rm.items()},
