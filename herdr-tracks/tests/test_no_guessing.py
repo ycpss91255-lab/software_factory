@@ -40,6 +40,15 @@ class CommentTest(unittest.TestCase):
             self.assertEqual(self.check(handoff.render(marked, blk())), [])
 
 
+    def test_unverified_decision_rejected_even_with_reference(self):
+        def comment(item):
+            return handoff.render("查核完成 demo.py:7", blk(decisions=[item]))
+
+        self.assertEqual(self.check(comment("退回 demo.py:7")), [])
+        for item in ("未驗證：退回 demo.py:7", "未驗證：可能缺檔 demo.py:7"):
+            self.assertTrue(self.check(comment(item)), item)
+
+
 class EvidenceTest(unittest.TestCase):
     def test_decide_requires_locatable_basis(self):
         for basis in ("#59", "rules.md:12", "https://github.com/o/r/issues/59"):
