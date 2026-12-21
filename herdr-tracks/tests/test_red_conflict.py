@@ -8,6 +8,15 @@ class RedConflictTest(Repo):
     theirs = "\ndef test_base():\n    assert 4 == 4\n    assert 5 == 5\n"
     both = common + ours + theirs
 
+    def test_builder_cannot_replace_writer_blob(self):
+        self.start()
+        self.handoff()
+        self.stage(self.path, self.both + "\ndef test_extra():\n    assert True\n")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(self.head(), self.before)
+
     def start(self, mixed=False):
         with open(self.cfg, "a", encoding="utf-8") as f:
             f.write('test_writer = "tw-acct"\n')
