@@ -92,3 +92,15 @@ full_suite_command = "python3 -I -c 'input(); print(\\"tests=1\\")'"
         self.assertEqual(self.run_lead(), 0)
         self.assertIn("merge", self.io.log)
         self.assertEqual(sum("review-final" in n for n in called(self.s)), 2)
+
+    def test_final_assignment_requires_waiting_without_estimating_duration(self):
+        self.row.update(state="success", description="test --all (exit 0) tests=1")
+        self.s.drive.on("review-final", (0, dict(status="ok", result=FINAL_PASS, cached=False)))
+        self.assertEqual(self.run_lead(), 0)
+        task = self.s.drive.tasks["i7-claude-review-final"][0]
+        self.assertTrue(any(any(word in line for word in ("等待", "等到", "須等", "等腳本", "等 full_suite"))
+                            and any(word in line for word in ("結束", "完成", "退出"))
+                            for line in task.splitlines()), "未要求等待腳本結束")
+        self.assertTrue(any(any(word in line for word in ("不得", "不可", "勿", "禁止", "不要"))
+                            and any(word in line for word in ("估", "推算", "猜測", "推測"))
+                            for line in task.splitlines()), "未禁止自行估算耗時")
