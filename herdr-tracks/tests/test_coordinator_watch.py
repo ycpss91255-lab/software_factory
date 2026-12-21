@@ -38,6 +38,14 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
 
+    def test_done_with_handoff_once_across_watch_restarts(self):
+        url = "https://example.invalid/o/r/issues/7#issuecomment-10"
+        self.assertEqual(self.poll(100), "")
+        self.report = {"kind": "done", "handoff_url": url}
+        self.assertEqual(self.poll(101).splitlines().count(f"#7 完成 {url}"), 1)
+        self.assertEqual(self.poll(102), "")
+        self.assertEqual(self.poll(401), "")
+
     def test_writer_approval_after_two_minutes(self):
         self.writer("", APPROVAL)
         self.assertEqual(self.poll(100), "")
