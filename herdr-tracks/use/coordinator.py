@@ -745,7 +745,7 @@ def watch_all(a, run, now, git, forge, readers):
             elif row["state"] in LIVE_STATES:
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                 table.check_stuck(n, obs, ts, limits)
-            if row["state"] not in KEEP_STATES:
+            if row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
             message = f"#{n} {row['state']}"
@@ -756,12 +756,17 @@ def watch_all(a, run, now, git, forge, readers):
                 alerts[n] = message
                 row["watch_alert"] = {"message": message, "at": ts}
         current = StatusTable.load(a.state)
+        finished = False
         for n, row in table.rows.items():
             if current.rows.get(n) == original[n]:
                 current.rows[n] = row
                 if n in alerts:
                     print(alerts[n], flush=True)
+                    if row["state"] == "完成":
+                        finished = True
         current.save(a.state)
+        if finished and all(row["state"] == "完成" for row in current.rows.values()):
+            print("目前沒有進行中的派工", flush=True)
         if a.once:
             return 0
         time.sleep(30)
