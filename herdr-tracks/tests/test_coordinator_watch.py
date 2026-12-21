@@ -45,6 +45,16 @@ class WatchTest(unittest.TestCase):
         self.herdr.screens["sf-i7-lead"] += "step two\n"
         self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
 
+    def test_writer_tester_override(self):
+        args = ("--stuck-after", "lead=60", "--stuck-after", "tester=420")
+        for suffix in ("", "-r2", "-r3"):
+            with self.subTest(suffix=suffix):
+                running().save(self.state)
+                self.writer(suffix, WORK)
+                self.assertEqual(self.poll(100, *args), "")
+                self.assertEqual(self.poll(519, *args), "")
+                self.assertIn("#7 疑似卡住", self.poll(521, *args))
+
     def test_approval_despite_lead_progress(self):
         self.herdr.screens["i7-codex-builder"] = APPROVAL
         self.poll(100)
