@@ -433,6 +433,13 @@ def _herdr(pol, role, toks, ctx):
     no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
+    if toks[1:3] == ["agent", "prompt"]:
+        args = [t for t in toks[3:] if t != "--wait"]
+        if len(args) != 2 or args[1].splitlines() != [args[1]]:
+            return "deny", "agent prompt 須將訊息寫成單行、單一參數"
+        if not re.search(r"(?<![\w/])https://(?:github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)"
+                         r"|gitlab\.com/(?:[\w.-]+/){2,}-/(?:issues|merge_requests))/\d+\b", args[1]):
+            return "deny", "agent prompt 須附 GitHub 或 GitLab 的 issue、PR 或留言連結"
     own = foreign = 0
     for t in toks[2:]:
         if re.search(r"[$`]", t) and not re.search(r"\s", t):
