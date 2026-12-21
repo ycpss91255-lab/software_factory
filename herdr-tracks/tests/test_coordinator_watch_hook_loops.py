@@ -44,6 +44,37 @@ class WatchLoopsTest(unittest.TestCase):
                 with self.subTest(command=command, tool=tool):
                     self.assertEqual(self.run_hook(tool, command, options), 2)
 
+    def test_rejects_polling_in_other_shell_wrappers_and_options(self):
+        loops = (
+            "until false; do gh pr view 1; sleep 30; done",
+            "for i in 1 2 3; do gh issue view 731 -c; sleep 30; done",
+        )
+        prefixes = (
+            "setsid sh -ec",
+            "timeout 600 bash -c",
+            "env FOO=1 bash -e -c",
+            "bash -o pipefail -c",
+            "bash --noprofile --norc -c",
+            "bash -e -x -c",
+            "sh -eu -c",
+        )
+        for loop in loops:
+            for prefix in prefixes:
+                command = f"{prefix} '{loop}'"
+                for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                    with self.subTest(command=command, tool=tool):
+                        self.assertEqual(self.run_hook(tool, command, options), 2)
+
+    def test_allows_wrapped_shells_without_polling(self):
+        for command in (
+            "bash -e -c 'tail -f build.log'",
+            "setsid sh -ec 'sleep 30 && date'",
+            "bash -e -c 'python3 -I .herdr-tracks/app/use/lead_run.py --issue 731'",
+        ):
+            for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual(self.run_hook(tool, command, options), 0)
+
     def run_hook(self, tool, command, options):
         event = {"hook_event_name": "PreToolUse", "tool_name": tool,
                  "tool_input": {"command": command, **options}}
