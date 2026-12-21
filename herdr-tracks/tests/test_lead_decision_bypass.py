@@ -29,5 +29,25 @@ class StrengthenBypass(unittest.TestCase):
         verify(False, gate=base.NEW)
 
 
+class StashBypass(unittest.TestCase):
+    check = base.DecisionChecks.check
+
+    def test_common_conditions_apply_to_stash(self):
+        path, other, gate = "src/path.py", "src/other.py", ".github/workflows/ci.yml"
+        original = {path: "x = 1\n", other: "y = 1\n"}
+        evidence = dict(scope=[path, other], reversible=True, external_writes=[], issue=7, worktree_issue=7,
+                        pushed_uncommitted=False)
+
+        def verify(allowed, before=original, after=original, **changes):
+            self.check("stash_builder", before, after, evidence | changes, allowed)
+
+        verify(True)
+        verify(False, reversible=False)
+        gated = {path: "x = 1\n", gate: "on: push\n"}
+        verify(False, gated, gated, scope=[path, gate])
+        verify(False, after={path: "x = 1\n", other: "y = 2\n"})
+        verify(False, after={path: "x = 1\n", other: "y = 1\n", "src/new.py": "z = 1\n"})
+
+
 if __name__ == "__main__":
     unittest.main()
