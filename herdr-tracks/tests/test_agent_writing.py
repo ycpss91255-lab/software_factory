@@ -51,3 +51,16 @@ class CommentTest(unittest.TestCase):
         self.assert_rejected(lambda body: body.splitlines()[0])
         self.assert_rejected(lambda body: body.splitlines()[0] + "\n證據：#707")
 
+
+class TaskTest(unittest.TestCase):
+    def test_tasks_reference_writing_rules(self):
+        runner, _, _ = tlr.make(_paths.tmpdir())
+        runner.ctx.update(pr=12, round=2)
+        tasks = {"builder": runner.build_task(), "test_writer": runner.writer_task({"order": 1, "gh_user": "tw"}, None),
+                 "final": runner.final_task(2, [], {})}
+        for axis in ("spec", "standards", "tester"):
+            tasks[axis] = runner.review_task(axis, 12)
+        for role, task in tasks.items():
+            with self.subTest(role=role):
+                self.assertRegex(task, r"references/[^/\s]*(?:writ|adhd)[^/\s]*\.md")
+
