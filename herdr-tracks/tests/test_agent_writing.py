@@ -44,3 +44,6 @@ class CommentTest(unittest.TestCase):
             self.assert_rejected(lambda body: body + "\n" + phrase)
             self.assert_rejected(lambda body: body.replace("\n", f"\n{phrase}\n"))
 
+    def test_rejects_background_first(self):
+        self.assert_rejected(lambda body: "背景：本次修改涉及三個模組。\n" + body)
+
