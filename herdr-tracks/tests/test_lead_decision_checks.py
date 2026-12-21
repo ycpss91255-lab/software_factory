@@ -72,3 +72,19 @@ class DecisionChecks(unittest.TestCase):
         verify(False, replay={"red": [], "green": True})
         verify(False, replay={"red": ["test_path"], "green": False})
         verify(False, replay=None)
+
+    def test_stash_requires_byte_exact_local_restore_without_push(self):
+        path = "src/path.py"
+        original = b"x = 1\r\n"
+        evidence = dict(scope=[path], reversible=True, external_writes=[], issue=7, worktree_issue=7,
+                        pushed_uncommitted=False)
+
+        def verify(allowed, restored=original, **changes):
+            self.check("stash_builder", {path: original}, {path: restored}, evidence | changes, allowed)
+
+        verify(True)
+        verify(False, b"x = 1\n")
+        verify(False, worktree_issue=8)
+        verify(False, pushed_uncommitted=True)
+        verify(False, external_writes=["delete_branch"])
+        verify(False, scope=[])
