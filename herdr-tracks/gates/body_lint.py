@@ -265,20 +265,29 @@ def check_pr(text):
 
 
 COMMENT_KINDS = ("handoff", "review", "decision")
+SHA = r"[0-9a-fA-F]{7,40}"
+COMMENT_EVIDENCE = re.compile(
+    r"https?://[^\s/]+/\S+"
+    r"|(?:[\w.-]+/+[\w.-]+|[\w-]+\.[a-zA-Z][\w-]*):[1-9]\d*\b"
+    rf"|\bcommit[ \t]+{SHA}\b|`{SHA}`"
+    rf"|^[ \t]*(?=[0-9]*[a-fA-F]){SHA}[ \t]*$",
+    re.M,
+)
 
 
 def check_comment(text, kind):
     errors = _privacy(text)
     prose = re.sub(r"^```json\s*\n.*?^```[ \t]*$", "", text, flags=re.M | re.S)
     prose = re.sub(r"^\[decision:.*?\]$", "", prose, flags=re.M).strip()
-    first = prose.partition("\n")[0]
-    outcome = re.search(r"結論|下一步|決定|決策|已|通過|完成|失敗|拒絕|退回|阻擋|卡住|待驗|需要|請|建議|同意|"
+    first = re.split(r"[。！？!?\n]", prose, maxsplit=1)[0]
+    outcome = re.search(r"結論|下一步|決定|決策|已(?:提交|推送|建立|合併|更新|解決|修復|驗證|重現)|"
+                        r"通過|完成|失敗|拒絕|退回|阻擋|卡住|待驗|需要|請|建議|同意|"
                         r"核准|不符合|無法|阻塞|發現|必須|應先|修正|缺少|不合格|APPROVE|REQUEST_CHANGES", first)
     if not outcome or re.match(r"^[#*\s]*(背景|前言|緣起|以下是)", first):
         errors.append(f"{kind} 首行須寫結論或下一步")
     if re.search(r"大家好|各位好|您好|你好|感謝|謝謝|辛苦了|希望對[你您]有幫助|如有任何問題|請隨時|總結來說|綜上所述", prose):
         errors.append("請刪除開場白、客套或重複摘要")
-    if not re.search(r"https?://[^\s/]+/\S+|(?<![\w#])[0-9a-fA-F]{7,40}(?!\w)|[\w./-]+:[1-9]\d*\b", prose):
+    if not COMMENT_EVIDENCE.search(prose):
         errors.append("請附 commit SHA、檔案:行號或證據連結")
     return errors
 
