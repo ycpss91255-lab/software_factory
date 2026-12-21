@@ -5,11 +5,51 @@ import sys
 
 
 WATCH = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck"
-DISPATCH = re.compile(
-    r"coordinator\.py|lead_run\.py|herdr\s+(?:--machine\s+\S+\s+)?(?:agent|pane|tab)\b"
-    r"|\.box/(?:[^\s]*state\.json|lead-|[^\s]*\.result\.json)|needs-(?:coordinator|decision|info)|ready-for-human|handoff_url"
-    r"""|\b(?:cd|pushd)\s+(?:--\s+)?["']?(?:[^;&|\n]*/)?\.box/?["']?(?=[\s;&|)]).*?\bstate\.json\b"""
-    r"|gh\s+issue\s+(?:view|list)\b.*(?:comments|labels)", re.S)
+
+
+def restricted(command):
+    if product_watch(command):
+        return False
+    return restricted_shell(command)
+
+
+def restricted_shell(command):
+    lexer = shlex.shlex(command.replace("\n", ";"), posix=True, punctuation_chars=";&|()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return True
+    loop = lead = False
+    start = True
+    for i, token in enumerate(tokens):
+        if re.fullmatch(r"[;&|()]+", token):
+            start = True
+            continue
+        name = token.rsplit("/", 1)[-1]
+        if name == "coordinator.py" and i + 1 < len(tokens) and tokens[i + 1] in ("status", "watch"):
+            return True
+        if not start:
+            continue
+        if token in ("do", "then", "else", "{", "nohup", "exec", "command", "env", "!") or re.match(r"\w+=", token):
+            continue
+        start = False
+        if name in ("while", "until", "for", "watch"):
+            loop = True
+        if name in ("bash", "sh") and i + 2 < len(tokens) and tokens[i + 1] in ("-c", "-lc"):
+            if restricted_shell(tokens[i + 2]):
+                return True
+        if name == "lead_run.py":
+            lead = True
+        if re.fullmatch(r"python(?:3(?:\.\d+)?)?", name):
+            for arg in tokens[i + 1:]:
+                if arg in ("-I", "-u", "-B", "-O", "--"):
+                    continue
+                if arg.rsplit("/", 1)[-1] == "lead_run.py":
+                    lead = True
+                break
+    return loop and not lead
 
 
 def product_watch(command):
@@ -44,7 +84,7 @@ def main(event):
     command = options.get("command", "").strip()
     background = options.get("run_in_background") or re.search(r"(?<![&>])&(?!&)|\bnohup\b", command)
     if tool == "Monitor" or (tool == "Bash" and background):
-        if DISPATCH.search(command) and not product_watch(command):
+        if restricted(command):
             print(f"派工監看只允許單獨執行 {WATCH} --state .box/state.json --ws .", file=sys.stderr)
             return 2
     return 0
