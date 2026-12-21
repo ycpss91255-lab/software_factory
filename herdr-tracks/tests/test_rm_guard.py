@@ -98,3 +98,23 @@ class RmGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 reason = self.decision(command, "ask")["permissionDecisionReason"]
                 self.assertIn(str(linked), reason)
+
+    def reply_from(self, cwd, command):
+        data = {"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command}}
+        result = subprocess.run(
+            [sys.executable, "-I", HOOK], cwd=self.root, input=json.dumps(data),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = result.stdout.strip()
+        return json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
+
+    def test_resolves_targets_from_input_cwd_and_absolute_paths(self):
+        for cwd, command, expected in (
+            (self.tree, "rm protected", "ask"),
+            (self.tree, "rm -rf .", "ask"),
+            (self.tree, f"rm '{self.root / 'scratch'}'", "allow"),
+            (self.root, f"rm '{self.tree / 'protected'}'", "ask"),
+        ):
+            with self.subTest(cwd=cwd, command=command):
+                self.assertEqual(self.reply_from(cwd, command), expected)
