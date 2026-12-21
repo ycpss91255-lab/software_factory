@@ -8,6 +8,15 @@ class RedConflictTest(Repo):
     theirs = "\ndef test_base():\n    assert 4 == 4\n    assert 5 == 5\n"
     both = common + ours + theirs
 
+    def test_writer_cannot_resolve_product(self):
+        self.start(mixed=True)
+        self.stage(self.path, self.both)
+        self.stage("a.txt", "ours\ntheirs\n")
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(self.head(), self.before)
+
     def test_builder_cannot_replace_writer_blob(self):
         self.start()
         self.handoff()
