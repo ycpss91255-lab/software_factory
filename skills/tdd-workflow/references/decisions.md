@@ -29,10 +29,10 @@ lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整
 {"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
 ```
 
-對應的決策留言（`decisions.format_comment` 產生）：
+`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
-lead 決定（2026-12-03）
+supervisor 決定（2026-12-03）
 
 決定：核准 builder 在 worktree 內安裝測試相依
 理由：只在 worktree 內，無外部影響
