@@ -55,3 +55,14 @@ class RmGuardTest(unittest.TestCase):
                 reason = self.decision(command, "ask")["permissionDecisionReason"]
                 self.assertIn("protected", reason)
                 self.assertIn(str(self.tree), reason)
+
+    def test_silent_without_a_clear_rm_decision(self):
+        for command in (
+            'rm "$UNRESOLVED_RM_TARGET"',
+            "rm scratch && cd $(choose_dir) && rm protected",
+            "cat <<EOF\nrm scratch\nEOF",
+            "find repo -name protected -delete",
+            "echo rm scratch",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command), "")
