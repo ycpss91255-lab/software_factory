@@ -36,6 +36,14 @@ class WatchLoopsTest(unittest.TestCase):
                     with self.subTest(command=command, tool=tool):
                         self.assertEqual(self.run_hook(tool, command, options), expected)
 
+    def test_rejects_polling_in_wrapped_shells(self):
+        loop = "while true; do gh issue view 731 -c; sleep 30; done"
+        for prefix in ("bash -e -c", "bash -ec", "sh -e -c", "sh -ec", "nice bash -c"):
+            command = f"{prefix} '{loop}'"
+            for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                with self.subTest(command=command, tool=tool):
+                    self.assertEqual(self.run_hook(tool, command, options), 2)
+
     def run_hook(self, tool, command, options):
         event = {"hook_event_name": "PreToolUse", "tool_name": tool,
                  "tool_input": {"command": command, **options}}
