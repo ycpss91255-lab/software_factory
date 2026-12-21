@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
 import coordinator  # noqa: E402
+import use_check  # noqa: E402
 from init_helpers import complete_marker  # noqa: E402
 
 CFG = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
@@ -47,6 +48,55 @@ class Env(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = coordinator.main(argv, run=self.herdr, launcher=self.launcher, now=100)
         return rc, out.getvalue(), err.getvalue()
+
+
+class WorkspaceNameTest(Env):
+    def herdr(self, argv):
+        return 0, json.dumps({"result": {"agents": [], "panes": []}})
+
+    def configure(self, name):
+        settings = os.path.join(self.ws, ".herdr-tracks", "settings")
+        os.makedirs(settings, exist_ok=True)
+        with open(os.path.join(settings, "workspace_code.json"), "w", encoding="utf-8") as f:
+            json.dump({"key": "workspace_code", "value": "sf"}, f)
+        section = '[coordinator]\nname="coord-main"\n'
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            f.write(CFG.replace(section, section.replace("coord-main", name) if name else ""))
+
+    def precheck(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = use_check.main(["--config", self.cfg, "--ws", self.ws])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_mismatch_reports_both_names_and_remedy(self):
+        self.configure("claude_workflow")
+        for entry in (self.precheck, self.dispatch):
+            with self.subTest(entry=entry.__name__):
+                _, out, err = entry()
+                message = "\n".join(line for line in (out + err).splitlines()
+                                    if not line.startswith('{"names":'))
+                self.assertIn("claude_workflow", message)
+                self.assertIn("sf-coordinator", message)
+                self.assertRegex(message, r"(?i)claude -n|改|修正|移除|刪除|啟動|設定為|更正|fix|change|remove|set |start|update")
+
+    def check_success(self):
+        for entry in (self.precheck, self.dispatch):
+            with self.subTest(entry=entry.__name__):
+                rc, out, err = entry()
+                self.assertEqual(rc, 0, out + err)
+                self.assertNotIn("[coordinator]", out + err)
+
+    def test_matching_name(self):
+        self.configure("sf-coordinator")
+        self.check_success()
+
+    def test_code_without_coordinator_section(self):
+        self.configure(None)
+        self.check_success()
+
+    def test_configured_name_without_code(self):
+        self.check_success()
 
 
 class IgnoredNameTest(Env):
