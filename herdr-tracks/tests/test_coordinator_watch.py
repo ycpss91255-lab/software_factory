@@ -41,3 +41,13 @@ class WatchTest(unittest.TestCase):
         self.assertIn("#7 疑似卡住", self.poll(7300))
         self.herdr.screens["i7-codex-builder"] += "tests passed\n"
         self.assertEqual(self.poll(7301), "")
+
+    def test_lead_escalation_includes_handoff_link(self):
+        url = "https://example.invalid/o/r/issues/7#issuecomment-9"
+        self.assertEqual(self.poll(100), "")
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        alert = self.poll(101)
+        self.assertIn("#7 需 coordinator 決定", alert)
+        self.assertIn(url, alert)
+        self.assertEqual(self.poll(102), "")
+        self.assertIn(url, self.poll(3701))
