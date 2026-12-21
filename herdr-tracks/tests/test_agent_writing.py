@@ -58,6 +58,14 @@ class CommentTest(unittest.TestCase):
                 self.assertEqual(body_lint.check_comment(good, kind), [])
                 self.assertTrue(body_lint.check_comment(change(good), kind))
 
+    def test_first_nonblank_line_requires_literal_prefix(self):
+        for prefix in ("", "結論:", "## 結論："):
+            with self.subTest(prefix=prefix):
+                self.assert_rejected(lambda body: body.replace("結論：", prefix))
+        for kind in ("handoff", "review", "decision"):
+            with self.subTest(kind=kind):
+                self.assertEqual(body_lint.check_comment("\n \t\n結論：A\nhttps://example.org/707", kind), [])
+
     def test_rejects_greeting(self):
         for greeting in ("大家好！", "大家好!"):
             self.assert_rejected(lambda body: body.replace("結論：", "結論：" + greeting))
