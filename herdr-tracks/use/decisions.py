@@ -87,7 +87,7 @@ def coordinator_id(text):
     return decision_id("coordinator", text)
 
 
-def decision_comment(by, kind, basis, text, date, reason=""):
+def decision_comment(by, kind, basis, text, date, reason="", acceptance=""):
     text, basis = str(text or "").strip(), str(basis or "").strip()
     if not basis:
         raise ValueError("決定必須寫依據（--basis）")
@@ -99,6 +99,7 @@ def decision_comment(by, kind, basis, text, date, reason=""):
     if reason:
         lines.append(f"理由：{reason}")
     lines.append(f"依據：{basis}")
+    lines.append(f"驗收條件：{acceptance.strip() or '不變'}")
     if by == "owner":
         lines.append("記錄：coordinator 依使用者在對話中的決定記錄")
     lines += ["", marker(did)]

@@ -371,12 +371,14 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
-def decide(io, target, n, kind, basis, text, date=None, by="coordinator"):
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
+    errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
-    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"))
+    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
+                                      acceptance=acceptance)
     if target == "pr":
         return io.pr_comment(n, body)
     if target != "issue":
@@ -707,7 +709,7 @@ def run_decide(a, io=None):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
-        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by)
+        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"decide 失敗：{str(e)[:300]}"})
         return 1
@@ -839,6 +841,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     tgt.add_argument("--pr", type=int)
     dc.add_argument("--kind", required=True, help="決定類型（decisions.KINDS）")
     dc.add_argument("--basis", required=True, help="依據（規則、issue、contract 位置）")
+    dc.add_argument("--acceptance", default="", help="驗收條件（未填時標示不變）")
     dc.add_argument("--by", choices=("coordinator", "owner"), default="coordinator",
                     help="實際決定者；預設 coordinator，使用者在對話中親自決定的才給 owner")
     dc.add_argument("text", help="決定")

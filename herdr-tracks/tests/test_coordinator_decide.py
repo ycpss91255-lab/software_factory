@@ -73,6 +73,47 @@ class CoordinatorCommentTest(unittest.TestCase):
 
 
 class DecideTest(unittest.TestCase):
+    def test_decide_comment_includes_acceptance(self):
+        for acceptance in (None, "", "重跑兩次皆通過"):
+            with self.subTest(acceptance=acceptance):
+                io = FakeIO()
+                args = ["decide", "--config", "demo.toml", "--issue", "7",
+                        "--kind", "approve", "--basis", "依 rules.md", "通過"]
+                if acceptance is not None:
+                    args.extend(["--acceptance", acceptance])
+                try:
+                    result = coordinator.main(args, decide_io=io)
+                except SystemExit as exc:
+                    result = exc.code
+                if not acceptance and result != 0:
+                    self.assertEqual(io.posted, [])
+                    continue
+                self.assertEqual(result, 0)
+                self.assertEqual(len(io.posted), 1)
+                self.assertIn(f"驗收條件：{acceptance or '不變'}", io.posted[0][2].splitlines())
+
+    def test_bypass_decide_blank_acceptance_is_not_left_blank(self):
+        def run(acceptance):
+            io = FakeIO()
+            try:
+                result = coordinator.main(["decide", "--config", "demo.toml", "--issue", "7", "--kind", "approve",
+                                           "--basis", "依 rules.md", "--acceptance", acceptance, "通過"], decide_io=io)
+            except SystemExit as exc:
+                result = exc.code
+            return result, [line for _, _, body in io.posted for line in body.splitlines()], len(io.posted)
+
+        result, lines, count = run("重跑兩次皆通過")
+        self.assertEqual((result, count), (0, 1))
+        self.assertIn("驗收條件：重跑兩次皆通過", lines)
+        for blank in ("   ", "\t", "\n"):
+            with self.subTest(blank=blank):
+                result, lines, count = run(blank)
+                if result != 0:
+                    self.assertEqual(count, 0)
+                    continue
+                self.assertEqual(count, 1)
+                self.assertIn("驗收條件：不變", lines)
+
     def test_decide_posts_on_issue_or_pr(self):
         io = FakeIO()
         coordinator.decide(io, "issue", 7, "approve", "依 rules.md", "通過", date="2026-12-05")
