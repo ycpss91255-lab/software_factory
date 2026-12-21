@@ -78,6 +78,18 @@ class LeadWhitelistGuard(unittest.TestCase):
 
         self.assert_escalates(comment=refuse)
 
+    def test_workspace_policy_missing_or_broken_escalates(self):
+        rule = self.rule()
+
+        def section(name):
+            return (f"version = 1\n[lead_whitelist.{name}]\nscript = {json.dumps(rule['script'])}\n"
+                    f"checks = {json.dumps(rule['checks'])}\n")
+
+        self.assert_continues(policy_text=section(CATEGORY))
+        for text in ("version = 1\n", section("stash_builder"), "version = 1\n[lead_whitelist",
+                     f"version = 1\n[lead_whitelist.{CATEGORY}]\nchecks = []\n"):
+            self.assert_escalates(policy_text=text)
+
 
 if __name__ == "__main__":
     unittest.main()
