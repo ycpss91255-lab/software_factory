@@ -68,3 +68,6 @@ class ReuseSuiteTest(unittest.TestCase):
 
     def test_suite_failure_clears_after_sync(self):
         self.assert_retested([FAILURE])
+
+    def test_previous_pass_requires_new_suite(self):
+        self.assert_retested([])
