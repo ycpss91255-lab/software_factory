@@ -55,5 +55,26 @@ class DecisionLayoutTest(CheckCommentCase):
             self.assertTrue(self.check(decision_comment(basis=basis)), basis)
 
 
+class DecideSpeculationTest(unittest.TestCase):
+    def test_decide_rejects_speculation_despite_locatable_basis(self):
+        def decide(basis, text):
+            io = FakeIO()
+            coordinator.decide(io, "issue", 7, "approve", basis, text, date="2026-12-19")
+            return io
+
+        self.assertEqual(len(decide("rules.md:12", "通過").posted), 1)
+        samples = [("可能是 #59", "通過"), ("看起來 rules.md:12", "通過"),
+                   ("https://github.com/o/r/issues/59 應該是這則", "通過")]
+        samples += [("rules.md:12", f"{word}可以通過")
+                    for word in ("應該是", "可能", "推定", "推測", "大概", "或許", "看起來")]
+        samples += [("rules.md:12", "未驗證：通過")]
+        for basis, text in samples:
+            io = FakeIO()
+            with self.subTest(basis=basis, text=text):
+                with self.assertRaises(ValueError):
+                    coordinator.decide(io, "issue", 7, "approve", basis, text, date="2026-12-19")
+                self.assertEqual(io.posted, [])
+
+
 if __name__ == "__main__":
     unittest.main()
