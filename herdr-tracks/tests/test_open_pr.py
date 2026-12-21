@@ -48,6 +48,8 @@ class FakeGh:
             return (0, self.origin_head + "\n", "") if self.origin_head else (1, "", "")
         if a[:3] == ["gh", "pr", "list"]:
             return 0, json.dumps([{"url": u} for u in self.existing]), ""
+        if a[:3] == ["gh", "issue", "view"]:
+            return 0, json.dumps({"labels": []}), ""
         if a[:3] == ["gh", "pr", "create"]:
             return (0, "Creating pull request\n" + PR_URL + "\n", "") if self.create_rc == 0 else (1, "", "HTTP 422")
         return 1, "", "unexpected"
@@ -88,6 +90,16 @@ class Base(unittest.TestCase):
 
 
 class CreateTest(Base):
+    def assert_branch_label(self, kind, expected):
+        gh = FakeGh(branch=f"{kind}/395-session-message-verify")
+        self.run_main(self.argv(), gh)
+        [(argv, _)] = gh.creates()
+        labels = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--label"]
+        self.assertEqual(labels, [expected])
+
+    def test_feat_label_without_issue_labels(self):
+        self.assert_branch_label("feat", "enhancement")
+
     def test_creates_pr_from_config_repo_base_and_head_branch_and_prints_url(self):
         gh = FakeGh()
         rc, res, lines = self.run_main(self.argv(), gh)
