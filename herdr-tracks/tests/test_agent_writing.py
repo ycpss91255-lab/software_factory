@@ -39,3 +39,8 @@ class CommentTest(unittest.TestCase):
         for greeting in ("大家好！", "大家好!"):
             self.assert_rejected(lambda body: greeting + body)
 
+    def test_rejects_courtesy(self):
+        for phrase in ("謝謝大家！", "謝謝大家!"):
+            self.assert_rejected(lambda body: body + "\n" + phrase)
+            self.assert_rejected(lambda body: body.replace("\n", f"\n{phrase}\n"))
+
