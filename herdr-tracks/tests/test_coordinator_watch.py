@@ -38,6 +38,22 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
 
+    def test_prompt_requires_blocked_when_status_available(self):
+        for status in ("blocked", None, "working"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                name = "i7-codex-builder" if status == "blocked" else "i7-claude-lead"
+                self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
+                self.herdr.screens[name] = APPROVAL
+                self.herdr.statuses[name] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                out = self.poll(221)
+                if status == "working":
+                    self.assertNotIn("核准提示", out)
+                else:
+                    self.assertIn("#7 疑似卡住（核准提示）", out)
+
     def test_writer_approval_after_two_minutes(self):
         self.writer("", APPROVAL)
         self.assertEqual(self.poll(100), "")
