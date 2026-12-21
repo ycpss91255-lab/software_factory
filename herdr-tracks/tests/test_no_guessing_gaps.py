@@ -1,7 +1,9 @@
 import unittest
 
 import _paths  # noqa: F401
+import coordinator
 from test_body_lint import body_lint
+from test_coordinator_decide import FakeIO
 from test_handoff import blk, handoff
 
 
@@ -27,6 +29,23 @@ class HandoffItemTest(CheckCommentCase):
             for field in ("decisions", "blockers"):
                 self.assertTrue(self.check(comment(field, item)), (field, word))
             self.assertTrue(self.check(comment("decisions", decision(item))), word)
+
+
+def decision_comment(text="退回", basis="rules.md:12"):
+    lines = ["coordinator 決定（2026-12-19）", "", f"決定：{text}", "類型：return"]
+    if basis is not None:
+        lines.append(f"依據：{basis}")
+    lines += ["", "[decision:coordinator-0123456789]"]
+    return "\n".join(lines) + "\n"
+
+
+class DecisionLayoutTest(CheckCommentCase):
+    def test_posted_decision_layout_requires_basis(self):
+        io = FakeIO()
+        coordinator.decide(io, "issue", 7, "return", "rules.md:12", "退回", date="2026-12-19")
+        self.assertEqual(self.check(io.posted[0][2]), [])
+        for basis in (None, "", "見上面"):
+            self.assertTrue(self.check(decision_comment(basis=basis)), basis)
 
 
 if __name__ == "__main__":
