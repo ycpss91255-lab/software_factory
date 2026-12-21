@@ -27,6 +27,15 @@ class WatchLoopsTest(unittest.TestCase):
                 with self.subTest(command=command, tool=tool):
                     self.assertEqual(self.run_hook(tool, command, options), 0)
 
+    def test_timeout_restricts_only_watch_commands(self):
+        for prefix in ("timeout 60", "timeout --foreground 1m",
+                       "timeout -k 5s 90s", "timeout --signal=TERM 2m"):
+            for action, expected in (("watch -n 5 date", 2), ("echo watch", 0)):
+                command = f"{prefix} {action}"
+                for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                    with self.subTest(command=command, tool=tool):
+                        self.assertEqual(self.run_hook(tool, command, options), expected)
+
     def run_hook(self, tool, command, options):
         event = {"hook_event_name": "PreToolUse", "tool_name": tool,
                  "tool_input": {"command": command, **options}}
