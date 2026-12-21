@@ -14,7 +14,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box
 
 每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一提醒未解除時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
 
-Monitor 與背景 Bash 只放行上方單獨執行的產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 依命令結構辨識 `while`、`until`、`for` 與 `watch`，無論輪詢對象為何都會拒絕，執行 `lead_run.py` 的迴圈例外。可直接在背景啟動 lead 或用 `tail -f` 查看日誌。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
+Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 會比對整段命令，包含引號內的文字。若 `while`、`until`、`for` 或 `watch` 後接空白，且前方沒有文字、點、斜線或連字號，就會觸發輪詢限制。含 `lead_run.py` 的命令豁免這項輪詢限制。一般文字中的 `for` 也可能被攔截。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
 
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
 - `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `<代號>-i<n>-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
