@@ -149,14 +149,25 @@ class CommonFillerTest(unittest.TestCase):
 
 
 class TaskTest(unittest.TestCase):
-    def test_tasks_reference_writing_rules(self):
+    def tasks(self):
         runner, _, _ = tlr.make(_paths.tmpdir())
         runner.ctx.update(pr=12, round=2)
         tasks = {"builder": runner.build_task(), "test_writer": runner.writer_task({"order": 1, "gh_user": "tw"}, None),
                  "final": runner.final_task(2, [], {})}
         for axis in ("spec", "standards", "tester"):
             tasks[axis] = runner.review_task(axis, 12)
-        for role, task in tasks.items():
+        return tasks.items()
+
+    def test_tasks_explain_fixed_comment_formats(self):
+        for role, task in self.tasks():
+            rules = "\n".join(line for line in task.splitlines() if "head_sha" not in line)
+            for pattern in ("結論：", r"(?i)https(?!://\S+)", r"`[^\n`]*檔案[^\n`]*:行號`",
+                            r"(?i)40.{0,12}SHA|SHA.{0,12}40"):
+                with self.subTest(role=role, pattern=pattern):
+                    self.assertIsNotNone(re.search(pattern, rules))
+
+    def test_tasks_reference_writing_rules(self):
+        for role, task in self.tasks():
             with self.subTest(role=role):
                 self.assertIsNotNone(re.search(r"references/[^/\s]*(?:writ|adhd)[^/\s]*\.md", task),
                                      f"{role} 缺少寫作規則引用")
