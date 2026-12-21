@@ -234,8 +234,10 @@ def _quote_head(text):
 
 
 def _rejection_reason(cmd, reason):
-    segments = [s for s in policy._split(cmd) if s.strip()]
-    if len(segments) > 1 or any(s.count("GH_TOKEN=<tok>") > 1 for s in segments):
+    segments = policy._split(cmd)
+    words = (uncovered._tokens(segments[0]) or []) if len(segments) == 1 else []
+    gh_commands = sum(word == "gh" and subcommand.isalpha() for word, subcommand in zip(words, words[1:]))
+    if len(segments) > 1 or gh_commands > 1:
         return f"同一提示含多個指令，請拆成單一指令。{reason}"
     return reason
 
