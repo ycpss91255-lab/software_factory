@@ -28,6 +28,12 @@ class RedConflictGuardTest(Repo):
         self.stage(self.path, self.both.replace("assert 3 == 3", "assert True"))
         self.assert_refused()
 
+    def test_writer_cannot_edit_a_clean_product_file(self):
+        self.start()
+        self.stage(self.path, self.both)
+        self.stage("x.py", "y = 2\n")
+        self.assert_refused()
+
     def test_builder_cannot_resolve_the_red_conflict_without_a_writer(self):
         self.start()
         commit_tdd.write_record(self.ws, 582, BLD, BLD, BLD_EMAIL, self.cfg, role="builder", base="agent")
