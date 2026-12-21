@@ -103,6 +103,9 @@ class CreateTest(Base):
     def test_fix_label_without_issue_labels(self):
         self.assert_branch_label("fix", "bug")
 
+    def test_docs_label_without_issue_labels(self):
+        self.assert_branch_label("docs", "documentation")
+
     def test_creates_pr_from_config_repo_base_and_head_branch_and_prints_url(self):
         gh = FakeGh()
         rc, res, lines = self.run_main(self.argv(), gh)
