@@ -30,6 +30,8 @@ def role_of(name):
     rest = parts[2] if len(parts) == 3 and parts[0][:1] == "i" else ""
     if rest.startswith("review"):
         return "review"
+    if re.fullmatch(r"test-writer(?:-r\d+)?", rest):
+        return "tester"
     head = rest.split("-")[0]
     return head if head in DEFAULT_STUCK_AFTER else "default"
 
@@ -153,8 +155,11 @@ def evaluate(prev, obs, now, lim):
             progressed = True
         since = now if moved else o.get("since", now)
         probe["agents"][name] = {"hash": a["hash"], "since": since}
+        threshold = lim.get(a["role"], lim["default"])
+        if a.get("approval"):
+            threshold = lim.get("approval", threshold)
         try:
-            over = float(now) - float(since) > lim.get(a["role"], lim["default"])
+            over = float(now) - float(since) > threshold
         except (TypeError, ValueError):
             over = False
         if over:
