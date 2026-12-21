@@ -21,8 +21,8 @@ body:
     id: seams
     attributes:
       label: Test seams
-      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，格式「介面｜抓得到：…｜抓不到：…」，三個欄位都必填。
-      placeholder: "- demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行"
+      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，首欄填產品檔案路徑或指令，格式「介面：產品介面｜抓得到：…｜抓不到：…」，三個欄位都必填。
+      placeholder: "- 介面：demo.py｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行"
     validations:
       required: true
   - type: textarea

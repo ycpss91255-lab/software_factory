@@ -21,8 +21,8 @@ body:
     id: seams
     attributes:
       label: Test seams
-      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，格式「介面｜抓得到：…｜抓不到：…」，三個欄位都必填。
-      placeholder: "- demo.cli --json｜抓得到：參數解析與結束碼｜抓不到：與實際檔案系統的互動"
+      description: 寫程式之前先約定要測的公開介面；每個 seam 一行，首欄填產品檔案路徑或指令，格式「介面：產品介面｜抓得到：…｜抓不到：…」，三個欄位都必填。
+      placeholder: "- 介面：demo.cli --json｜抓得到：參數解析與結束碼｜抓不到：與實際檔案系統的互動"
     validations:
       required: true
   - type: textarea

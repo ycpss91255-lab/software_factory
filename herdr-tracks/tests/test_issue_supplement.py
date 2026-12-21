@@ -11,7 +11,7 @@ from test_lead_run import FakeDrive, FakeIO, GOOD_BUILD, finding, make, ok  # no
 
 NO_SEAMS = ("## 任務目標\n做 demo\n\n## 內容\n新增 demo\n\n## Test seams\n\n"
             "## 驗收標準\n- [ ] demo 可用\n\n## 相關\n- 上層：#1\n")
-NO_RELATED = ("## 任務目標\n做 demo\n\n## 內容\n新增 demo\n\n## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n\n"
+NO_RELATED = ("## 任務目標\n做 demo\n\n## 內容\n新增 demo\n\n## Test seams\n- 介面：介面X.py｜抓得到：A｜抓不到：B\n\n"
               "## 驗收標準\n- [ ] demo 可用\n")
 SEAM_COMMENT = "補充 Test seams（內文不編輯）：\n\n## Test seams\n- 留言介面｜抓得到：C｜抓不到：D\n"
 RELATED_COMMENT = "補充缺漏段落：\n\n## 相關\n- 上層：#1\n"
@@ -62,7 +62,8 @@ class VerifyAcceptsCommentTest(unittest.TestCase):
         return res, d, task
 
     def test_admin_seam_comment_passes_gate_and_reaches_builder_task(self):
-        res, d, task = self.run_verify(NO_SEAMS, [{"author": "adm", "body": SEAM_COMMENT}])
+        comment = SEAM_COMMENT.replace("- 留言介面｜", "- 介面：留言介面.py｜")
+        res, d, task = self.run_verify(NO_SEAMS, [{"author": "adm", "body": comment}])
         self.assertNotIn("decision", res)
         self.assertTrue(d.calls)
         self.assertIn("留言介面", task)

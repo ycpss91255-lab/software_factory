@@ -53,7 +53,7 @@ class FormsTest(unittest.TestCase):
 
     def test_rendered_form_passes_body_lint(self):
         sample = {"goal": "讓 demo 支援空輸入。", "content": "新增解析函式。",
-                  "seams": "- demo.run(x)｜抓得到：輸入輸出對應｜抓不到：效能", "acceptance": "- [ ] 空輸入回傳空清單",
+                  "seams": "- 介面：demo.py｜抓得到：輸入輸出對應｜抓不到：效能", "acceptance": "- [ ] 空輸入回傳空清單",
                   "related": "- 上層：#141"}
         for name, (_, kind) in FORMS.items():
             d = self.load(name)

@@ -20,7 +20,7 @@ import test_lead_run as tlr  # noqa: E402
 from test_coordinator_cli import Env, cli  # noqa: E402
 from test_lead_io import FakeRun, mk  # noqa: E402
 
-SEAMS_ONLY = "## Test seams\n- 介面X｜抓得到：A｜抓不到：B\n"
+SEAMS_ONLY = "## Test seams\n- 介面：介面X.py｜抓得到：A｜抓不到：B\n"
 CFG_HEAD = ('[roles]\ncoding="codex"\nsupervise="claude"\nreview="claude"\ntriage="claude"\nresearch="agy"\n'
             '[workspace]\ndefault_branch="main"\n')
 CFG_TAIL = '[coordinator]\nname="coord-main"\n[forge]\nrepo="o/r"\n[forge.accounts]\nadmin="adm"\nlead="lead-acct"\nbuilder="bld"\ntest_writer="tw"\nacceptance="acc"\nfinal_reviewer="fin"\nreviewer="rev"\n'

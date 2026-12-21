@@ -117,6 +117,46 @@ def kind_from_labels(labels, default="feature"):
     return "research" if "research" in (labels or ()) else default
 
 
+PATH_TOKEN = re.compile(r"[\w.*-]+(?:/[\w.*-]+)*/?")
+TEST_PATH = re.compile(r"(?<![a-z0-9_.-])(?:tests/|test_[\w.*-]*\.py(?![a-z0-9_.-]))")
+PRODUCT_FILE = re.compile(r".+\.(?:py|md|sh|bash|toml|json|ya?ml|txt|ini|cfg|js|ts)$")
+APPROVAL_FIELD = r"^[ \t]*(?:[-*][ \t]+)?使用者核准：[ \t]*"
+APPROVAL = re.compile(
+    APPROVAL_FIELD + r"https://github\.com/[A-Za-z0-9-]+/[\w.-]+/issues/[1-9][0-9]*"
+    r"#issuecomment-[1-9][0-9]*[ \t]*\r?$", re.M
+)
+
+
+def _test_targets(body):
+    for token in PATH_TOKEN.findall(body.lower().replace("\\", "/")):
+        path = token.rstrip(".")
+        while len(path) > 2 and path[0] in "*_" and path[0] == path[-1]:
+            path = path[1:-1].rstrip(".")
+        if TEST_PATH.search(path) or path.endswith("/tests"):
+            yield True
+        elif PRODUCT_FILE.fullmatch(path) or ("/" in path and re.search(r"[a-z]", path)):
+            yield False
+
+
+def _is_test_interface(target):
+    if any(_test_targets(target)):
+        return True
+    args = [word.strip("`'\"*").lower() for word in target.split()]
+    if args == ["tests"]:
+        return True
+    runner = None
+    for arg in args:
+        command = arg.replace("\\", "/").rsplit("/", 1)[-1]
+        if command in {"unittest", "pytest", "discover"}:
+            runner = command
+            continue
+        if runner == "discover":
+            arg = re.sub(r"^(?:--start-directory=|-s)", "", arg).strip("'\"")
+        if runner and re.fullmatch(r"(?:\w+\.)*(?:tests|test_\w+)(?:\.\w+)*", arg):
+            return True
+    return False
+
+
 def check_issue(text, kind="feature"):
     if kind not in KINDS:
         raise ValueError(f"未知的 issue 種類：{kind!r}（可用：{', '.join(KINDS)}）")
@@ -131,8 +171,19 @@ def check_issue(text, kind="feature"):
             errs.append(f"「{title}」段落是空的")
     seam = _section(text, "Test seams")
     if seam and kind != "research":
-        _, serrs = seams.parse_seams(text)
-        errs += [f"Test seams：{e}（格式：介面｜抓得到：…｜抓不到：…）" for e in serrs]
+        parsed, serrs = seams.parse_seams(text)
+        errs += [f"Test seams：{e}（格式：介面：檔案路徑或指令｜抓得到：…｜抓不到：…）" for e in serrs]
+        for item in parsed:
+            interface = item["interface"]
+            target = interface.removeprefix("介面：").strip()
+            if not interface.startswith("介面：") or EMPTY.fullmatch(target):
+                errs.append(f"Test seams：請將「{interface}」寫成「介面：產品檔案路徑或指令」")
+            elif _is_test_interface(target):
+                errs.append(f"Test seams：請將「{target}」改為產品的公開介面或內容")
+    content = re.sub(APPROVAL_FIELD + r".*$", "", _section(text, "內容") or "", flags=re.M)
+    targets = set(_test_targets(re.sub(r"https?://\S+", "", content, flags=re.I)))
+    if targets == {True} and not APPROVAL.search(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
+        errs.append("內容只修改測試檔或測試目錄，請另起一行填寫「使用者核准：」並附上使用者核准留言的 GitHub 連結（含 #issuecomment-編號）")
     acc = _section(text, "驗收標準")
     if acc and kind != "research" and not re.search(r"^\s*[-*]\s*\[[ xX]\]", acc, re.M):
         errs.append("驗收標準需要至少一個核取方塊（- [ ] …）")

@@ -12,6 +12,8 @@ import body_lint  # noqa: E402
 import seams  # noqa: E402
 
 SEAM = "- `demo.run(x)`｜抓得到：輸入輸出對應｜抓不到：效能"
+PRODUCT_SEAM = "- 介面：use/lead_run.py｜抓得到：輸入輸出對應｜抓不到：效能"
+APPROVAL_LINK = "https://github.com/ycpss91255-lab/software_factory/issues/691#issuecomment-7879291655"
 
 
 def issue(h="##", seams_text=SEAM, drop=None, extra=""):
@@ -56,7 +58,7 @@ class IssueLintTest(unittest.TestCase):
     def test_complete_issue_passes_with_either_heading_level(self):
         for h in ("##", "###"):
             for kind in ("feature", "bug", "research"):
-                self.assertEqual(body_lint.check_issue(issue(h), kind), [], (h, kind))
+                self.assertEqual(body_lint.check_issue(issue(h, PRODUCT_SEAM), kind), [], (h, kind))
 
     def test_each_missing_section_is_reported(self):
         for title in ("任務目標", "內容", "Test seams", "驗收標準", "相關"):
@@ -122,9 +124,234 @@ class CliTest(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_ok_exit_0(self):
-        self.assertEqual(self.run_cli("issue", issue()).returncode, 0)
+        self.assertEqual(self.run_cli("issue", issue(seams_text=PRODUCT_SEAM)).returncode, 0)
         self.assertEqual(self.run_cli("pr", PR).returncode, 0)
         self.assertEqual(self.run_cli("issue", issue(seams_text="無（研究類）"), "--kind", "research").returncode, 0)
+
+    def test_issue_rejects_only_seam_without_interface_field(self):
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM.replace("介面：", "")))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("介面", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_form_rejects_missing_interface_in_middle_seam(self):
+        middle = "- demo.py｜抓得到：解析結果｜抓不到：效能"
+        last = "- 介面：lead.md｜抓得到：內容｜抓不到：執行結果"
+        body = issue("###", f"{PRODUCT_SEAM}\n{middle}\n{last}")
+        p = self.run_cli("issue", body)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("介面", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_approval_requires_a_concrete_request(self):
+        change = "修改 test_scan.py 的逾時設定。\n使用者核准："
+        for record in ("尚未核准", "待核准"):
+            with self.subTest(record=record):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", change + record))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = change + APPROVAL_LINK
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", approved))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_seam_requires_product_interface(self):
+        suffix = "｜抓得到：敘述中的指令參數仍用 repo 相對路徑｜抓不到：純描述原始碼位置的文字（應允許）"
+        for interface in ("`test_skill_command_paths.py` 的掃描輸入", "TEST_SCAN.PY",
+                          "`herdr-tracks/tests/helpers.py`", "worktree-tools/TeStS/helpers.py",
+                          "pkg/tests/nested/scan.py"):
+            with self.subTest(interface=interface):
+                p = self.run_cli("issue", issue(seams_text=f"- {interface}{suffix}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+        product = "- 介面：`lead.md` 的內容｜抓得到：`test_skill_command_paths.py` 掃描的參數｜抓不到：效能"
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_unicode_test_paths(self):
+        seam = SEAM.replace("`demo.run(x)`", "test_掃描.py")
+        change = "修改 tests/掃描/helpers.py 的逾時設定。"
+        for body, hint in ((issue(seams_text=seam), "產品"), (issue().replace("新增解析函式。", change), "核准")):
+            with self.subTest(hint=hint):
+                p = self.run_cli("issue", body)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_test_only_changes_require_user_approval(self):
+        original = (
+            "- 盤點（2026-12-17，`60ba569`）：`herdr-tracks/tests` 直接呼叫 `subprocess.run`／"
+            "`check_output`／`check_call` 134 處，其中 106 處、57 個檔案沒有 `timeout`。"
+            "例如 `test_wtlayout.py` 對暫存 bare repo 的 `git push`。\n"
+            "- 改經由同一個有逾時的 helper，逾時時結束整個 session 並指出指令"
+            "（做法可沿用 #669 的 `worktree-tools/tests/helpers.py`）。\n"
+            "- 斷言不變，不刪既有測試。"
+        )
+        table = "| 修改檔案 | 工作 |\n|---|---|\n| `pkg/Tests/unit/helpers.py` | 加上逾時 |"
+        for content in (original, table, "修改 test_wtlayout.py，尚未取得使用者核准。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+        for content in (original + "\n使用者核准：" + APPROVAL_LINK,
+                        table + "\n| `pkg/run.py` | 加上逾時 |"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_markdown_and_punctuation_around_test_paths(self):
+        for path in ("**test_scan.py**", "**tests/**", "_test_scan.py_", "test_scan.py.", "test_*.py"):
+            with self.subTest(path=path, section="Test seams"):
+                p = self.run_cli("issue", issue(seams_text=SEAM.replace("`demo.run(x)`", path)))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+            with self.subTest(path=path, section="內容"):
+                p = self.run_cli("issue", issue().replace("新增解析函式。", f"修改 {path}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_seam_rejects_test_directory_and_any_test_line(self):
+        suffix = "｜抓得到：掃描結果｜抓不到：效能"
+        product = "\n".join(f"- 介面：{i}{suffix}" for i in (
+            "`use/latest_run.py` 的結束碼", "`contests/rank.py` 的結束碼",
+            "`shared/attest_rules.py` 的訊息", "`config.example.toml` 的 `[roles] test_writers` 設定值"))
+        p = self.run_cli("issue", issue(seams_text=product))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, seams_text in (("##", f"- `herdr-tracks/tests/` 的掃描輸入{suffix}"),
+                              ("###", f"- worktree-tools/Tests/ 的掃描輸入{suffix}"),
+                              ("##", f"{SEAM}\n- `test_scan.py` 的掃描輸入{suffix}"),
+                              ("###", f"- `pkg/tests/scan.py` 的掃描輸入{suffix}\n{SEAM}")):
+            with self.subTest(seams_text=seams_text):
+                p = self.run_cli("issue", issue(h, seams_text=seams_text))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_interface_rejects_test_directory_and_runner_commands(self):
+        for target in ("tests", "discover -s tests", "pytest tests -q",
+                       "unittest tests.test_body_lint", "unittest test_body_lint"):
+            with self.subTest(target=target):
+                seam = f"- 介面：{target}｜抓得到：輸出｜抓不到：效能"
+                p = self.run_cli("issue", issue(seams_text=seam))
+                output = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, output)
+                self.assertRegex(output.partition("範例")[0], r"產品.*介面")
+
+    def test_issue_interface_test_targets_are_rejected_beyond_reported_samples(self):
+        for target in ("`tests`", "Tests", "python3 -I -m unittest test_seams", "pytest -q tests"):
+            with self.subTest(target=target):
+                seam = f"- 介面：{target}｜抓得到：輸出｜抓不到：效能"
+                p = self.run_cli("issue", issue(seams_text=seam))
+                output = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, output)
+                self.assertRegex(output.partition("範例")[0], r"產品.*介面")
+
+    def test_issue_interface_rejects_test_substrings_in_arguments_and_paths(self):
+        for target in ("discover --start-directory=tests", "discover -stests",
+                       "unittest discover --start-directory=tests", "unittest discover -stests"):
+            with self.subTest(target=target):
+                seam = f"- 介面：{target}｜抓得到：輸出｜抓不到：效能"
+                p = self.run_cli("issue", issue(seams_text=seam))
+                output = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, output)
+                self.assertRegex(output.partition("範例")[0], r"產品.*介面")
+
+    def test_issue_tests_in_prose_is_not_a_directory(self):
+        seam = "- 介面：demo.py 回報的 tests 數量｜抓得到：輸入輸出對應｜抓不到：效能"
+        for body in (issue(seams_text=seam),
+                     issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", "新增解析函式，完成後 tests 全過。")):
+            with self.subTest(body=body):
+                p = self.run_cli("issue", body)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_test_directory_only_changes_require_user_approval(self):
+        for content in ("修改 `use/latest_run.py` 的逾時處理。", "修改 `contests/rank.py` 的排序。"):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for h, content in (("##", "擴充 `herdr-tracks/tests/` 的掃描邏輯。"),
+                           ("###", "加強 worktree-tools/Tests/ 的逾時處理。")):
+            with self.subTest(content=content):
+                p = self.run_cli("issue", issue(h).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertRegex((p.stdout + p.stderr).partition("範例")[0], "核准|同意|明確要求")
+
+    def test_issue_mixed_changes_with_extensionless_product_paths(self):
+        for path in ("herdr-tracks/gates", ".github/CODEOWNERS", "docker/Dockerfile"):
+            with self.subTest(path=path):
+                content = f"修改 `{path}` 與 `test_scan.py` 的逾時處理。"
+                p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_approval_not_yet_obtained_is_not_a_record(self):
+        change = "修改 test_scan.py 的逾時設定。\n使用者核准："
+        p = self.run_cli("issue", issue().replace("新增解析函式。", change + "尚未取得"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", change + APPROVAL_LINK)
+        p = self.run_cli("issue", approved)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        p = self.run_cli("issue", approved.replace("use/lead_run.py", "`test_scan.py`"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("產品", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_each_seam_requires_a_product_interface_field(self):
+        first = "- 介面：use/lead_run.py｜抓得到：test_scan.py｜抓不到：tests/helpers.py"
+        suffix = "｜抓得到：輸出｜抓不到：效能"
+        for field, hint in (("lead.md", "介面"), ("介面：", "介面"),
+                            ("介面：test_scan.py", "產品"), ("介面：tests/helpers.py", "產品")):
+            with self.subTest(field=field):
+                p = self.run_cli("issue", issue(seams_text=f"{first}\n- {field}{suffix}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
+        valid = f"{first}\n- 介面：python3 gates/body_lint.py issue demo.md{suffix}"
+        p = self.run_cli("issue", issue(seams_text=valid))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_approval_rejects_nonnumeric_comment_id(self):
+        link = APPROVAL_LINK.rsplit("-", 1)[0] + "-abc"
+        content = f"修改 test_scan.py 的逾時設定。\n使用者核准：{link}"
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_approval_rejects_comment_id_with_trailing_letters(self):
+        content = f"修改 test_scan.py 的逾時設定。\n使用者核准：{APPROVAL_LINK}abc"
+        p = self.run_cli("issue", issue(seams_text=PRODUCT_SEAM).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_approval_ignores_comment_link_outside_the_record(self):
+        content = "修改 test_scan.py 的逾時設定。\n使用者核准：要求將該測試的逾時上限改為 30 秒。"
+        body = issue(seams_text=PRODUCT_SEAM, extra=f"\n- 參考：{APPROVAL_LINK}")
+        p = self.run_cli("issue", body.replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_test_only_approval_requires_comment_link(self):
+        seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
+        body = issue(seams_text=seam).replace("新增解析函式。", "修改 test_scan.py 的逾時設定。\n使用者核准：")
+        url = "https://github.com/ycpss91255-lab/software_factory/issues/691"
+        for record in (url, url + "#issuecomment-"):
+            with self.subTest(record=record):
+                p = self.run_cli("issue", body.replace("使用者核准：", f"使用者核准：{record}"))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+        approved = body.replace("使用者核准：", f"使用者核准：{url}#issuecomment-123456789")
+        p = self.run_cli("issue", approved)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_issue_fixed_format_approval_rejects_plain_text(self):
+        seam = "- 介面：use/lead_run.py｜抓得到：輸出｜抓不到：效能"
+        content = "修改 test_scan.py 的逾時設定。\n使用者核准：要求將該測試的逾時上限改為 30 秒。"
+        p = self.run_cli("issue", issue(seams_text=seam).replace("新增解析函式。", content))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("核准", (p.stdout + p.stderr).partition("範例")[0])
+
+    def test_issue_interface_field_is_required_before_and_after_fielded_seams(self):
+        suffix = "｜抓得到：輸出｜抓不到：效能"
+        fielded = f"- 介面：use/lead_run.py{suffix}"
+        for seams_text, hint in ((f"- lead.md{suffix}\n{fielded}", "介面"),
+                                 (f"{fielded}\n- 介面：python3 -I herdr-tracks/tests/test_body_lint.py{suffix}", "產品")):
+            with self.subTest(seams_text=seams_text):
+                p = self.run_cli("issue", issue(seams_text=seams_text))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(hint, (p.stdout + p.stderr).partition("範例")[0])
 
     def test_bad_issue_exit_1_with_example(self):
         p = self.run_cli("issue", issue(drop="內容"))
@@ -133,6 +360,15 @@ class CliTest(unittest.TestCase):
         self.assertIn("內容", out)
         self.assertIn("範例", out)
         self.assertIn("## Test seams", out)
+
+    def test_bad_issue_example_seams_use_interface_field(self):
+        p = self.run_cli("issue", issue(drop="內容"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        shown, errs = seams.parse_seams(p.stdout.partition("範例")[2])
+        self.assertEqual(errs, [])
+        self.assertTrue(shown, p.stdout)
+        for item in shown:
+            self.assertRegex(item["interface"], r"^介面：\s*\S")
 
     def test_bad_pr_exit_1_with_example(self):
         p = self.run_cli("pr", "Closes #7\n")

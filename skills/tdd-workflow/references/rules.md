@@ -20,6 +20,8 @@ GH_TOKEN=$GH_TOKEN gh api -X POST repos/<owner>/<repo>/issues/$pid/sub_issues -F
 
 ## issue、PR、commit
 
+**產品範圍（#691）**　issue 以維護 skill 文件、腳本、hook 或設定為目標。Test seams 只填產品的公開介面或內容，不得指向測試檔或測試目錄。檢查工具本身是測試時，由寫測試者在紅燈加強檢查，builder 只修被檢查的產品。不得為測試另寫測試。只有使用者明確要求並在 issue 留下「使用者核准：<使用者核准留言連結>」的紀錄，才可開以修改測試工具為目標的 issue。格式與閘門判定見 `issue-scope.md`。
+
 1. **先記錄再做**：先開 issue（或在既有 issue 留言）寫清楚現象與目標，才開始改；先開 issue 再 push。
 2. **單一事件**：一個 issue、一個 PR 只處理一件事；順手發現的另開 issue。PR 以 `Closes #n` 引用 issue。
 3. **commit 最小單元**：一個行為、一次文件同步、一個清理步驟各一個 commit。訊息中文，結尾引用 issue，例如 `feat(herdr-tracks): ...（#90）`；不署名。
@@ -68,7 +70,7 @@ org 的 #82 規則 4 要求測試與實作合在同一個 commit，並在 PR 附
 
 issue 開立時先在「## Test seams」欄位約定要測的公開介面，builder 才能開始；範本在 `.agents/skills/tdd-workflow/templates/issue.md`。
 
-- 格式：每個 seam 一行，`介面｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`demo.run(x)｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
+- 格式：每個 seam 一行，`介面：<檔案路徑或指令>｜抓得到：…｜抓不到：…`，三個欄位都必填。例：`介面：demo.py｜抓得到：輸入輸出對應、空輸入｜抓不到：效能與並行`。
 - 填寫者：admin 或 triage 角色，於開 issue 時填寫。
 - 閘門：implement 類 issue 沒有 seam（或欄位不完整）時，workflow 不啟動任何 agent，回傳 `blocked` 與補法（#312：issue 內文不編輯，由 lead 或 admin 追加留言提供同名段落，lead 重跑時併入判定；或關閉後另開）；research issue、標示 `noBehavior` 的 issue 與大型 issue（拆分模式）不適用。
 - builder 只測約定的 seam；認為不合適時不自行更改，在 issue 留言，經 admin 同意後才修改。
