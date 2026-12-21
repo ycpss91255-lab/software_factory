@@ -30,6 +30,8 @@ import tomllib
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_COMMIT_APPROVAL = ("git add、commit_tdd.py、gh 都要直接申請核准在沙箱外執行，每個核准提示只放一個指令。"
+                    "沙箱內的 Git 索引刻意設為唯讀，不得將索引唯讀回報為故障。")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
@@ -881,7 +883,7 @@ class Runner:
                      + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
-        task = "\n\n".join(x for x in (self._rules(), self._changed_tests(), head + body, self._decision_text(found),
+        task = "\n\n".join(x for x in (self._rules(), _COMMIT_APPROVAL, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -989,7 +991,7 @@ class Runner:
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
-        task = "\n\n".join(x for x in (self._rules(), self._changed_tests(), head,
+        task = "\n\n".join(x for x in (self._rules(), _COMMIT_APPROVAL, self._changed_tests(), head,
                                        self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
