@@ -8,6 +8,26 @@ class RedConflictTest(Repo):
     theirs = "\ndef test_base():\n    assert 4 == 4\n    assert 5 == 5\n"
     both = common + ours + theirs
 
+    def test_writer_cannot_shadow_feature_test_with_base_test(self):
+        self.theirs = self.theirs.replace("test_base", "test_feature")
+        self.start()
+        self.stage(self.path, self.common + self.ours + self.theirs)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(self.head(), self.before)
+
+    def test_writer_can_combine_both_sides_in_one_test(self):
+        self.theirs = self.theirs.replace("test_base", "test_feature")
+        self.start()
+        self.both = self.common + self.ours + "    assert 4 == 4\n    assert 5 == 5\n"
+        self.handoff()
+        rc, res, text = self.main()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), self.both.strip())
+
     def test_writer_cannot_drop_base_assertion(self):
         self.start()
         self.stage(self.path, self.both.replace("    assert 4 == 4\n", ""))
