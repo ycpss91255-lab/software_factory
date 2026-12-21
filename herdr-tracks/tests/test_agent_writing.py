@@ -75,6 +75,48 @@ class CommentTest(unittest.TestCase):
         self.assert_rejected(lambda body: body.splitlines()[0] + "\n證據：#707")
 
 
+HANDOFF_PROSE = "紅燈已提交，下一步由 builder 實作。\n\n證據：https://github.com/org/repo/issues/707#issuecomment-123"
+HANDOFF_BLOCK = """```json
+{
+  "phase": "test",
+  "role": "tester",
+  "issue": 707,
+  "pr": null,
+  "head_sha": "abc1234",
+  "status": "ok",
+  "decisions": [],
+  "blockers": [],
+  "next": "builder 實作",
+  "task_hash": "h1"
+}
+```"""
+DECISION = """coordinator 決定（2026-12-22）
+
+決定：進入寫測試階段
+類型：approve
+依據：https://github.com/org/repo/issues/707#issuecomment-123
+
+[decision:coordinator-0123456789]
+"""
+
+
+class RealShapeCommentTest(unittest.TestCase):
+    def check(self, text, kind):
+        self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
+        return body_lint.check_comment(text, kind)
+
+    def test_handoff_with_json_block(self):
+        self.assertEqual(self.check(f"{HANDOFF_PROSE}\n\n{HANDOFF_BLOCK}\n", "handoff"), [])
+        for place, body in (("區塊前", f"{HANDOFF_PROSE}\n\n謝謝大家！\n\n{HANDOFF_BLOCK}\n"),
+                            ("區塊後", f"{HANDOFF_PROSE}\n\n{HANDOFF_BLOCK}\n\n謝謝大家！\n")):
+            with self.subTest(place=place):
+                self.assertTrue(self.check(body, "handoff"))
+
+    def test_decision_with_title_and_marker(self):
+        self.assertEqual(self.check(DECISION, "decision"), [])
+        self.assertTrue(self.check(DECISION + "\n謝謝大家！\n", "decision"))
+
+
 class TaskTest(unittest.TestCase):
     def test_tasks_reference_writing_rules(self):
         runner, _, _ = tlr.make(_paths.tmpdir())
