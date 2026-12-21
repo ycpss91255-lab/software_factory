@@ -131,7 +131,8 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
                 continue
             text = herdr_drive.redact(herdr_drive.strip_input_box(text or ""))
             agents[name] = {"role": role_of(name), "hash": screen_hash(text, lines),
-                            "approval": approvals.parse_prompt(text) is not None}
+                            "approval": a.get("agent_status") in (None, "", "blocked")
+                            and approvals.parse_prompt(text) is not None}
     return {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}
 
 
