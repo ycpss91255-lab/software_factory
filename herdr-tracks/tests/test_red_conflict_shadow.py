@@ -22,6 +22,17 @@ class RedConflictShadowTest(Repo):
         self.assertEqual(res["status"], "refused")
         self.assertEqual(self.head(), self.before)
 
+    def test_writer_cannot_shadow_a_method_inside_one_class(self):
+        self.common = self.common.replace("CommonTest", "SharedTest")
+        self.ours = "\n    def test_value(self):\n        self.assertEqual(2, 2)\n"
+        self.theirs = "\n    def test_value(self):\n        self.assertEqual(4, 4)\n"
+        self.start()
+        self.stage(self.path, self.common + self.ours + self.theirs)
+        rc, res, text = self.main()
+        self.assertEqual(rc, 2, text)
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(self.head(), self.before)
+
     def test_writer_can_keep_one_method_name_in_two_classes(self):
         self.theirs = self.theirs.replace("FeatureTest", "BaseTest").replace("test_base", "test_feature")
         self.both = self.common + self.ours + self.theirs
