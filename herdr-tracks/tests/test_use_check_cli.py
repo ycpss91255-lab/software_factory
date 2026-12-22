@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: E402
@@ -12,6 +14,53 @@ TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):
+    def test_codex_writer_requires_current_trust_for_each_hook(self):
+        complete_marker(self.ws, home=self.home)
+        roles = ('[roles]\ncoding="agy"\nreview="claude"\nsupervise="claude"\n'
+                 'triage="claude"\nresearch="agy"\nacceptance="claude"\n'
+                 'code_review="agy"\nfinal_review="claude"\n')
+        cfg, env = self.chain_config(roles + 'test_writers=["claude", "codex"]\n')
+        env["HOME"] = self.home
+        hooks = Path(self.ws, ".codex", "hooks.json")
+        group = json.loads(hooks.read_text())["hooks"]["PreToolUse"][0]
+        first, second = group["hooks"]
+        state = Path(self.home, ".codex", "config.toml")
+        folders = state.read_text().split("[hooks.state.")[0]
+
+        def record(index, hook):
+            identity = dict(event_name="pre_tool_use", matcher=group["matcher"],
+                            hooks=[{"async": False, **hook}])
+            raw = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            digest = hashlib.sha256(raw.encode()).hexdigest()
+            return f'[hooks.state."{hooks}:pre_tool_use:0:{index}"]\ntrusted_hash = "sha256:{digest}"\n'
+
+        def check():
+            rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+            return rc, json.loads(out)
+
+        partial = folders + record(0, first)
+        stale = record(1, dict(second, timeout=second["timeout"] + 1))
+        for case, extra in (("missing", ""), ("changed", stale)):
+            with self.subTest(case=case):
+                state.write_text(partial + extra)
+                rc, result = check()
+                self.assertEqual(rc, 6, result)
+                message = " ".join(result["problems"] + [result["hint"]])
+                self.assertIn(f"cd {self.ws} && codex --no-daemon -c 'project_root_markers=[\".herdr-tracks\"]'", message)
+                self.assertIn("Trust all", message)
+
+        state.write_text(partial + record(1, second))
+        rc, result = check()
+        self.assertEqual(rc, 0, result)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("Trust all", " ".join(result["warnings"]))
+
+        state.write_text(partial)
+        Path(cfg).write_text(roles + 'test_writers=["claude"]\n' + CHAIN_TOML)
+        rc, result = check()
+        self.assertEqual(rc, 0, result)
+        self.assertIn("Trust all", " ".join(result["warnings"]))
+
     def run_cli(self, *args, env=None, cwd=None):
         p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
                            capture_output=True, text=True, env=env, cwd=cwd)
