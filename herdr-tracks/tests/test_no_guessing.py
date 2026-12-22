@@ -60,6 +60,13 @@ class CommentTest(unittest.TestCase):
                 self.assertTrue(self.check(render("退回，見上面")))
 
 
+    def test_list_marker_spacing(self):
+        for prefix in ("-  決定", "1.   阻擋"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(self.check(f"{prefix}：退回 demo.py:7"), [])
+                self.assertTrue(self.check(f"{prefix}：退回，見上面"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
