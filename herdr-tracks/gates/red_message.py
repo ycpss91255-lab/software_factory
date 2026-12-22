@@ -83,7 +83,10 @@ def replay_commands(message):
     commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
     if not commands:
         raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
-    return [(line, parse_replay_line(line)) for line in commands]
+    parsed = [(line, parse_replay_line(line)) for line in commands]
+    if len({argv[0] for _, (_, _, argv) in parsed}) > 1:
+        raise ValueError("同一紅燈不能混用 Bats 與 Python 指令，合併輸出後無法辨別來源")
+    return parsed
 
 
 def bats_failure_names(text):
@@ -91,6 +94,20 @@ def bats_failure_names(text):
     return list(dict.fromkeys(names))
 
 
-def summary_names(message):
+def summary_failures(message):
     summary = section(message, SUMMARY)
-    return bats_failure_names(summary) or list(dict.fromkeys(SUMMARY_NAME.findall(summary)))
+    if section(message, COMMAND):
+        try:
+            _, (_, _, argv) = replay_commands(message)[0]
+        except ValueError:
+            return False, []
+        bats = argv[0] == "just"
+    else:
+        bats = bool(BATS_FAILURE.search(summary))
+    if bats:
+        return True, bats_failure_names(summary)
+    return False, list(dict.fromkeys(SUMMARY_NAME.findall(BATS_FAILURE.sub("", summary))))
+
+
+def summary_names(message):
+    return summary_failures(message)[1]

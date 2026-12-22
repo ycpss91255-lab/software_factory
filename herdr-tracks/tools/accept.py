@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
 from pr_gates import PRIVACY, TEST_RX  # noqa: E402
-from red_message import SUMMARY, bats_failure_names, replay_commands, section, summary_names  # noqa: E402
+from red_message import bats_failure_names, replay_commands, summary_failures  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -315,8 +315,7 @@ def run_at(clone, tmp, sha, commands):
 
 
 def red_reason(message, output):
-    bats = bats_failure_names(section(message, SUMMARY))
-    names = bats or summary_names(message)
+    bats, names = summary_failures(message)
     if not names:
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
     if bats:
