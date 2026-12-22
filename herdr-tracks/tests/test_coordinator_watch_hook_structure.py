@@ -45,3 +45,17 @@ class WatchStructureTest(unittest.TestCase):
                     result = self.run_hook(command, tool, **options)
                     self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(self.run_hook(f"bash -c '{POLL} &'").returncode, 2)
+
+    def test_rejection_message_follows_the_offending_fragment(self):
+        messages = []
+        for keyword, loop in (
+            ("until", "until grep -q ready build.log; do sleep 7; done"),
+            ("for", "for item in a b; do date; sleep 7; done"),
+        ):
+            with self.subTest(keyword=keyword):
+                result = self.run_hook(f"echo harmless-step; {loop}", run_in_background=True)
+                messages.append(result.stderr)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(keyword, result.stderr)
+                self.assertNotIn("harmless-step", result.stderr)
+        self.assertNotEqual(*messages)
