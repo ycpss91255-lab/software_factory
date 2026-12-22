@@ -204,3 +204,49 @@ class PauseTest(Env):
                     rc = exc.code
                 self.assertNotEqual(rc, 0)
                 self.assertEqual(self.command("pauses"), before)
+
+    def test_concurrent_expand_keeps_running_queue_and_resume_changes(self):
+        import subprocess
+        import sys
+        import coordinator
+
+        self.single()
+        self.enqueue("8,9")
+        self.command("pause", "--issue", "9", "--reason", "等核對")
+        launch = self.launcher
+        children = []
+
+        def during_launch(n, *args, **kwargs):
+            for action in (("pause", "--issue", "7", "--reason", "等審查"),
+                           ("pause", "--queue", "--reason", "等資源", "--basis", "#842"),
+                           ("resume", "--issue", "9")):
+                children.append(subprocess.Popen(
+                    [sys.executable, "-I", coordinator.__file__, *action, "--state", self.state],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            for child in children:
+                try:
+                    child.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+            return launch(n, *args, **kwargs)
+
+        self.launcher = during_launch
+        try:
+            rc, out, err = self.call("expand", "--state", self.state)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(self.summary(out)["dispatched"], [8])
+            self.assertEqual(len(children), 3)
+            for child in children:
+                stderr = child.communicate(timeout=10)[1]
+                self.assertEqual(child.returncode, 0, stderr)
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate()
+        self.listed("等審查", "等資源")
+        self.command("resume", "--queue")
+        self.listed("等審查")
+        plan = self.command("expand", "--dry-run")["expand"]
+        self.assertEqual(plan["ready"], [9])
+        self.assertEqual(plan["skipped"], [])
