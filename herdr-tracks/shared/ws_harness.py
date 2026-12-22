@@ -26,7 +26,8 @@ HOOK_DEPLOYMENTS = {
     "coordinator_watch.py": (("claude", "PreToolUse"),),
     AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
     "policy_guard.py": "待 #240",
-    "coordinator_stop.py": "待 #771",
+    "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
+    "coordinator_stop.py": (("claude", "Stop"),),
 }
 AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
