@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
 import commit_tdd  # noqa: E402
 import tool_paths  # noqa: E402
+from path_rules import merge_test_paths  # noqa: E402
 
 EXIT_CONFLICT = 3
 MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
@@ -136,7 +137,7 @@ class Merge:
             return []
 
     def names(self, *args):
-        return sorted({p for p in self.out(*args).splitlines() if p.strip()})
+        return sorted({p for p in self.out("-c", "core.quotePath=false", *args).splitlines() if p.strip()})
 
     def unmerged(self):
         return self.names("diff", "--name-only", "--diff-filter=U")
@@ -157,14 +158,16 @@ class Merge:
 
     def base_red(self, target):
         self.red_conflicts = set()
-        locked = self.red_locked()
-        if not locked:
+        if self.role not in ("builder", "test_writer"):
             return None
-        rc, out, err = self.git("merge-tree", "--write-tree", "--name-only", "HEAD", target)
+        locked = self.red_locked()
+        rc, out, err = self.git("-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "HEAD", target)
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
         tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        self.red_conflicts = locked.intersection(conflicts)
+        self.red_conflicts = merge_test_paths(conflicts, locked)
+        if not locked:
+            return tree
         hit = set()
         stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
         for row in stats.splitlines():
@@ -262,7 +265,7 @@ class Merge:
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(self.red_locked().intersection(changed + left) - self.red_conflicts)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked()) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")
