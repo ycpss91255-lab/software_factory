@@ -15,6 +15,16 @@ class CurrentBaseTest(unittest.TestCase):
         io.pr_snapshot = lambda pr: dict(fixtures.SNAP, head_sha=SHA, number=pr)
         runner, _, _ = fixtures.make(_paths.tmpdir(), io=io, repo=BIND["repo"])
         io.merge_guard = runner.merge_guard
+        if queue:
+            checks = [{"context": "ci"}]
+            rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": checks}}]
+            run.on("gh", "api", "repos/org/repo/rules/branches/agent", out=json.dumps(rules))
+            group = dict(id=42, event="merge_group", head_branch="gh-readonly-queue/agent/pr-12-abc",
+                         head_sha="c" * 40, status="completed", conclusion="success")
+            run.on("gh", "api", "repos/org/repo/actions/runs?event=merge_group",
+                   out=json.dumps({"workflow_runs": [group]}))
+            run.on("gh", "api", "repos/org/repo/actions/runs/42/jobs",
+                   out=json.dumps({"jobs": [dict(name="ci", status="completed", conclusion="success")]}))
         passed = dict(sha=SHA, context="full-suite", state="success", creator={"login": "tst"},
                       description="test --all (exit 0) tests=42")
         run.on("gh", "api", "--paginate", "--slurp", f"repos/org/repo/commits/{SHA}/statuses?per_page=100",
@@ -40,7 +50,7 @@ class CurrentBaseTest(unittest.TestCase):
         self.assertRegex(" ".join(comments), r"目標分支|基底|base|compare|agent")
 
     def test_current_head_and_queue_still_merge(self):
-        for behind, queue in [(0, False), (1, True)]:
+        for behind, queue in [(0, False), (0, True), (1, True)]:
             with self.subTest(behind=behind, queue=queue):
                 code, merged, fixes, comments = self.run_merge(behind, queue)
                 self.assertEqual(code, 0, comments)
