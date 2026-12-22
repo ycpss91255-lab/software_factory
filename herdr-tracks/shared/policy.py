@@ -645,13 +645,58 @@ def _interactive_git(toks):
     return None
 
 
-def _git_output(pol, role, toks, ctx, cwd):
+_GIT_VALUE_OPTIONS = {
+    "--src-prefix", "--dst-prefix", "--line-prefix", "--inter-hunk-context",
+    "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
+    "--word-diff-regex", "--diff-algorithm", "--diff-filter", "--find-object",
+    "--skip-to", "--rotate-to", "--anchored", "--ignore-matching-lines",
+}
+
+
+def _git_expands(word):
+    braces = []
+    quote = None
+    chars = enumerate(word)
+    for i, ch in chars:
+        if ch == "\\" and quote != "'":
+            next(chars, None)
+        elif ch == quote:
+            quote = None
+        elif not quote and ch in "'\"":
+            quote = ch
+        elif quote != "'" and ch == "$" and re.match(r"""[\w@*#?$!({'"-]""", word[i+1:i+2]):
+            return True
+        elif not quote and ch == "{":
+            braces.append(False)
+        elif not quote and braces:
+            if ch == "," or word.startswith("..", i):
+                braces[-1] = True
+            elif ch == "}" and braces.pop():
+                return True
+    return False
+
+
+def _git_words(body):
+    lexer = shlex.shlex(body, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    start = 0
+    for word in lexer:
+        end = lexer.instream.tell()
+        yield word, _git_expands(body[start:end])
+        start = end
+
+
+def _git_output(pol, role, toks, ctx, cwd, body):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
-    args = iter(toks[1:])
-    verb = next(args, None)
+    words = _git_words(body)
+    for word, _ in words:
+        if word == toks[0]:
+            break
+    verb, _ = next(words, ("", False))
     while verb == "-C":
-        directory = next(args, "")
+        directory, _ = next(words, ("", False))
         if directory:
             if re.search(r"[$`*?\[{]|^~", directory):
                 cwd = None
@@ -659,14 +704,27 @@ def _git_output(pol, role, toks, ctx, cwd):
                 cwd = directory
             elif cwd:
                 cwd = os.path.join(cwd, directory)
-        verb = next(args, None)
+        verb, _ = next(words, ("", False))
     if verb not in ("diff", "log", "show"):
         return None
-    for arg in args:
+    options = _GIT_VALUE_OPTIONS
+    if verb in ("log", "show"):
+        options = options | {"--grep", "--author", "--committer", "--grep-reflog"}
+    unknown = "deny", "git 參數含 shell 展開，無法判定 --output 寫入位置"
+    for arg, expands in words:
+        if expands:
+            return unknown
         if arg == "--":
             break
+        if arg in options or re.fullmatch(r"-[pRrsabuwzW]*[GSIO]", arg):
+            _, expands = next(words, ("", False))
+            if expands:
+                return unknown
+            continue
         if arg == "--output":
-            target = next(args, "")
+            target, expands = next(words, ("", False))
+            if expands:
+                return unknown
         elif arg.startswith("--output="):
             target = arg.partition("=")[2]
         else:
@@ -733,7 +791,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
-    output = _git_output(pol, role, htoks, ctx, cwd)
+    output = _git_output(pol, role, htoks, ctx, cwd, body)
     if output:
         return output
     if creates_space(htoks):
