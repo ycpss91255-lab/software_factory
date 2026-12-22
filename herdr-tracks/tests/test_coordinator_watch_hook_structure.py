@@ -61,6 +61,18 @@ class WatchStructureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("for", result.stderr)
 
+    def test_case_patterns_are_parsed_without_hiding_polls(self):
+        for command in (
+            "case a in a) echo 1;; esac",
+            "case a in\n  a|b) echo 1 ;;\n  *) echo 2 ;;\nesac",
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_hook(f"case a in a) {POLL};; esac &")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("while", result.stderr)
+
     def test_rejection_message_follows_the_offending_fragment(self):
         messages = []
         for keyword, loop in (
