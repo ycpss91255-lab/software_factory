@@ -45,6 +45,45 @@ def discovered(tree, aliases):
             yield cls.name, method
 
 
+def assertion_nodes(method):
+    def refers(node):
+        if isinstance(node, ast.Name):
+            return node.id in aliases or node.id.startswith(("assert", "fail"))
+        if isinstance(node, ast.Attribute):
+            return node.attr in aliases or node.attr.startswith(("assert", "fail"))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            return True
+        return False
+
+    aliases = set()
+    bindings = []
+    for node in ast.walk(method):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            bindings.append((node, targets, node.value))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bindings.append((node, [node.target], node.iter))
+    protected = set()
+    while True:
+        count = len(aliases)
+        for node, targets, value in bindings:
+            if any(map(refers, ast.walk(value))):
+                protected.add(node)
+                for target in targets:
+                    for item in ast.walk(target):
+                        if isinstance(item, ast.Attribute):
+                            aliases.add(item.attr)
+                        elif isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store):
+                            aliases.add(item.id)
+        if len(aliases) == count:
+            break
+    for node in ast.walk(method):
+        if isinstance(node, ast.Assert) or node in protected:
+            yield node
+        elif isinstance(node, ast.Call) and any(map(refers, ast.walk(node.func))):
+            yield node
+
+
 def inventory(files, paths):
     tests, assertions, skips = Counter(), Counter(), Counter()
     for path in paths:
@@ -66,12 +105,8 @@ def inventory(files, paths):
             tests[key] += 1
             for decorator in method.decorator_list:
                 skips[key, ast.dump(decorator)] += 1
-            for item in ast.walk(method):
-                if isinstance(item, ast.Assert) or (
-                    isinstance(item, ast.Call) and
-                    getattr(item.func, "attr", getattr(item.func, "id", "")).startswith(("assert", "fail"))
-                ):
-                    assertions[key, ast.dump(item)] += 1
+            for item in assertion_nodes(method):
+                assertions[key, ast.dump(item)] += 1
     return tests, assertions, skips
 
 
