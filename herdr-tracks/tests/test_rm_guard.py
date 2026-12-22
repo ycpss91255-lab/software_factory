@@ -160,3 +160,9 @@ class RmGuardTest(unittest.TestCase):
             for target, expected in (("scratch", "allow"), ("repo/protected", "ask")):
                 with self.subTest(option=option, target=target):
                     self.assertEqual(self.reply_from(self.root, f"rm {option} {target}"), expected)
+
+    def test_allow_outside_dangling_link_and_absent_parent(self):
+        (self.root / "dangling").symlink_to(self.root / "gone")
+        for command in ("rm dangling", "rm -f gone/file"):
+            with self.subTest(command=command):
+                self.decision(command, "allow")
