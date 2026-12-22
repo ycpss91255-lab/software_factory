@@ -35,7 +35,7 @@ def _session_name(event):
 
 
 def _default_plan(state, name):
-    if not name or not os.path.isfile(state):
+    if not name:
         return {}
     sys.path.insert(0, os.path.abspath(USE))
     import coordinator
