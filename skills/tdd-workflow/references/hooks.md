@@ -22,13 +22,16 @@ agy 不認結束碼：`<ws>/.agents/hooks.json` 的指令帶 `--agy`（#629）�
 agy 的寫檔範圍（#637）：`<ws>/.agents/hooks.json` 對 `write_file`、`edit_file` 各掛 `edit_scope_guard.py --agy`。範圍來自 pane 環境 `HERDR_TRACKS_EDIT_GUARD`（lead_run 對 agy 的 test_writer 與重播角色傳 `--edit-guard`，herdr_drive 在 pane 初始化時 export；其他 agent 一律 export 為空，重用的 pane 不會留著前一個範圍）。沒有 `HERDR_TRACKS_AGENT=1` 或範圍為空時不輸出；有範圍時以 `toolCall.args.Path` 套用與 claude 相同的寫入判定，未知工具、輸入壞掉、範圍內容不完整或判定出錯一律 deny。agy 只在 cwd 或 `--add-dir` 的目錄找 `.agents/hooks.json`，所以 worker 必須以 `--add-dir <ws>` 啟動（herdr_drive 已帶）。真實 agy 1.5.26 實測：範圍外的 `write_file`、`edit_file` 與測試檔以外的寫入被擋，範圍內照常；子 agent（`invoke_subagent`）的寫入同樣被擋。builder 與遠端（`[machine]`）的 agy 不在此範圍。
 
 ## 註冊位置（`<ws>/.claude/settings.json`，#402、#622）
-init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
+init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" } ] }
+      { "matcher": "Bash", "hooks": [
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" },
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py" }
+      ] }
     ]
   }
 }
@@ -68,8 +71,8 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 | 新增留言、建立 issue／PR、標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
 | 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
 
-## 安裝（由你自己做）
-在 `settings.json` 的 `hooks.PreToolUse`（matcher `Bash`）加一筆 command：`python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py`，可與其他 hook 並存。與 `gh_explicit_account.py` 不同，它**不看** `HERDR_TRACKS_AGENT`：裝在哪個 session 就在哪個 session 生效（包含使用者的主 session）。擋下時結束碼 2、原因寫到 stderr。
+## 安裝與生效範圍
+init 會在 `<ws>/.claude/settings.json` 和 `<ws>/.codex/hooks.json` 的 `PreToolUse`（matcher `Bash`）註冊 `no_edit_guard.py`，請勿重複加入。這支 hook 不檢查 `HERDR_TRACKS_AGENT`，在載入它的所有 session 都生效，包含使用者的主 session。擋下時結束碼為 2，原因寫到 stderr。
 
 ## 限制
 - 以指令文字判斷：腳本內部、別名、拼接出來的 gh 呼叫看不到；`bash -c`、`eval` 與巢狀只解包到有限層數。

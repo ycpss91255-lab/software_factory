@@ -91,7 +91,7 @@ def _soft(herdr):
 
 
 def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None,
-           coordinator=None):
+           coordinator=None, test_host=None):
     import roles
     coordinator = roles.require_coordinator(coordinator)
     cwd = require_ws_cwd(cwd)
@@ -116,9 +116,12 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
                                  new_pane=bool(got.get("created")), sleep=sleep,
                                  settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
                                  idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
+    brief = prompt(issue, config_path, cmd, coordinator)
+    if test_host:
+        brief = f"測試用主機代稱：{test_host}。\n{brief}"
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
-                                    name, prompt(issue, config_path, cmd, coordinator))
+                                    name, brief)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {name} 未送出：agent_blocked（{sent['waiting']}，#356）")
     return name
@@ -321,6 +324,11 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
                       "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)
+        if getattr(io, "usage_section", None):
+            try:
+                prose += "\n\n" + io.usage_section(issue)
+            except Exception:  # noqa: BLE001
+                prose += "\n\n警告：無法統計本機模型用量。"
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")

@@ -186,24 +186,44 @@ def _estimate(running, cores, mem_total):
     return {"slots": max(0, total - running), "recommended_parallel": total, "source": "estimate"}
 
 
+def test_hosts(cfg):
+    options = cfg.get("resources") or {}
+    hosts = options.get("hosts") or []
+    if any("test_host" in h for h in hosts) or "per_agent_cores" in options or "per_agent_mem_mb" in options:
+        import resources
+        resources.hosts_from_config(cfg)
+        resources.per_job_from_config(cfg)
+    return {str(h["name"]): 0 for h in hosts if h.get("test_host")}
+
+
 def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_AUTO, cores=_AUTO, mem_total=_AUTO):
     cfg = cfg or {}
     mod = _resources_module() if mod is _AUTO else mod
     collect = collect or (mod.collect if mod else None)
     admit = admit or (mod.can_admit if mod else None)
+    tests = test_hosts(cfg)
+    if tests and (not collect or not admit):
+        return {"slots": 0, "source": "resources", "hosts": [], "test_slots": tests}
     if not collect or not admit:
         return _estimate(running, cores, mem_total)
     try:
         hosts = collect(cfg)["hosts"]
     except Exception:  # noqa: BLE001
+        if tests:
+            raise
         return _estimate(running, cores, mem_total)
     out, total = [], 0
     for h in hosts:
         here = (h.get("name") == machine) if machine else bool(h.get("local"))
         ok, why = admit(h, cfg, running=0)
-        n = max(0, int(h.get("recommended_parallel") or 0)) if (ok and here) else 0
-        total += n
+        n = max(0, int(h.get("recommended_parallel") or 0)) if ok and (here or h.get("name") in tests) else 0
+        if here:
+            total += n
+        elif h.get("name") in tests:
+            tests[h["name"]] = n
         out.append({"name": h.get("name"), "dispatch_host": here, "admit": bool(ok), "reason": why, "slots": n})
+    if tests:
+        return {"slots": min(total, sum(tests.values())), "source": "resources", "hosts": out, "test_slots": tests}
     return {"slots": total, "source": "resources", "hosts": out}
 
 
@@ -258,6 +278,9 @@ def plan(q, live, fetch, cap, held=None):
             continue
         if len(ready) >= slots:
             defer(n, "capacity")
+            tests = cap.get("test_slots")
+            if tests and len(ready) >= sum(tests.values()):
+                deferred[-1]["reason"] += ":" + ",".join(tests)
             continue
         ready.append((n, q["issues"][n]["slug"], files))
         busy.append((n, files))

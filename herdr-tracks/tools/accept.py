@@ -18,6 +18,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
+from file_runner import check_execution, configured_command, file_command  # noqa: E402
 from pr_gates import PRIVACY, TEST_RX  # noqa: E402
 from red_message import bats_failure_names, replay_commands, summary_failures  # noqa: E402
 import tool_paths  # noqa: E402
@@ -216,7 +217,7 @@ def shown(where, env, argv):
     return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
 
 
-def narrow(repo, red, commands):
+def narrow(repo, red, commands, runner):
     runs = []
     tests = set()
     for _, (where, env, argv) in commands:
@@ -233,8 +234,22 @@ def narrow(repo, red, commands):
                 if names:
                     tests.update((path, name) for name in names)
                     ks = [part for name in names for part in ("-k", name)]
-                    narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
+                    if runner:
+                        narrowed.append(("", env, [*runner, path]))
+                    else:
+                        narrowed.append((where, env, [*argv[:5], *keep, "-p", base, *ks]))
+        if runner and not narrowed:
+            if found:
+                paths = [opts.get("pattern", "")]
+                where = start
+            else:
+                paths = [arg.split("::")[0] for arg in argv if arg.split("::")[0].endswith((".py", ".bats"))]
+            if not paths or not all(paths):
+                raise ValueError("無法執行：找不到可交給執行器的測試檔")
+            narrowed = [("", env, [*runner, os.path.join(where, path)]) for path in paths]
         runs += narrowed or [(where, env, argv)]
+    if runner:
+        return [(shlex.join(run[2]), run) for run in runs], tests
     return [(shown(*run), run) for run in runs], tests
 
 
@@ -295,18 +310,26 @@ def replay_pairs(repo, base, target):
     return pairs, premises, bool(premises) and premise_only
 
 
-def run_at(clone, tmp, sha, commands):
+def run_at(clone, tmp, sha, commands, runner):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
+        if runner:
+            argv = file_command(runner, clone, argv[-1])
         try:
             result = run_command(argv, cwd=os.path.join(clone, where), extra={**env, "TMPDIR": tmp},
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
             line_code, output = result.returncode, result.stdout
+            if runner:
+                check_execution(line_code, output)
         except subprocess.TimeoutExpired:
+            if runner:
+                raise ValueError("無法執行：測試執行器逾時") from None
             line_code, output = -1, f"逾時（{REPLAY_TIMEOUT} 秒）"
         except OSError as exc:
+            if runner:
+                raise ValueError(f"無法執行：{exc.strerror or exc}") from exc
             line_code, output = -1, f"無法執行：{exc.strerror or exc}"
         outputs.append(output)
         if line_code and not code:
@@ -341,6 +364,7 @@ def show_side(side, code, output):
 
 
 def replay(args):
+    runner = configured_command()
     repo, box = os.path.abspath(args.worktree), args.box
     if not os.path.isdir(repo):
         raise ValueError("--worktree 不是目錄")
@@ -374,7 +398,7 @@ def replay(args):
                     raise ValueError("Red: 指向的不是本分支上在綠 commit 之前的 commit")
                 message = git_in(repo, "log", "-1", "--format=%B", red)
                 commands = replay_commands(message)
-                runs, tests = narrow(repo, red, commands)
+                runs, tests = narrow(repo, red, commands, runner)
                 premise = retraction(repo, red, green, tests, premises)
                 if premise:
                     withdrawn += 1
@@ -388,7 +412,7 @@ def replay(args):
             for sha in (red, green):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
-                    cache[key] = run_at(clone, tmp, sha, runs)
+                    cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
             matched, reason = red_reason(message, red_out)

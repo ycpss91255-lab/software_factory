@@ -76,6 +76,8 @@ def hosts_from_config(cfg):
     for i, h in enumerate((cfg.get("resources") or {}).get("hosts") or []):
         if not isinstance(h, dict) or not h.get("name") or not h.get("ssh_target"):
             raise ConfigError(f"[[resources.hosts]] 第 {i + 1} 筆缺 name 或 ssh_target")
+        if not isinstance(h.get("test_host", False), bool):
+            raise ConfigError(f"[[resources.hosts]] 第 {i + 1} 筆 test_host 必須是布林值")
         hosts.append({"name": str(h["name"]), "ssh_target": h["ssh_target"], "ssh_key": h.get("ssh_key")})
     seen = set()
     for h in hosts:
@@ -89,8 +91,9 @@ def per_job_from_config(cfg, cores=None, mem_mb=None):
     r = cfg.get("resources") or {}
     c = cores if cores is not None else r.get("per_job_cores", DEFAULT_PER_JOB_CORES)
     m = mem_mb if mem_mb is not None else r.get("per_job_mem_mb", DEFAULT_PER_JOB_MEM_MB)
-    for key, v in (("per_job_cores", c), ("per_job_mem_mb", m)):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+    for key, v in (("per_job_cores", c), ("per_job_mem_mb", m),
+                   ("per_agent_cores", r.get("per_agent_cores", c)), ("per_agent_mem_mb", r.get("per_agent_mem_mb", m))):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
             raise ConfigError(f"{key} 必須是正數")
     return {"cores": c, "mem_mb": m}
 
@@ -206,7 +209,12 @@ def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=
     hosts = hosts_from_config(cfg)
     if local_only:
         hosts = hosts[:1]
-    samples = [_safe_probe(h, per_job, run, timeout) for h in hosts]
+    r = cfg.get("resources") or {}
+    local_cost = per_job
+    if any(h.get("test_host") for h in r.get("hosts") or []):
+        local_cost = {"cores": r.get("per_agent_cores", per_job["cores"]),
+                      "mem_mb": r.get("per_agent_mem_mb", per_job["mem_mb"])}
+    samples = [_safe_probe(h, local_cost if h["name"] == LOCAL_NAME else per_job, run, timeout) for h in hosts]
     lead = cfg.get("forge", {}).get("accounts", {}).get("lead")
     if lead:
         quota = _api_quota(lead)

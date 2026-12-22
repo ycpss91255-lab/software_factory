@@ -370,9 +370,9 @@ class WsHarnessTest(WsCase):
     def test_codex_hook_trust_hint_disappears_once_the_user_trusted_it(self):
         self.go(dry_run=False, consent=True)
         os.makedirs(os.path.join(self.home, ".codex"), exist_ok=True)
-        key = ws_harness.codex_hook_keys(self.ws)[0]
         with open(os.path.join(self.home, CODEX_CFG), "w", encoding="utf-8") as f:
-            f.write(f'[hooks.state."{key}"]\ntrusted_hash = "sha256:x"\n')
+            for key in ws_harness.codex_hook_keys(self.ws):
+                f.write(f'[hooks.state."{key}"]\ntrusted_hash = "sha256:x"\n')
         self.assertNotIn("Trust all", row(self.go())["detail"])
 
 

@@ -401,6 +401,7 @@ class WorkerTest(unittest.TestCase):
         r.box, r.n, r.ws, r.cwd, r.wt_path = _paths.tmpdir(), 7, "/w", "/w", "/w/wt"
         r.driver, r.workspace, r.settings = "d", "w1", {}
         r.policy_file = None
+        r.config = None
         r.now = 1000.0
         r.clock = lambda: r.now
         it = iter(screens)

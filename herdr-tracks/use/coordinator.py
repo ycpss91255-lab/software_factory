@@ -689,6 +689,8 @@ def run_expand(a, run, launcher, ts, gh, resources):
         if p["skipped"]:
             expand.save_queue(a.state, q)
         o = q["options"]
+        assignments = (name for name, count in (p["capacity"] or {}).get("test_slots", {}).items()
+                       for _ in range(count))
         for n, slug, files in p["ready"]:
             argv = ["dispatch", "--config", o["config"], "--issue", str(n), "--slug", slug, "--ws", o["ws"], "--cwd", o["cwd"],
                     "--state", a.state]
@@ -696,7 +698,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
             try:
-                rc = main(argv, run=run, launcher=launcher, now=ts)
+                rc = main(argv, run=run, launcher=launcher, now=ts, test_host=next(assignments, None))
             except Exception as e:  # noqa: BLE001
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
@@ -785,7 +787,8 @@ def watch_all(a, run, now, git, forge, readers):
         time.sleep(30)
 
 
-def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None):
+def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None,
+         test_host=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
@@ -935,6 +938,21 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        if test_host is None:
+            import expand
+            try:
+                if expand.test_hosts(cfg):
+                    running = sum(row.get("state") in LIVE_STATES for row in t.rows.values())
+                    cap = (resources or expand.capacity)(cfg, running=running, machine=a.machine)
+                    slots = cap["test_slots"]
+                    test_host = next((name for name, count in slots.items() if count > 0), None)
+                    if not cap["slots"] or test_host is None:
+                        reason = "capacity" if test_host else "capacity:" + ",".join(slots)
+                        _emit({"blocked": a.issue, "reason": reason})
+                        return 1
+            except Exception:  # noqa: BLE001
+                _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
+                return 1
         if launcher is None:
             import lead
             use_check.warn_space_fallback(pre)
@@ -954,7 +972,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                     _emit({"blocked": a.issue, "error": str(exc)})
                     return name_conflicts.EXIT
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
-                            coordinator=coord)
+                            coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
             reason, hint = classify_failure(str(e))
             try:
@@ -975,6 +993,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 print(m)
             return BLOCKED_EXIT
         t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
+        if test_host:
+            t.rows[a.issue]["test_host"] = test_host
+        else:
+            t.rows[a.issue].pop("test_host", None)
         t.save(a.state)
         _emit({"dispatched": a.issue, "agent": name})
         return 0
