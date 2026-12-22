@@ -388,6 +388,17 @@ class FirstWriterRoundTest(StashFixture):
         self.assertEqual(len(self.seen), 1, result)
         self.assert_restored(self.seen[0])
 
+    def test_first_round_blocks_pending_merge_even_when_clean(self):
+        self.merge_state = lambda: MergeInProgressTest.merge_state(self)
+        self.change = lambda: LinkedWorktreeMergeTest.merge_without_changes(self)
+        self.rewrite = lambda: None
+        result = self.first_round()
+        self.assertEqual(self.before[2], "")
+        self.assertEqual(self.states, [], result)
+        self.assertEqual(self.seen, [], result)
+        self.assertTrue(result.get("blocker"), result)
+        self.assertEqual(self.merge_state(), self.before)
+
 
 if __name__ == "__main__":
     unittest.main()
