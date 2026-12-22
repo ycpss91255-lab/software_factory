@@ -86,6 +86,8 @@ class Screens(tlr.FakeHerdr):
             out = self.gh(argv[1:], kw.get("env"))
         elif argv[0] == "herdr":
             rc, out = self(argv[1:])
+        elif argv[:2] == ["claude", "-p"]:
+            out = ""
         elif "--task-file" in argv:
             rc, out = self.drive(argv)
         elif any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py")) for arg in argv):
@@ -172,8 +174,11 @@ class ApprovalTest(ApprovalCase):
                              ("git diff", RUN_SCREEN.format(cmd="git log")),
                              ("git status", None)):
             with self.subTest(cmd=cmd):
-                tmp = self.scenario({"builder": ["git status", cmd]}, changed)
-                self.blocked(tmp)
+                prompts = [cmd] * 10 if cmd == "git status" else ["git status", cmd]
+                tmp = self.scenario({"builder": prompts}, changed)
+                detail = self.blocked(tmp)
+                if cmd == "git status":
+                    self.assertIn("$ git status", detail)
                 expected = [("i7-codex-builder", "y")]
                 if cmd.startswith("git push"):
                     self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
