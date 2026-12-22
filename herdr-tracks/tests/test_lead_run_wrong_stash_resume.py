@@ -384,6 +384,25 @@ class CapReturnTest(StashFixture):
         self.assertEqual(self.seen[1:], [before], result)
         self.assertEqual(self.git("rev-parse", "MERGE_HEAD").strip(), incoming)
 
+    def test_second_return_resumes_builder_without_dispatching_writers_again(self):
+        import decisions
+
+        blocked = FakeDrive()
+        blocked.on("test-writer", ok(dict(WROTE, status="blocked_real", red_commits=[], blockers=["無法補測"])))
+        self.rewrite = lambda: None
+        self.assertIn("無法補測", self.after_return(blocked)["blocker"])
+        decision = "再次退回補測"
+        self.io.comment(7, decisions.coordinator_comment("return", "#682", decision, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        self.interrupt(self.resume_runner(chain_drive(builder=[RUNNING])))
+        self.assertEqual(self.seen[0]["impl.py"], "questions = [1, 2]\n")
+        (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+        before = self.snapshot_tree()
+        retry = chain_drive(builder=[ok(GOOD_BUILD)])
+        result = self.resume_runner(retry).verify(7)
+        self.assertEqual([name for name in names(retry) if "test-writer" in name], [], result)
+        self.assertEqual(self.seen[1:], [before], result)
+
     def test_gate_fix_restore_conflict_blocks_rerun_before_gates(self):
         from test_lead_run import GOOD_BODY
 
