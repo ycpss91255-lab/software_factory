@@ -75,6 +75,14 @@ class CommentTest(unittest.TestCase):
                 self.assertTrue(self.check(first + "- 補文件，見上面"))
 
 
+    def test_placeholder_output(self):
+        def review(block):
+            return f"阻擋：缺少檔案\n```\n{block}\n```"
+
+        self.assertEqual(self.check(review("$ git status --short\n D demo.py")), [])
+        self.assertTrue(self.check(review("見上面\n見上面")))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
