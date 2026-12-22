@@ -9,6 +9,15 @@ import red_message
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_reject_mixed_bats_and_python_commands(self):
+        bats = "just test bats-path test/bats/unit/run_sh_spec.bats"
+        python = "python3 -I -m unittest"
+        for first, second in ((bats, python), (python, bats)):
+            with self.subTest(first=first):
+                message = f"指令：\n  {first}\n  {second}\n\n失敗輸出摘要：\n  FAIL: test_add\n  not ok 1 opens\n"
+                with self.assertRaisesRegex(ValueError, r"(?i)混|併用|同時|mixed|combine"):
+                    red_message.replay_commands(message)
+
     def test_bats_timeout_preserves_hash_and_in_inside_name(self):
         message = (
             "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
