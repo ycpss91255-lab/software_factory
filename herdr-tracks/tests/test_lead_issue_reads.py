@@ -274,6 +274,23 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
                 self.assertIn("793", self.views)
 
+    def test_final_task_reads_trusted_update_during_review(self):
+        import lead_run
+        from test_lead_run import RESOLVED
+
+        box = self.box()
+        first, second = self.connect(), self.connect()
+        resolved = dict(RESOLVED, accounts=dict(RESOLVED["accounts"], lead="lead"))
+        runner = lead_run.Runner(first, None, None, None, resolved, 793, "demo", "org/repo",
+                                 box, box, box, "driver", "workspace")
+        runner.ctx.update(round=1, head="a" * 40, pr=813)
+        self.assertIn("old-body", runner.review_task("spec", 813))
+        second.comment(793, "審查期間新增的補充")
+        self.views.clear()
+        final = runner.final_task(1, [], {})
+        self.assertTrue("審查期間新增的補充" in final, "最後把關附錄缺少受信任作者的補充")
+        self.assertIn("793", self.views)
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
