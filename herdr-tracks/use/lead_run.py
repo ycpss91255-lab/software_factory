@@ -187,6 +187,10 @@ class WorkerNeedsHuman(DriveFailed):
     pass
 
 
+class PolicyEscalation(Exception):
+    pass
+
+
 RestartFailed = round_restart.RestartFailed
 
 
@@ -655,9 +659,18 @@ class Runner:
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
             try:
                 result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
-                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
+                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
+                                          resolve=self.autonomous)
             except (OSError, ValueError, RuntimeError):
                 break
+            if result["action"] == "escalate":
+                detail = f"{name}：$ {result['target']}（{result['basis']}）"
+                if prompt["type"] == "trust":
+                    raise WorkerNeedsHuman(detail)
+                raise PolicyEscalation(detail)
+            if result["action"] == "rejected":
+                previous = prompt
+                continue
             if result["action"] != "approved":
                 break
             previous = prompt
@@ -695,7 +708,7 @@ class Runner:
                     raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
                                            f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
                                            f"需要 coordinator 處理（#484）\n{scr[-800:]}")
-                raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
+                raise Waiting("blocked", f"{name}：{herdr_drive.redact(scr)}", self.approve_cmd(name, kind, role))
             reason, hint = data.get("reason") or "unknown", data.get("hint", "")
             since = self._screen_seen(name, scr)
             if reason in HUMAN_SCREEN_REASONS or since >= UNRECOGNISED_GRACE_S:
@@ -2481,26 +2494,23 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
     try:
         while True:
             try:
-                res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
+                res = lead.run_issue_safe(a.issue, io, a.max_failures,
+                                          passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation))
                 break
             except Waiting as wait:
                 if wait.reason != "running":
                     raise
                 print(wait.detail, file=sys.stderr, flush=True)
                 time.sleep(2)
+    except PolicyEscalation as exc:
+        res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
                              url=f"https://github.com/{repo}/issues/{a.issue}")
         emit_result({**res, "error": str(exc)})
         return name_conflicts.EXIT
     except Waiting as w:
-        out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
-        if w.approve_cmd:
-            out["approve_cmd"] = w.approve_cmd
-        if w.approve_cmds:
-            out["approve_cmds"] = w.approve_cmds
-        print(json.dumps(out, ensure_ascii=False))
-        return 4
+        res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
     emit_result(res)
     return exit_code(res["status"])
 
