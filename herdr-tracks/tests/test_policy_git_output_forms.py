@@ -97,3 +97,15 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} --output=/w/ws/.box/../.herdr-tracks/x HEAD", DENY)
             self.check(f"git {verb} --output={outside} HEAD", DENY, role="builder")
             self.check(f"git {verb} --output={inside} --output={inside}2 HEAD", ALLOW)
+
+    def test_safe_expansion_does_not_stop_output_check(self):
+        outside = "/w/ws/.herdr-tracks/x"
+        inside = "/w/ws/.box/x"
+        for verb in ("diff", "log", "show"):
+            self.check(f'git {verb} --format="$fmt" --output={inside} HEAD', ALLOW)
+            self.check(f'git {verb} --format="$fmt" --output={outside} HEAD', DENY)
+            self.check(f'git {verb} --format="$fmt" --output {outside} HEAD', DENY)
+            self.check(f'git {verb} --format="$fmt" --output "$path" HEAD', DENY)
+            self.check(f'git {verb} --output "/w/ws/.box/$name" HEAD', DENY)
+            self.check(f'git {verb} --format="$a"$b HEAD', DENY)
+            self.check(f'git {verb} --format="${{x:-y}}" HEAD', DENY)
