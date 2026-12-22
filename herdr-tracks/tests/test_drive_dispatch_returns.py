@@ -112,6 +112,14 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
         self.assertEqual((code, result["reason"]), (3, "codex_hook_review"), result)
 
+    MENU = """Hooks need review
+2 hooks are new or changed
+1. Review hooks
+2. Trust all and continue"""
+
+    def test_hook_menu_blocks_startup_without_input(self):
+        self.assert_review(self.MENU, startup=True)
+
     def test_same_command_delivers_the_task_once_after_the_user_trusts_the_hooks(self):
         self.dispatch(HOOK_REVIEW)
         code, result, sent = self.dispatch("› ")
