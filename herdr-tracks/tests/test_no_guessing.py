@@ -13,8 +13,8 @@ from test_lead_run import make
 
 class CommentTest(unittest.TestCase):
     def check(self, body):
-        self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
-        return body_lint.check_comment(body)
+        self.assertTrue(callable(getattr(body_lint, "check_evidence", None)), "缺少留言判定")
+        return body_lint.check_evidence(body)
 
     def test_require_evidence_per_item(self):
         def decision(basis):

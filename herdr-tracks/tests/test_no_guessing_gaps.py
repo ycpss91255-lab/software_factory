@@ -12,8 +12,8 @@ from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, val
 
 class CheckCommentCase(unittest.TestCase):
     def check(self, body):
-        self.assertTrue(callable(getattr(body_lint, "check_comment", None)), "缺少留言判定")
-        return body_lint.check_comment(body)
+        self.assertTrue(callable(getattr(body_lint, "check_evidence", None)), "缺少留言判定")
+        return body_lint.check_evidence(body)
 
 
 class HandoffItemTest(CheckCommentCase):
