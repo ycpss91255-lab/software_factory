@@ -104,6 +104,16 @@ class GeneratedEvidence(unittest.TestCase):
                     self.assertRegex(body, rf"(?m)^依據：.*{re.escape(link)}")
                     self.assertEqual(tokens(body), {link})
 
+    def test_decide_links_a_basis_without_fixed_evidence(self):
+        for target, basis, cited in (("issue", "依 #7", 7), ("issue", "依 #9", 9), ("pr", "依 #9", 9),
+                                     ("issue", "依 rules.md:8", 7)):
+            with self.subTest(target=target, basis=basis):
+                io = DecideIO()
+                coordinator.decide(io, target, 7, "approve", basis, "通過", date=DATE)
+                body = io.posted[0][2]
+                self.assertTrue(basis in body, body)
+                self.assertEqual(set(URL.findall(body)), {f"https://github.com/o/r/issues/{cited}"})
+
 
 if __name__ == "__main__":
     unittest.main()
