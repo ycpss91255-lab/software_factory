@@ -7,6 +7,18 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def test_comment_requires_matching_repo(self):
+        prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue comment 790 "
+        for flag in ("-R ", "--repo="):
+            for repo, target in (("org/project", "org/project"), ("org/project", "other/project"),
+                                 (None, "org/project")):
+                with self.subTest(flag=flag, repo=repo, target=target):
+                    result = self.guard(prefix + flag + target + " --body-file b.md", repo=repo)
+                    if repo == target:
+                        self.assertAllowed(result)
+                    else:
+                        self.assertEqual(result.returncode, 2, result.stdout)
+
     def test_uncovered_network_command_is_blocked_with_reason(self):
         result = self.guard("curl https://example.invalid")
         self.assertEqual(result.returncode, 2, result.stdout)
