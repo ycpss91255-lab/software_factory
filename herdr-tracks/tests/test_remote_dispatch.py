@@ -61,6 +61,14 @@ class RemoteDispatchTest(test_expand.Env):
         for secret in (".invalid", "private-fixture"):
             self.assertNotIn(secret, out + err + json.dumps(row) + str(self.briefs))
 
+    def test_single_refusal_names_exhausted_hosts(self):
+        rc, out, err = self.single()
+        for name in ("build-a", "build-b"):
+            self.assertIn(name, out + err)
+        rows = coordinator.StatusTable.load(self.state).rows
+        for secret in (".invalid", "private-fixture"):
+            self.assertNotIn(secret, out + err + json.dumps(rows))
+
     def test_expand_names_exhausted_hosts(self):
         self.CAP = 0
         self.resources = super().resources
