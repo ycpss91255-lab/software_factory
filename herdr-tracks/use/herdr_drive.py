@@ -524,7 +524,9 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
         if worker:
             slot = team_layout.role_of_agent(name)
-            role = slot if slot == "reviewer-final" else codex_role(name)
+            role = "reviewer" if slot in ("reviewer-spec", "reviewer-standards") else slot
+            if re.fullmatch(r"(?:[a-z0-9]{1,5}-i\d+|i\d+-[a-z0-9]+)-test-writer(?:-r\d+)?", name or ""):
+                role = "test_writer"
             if role in CLAUDE_WORKER_TOOLS:
                 base.extend(["--tools", ",".join(CLAUDE_WORKER_TOOLS[role]),
                              "--strict-mcp-config", "--disable-slash-commands"])
