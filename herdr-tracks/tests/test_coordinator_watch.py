@@ -185,3 +185,26 @@ class WatchTest(unittest.TestCase):
         reports = {n: {"kind": "needs-coordinator", "handoff_url": f"{base}{n}#issuecomment-30"} for n in (7, 8)}
         self.assertEqual(self.poll(100, forge=reports.get),
                          "#8 需 coordinator 決定 https://example.invalid/o/r/issues/8#issuecomment-30")
+
+    def test_stale_label_is_silent_on_first_sight(self):
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        for label, state in (("needs-coordinator", "需 coordinator 決定"), ("needs-decision", "需要決定"),
+                             ("ready-for-human", "需要人處理")):
+            with self.subTest(label=label):
+                running().save(self.state)
+                comments = []
+                snapshot = {"state": "OPEN", "labels": [{"name": label}], "comments": comments}
+                forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+                def post(number, phase, status, pr, following):
+                    block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": pr, "head_sha": "",
+                             "status": status, "decisions": [], "next": following, "task_hash": f"h{number}",
+                             "blockers": [following] if status == "blocked" else []}
+                    comments.append({"author": {"login": "lead"}, "url": f"{base}{number}",
+                                     "body": handoff.render(following, block)})
+
+                post(40, "report", "blocked", None, "等待決定")
+                post(41, "review", "ok", 8, "開始審查")
+                self.assertEqual(self.poll(100, forge=forge), "")
+                post(42, "report", "blocked", None, "等待決定")
+                self.assertEqual(self.poll(101, forge=forge), f"#7 {state} {base}42")
