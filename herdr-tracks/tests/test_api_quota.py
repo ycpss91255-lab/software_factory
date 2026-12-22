@@ -32,8 +32,10 @@ class ApiQuotaTest(test_expand.Env):
                 return subprocess.CompletedProcess(argv, 1, "", "offline")
             lead = kwargs.get("env", {}).get("GH_TOKEN") == "lead-acct"
             amount = self.remaining if lead else 4999
-            data = {"data": {"rateLimit": {"remaining": amount, "resetAt": self.reset}},
-                    "resources": {"graphql": {"remaining": amount, "reset": 1893457509}}}
+            if "graphql" in argv:
+                data = {"data": {"rateLimit": {"remaining": amount, "resetAt": self.reset}}}
+            else:
+                data = {"resources": {"graphql": {"remaining": 2636, "reset": 1893457509}}}
             return subprocess.CompletedProcess(argv, 0, json.dumps(data), "")
         raise AssertionError(argv)
 
@@ -72,3 +74,7 @@ class ApiQuotaTest(test_expand.Env):
         quota = self.sample()
         self.assertIsNone(quota["remaining"])
         self.assertTrue(quota["error"])
+
+    def test_graphql_exhausted_despite_rest_balance(self):
+        self.remaining = 0
+        self.assertEqual(self.sample()["remaining"], 0)
