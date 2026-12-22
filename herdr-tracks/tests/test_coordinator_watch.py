@@ -156,3 +156,21 @@ class WatchTest(unittest.TestCase):
         save()
         self.assertIn(url, self.poll(101))
         self.assertEqual(self.poll(102), "")
+
+    def save_pause(self, pause):
+        issue = {"status": "running", "slug": "demo"}
+        if pause:
+            issue["pause"] = pause
+        with open(os.path.join(self.ws, "state.queue.json"), "w", encoding="utf-8") as stream:
+            json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+    def test_only_reasoned_pause_silences_stall_until_resume(self):
+        self.save_pause({"reason": "  ", "basis": "#863"})
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+        self.save_pause({"reason": "先核對用量", "basis": "#863"})
+        self.assertEqual(self.poll(7300), "")
+        self.assertEqual(self.poll(10900), "")
+        self.save_pause(None)
+        resumed = self.poll(10901) + self.poll(14501)
+        self.assertIn("#7 疑似卡住", resumed)
