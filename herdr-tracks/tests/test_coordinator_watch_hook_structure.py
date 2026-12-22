@@ -51,6 +51,11 @@ class WatchStructureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("while", result.stderr)
 
+    def test_leading_stderr_redirect_preserves_shell_command(self):
+        result = self.run_hook(f"2>log bash -c '{POLL}' &")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("while", result.stderr)
+
     def test_rejection_message_follows_the_offending_fragment(self):
         messages = []
         for keyword, loop in (
