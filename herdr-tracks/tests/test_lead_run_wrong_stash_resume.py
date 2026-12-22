@@ -363,6 +363,44 @@ class CapReturnTest(StashFixture):
         self.assertEqual(runner.resume_state(7)["stage"], "verify")
         return runner
 
+    def test_return_after_manual_restore_resumes_interrupted_builder_with_both_layers(self):
+        import decisions
+
+        change = self.change
+
+        def conflicting_change():
+            change()
+            (self.root / "test_x.py").write_text(OLD_TEST.replace("[1]", "[1, 3]"))
+
+        self.change = conflicting_change
+        first = self.after_return()
+        self.assertIn("還原失敗", first["blocker"])
+        self.assertEqual(self.seen, [])
+        super().change()
+        self.git("add", "impl.py")
+        decision = "已人工還原並解決衝突，退回繼續修正"
+        self.io.comment(7, decisions.coordinator_comment("return", "#682", decision, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        self.interrupt(self.resume_runner(chain_drive(builder=[RUNNING])))
+        self.assert_restored(self.seen[0])
+        (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+        self.assertEqual(self.git("show", ":impl.py"), "questions = [1, 2]\n")
+        before = self.snapshot_tree()
+        index = self.git("ls-files", "--stage")
+        retry = chain_drive(builder=[ok(GOOD_BUILD)])
+        indexes = []
+
+        def dispatch(argv):
+            if "builder" in val(argv, "--name"):
+                indexes.append(self.git("ls-files", "--stage"))
+            return retry(argv)
+
+        result = self.resume_runner(dispatch).verify(7)
+        self.assertEqual(self.seen[1:], [before], result)
+        self.assertEqual(indexes, [index], result)
+        self.assertEqual(self.git("ls-files", "--stage"), index)
+        self.assertEqual([name for name in names(retry) if "test-writer" in name], [], result)
+
     def test_second_return_resumes_builder_during_merge_without_saving_again(self):
         import decisions
 
