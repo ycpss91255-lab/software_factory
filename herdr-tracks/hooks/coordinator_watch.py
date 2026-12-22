@@ -111,6 +111,8 @@ def jobs(tokens):
     head = True
     for token in tokens:
         raw = token[0]
+        if raw == "\n" and job and job[-1][0] in ("|", "|&", "&&", "||"):
+            continue
         if head and raw in ("for", "while", "until", "{", "if"):
             stack.append((job, raw, {"{": "}", "if": "fi"}.get(raw, "done")))
             job = []
