@@ -157,3 +157,14 @@ class ReadOnlyCommands(unittest.TestCase):
             for remote in ("origin", "upstream"):
                 with self.subTest(action=action, remote=remote):
                     self.assertBlocked(f"git {action} {remote}")
+
+    def test_git_option_values_do_not_count_as_remote(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, check=True)
+        for action in ("fetch", "ls-remote"):
+            with self.subTest(action=action):
+                self.assertEqual(self.verdict(f"git {action} origin"), ("allow", 0))
+            for option in ("-o", "--server-option"):
+                command = f"git {action} {option} origin {url}"
+                with self.subTest(command=command):
+                    self.assertBlocked(command)
