@@ -9,12 +9,12 @@ class WriterConflictTest(Repo):
     ours = "\ndef test_feature():\n    assert 2 == 2\n"
     theirs = "\ndef test_base():\n    assert 3 == 3\n"
 
-    def start(self, message, base):
+    def start(self, message, base, feature=None):
         with open(self.cfg, "a", encoding="utf-8") as f:
             f.write('test_writer = "tw-acct"\n')
         self.advance_base(self.path, self.common)
         self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
-        self.put(self.wt, self.path, self.common + self.ours)
+        self.put(self.wt, self.path, self.common + self.ours if feature is None else feature)
         self.commit(self.wt, message)
         self.advance_base(self.path, base)
         self.before = self.head()
@@ -59,6 +59,29 @@ class WriterConflictTest(Repo):
 
     def test_existing_test_conflict_is_resolved_by_the_writer_and_finished_by_the_builder(self):
         self.check_flow("chore: 同步資料（#582）")
+
+    def check_replacement(self, feature, base, resolved):
+        self.start("test(x): premise — 調整前提（#582）\n\n原因：更新資料", base, feature)
+        self.assertEqual(self.expect(3, "red_conflict")["files"], [self.path])
+        self.as_writer()
+        self.stage(resolved)
+        self.expect(0, "resolved")
+        self.as_builder()
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), resolved.strip())
+
+    def test_writer_selects_one_of_two_replacements_of_the_same_assertion(self):
+        self.common = "def test_common():\n    assert len('abc') == 2\n"
+        feature = self.common.replace("== 2", "== 3")
+        base = self.common.replace("== 2", ">= 2")
+        self.check_replacement(feature, base, feature)
+
+    def test_writer_keeps_clean_premise_replacement_while_resolving_additions(self):
+        self.common += "\n" * 6 + "def test_anchor():\n    assert True\n"
+        updated = self.common.replace("1 == 1", "2 == 2")
+        self.check_replacement(updated + self.ours, self.common + self.theirs,
+                               updated + self.ours + self.theirs)
 
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
