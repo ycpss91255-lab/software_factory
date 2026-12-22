@@ -446,6 +446,7 @@ class Runner:
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config
+        self.test_host = None
         self.policy_file = policy_file
         self.branch = self.root_branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint
@@ -547,6 +548,8 @@ class Runner:
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
                   f"不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
+        if self.test_host:
+            prompt += f"\n測試用主機代稱：{self.test_host}"
         try:
             return subprocess.run(["claude", "-p", prompt], cwd=self.ws).returncode == 0
         except OSError:
@@ -2282,6 +2285,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
     ap.add_argument("--slug", required=True)
+    ap.add_argument("--test-host")
     ap.add_argument("--ws", type=os.path.expanduser, required=True, help="<name>_ws 目錄")
     ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
     ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
@@ -2433,6 +2437,7 @@ def main(argv=None, run=None, home=None):
 
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
+    runner.test_host = a.test_host
     runner.bind(io)
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:

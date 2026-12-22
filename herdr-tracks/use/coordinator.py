@@ -975,6 +975,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
+        if test_host:
+            cmd += " --test-host=" + shlex.quote(test_host)
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)
