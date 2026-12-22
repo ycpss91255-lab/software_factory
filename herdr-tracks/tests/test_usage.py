@@ -1,0 +1,100 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import _paths  # noqa: F401
+
+
+class UsageTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "private-account"
+        self.ws = self.home / "sf_ws"
+        (self.ws / ".box").mkdir(parents=True)
+
+    def claude(self, sid, issue=39, ws=None, role="builder", size=10):
+        ws = ws or self.ws
+        cwd = ws / "worktree" / str(issue) / "demo"
+        cwd.mkdir(parents=True, exist_ok=True)
+        folder = self.home / ".claude/projects" / str(cwd).replace("/", "-")
+        folder.mkdir(parents=True, exist_ok=True)
+        base = dict(cwd=str(cwd), sessionId=sid, timestamp="2026-12-22T01:00:00Z")
+        prompt = f"private-dialog {ws}/.box/sf-i{issue}-{role}.task.md" if role else "private-dialog"
+        user = dict(base, type="user", message=dict(role="user", content=prompt))
+        usage = dict(input_tokens=size, cache_creation_input_tokens=2, cache_read_input_tokens=8,
+                     output_tokens=4)
+        msg = dict(id="msg-" + sid, role="assistant", usage=usage,
+                   content=[dict(type="text", text="Bearer fake-secret")])
+        reply = dict(base, type="assistant", message=msg)
+        rows = [json.dumps(user), json.dumps(reply), "{invalid", json.dumps(dict(reply, uuid="other"))]
+        (folder / f"{sid}.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (folder / "empty.jsonl").touch()
+
+    def report(self, *args):
+        script = Path(__file__).resolve().parents[1] / "use/usage.py"
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                   CODEX_HOME=str(self.home / ".codex"), CLAUDE_CONFIG_DIR=str(self.home / ".claude"))
+        proc = subprocess.run([sys.executable, "-I", str(script), "--ws", str(self.ws), "--json", *args],
+                              env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr.replace(str(script), "usage.py"))
+        for value in (str(self.home), "private-account", "private-dialog", "fake-secret"):
+            self.assertNotIn(value, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_issue_rollup(self):
+        self.claude("first")
+        self.claude("second", size=20)
+        self.claude("unknown", role=None)
+        self.claude("near", issue=395)
+        self.claude("foreign", ws=self.home / "other_ws")
+        data = self.report("--issue", "39")
+        row = data["roles"]["builder"]
+        self.assertEqual((row["sessions"], row["calls"], row["uncached_input"], row["cached_input"],
+                          row["output"], row["avg_input"], row["avg_opening_input"]), (2, 2, 34, 16, 8, 25, 25))
+        self.assertEqual(data["roles"]["未歸類"]["sessions"], 1)
+        self.assertEqual(data["total"]["tokens"], 82)
+
+    def test_codex_window(self):
+        folder = self.home / ".codex/sessions/2026/12/22"
+        folder.mkdir(parents=True)
+        cwd = self.ws / "worktree/39/demo"
+        cwd.mkdir(parents=True)
+        rows = [dict(type="session_meta", timestamp="2026-12-22T00:00:00Z",
+                     payload=dict(id="round", cwd=str(cwd))),
+                dict(type="event_msg", timestamp="2026-12-22T00:00:01Z",
+                     payload=dict(type="user_message", message=f"{self.ws}/.box/sf-i39-tester.task.md"))]
+        for hour, n in enumerate((1, 3, 6, 10)):
+            total = dict(input_tokens=20*n, cached_input_tokens=5*n, output_tokens=3*n, total_tokens=23*n)
+            rows.append(dict(type="event_msg", timestamp=f"2026-12-22T0{hour}:10:00Z",
+                             payload=dict(type="token_count", info=dict(total_token_usage=total))))
+        (folder / "rollout-round.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "39", "--since", "2026-12-22T01:00:00Z", "--until", "2026-12-22T03:00:00Z")
+        row = data["roles"]["tester"]
+        self.assertEqual((row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
+                         (2, 75, 25, 15))
+        self.assertEqual(data["total"]["tokens"], 115)
+
+    def test_dispatch_precedence_and_separate_coordinator(self):
+        self.claude("assigned")
+        self.claude("shared")
+        records = [dict(session_id="assigned", issue=39, role="tester", kind="claude"),
+                   dict(session_id="shared", issue=None, role="coordinator", kind="claude"),
+                   dict(session_id="research", issue=39, role="researcher", kind="agy")]
+        (self.ws / ".box/usage-sessions.jsonl").write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+        data = self.report("--issue", "39")
+        self.assertEqual(data["roles"]["tester"]["sessions"], 1)
+        self.assertEqual(data["roles"]["researcher"]["status"], "沒有資料")
+        self.assertEqual(data["coordinator"]["tokens"], 24)
+        self.assertEqual(data["total"]["tokens"], 24)
+
+    def test_issue_median(self):
+        self.claude("a")
+        self.claude("b", issue=395, size=20)
+        self.claude("c", issue=395, size=20)
+        self.claude("d", issue=41, size=100)
+        self.assertEqual(self.report("--median")["median_tokens"], 68)
