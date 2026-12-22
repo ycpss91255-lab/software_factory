@@ -262,6 +262,22 @@ class ForgeReads(unittest.TestCase):
         self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
         self.assertIn("793", self.views)
 
+    def test_already_reported_sees_other_clients_final_report(self):
+        import lead_run
+        from test_lead_run import RESOLVED
+
+        box = self.box()
+        first, second = self.connect(), self.connect()
+        runner = lead_run.Runner(first, None, None, None, RESOLVED, 793, "demo", "org/repo",
+                                 box, box, box, "driver", "workspace")
+        self.assertEqual(first.issue_comments(793), ["note"])
+        report = handoff.skeleton("report", "supervisor", 793, 813, "a" * 40, "final-813")
+        self.assertFalse(handoff.validate(handoff.parse(report)))
+        second.comment(793, report)
+        self.views.clear()
+        self.assertTrue(runner.already_reported(793, 813))
+        self.assertIn("793", self.views)
+
     def test_record_same_marker_once(self):
         for method, value in (("record_lint_exempt", 800), ("record_skip_issue_lint", "既有議題")):
             with self.subTest(method=method):
