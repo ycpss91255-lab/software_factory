@@ -11,7 +11,9 @@ from datetime import datetime
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import body_lint  # noqa: E402
 import bounded_run  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
@@ -143,6 +145,13 @@ def _parse_json(text, what):
         except ValueError:
             continue
     raise GhError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
+
+
+def checked_comment(body, kind):
+    errors = body_lint.check_comment(body, kind)
+    if errors:
+        raise ValueError("；".join(errors))
+    return body
 
 
 def _is_escalation(body, task_hash):
@@ -556,8 +565,9 @@ class LeadIO:
         if self.box and any(r["author"] == self.gh_user and decisions.marker(did) in r["body"]
                             for r in recorded_comments(self, issue)):
             return ""
-        body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
-        return self.comment(issue, body)
+        body = (f"結論：{summary}\n\nlead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n"
+                f"依據：{self.issue_url(issue)}\n\n{decisions.marker(did)}\n")
+        return self.comment(issue, checked_comment(body, "decision"))
 
     def record_owner_decision(self, issue, text):
         text = (text or "").strip()
@@ -570,9 +580,8 @@ class LeadIO:
         mark = decisions.marker(did)
         if any(r["author"] == self.gh_user and mark in r["body"] for r in recorded_comments(self, issue)):
             return False
-        self.comment(issue, f"owner 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{text}\n\n"
-                            "記錄：lead 依 coordinator 轉述的使用者決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
-                            f"{mark}\n")
+        body = decisions.forwarded_comment("owner", text, time.strftime("%Y-%m-%d"), self.issue_url(issue))
+        self.comment(issue, checked_comment(body, "decision"))
         return True
 
     def _remember_comment(self, issue, body, author, url):

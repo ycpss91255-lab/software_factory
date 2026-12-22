@@ -70,7 +70,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
     return (f"你是 issue #{issue} 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
-            f"完成時留最終交接留言。{notify}{NO_RETURN}")
+            f"完成時留最終交接留言。留言請遵循 references/writing.md。{notify}{NO_RETURN}")
 
 
 def require_ws_cwd(cwd):
@@ -327,8 +327,10 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
         if pre_existing:
             nxt = ("" if nxt == "無" else nxt + "；") + f"為 {len(pre_existing)} 項既有問題開後續 issue"
-        block = _block(issue, "ok", pr, head_sha, list(decisions), [], nxt)
-        url = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+        source = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+        prose = f"結論：{prose}\n\n依據：{source}"
+        block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
+        url = _step("comment", lambda: _post_handoff(io, issue, prose, block), incomplete)
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
@@ -336,6 +338,11 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if incomplete:
         res["incomplete"] = incomplete
     return res
+
+
+def _post_handoff(io, issue, prose, block):
+    body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
+    return io.comment(issue, body)
 
 
 def _step(name, fn, incomplete):
@@ -389,9 +396,10 @@ def _escalate(issue, io, escalation, *, url=None):
     thash = escalation_hash(e["kind"], question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
-    block = _block(issue, "blocked", None, "", [], [question], nxt, thash)
+    prose = f"結論：{nxt}（{url}）\n\n{prose}"
+    block = _block(issue, "blocked", None, "", [], [f"{question}（{url}）"], nxt, thash)
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+        curl = _step("comment", lambda: _post_handoff(io, issue, prose, block), incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:

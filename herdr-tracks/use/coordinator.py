@@ -78,7 +78,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                                                          close=bool(got.get("created"))),
                                  idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
     import lead
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
+                         f"留言請遵循 references/writing.md。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {lead_name(n, box)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
@@ -393,13 +394,18 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
 
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
+    import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+    if not re.search(r"https://[\w.-]+", basis):
+        cited = evidence.ISSUE.search(basis)
+        basis = f"{basis} {io.issue_url(int(cited[0][1:]) if cited else n)}"
     body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
                                       acceptance=acceptance)
+    lead_io.checked_comment(body, "decision")
     if target == "pr":
         return io.pr_comment(n, body)
     if target != "issue":

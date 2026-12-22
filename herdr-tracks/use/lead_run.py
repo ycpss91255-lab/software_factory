@@ -2174,7 +2174,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
-        io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
+        body = decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d"), io.issue_url(issue))
+        io.comment(issue, lead_io.checked_comment(body, "decision"))
     except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None
