@@ -50,6 +50,16 @@ class OfflineLead(unittest.TestCase):
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
+    def test_label_lookup_uses_labels(self):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
+                return 0, json.dumps({"needs-decision": False})
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        self.assertEqual(client.labels(788), [])
+        self.assertFalse(client.has_label(788, "needs-decision"))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
