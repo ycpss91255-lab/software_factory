@@ -137,6 +137,16 @@ class CommentTest(unittest.TestCase):
         self.assertEqual(self.check("~~~\nok\n~~~"), [])
 
 
+    def test_command_literal(self):
+        for block in ("$ rg 可能 x.md\n可能缺檔", "$ cat x.md\n未驗證"):
+            with self.subTest(block=block):
+                self.assertEqual(self.check(f"## 決定\n- 退回\n~~~\n{block}\n~~~"), [])
+        for block in ("或許缺測試", "未驗證", "可能缺檔\n$ echo ok\nok"):
+            with self.subTest(block=block):
+                self.assertTrue(self.check(f"## 決定\n- 退回 demo.py:7\n~~~\n{block}\n~~~"))
+        self.assertTrue(self.check("## 決定\n- 可能缺檔\n~~~\n$ cat x.md\n未驗證\n~~~"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
