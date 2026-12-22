@@ -25,6 +25,13 @@ class BatsReplayTest(unittest.TestCase):
         )
         self.assertEqual(red_message.summary_names(message), ["opens #1 in debug"])
 
+    def test_bats_timeout_strips_only_last_suffix_from_name(self):
+        message = (
+            "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
+            "失敗輸出摘要：not ok 3 retries in 5ms # timeout after 2s in 12ms # timeout after 1s\n"
+        )
+        self.assertEqual(red_message.summary_names(message), ["retries in 5ms # timeout after 2s"])
+
     def test_bats_summary_requires_tap_failure(self):
         message = (
             "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
