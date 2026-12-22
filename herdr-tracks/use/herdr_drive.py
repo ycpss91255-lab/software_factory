@@ -269,6 +269,8 @@ _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
+RETRY_POLLS = 10
+RETRY_INTERVAL_S = 0.5
 
 
 def _input_spans(lines):
@@ -295,7 +297,18 @@ def input_box(text):
     return [x.strip() for x in body if x.strip()]
 
 
-def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
+def matches_draft(scr, message):
+    for line in input_box(scr) or []:
+        if not message.startswith(line):
+            return False
+        message = message[len(line):].lstrip()
+    return not message
+
+
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None):
+    def send_key(value):
+        call(["agent", "send-keys", target, value])
+
     key = CLEAR_INPUT_KEY.get(kind)
     if key:
         sleep = sleep or time.sleep
@@ -311,10 +324,13 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
                 break
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
-            call(["agent", "send-keys", target, key])
+            send_key(key)
             n += 1
             sleep(CLEAR_PAUSE_S)
-    return {"result": call(["agent", "prompt", target, text, *opts])}
+    result = call(["agent", "prompt", target, text, *opts])
+    if on_stall and "agent_prompt_stalled" in json.dumps(result):
+        on_stall(lambda: send_key("enter"))
+    return {"result": result}
 
 
 def read_text(r):
@@ -932,9 +948,33 @@ def run():
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
+
+        def on_stall(send_enter):
+            for poll in range(RETRY_POLLS + 1):
+                if poll:
+                    time.sleep(RETRY_INTERVAL_S)
+                activity = agent_status(a.name)
+                scr = screen(a.name)
+                pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                if activity == "blocked" or parse_prompt(strip_input_box(scr)):
+                    if pending:
+                        unsent()
+                    emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
+                if poll and activity == "working":
+                    return
+                if not poll:
+                    if not pending:
+                        break
+                    send_enter()
+                elif poll == RETRY_POLLS and pending:
+                    unsent()
+            fail_if_turn_not_started(scr)
+            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
-                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind)
+                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
+                            on_stall=on_stall)
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
@@ -945,10 +985,6 @@ def run():
             unsent()
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
-        if "agent_prompt_stalled" in json.dumps(r):
-            scr = screen(a.name)
-            fail_if_turn_not_started(scr)
-            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
     if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
