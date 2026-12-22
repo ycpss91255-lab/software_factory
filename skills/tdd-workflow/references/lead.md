@@ -43,9 +43,9 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 結束碼 | 意義 | lead 要做的事 |
 |---|---|---|
 | 0 | done | 結束 |
-| 2 | blocked（已上報） | stdout 第二行若有 `<標籤> #<n> <留言連結>`，以 SendMessage 原樣送給 coordinator session（見「上報」）；結束 |
+| 2 | blocked（已上報） | coordinator 監看 forge 留言與標籤，舊隊伍若有常駐 lead 才由它轉送上報 |
 | 3 | needs-decision（已上報） | 同上；結束，等決定 |
-| 4 | waiting：驅動中的 agent 需要處理（`reason=blocked`，`detail` 為畫面）或仍在工作（`reason=running`） | blocked 有 `approve_cmd` 就執行它（`approvals.py`，依政策判定，不手動送按鍵，#205）；有 `approve_cmds` 就逐一執行其中全部指令（#422）；處理後以相同指令重跑。blocked 但沒有 `approve_cmd`（approvals 認不得的畫面）就稍候以相同指令重跑：herdr_drive 認得的需要人畫面（信任、登入、工作目錄外讀取）lead_run 立即以 needs-coordinator 上報；其他畫面同一畫面跨輪詢持續 `UNRECOGNISED_GRACE_S`（90 秒）才上報，避免啟動或重繪中的暫時畫面誤報（#380） |
+| 4 | 同一 issue 的執行鎖仍由其他程序持有 | 保留原程序，由它繼續工作。暫時無法辨識的畫面由程式輪詢，同一畫面持續 90 秒後上報，登入及信任提示直接上報 |
 | 1 | 參數或設定錯誤 | 回報使用者 |
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 | 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
@@ -121,10 +121,10 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 coordinator 呼叫 `use/lead.py` 的 `launch(issue, 設定檔, workspace, cwd, lead 帳號)`：
 1. 以 `use/team_layout.py`（`ensure_slot(tab, "lead")`）建立 `i<n>` tab，取得 lead 的根 pane；整個 issue team 的版面由它決定，見 `references/team-layout.md`，agent 不得自己 `herdr pane split`／`tab create`（政策擋下）
 2. `herdr pane run` 以 lead 專屬帳號設定 `GH_TOKEN`（`gh auth token --user <lead>`；不用 `gh auth switch`，token 不落地）
-3. `herdr agent start i<n>-claude-lead --kind claude`（可帶 model／effort；一律關閉提示建議，見 `agents.md`）
-4. 先讀畫面、清空輸入框，再 `herdr agent prompt` 送出 prompt 範本（`herdr_drive.prompt_agent`；畫面上有核准提示就不送，派工記為失敗）
+3. `dispatch` 傳入 `cmd`，由 `herdr pane run` 直接執行 `lead_run.py`。有分配測試主機時，程式透過 `--test-host` 接收代稱，按需啟動 lead 時附在任務中。
+4. `status --refresh` 先查 forge。未有結論時，舊隊伍依 lead agent 狀態判斷，程式派工依 `lead-<n>.lock` 是否持有判斷。程式重啟取得鎖後，下一次刷新可恢復「進行中」。
 
-`launch(..., cmd=<lead_run 指令>)` 時，prompt 改為「在 pane 執行該指令並依結束碼處理」（見上表）。coordinator 的 `dispatch` 子命令會自動帶入。預設的 prompt 範本只含 issue 編號與設定檔路徑：
+僅在舊入口未傳入 `cmd` 時，`launch` 才啟動常駐模型並傳送以下提示。
 
 > 你是 issue #<n> 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 <路徑> 全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；完成時留最終交接留言。lead_run 上報時 stdout 第二行是固定格式 `<標籤> #<n> <留言連結>`：以 SendMessage 原樣送給 coordinator session `<名稱>`，不加其他內容；done 不送；不得以 herdr 傳訊給 coordinator 或其他 lead。
 
@@ -213,8 +213,8 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 
 ## 核准提示（#205）
 
-- builder 等 agent 被擋在核准提示時，`lead_run.py` 結束碼 4 的 stdout 帶 `approve_cmd`：**只執行那個指令**（`approvals.py handle`），它依 `policy.py` 判定後才回應：結束碼 0 已批准、2 已拒絕（已送 `esc`，agent 會改做法）、3 上報（沒有按鍵）、4 畫面上沒有提示；之後以相同的 `lead_run.py` 指令重跑即可接續。
-- 驗收輪的 reviewer 與 tester 同時停在核准提示時，stdout 另帶 `approve_cmds`：每位停住的角色各一個指令（已含 `approve_cmd`），逐一全部執行再重跑。其他角色仍在工作時也一樣立即回報（#665）。lead_run 每次重跑都先查過每一位角色，tester 等後面的角色不會被前一位反覆卡住而無人處理（approvals 接線由測試強制，#422）。
+- `lead_run.py` 在程序內呼叫 `approvals.handle`，重新比對畫面後依政策回應。拒絕時送出 `esc`，等待下層改用其他做法。重大指令不送鍵，先留言記錄角色、遮蔽後的指令與原因，再加 `ready-for-human` 標籤。
+- 核准後提示持續不變時，由 lead 判斷一次，禁止模型代按或代為核准。程式按角色、輪次與原因類型去重，每步最多啟動三次。重複或超限時上報。
 - **不得手動對 pane 送按鍵**（政策 deny）、不得迴圈無條件批准、不得替 agent 選「永遠允許」。政策未涵蓋的指令由 `approvals.py` 依 `shared/uncovered.py` 分類（#305）：自動放行（結束碼 0）、違反 contract 或非重大拒絕（結束碼 2，含解析不出的指令）、重大清單上報（結束碼 3）。結束碼 3 依「上報」處理：重大清單交給人（`ready-for-human`）；信任資料夾等下層 pane 需要人介入的提示屬規則或工具缺陷，以 `needs-coordinator` 上報（`session_message.py --type needs-coordinator`），不請使用者操作下層 pane（#380）。
 - 政策判定的上報不是「請人手動核准這一次」（#295）：上報內容引用理由，並指出政策檔（預設 `.herdr-tracks/app/policy.default.toml`，或設定檔 `[policy] file`）要補或改哪一條規則。流程必經的動作已有固定入口：builder 推送用 `push_branch.py --config <設定檔> --worktree <worktree>`、開 PR 用 `open_pr.py --config <設定檔> --worktree <worktree> --title-file <標題檔> --body-file <描述檔>`（#563）、reviewer 與驗收 tester 重跑紅綠用 `accept.py --replay --worktree <worktree> --branch <分支> --base origin/<基底> --box <box> [--head <SHA>]`（#572）、commit 用 `commit_tdd.py --worktree <worktree> --message-file <ws>/.box/<檔名>`（任務文字已帶入實際路徑，#303），開發時只跑相關測試，收尾由最終驗證者使用 `full_suite.py --pr <編號> --head <SHA> --worktree <工作樹> --config <設定檔>` 或由 CI 寫入 `full-suite` 提交狀態；隱藏警告的測試變體、builder 的 `accept.py --pr`、reviewer 與 tester 自拼快照重跑紅綠（`mktemp`、`git worktree add`、`git archive`）、builder 直接 `git commit`、`sed -i`／`perl -i` 改檔、輸出導向 `<ws>/.box` 以外（例如 `/tmp`）都是明確拒絕（送 `esc`，理由指向替代做法），不會上報。
 - 指令中的長字詞（#547）：任務共同規則與交派訊息提醒 agent 避免超過換行寬度的單一字詞（gh api 改用 `-f`／`-F` 或環境變數）；仍被硬切時 approvals 先暫時加寬 pane 重讀（見 `boundaries.md`「核准提示與按鍵」），讀不出完整指令才上報。
