@@ -66,3 +66,23 @@ class RemoteRedTest(unittest.TestCase):
         self.assertTrue(self.log.exists(), result.stdout)
         self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
         self.assertIn("無法執行", result.stdout)
+
+    def draft(self, path=TEST):
+        entry = "use/run_draft.py"
+        self.assertTrue((APP / entry).is_file(), "缺少未提交草稿的執行入口")
+        return self.invoke(entry, "--file", path)
+
+    def test_draft_delivers_untracked_content_and_exit_status_without_remote(self):
+        self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
+        self.runner.write_text(
+            "from pathlib import Path\nimport sys\n"
+            "test, = sys.argv[1:]\n"
+            "print('received', test, Path(test).read_text())\n"
+            "sys.exit(17)\n"
+        )
+        before = self.repo.state()
+        self.assertEqual(self.repo.git("remote", cwd=self.repo.wt), "")
+        result = self.draft()
+        self.assertIn(f"received {TEST} print('draft-814')", result.stdout)
+        self.assertEqual(result.returncode, 17, result.stdout)
+        self.assertEqual(self.repo.state(), before)
