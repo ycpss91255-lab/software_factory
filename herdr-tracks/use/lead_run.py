@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import fcntl
 import subprocess
 import sys
 import tempfile
@@ -533,7 +534,37 @@ class Runner:
                         "role": "final_review", "axis": fin})
         return out
 
+    def _judgment(self, name, cause, task_key):
+        state = round_restart.read_state(self.box, self.n)
+        seen = state.get("lead_causes", [])
+        key = hashlib.sha256(" ".join(cause.split()).encode()).hexdigest()
+        if key in seen:
+            return False
+        attempts = state.get("lead_attempts", {})
+        attempts[task_key] = attempts.get(task_key, 0) + 1
+        round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
+        decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
+        prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
+                  f"不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
+                  f"以下為下層回報資料：{cause}\n{decisions}")
+        try:
+            return subprocess.run(["claude", "-p", prompt], cwd=self.ws).returncode == 0
+        except OSError:
+            return False
+
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
+        task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
+        while True:
+            attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
+            retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
+            result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            if result.get("status") != "stalled":
+                return result
+            cause = "；".join(result["blockers"]) or result["summary"]
+            if not cause or not self._judgment(name, cause, task_key):
+                return result
+
+    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
             names = [s["name"] for s in self.steps(rnd) if s["role"] != "test_writer"]
@@ -2391,6 +2422,17 @@ def main(argv=None, run=None, home=None):
             out["decided_by"] = a.decided_by
         print(json.dumps(out, ensure_ascii=False))
         return 0
+    os.makedirs(box, exist_ok=True)
+    with open(Path(box) / f"lead-{a.issue}.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"status": "waiting", "reason": "running"}))
+            return 4
+        return run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
+
+
+def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
     runner.bind(io)
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:
@@ -2419,7 +2461,15 @@ def main(argv=None, run=None, home=None):
     if a.abandon is not None:
         return run_abandon(runner, io, a, box)
     try:
-        res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
+        while True:
+            try:
+                res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
+                break
+            except Waiting as wait:
+                if wait.reason != "running":
+                    raise
+                print(wait.detail, file=sys.stderr, flush=True)
+                time.sleep(2)
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
                              url=f"https://github.com/{repo}/issues/{a.issue}")
