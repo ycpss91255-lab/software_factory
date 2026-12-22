@@ -21,6 +21,7 @@ class Screens(tlr.FakeHerdr):
         self.prompts = prompts
         self.changed = changed
         self.keys = []
+        self.comments = []
         self.polls = 0
         self.final_head = "a" * 40
         self.built = self.reviewed = False
@@ -80,6 +81,8 @@ class Screens(tlr.FakeHerdr):
     def run(self, argv, **kw):
         rc = 0
         if argv[0] == "gh":
+            if argv[1:3] == ["issue", "comment"]:
+                self.comments.append(kw["input"])
             out = self.gh(argv[1:], kw.get("env"))
         elif argv[0] == "herdr":
             rc, out = self(argv[1:])
@@ -133,6 +136,13 @@ class ApprovalCase(unittest.TestCase):
 
     def blocked(self, tmp):
         rc, result = self.cli(tmp)
+        if rc in (2, 3):
+            self.assertIn(result["status"], ("blocked", "needs-decision"))
+            return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
+        if rc == 0 and any(key == "esc" for _, key in self.screen.keys):
+            self.assertEqual(result["status"], "done")
+            self.assertTrue(self.screen.reviewed)
+            return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
         self.assertEqual(rc, 4, result)
         self.assertEqual(result["status"], "waiting")
         self.assertEqual(result["reason"], "blocked")

@@ -27,6 +27,8 @@ class DispatchConflict(DispatchCase):
             if isinstance(argv, list) and Path(argv[0]).name == "herdr":
                 if argv[1:3] == ["agent", "start"]:
                     self.starts.append(argv)
+                if argv[1:3] == ["pane", "run"] and "lead_run.py" in argv[-1]:
+                    self.starts.append(argv)
                 if argv[1:3] in (["agent", "list"], ["pane", "list"]):
                     data = {"agents": self.agents, "panes": self.panes}
                     return subprocess.CompletedProcess(argv, 0, json.dumps({"result": data}), "")
