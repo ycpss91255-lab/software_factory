@@ -35,6 +35,18 @@ class UnsentWrappedTest(unittest.TestCase):
                     self.assertEqual((code, data["status"], data.get("agent_status"), len(d.keys)),
                                      (5, "running", "working", 1))
 
+    def test_wrapped_draft_still_unsent_restores_state_and_rerun_dispatches(self):
+        d = WrappedDrive()
+        d.prior(PILOT_STATE_HASH)
+        before = d.state()
+        code, data = d.run("claude")
+        self.assertEqual((code, data["status"]), (4, "failed"))
+        after = d.state()
+        d.reply = None
+        code, data = d.run("claude")
+        self.assertEqual((after, code, data.get("agent_status"), len(d.prompts)), (before, 5, "working", 2))
+        self.assertEqual(d.state()["hash"], d.new)
+
 
 if __name__ == "__main__":
     unittest.main()
