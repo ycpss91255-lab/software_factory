@@ -2100,7 +2100,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         if errs:
             raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
         mark = decisions.marker(decisions.decision_id(by, text))
-        if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in io.issue_comment_records(issue)):
+        records = lead_io.recorded_comments(io, issue)
+        if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
         io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
     except (lead_io.GhError, ValueError) as e:

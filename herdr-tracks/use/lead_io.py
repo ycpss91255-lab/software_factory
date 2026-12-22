@@ -29,6 +29,18 @@ def transient(exc):
                           str(exc), re.I | re.M))
 
 
+def recorded_comments(io, issue, *, bodies=False):
+    read = io.issue_comments if bodies else io.issue_comment_records
+    pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
+    try:
+        records = list(read(issue))
+    except GhError as exc:
+        if not pending or not transient(exc):
+            raise
+        records = []
+    return records + ([r["body"] for r in pending] if bodies else pending)
+
+
 class GhError(RuntimeError):
     pass
 
@@ -298,12 +310,31 @@ class LeadIO:
             return self._deliver(item, False)
         return self.flush(item)
 
+    def _outbox(self):
+        scope = hashlib.sha256(f"{self.repo}:{self.gh_user}".encode()).hexdigest()[:16]
+        return Path(self.box) / "outbox" / scope
+
+    def _pending_comments(self, issue):
+        if not self.box:
+            return
+        for path in sorted(self._outbox().glob("*.json")):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                continue
+            if (isinstance(row, dict) and row.get("action") == "issue" and row.get("target") == issue
+                    and isinstance(row.get("body"), str)):
+                yield {"author": row.get("author") or self.gh_user, "body": row["body"]}
+
+    def _recorded_bodies(self, issue):
+        return recorded_comments(self, issue, bodies=True)
+
     def flush(self, item=None):
         if not self.box:
             return ""
         root = Path(self.box)
-        scope = hashlib.sha256(f"{self.repo}:{self.gh_user}".encode()).hexdigest()[:16]
-        folder = root / "outbox" / scope
+        folder = self._outbox()
+        scope = folder.name
         folder.mkdir(parents=True, exist_ok=True)
         with (root / f"outbox-{scope}.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -440,10 +471,10 @@ class LeadIO:
     def has_comment(self, issue, task_hash):
         trusted = set(getattr(self, "decision_authors", None) or ())
         if trusted:
-            recs = self.issue_comment_records(issue)
+            recs = recorded_comments(self, issue)
             after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0]
             return any(_is_escalation(r["body"], task_hash) for r in recs[after + 1:])
-        return any(_is_escalation(c, task_hash) for c in self.issue_comments(issue))
+        return any(_is_escalation(c, task_hash) for c in recorded_comments(self, issue, bodies=True))
 
     def escalation_comment_url(self, issue, task_hash):
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
@@ -477,7 +508,7 @@ class LeadIO:
             raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
         did = "owner-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
         mark = decisions.marker(did)
-        if any(r["author"] == self.gh_user and mark in r["body"] for r in self.issue_comment_records(issue)):
+        if any(r["author"] == self.gh_user and mark in r["body"] for r in recorded_comments(self, issue)):
             return False
         self.comment(issue, f"owner 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{text}\n\n"
                             "記錄：lead 依 coordinator 轉述的使用者決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
@@ -529,7 +560,7 @@ class LeadIO:
         state = _parse_json(out, "gh pr view").get("state")
         if state != "CLOSED":
             raise GhError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
-        if n in ignored_prs(self.issue_comments(issue)):
+        if n in ignored_prs(self._recorded_bodies(issue)):
             return
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作；新一輪改用下一個分支（`-r<k>`）重做，不重用遠端仍保留舊提交的同名分支。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
@@ -537,7 +568,7 @@ class LeadIO:
 
     def record_abandon(self, issue, reason, pr):
         marker = abandon_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         what = f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR"
         self.comment(issue, f"lead 放棄 issue #{issue}（{what}）\n\n原因：{reason}\n\n"
@@ -547,7 +578,7 @@ class LeadIO:
 
     def record_skip_issue_lint(self, issue, reason):
         marker = skip_lint_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         self.comment(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
                             "只略過 body_lint 的 issue 格式檢查；Test seams 檢查（research 類除外）仍適用。\n\n" + marker + "\n")
@@ -555,7 +586,7 @@ class LeadIO:
 
     def record_lint_exempt(self, issue, since):
         marker = lint_exempt_marker(since)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         self.comment(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
                             "新 issue（編號大於或等於門檻）照常檢查；門檻只能由 init 寫入，agent 不得修改。\n\n" + marker + "\n")
@@ -563,7 +594,7 @@ class LeadIO:
 
     def record_same_vendor(self, issue, reason, warnings):
         marker = same_vendor_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         lines = "\n".join(f"- {w}" for w in warnings)
         self.comment(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
