@@ -166,3 +166,7 @@ class RmGuardTest(unittest.TestCase):
         for command in ("rm dangling", "rm -f gone/file"):
             with self.subTest(command=command):
                 self.decision(command, "allow")
+
+    def test_silent_when_target_path_cannot_be_resolved(self):
+        (self.root / "loop").symlink_to("loop")
+        self.assertEqual(self.hook("rm loop/file"), "")
