@@ -7,6 +7,19 @@ import test_lead_decision_checks as base
 class StrengthenBypass(unittest.TestCase):
     check = base.DecisionChecks.check
 
+    def test_only_runnable_tests_count(self):
+        evidence = dict(scope=[base.FILE], reversible=True, external_writes=[],
+                        red_names=["test_path"], replay={"red": ["test_path"], "green": True})
+        prefix = "from unittest import skip as omit\n"
+        for case, replacement in (
+            ("alias", "    @omit('disabled')\n    def test_other(self):\n        pass\n"),
+            ("nested", "    def helper(self):\n        def test_other():\n            pass\n"),
+        ):
+            with self.subTest(case=case):
+                source = prefix + base.OLD.split("    def test_other")[0] + replacement
+                self.check("strengthen_tests", {base.FILE: prefix + base.OLD},
+                           {base.FILE: source}, evidence, False)
+
     def test_disguised_weakening_is_denied(self):
         impl, more = "src/path.py", "tests/test_more.py"
         before = {base.FILE: base.OLD, impl: "x = 1\n", more: base.OLD}
