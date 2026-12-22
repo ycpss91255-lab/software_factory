@@ -305,22 +305,27 @@ class LeadIO:
             for path in sorted(folder.iterdir()):
                 try:
                     row = json.loads(path.read_text(encoding="utf-8"))
-                    if not isinstance(row, dict) or not row.keys() >= {"action", "target", "body", "key", "head"}:
+                    if not isinstance(row, dict) or not row.keys() >= {"issue", "action", "target", "body", "key", "head"}:
                         raise ValueError("欄位不完整")
-                    replay = path != current or row["action"] in ("issue", "pr", "review")
-                    result = self._try_once(self._deliver, row, replay)
-                except StaleVerificationError as exc:
-                    rejected = root / "stale-reviews"
-                    rejected.mkdir(exist_ok=True)
-                    path.replace(rejected / path.name)
-                    raise StaleVerificationError(f"{exc}，原文已保留於 stale-reviews") from exc
+                    if row["action"] not in ("issue", "pr", "review", "add", "remove"):
+                        raise ValueError("未知的 outbox 動作")
                 except (ValueError, KeyError, TypeError) as exc:
                     raise ValueError(f"outbox {path.name}：{exc}") from exc
-                except GhError as exc:
-                    if item and transient(exc):
+                try:
+                    replay = path != current or row["action"] in ("issue", "pr", "review")
+                    result = self._try_once(self._deliver, row, replay)
+                except (GhError, ValueError) as exc:
+                    if isinstance(exc, GhError) and transient(exc):
+                        if not item:
+                            raise
                         print(f"outbox 暫緩送出：{exc}", file=sys.stderr)
                         return ""
-                    raise
+                    rejected = root / ("stale-reviews" if isinstance(exc, StaleVerificationError) else "failed-outbox")
+                    rejected.mkdir(exist_ok=True)
+                    path.replace(rejected / path.name)
+                    print(f"issue #{row['issue']}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
+                    result = ""
+                    continue
                 path.unlink()
             return result
 
