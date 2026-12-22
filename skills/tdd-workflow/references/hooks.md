@@ -85,7 +85,8 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 | 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
 | 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
 | `stop_hook_active` 為 true | 放行（上一次已擋下並提示 `expand`；避免把 session 困在迴圈），原因寫到 stderr |
-| 無法辨識 session、缺少狀態表或佇列 | 放行 |
+| 無法辨識 session 或缺少佇列 | 放行 |
+| 有佇列但尚未建立狀態表 | 依空狀態表判斷是否可派工 |
 | 沒給 `--state`、或計算失敗（設定、gh） | 放行，原因寫到 stderr（不把 session 困住） |
 
 ## init 自動安裝
