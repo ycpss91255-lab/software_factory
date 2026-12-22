@@ -34,7 +34,7 @@ class RemoteRedTest(unittest.TestCase):
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
         )
 
-    def replay(self, offline=False):
+    def replay(self, red_code=1):
         self.repo.write(TEST, f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
                         "import sys\nsys.path.insert(0, str(Path.cwd()))\n"
                         "import unittest, calc\nclass Test(unittest.TestCase):\n"
@@ -48,7 +48,8 @@ class RemoteRedTest(unittest.TestCase):
             "red = 'return 0' in Path('calc.py').read_text()\n"
             f"with Path({str(self.log)!r}).open('a') as log:\n"
             "    print(test, 'red' if red else 'green', file=log)\n"
-            f"sys.exit({255 if offline else 1} if red else 0)\n"
+            f"if red and {red_code} == 7: print('Connection refused', file=sys.stderr)\n"
+            f"sys.exit({red_code} if red else 0)\n"
         )
         return self.invoke("tools/accept.py", "--replay", "--branch", "topic",
                            "--base", "base", "--box", self.repo.box)
@@ -61,11 +62,18 @@ class RemoteRedTest(unittest.TestCase):
         self.assertEqual(self.log.read_text().splitlines(), [f"{TEST} red", f"{TEST} green"])
 
     def test_replay_connection_failure_is_not_red(self):
-        result = self.replay(offline=True)
+        result = self.replay(red_code=255)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertFalse(self.local.exists(), result.stdout)
         self.assertTrue(self.log.exists(), result.stdout)
         self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
+        self.assertIn("無法執行", result.stdout)
+
+    def test_replay_rejects_connection_exit_7_even_when_green_recovers(self):
+        result = self.replay(red_code=7)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
+        self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("無法執行", result.stdout)
 
     def draft(self, path=TEST):
