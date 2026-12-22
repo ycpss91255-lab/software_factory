@@ -1,6 +1,7 @@
 import os
 import unittest
 
+from test_collapsed_command_prompt import GH_H10
 from test_state_before_submit import PILOT_STATE_HASH, STALLED, SentDrive
 
 
@@ -12,6 +13,7 @@ class ClaudeDrive(SentDrive):
         self.retry_starts = False
         self.banner = ""
         self.other_draft = False
+        self.approval_on_stall = False
 
     def status(self, name):
         return self.activity
@@ -25,6 +27,8 @@ class ClaudeDrive(SentDrive):
         if a[:2] == ("agent", "prompt"):
             if self.reply:
                 self.draft = "另一項工作" if self.other_draft else a[3]
+                if self.approval_on_stall:
+                    self.banner = GH_H10
             else:
                 self.activity = "working"
         elif a[1:2] == ("send-keys",):
@@ -42,6 +46,14 @@ class ClaudeDrive(SentDrive):
 
 
 class UnsentTaskTest(unittest.TestCase):
+    def test_approval_appearing_on_stall_remains_pending(self):
+        d = ClaudeDrive()
+        d.approval_on_stall = True
+        code, data = d.run("claude")
+        self.assertEqual((code, data["status"], data.get("reason")),
+                         (3, "blocked", "approval_prompt"))
+        self.assertIn("Would you like to run", data["screen"])
+
     def test_retry_starts_only_idle_agent_with_current_draft(self):
         for activity, other in (("idle", True), ("working", False), ("idle", False)):
             with self.subTest(activity=activity, other=other):
