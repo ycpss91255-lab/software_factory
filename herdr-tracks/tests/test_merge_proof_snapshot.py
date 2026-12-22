@@ -130,6 +130,11 @@ class MergeProofSnapshotTest(unittest.TestCase):
                 self.confirm((merged, self.blob(self.own, PATH), PATH), (merged, self.blob(merged, OTHER), OTHER))
                 self.check(("fail",))
 
+    def test_confirmed_merge_keeps_a_premise_only_pr_free_of_the_red_green_chain(self):
+        merged = self.merge("a = 5\n")
+        self.confirm(*[(merged, self.blob(merged, path), path) for path in (PATH, OTHER)])
+        self.check(("pass", "skip"), gate="commit_chain")
+
 
 if __name__ == "__main__":
     unittest.main()
