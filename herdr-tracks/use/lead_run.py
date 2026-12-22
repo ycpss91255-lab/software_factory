@@ -1083,13 +1083,31 @@ class Runner:
             self._hold(f"實作{action}失敗（{type(exc).__name__}），請核對 {location} 與工作樹。", "unrecoverable")
             return False
 
+    def _merge_blocks_writer(self):
+        if not (Path(self.wt_path) / ".git").exists():
+            return False
+        try:
+            path = subprocess.check_output(
+                ["git", "rev-parse", "--git-path", "MERGE_HEAD"], cwd=self.wt_path, stderr=subprocess.PIPE)
+            try:
+                (Path(self.wt_path) / os.fsdecode(path.rstrip(b"\n"))).stat()
+            except FileNotFoundError:
+                return False
+        except (OSError, subprocess.CalledProcessError):
+            self._hold("無法查詢合併狀態，停止派工。", "unrecoverable")
+        else:
+            self._hold("工作樹有未完成的合併（MERGE_HEAD），請保留現場並上報。", "unrecoverable")
+        return True
+
     def _writers(self, cycle=1, feedback=None):
-        if feedback and not self._writer_backup(cycle):
+        if feedback and (self._merge_blocks_writer() or not self._writer_backup(cycle)):
             return
         self.retire_writers(cycle - 1)
         self.finish_reviewers()
         prev = None
         for st in self.writer_steps(cycle):
+            if feedback and self._merge_blocks_writer():
+                return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
             if r["status"] != "done":
@@ -1098,7 +1116,7 @@ class Runner:
                            "unrecoverable")
                 return
             prev = st["name"]
-        if feedback and not self._writer_backup(cycle, restore=True):
+        if feedback and (self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True)):
             return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
