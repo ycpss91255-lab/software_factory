@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bounded_run  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
+import tool_paths  # noqa: E402
 
 def default_box(ws=None):
     if not ws:
@@ -450,6 +451,11 @@ def codex_role(name):
     return slot if slot in ("builder", "tester") else None
 
 
+POLICY_FILES = ("hooks/policy_guard.py", "policy.default.toml", "shared/command_approval.py",
+                "shared/path_rules.py", "shared/policy.py", "shared/uncovered.py",
+                "shared/target.py", "shared/tool_paths.py", "shared/herdr_space.py")
+
+
 def policy_network(ws, role, config=None):
     config = config or os.environ.get("HERDR_TRACKS_CONFIG")
     if not ws or not role or not config:
@@ -459,10 +465,16 @@ def policy_network(ws, role, config=None):
             modes = tomllib.load(f).get("codex", {}).get("approval", {})
         if modes.get(role) != "policy":
             return False
-        target = Path(ws).resolve() / ".herdr-tracks/app/hooks/policy_guard.py"
-        source = Path(__file__).resolve().parents[1] / "hooks/policy_guard.py"
-        if not target.is_file() or target.is_symlink() or target.read_bytes() != source.read_bytes():
+        app = Path(ws).resolve() / tool_paths.APP_REL
+        source = tool_paths.source_root()
+        if not source or app == Path(source).resolve():
             return False
+        for rel in POLICY_FILES:
+            installed = app / rel
+            if (not installed.is_file() or installed.resolve() != installed
+                    or installed.read_bytes() != (Path(source) / rel).read_bytes()):
+                return False
+        target = app / "hooks/policy_guard.py"
         groups = json.loads((Path(ws) / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
         for group in groups:
             if group.get("matcher") != "Bash" or group.get("disabled"):
@@ -471,7 +483,7 @@ def policy_network(ws, role, config=None):
                 if (hook.get("type") == "command" and not hook.get("async") and not hook.get("disabled")
                         and hook.get("command") == shlex.join(["python3", "-I", str(target)])):
                     return True
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         return False
     return False
 
@@ -699,6 +711,9 @@ def dispatched_worker(a, pane):
     expected = worker_args(a)
     identity = _identity(a)
     required = {"HERDR_TRACKS_AGENT": "1"}
+    if "sandbox_workspace_write.network_access=true" in expected:
+        required["HERDR_TRACKS_ROLE"] = codex_role(a.name)
+        required["HERDR_TRACKS_REPO"] = _opt(a, "repo") or ""
     if identity:
         for role in ("AUTHOR", "COMMITTER"):
             required[f"GIT_{role}_NAME"], required[f"GIT_{role}_EMAIL"] = identity
