@@ -263,11 +263,20 @@ class LeadIO:
         finally:
             self._defer_retry = previous
 
+    def _cache_path(self, args):
+        key = hashlib.sha256(json.dumps([self.repo, self.gh_user, *args]).encode()).hexdigest()
+        return Path(self.box) / "forge-cache" / key
+
+    def _save_cache(self, path, out):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix("." + uuid.uuid4().hex)
+        tmp.write_text(out, encoding="utf-8")
+        tmp.replace(path)
+
     def _cached(self, *args, fallback):
         if not self.box:
             return self._gh(*args)[1]
-        key = hashlib.sha256(json.dumps([self.repo, self.gh_user, *args]).encode()).hexdigest()
-        path = Path(self.box) / "forge-cache" / key
+        path = self._cache_path(args)
         try:
             out = self._try_once(self._gh, *args)[1]
         except GhError as exc:
@@ -280,10 +289,7 @@ class LeadIO:
             if fallback is None:
                 raise
             return fallback
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix("." + uuid.uuid4().hex)
-        tmp.write_text(out, encoding="utf-8")
-        tmp.replace(path)
+        self._save_cache(path, out)
         return out
 
     def issue_body(self, issue):
@@ -409,7 +415,10 @@ class LeadIO:
                             stdin=body, author=row.get("author"))[1]
         _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body,
                           author=row.get("author"))
-        return out.strip().splitlines()[-1] if out.strip() else ""
+        url = out.strip().splitlines()[-1] if out.strip() else ""
+        if self.box and kind == "issue":
+            self._remember_comment(n, body, row.get("author") or self.gh_user, url)
+        return url
 
     def add_label(self, issue, label):
         return self._record("add", issue, label)
@@ -496,6 +505,9 @@ class LeadIO:
             raise ValueError(f"lead 無權做 {kind!r} 類決定，必須上報")
         summary = decision.get("summary", "")
         did = decision.get("id") or f"i{issue}-{kind}-" + hashlib.sha256(summary.encode("utf-8")).hexdigest()[:6]
+        if self.box and any(r["author"] == self.gh_user and decisions.marker(did) in r["body"]
+                            for r in recorded_comments(self, issue)):
+            return ""
         body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
         return self.comment(issue, body)
 
@@ -515,15 +527,32 @@ class LeadIO:
                             f"{mark}\n")
         return True
 
+    def _comment_args(self, issue, records):
+        query = "[.comments[] | {author: .author.login, body: .body, url: .url}]" if records else "[.comments[].body]"
+        return ("issue", "view", str(issue), "-R", self.repo, "--json", "comments", "--jq", query)
+
+    def _remember_comment(self, issue, body, author, url):
+        for records in (False, True):
+            path = self._cache_path(self._comment_args(issue, records))
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except ValueError:
+                print(f"issue #{issue} 留言快取損毀，無法更新", file=sys.stderr)
+                continue
+            if isinstance(entries, list):
+                entries.append(dict(author=author, body=body, url=url) if records else body)
+                self._save_cache(path, json.dumps(entries, ensure_ascii=False))
+
     def issue_comments(self, issue, fresh=False):
-        args = ("issue", "view", str(issue), "-R", self.repo, "--json", "comments", "--jq", "[.comments[].body]")
+        args = self._comment_args(issue, False)
         out = self._gh(*args)[1] if fresh else self._cached(*args, fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [str(c) for c in data] if isinstance(data, list) else []
 
     def issue_comment_records(self, issue):
-        out = self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                           "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]", fallback=None)
+        out = self._cached(*self._comment_args(issue, True), fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
