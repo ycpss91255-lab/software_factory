@@ -569,6 +569,15 @@ def preset_config(argv):
         os.environ["HERDR_TRACKS_CONFIG"] = os.path.abspath(known.config)
 
 
+def print_hook_reminder(plan, home):
+    import ws_harness
+    ws = plan["ws"]
+    if (any(row["name"] == "ws-harness" for row in plan["items"])
+            and os.path.isfile(os.path.join(ws, ws_harness.CODEX_HOOKS))
+            and not ws_harness.codex_hook_trusted(home, ws)):
+        print(tr("harness.codex_dispatch", command=ws_harness.codex_trust_command(ws)))
+
+
 def main(argv=None):
     preset_config(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(
@@ -597,9 +606,12 @@ def main(argv=None):
         if a.apply and a.yes:
             plan = run(a.ws, dry_run=False, consent=True, home=a.home, options=options, only=a.only)
             print(json.dumps(plan, ensure_ascii=False) if a.json else render(plan))
+            if not a.json:
+                print_hook_reminder(plan, a.home)
             return exit_code(plan)
         if sys.stdin.isatty() and sys.stdout.isatty() and not a.json:
             res = interact_all(a.ws, sys.stdin, sys.stdout, home=a.home, only=a.only, options=options, config=a.config)
+            print_hook_reminder(res["plan"], a.home)
             return res["code"]
         plan = run(a.ws, dry_run=True, home=a.home, options=options, only=a.only)
         rows = _pending_rows(plan["ws"], a.home, a.only)
@@ -614,6 +626,7 @@ def main(argv=None):
         if rows:
             text += "\n\n" + guided.render_pending(plan["ws"], rows, interactive_command(plan["ws"], a.config))
         print(text)
+        print_hook_reminder(plan, a.home)
     return code
 
 
