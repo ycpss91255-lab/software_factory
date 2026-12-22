@@ -242,3 +242,25 @@ class LatePromptTest(ApprovalCase):
         detail = self.blocked(self.late({"review-spec": ["git status"] * 10}))
         self.assertIn("$ git status", detail)
         self.assertEqual(self.screen.keys, [("i7-codex-review-spec", "y")])
+
+    def test_allowed_reviewer_is_approved_when_another_is_denied_while_polling(self):
+        detail = self.blocked(self.late({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]}))
+        self.assertIn("git push origin HEAD", detail)
+        self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
+
+
+class SwitchingScreens(Screens):
+    def __call__(self, argv):
+        result = super().__call__(argv)
+        if argv[:2] == ["pane", "read"]:
+            next(a for a in self.agents if a["pane_id"] == argv[2])["screen"] = RUN_SCREEN.format(cmd="git log")
+        return result
+
+
+class SwitchingPromptTest(ApprovalCase):
+    def test_prompt_replaced_after_the_first_read_gets_no_key_and_no_record(self):
+        tmp = self.scenario({"builder": ["git status"]})
+        self.screen = SwitchingScreens({"builder": ["git status"]})
+        self.assertIn("$ git status", self.blocked(tmp))
+        self.assertEqual(self.screen.keys, [])
+        self.assertFalse(self.audit.exists())
