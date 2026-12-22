@@ -1018,7 +1018,10 @@ class Runner:
             print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
 
     def _writer_backup(self, cycle, restore=False):
-        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        state = round_restart.read_state(self.box, self.n)
+        saved = state.get("writer_backup")
+        if not saved and state.get("writer_clean_cycle") == cycle:
+            return True
         if saved and (saved["cycle"] != cycle or saved["phase"] != "ready"):
             self._hold(f"實作存檔或還原未完成，請核對 <box>/{saved['dir']} 後上報。", "unrecoverable")
             return False
@@ -1041,8 +1044,10 @@ class Runner:
                     rc, status = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "status", "--porcelain"])
                     if rc or status:
                         raise OSError
-                    return True
-                if not git("status", "--porcelain", "-uall"):
+                else:
+                    status = git("status", "--porcelain", "-uall")
+                if not status:
+                    round_restart.update_state(self.box, self.n, writer_clean_cycle=cycle)
                     return True
                 folder = Path(tempfile.mkdtemp(prefix=f"i{self.n}-builder-", dir=self.box))
             staged = folder / "index.patch"
