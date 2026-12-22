@@ -804,6 +804,7 @@ class Runner:
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
     def issue_text(self, issue):
+        lead_io.invalidate_issue_if_cached(self.io, issue)
         body = self.io.issue_body(issue)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
@@ -829,6 +830,7 @@ class Runner:
         return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
 
     def _comment_records(self):
+        lead_io.invalidate_issue_if_cached(self.io, self.n)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
             return list(fn(self.n)) if fn else []
@@ -885,6 +887,7 @@ class Runner:
             return path.read_text(encoding="utf-8")
         latest = folder / "latest"
         try:
+            lead_io.invalidate_issue_if_cached(self.io, self.n)
             body = self.io.issue_body(self.n)
             fetch = getattr(self.io, "issue_comment_records", None)
             records = fetch(self.n) if fetch else []
@@ -1812,6 +1815,7 @@ class Runner:
 
     def start_round(self, rnd, final_only=False):
         pr = self.ctx["pr"]
+        lead_io.invalidate_issue_if_cached(self.io, self.n)
         comments = self._issue_comments()
         markers = round_restart.parse_markers(comments)
         floor = round_restart.latest_round(markers, pr)
@@ -1871,6 +1875,7 @@ class Runner:
         return {b.get("pr") for b in blocks if handoff.is_final(b)}
 
     def already_reported(self, issue, pr=_ANY_PR):
+        lead_io.invalidate_issue_if_cached(self.io, issue)
         blocks = self._blocks(self.io.issue_comments(issue))
         if pr is _ANY_PR:
             return any(handoff.is_final(b) for b in blocks)

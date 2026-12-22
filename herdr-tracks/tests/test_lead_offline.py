@@ -10,6 +10,7 @@ import _paths  # noqa: F401
 import lead
 import lead_io
 import lead_run
+from test_lead_io import combined_fields, issue_views
 
 
 class OfflineLead(unittest.TestCase):
@@ -27,6 +28,8 @@ class OfflineLead(unittest.TestCase):
                               sleep=self.waits.append)
 
     def gh(self, cmd, env=None, stdin=None):
+        if combined_fields(cmd):
+            return issue_views(self.gh)(cmd, env, stdin=stdin)
         op = cmd[1:3]
         if op == ["auth", "token"]:
             return 0, "fake-token"
@@ -251,11 +254,13 @@ class OfflineLead(unittest.TestCase):
                 self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second", "third"])
 
     def test_label_lookup_uses_labels(self):
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
                 return 0, json.dumps({"needs-decision": False})
             return self.gh(cmd, env, stdin)
 
+        self.online = True
         client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
         self.assertEqual(client.labels(788), [])
         self.assertFalse(client.has_label(788, "needs-decision"))
@@ -391,6 +396,7 @@ class OfflineLead(unittest.TestCase):
     def test_uncached_comments_delay_task(self):
         import test_lead_run as fixture
 
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "body" in cmd:
                 return 0, fixture.GOOD_ISSUE
@@ -408,6 +414,7 @@ class OfflineLead(unittest.TestCase):
     def test_uncached_body_delays_task(self):
         import test_lead_run as fixture
 
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "comments" in cmd:
                 return 0, json.dumps([dict(author="adm", body="補充需求-788")])
@@ -461,6 +468,7 @@ class OfflineLead(unittest.TestCase):
         self.assertFalse(self.pending())
 
     def test_label_conflict_keeps_queue_moving(self):
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if self.online and cmd[1:3] == ["issue", "view"] and "labels" in cmd:
                 return 0, json.dumps(["needs-decision"])
@@ -563,6 +571,7 @@ class OfflineLead(unittest.TestCase):
         body = fixture.GOOD_ISSUE.replace(seam, "")
         self.assertNotIn("Test seams", body)
 
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "body" in cmd:
                 return 0, body
@@ -957,6 +966,7 @@ class OfflineLead(unittest.TestCase):
 
         body = fixture.GOOD_ISSUE.replace("做 demo", "本機目標-788")
 
+        @issue_views
         def forge(cmd, env=None, stdin=None):
             if self.online and cmd[1:3] == ["issue", "view"]:
                 fields = cmd[cmd.index("--json") + 1]
