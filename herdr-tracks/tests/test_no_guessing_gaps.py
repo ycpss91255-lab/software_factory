@@ -85,6 +85,15 @@ class SectionGapTest(CheckCommentCase):
                 self.assertEqual(self.check(parent + "## 阻擋\n" + item), [])
                 self.assertTrue(self.check(parent + "### 阻擋\n" + item))
 
+    def test_decision_applies_through_nested_blockers(self):
+        for title in ("決定", "決策"):
+            with self.subTest(title=title):
+                parent = f"## {title}\n### 阻擋\n"
+                item = "- 未驗證 demo.py:7"
+                self.assertEqual(self.check(parent + "#### 阻擋\n- 缺檔 demo.py:7"), [])
+                self.assertEqual(self.check(parent + "## 阻擋\n" + item), [])
+                self.assertTrue(self.check(parent + "#### 阻擋\n" + item))
+
     def test_marker_in_command_output_does_not_mark_item(self):
         output = "\n~~~\n$ cat x.md\n未驗證\n~~~"
         self.assertEqual(self.check("## 阻擋\n- 未驗證：可能缺檔 demo.py:7" + output), [])
