@@ -108,6 +108,22 @@ class OfflineLead(unittest.TestCase):
             self.assertIn("stage-" + stage, body)
         self.assertFalse(self.pending())
 
+    def test_queued_label_uploads_between_comments(self):
+        with contextlib.suppress(lead_io.GhError):
+            self.client.comment(788, "stage-a")
+        with contextlib.suppress(lead_io.GhError):
+            self.client.add_label(788, "review-stage")
+        with contextlib.suppress(lead_io.GhError):
+            self.client.comment(788, "stage-b")
+        self.online = True
+        self.connect().comment(788, "stage-c")
+        self.assertEqual(len(self.sent), 4, self.sent)
+        self.assertIn("stage-a", self.sent[0])
+        self.assertEqual(self.sent[1], "review-stage")
+        self.assertIn("stage-b", self.sent[2])
+        self.assertIn("stage-c", self.sent[3])
+        self.assertFalse(self.pending())
+
     def test_required_read_waits_then_retries(self):
         import test_lead_run as fixture
 
