@@ -11,6 +11,22 @@ from test_codex_policy_fixture import deploy_dependencies
 
 
 class RolePolicyTest(unittest.TestCase):
+    def test_network_requires_matching_policy_dependencies(self):
+        for relative in ("shared/policy.py", "policy.default.toml"):
+            for case in ("missing", "changed"):
+                with self.subTest(relative=relative, case=case):
+                    ws = _paths.tmpdir()
+                    self.register_hook(ws)
+                    dependency = Path(ws) / ".herdr-tracks" / "app" / relative
+                    if case == "missing":
+                        dependency.unlink()
+                    else:
+                        dependency.write_bytes(dependency.read_bytes() + b"\n")
+                    config = Path(ws) / "config.toml"
+                    config.write_text('[codex.approval]\nbuilder = "policy"\n', encoding="utf-8")
+                    args = herdr_drive.start_args("codex", "sf-i7-builder", worker=True, ws=ws, config=config)
+                    self.assertNotIn("sandbox_workspace_write.network_access=true", "".join(args).replace(" ", ""))
+
     def register_hook(self, ws, script="policy_guard.py", matcher="Bash"):
         deploy_dependencies(ws)
         target = Path(ws) / ".herdr-tracks" / "app" / "hooks" / script
