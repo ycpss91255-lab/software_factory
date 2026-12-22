@@ -39,3 +39,13 @@ class GitOutputFormsTest(unittest.TestCase):
                 f"sh -c 'git -C /w/ws/.herdr-tracks {verb} --output=x HEAD'",
             ):
                 self.check(command, DENY, cwd="/w/ws/.box")
+
+    def test_every_output_target_is_checked_after_normalizing(self):
+        outside = "/w/ws/.herdr-tracks/x"
+        inside = "/w/ws/.box/x"
+        for verb in ("diff", "log", "show"):
+            self.check(f"git {verb} --output={inside} --output={outside} HEAD", DENY)
+            self.check(f"git {verb} --output={outside} --output={inside} HEAD", DENY)
+            self.check(f"git {verb} --output=/w/ws/.box/../.herdr-tracks/x HEAD", DENY)
+            self.check(f"git {verb} --output={outside} HEAD", DENY, role="builder")
+            self.check(f"git {verb} --output={inside} --output={inside}2 HEAD", ALLOW)
