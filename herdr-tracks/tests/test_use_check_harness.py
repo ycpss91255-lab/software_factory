@@ -169,7 +169,8 @@ class HarnessGateTest(WsCase):
         self.assertTrue([w for w in res["warnings"] if "Trust all" in w], res["warnings"])
         cfg = os.path.join(self.home, ".codex", "config.toml")
         with open(cfg, "a", encoding="utf-8") as f:
-            f.write(f'\n[hooks.state."{ws_harness.codex_hook_keys(self.ws)[0]}"]\ntrusted_hash = "sha256:x"\n')
+            for key in ws_harness.codex_hook_keys(self.ws):
+                f.write(f'\n[hooks.state."{key}"]\ntrusted_hash = "sha256:x"\n')
         _, res, _ = self.gate()
         self.assertFalse([w for w in res["warnings"] if "Trust all" in w], res["warnings"])
 
