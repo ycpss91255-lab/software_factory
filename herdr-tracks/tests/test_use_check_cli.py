@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: E402
-from init_helpers import CHAIN_TOML, WsCase, complete_marker, fake_gh_env, snapshot  # noqa: E402
+from init_helpers import CHAIN_TOML, WsCase, complete_marker, fake_gh_env, snapshot, trust_codex_hooks  # noqa: E402
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
@@ -94,6 +94,21 @@ class CliTest(WsCase):
             Path(settings, "role_code_review.json").write_text('{"key": "role_code_review", "value": "codex"}')
             roles = {k: v for k, v in self.NO_CODEX.items() if k != "code_review"}
             self.assert_blocked_with_trust_command(*self.check_roles(roles))
+
+    def test_codex_hook_added_after_trust_blocks_until_it_is_trusted(self):
+        complete_marker(self.ws, home=self.home)
+        roles = {**self.NO_CODEX, "coding": "codex"}
+        rc, result = self.check_roles(roles)
+        self.assertEqual(rc, 0, result)
+        hooks = Path(self.ws, ".codex", "hooks.json")
+        data = json.loads(hooks.read_text())
+        existing = data["hooks"]["PreToolUse"][0]["hooks"]
+        existing.append({**existing[0], "timeout": existing[0]["timeout"] + 1})
+        hooks.write_text(json.dumps(data))
+        self.assert_blocked_with_trust_command(*self.check_roles(roles))
+        trust_codex_hooks(self.home, self.ws)
+        rc, result = self.check_roles(roles)
+        self.assertEqual(rc, 0, result)
 
     def run_cli(self, *args, env=None, cwd=None):
         p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
