@@ -1,0 +1,112 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+import _paths
+import lead_run
+from test_lead_run import GOOD_BUILD, FakeDrive, finding, make, ok
+from test_red_by_tester_chain import CHAIN, DECISION, WROTE, RecordsIO, chain_drive, names, val
+
+RUNNING = (5, {"status": "running", "agent_status": "working"})
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["題目清單已變更"]))
+OLD_TEST = ("import unittest\nfrom impl import questions\n\n\n"
+            "class Questions(unittest.TestCase):\n"
+            "    def test_list(self): self.assertEqual(questions, [1])\n")
+MARKER = "builder_only_7f3a"
+
+
+class StashFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.io = RecordsIO()
+        self.root = None
+        self.changed = False
+        self.rewritten = False
+        self.states = []
+        self.seen = []
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True)
+
+    def runner(self, drive):
+        self.drive = drive
+        runner, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=self.io)
+        if self.root is None:
+            self.build_repo(Path(runner.wt_path))
+        return runner
+
+    def build_repo(self, root):
+        self.root = root
+        root.mkdir(parents=True)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.test")
+        (root / "impl.py").write_text("questions = [1]\n")
+        (root / "test_x.py").write_text(OLD_TEST)
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+
+    def dispatch(self, argv):
+        name = val(argv, "--name")
+        if "builder" in name:
+            if not self.changed:
+                self.changed = True
+                self.change()
+            else:
+                self.seen.append(self.snapshot_tree())
+        elif "test-writer" in name and self.changed:
+            self.states.append(self.git("status", "--porcelain"))
+            if not self.rewritten:
+                self.rewritten = True
+                self.rewrite()
+        return self.drive(argv)
+
+    def change(self):
+        (self.root / "impl.py").write_text("questions = [1, 2]\n")
+        (self.root / "new.py").write_text(f"{MARKER} = True\n")
+
+    def rewrite(self):
+        base = self.git("show", "HEAD:test_x.py")
+        (self.root / "test_x.py").write_text(base.replace("[1]", "[1, 2]"))
+        self.git("commit", "-qm", "red", "--", "test_x.py")
+
+    def snapshot_tree(self):
+        files = ("impl.py", "new.py", "test_x.py")
+        return {f: (self.root / f).read_text() if (self.root / f).exists() else None for f in files}
+
+    def assert_restored(self, tree):
+        self.assertEqual(tree["impl.py"], "questions = [1, 2]\n")
+        self.assertEqual(tree["new.py"], f"{MARKER} = True\n")
+        self.assertIn("[1, 2]", tree["test_x.py"])
+
+    def interrupt(self, runner):
+        with self.assertRaises(lead_run.Waiting):
+            runner.verify(7)
+
+
+class RerunStashTest(StashFixture):
+    def test_rerun_after_an_interrupted_writer_keeps_the_implementation_aside_then_restores_it(self):
+        drive = FakeDrive()
+        drive.on("test-writer-r4", RUNNING, ok(WROTE))
+        drive.on("test-writer", ok(WROTE))
+        drive.on("builder", WRONG)
+        self.interrupt(self.runner(drive))
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.states, [""] * 4, result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assert_restored(self.seen[0])
+        self.assertEqual(result["review"], "pass", result)
+
+    def test_rerun_while_the_resumed_builder_runs_does_not_restore_twice(self):
+        self.interrupt(self.runner(chain_drive(builder=[WRONG, RUNNING])))
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 2, result)
+        for tree in self.seen:
+            self.assert_restored(tree)
+        self.assertEqual(result["review"], "pass", result)
+
+
+if __name__ == "__main__":
+    unittest.main()
