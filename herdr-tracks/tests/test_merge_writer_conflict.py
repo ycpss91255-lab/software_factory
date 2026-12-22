@@ -108,6 +108,20 @@ class WriterConflictTest(Repo):
             "untouched test": "import sys\n" + self.ours + self.theirs,
         }, feature + self.ours + self.theirs)
 
+    def test_writer_selects_the_base_replacement_of_the_same_assertion(self):
+        self.common = "def test_common():\n    assert len('abc') == 2\n"
+        base = self.common.replace("== 2", ">= 2")
+        self.check_replacement(self.common.replace("== 2", "== 3"), base, base)
+
+    def test_writer_keeps_clean_base_replacement_without_losing_independent_tests(self):
+        self.common += "\n" * 6 + "def test_anchor():\n    assert True\n"
+        updated = self.common.replace("1 == 1", "2 == 2")
+        self.check_choice(self.common + self.ours, updated + self.theirs, {
+            "base addition": updated + self.ours,
+            "feature addition": updated + self.theirs,
+            "base replacement": self.common + self.ours + self.theirs,
+        }, updated + self.ours + self.theirs)
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
