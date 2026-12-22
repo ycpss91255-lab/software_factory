@@ -9,6 +9,19 @@ import red_message
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_python_summary_ignores_tap(self):
+        for runner, failure in (
+            ("unittest", "FAIL: test_demo"),
+            ("pytest", "FAILED tests/test_calc.py::test_demo"),
+        ):
+            for summary, names in (
+                ("not ok 1 opens", []),
+                (f"{failure}\n  not ok 1 opens", ["test_demo"]),
+            ):
+                with self.subTest(runner=runner, summary=summary):
+                    message = f"指令：python3 -m {runner}\n\n失敗輸出摘要：\n  {summary}\n"
+                    self.assertEqual(red_message.summary_names(message), names)
+
     def test_replay_only_accepts_bats_recipe_with_repo_test_path(self):
         path = "test/bats/unit/run_sh_spec.bats"
         command = f"just test bats-path {path}"
