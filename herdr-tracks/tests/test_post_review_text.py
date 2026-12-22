@@ -28,6 +28,14 @@ class ReviewTaskTextTest(unittest.TestCase):
 
 
 class SubmitMessageTest(unittest.TestCase):
+    def test_dispatch_leaves_comment_and_review_publication_to_lead(self):
+        msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", RESULT)
+        for instruction in ("再以 --body-file", "post_review.py --pr", "gh pr review --comment",
+                            "gh issue comment", "gh pr comment"):
+            with self.subTest(instruction=instruction):
+                self.assertFalse(instruction in msg, instruction)
+        self.assertRegex(msg, r"lead[^。\n]*(?:佇列|補送|送出|上傳|發布|發佈)")
+
     def test_dispatch_message_names_the_review_comment_file(self):
         msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", RESULT)
         self.assertIn(COMMENT, msg)
