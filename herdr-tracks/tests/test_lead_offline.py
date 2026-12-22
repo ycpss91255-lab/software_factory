@@ -245,6 +245,24 @@ class OfflineLead(unittest.TestCase):
         self.assertFalse(self.pending())
         self.assertTrue(any("needs-triage" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
 
+    def test_rejected_pr_comment_names_owner_issue(self):
+        def forge(cmd, env=None, stdin=None):
+            if self.online and cmd[1:3] == ["pr", "comment"]:
+                return 1, "HTTP 422: Validation Failed"
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        client.worker_record(788, 12, "worker-handoff", None)
+        self.online = True
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            try:
+                client.flush()
+            except lead_io.GhError as exc:
+                warning.write(str(exc))
+        self.assertRegex(warning.getvalue(), r"(?<![0-9a-f])788(?![0-9a-f])")
+        self.assertFalse(self.pending())
+        self.assertTrue(any("worker-handoff" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
