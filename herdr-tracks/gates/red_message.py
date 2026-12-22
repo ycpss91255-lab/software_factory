@@ -86,9 +86,11 @@ def replay_commands(message):
     return [(line, parse_replay_line(line)) for line in commands]
 
 
+def bats_failure_names(text):
+    names = (re.sub(r" in \d+ms$", "", name.rstrip()) for name in BATS_FAILURE.findall(text))
+    return list(dict.fromkeys(names))
+
+
 def summary_names(message):
     summary = section(message, SUMMARY)
-    failures = BATS_FAILURE.findall(summary)
-    if failures:
-        return list(dict.fromkeys(name.rstrip() for name in failures))
-    return list(dict.fromkeys(SUMMARY_NAME.findall(summary)))
+    return bats_failure_names(summary) or list(dict.fromkeys(SUMMARY_NAME.findall(summary)))
