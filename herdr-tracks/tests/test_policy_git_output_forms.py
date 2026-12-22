@@ -20,6 +20,12 @@ class GitOutputFormsTest(unittest.TestCase):
             )
             self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
 
+    def test_pickaxe_pattern_consumes_one_argument(self):
+        for verb in ("diff", "log", "show"):
+            for option in ("-G", "-S"):
+                self.check(f"git {verb} {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
+                self.check(f"git {verb} {option} -- --output=/w/ws/.herdr-tracks/x HEAD", DENY)
+
     def test_output_option_found_at_any_position(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} HEAD --output=/w/ws/.herdr-tracks/x", DENY)
