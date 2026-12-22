@@ -116,6 +116,9 @@ echo probe_ok=1
         event = {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
                  "permission_mode": "default", "hook_event_name": "Stop", "stop_hook_active": False,
                  "last_assistant_message": "ok", "background_tasks": [], "session_crons": []}
+        return self.run_hook(event)
+
+    def run_hook(self, event):
         self.calls.write_text("")
         env = dict(os.environ, PATH=str(self.root), CALLS=str(self.calls))
         p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
@@ -153,6 +156,18 @@ echo probe_ok=1
         self.assertEqual(calls, [])
 
 
+    def test_only_coordinator_blocks_for_ready_issue(self):
+        self.configure("front-desk")
+
+        def stop(name):
+            return self.run_hook({"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False})
+
+        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", "other-coordinator"):
+            with self.subTest(name=name):
+                self.assertEqual(stop(name), ("", []))
+        self.assert_blocked(stop("front-desk")[0])
+
+
 class StopHookTest(unittest.TestCase):
     def test_claude_stop_uses_dispatch_state(self):
         ws = "/work space/demo_ws"
@@ -166,18 +181,6 @@ class StopHookTest(unittest.TestCase):
 
     def decide(self, ready, stdin='{"hook_event_name":"Stop"}', state="/s/state.json"):
         return coordinator_stop.decide(stdin, ["--state", state], plan=plan_with(ready))
-
-    def test_only_coordinator_blocks_for_ready_issue(self):
-        def event(name):
-            return json.dumps({"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False})
-
-        code, out, _ = self.decide([771], stdin=event("sf-coordinator"))
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out)["decision"], "block")
-        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer"):
-            with self.subTest(name=name):
-                code, out, _ = self.decide([771], stdin=event(name))
-                self.assertEqual((code, out), (0, ""))
 
     def test_blocks_while_expand_would_dispatch(self):
         code, out, _ = self.decide([3, 5])
