@@ -1,10 +1,13 @@
 import json
+import os
 
 import _paths  # noqa: F401
 import coordinator
 import expand
+import resources
 import test_expand
 from init_helpers import fake_gh_login
+from test_resources import FakeRun, probe_out
 
 
 def setUpModule():
@@ -80,6 +83,22 @@ class RemoteDispatchTest(test_expand.Env):
         rc, out, err = self.single()
         self.assertEqual(self.launched, [], out + err)
         self.assertNotEqual(self.states().get(1), "進行中")
+
+    def test_single_dispatch_rejects_invalid_host_settings(self):
+        run = FakeRun({"local": (0, probe_out(), "")})
+        self.resources = lambda cfg, **kwargs: expand.capacity(
+            cfg, collect=lambda c: resources.collect(c, run=run), **kwargs)
+        for label, flags in (("zero", ["0"]), ("text", ['"true"']), ("duplicate", ["true", "true"])):
+            with self.subTest(label=label):
+                self.launched = []
+                self.state = os.path.join(self.tmp, label + ".json")
+                with open(self.cfg, "w", encoding="utf-8") as f:
+                    f.write(test_expand.CFG)
+                    for flag in flags:
+                        f.write(f'[[resources.hosts]]\nname="build-a"\nssh_target="build-a.invalid"\ntest_host={flag}\n')
+                rc, out, err = self.single()
+                self.assertEqual(self.launched, [], out + err)
+                self.assertNotEqual(rc, 0, out + err)
 
     def test_expand_names_exhausted_hosts(self):
         self.CAP = 0
