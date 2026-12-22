@@ -84,6 +84,15 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                     actual = json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
                     self.assertEqual(actual, expected, result.stderr)
 
+    def test_symlink_target_with_trailing_slash_requires_directory(self):
+        (self.root / "tofile").symlink_to("scratch/")
+        for missing in ("", "ALLOW_MISSING"):
+            with self.subTest(missing=missing):
+                result = self.run_with_path_api("rm gone/../tofile/", missing)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout, "")
+
     def test_missing_path_function_reports_to_stderr(self):
         result = self.run_with_path_api("rm scratch", "realpath")
         self.assertEqual(result.stdout.strip(), "")
