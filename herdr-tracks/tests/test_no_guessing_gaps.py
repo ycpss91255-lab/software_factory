@@ -31,6 +31,21 @@ class HandoffItemTest(CheckCommentCase):
                     self.assertEqual(self.check(comment(field, "退回 demo.py:8", complete)), [])
                     self.assertTrue(self.check(comment(field, item, complete)))
 
+    def test_earlier_handoff_checked_when_last_one_is_valid(self):
+        def comment(data):
+            last = blk(decisions=["通過 demo.py:9"])
+            return handoff.render(handoff.render("交接", data), last)
+
+        for complete in (True, False):
+            for field, item in (("decisions", "退回"), ("decisions", "未驗證 demo.py:7"),
+                                ("blockers", "缺少測試")):
+                with self.subTest(complete=complete, field=field, item=item):
+                    good, bad = ({field: [text]} for text in ("退回 demo.py:8", item))
+                    if complete:
+                        good, bad = blk(**good), blk(**bad)
+                    self.assertEqual(self.check(comment(good)), [])
+                    self.assertTrue(self.check(comment(bad)))
+
     def test_unmarked_speculation_in_handoff_items_rejected(self):
         def comment(field, item):
             return handoff.render("查核完成 demo.py:7", blk(**{field: [item]}))
