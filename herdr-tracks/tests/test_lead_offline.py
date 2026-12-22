@@ -126,3 +126,27 @@ class OfflineLead(unittest.TestCase):
                 warning.write(str(exc))
         self.assertRegex(warning.getvalue(), r"(?i)outbox|佇列|損毀|損壞|json|788-001")
         self.assertTrue(any(p.read_bytes() == b'{"issue":788,' for p in self.box.rglob("*") if p.is_file()))
+
+    def worker_tasks(self):
+        import test_lead_run as fixture
+
+        class ContextIO(fixture.FakeIO):
+            def issue_comments(self, n):
+                return ["補充需求-788"]
+
+            def issue_comment_records(self, n):
+                return [{"body": "補充需求-788", "author": "adm"}]
+
+        forge = ContextIO(body=fixture.GOOD_ISSUE.replace("做 demo", "本機目標-788"))
+        runner, _, _ = fixture.make(str(self.box), io=forge)
+        yield "builder", runner.build_task()
+        yield "writer", runner.writer_task({"order": 1, "gh_user": "writer"}, None)
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        for axis in ("tester", "spec", "standards"):
+            yield axis, runner.review_task(axis, 12)
+
+    def test_worker_gets_issue_context_locally(self):
+        for role, task in self.worker_tasks():
+            with self.subTest(role=role):
+                self.assertTrue("本機目標-788" in task and "補充需求-788" in task, role)
+                self.assertNotIn("先用 gh issue view", task)
