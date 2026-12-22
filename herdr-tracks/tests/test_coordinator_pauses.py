@@ -185,3 +185,22 @@ class PauseTest(Env):
         self.assertEqual(plan["dispatched"], [8])
         self.assertEqual(plan["skipped"], [])
         self.assertEqual(plan["deferred"], [])
+
+    def test_rejected_pause_keeps_existing_pauses(self):
+        self.enqueue()
+        self.command("pause", "--issue", "8", "--reason", "等審查")
+        self.command("pause", "--queue", "--reason", "等資源", "--basis", "#842")
+        before = self.command("pauses")
+        self.listed("等審查", "等資源")
+        for args in (("--issue", "77", "--reason", "查無議題"),
+                     ("--issue", "8", "--reason", "  "),
+                     ("--queue", "--reason", " ", "--basis", "#863"),
+                     ("--queue", "--reason", "等待核對"),
+                     ("--queue", "--reason", "等待核對", "--basis", " ")):
+            with self.subTest(args=args):
+                try:
+                    rc, out, err = self.call("pause", *args, "--state", self.state)
+                except SystemExit as exc:
+                    rc = exc.code
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(self.command("pauses"), before)
