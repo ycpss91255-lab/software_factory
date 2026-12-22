@@ -146,6 +146,48 @@ class OfflineLead(unittest.TestCase):
         review["author"]["login"] = "rev"
         self.assertTrue(runner.handoff_problem(12, head))
 
+    def test_worker_tokens_survive_replay(self):
+        import test_lead_run as fixture
+
+        head = "a" * 40
+        writes = []
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "fake-" + cmd[-1]
+            if cmd[1:3] == ["api", "user"]:
+                return 0, env["GH_TOKEN"].removeprefix("fake-")
+            if self.online and cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(headRefOid=head))
+            if self.online and cmd[1:3] in (["pr", "comment"], ["pr", "review"]):
+                writes.append((cmd[2], env["GH_TOKEN"]))
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        def worker(argv):
+            name = argv[argv.index("--name") + 1]
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            axis = "tester" if "tester" in name else "spec"
+            (self.box / f"{name}.{digest}.comment.md").write_text(axis)
+            return 0, json.dumps(fixture.ok(fixture.finding(axis, checks=[]))[1])
+
+        def connect():
+            return lead_io.LeadIO("org/repo", "lead-acct", run=forge, box=str(self.box))
+
+        self.online = True
+        runner, _, _ = fixture.make(str(self.box), box=str(self.box), drive=worker, repo="org/repo")
+        runner.io = connect()
+        runner.ctx.update(pr=12, head=head, round=1, gate_redo=[
+            dict(axis=axis, round=1, head=head, errors=["缺欄位"]) for axis in ("tester", "spec")])
+        runner.review_task("tester", 12)
+        self.online = False
+        runner.fix(7, "補交接")
+        self.online = True
+        connect().flush()
+        self.assertEqual(writes, [("comment", "fake-tst"), ("review", "fake-rev")])
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
