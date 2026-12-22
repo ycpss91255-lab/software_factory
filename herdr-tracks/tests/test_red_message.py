@@ -9,6 +9,13 @@ import red_message
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_bats_timeout_preserves_hash_and_in_inside_name(self):
+        message = (
+            "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
+            "失敗輸出摘要：not ok 1 opens #1 in debug in 50ms # timeout after 1s\n"
+        )
+        self.assertEqual(red_message.summary_names(message), ["opens #1 in debug"])
+
     def test_bats_summary_requires_tap_failure(self):
         message = (
             "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
