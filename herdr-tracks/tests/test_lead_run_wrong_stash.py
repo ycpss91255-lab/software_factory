@@ -91,3 +91,22 @@ class WrongStashTest(unittest.TestCase):
         self.assertTrue(result.get("blocker"), result)
         self.assertTrue(self.states)
         self.assertIn("[1, 2]", self.git("show", "HEAD:test_x.py"))
+
+    def test_unreadable_change_blocks_before_writers_without_loss(self):
+        def unreadable():
+            self.impl.write_text("questions = [1, 2]\n")
+            self.new.write_text("extra = True\n")
+            self.new.chmod(0)
+
+        self.change = unreadable
+        self.restored = lambda: None
+        try:
+            result = self.runner.verify(7)
+        finally:
+            if self.new.exists():
+                self.new.chmod(0o600)
+        self.assertEqual(self.states, [], result)
+        self.assertEqual(self.builders, 1)
+        self.assertTrue(result.get("blocker"), result)
+        self.assertEqual(self.impl.read_text(), "questions = [1, 2]\n")
+        self.assertEqual(self.new.read_text(), "extra = True\n")
