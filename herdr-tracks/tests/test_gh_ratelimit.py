@@ -67,3 +67,10 @@ class RateLimitTest(unittest.TestCase):
         self.assertGreater(len(self.calls), 1)
         self.assertTrue(self.errors)
         self.assertGreaterEqual(sum(self.waits), 10)
+
+    def test_decide(self):
+        self.errors = ["secondary rate limit"]
+        result = coordinator.decide(self.io, "issue", 784, "return", "依 #784", "補上測試")
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[0], self.calls[1])
