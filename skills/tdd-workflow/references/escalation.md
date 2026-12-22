@@ -3,6 +3,12 @@
 兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
 **lead 不回傳 coordinator（#371）：** 完成只寫到 forge（最終交接留言），不通知 coordinator；上報寫到 forge（決策請求留言、狀態標籤）後，只以 session message 送一行固定格式提醒（#380，見 `lead.md`「session message」）；不以 herdr 傳訊給 coordinator。coordinator 以 `status --refresh` 從 forge 讀取狀態（`coordinator.md`「狀態來源：forge」）。
 
+## 白名單與上報（#685）
+
+第二次 `tests_wrong` 預設上報 `coordinator_decision`。工作區政策明列 `strengthen_tests` 時，只有本 PR 範圍內的測試加強可例外。檢查測試數、斷言、skip、失敗名稱與紅綠重播，通過後續派一次。另一類 `stash_builder` 檢查同一 issue 工作樹、逐位元組還原及未推送，不作為測試退回的例外。
+
+兩類都須可還原、在範圍內、不碰閘門且無推送與留言以外的對外寫入。issue 留言列出類別與逐項指令、結果，末行為 `[decision:lead-<雜湊>]`，由 final review 核對。政策缺漏、腳本失敗、證據不全、留言失敗或再次退回都上報。詳見 [lead 的操作規則](lead.md)。
+
 ## 完成回報
 lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON 的 `report` 欄位）留一行；這一行不送給 coordinator（上報另有 session message，見下方「上報三步」）：
 

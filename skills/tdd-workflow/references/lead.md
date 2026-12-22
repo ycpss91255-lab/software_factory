@@ -4,7 +4,7 @@
 
 ## 修復派工（#712）
 
-派工前依 [修復順序](rules.md#每次修復的順序712) 核對 Root cause 與最小範例。確認寫測試者用該範例重現失敗，實作者再做最小修正。第二次 `tests_wrong`、同一審查問題第二次退回或審查達上限時，暫停自動修正，在 `## Root cause` 列出回報依據，重新核對根因與指令輸出。
+派工前依 [修復順序](rules.md#每次修復的順序712) 核對 Root cause 與最小範例。確認寫測試者用該範例重現失敗，實作者再做最小修正。第二次 `tests_wrong` 未通過白名單檢查、同一審查問題第二次退回或審查達上限時，暫停自動修正，在 `## Root cause` 列出回報依據，重新核對根因與指令輸出。
 
 同一 PR、同一外部決定下，已完成修正的阻擋項目若在新審查中再次出現，就立即上報。一般審查比對檔案與問題文字，最後把關比對修正項目，文字比對會合併連續空白。沿用舊結果不算新發現。
 
@@ -51,7 +51,11 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈；一個實作讓多個紅燈通過時，一個綠燈可帶多行 `Red:`，#555），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
 - **收掉已完成的寫測試 tester（#566）：** 寫測試的 tester 完成後不會再被沿用，`Runner.retire_writers` 以 `team_layout.retire_finished` 收掉它們的位置（`tester#2` 起）與同名 agent：一輪寫測試全部完成、寫入 `writers_done` 後、派 builder 前；新一輪寫測試開始前（收前幾輪）；每次 `verify` 依狀態檔的 `writers_done` 先收第 1..`writers_done` 輪（不論 builder 是否已完成，例如 PR 已建立、review 退回後又回到寫測試的重跑；進行中的那一輪不動），再派 builder、寫測試或 review。builder（修正輪沿用）、本輪 reviewer（補交接留言沿用）與 lead 不收；舊輪 reviewer／tester 仍由每輪重啟收。**新一輪寫測試開始前（#588）**，`Runner.finish_reviewers` 以 `team_layout.mark_finished` 把最後一輪 review 記錄的 reviewer-spec、reviewer-standards、reviewer-final 與驗收 tester（`tester` 位）標為已完成，只標記不關閉：空間足夠時留著（修正輪 builder 旁保留，#570），寫測試 tester 建立時右欄滿載才由 `ensure_slot` 先收再建立（Pilot C，#396：184 寬的 tab 累積上一輪四個 review 位置與 tester#6 後放不下 tester#7）。修正輪 builder 回報 `tests_wrong` 與重跑接續寫測試輪次都一樣；下一輪 review 仍由 `start_round` 重新啟動。agent 停在 `blocked` 的不收、寫入 layout log；herdr 呼叫失敗只印警告，交給 `ensure_slot` 的容量檢查（右欄滿載時它也會先收已標為完成的位置，見 `team-layout.md`）。狀態檔與結果檔保留。
-- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 就以 `coordinator_decision` 上報，不再自動往返。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
+- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 先查工作區政策的白名單，未通過就以 `coordinator_decision` 上報，不再自動往返。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
+- **白名單（#685）** 只採用政策檔 `lead_whitelist` 列出的完整類別。兩類都用 `use/lead_decision.py`，要求可還原、限本 issue 範圍、不碰閘門、對外最多推送與留言。新增或放寬工作區授權須經人類核准。
+  - `strengthen_tests` 比對本機 origin 追蹤分支與乾淨的 HEAD，只接受 PR 已有的 Python 測試檔。測試數不能減少，不能刪斷言或加 skip，已提交紅燈的失敗名稱須保留，並通過 `accept.py --replay`。沒有可比對的舊分支或紅綠配對時上報。成功後只續派一次 builder。
+  - `stash_builder` 用 `--before` 與 `--after` 比對原檔和套回 patch 的快照。從 stdin 讀取範圍、可還原性、對外操作、issue 與 worktree 編號和推送狀態。檔案清單與內容須逐位元組一致，限同一 issue 且不得推送未提交內容。腳本只驗證，暫存操作由 #682 處理。
+  - 決定前在 issue 留類別、各項檢查的指令與結果，結尾加 `[decision:lead-<雜湊>]`。最後把關須逐項核對，另查斷言語意是否減弱。
 - **tests_wrong 上報後的決定（#514）：** 上報時記下 `tests_wrong_hold`（輪次與當時的決定雜湊）。之後以 `--decision` 記下新的可信決定（lead／admin 留言、`[decision:owner-…]` 或 `[decision:coordinator-…]`，雜湊與上報時不同）再重跑：先開新一輪寫測試（序號接續），寫測試 tester 的任務附決定全文與最新的 builder 說明，寫完再派 builder；兩次 `tests_wrong` 的上限從這一輪重新計算（`writer_base`），這一輪的 builder 任務也寫明再回報 `tests_wrong` 會先退回寫測試的 tester 一次、第二次才上報。沒有新決定、作者不可信，或決定不是接在 `tests_wrong` 上報之後（例如 builder 回報 `blocked_real`）時不開寫測試輪次，決定只進 builder 任務。寫測試 tester 的任務一律附已記錄的決定。
 - **修正輪也一樣（#570）：** 寫測試階段依狀態檔判斷，不看 PR 是否已建立。修正輪（review 退回、PR 已存在）上報後重跑，`resume_state` 會把 builder 視為已完成，但只要有 `tests_wrong_hold` 且帶新決定就照上條重開；`writers_done` 小於 `writer_cycle`（例如寫測試 tester 因 `TeamLayoutError` 沒建立就中斷）時，先執行該輪寫測試，再由待修正的那一輪派修正 builder；沒有待修正輪次（最後一輪的 fix 已完成或沒有紀錄）時直接派 builder 接手新紅燈，再進 review。沒有 `writers_done` 紀錄的已建立 PR 不補派寫測試。
 - **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑；但 PR 改到程式檔（.py、.sh 等，測試檔除外）時 `commit_chain` 失敗，須拆出行為 issue（#455）。驗收 tester 與兩段審查（含最後把關）照常。
