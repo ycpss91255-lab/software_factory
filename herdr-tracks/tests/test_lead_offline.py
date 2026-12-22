@@ -325,3 +325,14 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertTrue("首次補充-788" in again, "同輪缺少首次補充")
         self.assertNotIn("後續補充-788", again)
+
+    def test_next_phase(self):
+        runner, forge = self.context_runner()
+        initial = runner.build_task()
+        forge.records.extend([dict(author="adm", body="後續補充-788"),
+                              dict(author="outsider", body="外部留言-788")])
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        review = runner.review_task("tester", 12)
+        self.assertNotIn("後續補充-788", initial)
+        self.assertTrue("後續補充-788" in review, "新階段缺少可信補充")
+        self.assertNotIn("外部留言-788", review)
