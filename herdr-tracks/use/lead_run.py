@@ -2404,6 +2404,8 @@ def main(argv=None, run=None, home=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         resolved = roles.resolve_all(cfg, a.ws)
+        if not isinstance(cfg.get("merge", {}), dict):
+            raise ValueError("[merge] 必須是表格")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -2476,6 +2478,7 @@ def main(argv=None, run=None, home=None):
 
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
+    io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
                     resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),

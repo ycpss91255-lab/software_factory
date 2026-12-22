@@ -151,6 +151,12 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入（`wtDir` 固定為 `worktree`）。
 
+## 合併前的基底檢查（#835）
+
+`[merge]` 的 `queue_runs_tests` 預設為 `false`，只接受 TOML 布林值。填入字串或數字會阻止合併。即使目標分支有 merge queue，預設仍會比較 PR head 與目標分支。落後時須先同步並重新驗收，無法取得有效比較結果時也會停止合併。
+
+只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
+
 ## forge 帳號
 
 - 無 CI 時，`[forge] full_suite_command` 應涵蓋 repo 的全部測試。腳本從 `--config` 讀取設定，省略時使用 `HERDR_TRACKS_CONFIG`。預設測試目錄為 `tests`，其他佈局請指定完整指令。腳本在工作樹根目錄拆分引數後直接執行，不經 shell。多個測試目錄可由 repo 提供一支腳本彙總，任一失敗就回傳非零。測試數取自 stderr 最後一筆符合 `Ran N tests in …` 的摘要，沒有摘要時取 stdout 最後一筆獨立的 `tests=N`。只有退出碼為零且測試數為正才會寫入成功。
