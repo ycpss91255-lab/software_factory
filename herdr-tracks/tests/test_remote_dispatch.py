@@ -69,6 +69,18 @@ class RemoteDispatchTest(test_expand.Env):
         for secret in (".invalid", "private-fixture"):
             self.assertNotIn(secret, out + err + json.dumps(rows))
 
+    def test_single_dispatch_refuses_exhausted_local_host(self):
+        def full_local(cfg, **kwargs):
+            hosts = [dict(name="local", local=True, reachable=True, recommended_parallel=0)]
+            hosts += [dict(name=h["name"], local=False, reachable=True, recommended_parallel=4)
+                      for h in cfg["resources"]["hosts"]]
+            return expand.capacity(cfg, collect=lambda c: {"hosts": hosts}, **kwargs)
+
+        self.resources = full_local
+        rc, out, err = self.single()
+        self.assertEqual(self.launched, [], out + err)
+        self.assertNotEqual(self.states().get(1), "進行中")
+
     def test_expand_names_exhausted_hosts(self):
         self.CAP = 0
         self.resources = super().resources
