@@ -73,6 +73,16 @@ class DecisionLayoutTest(CheckCommentCase):
 
 
 class SectionGapTest(CheckCommentCase):
+    def test_section_field_continuation_requires_separate_item(self):
+        for title in ("決定", "決策", "阻擋"):
+            prefix = f"## {title}\n- 退回"
+            for basis in ("依據", "根據"):
+                self.assertEqual(self.check(prefix + f"\n  {basis}：demo.py:7"), [])
+            for field in ("決定", "決策", "阻擋"):
+                with self.subTest(title=title, field=field):
+                    body = prefix + f" demo.py:7\n  {field}：缺少測試"
+                    self.assertRegex("\n".join(self.check(body)), r"另起|另列|新.*項|另.*項")
+
     def test_require_hash_heading_for_standalone_labels(self):
         self.assertEqual(self.check("說明\n\n---\n\n## 決定\n- 退回 demo.py:7"), [])
         for body in ("決定\n---\n- 退回", "決策\n===\n- 退回", "**決定**\n- 退回",
