@@ -8,6 +8,7 @@ import _paths  # noqa: F401
 import coordinator
 import forge_state
 import handoff
+import session_message
 import team_layout
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
@@ -117,6 +118,25 @@ class WatchTest(unittest.TestCase):
         self.report = {"kind": "needs-coordinator", "handoff_url": newer}
         self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
         self.assertEqual(self.poll(3703), "")
+
+    def test_new_lead_session_message_reported_once(self):
+        snapshot = {"state": "OPEN", "labels": [], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        url = "https://example.invalid/o/r/issues/7#issuecomment-51"
+
+        class LeadIO:
+            def comment(self, issue, body):
+                snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+                return url
+
+            def add_label(self, issue, kind):
+                snapshot["labels"].append({"name": kind})
+
+        self.assertEqual(self.poll(100, forge=forge), "")
+        session_message.compose("needs-coordinator", 7, "sf-coordinator", "sf-coordinator",
+                                LeadIO(), text="請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
 
     def test_old_label_does_not_turn_review_into_escalation(self):
         snapshot = {"state": "OPEN", "labels": [{"name": "needs-coordinator"}], "comments": []}
