@@ -66,6 +66,7 @@ class ForgeReads(unittest.TestCase):
     def setUp(self):
         self.views = []
         self.fault = None
+        self.invalid_field = None
         self.issues = {}
         self.seed("793")
         self.seed("794")
@@ -109,7 +110,36 @@ class ForgeReads(unittest.TestCase):
             return 0, json.dumps(issue[fields[0]])
         data = dict(body=issue["body"], labels=[dict(name=n) for n in issue["labels"]],
                     comments=[dict(c, author=dict(login=c["author"])) for c in issue["comments"]])
+        if self.invalid_field:
+            data[self.invalid_field] = [{}] if self.invalid_field == "labels" else [None]
         return 0, json.dumps({key: data[key] for key in fields})
+
+    def test_invalid_element_requires_new_read(self):
+        for field, method in (("labels", "labels"), ("comments", "issue_comments")):
+            with self.subTest(field=field):
+                self.views.clear()
+                client = self.connect()
+                self.invalid_field = field
+                with self.assertRaises((lead_io.GhError, KeyError, AttributeError)):
+                    getattr(client, method)(793)
+                self.invalid_field = None
+                self.assertEqual(client.issue_body(793), "old-body")
+                self.assertEqual(self.views, ["793", "793"])
+
+    def test_invalid_element_preserves_last_offline_copy(self):
+        for field, method in (("labels", "labels"), ("comments", "issue_comments")):
+            with self.subTest(field=field):
+                box = self.box()
+                self.seed("793")
+                self.fault = self.invalid_field = None
+                self.assertEqual(self.connect(box).issue_body(793), "old-body")
+                self.issues["793"]["body"] = "invalid-copy"
+                self.invalid_field = field
+                with self.assertRaises((lead_io.GhError, KeyError, AttributeError)):
+                    getattr(self.connect(box), method)(793)
+                self.fault = "HTTP 502"
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(self.connect(box).issue_body(793), "old-body")
 
     def test_comment_records_share_issue_read(self):
         for box in (None, self.box()):
