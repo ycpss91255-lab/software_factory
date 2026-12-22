@@ -202,6 +202,28 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual(client.labels(794), ["bug"])
                 self.assertEqual(self.views, ["793"])
 
+    def test_write_with_lost_reply_requires_new_read(self):
+        def forge(cmd, env=None, stdin=None):
+            rc, out = self.run_gh(cmd, env, stdin)
+            if cmd[1:3] in (["issue", "comment"], ["issue", "edit"]):
+                return 1, "connection reset by peer"
+            return rc, out
+
+        writes = (("comment", "done", ["bug"], ["note", "done"]),
+                  ("add_label", "docs", ["bug", "docs"], ["note"]),
+                  ("remove_label", "bug", [], ["note"]))
+        for write, value, labels, comments in writes:
+            with self.subTest(write=write):
+                self.seed("793")
+                self.views.clear()
+                client = lead_io.LeadIO("org/repo", "lead", run=forge)
+                self.assertEqual(client.labels(793), ["bug"])
+                with self.assertRaises(lead_io.GhError):
+                    getattr(client, write)(793, value)
+                self.assertEqual(client.labels(793), labels)
+                self.assertEqual(client.issue_comments(793), comments)
+                self.assertEqual(self.views, ["793", "793"])
+
     def test_failed_reload_is_not_reused(self):
         client = self.connect()
         self.assertEqual(client.labels(793), ["bug"])
