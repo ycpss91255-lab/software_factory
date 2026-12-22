@@ -117,6 +117,25 @@ class ReopenedWriterStashTest(StashFixture):
         self.assertEqual(self.states, [""] * 4, result)
         self.assert_restored(self.seen[-1])
         self.assertEqual(result["review"], "pass", result)
+class SameFileStashTest(StashFixture):
+    def build_repo(self, root):
+        super().build_repo(root)
+        extra = "class Extra(unittest.TestCase):\n    def test_extra(self): self.assertTrue(True)\n"
+        (root / "test_x.py").write_text(OLD_TEST + "\n" * 8 + extra)
+        self.git("commit", "-qm", "extra", "--", "test_x.py")
+
+    def change(self):
+        super().change()
+        path = self.root / "test_x.py"
+        path.write_text(path.read_text().replace("assertTrue(True)", "assertTrue(bool(questions))"))
+
+    def test_edits_to_different_lines_of_a_test_file_both_survive_the_restore(self):
+        result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assert_restored(self.seen[0])
+        self.assertIn("assertTrue(bool(questions))", self.seen[0]["test_x.py"])
+        self.assertEqual(result["review"], "pass", result)
 
 if __name__ == "__main__":
     unittest.main()
