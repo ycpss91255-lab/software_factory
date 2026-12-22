@@ -10,6 +10,25 @@ def setUpModule():
 
 
 class PauseTest(Env):
+    def test_rejected_pause_leaves_records_unchanged(self):
+        self.enqueue()
+        self.listed()
+        for args in (("--issue", "77", "--reason", "查無議題"),
+                     ("--issue", "8", "--reason", "  "),
+                     ("--queue", "--reason", " ", "--basis", "#863"),
+                     ("--queue", "--reason", "等待核對"),
+                     ("--queue", "--reason", "等待核對", "--basis", " ")):
+            with self.subTest(args=args):
+                try:
+                    rc, out, err = self.call("pause", *args, "--state", self.state)
+                except SystemExit as exc:
+                    rc = exc.code
+                self.assertNotEqual(rc, 0)
+                self.listed()
+                plan = self.command("expand", "--dry-run")["expand"]
+                self.assertEqual(plan["ready"], [8])
+                self.assertEqual(plan["deferred"] + plan["skipped"], [])
+
     def single(self):
         rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                                  "--ws", self.ws, "--cwd", self.tmp, "--state", self.state)
