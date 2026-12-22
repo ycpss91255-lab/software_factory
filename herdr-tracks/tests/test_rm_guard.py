@@ -43,6 +43,14 @@ class RmGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.decision(command, "allow")
 
+    def test_missing_outside_leaf_does_not_interrupt_target_checks(self):
+        self.decision("rm -f missing", "allow")
+
+    def test_missing_outside_leaf_before_inside_target(self):
+        reason = self.decision("rm -f missing repo/protected", "ask")["permissionDecisionReason"]
+        self.assertIn("protected", reason)
+        self.assertIn(str(self.tree), reason)
+
     def test_ask_for_any_target_inside(self):
         (self.root / "alias").symlink_to(self.tree, target_is_directory=True)
         (self.root / "sub").mkdir()
