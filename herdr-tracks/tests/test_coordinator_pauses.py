@@ -10,6 +10,33 @@ def setUpModule():
 
 
 class PauseTest(Env):
+    def test_stop_tracks_queue_and_issue_pauses_independently(self):
+        from unittest.mock import patch
+        from test_coordinator_stop_hook import coordinator_stop
+
+        def stop():
+            event = json.dumps({"hook_event_name": "Stop", "session_name": "coord-main"})
+            with patch("coordinator._default_gh", return_value=self.gh), patch("expand.capacity", self.resources):
+                code, out, err = coordinator_stop.decide(event, ["--state", self.state])
+            self.assertEqual((code, err), (0, ""))
+            return json.loads(out)["reason"] if out else ""
+
+        self.enqueue("8,9")
+        self.assertIn("#8", stop())
+        self.command("pause", "--issue", "8", "--reason", "等審查", "--basis", "#863")
+        self.assertNotIn("#8", stop())
+        self.assertIn("#9", stop())
+        self.command("pause", "--queue", "--reason", "等資源", "--basis", "#842")
+        self.listed("等審查", "等資源")
+        self.assertEqual(stop(), "")
+        self.command("resume", "--queue")
+        self.listed("等審查")
+        self.assertIn("#9", stop())
+        self.assertNotIn("#8", stop())
+        self.command("resume", "--issue", "8")
+        self.listed()
+        self.assertIn("#8", stop())
+
     def test_rejected_pause_leaves_records_unchanged(self):
         self.enqueue()
         self.listed()
