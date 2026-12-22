@@ -114,6 +114,29 @@ class DispatchPaneBusyTest(unittest.TestCase):
 
 
 class DrivePaneBusyTest(unittest.TestCase):
+    def test_exhausted_busy_error_lists_foreground_processes(self):
+        class OccupiedPane(BusyHerdr):
+            def __call__(self, *args, check=True):
+                if args[:2] == ("pane", "process-info"):
+                    return {"result": {"process_info": {
+                        "shell_pid": 10,
+                        "foreground_processes": [
+                            {"pid": 10, "name": "fish"},
+                            {"pid": 11, "name": "log-writer"},
+                            {"pid": 12, "name": "sync-helper"},
+                        ],
+                    }}}
+                return super().__call__(*args, check=check)
+
+        fake = OccupiedPane([BUSY] * 50)
+        with self.assertRaises(RuntimeError) as cm:
+            run_ensure(fake)
+        self.assertEqual(fake.starts(), hd.START_ATTEMPTS)
+        message = str(cm.exception)
+        self.assertEqual(hd.herdr_code(message), BUSY)
+        for name in ("log-writer", "sync-helper"):
+            self.assertIn(name, message)
+
     def test_new_split_pane_briefly_busy_still_starts(self):
         fake = BusyHerdr([BUSY, BUSY])
         run_ensure(fake)
