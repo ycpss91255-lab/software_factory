@@ -1,4 +1,6 @@
+import fcntl
 import json
+from pathlib import Path
 import subprocess
 import unittest
 from unittest import mock
@@ -42,3 +44,33 @@ class DispatchProgramTest(Env):
         self.assertEqual(shell.count("lead_run.py"), 1)
         for token in ("HERDR_TRACKS_CONFIG=" + self.cfg, "python3 -I", "--issue 7", "--slug demo"):
             self.assertIn(token, shell)
+
+    def test_refresh_checks_live_lock_without_creating_or_releasing_it(self):
+        for case in ("held", "released", "missing", "legacy"):
+            with self.subTest(case=case):
+                calls = self.dispatch_program()
+                self.assertTrue(any("lead_run.py" in c[-1] for c in calls if c[:2] == ("pane", "run")))
+                lock = Path(self.tmp, "p_ws", ".box", "lead-7.lock")
+                agents = []
+                lock.unlink(missing_ok=True)
+                if case == "held":
+                    owner = self.enterContext(lock.open("w"))
+                    fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                elif case == "released":
+                    lock.touch()
+                else:
+                    if case == "legacy":
+                        agents.append(dict(name="i7-claude-lead", agent_status="working"))
+
+                def run(argv):
+                    return 0, json.dumps({"result": {"agents": agents}})
+
+                rc, out = cli(["status", "--refresh", "--state", self.state, "--ws", self.tmp + "/p_ws"],
+                              run=run, forge=lambda *a, **kw: {"kind": None})
+                self.assertEqual(rc, 0, out)
+                if case == "held":
+                    with lock.open() as probe, self.assertRaises(BlockingIOError):
+                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    owner.close()
+                self.assertEqual(lock.exists(), case in ("held", "released"))
+                self.assertIn("進行中" if case in ("held", "legacy") else "疑似異常", out)
