@@ -60,3 +60,32 @@ class UsageRoundsTest(unittest.TestCase):
         self.assertEqual((row["sessions"], row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
                          (1, 1, 7, 5, 3))
         self.assertEqual(data["total"]["tokens"], 15)
+
+    def codex(self, sid, ws, issue, totals):
+        folder = self.fixture.home / ".codex/sessions/2026/12/22"
+        folder.mkdir(parents=True, exist_ok=True)
+        cwd = ws / "worktree" / str(issue) / "demo"
+        cwd.mkdir(parents=True, exist_ok=True)
+        stamp = "2026-12-22T01:00:00Z"
+        message = f"private-dialog {ws}/.box/sf-i{issue}-builder.task.md"
+        lines = [json.dumps(dict(type="session_meta", timestamp=stamp, payload=dict(id=sid, cwd=str(cwd)))),
+                 json.dumps(dict(type="event_msg", timestamp=stamp,
+                                 payload=dict(type="user_message", message=message)))]
+        for fresh, cached, output in totals:
+            total = dict(input_tokens=fresh + cached, cached_input_tokens=cached, output_tokens=output,
+                         total_tokens=fresh + cached + output)
+            lines += [json.dumps(dict(type="event_msg", timestamp=stamp,
+                                      payload=dict(type="token_count", info=dict(total_token_usage=total)))),
+                      "{invalid"]
+        (folder / f"rollout-{sid}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (folder / "rollout-empty.jsonl").touch()
+
+    def test_codex_damage_repeats_and_other_sources_are_ignored(self):
+        self.codex("own", self.ws, 39, [(15, 5, 3), (15, 5, 3), (40, 10, 8)])
+        self.codex("near", self.ws, 395, [(100, 0, 1)])
+        self.codex("foreign", self.fixture.home / "other_ws", 39, [(1000, 0, 1)])
+        data = self.fixture.report("--issue", "39")
+        row = data["roles"]["builder"]
+        self.assertEqual((row["sessions"], row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
+                         (1, 2, 40, 10, 8))
+        self.assertEqual(data["total"]["tokens"], 58)
