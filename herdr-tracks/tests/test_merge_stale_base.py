@@ -2,13 +2,46 @@ import json
 import unittest
 
 import _paths
+import lead_io
 import lead_run
 import test_lead_run as fixtures
-from test_merge_binding import BIND, SHA, merges, view
-from test_merge_conflict_queue import status, team
+from test_merge_binding import BIND, SHA, io_for, merges, view
+from test_merge_conflict_queue import status, team, with_graphql
 
 
 class CurrentBaseTest(unittest.TestCase):
+    def test_queue_without_verified_checks_requires_current_base(self):
+        required = "required_status_checks"
+        for rc, rules in [
+            (0, []),
+            (1, "HTTP 503"),
+            (0, [{"type": required}]),
+            (0, [{"type": required, "parameters": {}}]),
+            (0, [{"type": required, "parameters": {required: []}}]),
+            (0, [{"type": required, "parameters": {required: [{"context": "full-suite"}]}}]),
+        ]:
+            for behind in (0, 250):
+                with self.subTest(rules=rules, behind=behind):
+                    io, run, enqueued = with_graphql(io_for([view(), view(state="MERGED")]),
+                                                      [status(), status(state="MERGED")])
+                    io.merge_guard = True
+                    run.on("gh", "api", "repos/org/repo/rules/branches/agent",
+                           rc=rc, out=rules if rc else json.dumps(rules))
+                    run.on("gh", "api", f"repos/org/repo/compare/agent...{SHA}",
+                           out=json.dumps(dict(behind_by=behind, ahead_by=41)))
+                    if not behind:
+                        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+                        self.assertEqual(len(merges(run)), 1)
+                        continue
+                    with self.assertRaises(lead_io.StaleBaseError) as caught:
+                        io.merge(7, BIND)
+                    self.assertEqual(merges(run), [])
+                    self.assertEqual(enqueued, [])
+                    self.assertEqual(caught.exception.base, "agent")
+                    self.assertRegex(str(caught.exception), r"(?i)queue|佇列")
+                    self.assertRegex(str(caught.exception), r"測試|檢查")
+                    self.assertIn("同步", str(caught.exception))
+
     def run_merge(self, behind, queue=False):
         io, run, fixes, comments = team([view(), view(state="MERGED")],
                                         [status(queue=queue), status(state="MERGED", queue=queue)])
