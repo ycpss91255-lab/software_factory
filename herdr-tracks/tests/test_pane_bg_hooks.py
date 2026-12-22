@@ -8,8 +8,8 @@ import time
 import unittest
 from pathlib import Path
 
-from test_shell_ready import SlowShellHerdr, drive_args, run_ensure
-from test_start_pane_busy import BUSY, BusyHerdr, dispatch
+from test_shell_ready import SlowShellHerdr
+from test_start_pane_busy import BUSY, NewPaneHerdr, dispatch_lead, start_worker
 
 
 HOOKS = """
@@ -26,11 +26,11 @@ end
 
 
 def commands(worker):
-    fake = BusyHerdr([BUSY])
+    fake = NewPaneHerdr([BUSY])
     if worker:
-        run_ensure(fake, drive_args(cwd="."))
+        start_worker(fake)
     else:
-        dispatch(fake)
+        dispatch_lead(fake)
     return [line for _, line in fake.typed]
 
 

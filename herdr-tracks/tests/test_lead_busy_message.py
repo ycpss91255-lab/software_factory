@@ -2,10 +2,10 @@ import unittest
 
 import _paths  # noqa: F401
 import herdr_drive as hd  # noqa: E402
-from test_start_pane_busy import BUSY, BusyHerdr, dispatch, launch  # noqa: E402
+from test_start_pane_busy import BUSY, NewPaneHerdr, dispatch_lead, start_lead  # noqa: E402
 
 
-class OccupiedPane(BusyHerdr):
+class OccupiedPane(NewPaneHerdr):
     def __call__(self, *args, check=True):
         if args[:2] == ("pane", "process-info"):
             return {"result": {"process_info": {
@@ -21,7 +21,7 @@ class OccupiedPane(BusyHerdr):
 
 class LeadBusyMessageTest(unittest.TestCase):
     def test_exhausted_lead_start_lists_foreground_processes(self):
-        for path, start in (("launch", launch), ("dispatch", dispatch)):
+        for path, start in (("launch", start_lead), ("dispatch", dispatch_lead)):
             with self.subTest(path=path):
                 fake = OccupiedPane([BUSY] * 50)
                 with self.assertRaises(RuntimeError) as cm:
