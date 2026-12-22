@@ -66,3 +66,22 @@ class OfflineLead(unittest.TestCase):
         data = [json.loads(p.read_text()) for p in self.pending()]
         for marker in ("red-stage", "review-stage"):
             self.assertTrue(any(marker in str(row) and "788" in str(row) for row in data))
+
+    def test_recovery_preserves_order_without_duplicates(self):
+        def lost_reply(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "comment"] and not self.sent:
+                self.sent.append(stdin)
+                return 1, "connection reset by peer"
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=lost_reply, box=str(self.box))
+        for marker in ("stage-a", "stage-b", "stage-c"):
+            with contextlib.suppress(lead_io.GhError):
+                client.comment(788, marker)
+        self.online = True
+        self.connect().comment(788, "stage-d")
+        self.connect().comment(788, "stage-e")
+        self.assertEqual(len(self.sent), 5, self.sent)
+        for body, stage in zip(self.sent, "abcde"):
+            self.assertIn("stage-" + stage, body)
+        self.assertFalse(self.pending())
