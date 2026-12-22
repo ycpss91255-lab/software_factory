@@ -7,6 +7,16 @@ from test_resources import FakeRun, probe_out
 
 
 class RemoteCapacityTest(unittest.TestCase):
+    def test_invalid_flag_cannot_receive_estimated_slots(self):
+        host = dict(name="one", ssh_target="one.invalid", test_host=0)
+        cfg = {"resources": {"hosts": [host]}}
+        try:
+            cap = expand.capacity(cfg, cores=1, mem_total=None,
+                                  collect=lambda c: resources.collect(c, run=FakeRun({})))
+        except resources.ConfigError:
+            return
+        self.assertEqual(cap["slots"], 0)
+
     def test_recompute_joint_limit(self):
         hosts = [dict(name=name, ssh_target=name + ".invalid") for name in ("one", "two", "other")]
         cfg = {"resources": dict(hosts=hosts, per_job_cores=2, per_job_mem_mb=4096,
