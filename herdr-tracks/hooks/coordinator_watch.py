@@ -61,9 +61,11 @@ class Shell:
     def tokens(self, end=""):
         items = []
         documents = []
+        cases = []
         while self.pos < len(self.text):
             ch = self.text[self.pos]
-            if ch == end:
+            pattern = cases and cases[-1] == "pattern"
+            if ch == end and not pattern:
                 self.pos += 1
                 return items
             if ch == "#":
@@ -77,6 +79,17 @@ class Shell:
             match = OPERATORS.match(self.text, self.pos)
             if not match:
                 token = self.word()
+                head = not items or items[-1][0] in SEPARATORS
+                if token[0] == "case" and head and not pattern:
+                    cases.append("subject")
+                elif cases and cases[-1] == "subject":
+                    cases[-1] = "in"
+                elif cases and cases[-1] == "in" and token[0] == "in":
+                    cases[-1] = "pattern"
+                elif cases and token[0] == "esac" and head:
+                    cases.pop()
+                elif pattern:
+                    continue
                 if re.fullmatch(r"[0-9]+", token[0]) and self.text.startswith(("<", ">"), self.pos):
                     continue
                 if token[0] != "\\\n":
@@ -84,6 +97,14 @@ class Shell:
                 continue
             op = match.group()
             self.pos = match.end()
+            if pattern and op in ("(", "|"):
+                continue
+            if pattern and op == ")":
+                cases[-1] = "body"
+                items.append((";", ";", []))
+                continue
+            if cases and op == ";" and items and items[-1][0] == ";":
+                cases[-1] = "pattern"
             if op == ")":
                 raise ValueError(op)
             if op == "(":
@@ -120,10 +141,10 @@ def jobs(tokens):
         raw = token[0]
         if raw == "\n" and job and job[-1][0] in ("|", "|&", "&&", "||"):
             continue
-        if head and raw in ("for", "while", "until", "{", "if"):
-            stack.append((job, raw, {"{": "}", "if": "fi"}.get(raw, "done")))
+        if head and raw in ("for", "while", "until", "{", "if", "case"):
+            stack.append((job, raw, {"{": "}", "if": "fi", "case": "esac"}.get(raw, "done")))
             job = []
-            head = raw != "for"
+            head = raw not in ("for", "case")
             continue
         if head and stack and raw == stack[-1][2]:
             body = job
