@@ -1,0 +1,68 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import _paths  # noqa: F401
+import lead
+import lead_io
+import lead_run
+
+
+class OfflineLead(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.box = Path(tmp.name)
+        self.online = False
+        self.sent = []
+        self.waits = []
+        self.client = self.connect()
+
+    def connect(self):
+        return lead_io.LeadIO("org/repo", "lead", run=self.gh, box=str(self.box),
+                              sleep=self.waits.append)
+
+    def gh(self, cmd, env=None, stdin=None):
+        op = cmd[1:3]
+        if op == ["auth", "token"]:
+            return 0, "fake-token"
+        if op == ["api", "user"]:
+            return 0, "lead"
+        if not self.online:
+            return 1, "API rate limit exceeded"
+        if op == ["issue", "comment"]:
+            self.sent.append(stdin)
+            return 0, f"https://example.org/issues/788#issuecomment-{len(self.sent)}"
+        if op == ["issue", "view"] and "comments" in cmd:
+            if cmd[-1] == "[.comments[].body]":
+                return 0, json.dumps(self.sent)
+            records = [{"body": body, "author": "lead"} for body in self.sent]
+            return 0, json.dumps(records if "--jq" in cmd else {"comments": records})
+        if op == ["issue", "edit"]:
+            self.sent.append(cmd[cmd.index("--add-label") + 1])
+            return 0, ""
+        return 0, "[]"
+
+    def pending(self):
+        return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
+
+    def test_offline_records_allow_local_work(self):
+        steps = []
+
+        def work():
+            self.client.comment(788, "red-stage")
+            steps.append("green")
+            self.client.add_label(788, "review-stage")
+            steps.append("review")
+            return {"status": "ok"}
+
+        result = lead._guarded(788, self.client, work)
+        self.assertEqual(steps, ["green", "review"])
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(self.pending()), 2)
+        data = [json.loads(p.read_text()) for p in self.pending()]
+        for marker in ("red-stage", "review-stage"):
+            self.assertTrue(any(marker in str(row) and "788" in str(row) for row in data))
