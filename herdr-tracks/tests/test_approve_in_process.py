@@ -5,6 +5,7 @@ from pathlib import Path
 import _paths
 import lead_run
 import test_lead_run as tlr
+from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
 from test_tester_approvals import RUN_SCREEN
 
@@ -92,6 +93,19 @@ class ApprovalTest(unittest.TestCase):
                                                  ("i7-codex-review-standards", "y")])
 
 
+class ClaudeScreens(Screens):
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        pending = self.prompts.get(name.split("-", 2)[2])
+        path = pending[0] if pending else None
+        rc, out = super().drive(argv)
+        if rc != 3:
+            return rc, out
+        screen = CLAUDE_READ_SCREEN.format(path=path)
+        next(a for a in self.agents if a["name"] == name)["screen"] = screen
+        return rc, json.dumps(dict(json.loads(out), screen=screen))
+
+
 class BoundaryTest(unittest.TestCase):
     scenario = ApprovalTest.scenario
 
@@ -122,3 +136,14 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(stop.exception.reason, "blocked")
         self.assertIn("$ git status", stop.exception.detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
+
+    def test_claude_reviewer_is_approved_once_with_its_own_key_and_logged_as_reviewer(self):
+        tmp = _paths.tmpdir()
+        path = str(Path(tmp, "p_ws", "src", "README.md"))
+        self.screen = ClaudeScreens({"review-spec": [path]})
+        runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen)[0]
+        ApprovalTest.completed(self, runner)
+        self.assertEqual(self.screen.keys, [("i7-claude-review-spec", "4")])
+        entries = [json.loads(line) for line in Path(tmp, "box", "approvals-7.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["action"], e["role"], e["type"]) for e in entries],
+                         [("approved", "reviewer", "read_outside")])
