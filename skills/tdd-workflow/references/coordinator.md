@@ -29,7 +29,7 @@ Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `c
 - **循環相依：** 排隊中的 issue 互相 Blocked by（關係或內文皆算，含多於兩個的環）時一個都不派，原因 `cycle`，由 owner 在 GitHub 解除其中一條；其他 issue 照常展開。
 - **預估改動檔案：** 只取 issue 標題與內文中的路徑字樣（例如 `use/coordinator.py`，字面比對，不解讀內文；這是 `expand` 唯一讀內文的地方）；與進行中（或本次已選）的 issue 重疊（路徑相同或一方是另一方的結尾）→ `file_overlap`；抓不到任何路徑視為不衝突，合併時以 merge 解衝突。
 - **資源（#80 的 `use/resources.py`）：** 直接呼叫 `resources.collect(cfg)`（本機加設定檔 `[machine]`、`[[resources.hosts]]` 的主機）。**名額只算派工所在的主機**（本機）：dispatch 目前只派到本機（`dispatch` 暫不支援 `--machine`，#497），其他主機只在 `capacity.hosts` 列出准入結果，名額為 0，直到 dispatch 能指定主機。`recommended_parallel` 依 #80 以目前可用的核心與記憶體計算，已反映執行中的團隊，所以 `can_admit(host, cfg, running=0)` 只當過載閘門（連不上、過載就不准入），准入時名額 = `recommended_parallel`，**不再減去進行中的 issue 數**（避免扣兩次）。結果在 `capacity.slots`。只有 `resources` 匯入失敗或 `collect` 失敗才退回本機估算 `min(總核心數 // 2, 總記憶體 // 4 GiB)`（至少 1）；這是總量，所以要再減進行中數（`source: estimate`）。名額用完 → `capacity`。
-- **Stop hook（`hooks/coordinator_stop.py`，範本）：** 安裝在 coordinator session，`expand` 仍會派工時不允許停下等待，訊息指向 `expand`；安裝見 `hooks.md`。
+- **Stop hook（`hooks/coordinator_stop.py`）** 由 init 自動安裝，只對 coordinator session 生效。仍有可派工的 issue 時，第一次停止會被擋下並提示執行 `expand`。詳見 `hooks.md`。
 - **`--warn-panes` 只警告、不阻擋：** `team_layout` 的 pane 數警示門檻只印警告並照常建立，不得以此為由延後派工或減少同時進行的 issue；真正的上限只有上面的資源名額。
 
 ## 狀態表
