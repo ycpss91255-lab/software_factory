@@ -97,6 +97,15 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(self.io._gh("pr", "checks", "7", check=False), (0, "ok"))
         self.assertEqual(len(self.calls), 2)
 
+    def test_failed_check_named_rate_limit_tests_is_not_retried(self):
+        output = json.dumps([{"name": "rate limit tests", "bucket": "fail"}])
+        self.errors = [output]
+        result = self.io._gh("pr", "checks", "7", "-R", "org/repo", "--required",
+                             "--json", "name,bucket", check=False)
+        self.assertEqual(result, (1, output))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.waits, [])
+
     def test_decide_auth_rate_limited(self):
         pending = ["gh: secondary rate limit"]
 
