@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -1038,6 +1039,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     notes = _flush_notifications(t)
     t.save(a.state)
     print(t.render(), end="")
+    boxes = {_team_box(a, row) for row in t.rows.values()} or {_team_box(a)}
+    for box in sorted(filter(None, boxes)):
+        pending = sorted((Path(box) / "outbox").glob("*/*.json"), key=lambda p: p.name)
+        if pending:
+            oldest = pending[0].stem.split("-")[0]
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(oldest) / 1e9)) if oldest.isdigit() else "未知"
+            print(f"outbox：{len(pending)} 筆，最早建立於 {stamp}")
     for m in notes:
         print(m)
     return 0
