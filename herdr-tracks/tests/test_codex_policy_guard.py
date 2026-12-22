@@ -7,6 +7,13 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def test_writer_cannot_touch_implementation(self):
+        command = "touch herdr-tracks/use/herdr_drive.py"
+        self.assertAllowed(self.guard(command, "builder"))
+        self.assertAllowed(self.guard("touch herdr-tracks/tests/test_codex_policy_guard.py", "test_writer"))
+        result = self.guard(command, "test_writer")
+        self.assertEqual(result.returncode, 2, result.stdout)
+
     def test_comment_requires_matching_repo(self):
         prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue comment 790 "
         for flag in ("-R ", "--repo="):
