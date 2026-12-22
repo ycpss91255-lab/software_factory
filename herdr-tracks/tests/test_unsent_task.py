@@ -59,6 +59,15 @@ class DelayedDrive(ClaudeDrive):
 
 
 class UnsentTaskTest(unittest.TestCase):
+    def test_retry_current_draft_when_agent_reports_done(self):
+        d = ClaudeDrive()
+        d.activity = "done"
+        d.retry_starts = True
+        code, data = d.run("claude")
+        self.assertEqual((code, data["status"], data.get("agent_status")),
+                         (5, "running", "working"))
+        self.assertEqual(d.state()["hash"], d.new)
+
     def test_retry_waits_for_delayed_start(self):
         d = DelayedDrive()
         code, data = d.run("claude")
