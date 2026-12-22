@@ -10,6 +10,46 @@ import report  # noqa: E402
 
 SECRET = "tok-SECRET-123"
 REPO = "org/repo"
+ISSUE_QUERIES = {"body": ".body", "labels": "[.labels[].name]",
+                 "comments": "[.comments[] | {author: .author.login, body: .body, url: .url}]"}
+
+
+def combined_fields(cmd):
+    if cmd[1:3] != ["issue", "view"] or "--json" not in cmd:
+        return []
+    fields = cmd[cmd.index("--json") + 1].split(",")
+    return fields if len(fields) > 1 else []
+
+
+def _raw_field(field, out):
+    if field not in ("labels", "comments"):
+        return out
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return []
+    if not isinstance(rows, list):
+        return rows
+    if field == "labels":
+        return [{"name": row} for row in rows if isinstance(row, str)]
+    rows = [{"author": "", "body": row} if isinstance(row, str) else row for row in rows]
+    return [dict(row, author={"login": row.get("author") or ""}) for row in rows]
+
+
+def issue_views(run):
+    def forge(cmd, env=None, **kw):
+        fields = combined_fields(cmd)
+        if not fields:
+            return run(cmd, env, **kw)
+        view = {}
+        for field in fields:
+            single = [*cmd[:cmd.index("--json") + 1], field, "--jq", ISSUE_QUERIES.get(field, f".{field}")]
+            rc, out = run(single, env, **kw)
+            if rc:
+                return rc, out
+            view[field] = _raw_field(field, out)
+        return 0, json.dumps(view)
+    return forge
 
 
 class FakeRun:
@@ -23,6 +63,9 @@ class FakeRun:
 
     def __call__(self, cmd, env=None, stdin=None):
         self.calls.append((list(cmd), (env or {}).get("GH_TOKEN")))
+        return issue_views(self.reply)(cmd)
+
+    def reply(self, cmd, env=None):
         if cmd[:3] == ["gh", "auth", "token"]:
             return (0, self.token) if cmd[-1] == self.user else (1, "no such account")
         if cmd[:2] == ["gh", "api"] and cmd[2] == "user":

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -264,6 +265,48 @@ def check_pr(text):
     return errs + _privacy(text)
 
 
+COMMENT_KINDS = ("handoff", "review", "decision")
+COMMENT_EVIDENCE = re.compile(
+    r"(?<![\w+.-])https://[\w-]+(?:\.[\w-]+)*"
+    r"|(?<![a-zA-Z0-9_])[0-9a-fA-F]{40}(?![a-zA-Z0-9_])"
+)
+FILE_EVIDENCE = re.compile(r"`([^`:\r\n]+):[1-9][0-9]*`")
+FILLERS = ("大家好", "各位好", "您好", "你好", "感謝", "謝謝", "辛苦了", "希望對你有幫助",
+           "希望對您有幫助", "如有任何問題", "請隨時", "總結來說", "綜上所述")
+
+
+def _has_file_evidence(prose):
+    cwd = Path.cwd()
+    root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), None)
+    if root is None:
+        return False
+    for name in FILE_EVIDENCE.findall(prose):
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or not ("/" in name or path.suffix):
+            continue
+        try:
+            target = (root / path).resolve(strict=True)
+            if target.is_relative_to(root) and target.is_file():
+                return True
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return False
+
+
+def check_comment(text, kind):
+    errors = _privacy(text)
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    if not first.startswith("結論："):
+        errors.append(f"{kind} 第一個非空白行須以「結論：」開頭")
+    prose = re.sub(r"^[ \t]*```json[ \t]*\r?\n.*?^[ \t]*```[ \t]*\r?$", "", text, flags=re.M | re.S)
+    prose = re.sub(r"^\[decision:.*?\]$", "", prose, flags=re.M).strip()
+    if any(phrase in prose for phrase in FILLERS):
+        errors.append("請刪除開場白、客套或重複摘要")
+    if not COMMENT_EVIDENCE.search(prose) and not _has_file_evidence(prose):
+        errors.append("請附 HTTPS 連結、庫內的 `檔案路徑:行號` 或 40 碼完整 SHA")
+    return errors
+
+
 def _example(mode):
     name = "issue.md" if mode == "issue" else "pr.md"
     try:
@@ -275,7 +318,7 @@ def _example(mode):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=("issue", "pr"))
+    ap.add_argument("mode", choices=("issue", "pr", *COMMENT_KINDS))
     ap.add_argument("file")
     ap.add_argument("--kind", default="feature", choices=KINDS)
     ap.add_argument("--issue", type=int, help="既有 issue 的編號（mode 為 issue）：小於 issue_lint_since 就豁免；建立前沒有編號就不要給")
@@ -300,12 +343,17 @@ def main(argv=None):
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
     labels = [x.strip() for x in a.labels.split(",") if x.strip()]
-    errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
+    if a.mode in COMMENT_KINDS:
+        errs = check_comment(text, a.mode)
+    else:
+        errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")
     for e in errs:
         print(f"    - {e}")
+    if a.mode in COMMENT_KINDS:
+        return 1
     print("\n範例（.agents/skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
     print(_example(a.mode))
     return 1

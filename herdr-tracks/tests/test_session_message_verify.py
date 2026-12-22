@@ -5,6 +5,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
+from test_lead_io import issue_views
 from test_session_message import BASE_CFG, CMT, _paths, session_message
 from test_ws_code_names import configure_code
 import lead_io
@@ -95,9 +96,11 @@ class VerifyTest(unittest.TestCase):
                     return 0, json.dumps([record])
                 if fields == "labels":
                     return 0, json.dumps(["needs-info"])
+                if fields == "body":
+                    return 0, "內文"
             self.fail(f"非預期的 forge 命令：{command!r}")
 
-        with patch.object(lead_io, "_default_run", side_effect=run):
+        with patch.object(lead_io, "_default_run", side_effect=issue_views(run)):
             self.assertEqual(self.verify(f"needs-info #7 {CMT}", real_reader=True), 0)
 
     def test_rejects_malformed_line(self):

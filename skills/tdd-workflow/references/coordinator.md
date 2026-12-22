@@ -9,7 +9,7 @@
 持續監看派工只用下列指令（#731）。在工作區根目錄以 Monitor 單獨執行，`--state` 沿用派工時的檔案。init 安裝的 PreToolUse hook 也檢查背景 Bash，不得自行寫監看迴圈或串接其他指令。
 
 ```sh
-python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/state.json --ws .
+python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/coord/state.json --ws .
 ```
 
 每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一提醒未解除時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
@@ -29,7 +29,7 @@ Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `c
 - **循環相依：** 排隊中的 issue 互相 Blocked by（關係或內文皆算，含多於兩個的環）時一個都不派，原因 `cycle`，由 owner 在 GitHub 解除其中一條；其他 issue 照常展開。
 - **預估改動檔案：** 只取 issue 標題與內文中的路徑字樣（例如 `use/coordinator.py`，字面比對，不解讀內文；這是 `expand` 唯一讀內文的地方）；與進行中（或本次已選）的 issue 重疊（路徑相同或一方是另一方的結尾）→ `file_overlap`；抓不到任何路徑視為不衝突，合併時以 merge 解衝突。
 - **資源（#80 的 `use/resources.py`）：** 直接呼叫 `resources.collect(cfg)`（本機加設定檔 `[machine]`、`[[resources.hosts]]` 的主機）。**名額只算派工所在的主機**（本機）：dispatch 目前只派到本機（`dispatch` 暫不支援 `--machine`，#497），其他主機只在 `capacity.hosts` 列出准入結果，名額為 0，直到 dispatch 能指定主機。`recommended_parallel` 依 #80 以目前可用的核心與記憶體計算，已反映執行中的團隊，所以 `can_admit(host, cfg, running=0)` 只當過載閘門（連不上、過載就不准入），准入時名額 = `recommended_parallel`，**不再減去進行中的 issue 數**（避免扣兩次）。結果在 `capacity.slots`。只有 `resources` 匯入失敗或 `collect` 失敗才退回本機估算 `min(總核心數 // 2, 總記憶體 // 4 GiB)`（至少 1）；這是總量，所以要再減進行中數（`source: estimate`）。名額用完 → `capacity`。
-- **Stop hook（`hooks/coordinator_stop.py`，範本）：** 安裝在 coordinator session，`expand` 仍會派工時不允許停下等待，訊息指向 `expand`；安裝見 `hooks.md`。
+- **Stop hook（`hooks/coordinator_stop.py`）** 由 init 自動安裝，只對 coordinator session 生效。仍有可派工的 issue 時，第一次停止會被擋下並提示執行 `expand`。詳見 `hooks.md`。
 - **`--warn-panes` 只警告、不阻擋：** `team_layout` 的 pane 數警示門檻只印警告並照常建立，不得以此為由延後派工或減少同時進行的 issue；真正的上限只有上面的資源名額。
 
 ## 狀態表
@@ -73,7 +73,7 @@ coordinator 不讀 issue 內文與 PR diff；測試以原始碼掃描與假層�
 ## 命令列入口（#164）
 狀態表存成 JSON 檔（`--state`），每次呼叫讀取、更新、原子寫回；只含狀態、連結與待通知清單，不含 token 與內文。
 
-`--state` 請放在非 git 資料夾（建議 `<ws>/.box/state.json`）：放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
+首次派工前在工作區執行 `mkdir -p .box/coord`。`dispatch`、`expand`、`watch` 與 `status` 的 `--state` 請與 Stop hook 共用 `<ws>/.box/coord/state.json`。放在 `src` 或 worktree 內會弄髒它們，`dispatch` 偵測到時會在標準錯誤警告（只警告，不阻擋，#214）。
 
 `dispatch`（單一 `--issue` 與批次 `--issues`）暫不支援 `--machine`：lead 只會在本機啟動，帶 `--machine` 以結束碼 1 拒絕，不啟動、不呼叫 herdr、不寫狀態表與佇列（#497）。`status --refresh`、`watch`、`sweep` 的 `--machine` 不變。
 
@@ -112,7 +112,7 @@ herdr 的狀態文字與更新時間不夠：agent 停在核准提示時 herdr �
 ## 長時間看板（#324）
 `coordinator.py dashboard` 在一個 herdr pane 內長時間運行，每 `--interval` 秒（預設 30）刷新一次，同時看到所有 issue team：
 
-- **啟動：** 開一個新的 herdr pane（例如 coordinator 旁邊），執行上面「命令列入口」的 `dashboard` 指令；`--state` 與 `status` 用同一個檔（建議 `<ws>/.box/state.json`）。`--coordinator` 已不使用（#368、#371：看板不通知 coordinator），保留只為相容。`--config` 同時用來讀 forge（沒給就用派工時記在狀態表的設定檔）。Ctrl-C 結束；`--once` 只刷新一次。
+- **啟動：** 開一個新的 herdr pane（例如 coordinator 旁邊），執行上面「命令列入口」的 `dashboard` 指令；`--state` 與 `status` 用同一個檔（建議 `<ws>/.box/coord/state.json`）。`--coordinator` 已不使用（#368、#371：看板不通知 coordinator），保留只為相容。`--config` 同時用來讀 forge（沒給就用派工時記在狀態表的設定檔）。Ctrl-C 結束；`--once` 只刷新一次。
 - **顯示：** 每個 issue 的狀態（狀態表）、階段（目前工作中的角色：lead、builder、tester、review；完成為「回報」）與輪次（`<box>/lead-<n>.state.json` 的審查輪次與修正輪數）、卡住判定（同 `status --stuck`，#309，預設角色時限，可用 `--stuck-after` 覆寫）、PR／合併、各角色 agent 狀態（只顯示角色，不顯示 agent CLI 名稱）、已耗時、最後交接留言；上方一行為資源與建議平行數（#80）與可展開數（#317）。
 - **PR／合併：** forge 判定完成時顯示最終交接留言的 PR 編號與狀態（`PR #<n> MERGED`，issue 已關閉時不另查 PR，顯示「已結束（合併或關閉）」）；未完成時由本機檔案推得：有審查輪次為「審查中 r<k>」；有 builder 交接結果檔為「已實作」。forge 讀取經同一個讀取器，每個 issue 快取 120 秒（`FORGE_TTL`），不每輪都查。
 - **資源與可展開數：** 資源直接呼叫 `resources.collect(cfg)`（#80；主機清單與門檻來自 `--config`，沒給只看本機），每 `--resource-interval` 秒取樣一次（預設 60；在背景執行緒執行），10 秒內沒回應或出錯顯示 `n/a`；顯示建議平行數總和（可連主機加總）與每台狀態（ok、overloaded、unreachable）。可展開數（#317，畫面標示「未含相依判斷」）：讀 `expand` 的本機佇列（`load_queue`）算排隊數，名額用 `expand.capacity`（把看板已取得的資源取樣交給它，不再收集一次；與 `expand` 派工的判斷一致，名額為派工主機的建議平行數，不再減進行中數），可展開數 = min(排隊數, 名額)；不呼叫 `plan` 本身（它要查 GitHub 相依，看板不為它查 forge），所以未含相依與檔案重疊判斷，實際派出以 `coordinator.py expand` 為準。模組不存在或出錯顯示 `n/a`，看板照常運作。

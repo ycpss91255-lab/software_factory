@@ -8,6 +8,8 @@ COMMAND = "指令"
 SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
 SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
+BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 
@@ -43,6 +45,10 @@ def parse_replay_line(line):
         toks = toks[:cut]
     if toks[-1:] == ["2>&1"]:
         toks = toks[:-1]
+    if toks[:3] == ["just", "test", "bats-path"]:
+        if len(toks) != 4 or not BATS_PATH.fullmatch(toks[3]):
+            raise ValueError("bats-path 只接受 test/bats/ 下的一個 .bats 檔")
+        return "", {}, toks
     where = ""
     if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
         where = toks[1]
@@ -77,8 +83,32 @@ def replay_commands(message):
     commands = [line for line in lines if re.match(r"[A-Za-z]", line)]
     if not commands:
         raise ValueError("紅 commit 的「指令」段沒有可執行的指令")
-    return [(line, parse_replay_line(line)) for line in commands]
+    parsed = [(line, parse_replay_line(line)) for line in commands]
+    if len({argv[0] for _, (_, _, argv) in parsed}) > 1:
+        raise ValueError("同一紅燈不能混用 Bats 與 Python 指令，合併輸出後無法辨別來源")
+    return parsed
+
+
+def bats_failure_names(text):
+    names = (re.sub(r" in \d+ms(?: # timeout after \d+s)?$", "", name.rstrip())
+             for name in BATS_FAILURE.findall(text))
+    return list(dict.fromkeys(names))
+
+
+def summary_failures(message):
+    summary = section(message, SUMMARY)
+    if section(message, COMMAND):
+        try:
+            _, (_, _, argv) = replay_commands(message)[0]
+        except ValueError:
+            return False, []
+        bats = argv[0] == "just"
+    else:
+        bats = bool(BATS_FAILURE.search(summary))
+    if bats:
+        return True, bats_failure_names(summary)
+    return False, list(dict.fromkeys(SUMMARY_NAME.findall(BATS_FAILURE.sub("", summary))))
 
 
 def summary_names(message):
-    return list(dict.fromkeys(SUMMARY_NAME.findall(section(message, SUMMARY))))
+    return summary_failures(message)[1]

@@ -123,7 +123,7 @@ class LeadIOQueriesTest(unittest.TestCase):
         self.assertTrue(io.has_label(7, "needs-decision"))
         self.assertFalse(io.has_label(7, "other"))
         cmd = [c for c in run.cmds() if c[:3] == ["gh", "issue", "view"]][0]
-        self.assertIn("labels", cmd)
+        self.assertIn("labels", cmd[cmd.index("--json") + 1].split(","))
 
 
 if __name__ == "__main__":

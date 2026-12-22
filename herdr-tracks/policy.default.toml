@@ -4,6 +4,14 @@
 #           {skill}＝skill 目錄，{config_dir}＝設定檔所在目錄。~ 代表使用者家目錄。
 version = 1
 
+[lead_whitelist.strengthen_tests]
+script = "lead_decision.py"
+checks = ["scope", "gates", "reversible", "external_writes", "tests_only", "test_count", "assertions", "skip", "red_names", "replay"]
+
+[lead_whitelist.stash_builder]
+script = "lead_decision.py"
+checks = ["scope", "gates", "reversible", "external_writes", "worktree", "restore", "no_push"]
+
 [paths]
 write = ["{worktree}", "{box}"]
 read  = ["{target}", "{skill}", "{config_dir}"]

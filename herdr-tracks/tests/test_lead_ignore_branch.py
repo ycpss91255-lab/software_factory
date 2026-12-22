@@ -28,8 +28,7 @@ class IgnoredPrBranchTest(unittest.TestCase):
         for branch, prs in by_branch.items():
             run.on(*HEAD, branch, out=json.dumps(prs))
         run.on(*HEAD, out="[]")
-        run.on("gh", "issue", "view", "7", "-R", REPO, "--json", "comments", "--jq", "[.comments[].body]",
-               out=json.dumps(list(comments)))
+        run.on("gh", "issue", "view", "7", "-R", REPO, "--json", "comments", out=json.dumps(list(comments)))
         io, _ = mk(run)
         io.pr_snapshot = lambda *a, **k: {}
         r, _, _ = make(self.d.name, io=io, repo=REPO, ignore_prs=list(ignore))

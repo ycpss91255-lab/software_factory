@@ -20,7 +20,7 @@ main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `
 
 ## 以 token 換時間（#317）
 
-開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，coordinator session 以 Stop hook（`hooks/coordinator_stop.py`）強制：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
+開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，init 在 `<ws>/.claude/settings.json` 安裝 Stop hook（`hooks/coordinator_stop.py`），只對 coordinator session 生效，佇列與設定未變時於 60 秒內重用判斷結果：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
 
 ## 建立後不編輯（#224）
 
@@ -61,6 +61,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/handoff.md`：階段交接留言的格式與時機
 - `references/decisions.md`：決策記錄（需要使用者決定時的選項、影響與建議）
 - `references/comments.md`：issue／PR 留言的格式規則
+- `references/writing.md`：團隊留言的結論前綴、證據格式與傳訊規則
 - `references/escalation.md`：上報原因與標籤對照（needs-decision、needs-info、ready-for-human、needs-coordinator）
 - `references/gates.md`：PR 與 issue 的格式檢查（body_lint、commit_lint、pr_gates）
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）

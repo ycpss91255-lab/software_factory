@@ -48,7 +48,7 @@ def main(event):
     background = options.get("run_in_background") or re.search(r"(?<![&>])&(?!&)|\bnohup\b", command)
     if tool == "Monitor" or (tool == "Bash" and background):
         if restricted(command):
-            print(f"派工監看只允許單獨執行 {WATCH} --state .box/state.json --ws .", file=sys.stderr)
+            print(f"派工監看只允許單獨執行 {WATCH} --state .box/coord/state.json --ws .", file=sys.stderr)
             return 2
     return 0
 
