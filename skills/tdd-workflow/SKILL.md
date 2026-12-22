@@ -61,6 +61,7 @@ issue、PR、留言建立後一律不編輯。明文禁止：`gh issue edit`／`
 - `references/handoff.md`：階段交接留言的格式與時機
 - `references/decisions.md`：決策記錄（需要使用者決定時的選項、影響與建議）
 - `references/comments.md`：issue／PR 留言的格式規則
+- `references/writing.md`：團隊留言的結論前綴、證據格式與傳訊規則
 - `references/escalation.md`：上報原因與標籤對照（needs-decision、needs-info、ready-for-human、needs-coordinator）
 - `references/gates.md`：PR 與 issue 的格式檢查（body_lint、commit_lint、pr_gates）
 - `references/privacy.md`：隱私規則與自動掃描（repo、issue、留言不放個資）
