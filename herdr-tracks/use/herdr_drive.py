@@ -303,7 +303,10 @@ def matches_draft(scr, message):
     return not message
 
 
-def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None):
+    def send_key(value):
+        call(["agent", "send-keys", target, value])
+
     key = CLEAR_INPUT_KEY.get(kind)
     if key:
         sleep = sleep or time.sleep
@@ -319,10 +322,13 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
                 break
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
-            call(["agent", "send-keys", target, key])
+            send_key(key)
             n += 1
             sleep(CLEAR_PAUSE_S)
-    return {"result": call(["agent", "prompt", target, text, *opts])}
+    result = call(["agent", "prompt", target, text, *opts])
+    if on_stall and "agent_prompt_stalled" in json.dumps(result):
+        on_stall(lambda: send_key("enter"))
+    return {"result": result}
 
 
 def read_text(r):
@@ -940,20 +946,8 @@ def run():
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
-        sent = prompt_agent(lambda argv: herdr(*argv, check=False),
-                            lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
-                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind)
-        if "waiting" in sent:
-            unsent()
-            scr = redact(screen(a.name))
-            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
-            emit({"status": "blocked", **c, "screen": scr}, 3)
-        r = sent["result"]
-        if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
-            unsent()
-            scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
-        if "agent_prompt_stalled" in json.dumps(r):
+
+        def on_stall(send_enter):
             for attempt in range(2):
                 activity = agent_status(a.name)
                 scr = screen(a.name)
@@ -969,10 +963,25 @@ def run():
                 if attempt:
                     unsent()
                     break
-                herdr("agent", "send-keys", a.name, "enter", check=False)
+                send_enter()
                 time.sleep(CLEAR_PAUSE_S)
             fail_if_turn_not_started(scr)
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+
+        sent = prompt_agent(lambda argv: herdr(*argv, check=False),
+                            lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
+                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
+                            on_stall=on_stall)
+        if "waiting" in sent:
+            unsent()
+            scr = redact(screen(a.name))
+            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
+            emit({"status": "blocked", **c, "screen": scr}, 3)
+        r = sent["result"]
+        if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
+            unsent()
+            scr = redact(screen(a.name))
+            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
 
     if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
