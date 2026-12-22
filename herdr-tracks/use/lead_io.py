@@ -1,4 +1,7 @@
+import fcntl
 import hashlib
+from pathlib import Path
+import uuid
 import json
 import os
 import re
@@ -17,6 +20,12 @@ LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
 IGNORE_MARKER = "<!-- herdr-tracks:ignore-pr:{n} -->"
 _IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
+
+
+def transient(exc):
+    return bool(re.search(r"rate limit|rate_limit|connection|network|timed? ?out|timeout|resolve host|"
+                          r"temporary failure|dial tcp|HTTP (429|5\d\d)|unexpected EOF|unavailable",
+                          str(exc), re.I))
 
 
 class GhError(RuntimeError):
@@ -130,6 +139,7 @@ class LeadIO:
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
+        self.stale = False
         self._env = None
         self.branch, self.ignore_prs = None, set()
 
@@ -140,6 +150,8 @@ class LeadIO:
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
             rc, login = self._run(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
+            if rc and transient(login):
+                raise GhError(self._brief(login))
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
@@ -174,8 +186,31 @@ class LeadIO:
     def issue_url(self, issue):
         return f"https://github.com/{self.repo}/issues/{issue}"
 
+    def _cached(self, *args, fallback):
+        if not self.box:
+            return self._gh(*args)[1]
+        key = hashlib.sha256(json.dumps([self.repo, self.gh_user, *args]).encode()).hexdigest()
+        path = Path(self.box) / "forge-cache" / key
+        try:
+            out = self._gh(*args)[1]
+        except GhError as exc:
+            if not transient(exc):
+                raise
+            self.stale = True
+            print(f"GitHub 暫時無法讀取，快取可能過時：{exc}", file=sys.stderr)
+            if path.exists():
+                return path.read_text(encoding="utf-8")
+            if fallback is None:
+                raise
+            return fallback
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix("." + uuid.uuid4().hex)
+        tmp.write_text(out, encoding="utf-8")
+        tmp.replace(path)
+        return out
+
     def issue_body(self, issue):
-        return self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body")[1]
+        return self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body", fallback="")
 
     def comment(self, issue, body):
         return self._comment("issue", issue, body)
@@ -184,10 +219,92 @@ class LeadIO:
         return self._comment("pr", pr, body)
 
     def _comment(self, kind, n, body):
+        return self._record(kind, n, body)
+
+    def worker_record(self, issue, pr, body, head):
+        return self._record("review" if head else "pr" if pr else "issue", pr or issue, body, head, issue)
+
+    def _record(self, action, n, body, head=None, issue=None):
+        item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
+                    key=hashlib.sha256(json.dumps([action, n, body, head]).encode()).hexdigest())
+        if not self.box:
+            return self._deliver(item, False)
+        return self.flush(item)
+
+    def flush(self, item=None):
+        if not self.box:
+            return ""
+        root = Path(self.box)
+        scope = hashlib.sha256(f"{self.repo}:{self.gh_user}".encode()).hexdigest()[:16]
+        folder = root / "outbox" / scope
+        folder.mkdir(parents=True, exist_ok=True)
+        with (root / f"outbox-{scope}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = None
+            if item:
+                item["created"] = time.time_ns()
+                current = folder / f"{item['created']:020}-{uuid.uuid4().hex}.json"
+                tmp = root / current.name
+                tmp.write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(current)
+            result = ""
+            for path in sorted(folder.iterdir()):
+                try:
+                    row = json.loads(path.read_text(encoding="utf-8"))
+                    if not isinstance(row, dict) or not row.keys() >= {"action", "target", "body", "key", "head"}:
+                        raise ValueError("欄位不完整")
+                    result = self._deliver(row, path != current or row["action"] in ("issue", "pr", "review"))
+                except StaleVerificationError as exc:
+                    rejected = root / "stale-reviews"
+                    rejected.mkdir(exist_ok=True)
+                    path.replace(rejected / path.name)
+                    raise StaleVerificationError(f"{exc}，原文已保留於 stale-reviews") from exc
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise ValueError(f"outbox {path.name}：{exc}") from exc
+                except GhError as exc:
+                    if item and transient(exc):
+                        print(f"outbox 暫緩送出：{exc}", file=sys.stderr)
+                        return ""
+                    raise
+                path.unlink()
+            return result
+
+    def _deliver(self, row, replay):
+        kind, n, body = row["action"], row["target"], row["body"]
+        if kind == "add":
+            if replay and body not in report.STATUS_LABELS and body in self.labels(n):
+                return ""
+            return self._add_label(n, body)
+        if kind == "remove":
+            if not replay or body in self.labels(n):
+                self._gh("issue", "edit", str(n), "-R", self.repo, "--remove-label", body)
+            return ""
+        if kind not in ("issue", "pr", "review"):
+            raise ValueError("未知的 outbox 動作")
+        marker = f"<!-- outbox:{row['key']} -->"
+        if replay:
+            if kind == "review":
+                existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
+                                    "--jq", ".[].body")[1]
+            else:
+                existing = self.issue_comments(n, fresh=True)
+            if isinstance(existing, str):
+                existing = [existing]
+            if any(marker in c for c in existing):
+                return ""
+        if self.box:
+            body = marker + "\n" + body
+        if kind == "review":
+            if self._pr_view(n).get("headRefOid") != row["head"]:
+                raise StaleVerificationError(f"PR #{n} 審查對象已變更")
+            return self._gh("pr", "review", str(n), "-R", self.repo, "--comment", "--body-file", "-", stdin=body)[1]
         _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body)
         return out.strip().splitlines()[-1] if out.strip() else ""
 
     def add_label(self, issue, label):
+        return self._record("add", issue, label)
+
+    def _add_label(self, issue, label):
         if label not in report.STATUS_LABELS:
             self._add(issue, label, ())
             return ""
@@ -238,7 +355,8 @@ class LeadIO:
         return [str(n) for n in data] if isinstance(data, list) else []
 
     def has_label(self, issue, label):
-        names = self.labels(issue)
+        names = _parse_json(self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
+                                         "--jq", "[.labels[].name]", fallback=None) or "[]", "gh issue view")
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
@@ -261,7 +379,7 @@ class LeadIO:
         return hits[-1] if hits else ""
 
     def remove_label(self, issue, label):
-        self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)
+        self._record("remove", issue, label)
 
     def record_decision(self, issue, decision):
         kind = decision.get("kind")
@@ -288,15 +406,15 @@ class LeadIO:
                             f"{mark}\n")
         return True
 
-    def issue_comments(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                       "--jq", "[.comments[].body]")[1]
+    def issue_comments(self, issue, fresh=False):
+        args = ("issue", "view", str(issue), "-R", self.repo, "--json", "comments", "--jq", "[.comments[].body]")
+        out = self._gh(*args)[1] if fresh else self._cached(*args, fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [str(c) for c in data] if isinstance(data, list) else []
 
     def issue_comment_records(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                       "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
+        out = self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
+                           "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]", fallback="[]")
         data = _parse_json(out or "[]", "gh issue view")
         return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
@@ -308,10 +426,11 @@ class LeadIO:
     def ignored_on_branch(self, issue):
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
-    def _branch_prs(self, issue):
+    def _branch_prs(self, issue, cached=False):
         head = ["--head", self.branch] if self.branch else []
-        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
-                          "--json", "number,state,body,headRefOid,headRefName")
+        args = ("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
+                "--json", "number,state,body,headRefOid,headRefName")
+        out = self._cached(*args, fallback=None) if cached else self._gh(*args)[1]
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
         hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
         if self.branch:
@@ -319,7 +438,7 @@ class LeadIO:
         return hits
 
     def pr_state(self, issue):
-        hits = self._issue_prs(issue)
+        hits = [p for p in self._branch_prs(issue, cached=True) if p.get("number") not in self.ignore_prs]
         if not hits:
             return None
         live = [p for p in hits if p.get("state") != "CLOSED"]
@@ -381,6 +500,7 @@ class LeadIO:
         return hits[0]
 
     def pr_binding(self, pr):
+        self.flush()
         info = self._pr_view(pr)
         sha = str(info.get("headRefOid") or "")
         if not _FULL_SHA.fullmatch(sha):
@@ -545,6 +665,7 @@ class LeadIO:
         return [f"{c.get('name') or '?'}=pending" for c in items if c.get("bucket") == "pending"]
 
     def merge(self, issue, binding=None):
+        self.flush()
         if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
                 or not _FULL_SHA.fullmatch(str(binding["head_sha"])):
             raise MergeError(f"issue #{issue} 沒有綁定驗收對象（repo、PR 編號、base、完整 head SHA），拒絕合併")
