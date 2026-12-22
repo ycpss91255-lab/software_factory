@@ -188,6 +188,15 @@ class GateTest(unittest.TestCase):
                 res = pr_gates.gate_description_shas(pr(body=body))
                 self.assertEqual(res["status"], "pass", res["detail"])
 
+    def test_description_shas_check_decision_prefix_with_other_lengths(self):
+        for tail in ("deadbe1", "deadbee12345", "deadbee1" * 5):
+            with self.subTest(tail=tail):
+                body = f"依 coordinator-4881c62467，參考 owner-{tail}"
+                res = pr_gates.gate_description_shas(pr(body=body))
+                self.assertEqual(res["status"], "fail")
+                self.assertIn(tail, res["detail"])
+                self.assertNotIn("4881c62467", res["detail"])
+
     def test_commit_links_in_description_are_checked(self):
         r = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + "6" * 40 + "\n")
         self.assertEqual(result(pr_gates.evaluate(r), "description_shas")["status"], "fail")
