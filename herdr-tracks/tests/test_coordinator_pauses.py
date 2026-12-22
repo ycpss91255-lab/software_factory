@@ -10,6 +10,57 @@ def setUpModule():
 
 
 class PauseTest(Env):
+    def concurrent_pause(self, batch):
+        import subprocess
+        import sys
+        import coordinator
+
+        self.enqueue("8" if batch else "7,8")
+        self.CAP = 1
+        launch = self.launcher
+        children = []
+
+        def during_launch(n, *args, **kwargs):
+            child = subprocess.Popen(
+                [sys.executable, "-I", coordinator.__file__, "pause", "--issue", "8",
+                 "--reason", "等待核對", "--state", self.state],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            children.append(child)
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            return launch(n, *args, **kwargs)
+
+        self.launcher = during_launch
+        try:
+            rc, out, err = self.batch("7") if batch else self.call("expand", "--state", self.state)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(self.summary(out)["dispatched"], [7])
+            self.assertEqual(len(children), 1)
+            child = children[0]
+            stdout, stderr = child.communicate(timeout=10)
+            self.assertEqual(child.returncode, 0, stderr)
+            json.loads(stdout)
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate()
+        self.CAP = 8
+        self.listed("等待核對")
+        self.assertEqual(self.command("expand", "--dry-run")["expand"]["ready"], [])
+        self.command("resume", "--issue", "8")
+        plan = self.command("expand", "--dry-run")["expand"]
+        self.assertEqual(plan["ready"], [8])
+        self.assertEqual(plan["skipped"], [])
+
+    def test_concurrent_expand_preserves_pause(self):
+        self.concurrent_pause(False)
+
+    def test_concurrent_dispatch_preserves_pause(self):
+        self.concurrent_pause(True)
+
     def test_watch_suppresses_and_recovers_pending_report(self):
         import io
         from contextlib import redirect_stdout
