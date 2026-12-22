@@ -205,6 +205,26 @@ class OfflineLead(unittest.TestCase):
         self.online = True
         self.assertIn("補充需求-788", runner.build_task())
 
+    def test_queued_same_text_sent_once_each(self):
+        lost = []
+
+        def lossy(cmd, env=None, stdin=None):
+            if self.online and cmd[1:3] == ["issue", "comment"] and not lost:
+                lost.append(stdin)
+                self.sent.append(stdin)
+                return 1, "connection reset by peer"
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=lossy, box=str(self.box))
+        for body in ("請決定範圍", "決定：維持範圍", "請決定範圍"):
+            client.comment(788, body)
+        self.online = True
+        client.comment(788, "next-stage")
+        client.comment(788, "last-stage")
+        self.assertEqual([body.splitlines()[-1] for body in self.sent],
+                         ["請決定範圍", "決定：維持範圍", "請決定範圍", "next-stage", "last-stage"])
+        self.assertFalse(self.pending())
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
