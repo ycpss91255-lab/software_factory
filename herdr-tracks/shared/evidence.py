@@ -1,3 +1,4 @@
+import json
 import re
 
 import handoff
@@ -11,10 +12,10 @@ def markdown_blocks(text, errors=None):
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
-                yield start, end, text[start:offset], True
+                yield opening, end, text[start:offset], True
                 fence = None
         elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
-            fence, start = marker[1], end
+            fence, opening, start = marker[1], offset, end
         else:
             yield offset, end, line, False
         offset = end
@@ -76,9 +77,7 @@ SECTION_NAMES = ("決定", "決策", "阻擋")
 
 
 def _section_title(text):
-    text = re.sub(r"<[^>]+>", "", text).strip()
-    text = re.sub(r"^(?:(?:[-*+]|\d+[.)、．])[ \t]*)+", "", text)
-    return text.strip().rstrip(":：").strip()
+    return "".join(char for char in re.sub(r"<[^>]+>", "", text) if char.isalpha())
 
 
 def _comment_items(prose, errors):
@@ -106,7 +105,8 @@ def _comment_items(prose, errors):
         line = raw.strip().replace("**", "").replace("__", "")
         if not section:
             line = re.sub(r"^(?:>[ \t]*)+", "", line)
-        if not heading and _section_title(line) in SECTION_NAMES:
+        title = _section_title(raw)
+        if not heading and title in SECTION_NAMES:
             errors.append("段落名稱請改用井號標題，例如「## 決定」")
             continue
         marker = MARKER.match(line)
@@ -127,11 +127,10 @@ def _comment_items(prose, errors):
             level = len(heading[1])
             while sections and sections[-1][0] >= level:
                 sections.pop()
-            title = _section_title(re.sub(r"[ \t]+#+$", "", line[level:]))
             if title in SECTION_NAMES:
                 parent = sections[-1][1] if sections else ""
                 sections.append((level, parent if parent in ("決定", "決策") else title))
-            yield "", False, False, title
+            yield "", False, False, line
             continue
         if section and not marker:
             errors.append(f"{section}只接受清單，請使用「- 項目」並縮排續行")
@@ -150,9 +149,24 @@ def _comment_items(prose, errors):
         yield label, listed, output, "\n".join(parts)
 
 
-def check_comment(body):
+def _check_handoff_fences(body):
     errors = []
+    for start, end, raw, code in markdown_blocks(body):
+        if not code or not raw.lstrip().startswith("{"):
+            continue
+        if handoff.JSON_BLOCK.fullmatch(body[start:end].strip()):
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and {"decisions", "blockers"}.intersection(data):
+            errors.append("請使用交接格式，以三個反引號加 json 開始區塊")
+    return errors
 
+
+def check_comment(body):
+    errors = _check_handoff_fences(body)
     prose = body
     end = len(body.rstrip())
     for match in handoff.JSON_BLOCK.finditer(body):
