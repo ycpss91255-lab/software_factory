@@ -1,5 +1,5 @@
-import contextlib
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -25,14 +25,15 @@ def identifiers(suite):
 
 def main(path):
     result = Outcomes()
-    with contextlib.redirect_stdout(sys.stderr):
+    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as report:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
         suite = unittest.TestLoader().discover(str(path.parent), pattern=path.name)
         found = sorted(identifiers(suite))
         suite.run(result)
-    if (not found or not result.wasSuccessful() or result.skipped or result.expectedFailures
-            or result.testsRun != len(found) or sorted(result.passed) != found):
-        return 1
-    print(json.dumps(found))
+        if (not found or not result.wasSuccessful() or result.skipped or result.expectedFailures
+                or result.testsRun != len(found) or sorted(result.passed) != found):
+            return 1
+        json.dump(found, report)
     return 0
 
 
