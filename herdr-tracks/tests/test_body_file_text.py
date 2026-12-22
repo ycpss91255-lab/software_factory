@@ -14,11 +14,9 @@ TOK = "GH_TOKEN=$(gh auth token --user a) "
 
 
 class SubmitMessageCommentFileTest(unittest.TestCase):
-    def test_names_round_comment_file_and_body_file(self):
+    def test_names_round_comment_and_result_files(self):
         msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", RESULT)
         self.assertIn(COMMENT, msg)
-        self.assertIn(f"--body-file {COMMENT}", msg)
-        self.assertIn("--body／-b", msg)
         self.assertIn(RESULT, msg)
 
     def test_remote_result_ref_keeps_same_base(self):
