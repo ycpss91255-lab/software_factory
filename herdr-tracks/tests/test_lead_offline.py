@@ -205,6 +205,25 @@ class OfflineLead(unittest.TestCase):
         self.online = True
         self.assertIn("補充需求-788", runner.build_task())
 
+    def test_uncached_body_delays_task(self):
+        import test_lead_run as fixture
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "view"] and "comments" in cmd:
+                return 0, json.dumps([dict(author="adm", body="補充需求-788")])
+            if self.online and cmd[1:3] == ["issue", "view"] and "body" in cmd:
+                return 0, fixture.GOOD_ISSUE.replace("做 demo", "本機目標-788")
+            return self.gh(cmd, env, stdin)
+
+        runner, _, _ = fixture.make(str(self.box), box=str(self.box), repo="org/repo")
+        runner.io = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+        with self.assertRaises((lead_io.GhError, lead_run.Waiting)):
+            runner.build_task()
+        self.online = True
+        task = runner.build_task()
+        self.assertIn("本機目標-788", task)
+        self.assertIn("補充需求-788", task)
+
     def test_corrupt_entry_isolated(self):
         self.client.comment(788, "broken-entry")
         broken = self.pending()[0]
