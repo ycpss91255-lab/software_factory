@@ -88,6 +88,18 @@ class DecisionLayoutTest(CheckCommentCase):
 
 
 class SectionGapTest(CheckCommentCase):
+    def test_section_names_match_by_unicode_letters(self):
+        for body in ("- 決定：退回 demo.py:7", "## 決定與理由\n- 退回", "| 決定 | 理由 |", "---"):
+            self.assertEqual(self.check(body), [], body)
+        for title in ("## 1.1 決定", "### 2.1 阻擋", "## 1）決定", "## （1）決定",
+                      "## 1.決定", "## ③ 阻擋", "## <b>決★策</b>"):
+            with self.subTest(title=title):
+                self.assertEqual(self.check(title + "\n- 退回 demo.py:7"), [])
+                self.assertTrue(self.check(title + "\n- 退回"))
+        for label in ("#決定", "> 決定", "> ## 決定", "**1.1 決定**"):
+            with self.subTest(label=label):
+                self.assertIn("## 決定", "\n".join(self.check(label + "\n- 退回 demo.py:7")))
+
     def test_section_field_continuation_requires_separate_item(self):
         for title in ("決定", "決策", "阻擋"):
             prefix = f"## {title}\n- 退回"
