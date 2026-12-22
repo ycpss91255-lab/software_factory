@@ -86,6 +86,28 @@ class OfflineLead(unittest.TestCase):
             self.assertIn("stage-" + stage, body)
         self.assertFalse(self.pending())
 
+    def test_failed_upload_stays_queued_and_keeps_order(self):
+        blocked = {"stage-b"}
+
+        def flaky(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "comment"] and any(m in (stdin or "") for m in blocked):
+                return 1, "API rate limit exceeded"
+            return self.gh(cmd, env, stdin)
+
+        for marker in ("stage-a", "stage-b"):
+            with contextlib.suppress(lead_io.GhError):
+                self.client.comment(788, marker)
+        self.online = True
+        with contextlib.suppress(lead_io.GhError):
+            lead_io.LeadIO("org/repo", "lead", run=flaky, box=str(self.box)).comment(788, "stage-c")
+        self.assertTrue(self.pending())
+        blocked.clear()
+        self.connect().comment(788, "stage-d")
+        self.assertEqual(len(self.sent), 4, self.sent)
+        for body, stage in zip(self.sent, "abcd"):
+            self.assertIn("stage-" + stage, body)
+        self.assertFalse(self.pending())
+
     def test_required_read_waits_then_retries(self):
         import test_lead_run as fixture
 
