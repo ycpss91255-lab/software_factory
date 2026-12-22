@@ -68,6 +68,19 @@ class DockerNamingEffectiveNameTest(unittest.TestCase):
                 self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX)[0], "allow")
 
 
+class DockerNamingCoverageTest(unittest.TestCase):
+    def test_unnamed_run_is_denied_after_docker_global_options(self):
+        pol = docker_allowed_policy()
+        for cmd in ("docker --log-level debug run --rm alpine",
+                    "docker --log-level=debug container run --rm alpine",
+                    "docker --context default run --rm alpine",
+                    "docker -D run --rm alpine"):
+            with self.subTest(cmd=cmd):
+                verdict, reason = policy.decide_command(pol, "builder", cmd, CTX)
+                self.assertEqual(verdict, "deny")
+                self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
+
+
 class InteractiveGitTest(unittest.TestCase):
     def test_interactive_add_abbreviations_and_combined_options_denied(self):
         pol = P()
