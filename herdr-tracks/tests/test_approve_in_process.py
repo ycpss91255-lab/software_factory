@@ -1,0 +1,85 @@
+import json
+import unittest
+from pathlib import Path
+
+import _paths
+import lead_run
+import test_lead_run as tlr
+from test_tester_approvals import RUN_SCREEN
+
+
+def setUpModule():
+    from init_helpers import fake_gh_login
+    fake_gh_login()
+
+
+class Screens(tlr.FakeHerdr):
+    def __init__(self, prompts, changed=None):
+        super().__init__()
+        self.prompts = prompts
+        self.changed = changed
+        self.keys = []
+        self.polls = 0
+
+    def drive(self, argv):
+        self.polls += 1
+        if self.polls > 20:
+            raise AssertionError("提示未消失仍無限輪詢")
+        name = argv[argv.index("--name") + 1]
+        role = name.split("-", 2)[2]
+        if self.prompts.get(role):
+            if not any(a["name"] == name for a in self.agents):
+                self.add_agent(name, self.add_tab(name)[1])
+            screen = RUN_SCREEN.format(cmd=self.prompts[role].pop(0))
+            agent = next(a for a in self.agents if a["name"] == name)
+            agent["screen"] = self.changed if self.changed and not self.prompts[role] else screen
+            return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
+        result = tlr.GOOD_BUILD if role == "builder" else tlr.finding(role.removeprefix("review-"))
+        return 0, json.dumps(tlr.ok(result)[1])
+
+    def __call__(self, argv):
+        if argv[:2] in (["pane", "read"], ["pane", "send-keys"]):
+            agent = next(a for a in self.agents if a["pane_id"] == argv[2])
+            if argv[1] == "read":
+                return 0, json.dumps({"result": {"text": agent["screen"]}})
+            self.keys.append((agent["name"], argv[3]))
+            return 0, '{"result": {}}'
+        return super().__call__(argv)
+
+
+class ApprovalTest(unittest.TestCase):
+    def scenario(self, prompts, changed=None):
+        self.screen = Screens(prompts, changed)
+        tmp = _paths.tmpdir()
+        self.audit = Path(tmp, "box", "approvals-7.jsonl")
+        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen)[0]
+
+    def completed(self, runner):
+        try:
+            result = runner.verify(7)
+        except lead_run.Waiting as wait:
+            self.fail(f"核准流程中斷：{wait.reason}")
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_two_prompts_finish_and_log_in_one_run(self):
+        commands = ["git status", "git diff"]
+        self.completed(self.scenario({"builder": commands.copy()}))
+        self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")] * 2)
+        entries = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual([(e["action"], e["target"]) for e in entries],
+                         [("approved", cmd) for cmd in commands])
+
+    def test_stop_after_allowed_prompt_if_next_is_denied_changed_or_stuck(self):
+        for cmd, changed in (("git push origin HEAD", None),
+                             ("git diff", RUN_SCREEN.format(cmd="git log")),
+                             ("git status", None)):
+            with self.subTest(cmd=cmd):
+                runner = self.scenario({"builder": ["git status", cmd]}, changed)
+                with self.assertRaises(lead_run.Waiting) as stop:
+                    runner.verify(7)
+                self.assertEqual(stop.exception.reason, "blocked")
+                expected = [("i7-codex-builder", "y")]
+                if cmd.startswith("git push"):
+                    self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
+                else:
+                    self.assertEqual(self.screen.keys, expected)
