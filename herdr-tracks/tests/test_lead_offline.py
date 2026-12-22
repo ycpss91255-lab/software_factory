@@ -134,6 +134,44 @@ class OfflineLead(unittest.TestCase):
                 lead.run_issue(788, client)
         self.assertEqual(sum(decision["summary"] in body for body in self.sent), 1)
 
+    def unsent(self, online=True):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "comment"]:
+                return 1, "connection reset by peer"
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(state="CLOSED"))
+            return self.gh(cmd, env, stdin)
+
+        self.online = online
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+        client.decision_authors = {"lead"}
+        return client
+
+    def test_every_marked_record_checks_queue(self):
+        records = dict(
+            coordinator=lambda c, n: self.assertIsNone(lead_run.apply_decision(c, n, "維持範圍")),
+            owner=lambda c, n: self.assertIsNone(lead_run.apply_decision(c, n, "維持範圍", by="owner")),
+            owner_record=lambda c, n: c.record_owner_decision(n, "維持範圍"),
+            ignore=lambda c, n: c.record_ignore_pr(n, 12),
+            abandon=lambda c, n: c.record_abandon(n, "不再需要", None),
+            skip=lambda c, n: c.record_skip_issue_lint(n, "舊格式"),
+            vendor=lambda c, n: c.record_same_vendor(n, "僅一家可用", ["角色同廠牌"]),
+        )
+        for name, record in records.items():
+            with self.subTest(record=name):
+                self.sent.clear()
+                targets = []
+
+                def forge(cmd, env=None, stdin=None):
+                    if cmd[1:3] == ["issue", "comment"]:
+                        targets.append(cmd[3])
+                    return self.gh(cmd, env, stdin)
+
+                for issue in (788, 789, 788, 789):
+                    record(self.unsent(), issue)
+                lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box)).flush()
+                self.assertEqual(targets, ["788", "789"])
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
