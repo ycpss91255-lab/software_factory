@@ -130,6 +130,13 @@ class CommentTest(unittest.TestCase):
         self.assertTrue(self.check("## 阻擋\n- 未驗證 demo.py:7\n- 缺檔\n  可能遺漏 x.py:3"))
 
 
+    def test_open_fence(self):
+        for body in ("```text\n或許缺測試\n", "~~~\n阻擋：缺少測試", "~~~\nok"):
+            with self.subTest(body=body):
+                self.assertTrue(self.check(body))
+        self.assertEqual(self.check("~~~\nok\n~~~"), [])
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
