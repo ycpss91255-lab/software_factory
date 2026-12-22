@@ -85,6 +85,31 @@ class StashFixture(unittest.TestCase):
             runner.verify(7)
 
 
+class MergeInProgressTest(StashFixture):
+    def change(self):
+        self.git("checkout", "-qb", "incoming")
+        (self.root / "impl.py").write_text("questions = [1, 2]\n")
+        self.git("commit", "-qam", "incoming")
+        self.git("checkout", "-q", "-")
+        self.git("merge", "--no-ff", "--no-commit", "incoming")
+        (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+        self.before = self.merge_state()
+
+    def merge_state(self):
+        return (self.git("rev-parse", "MERGE_HEAD"), self.git("ls-files", "--stage"),
+                self.git("status", "--porcelain"), self.snapshot_tree())
+
+    def rewrite(self):
+        self.writer_state = self.merge_state()
+
+    def test_pending_merge_blocks_writers_and_preserves_index_and_worktree(self):
+        result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.states, [], result)
+        self.assertEqual(self.seen, [], result)
+        self.assertTrue(result.get("blocker"), result)
+        self.assertEqual(self.merge_state(), self.before)
+
+
 class PendingWriterTest(StashFixture):
     def check_pending(self, mode, backup=False):
         if not backup:
