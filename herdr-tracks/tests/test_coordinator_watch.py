@@ -280,3 +280,13 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(103, forge=forge), "")
         running().save(self.state)
         self.assertEqual(self.poll(104, forge=forge), "")
+
+    def test_session_message_after_reported_handoff_reported_once(self):
+        forge, handoff_comment, message = self.lead_thread("needs-coordinator")
+        first = handoff_comment(70, "report", "blocked")
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {first}")
+        url = message(71, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
+        message(72, "cross-issue", "sf-i8-lead", "共用檔案已改完")
+        self.assertEqual(self.poll(103, forge=forge), "")
