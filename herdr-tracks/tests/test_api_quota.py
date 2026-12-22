@@ -1,0 +1,51 @@
+import io
+import json
+import subprocess
+from unittest import mock
+
+import test_expand
+from test_resources import probe_out
+import resources
+
+
+def setUpModule():
+    test_expand.setUpModule()
+
+
+class ApiQuotaTest(test_expand.Env):
+    def setUp(self):
+        super().setUp()
+        self.remaining = 37
+        self.reset = "2030-01-01T00:25:09Z"
+        patch = mock.patch("subprocess.run", side_effect=self.command)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def command(self, argv, **kwargs):
+        if argv == ["sh", "-s"]:
+            return subprocess.CompletedProcess(argv, 0, probe_out(), "")
+        if argv[:3] == ["gh", "auth", "token"]:
+            account = argv[argv.index("--user") + 1]
+            return subprocess.CompletedProcess(argv, 0, account + "\n", "")
+        if argv[:2] == ["gh", "api"]:
+            if self.remaining is None:
+                return subprocess.CompletedProcess(argv, 1, "", "offline")
+            lead = kwargs.get("env", {}).get("GH_TOKEN") == "lead-acct"
+            amount = self.remaining if lead else 4999
+            data = {"data": {"rateLimit": {"remaining": amount, "resetAt": self.reset}},
+                    "resources": {"graphql": {"remaining": amount, "reset": 1893457509}}}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(data), "")
+        raise AssertionError(argv)
+
+    def sample(self):
+        out = io.StringIO()
+        self.assertEqual(resources.main(["--config", self.cfg], stdout=out), 0)
+        host = json.loads(out.getvalue())["hosts"][0]
+        self.assertTrue(host["reachable"])
+        self.assertIn("api_quota", host)
+        return host["api_quota"]
+
+    def test_lead_quota_and_reset(self):
+        quota = self.sample()
+        self.assertEqual(quota["remaining"], 37)
+        self.assertEqual(quota["reset_at"], self.reset)
