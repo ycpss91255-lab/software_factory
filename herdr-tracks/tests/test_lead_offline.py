@@ -344,3 +344,27 @@ class OfflineLead(unittest.TestCase):
         runner.ctx.update(round=1, head="a" * 40, pr=12)
         review = runner.review_task("tester", 12)
         self.assertTrue("本機目標-788" in review and "首次補充-788" in review, "離線缺少上次需求")
+
+    def test_relaunch_keeps_polled_tasks(self):
+        import test_lead_run as fixture
+
+        running = (5, {"status": "running", "agent_status": "working"})
+        for stage in ("builder", "review-spec"):
+            with self.subTest(stage=stage):
+                _, forge = self.context_runner()
+                drive = fixture.FakeDrive()
+                drive.on("builder", fixture.ok(fixture.GOOD_BUILD))
+                for axis in ("spec", "standards"):
+                    drive.on(f"review-{axis}", fixture.ok(fixture.finding(axis)))
+                drive.on("tester", fixture.ok(fixture.finding("tester")))
+                drive.on(stage, running)
+                for extra in ("後續補充-788", "再次補充-788"):
+                    runner, _, _ = fixture.make(str(self.box / stage), io=forge, drive=drive)
+                    with self.assertRaises(lead_run.Waiting):
+                        runner.verify(7)
+                    forge.records.append(dict(author="adm", body=extra))
+                waiting = next(tasks for name, tasks in drive.tasks.items() if stage in name)
+                self.assertGreater(len(waiting), 1)
+                self.assertTrue("首次補充-788" in waiting[0], "重跑前缺少首次補充")
+                for name, tasks in drive.tasks.items():
+                    self.assertEqual(len(set(tasks)), 1, f"{name} 的任務在重跑後改變")
