@@ -43,6 +43,14 @@ class ReadOnlyCommands(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertBlocked(f"node {args}".strip())
 
+    def test_node_rejects_test_symlink_outside_repo(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        outside = self.root.parent / "outside.test.js"
+        outside.touch()
+        (tests / "linked.test.js").symlink_to(outside)
+        self.assertBlocked("node tests/linked.test.js")
+
     def test_node_rejects_separated_and_inherited_code_options(self):
         tests = self.root / "tests"
         tests.mkdir()
