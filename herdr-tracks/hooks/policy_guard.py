@@ -8,6 +8,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+import policy  # noqa: E402
 from policy import SPACE_CONSENT, _canon_tokens, _mask_data, _split, creates_space, mentions_space_creation, shell_command
 
 GIT_VALUE_OPTIONS = {
@@ -256,6 +257,14 @@ def space_denial(command):
     return None
 
 
+def command_policy(command, cwd):
+    role = os.environ.get("HERDR_TRACKS_ROLE") or "reviewer"
+    ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
+           for key in ("ws", "box", "worktree", "issue") if os.environ.get("HERDR_TRACKS_" + key.upper())}
+    rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
+    return policy.decide_command(rules, role, command, ctx, cwd, bool(os.environ.get("GH_TOKEN")))
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -270,6 +279,17 @@ def main():
     reason = space_denial(command)
     if not reason and os.environ.get("HERDR_TRACKS_AGENT") == "1":
         _, reason = decide(command)
+        if not reason and data.get("hook_event_name") == "PreToolUse":
+            try:
+                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd())
+            except (OSError, ValueError, TypeError, KeyError):
+                verdict, reason = "deny", "無法載入或判定指令政策"
+            if verdict != "deny":
+                decision = "allow" if verdict == "allow" else "ask"
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                        "permissionDecision": decision}}))
+                return 0
+            reason = reason or "政策禁止此指令"
     if reason:
         print("已擋下：" + reason, file=sys.stderr)
         return 2
