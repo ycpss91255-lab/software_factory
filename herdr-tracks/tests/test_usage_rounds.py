@@ -40,6 +40,17 @@ class UsageRoundsTest(unittest.TestCase):
         self.assertEqual(roles.get("未歸類", {}).get("sessions", 0), 0)
         self.assertEqual(data["total"]["tokens"], 73)
 
+    def test_coordinator_mention_does_not_charge_issue(self):
+        stamp = "2026-12-22T01:00:00Z"
+        self.claude("shared", self.ws, "sf-i39-builder", [(stamp, 30, 5, 2)])
+        path = next((self.fixture.home / ".claude/projects").rglob("shared.jsonl"))
+        title = dict(type="custom-title", customTitle="sf-coordinator", sessionId="shared")
+        path.write_text(json.dumps(title) + "\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.fixture.claude("actual")
+        data = self.fixture.report("--issue", "39")
+        self.assertEqual((data["coordinator"].get("tokens"), data["total"]["tokens"],
+                          data["roles"]["builder"]["sessions"]), (37, 24, 1))
+
     def test_average_call_differs_from_average_opening(self):
         worktree = self.ws / "worktree/39/demo"
         self.claude("long", worktree, "sf-i39-builder",
