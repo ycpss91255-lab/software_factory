@@ -250,3 +250,17 @@ class PauseTest(Env):
         plan = self.command("expand", "--dry-run")["expand"]
         self.assertEqual(plan["ready"], [9])
         self.assertEqual(plan["skipped"], [])
+
+    def test_pauses_pair_each_issue_with_its_reason(self):
+        self.single()
+        self.enqueue()
+        reasons = {7: "等審查", 8: "等核對"}
+        for number, reason in reasons.items():
+            self.command("pause", "--issue", str(number), "--reason", reason)
+        self.listed(*reasons.values())
+        rows = [json.dumps(row, ensure_ascii=False) for row in self.command("pauses")]
+        for number, reason in reasons.items():
+            with self.subTest(issue=number):
+                matched = [row for row in rows if reason in row]
+                self.assertEqual(len(matched), 1)
+                self.assertIn(str(number), matched[0])
