@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import _paths
-import policy
+from test_lead_whitelist_flow import CHECKS, real_change
 from test_lead_run import GOOD_BUILD, make, ok
 from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names
 
@@ -11,15 +11,9 @@ CATEGORY = "strengthen_tests"
 
 
 class LeadWhitelistGuard(unittest.TestCase):
-    def rule(self):
-        rules = policy.load().get("lead_whitelist", {})
-        self.assertIn(CATEGORY, rules)
-        return rules[CATEGORY]
-
-    def run_lead(self, respond=None, comment=None, policy_text=None):
-        checks = self.rule()["checks"]
+    def run_lead(self, respond=None, comment=None, policy_text=None, scenario="valid"):
+        checks = CHECKS
         evidence = {key: dict(command=f"verify {key}", result=f"result-{key}", passed=True) for key in checks}
-        rc, out = 0, json.dumps(dict(category=CATEGORY, allowed=True, checks=evidence))
         if respond:
             rc, out = respond(evidence)
         root = Path(_paths.tmpdir())
@@ -40,7 +34,10 @@ class LeadWhitelistGuard(unittest.TestCase):
                 return rc, out
             return shell(argv, timeout=timeout)
 
-        runner.sh = run
+        if respond:
+            runner.sh = run
+        else:
+            real_change(self, runner, scenario)
         result = runner.verify(7)
         return result, names(drive).count("i7-codex-builder")
 
@@ -63,7 +60,7 @@ class LeadWhitelistGuard(unittest.TestCase):
                 return rc, json.dumps(dict(category=CATEGORY, allowed=True, checks=evidence))
             return respond
 
-        first = self.rule()["checks"][0]
+        first = CHECKS[0]
         for respond in (answer(1, lambda e: None), answer(0, lambda e: e[first].update(passed=False)),
                         answer(0, lambda e: e.pop(first)), lambda e: (0, "Traceback: boom")):
             self.assert_escalates(respond=respond)
@@ -79,7 +76,7 @@ class LeadWhitelistGuard(unittest.TestCase):
         self.assert_escalates(comment=refuse)
 
     def test_workspace_policy_missing_or_broken_escalates(self):
-        rule = self.rule()
+        rule = dict(script="lead_decision.py", checks=CHECKS)
 
         def section(name):
             return (f"version = 1\n[lead_whitelist.{name}]\nscript = {json.dumps(rule['script'])}\n"
@@ -89,6 +86,12 @@ class LeadWhitelistGuard(unittest.TestCase):
         for text in ("version = 1\n", section("stash_builder"), "version = 1\n[lead_whitelist",
                      f"version = 1\n[lead_whitelist.{CATEGORY}]\nchecks = []\n"):
             self.assert_escalates(policy_text=text)
+
+    def test_replay_must_cover_current_worktree(self):
+        self.assert_continues()
+        for scenario in ("branch", "dirty", "unpaired", "failing"):
+            with self.subTest(scenario=scenario):
+                self.assert_escalates(scenario=scenario)
 
 
 if __name__ == "__main__":
