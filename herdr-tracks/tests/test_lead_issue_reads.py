@@ -183,6 +183,15 @@ class ForgeReads(unittest.TestCase):
                                  [dict(author="owner", body="note", url="link-1")])
                 self.assertEqual(self.views, ["793"])
 
+    def test_status_change_without_box_replaces_other_clients_status(self):
+        first, second = self.connect(), self.connect()
+        self.assertEqual(first.labels(793), ["bug"])
+        second.add_label(793, "needs-decision")
+        self.views.clear()
+        first.add_label(793, "needs-info")
+        self.assertIn("793", self.views)
+        self.assertCountEqual(self.connect().labels(793), ["bug", "needs-info"])
+
     def test_queued_write_reloads_only_that_issue(self):
         writes = (("comment", "done", ["bug"], ["note", "done"]),
                   ("add_label", "docs", ["bug", "docs"], ["note"]),
