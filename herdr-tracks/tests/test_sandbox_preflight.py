@@ -48,6 +48,20 @@ class HappyPathTest(SandboxCase):
             self.assertEqual(len(names), 1)
             self.assertRegex(names[0], r"^cc-[A-Za-z0-9][\w.-]*-[A-Za-z0-9][\w.-]*$")
 
+    def test_repeated_preflights_never_reuse_a_container_name(self):
+        fake = FakeDocker()
+        self.pf(fake)
+        self.pf(fake)
+        runs = fake.runs()
+        self.assertEqual(len(runs), 4)
+        names = []
+        for argv in runs:
+            options = argv[:argv.index("proj:devel")]
+            names += [options[i + 1] if arg == "--name" else arg.split("=", 1)[1]
+                      for i, arg in enumerate(options) if arg == "--name" or arg.startswith("--name=")]
+        self.assertEqual(len(names), 4, names)
+        self.assertEqual(len(set(names)), 4, names)
+
     def test_rootless_passes_with_every_check_listed(self):
         fake = FakeDocker(rootless=True)
         res = self.pf(fake)
