@@ -392,19 +392,28 @@ def _finished(t):
     return [k for k in f if isinstance(k, str) and k in t["slots"] and k not in KEEP] if isinstance(f, list) else []
 
 
-def _retire_finished(h, t, box, n, tab_id, names=(), only=None):
+def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, cap=None):
     keys = [k for k in _finished(t) if only is None or k in only]
     wanted = set() if herdr_space.box_code(box) else set(names)
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
     blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED}
-    out, closed = [], set()
+    available = []
     for k in keys:
         pane = t["slots"][k]
         if pane in blocked:
             record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {BLOCKED}（等待處理），不收")
             continue
+        available.append(k)
+    if target is not None:
+        if "reviewer-final" not in available:
+            available = [k for k in available if k in target[1]]
+        if any(len(set(col).difference(available)) > cap for col in target):
+            return []
+    out, closed = [], set()
+    for k in available:
+        pane = t["slots"][k]
         try:
             h.close(pane)
         except TeamLayoutError as e:
@@ -567,12 +576,8 @@ def ensure_slot(tab, role, box, *, instance=1, workspace=None, machine=None, cwd
         return {"pane_id": t["slots"][key], "tab_id": tab_id, "created": False, "warnings": warnings}
     if order and tab_w < MIN_WIDTH:
         _refuse(box, n, f"i{n} tab 寬 {tab_w}，兩欄欄寬不足，至少需要 {MIN_WIDTH} 字；{key} 未建立")
-    finished = _finished(t)
-    if len(target[1]) > cap and finished:
-        reclaim = set(target[1])
-        if "reviewer-final" in finished:
-            reclaim.update(target[0])
-        retired = _retire_finished(h, t, box, n, tab_id, only=reclaim)
+    if len(target[1]) > cap and _finished(t):
+        retired = _retire_finished(h, t, box, n, tab_id, target=target, cap=cap)
         save_table(box, n, t)
         if retired:
             return ensure_slot(tab, role, box, instance=instance, workspace=workspace, machine=machine, cwd=cwd,
