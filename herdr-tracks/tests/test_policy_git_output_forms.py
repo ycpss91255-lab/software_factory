@@ -45,6 +45,16 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check("git log -rS --output /w/ws/.herdr-tracks/x", DENY)
         self.check("git log -rS pattern HEAD", ALLOW)
 
+    def test_quoted_scalar_requires_safe_literal_prefix(self):
+        for arg in ('--format="$fmt"', '--grep="$x"', '"--grep=$x"', '--format="${fmt}"'):
+            self.check(f"git log {arg}", ALLOW)
+        for arg in (
+            '--format=$fmt', '"$x"', '"--format=$@"', '"--format=$*"',
+            '--format="${values[@]}"', '--format="$(pwd)"', '--format={a,b}',
+            '--out"$suffix"', '--output="$path"',
+        ):
+            self.check(f"git log {arg}", DENY)
+
     def test_shell_expansion_can_form_output_option(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} --out${{empty:+}}put=/w/ws/.herdr-tracks/x HEAD", DENY)
