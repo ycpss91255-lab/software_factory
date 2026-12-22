@@ -765,6 +765,7 @@ class LeadIO:
 
         try:
             required = set()
+            required_sources = set()
             for rule in records(f"rules/branches/{quote(base, safe='')}"):
                 if rule["type"] != "required_status_checks":
                     continue
@@ -776,6 +777,11 @@ class LeadIO:
                     if not isinstance(context, str) or not context.strip():
                         return False
                     required.add(context)
+                    integration = check.get("integration_id")
+                    if integration is not None:
+                        if type(integration) is not int or integration <= 0:
+                            return False
+                        required_sources.add((context, integration))
             if not required:
                 return False
 
@@ -800,7 +806,16 @@ class LeadIO:
                 for job in records(f"actions/runs/{run_id}/jobs", "jobs"):
                     if job["status"] == "completed" and job["conclusion"] == "success":
                         required.discard(job["name"])
-            return not required
+            if required:
+                return False
+            if required_sources:
+                for check in records(f"commits/{group_sha}/check-runs", "check_runs"):
+                    if (check["head_sha"] == group_sha and check["status"] == "completed"
+                            and check["conclusion"] == "success"):
+                        app_id = check["app"]["id"]
+                        if type(app_id) is int:
+                            required_sources.discard((check["name"], app_id))
+            return not required_sources
         except (GhError, ValueError, KeyError, TypeError):
             return False
 
