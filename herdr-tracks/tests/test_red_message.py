@@ -30,6 +30,30 @@ class BatsReplayTest(unittest.TestCase):
             [(command, ("", {}, ["just", "test", "bats-path", path]))],
         )
 
+    def test_replay_strips_bats_output_filter_and_rejects_escapes(self):
+        path = "test/bats/integration/build_spec.bats"
+        command = f"just test bats-path {path}"
+        for invalid in (
+            "just test bats-path test/bats/../../../outside.bats",
+            "just test bats-path --file.bats",
+            "just test bats-path 'test/bats/$(id).bats'",
+            f"{command} --set shell sh",
+            f"just --justfile other.just test bats-path {path}",
+            f"/outside/just test bats-path {path}",
+            f"cd .. && {command}",
+            f"PATH=. {command}",
+            f"{command} | sh",
+            f"{command} > out.bats",
+        ):
+            with self.subTest(command=invalid), self.assertRaises(ValueError):
+                red_message.replay_commands(f"指令：\n  {invalid}\n")
+
+        filtered = f"{command} 2>&1 | tail -n 20"
+        self.assertEqual(
+            red_message.replay_commands(f"指令：\n  {filtered}\n"),
+            [(filtered, ("", {}, ["just", "test", "bats-path", path]))],
+        )
+
     def test_summary_names_lists_failed_bats_cases(self):
         summary = (
             "失敗輸出摘要：\n"
