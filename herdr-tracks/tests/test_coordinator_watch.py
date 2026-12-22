@@ -278,6 +278,67 @@ class WatchTest(unittest.TestCase):
                 handoff_comment(81, "review", "ok")
             self.assertEqual(self.poll(number + 1, forge=forge), "")
 
+    def test_lead_rerun_with_same_blocker_after_review_reported_again(self):
+        import lead
+        import lead_io
+        from test_lead_io import issue_views
+
+        snapshot = {"state": "OPEN", "labels": [], "comments": []}
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def post(body):
+            url = f"{base}{90 + len(snapshot['comments'])}"
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+            return url
+
+        def gh(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "token"
+            if cmd[1:3] == ["api", "user"]:
+                return 0, "lead"
+            if cmd[1:3] == ["issue", "comment"]:
+                return 0, post(stdin)
+            if cmd[1:3] == ["issue", "edit"]:
+                for flag, name in zip(cmd, cmd[1:]):
+                    if flag == "--add-label":
+                        snapshot["labels"].append({"name": name})
+                    elif flag == "--remove-label":
+                        snapshot["labels"].remove({"name": name})
+                return 0, ""
+            if cmd[1:3] == ["issue", "view"]:
+                fields = cmd[cmd.index("--json") + 1].split(",")
+                if len(fields) > 1:
+                    return issue_views(gh)(cmd)
+                if fields == ["labels"]:
+                    return 0, json.dumps([x["name"] for x in snapshot["labels"]])
+                if fields == ["comments"]:
+                    return 0, json.dumps([dict(x, author=x["author"]["login"]) for x in snapshot["comments"]])
+                return 0, ""
+            if cmd[1:3] == ["pr", "list"]:
+                return 0, "[]"
+            raise AssertionError(cmd)
+
+        def rerun():
+            verdict = {"gates_ok": False, "review": "return", "feedback": "缺紅燈證據"}
+            io_ = lead_io.LeadIO("o/r", "lead", run=gh, sleep=lambda s: None, verifier=lambda *args: verdict)
+            io_.decision_authors = {"lead"}
+            result = lead.run_issue(7, io_, max_failures=0)
+            self.assertEqual(result["status"], "blocked", result)
+            self.assertNotIn("incomplete", result)
+            self.assertIn({"name": "needs-coordinator"}, snapshot["labels"])
+
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        rerun()
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {base}90")
+        self.assertEqual(self.poll(101, forge=forge), "")
+        block = {"phase": "review", "role": "supervisor", "issue": 7, "pr": 8, "head_sha": "", "status": "ok",
+                 "decisions": [], "blockers": [], "next": "開始審查", "task_hash": "h91"}
+        post(handoff.render("開始審查", block))
+        self.assertEqual(self.poll(102, forge=forge), "")
+        rerun()
+        self.assertRegex(self.poll(103, forge=forge), r"\A#7 需 coordinator 決定 https://\S+#issuecomment-\d+\Z")
+        self.assertEqual(self.poll(104, forge=forge), "")
+
     def test_session_message_after_review_opening_reported_once(self):
         forge, handoff_comment, message = self.lead_thread("needs-coordinator")
         handoff_comment(60, "review", "ok")
