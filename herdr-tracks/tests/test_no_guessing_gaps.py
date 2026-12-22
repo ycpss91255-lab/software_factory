@@ -92,6 +92,12 @@ class SectionGapTest(CheckCommentCase):
                     self.assertEqual(self.check(prefix + good), [])
                     self.assertTrue(self.check(prefix + bad))
 
+    def test_heading_colon_and_bold_order(self):
+        for heading in ("## 決定:", "## **阻擋**：", "## **決策**:"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.check(heading + "\n- 退回 demo.py:7"), [])
+                self.assertTrue(self.check(heading + "\n- 退回，見上面"))
+
 
 class DecideSpeculationTest(unittest.TestCase):
     def test_decide_rejects_speculation_despite_locatable_basis(self):
