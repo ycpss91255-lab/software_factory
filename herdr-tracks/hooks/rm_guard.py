@@ -13,7 +13,7 @@ def targets(command):
         words = shlex.split(command)
     except ValueError:
         return []
-    if not words or Path(words[0]).name != "rm":
+    if not words or words[0] not in ("rm", "/bin/rm", "/usr/bin/rm"):
         return []
     paths = []
     options = True
