@@ -47,6 +47,24 @@ def tree_root(path):
     return None
 
 
+def nested_tree(path):
+    try:
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            return None
+    except FileNotFoundError:
+        return None
+
+    def fail(error):
+        raise error
+
+    for directory, dirs, files in os.walk(path, onerror=fail):
+        if ".git" in dirs or ".git" in files:
+            root = tree_root(Path(directory))
+            if root:
+                return root
+    return None
+
+
 def respond(decision, reason):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
@@ -73,12 +91,12 @@ def evaluate(data):
         target = cwd / name
         try:
             entry = resolve_path(target.parent) / target.name
-            root = tree_root(entry) or tree_root(resolve_path(target))
+            root = tree_root(entry) or tree_root(resolve_path(target)) or nested_tree(entry)
         except (OSError, RuntimeError):
             uncertain = True
             continue
         if root:
-            respond("ask", f"rm 目標 {name} 位於或指向 Git 工作樹 {root}")
+            respond("ask", f"rm 目標 {name} 涉及 Git 工作樹 {root}")
             return
     if not uncertain:
         respond("allow", "所有 rm 目標都在 Git 工作樹外")
