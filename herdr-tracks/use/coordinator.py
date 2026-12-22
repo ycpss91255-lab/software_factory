@@ -946,6 +946,21 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        if test_host is None:
+            import expand
+            try:
+                if expand.test_hosts(cfg):
+                    running = sum(row.get("state") in LIVE_STATES for row in t.rows.values())
+                    cap = (resources or expand.capacity)(cfg, running=running, machine=a.machine)
+                    slots = cap["test_slots"]
+                    test_host = next((name for name, count in slots.items() if count > 0), None)
+                    if not cap["slots"] or test_host is None:
+                        reason = "capacity" if test_host else "capacity:" + ",".join(slots)
+                        _emit({"blocked": a.issue, "reason": reason})
+                        return 1
+            except Exception:  # noqa: BLE001
+                _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
+                return 1
         if launcher is None:
             import lead
             use_check.warn_space_fallback(pre)
