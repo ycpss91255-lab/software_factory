@@ -51,3 +51,14 @@ class StaleTabs(WsCase):
         self.assertIn(["tab", "close", "w1:t1"], self.herdr.closes())
         for call in self.herdr.closes():
             self.assertIn(call[2], {"w1:t1", "w1:p7"})
+
+    def test_refresh_reports_surviving_lead_and_tab_after_close(self):
+        self.completed(handoff_url="https://example.invalid/issues/395")
+        self.herdr.never.update({"w1:t1", "w1:p1"})
+        report = self.output("status", "--refresh")
+        self.assertIn("關閉 #395", report)
+        residual = report.split("殘留：", 1)[-1].splitlines()[0]
+        self.assertIn("agent sf-i395-lead", residual)
+        self.assertIn(["tab", "close", "w1:t1"], self.herdr.closes())
+        self.assertIn("tab w1:t1", residual)
+        self.assertNotIn("w2:", residual)
