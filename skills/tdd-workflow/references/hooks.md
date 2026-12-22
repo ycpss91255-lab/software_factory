@@ -76,32 +76,32 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 - 只攔 Bash 工具；網頁介面或其他工具的編輯不在範圍。
 - 真正的保護是規則加政策檔（`policy.default.toml` 的 deny 規則，供 approvals 與預檢使用）；hook 是輔助。
 
-# hook 範本：coordinator_stop 仍有可展開的 issue 時不允許停下（#317）
+# coordinator_stop 仍有可展開的 issue 時不允許停下（#317、#771）
 
-`hooks/coordinator_stop.py` 是 Claude Code 的 Stop hook，只裝在 coordinator 的 session。判斷與 `coordinator.py expand --dry-run` 相同（相依、檔案重疊、資源名額，見 `coordinator.md`「以 token 換時間」）：
+`hooks/coordinator_stop.py` 先比對事件的 `session_name`，缺少時從 `transcript_path` 讀取同一 session 的 custom-title 或 agent-name。名稱須符合工作區代號加上 `-coordinator`，沒有代號時使用 `[coordinator] name`。其他 session 在查詢 GitHub 前放行。派工判斷沿用 `coordinator.py expand --dry-run`。
 
 | 情況 | 結果 |
 |---|---|
 | 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
 | 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
 | `stop_hook_active` 為 true | 放行（上一次已擋下並提示 `expand`；避免把 session 困在迴圈），原因寫到 stderr |
-| stdin 不是合法 JSON | 照樣判斷 |
+| 無法辨識 session、缺少狀態表或佇列 | 放行 |
 | 沒給 `--state`、或計算失敗（設定、gh） | 放行，原因寫到 stderr（不把 session 困住） |
 
-## 安裝（由你自己做）
-在 coordinator session 使用的 `settings.json` 加入：
+## init 自動安裝
+init 產生的 `<ws>/.claude/settings.json` 包含下列設定，重跑時沿用同一份來源。
 
 ```json
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py --state <ws>/.box/state.json" } ] }
+      { "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py --state <ws>/.box/coord/state.json" } ] }
     ]
   }
 }
 ```
 
-`--state` 與 `dispatch`、`expand` 用同一個狀態表路徑。只是範本，不會自動安裝。
+`--state` 與 `dispatch`、`expand` 共用狀態表。佇列與設定內容不變時，hook 在 60 秒內重用同目錄的 `state.stop.json`，包含空結果。期間資源或 GitHub 相依關係的變化可能延後反映。
 
 # hook：edit_scope_guard 限制 claude 寫測試者的檔案編輯與 shell 寫檔（#428、#433）
 
