@@ -4,7 +4,7 @@
 
 coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 issue、留言或官方文件連結、`檔案:行號`，或實際執行的指令與輸出。查不到就寫「沒有寫」或「未驗證」，禁止推測。未驗證的內容不得作為決定或合併依據。
 
-送出決策、交接或審查留言前執行 `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py comment <留言檔>`。決定與阻擋項目逐項附根據，指令和輸出放在同一個程式碼區塊。使用 `coordinator.py decide` 時，`--basis` 須含連結、`檔案:行號` 或 issue 編號。
+送出決策、交接或審查留言前執行 `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py comment <留言檔>`。決定與阻擋項目逐項附根據，若用指令輸出作為根據，在該項下一行緊接程式碼區塊，指令行以 `$ ` 開頭，另起一行列出實際輸出。使用 `coordinator.py decide` 時，`--basis` 須含連結、`檔案:行號` 或 issue 編號。
 
 「應該是」「可能」「推定」「推測」「大概」「或許」「看起來」須在同一項標明「未驗證」。決策留言及交接的 `decisions` 欄禁止這些字眼與未驗證內容。程式只檢查形式，仍須查閱來源確認內容支持陳述。
 
