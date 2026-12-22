@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -277,7 +278,7 @@ def stale_final(row, fs):
     return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
 
 
-def refresh(n, run, machine, table, now, forge=None, box=None):
+def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
@@ -304,6 +305,24 @@ def refresh(n, run, machine, table, now, forge=None, box=None):
         agents = None
     if agents is None:
         return "unknown"
+    if show_pending:
+        import herdr_drive
+        for agent in agents:
+            if agent.get("agent_status") != "blocked":
+                continue
+            name = agent.get("name") or ""
+            if herdr_space.box_code(box):
+                if not team_layout.registered(box, n, agent):
+                    continue
+            elif not name.startswith(f"i{n}-"):
+                continue
+            try:
+                rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
+            except Exception:  # noqa: BLE001
+                continue
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            if prompt and prompt.get("command"):
+                print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
@@ -372,13 +391,15 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
-def decide(io, target, n, kind, basis, text, date=None, by="coordinator"):
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
+    errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
-    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"))
+    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
+                                      acceptance=acceptance)
     if target == "pr":
         return io.pr_comment(n, body)
     if target != "issue":
@@ -594,7 +615,7 @@ def _warn_state_in_worktree(state):
     import herdr_drive
     if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
         print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
-              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
+              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/coord/state.json）", file=sys.stderr)
 
 
 def _team_box(a, row=None):
@@ -709,7 +730,7 @@ def run_decide(a, io=None):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
-        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by)
+        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"decide 失敗：{str(e)[:300]}"})
         return 1
@@ -841,6 +862,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     tgt.add_argument("--pr", type=int)
     dc.add_argument("--kind", required=True, help="決定類型（decisions.KINDS）")
     dc.add_argument("--basis", required=True, help="依據（規則、issue、contract 位置）")
+    dc.add_argument("--acceptance", default="", help="驗收條件（未填時標示不變）")
     dc.add_argument("--by", choices=("coordinator", "owner"), default="coordinator",
                     help="實際決定者；預設 coordinator，使用者在對話中親自決定的才給 owner")
     dc.add_argument("text", help="決定")
@@ -1021,7 +1043,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box)
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box, show_pending=True)
         for n in sorted(t.rows):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a, t.rows[n]))
             if res is not None:
@@ -1037,6 +1059,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     notes = _flush_notifications(t)
     t.save(a.state)
     print(t.render(), end="")
+    boxes = {_team_box(a, row) for row in t.rows.values()} or {_team_box(a)}
+    for box in sorted(filter(None, boxes)):
+        pending = sorted((Path(box) / "outbox").glob("*/*.json"), key=lambda p: p.name)
+        if pending:
+            oldest = pending[0].stem.split("-")[0]
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(oldest) / 1e9)) if oldest.isdigit() else "未知"
+            print(f"outbox：{len(pending)} 筆，最早建立於 {stamp}")
     for m in notes:
         print(m)
     return 0

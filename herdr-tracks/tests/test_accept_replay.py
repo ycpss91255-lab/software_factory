@@ -123,6 +123,41 @@ class ReplayRepo:
                        "--box", self.box, *extra])
 
 
+class BatsReplayTest(unittest.TestCase):
+    def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        command = f"just test bats-path {path}"
+        for summary, output, expected in (
+            ("opens", "not ok 1 opens", 0),
+            ("opens (", "not ok 3 opens (", 0),
+            ("opens in 50ms", "not ok 2 opens in 7ms", 0),
+            ("opens #1 in debug in 50ms # timeout after 1s",
+             "not ok 2 opens #1 in debug in 7ms # timeout after 1s", 0),
+            ("opens #1 in debug in 50ms # timeout after 1s",
+             "not ok 2 opens #2 in debug in 7ms # timeout after 1s", 1),
+            ("opens", "not ok 1 opens another", 1),
+            ("opens", "ok 1 opens\nnot ok 2 closes", 1),
+            ("opens .", "not ok 1 opens x", 1),
+        ):
+            with self.subTest(summary=summary, output=output):
+                r = ReplayRepo(self)
+                r.write(path, '@test "opens" { true; }\n', r.wt)
+                red = r.commit(red_message(command, f"not ok 1 {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    "if [ -f fixed ]; then echo 'ok 1 opens'; exit 0; fi\n"
+                    f"echo '{output}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
+
 class ReplayPassTest(unittest.TestCase):
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
@@ -328,6 +363,36 @@ class ReplayOutputTest(unittest.TestCase):
 
 
 class ReplayRedReasonTest(unittest.TestCase):
+    def test_python_replay_ignores_tap_in_mixed_summary(self):
+        for runner, failure in (
+            ("unittest", "FAIL: test_demo"),
+            ("pytest", "FAILED tests/test_calc.py::test_demo"),
+        ):
+            for output, expected, reason in (
+                (failure, 0, "符合"),
+                ("not ok 1 opens", 1, "不符"),
+            ):
+                with self.subTest(runner=runner, output=output):
+                    r = ReplayRepo(self)
+                    r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
+                    command = f"python3 -I -m {runner}"
+                    red = r.commit(red_message(command, f"{failure}\n  not ok 1 opens"), r.wt)
+                    r.green(red, rel="fixed", body="done\n")
+                    r.write("python3", (
+                        "#!/bin/sh\n"
+                        f'[ "$*" = "-I -m {runner}" ] || exit 2\n'
+                        "if [ -f fixed ]; then exit 0; fi\n"
+                        f"echo '{output}'\nexit 1\n"
+                    ), r.root)
+                    stub = Path(r.root, "python3")
+                    stub.chmod(0o755)
+                    with mock.patch.object(sys, "executable", str(stub)):
+                        status, log = r.replay()
+                    self.assertIn("紅 退出碼 1", log)
+                    self.assertIn("綠 退出碼 0", log)
+                    self.assertEqual(status, expected, log)
+                    self.assertRegex(log, rf"紅燈原因：{reason}.*test_demo")
+
     def red_with_summary(self, r, summary):
         r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
         red = r.commit(red_message(DISCOVER, summary), r.wt)

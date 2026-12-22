@@ -300,7 +300,8 @@ class CommentRecordsTest(unittest.TestCase):
         run.on("gh", "issue", "view", out=json.dumps([{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}]))
         io_, _ = mk(run)
         self.assertEqual(io_.issue_comment_records(7), [{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}])
-        self.assertIn(".author.login", " ".join(run.cmds()[-1]))
+        cmd = run.cmds()[-1]
+        self.assertIn("comments", cmd[cmd.index("--json") + 1].split(","))
         self.assertIsInstance(io_, lead_io.LeadIO)
 
 

@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import evidence  # noqa: E402
+from path_rules import TEST_RX  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
@@ -46,7 +47,6 @@ DEFAULTS = {
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
-TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
 CODE_RX = re.compile(r"\.(?:py|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|pl|php|lua|c|h|cc|cpp|hpp|java|kt|swift)$")
 
 PRIVACY = {

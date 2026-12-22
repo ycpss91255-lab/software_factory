@@ -271,6 +271,8 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         except lead_io.ClosedUnmergedError as e:
             return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:
+            if lead_io.transient(e):
+                raise
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
             break
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
@@ -430,6 +432,8 @@ def _guarded(issue, io, fn, passthrough=(), err=None):
     except passthrough:
         raise
     except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, lead_io.GhError) and lead_io.transient(exc):
+            return {"status": "waiting", "reason": "running", "detail": f"等待 GitHub 恢復：{exc}"}
         print(f"lead 未預期的例外：{type(exc).__name__}: {exc}", file=err)
         res = _escalate(issue, io, {
             "kind": "coordinator_decision",

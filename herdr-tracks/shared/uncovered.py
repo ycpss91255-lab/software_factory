@@ -255,10 +255,10 @@ def _targets(toks, prog, strict=True):
     return reads, writes, None
 
 
-def _foreign_repo(toks, repo):
-    if not repo:
+def _foreign_repo(toks, repo, require_repo=False):
+    if not repo and not require_repo:
         return None
-    want = repo.lower()
+    want = (repo or "").lower()
     for i, t in enumerate(toks):
         got = None
         if t in ("-R", "--repo") and i + 1 < len(toks):
@@ -439,8 +439,15 @@ def _segment(pol, role, seg, ctx, cwd):
     if any(t in ("<(", ">(") or t.endswith("(") for t in raw):
         return _major("unverifiable", "行程替換 <( ) 或子 shell 會執行其他指令")
     if v == "allow":
+        inner = policy.shell_command(ctoks)
+        if inner:
+            nested = classify(pol, role, inner, ctx, cwd)
+            if nested["verdict"] not in ("allow", "auto"):
+                return nested
         if ctoks and os.path.basename(ctoks[0]) == "gh":
-            other = _foreign_repo(raw, ctx.get("repo"))
+            writing = (len(ctoks) >= 3 and ctoks[1] in ("issue", "pr")
+                       and ctoks[2] in ("comment", "review", "create", "edit", "close", "merge"))
+            other = _foreign_repo(raw, ctx.get("repo"), require_repo=writing)
             if other:
                 return _major("external_repo", f"指向 {other}，不是本 issue 的 repo")
         return _local(pol, role, body, ctx, cwd, True) or _res("allow", "policy")

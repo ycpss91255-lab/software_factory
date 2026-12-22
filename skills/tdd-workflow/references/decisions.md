@@ -3,20 +3,20 @@
 任何影響結果的決定都要記錄到 issue 或 PR；**只在 pane 或對話裡做的決定視為沒發生**，要補記錄，或重做一次再記錄。實作在 `use/decisions.py`。
 
 ## 與既有決議的關係
-- 決策留言的格式沿用 #16：標題「owner 決定（日期）」或「<角色> 決定（日期）」，內容寫決定、依據、範圍；不改 issue 本文、不新增 ADR。
+- 決策留言的格式沿用 #16：標題「owner 決定（日期）」或「<角色> 決定（日期）」，內容寫決定、依據、變更後的範圍與驗收條件。不改 issue 本文、不新增 ADR。
 - #121：builder 發現約定的 seam 不合適，只能留言提出，由 admin 同意後修改。
 - #96、#115：破壞性或不可逆操作（例如 `git branch -D`）由 owner 決定。
 - 交接留言（#122）的 `decisions` 欄列出本階段的決定；本文件定義每一筆決定的結構與權限。
 
 ## 必須記錄的決定
-supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
+lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
 
 ## 決策權限
 
 | 角色 | 可決定 | 不可決定 |
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |
-| supervisor | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
+| lead（`by` 仍填舊別名 `supervisor`） | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
 | coordinator（#377） | `approve`、`reject`、`return`（依 contract 決定） | 範圍與 seam 變更、跳過、破壞性操作、合併（使用者決定後以 `--by owner` 記錄） |
 | builder、tester、reviewer、researcher | 只提出（留言），不決定 | 一律不可自行放行 |
 
@@ -29,7 +29,7 @@ supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼
 {"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
 ```
 
-對應的決策留言（`decisions.format_comment` 產生）：
+`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
 supervisor 決定（2026-12-03）
@@ -47,9 +47,10 @@ supervisor 決定（2026-12-03）
 使用者與 coordinator 在對話中討論；決定之後，coordinator 以 `coordinator.py decide` 把決定記錄到相關 issue 或 PR，只在對話裡的決定同樣視為沒發生。
 
 ```bash
-python3 -I .herdr-tracks/app/use/coordinator.py decide --config <設定檔> --issue <n> --kind return --basis "<依據：規則、issue 或 contract 位置>" [--by owner] "<決定>"
+python3 -I .herdr-tracks/app/use/coordinator.py decide --config <設定檔> --issue <n> --kind return --basis "<依據：規則、issue 或 contract 位置>" [--acceptance "<驗收條件>"] [--by owner] "<決定>"
 ```
 
+- 用 `--acceptance` 寫明變更後的驗收條件。省略、傳入空字串或只填空白時，留言顯示「驗收條件：不變」。
 - 實際決定者寫在標題與標記（#377，程式強制）：`--by` 預設 `coordinator`，留言標題「coordinator 決定（日期）」、標記 `[decision:coordinator-<hash>]`；只有使用者在對話中親自決定的才給 `--by owner`（「owner 決定（日期）」、`[decision:owner-<hash>]`）。`--pr <n>` 留在 PR。以 lead 帳號（coordinator 讀寫 forge 用的帳號）留言；缺 `--basis`、類型不在決定者權限內（coordinator 只能 `approve`、`reject`、`return`）或含個資時拒絕，不留言。
 - 轉給 lead 的決定（`lead_run.py --decision`）同樣標明決定者：預設記成 coordinator 決定，只有 `lead_run_command(..., decided_by="owner")`（`--decided-by owner`）才記成 owner 決定。標記只由決定者與決定文字決定，coordinator 先 `decide` 再轉給 lead 時，lead 看到同一個標記就不重貼。
 - 問使用者前先查已決議內容（#377，程式強制）：先跑 `decisions.py lookup <關鍵字>…`（搜尋本 skill 的 `references/`、已關閉 issue 的標題與內文、所有 issue 的決策留言，列出命中位置），再把結果交給 `relay_to_user`（或 `coordinator.py relay --lookup-file`）。缺 lookup 結果、「已查」是空的、沒搜 references 或 issue、關鍵字都不在問題裡就拒絕送出；無命中照送，請求附「已查：…」一行。已決議的事不再問使用者，照決議做並以 `decide` 記錄依據。
