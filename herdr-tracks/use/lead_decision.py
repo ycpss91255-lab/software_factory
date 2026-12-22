@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 def snapshot(root):
@@ -192,6 +193,17 @@ def verified_change(args):
     output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
+    commands = []
+    for path in paths:
+        file = Path(path)
+        argv = [sys.executable, "-I", "-m", "unittest", "discover", "-s", str(file.parent), "-p", file.name]
+        commands.append((" ".join(["python3", *argv[1:]]), (".", {}, argv)))
+    with tempfile.TemporaryDirectory(dir=args.box) as directory:
+        clone = str(Path(directory) / "repo")
+        git("clone", "--shared", "--no-checkout", "-q", str(Path(args.worktree).resolve()), clone)
+        code, report = accept.run_at(clone, directory, head, commands)
+        if code or len(re.findall(r"^Ran [1-9]\d* tests? in ", report, re.M)) != len(paths):
+            raise ValueError
     if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
         raise ValueError
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
@@ -203,7 +215,8 @@ def verified_change(args):
     checks["reversible"]["command"] = f"git merge-base {prior} {head}"
     checks["scope"]["command"] = f"git diff --name-only {prior} {head}（範圍 {base}...{prior}）"
     checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
-    checks["replay"]["result"] += f"（{len(pairs)} 組）"
+    checks["replay"]["command"] += " && " + " && ".join(command for command, _ in commands)
+    checks["replay"]["result"] += f"（{len(pairs)} 組，HEAD {len(paths)} 個測試檔通過）"
     return checks
 
 
