@@ -1,0 +1,53 @@
+import json
+from unittest import mock
+
+from test_approve_in_process import ApprovalCase, Screens
+
+
+class Timeline(Screens):
+    def __init__(self, commands):
+        super().__init__({"builder": commands})
+        self.now = 1000
+
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        pending = self.prompts["builder"]
+        event = pending[0] if pending else None
+        rc, out = super().drive(argv)
+        if rc != 3:
+            return rc, out
+        data = json.loads(out)
+        if isinstance(event, int):
+            self.now += event
+            data.update(reason="unknown", screen="正在處理")
+        else:
+            data["screen"] = f"第 {self.polls} 次執行\n" + data["screen"]
+        next(a for a in self.agents if a["name"] == name)["screen"] = data["screen"]
+        return rc, json.dumps(data)
+
+
+class ResumeTest(ApprovalCase):
+    def run_events(self, events):
+        tmp = self.scenario({})
+        self.screen = Timeline(events)
+        with mock.patch("time.time", lambda: self.screen.now):
+            return self.cli(tmp)[0]
+
+    def check_approvals(self, count):
+        self.assertEqual([key for _, key in self.screen.keys if key != "esc"], ["y"] * count)
+        entries = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual([(e["action"], e["target"]) for e in entries],
+                         [("approved", "git status")] * count)
+
+    def test_unknown_recovers_before_deadline(self):
+        self.assertEqual(self.run_events(["git status", 0, 89]), 0)
+        self.check_approvals(1)
+
+    def test_unknown_reaches_deadline_in_one_run(self):
+        self.assertEqual(self.run_events(["git status", 0, 89, 1]), 2)
+        self.check_approvals(1)
+
+    def test_unknown_then_denied_command(self):
+        rc = self.run_events(["git status", 0, "git status", "git push origin HEAD"])
+        self.assertEqual(rc, 4)
+        self.check_approvals(2)
