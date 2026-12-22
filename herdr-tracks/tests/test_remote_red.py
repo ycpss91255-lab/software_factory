@@ -2,7 +2,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -46,42 +45,61 @@ class RemoteRedTest(unittest.TestCase):
         root = self.config.parent
         (root / "task.md").write_text("pending")
         (root / "schema.json").write_text("{}")
-        agent, typed = {}, []
-
-        def herdr(argv, **kwargs):
-            cmd, result = argv[1:], {}
-            if cmd[:2] == ["agent", "get"]:
-                if not agent:
-                    return subprocess.CompletedProcess(argv, 1, "", "no such agent")
-                result = {"agent": agent}
-            elif cmd[:2] == ["agent", "list"]:
-                result = {"agents": [agent] if agent else []}
-            elif cmd[:2] == ["pane", "layout"]:
-                result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
-            elif cmd[:2] == ["pane", "split"]:
-                result = {"pane": {"pane_id": "p1"}}
-            elif cmd[:2] == ["pane", "run"]:
-                typed.append(cmd[3])
-            elif cmd[:2] == ["agent", "start"]:
-                agent.update(name=name, pane_id="p1", agent_status="working", kind="codex")
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
-
         argv = ["herdr_drive.py", "--name", name, "--kind", "codex", "--split-in", "anchor",
                 "--gh-user", "acct", "--repo", "org/project", "--cwd", str(root), "--ws", str(root),
                 "--worktree", self.repo.wt, "--box", str(root / ".box"),
                 "--task-file", str(root / "task.md"), "--schema-file", str(root / "schema.json"),
                 "--config", str(self.config), "--poll-s", "0"]
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(drive.bounded_run, "run", herdr), \
-                redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit):
+        return self.pane_env(argv, name, "codex")
+
+    def pane_env(self, argv, name, kind):
+        root = self.config.parent
+        gh = root / "gh"
+        gh.write_text("#!/bin/sh\nexit 0\n")
+        gh.chmod(0o755)
+        herdr = root / "herdr"
+        herdr.write_text(f"""#!{sys.executable}
+import json, os, subprocess, sys
+from pathlib import Path
+
+root = Path(__file__).parent
+started = root / "started"
+agent = dict(name={name!r}, pane_id="p1", agent_status="working", kind={kind!r})
+cmd = sys.argv[1:3]
+result = dict()
+if cmd == ["agent", "get"]:
+    if not started.exists():
+        sys.exit(1)
+    result = dict(agent=agent)
+elif cmd == ["agent", "list"]:
+    result = dict(agents=[agent] if started.exists() else [])
+elif cmd == ["pane", "layout"]:
+    result = dict(layout=dict(panes=[dict(pane_id="anchor", rect=dict(width=80, height=30))]))
+elif cmd == ["pane", "split"]:
+    result = dict(pane=dict(pane_id="p1"))
+elif cmd == ["pane", "run"] and not (root / "inherited").exists():
+    subprocess.run(["/bin/sh", "-c", sys.argv[4] + '; "$1" -I "$2"', "pane",
+                    sys.executable, root / "probe.py"], cwd=root, stdout=subprocess.DEVNULL,
+                   env=dict(PATH=str(root), HOME=str(root)), check=True)
+elif cmd == ["agent", "start"]:
+    started.touch()
+print(json.dumps(dict(result=result)))
+""")
+        herdr.chmod(0o755)
+        (root / "probe.py").write_text(
+            "import json, os\nfrom pathlib import Path\n"
+            "Path(__file__).with_name('inherited').write_text(json.dumps(dict(os.environ)))\n"
+        )
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}), \
+                redirect_stdout(out), redirect_stderr(out), self.assertRaises(SystemExit):
             drive.main()
-        command = next(cmd for cmd in typed if "HERDR_TRACKS_AGENT=" in cmd)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
-        for token in shlex.split(command.split("; cd ")[0]):
-            if token.startswith("HERDR_TRACKS_") and "=" in token:
-                key, value = token.split("=", 1)
-                env[key] = value
-        return env
+        self.assertTrue((root / "started").exists(), out.getvalue())
+        inherited = json.loads((root / "inherited").read_text())
+        self.assertEqual(inherited.get("HERDR_TRACKS_CONFIG"), str(self.config))
+        return {**{k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")},
+                **{k: v for k, v in inherited.items() if k.startswith("HERDR_TRACKS_")}}
 
     def test_dispatched_replay_uses_configured_runner(self):
         self.env = self.dispatched_env("sf-i814-tester")
@@ -110,35 +128,7 @@ class RemoteRedTest(unittest.TestCase):
         argv = next(c for c in calls.calls if f"-{kind}-{role}" in val(c, "--name"))[3:]
         argv[argv.index("--tab"):argv.index("--tab") + 2] = ["--split-in", "anchor"]
         argv[argv.index("--poll-s") + 1] = "0"
-        name, agent, typed = val(argv, "--name"), {}, []
-
-        def herdr(call, **kwargs):
-            cmd, result, code = call[1:], {}, 0
-            if cmd[:2] == ["agent", "get"]:
-                result, code = {"agent": agent}, 0 if agent else 1
-            elif cmd[:2] == ["agent", "list"]:
-                result = {"agents": [agent] if agent else []}
-            elif cmd[:2] == ["pane", "layout"]:
-                result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
-            elif cmd[:2] == ["pane", "split"]:
-                result = {"pane": {"pane_id": "p1"}}
-            elif cmd[:2] == ["pane", "run"]:
-                typed.append(cmd[3])
-            elif cmd[:2] == ["agent", "start"]:
-                agent.update(name=name, pane_id="p1", agent_status="working", kind=kind)
-            return subprocess.CompletedProcess(call, code, json.dumps({"result": result}), "")
-
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["herdr_drive.py", *argv]), \
-                mock.patch.object(drive.bounded_run, "run", herdr), \
-                redirect_stdout(out), redirect_stderr(out), self.assertRaises(SystemExit):
-            drive.main()
-        self.assertTrue(agent, out.getvalue())
-        command = next(cmd for cmd in typed if "HERDR_TRACKS_AGENT=" in cmd)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
-        env.update(token.split("=", 1) for token in shlex.split(command.split("; cd ")[0])
-                   if token.startswith("HERDR_TRACKS_") and "=" in token)
-        return env
+        return self.pane_env(["herdr_drive.py", *argv], val(argv, "--name"), kind)
 
     def test_lead_dispatched_replay_uses_configured_runner_for_every_cli(self):
         for kind in ("claude", "agy"):
@@ -157,7 +147,7 @@ class RemoteRedTest(unittest.TestCase):
                 self.env = self.lead_dispatched_env(kind, "test-writer")
                 self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
                 self.runner.write_text("from pathlib import Path\nimport sys\n"
-                                       "print('received', Path(sys.argv[1]).read_text())\nsys.exit(17)\n")
+                                       "print('received', Path(sys.argv[1]).read_text())\nprint('FAIL: test_add (test_calc.Test.test_add)')\nsys.exit(17)\n")
                 result = self.draft()
                 self.assertIn("received print('draft-814')", result.stdout)
                 self.assertEqual(result.returncode, 17, result.stdout)
@@ -176,6 +166,7 @@ class RemoteRedTest(unittest.TestCase):
             "red = 'return 0' in Path('calc.py').read_text()\n"
             f"with Path({str(self.log)!r}).open('a') as log:\n"
             "    print(test, 'red' if red else 'green', file=log)\n"
+            f"if red and {red_code} == 1: print('FAIL: test_add (test_calc.Test.test_add)')\n"
             f"if red and {red_code} == 7: print('Connection refused', file=sys.stderr)\n"
             f"sys.exit({red_code} if red else 0)\n"
         )
@@ -215,7 +206,7 @@ class RemoteRedTest(unittest.TestCase):
             "from pathlib import Path\nimport sys\n"
             "test, = sys.argv[1:]\n"
             "print('received', test, Path(test).read_text())\n"
-            "sys.exit(17)\n"
+            "print('FAIL: test_add (test_calc.Test.test_add)')\nsys.exit(17)\n"
         )
         before = self.repo.state()
         self.assertEqual(self.repo.git("remote", cwd=self.repo.wt), "")
@@ -280,7 +271,7 @@ class RemoteRedTest(unittest.TestCase):
         pushed.unlink()
         self.repo.write(TEST, "print('modified-814')\n", self.repo.wt)
         self.runner.write_text("from pathlib import Path\nimport sys\n"
-                               "print('received', Path(sys.argv[1]).read_text())\nsys.exit(17)\n")
+                               "print('received', Path(sys.argv[1]).read_text())\nprint('FAIL: test_add (test_calc.Test.test_add)')\nsys.exit(17)\n")
         before = self.repo.state(), self.repo.git("for-each-ref", cwd=origin)
         result = self.draft()
         self.assertIn("received print('modified-814')", result.stdout)
@@ -328,6 +319,7 @@ class RemoteRedTest(unittest.TestCase):
         self.runner.write_text(
             "from pathlib import Path\nimport sys\n"
             f"with Path({str(self.log)!r}).open('a') as log:\n    print(sys.argv[1], file=log)\n"
+            f"if not Path('fixed').exists() and sys.argv[1] != {other!r}: print('FAIL: test_add')\n"
             f"sys.exit(0 if Path('fixed').exists() else 255 if sys.argv[1] == {other!r} else 1)\n"
         )
         result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
