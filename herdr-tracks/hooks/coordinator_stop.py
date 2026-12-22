@@ -88,13 +88,7 @@ def decide(stdin_text, argv, plan=None):
     if not state:
         return 0, "", "coordinator_stop：沒有給 --state，放行\n"
     try:
-        name = _session_name(event)
-        if plan is None:
-            p = _default_plan(state, name)
-        elif name and name != "coordinator" and not name.endswith("-coordinator"):
-            return 0, "", ""
-        else:
-            p = plan(state)
+        p = _default_plan(state, _session_name(event)) if plan is None else plan(state)
     except Exception as e:  # noqa: BLE001
         return 0, "", f"coordinator_stop：無法計算可展開的 issue（{type(e).__name__}），放行；請手動執行 expand --state {state}\n"
     ready = [r[0] if isinstance(r, (list, tuple)) else r for r in p.get("ready") or []]
