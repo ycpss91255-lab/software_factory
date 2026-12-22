@@ -425,6 +425,21 @@ def creates_space(words, depth=0):
     return args[:1] == ["workspace"] and len(args) > 1 and re.split(r"[<>]", args[1])[0] == "create"
 
 
+def _prompt_args(tokens):
+    args = []
+    remaining = iter(tokens)
+    for token in remaining:
+        if token == "--wait":
+            continue
+        if token in ("--until", "--timeout"):
+            value = next(remaining, "")
+            if not value or value.startswith("-"):
+                return []
+        else:
+            args.append(token)
+    return args
+
+
 def _herdr(pol, role, toks, ctx):
     cfg = pol["herdr"]
     if role in cfg["unrestricted"]:
@@ -442,9 +457,18 @@ def _herdr(pol, role, toks, ctx):
     own_ids = set(ctx.get("herdr_ids") or ())
     import herdr_space
     code = herdr_space.code_for(ctx.get("ws"))
+    if toks[1:3] == ["agent", "prompt"]:
+        toks = toks[:3] + _prompt_args(toks[3:])
     no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
+    if toks[1:3] == ["agent", "prompt"]:
+        args = toks[3:]
+        if len(args) != 2 or args[1].splitlines() != [args[1]]:
+            return "deny", "agent prompt 須將訊息寫成單行、單一參數"
+        if not re.search(r"(?<![\w/])https://(?:github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)"
+                         r"|gitlab\.com/(?:[\w.-]+/){2,}-/(?:issues|merge_requests))/\d+\b", args[1]):
+            return "deny", "agent prompt 須附 GitHub 或 GitLab 的 issue、PR 或留言連結"
     own = foreign = 0
     for t in toks[2:]:
         if re.search(r"[$`]", t) and not re.search(r"\s", t):
