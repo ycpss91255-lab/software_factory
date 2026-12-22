@@ -383,7 +383,8 @@ print(json.dumps(dict(result=result)))
         self.runner.write_text(
             "from pathlib import Path\nimport sys\n"
             f"with Path({str(self.log)!r}).open('a') as log:\n    print(sys.argv[1], file=log)\n"
-            f"if not Path('fixed').exists() and sys.argv[1] != {other!r}: print('FAIL: test_add')\n"
+            f"if not Path('fixed').exists() and sys.argv[1] != {other!r}:\n"
+            "    print('FAIL: test_add (test_calc.Test.test_add)')\n"
             f"sys.exit(0 if Path('fixed').exists() else 255 if sys.argv[1] == {other!r} else 1)\n"
         )
         result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
@@ -408,9 +409,13 @@ print(json.dumps(dict(result=result)))
             "    print(sys.argv[1], 'green' if green else 'red', file=log)\n"
             "print('ok 1 opens' if green else 'not ok 1 opens')\nsys.exit(0 if green else 1)\n"
         )
-        with mock.patch.dict(os.environ, {"PATH": f"{just.parent}{os.pathsep}{os.environ['PATH']}"}):
-            result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
-                                 "--base", "base", "--box", self.repo.box)
+        self.env["PATH"] = f"{just.parent}{os.pathsep}{self.env['PATH']}"
+        subprocess.run(["just", "test", "bats-path", path], env=self.env,
+                       cwd=self.repo.wt, capture_output=True, check=True)
+        self.assertTrue(self.local.exists())
+        self.local.unlink()
+        result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
+                             "--base", "base", "--box", self.repo.box)
         self.assertFalse(self.local.exists(), result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), [f"{path} red", f"{path} green"])
