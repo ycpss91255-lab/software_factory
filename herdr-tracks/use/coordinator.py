@@ -645,6 +645,43 @@ def _default_gh(cfg):
     return io.gh
 
 
+def run_pause(a):
+    import expand
+    queue = expand.load_queue(a.state)
+    issues = queue["issues"]
+    if a.cmd == "pauses":
+        rows = []
+        if expand.paused(queue, queue=True):
+            rows.append({"queue": True, **queue["pause"]})
+        rows.extend({"issue": n, **entry["pause"]} for n, entry in sorted(issues.items()) if expand.paused(entry))
+        _emit(rows)
+        return 0
+    if a.queue:
+        target = queue
+        scope = {"queue": True}
+    else:
+        if a.issue not in issues and a.issue not in StatusTable.load(a.state).rows:
+            _emit({"error": f"狀態表與佇列都沒有 #{a.issue}"})
+            return 1
+        target = issues.setdefault(a.issue, {})
+        scope = {"issue": a.issue}
+    if a.cmd == "pause":
+        pause = {"reason": a.reason.strip()}
+        if a.basis.strip():
+            pause["basis"] = a.basis.strip()
+        target["pause"] = pause
+        if not expand.paused(target, queue=a.queue):
+            _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
+            return 1
+    else:
+        target.pop("pause", None)
+        if not a.queue and not target:
+            del issues[a.issue]
+    expand.save_queue(a.state, queue)
+    _emit({**scope, "pause": target.get("pause")})
+    return 0
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
@@ -798,6 +835,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
          test_host=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for action in ("pause", "resume", "pauses"):
+        parser = sub.add_parser(action)
+        parser.add_argument("--state", required=True)
+        if action != "pauses":
+            scope = parser.add_mutually_exclusive_group(required=True)
+            scope.add_argument("--issue", type=int)
+            scope.add_argument("--queue", action="store_true")
+        if action == "pause":
+            parser.add_argument("--reason", default="")
+            parser.add_argument("--basis", default="")
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
     d.add_argument("--config", required=True)
     one = d.add_mutually_exclusive_group(required=True)
@@ -884,6 +931,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": str(e)[:300]})
             return 1
         return 0
+    if a.cmd in ("pause", "resume", "pauses"):
+        return run_pause(a)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
