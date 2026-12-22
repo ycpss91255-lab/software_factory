@@ -65,6 +65,11 @@ class RmGuardTest(unittest.TestCase):
                 self.assertIn("protected", reason)
                 self.assertIn(str(self.tree), reason)
 
+    def test_ask_inside_with_interactive_never(self):
+        reason = self.decision("rm --interactive=never repo/protected", "ask")["permissionDecisionReason"]
+        self.assertIn("protected", reason)
+        self.assertIn(str(self.tree), reason)
+
     def test_silent_without_a_clear_rm_decision(self):
         for command in (
             'rm "$UNRESOLVED_RM_TARGET"',
