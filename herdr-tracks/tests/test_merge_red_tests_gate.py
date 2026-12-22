@@ -59,6 +59,14 @@ class MergeProofTest(unittest.TestCase):
                 self.check_gate([*confirmed, edit], "fail")
         self.check_gate(confirmed, "pass")
 
+    def test_missing_proof_explains_how_to_confirm(self):
+        detail = self.check_gate(self.history(), "fail")
+        self.assertIn(self.path, detail)
+        self.assertRegex(detail, "tester|test_writer")
+        self.assertIn("確認", detail)
+        self.assertRegex(detail, r"python3? |git ")
+        self.assertNotIn("builder 修改", detail)
+
 
 class FakeMergeSubjectTest(unittest.TestCase):
     def test_single_parent_commit_with_merge_subject_touching_red_test_fails(self):
