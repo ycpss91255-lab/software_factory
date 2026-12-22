@@ -34,6 +34,12 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git log {option} --output=/w/ws/.herdr-tracks/x HEAD", DENY)
             self.check(f"git log {option} x --output=/w/ws/.herdr-tracks/x HEAD", DENY)
 
+    def test_output_after_decoration_filter_and_double_dash(self):
+        for option in ("--decorate-refs", "--decorate-refs-exclude"):
+            self.check(f"git log {option} -- --output=/w/ws/.herdr-tracks/x", DENY)
+            self.check(f"git log {option} -- --output /w/ws/.herdr-tracks/x", DENY)
+            self.check(f"git log {option} -- HEAD", ALLOW)
+
     def test_shell_expansion_can_form_output_option(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} --out${{empty:+}}put=/w/ws/.herdr-tracks/x HEAD", DENY)
