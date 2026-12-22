@@ -540,7 +540,7 @@ class Runner:
                         "role": "final_review", "axis": fin})
         return out
 
-    def _judgment(self, name, cause, task_key, category=None):
+    def _judgment(self, name, cause, task_key=None, category=None):
         state = round_restart.read_state(self.box, self.n)
         seen = state.get("lead_causes", [])
         if category is None:
@@ -552,11 +552,12 @@ class Runner:
         if key in seen or sum(item.startswith(step) for item in seen) >= 3:
             return False
         attempts = state.get("lead_attempts", {})
-        attempts[task_key] = attempts.get(task_key, 0) + 1
+        if task_key is not None:
+            attempts[task_key] = attempts.get(task_key, 0) + 1
         round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
         decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
-                  f"不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
+                  f"禁止代為核准或送按鍵，不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
         if self.test_host:
             prompt += f"\n測試用主機代稱：{self.test_host}"
@@ -648,12 +649,18 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         previous = None
+        approved = False
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
+            if self.autonomous and approved and prompt == previous:
+                cause = f"{name} 核准後提示未變：{herdr_drive.redact(scr)}"
+                if self._judgment(name, cause, category="approval_stuck"):
+                    continue
+                raise WorkerNeedsHuman(cause)
             if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
                 break
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
@@ -669,10 +676,12 @@ class Runner:
                     raise WorkerNeedsHuman(detail)
                 raise PolicyEscalation(detail)
             if result["action"] == "rejected":
+                approved = False
                 previous = prompt
                 continue
             if result["action"] != "approved":
                 break
+            approved = True
             previous = prompt
         if rc != 3:
             self._screen_seen(name, None)
