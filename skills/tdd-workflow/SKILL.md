@@ -20,7 +20,7 @@ main session 在 `<name>_ws` 啟動（skill、hook 與指示由 init 安裝在 `
 
 ## 以 token 換時間（#317）
 
-開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，coordinator session 以 Stop hook（`hooks/coordinator_stop.py`）強制：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
+開發加速用 token 處理：能並行的 issue 立即全部展開，不以用量為由排隊；只有真正相依（GitHub 關係或內文「Blocked by」行；同一 parent 下的順序不算）才依序。由 coordinator 的 `dispatch --issues` 與 `expand` 以程式判斷相依、檔案重疊與資源，init 在 `<ws>/.claude/settings.json` 安裝 Stop hook（`hooks/coordinator_stop.py`），只對 coordinator session 生效，佇列與設定未變時於 60 秒內重用判斷結果：仍有可展開的 issue 時第一次停止會被擋下並提示 `expand`。驗收輪的 tester、reviewer-spec、reviewer-standards 同時派出。`--warn-panes` 只警告，不是延後派工的理由。見 `references/coordinator.md`。
 
 ## 建立後不編輯（#224）
 

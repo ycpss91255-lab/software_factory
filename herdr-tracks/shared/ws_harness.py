@@ -51,7 +51,9 @@ def claude_settings(ws):
     watch = {"matcher": "Bash|Monitor", "hooks": [
         {"type": "command", "command": hook_cmd(ws, "coordinator_watch.py")}
     ]}
-    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch]}}
+    state = shlex.quote(os.path.join(ws, ".box", "coord", "state.json"))
+    stop = {"type": "command", "command": hook_cmd(ws, "coordinator_stop.py") + " --state " + state}
+    return {"hooks": {"PreToolUse": [*_bash_entries(ws), watch], "Stop": [{"hooks": [stop]}]}}
 
 
 def codex_hooks(ws):

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
 from pr_gates import PRIVACY, TEST_RX  # noqa: E402
-from red_message import replay_commands, summary_names  # noqa: E402
+from red_message import bats_failure_names, replay_commands, summary_failures  # noqa: E402
 import tool_paths  # noqa: E402
 
 ROOT = Path(tool_paths.clone_dir() or os.getcwd())
@@ -315,14 +315,19 @@ def run_at(clone, tmp, sha, commands):
 
 
 def red_reason(message, output):
-    names = summary_names(message)
+    bats, names = summary_failures(message)
     if not names:
         return True, "未比對（失敗輸出摘要沒有列出測試名稱）"
-    seen = [name for name in names if re.search(
-        rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
+    if bats:
+        failed = set(bats_failure_names(output))
+        seen = [name for name in names if name in failed]
+    else:
+        seen = [name for name in names if re.search(
+            rf"^(?:(?:FAIL|ERROR): {name}\b|(?:FAILED|ERROR) \S*::{name}\b)", output, re.M)]
     missing = [name for name in names if name not in seen]
     if not seen:
-        return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 FAIL／ERROR 出現在紅燈輸出）"
+        marker = "not ok" if bats else "FAIL／ERROR"
+        return False, f"不符（摘要列出的 {'、'.join(names)} 都沒有以 {marker} 出現在紅燈輸出）"
     return True, f"符合（{'、'.join(seen)}）" + (f"；未出現：{'、'.join(missing)}" if missing else "")
 
 

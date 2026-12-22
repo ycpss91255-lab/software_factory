@@ -613,7 +613,7 @@ def _warn_state_in_worktree(state):
     import herdr_drive
     if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
         print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
-              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
+              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/coord/state.json）", file=sys.stderr)
 
 
 def _team_box(a, row=None):

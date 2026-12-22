@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import test_expand
@@ -54,24 +55,28 @@ class ApiQuotaTest(test_expand.Env):
         self.assertIn("api_quota", host)
         return host["api_quota"]
 
-    def test_stop_hook_allows_below_quota_threshold(self):
+    def stop_with_quota(self, remaining):
         with open(self.cfg, "a", encoding="utf-8") as f:
             f.write("[resources]\napi_quota_min=1234\n")
         self.CAP = 0
         self.gh = test_expand.FakeGh({1: test_expand.issue(1)})
         rc, out, err = self.batch("1:a")
         self.assertEqual(rc, 0, out + err)
-        for self.remaining in (1234, 1233):
-            stdin = io.StringIO('{"hook_event_name":"Stop","stop_hook_active":false}')
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with mock.patch.object(sys, "argv", ["coordinator_stop.py", "--state", self.state]), \
-                    mock.patch.object(sys, "stdin", stdin), redirect_stdout(stdout), redirect_stderr(stderr):
-                rc = coordinator_stop.main()
-            self.assertEqual((rc, stderr.getvalue()), (0, ""))
-            if self.remaining == 1234:
-                self.assertEqual(json.loads(stdout.getvalue())["decision"], "block")
-            else:
-                self.assertEqual(stdout.getvalue(), "")
+        self.remaining = remaining
+        Path(self.state).write_text("{}")
+        stdin = io.StringIO('{"hook_event_name":"Stop","session_name":"coord-main","stop_hook_active":false}')
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", ["coordinator_stop.py", "--state", self.state]), \
+                mock.patch.object(sys, "stdin", stdin), redirect_stdout(stdout), redirect_stderr(stderr):
+            rc = coordinator_stop.main()
+        self.assertEqual((rc, stderr.getvalue()), (0, ""))
+        return stdout.getvalue()
+
+    def test_stop_hook_blocks_at_quota_threshold(self):
+        self.assertEqual(json.loads(self.stop_with_quota(1234))["decision"], "block")
+
+    def test_stop_hook_allows_below_quota_threshold(self):
+        self.assertEqual(self.stop_with_quota(1233), "")
 
     def test_lead_quota_and_reset(self):
         quota = self.sample()
