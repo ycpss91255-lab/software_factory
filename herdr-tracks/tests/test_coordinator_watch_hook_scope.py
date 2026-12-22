@@ -49,3 +49,15 @@ class WatchScopeTest(unittest.TestCase):
         self.assertEqual(self.run_hook(POLL, "Monitor").returncode, 2)
         watch = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/state.json"
         self.assertEqual(self.run_hook(watch, "Monitor").returncode, 0)
+
+    def test_finite_list_requires_wait_or_repeated_query_to_block(self):
+        for body, expected in (
+            ('echo "$item"', 0),
+            ('echo "$item"; sleep 5', 2),
+            ('gh issue view 862', 2),
+        ):
+            command = f"for item in a b; do {body}; done"
+            for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                with self.subTest(body=body, tool=tool):
+                    result = self.run_hook(command, tool, **options)
+                    self.assertEqual(result.returncode, expected, result.stderr)
