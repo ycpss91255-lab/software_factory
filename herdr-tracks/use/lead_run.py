@@ -602,7 +602,6 @@ class Runner:
         previous = None
         pending_screen = None
         consecutive = 0
-        unknown_since = None
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
@@ -613,9 +612,7 @@ class Runner:
                 if previous is None or (data.get("reason") or "unknown") != "unknown":
                     break
                 pending_screen = None
-                if unknown_since is None:
-                    unknown_since = self.clock()
-                since = self.clock() - unknown_since
+                since = self._screen_seen(name, scr)
                 if since >= UNRECOGNISED_GRACE_S:
                     raise WorkerNeedsHuman(f"{name} 核准後畫面持續無法辨識（unknown，已持續 {int(since)} 秒）"
                                            f"。補法：{data.get('hint', '')}\n{scr[-800:]}")
@@ -623,7 +620,7 @@ class Runner:
                 continue
             if kind not in approvals.APPROVE_KEY:
                 break
-            unknown_since = None
+            self._screen_seen(name, None)
             if screen_key(scr) == pending_screen:
                 if not self._approval_screen_changed(name, pending_screen):
                     raise Waiting("blocked", f"{name} 核准按鍵未生效，提示持續未變\n{scr}")
