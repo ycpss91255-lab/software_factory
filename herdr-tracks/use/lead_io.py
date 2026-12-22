@@ -29,7 +29,13 @@ def transient(exc):
                           str(exc), re.I | re.M))
 
 
+def invalidate_issue_if_cached(io, issue):
+    if hasattr(io, "invalidate_issue"):
+        io.invalidate_issue(issue)
+
+
 def recorded_comments(io, issue, *, bodies=False):
+    invalidate_issue_if_cached(io, issue)
     read = io.issue_comments if bodies else io.issue_comment_records
     pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
     try:
@@ -519,8 +525,6 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        if hasattr(self, "invalidate_issue"):
-            self.invalidate_issue(issue)
         trusted = set(getattr(self, "decision_authors", None) or ())
         if trusted:
             recs = recorded_comments(self, issue)

@@ -829,8 +829,7 @@ class Runner:
         return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
 
     def _comment_records(self):
-        if hasattr(self.io, "invalidate_issue"):
-            self.io.invalidate_issue(self.n)
+        lead_io.invalidate_issue_if_cached(self.io, self.n)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
             return list(fn(self.n)) if fn else []
@@ -887,6 +886,7 @@ class Runner:
             return path.read_text(encoding="utf-8")
         latest = folder / "latest"
         try:
+            lead_io.invalidate_issue_if_cached(self.io, self.n)
             body = self.io.issue_body(self.n)
             fetch = getattr(self.io, "issue_comment_records", None)
             records = fetch(self.n) if fetch else []
