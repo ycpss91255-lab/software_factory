@@ -41,6 +41,26 @@ class RemoteDispatchTest(test_expand.Env):
             self.assertNotIn(secret, out + err + json.dumps(rows) + str(self.briefs))
         return self.summary(out)
 
+    def single(self):
+        return self.call("dispatch", "--config", self.cfg, "--issue", "1", "--slug", "a",
+                         "--ws", self.ws, "--cwd", self.tmp, "--state", self.state)
+
+    def test_single_dispatch_refuses_exhausted_hosts(self):
+        rc, out, err = self.single()
+        self.assertEqual(self.launched, [], out + err)
+        self.assertNotEqual(self.states().get(1), "進行中")
+
+    def test_single_dispatch_records_available_host(self):
+        self.available = 1
+        rc, out, err = self.single()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [1])
+        row = coordinator.StatusTable.load(self.state).rows[1]
+        self.assertIn("build-b", row.values())
+        self.assertIn("build-b", self.briefs[0])
+        for secret in (".invalid", "private-fixture"):
+            self.assertNotIn(secret, out + err + json.dumps(row) + str(self.briefs))
+
     def test_expand_names_exhausted_hosts(self):
         self.CAP = 0
         self.resources = super().resources
