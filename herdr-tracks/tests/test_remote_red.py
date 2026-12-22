@@ -1,12 +1,16 @@
+import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from test_accept_replay import DISCOVER, ReplayRepo, red_message
+import herdr_drive as drive
 
 
 APP = Path(__file__).resolve().parents[1]
@@ -22,6 +26,7 @@ class RemoteRedTest(unittest.TestCase):
         self.log = root / "runs"
         self.local = root / "local"
         self.command = [sys.executable, "-I", str(self.runner)]
+        self.env = {**os.environ, "HERDR_TRACKS_CONFIG": str(self.config)}
         self.configure(self.command)
 
     def configure(self, command):
@@ -30,9 +35,66 @@ class RemoteRedTest(unittest.TestCase):
     def invoke(self, script, *args):
         return subprocess.run(
             [sys.executable, "-I", APP / script, "--worktree", self.repo.wt, *args],
-            env={**os.environ, "HERDR_TRACKS_CONFIG": str(self.config)},
+            env=self.env,
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
         )
+
+    def dispatched_env(self, name):
+        root = self.config.parent
+        (root / "task.md").write_text("pending")
+        (root / "schema.json").write_text("{}")
+        agent, typed = {}, []
+
+        def herdr(argv, **kwargs):
+            cmd, result = argv[1:], {}
+            if cmd[:2] == ["agent", "get"]:
+                if not agent:
+                    return subprocess.CompletedProcess(argv, 1, "", "no such agent")
+                result = {"agent": agent}
+            elif cmd[:2] == ["agent", "list"]:
+                result = {"agents": [agent] if agent else []}
+            elif cmd[:2] == ["pane", "layout"]:
+                result = {"layout": {"panes": [{"pane_id": "anchor", "rect": {"width": 80, "height": 30}}]}}
+            elif cmd[:2] == ["pane", "split"]:
+                result = {"pane": {"pane_id": "p1"}}
+            elif cmd[:2] == ["pane", "run"]:
+                typed.append(cmd[3])
+            elif cmd[:2] == ["agent", "start"]:
+                agent.update(name=name, pane_id="p1", agent_status="working", kind="codex")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"result": result}), "")
+
+        argv = ["herdr_drive.py", "--name", name, "--kind", "codex", "--split-in", "anchor",
+                "--gh-user", "acct", "--repo", "org/project", "--cwd", str(root), "--ws", str(root),
+                "--worktree", self.repo.wt, "--box", str(root / ".box"),
+                "--task-file", str(root / "task.md"), "--schema-file", str(root / "schema.json"),
+                "--config", str(self.config), "--poll-s", "0"]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(drive.bounded_run, "run", herdr), \
+                redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit):
+            drive.main()
+        command = next(cmd for cmd in typed if "HERDR_TRACKS_AGENT=" in cmd)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_TRACKS_")}
+        for token in shlex.split(command.split("; cd ")[0]):
+            if token.startswith("HERDR_TRACKS_") and "=" in token:
+                key, value = token.split("=", 1)
+                env[key] = value
+        return env
+
+    def test_dispatched_replay_uses_configured_runner(self):
+        self.env = self.dispatched_env("sf-i814-tester")
+        result = self.replay()
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(self.log.exists(), result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), [f"{TEST} red", f"{TEST} green"])
+
+    def test_dispatched_draft_uses_configured_runner(self):
+        self.env = self.dispatched_env("sf-i814-test-writer-r3")
+        self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
+        self.runner.write_text("from pathlib import Path\nimport sys\nprint(Path(sys.argv[1]).read_text())\n")
+        result = self.draft()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("print('draft-814')", result.stdout)
 
     def replay(self, red_code=1):
         self.repo.write(TEST, f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
