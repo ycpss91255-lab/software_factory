@@ -103,7 +103,10 @@ def evaluate(data):
         target = cwd / name
         try:
             entry = resolve_path(target.parent) / target.name
-            root = tree_root(entry) or tree_root(resolve_path(target)) or nested_tree(entry)
+            root = tree_root(entry)
+            if not root:
+                resolved = resolve_path(target)
+                root = tree_root(resolved) or nested_tree(resolved if name.endswith("/") else entry)
         except (OSError, RuntimeError):
             uncertain = True
             continue
