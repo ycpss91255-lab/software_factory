@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import evidence  # noqa: E402
 import herdr_space  # noqa: E402
 import name_conflicts  # noqa: E402
 import team_layout  # noqa: E402
@@ -393,6 +394,7 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
+    errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))

@@ -6,7 +6,7 @@ STATUSES = ("ok", "blocked", "failed")
 ROLES = ("admin", "supervisor", "builder", "tester", "reviewer", "researcher")
 KEYS = ("phase", "role", "issue", "pr", "head_sha", "status", "decisions", "blockers", "next", "task_hash")
 
-_BLOCK = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
+JSON_BLOCK = re.compile(r"```json\s*\n(.*?)\n\s*```", re.S)
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
 _AGENT_NAME = re.compile(r"\b(claude|codex|agy|antigravity|gemini|gpt|chatgpt|copilot|anthropic|openai)\b", re.I)
 _TEXT_KEYS = ("next", "task_hash")
@@ -25,7 +25,7 @@ def skeleton(phase, role, issue, pr, head_sha, task_hash):
 
 
 def parse(body):
-    found = _BLOCK.findall(body or "")
+    found = JSON_BLOCK.findall(body or "")
     if not found:
         return None
     try:
@@ -40,12 +40,12 @@ def is_final(block):
 
 
 def blocks(body):
-    return _BLOCK.findall(body or "")
+    return JSON_BLOCK.findall(body or "")
 
 
 def before_block(body, raw):
     start = None
-    for match in _BLOCK.finditer(body):
+    for match in JSON_BLOCK.finditer(body):
         if match.group(1) == raw:
             start = match.start()
     return body[:start] if start is not None else ""
@@ -124,7 +124,7 @@ def check_comment(body):
     if block is None:
         return ["缺少機器可讀的 JSON 區塊"]
     errs = validate(block)
-    prose = _BLOCK.sub("", body or "").strip()
+    prose = JSON_BLOCK.sub("", body or "").strip()
     if not prose:
         errs.append("缺少人看的敘述")
     return errs

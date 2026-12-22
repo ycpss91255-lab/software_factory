@@ -20,6 +20,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
 from path_rules import TEST_RX  # noqa: E402
 from decisions import DECIDERS  # noqa: E402
 import handoff  # noqa: E402
@@ -372,10 +373,14 @@ def _latest_handoffs(pr, cfg):
     return [(a, raw, bodies[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
 
 
+def _handoff_errors(raw, body):
+    return handoff.check_raw(raw) + evidence.check_comment(body)
+
+
 def handoff_failures(pr, cfg):
     out = []
     for author, raw, body in _latest_handoffs(pr, cfg):
-        errs = handoff.check_raw(raw)
+        errs = _handoff_errors(raw, body)
         if errs:
             try:
                 data = json.loads(raw)
@@ -467,14 +472,14 @@ def _legacy_suite_snapshot(pr, cfg):
 
 
 def gate_handoff(pr, cfg):
-    blocks = [raw for _, raw, _ in _latest_handoffs(pr, cfg)]
+    blocks = _latest_handoffs(pr, cfg)
     if not blocks:
         if cfg["require_handoff"]:
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
         return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
     errs = []
-    for i, raw in enumerate(blocks):
-        errs += [f"區塊 {i}：{e}" for e in handoff.check_raw(raw)]
+    for i, (_, raw, body) in enumerate(blocks):
+        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, body)]
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 

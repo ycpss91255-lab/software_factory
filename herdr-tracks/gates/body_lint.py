@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
 import tool_paths  # noqa: E402
+from evidence import COMMAND, FILE_LINE, HEADING, check_comment as check_evidence, markdown_blocks  # noqa: E402, F401
 
 TEMPLATES = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
@@ -37,30 +38,13 @@ REPAIR_SECTIONS = ("Root cause", "最小範例")
 EMPTY = re.compile(r"^(?:_no response_|無|n/?a|todo|tbd)?$", re.I)
 
 
-def _markdown_blocks(text):
-    fence = None
-    offset = 0
-    for line in text.splitlines(keepends=True):
-        end = offset + len(line)
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line)
-        if fence:
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                yield start, end, text[start:offset], True
-                fence = None
-        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
-            fence, start = marker[1], end
-        else:
-            yield offset, end, line, False
-        offset = end
-
-
 def _sections(text, titles):
     spans = {}
     current = None
-    for start, end, line, code in _markdown_blocks(text):
+    for start, end, line, code in markdown_blocks(text):
         if code:
             continue
-        heading = re.match(r"^ {0,3}#{2,3}[ \t]+(.+)", line)
+        heading = HEADING.match(line)
         if not heading:
             continue
         if current:
@@ -223,16 +207,11 @@ def check_issue(text, kind="feature"):
     return errs + _privacy(text)
 
 
-FILE_LINE = re.compile(
-    r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_./-]*/|[A-Za-z0-9_-]+\.)[A-Za-z0-9_.-]+:[1-9]\d*\b"
-)
-
-
 def _has_evidence(body):
     if re.search(r"https?://[^\s<>`]+", body) or FILE_LINE.search(body):
         return True
-    for _, _, block, code in _markdown_blocks(body):
-        if code and re.search(r"^[ \t]*\$[ \t]+\S[^\n]*\n\s*\S", block, re.M):
+    for _, _, block, code in markdown_blocks(body):
+        if code and COMMAND.search(block):
             return True
     return False
 
@@ -304,7 +283,7 @@ def check_comment(text, kind):
         errors.append("請刪除開場白、客套或重複摘要")
     if not COMMENT_EVIDENCE.search(prose) and not _has_file_evidence(prose):
         errors.append("請附 HTTPS 連結、庫內的 `檔案路徑:行號` 或 40 碼完整 SHA")
-    return errors
+    return errors + check_evidence(text)
 
 
 def _example(mode):

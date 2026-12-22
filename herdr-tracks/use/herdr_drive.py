@@ -792,13 +792,15 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    policy_env = None
+    policy_env = {}
     if a.kind == "codex" and not MACHINE:
         role = codex_role(a.name)
         policy_env = {"ROLE": role, "WS": _opt(a, "ws"), "BOX": _opt(a, "box"),
                       "REPO": _opt(a, "repo"),
                       "WORKTREE": _opt(a, "worktree") or (a.cwd if role in ("builder", "test_writer") else None),
                       "POLICY": _opt(a, "policy")}
+    if not MACHINE and _opt(a, "config"):
+        policy_env["CONFIG"] = os.path.abspath(a.config)
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
                                              policy_env=policy_env,

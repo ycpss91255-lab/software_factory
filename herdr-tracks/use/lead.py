@@ -321,6 +321,11 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
                       "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)
+        if getattr(io, "usage_section", None):
+            try:
+                prose += "\n\n" + io.usage_section(issue)
+            except Exception:  # noqa: BLE001
+                prose += "\n\n警告：無法統計本機模型用量。"
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
