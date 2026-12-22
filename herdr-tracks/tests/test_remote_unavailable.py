@@ -55,3 +55,14 @@ class RemoteUnavailableTest(test_expand.Env):
                 self.assertIn("build-b", row.values())
                 self.assertIn("build-b", self.briefs[1])
                 self.assertNotIn("build-a", str(row) + self.briefs[1])
+
+    def test_batch_does_not_exceed_each_host_capacity(self):
+        self.gh = test_expand.FakeGh({n: test_expand.issue(n) for n in (1, 2, 3)})
+        self.samples = {"build-a": dict(reachable=True, recommended_parallel=1),
+                        "build-b": dict(reachable=True, recommended_parallel=2)}
+        rc, out, err = self.batch("1:a,2:b,3:c")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(sorted(self.launched), [1, 2, 3])
+        rows = coordinator.StatusTable.load(self.state).rows
+        chosen = [[name for name in self.samples if name in row.values()] for row in rows.values()]
+        self.assertEqual(sorted(chosen), [["build-a"], ["build-b"], ["build-b"]])
