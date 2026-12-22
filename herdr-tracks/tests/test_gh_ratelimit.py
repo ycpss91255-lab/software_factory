@@ -74,3 +74,20 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(result, "ok")
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.calls[0], self.calls[1])
+
+    def test_remaining_quota_uses_backoff(self):
+        self.errors = ["GraphQL: API rate limit already exceeded for user ID 42."]
+        reset = datetime.fromtimestamp(time.time() + 3000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        quota = json.dumps({"data": {"rateLimit": {"remaining": 2501, "resetAt": reset}}})
+
+        def run(args, env, stdin=None):
+            if args[1] == "api" and args[2] != "user":
+                return 0, quota
+            return self.run_gh(args, env, stdin)
+
+        io = lead_io.LeadIO("org/repo", "lead", run=run,
+                            sleep=self.waits.append, clock=lambda: sum(self.waits))
+        self.assertEqual(io._gh("issue", "view", "784"), (0, "ok"))
+        self.assertEqual(len(self.waits), 1)
+        self.assertGreater(self.waits[0], 0)
+        self.assertLess(self.waits[0], 2900)
