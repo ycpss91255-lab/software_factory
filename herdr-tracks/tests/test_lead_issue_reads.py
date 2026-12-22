@@ -291,6 +291,35 @@ class ForgeReads(unittest.TestCase):
         self.assertTrue("審查期間新增的補充" in final, "最後把關附錄缺少受信任作者的補充")
         self.assertIn("793", self.views)
 
+    def record_twice(self, record, first_box, second_box, fault=None):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(state="CLOSED"))
+            return self.run_gh(cmd, env, stdin)
+
+        self.seed("793")
+        self.fault = None
+        first, second = (lead_io.LeadIO("org/repo", "lead", run=forge, box=box) for box in (first_box, second_box))
+        self.assertEqual(first.issue_comments(793), ["note"])
+        record(second)
+        self.assertEqual(len(self.issues["793"]["comments"]), 2)
+        self.views.clear()
+        self.fault = fault
+        with contextlib.redirect_stderr(io.StringIO()):
+            record(first)
+        self.assertEqual(len(self.issues["793"]["comments"]), 2, "相同記錄重複留言")
+        self.assertEqual(self.views, ["793"])
+        return first
+
+    def test_lead_decision_recorded_once_with_box(self):
+        shared = self.box()
+        for name, boxes in (("shared", (shared, shared)), ("separate", (self.box(), self.box()))):
+            with self.subTest(box=name):
+                first = self.record_twice(
+                    lambda c: c.record_decision(793, dict(kind="merge", summary="驗收通過")), *boxes)
+                self.assertEqual(first.labels(793), ["bug"])
+                self.assertEqual(self.views, ["793"])
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
