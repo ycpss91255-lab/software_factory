@@ -151,3 +151,12 @@ class RmGuardTest(unittest.TestCase):
         nested = self.root / "group" / "nested"
         subprocess.run(["git", "init", "-q", nested], check=True)
         self.assertNotEqual(self.reply_from(self.root, "rm -rf group"), "allow")
+
+    def test_long_options_do_not_hide_target_location(self):
+        for option in (
+            "--interactive=never", "--interactive=once", "--interactive=always",
+            "--dir", "--one-file-system", "--no-preserve-root", "--preserve-root", "--preserve-root=all",
+        ):
+            for target, expected in (("scratch", "allow"), ("repo/protected", "ask")):
+                with self.subTest(option=option, target=target):
+                    self.assertEqual(self.reply_from(self.root, f"rm {option} {target}"), expected)
