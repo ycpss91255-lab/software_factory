@@ -265,6 +265,7 @@ CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 
 
 _RULE = re.compile(r"^\s*─{20,}\s*$")
+_NAMED_TOP = re.compile(r"^\s*(?=─.{19,})─+ [A-Za-z0-9][A-Za-z0-9._-]{0,63} ─\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
@@ -276,7 +277,7 @@ RETRY_INTERVAL_S = 0.5
 def _input_spans(lines):
     spans, i = [], 0
     while i < len(lines):
-        if _RULE.match(lines[i]) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
             end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
             if end is not None:
                 spans.append((i, end))

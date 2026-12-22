@@ -258,6 +258,7 @@ def verified_change(args):
     tools = Path(__file__).resolve().parents[1] / "tools"
     sys.path.insert(0, str(tools))
     import accept
+    from red_message import summary_names
 
     def git(*cmd):
         return accept.git_in(args.worktree, *cmd)
@@ -308,7 +309,7 @@ def verified_change(args):
     for sha in git("rev-list", f"{base}..{head}").splitlines():
         message = git("log", "-1", "--format=%B", sha)
         if accept.commit_lint.kind(message) == "red":
-            failures = accept.summary_names(message)
+            failures = summary_names(message)
             if sha not in paired or not failures:
                 raise ValueError
             names.extend(failures)
