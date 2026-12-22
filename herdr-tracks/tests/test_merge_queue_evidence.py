@@ -23,6 +23,17 @@ def queued_pr(compare, queue=True):
 
 
 class QueueConfigTest(unittest.TestCase):
+    def test_only_boolean_queue_setting_is_valid(self):
+        for value in ("true", "false", 1, 0, [], {}):
+            for queue in (True, False):
+                with self.subTest(value=value, queue=queue):
+                    io, run, enqueued = queued_pr(ok(dict(behind_by=0)), queue)
+                    io.queue_runs_tests = value
+                    with self.assertRaisesRegex(lead_io.MergeError, "queue_runs_tests"):
+                        io.merge(7, BIND)
+                    self.assertEqual(merges(run), [])
+                    self.assertEqual(enqueued, [])
+
     def test_queue_history_cannot_replace_declaration(self):
         for setting in ({}, {"queue_runs_tests": False}):
             with self.subTest(setting=setting):
