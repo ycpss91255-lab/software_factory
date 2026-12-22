@@ -67,6 +67,14 @@ class CommentTest(unittest.TestCase):
                 self.assertTrue(self.check(f"{prefix}：退回，見上面"))
 
 
+    def test_review_section_items(self):
+        for title in ("決定", "阻擋"):
+            with self.subTest(title=title):
+                first = f"## {title}\n- 補測試 demo.py:7\n"
+                self.assertEqual(self.check(first + "- 補文件 rules.md:12"), [])
+                self.assertTrue(self.check(first + "- 補文件，見上面"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
