@@ -200,3 +200,14 @@ class RmGuardTest(unittest.TestCase):
             for target in ("scratch", "repo/protected"):
                 with self.subTest(executable=executable, target=target):
                     self.assertEqual(self.hook(f"{executable} {target}"), "")
+
+    def test_quoted_space_before_hash_does_not_start_comment(self):
+        for command in ('rm "notes #1" repo/protected', "rm 'notes # 1' repo/protected"):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn("protected", reason)
+                self.assertIn(str(self.tree), reason)
+        for command in ('rm "notes #1"', "rm scratch #repo/protected"):
+            with self.subTest(command=command):
+                self.decision(command, "allow")
+        self.assertEqual(self.hook("rm scratch # note\nrm repo/protected"), "")
