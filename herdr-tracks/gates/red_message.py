@@ -8,6 +8,8 @@ COMMAND = "指令"
 SUMMARY = "失敗輸出摘要"
 HEADER = re.compile(rf"^(?:{COMMAND}|{SUMMARY}|為何因預期原因失敗|對應 seam)[:：]")
 SUMMARY_NAME = re.compile(r"\b(test_\w+)\b(?!\.)", re.ASCII)
+BATS_FAILURE = re.compile(r"^[ \t]*not ok[ \t]+\d+[ \t]+(\S.*)$", re.M)
+BATS_PATH = re.compile(r"test/bats/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.bats")
 REPLAY_ENV = {"PYTHONDONTWRITEBYTECODE"}
 REPLAY_ENV_IGNORED = {"TMPDIR"}
 
@@ -43,6 +45,10 @@ def parse_replay_line(line):
         toks = toks[:cut]
     if toks[-1:] == ["2>&1"]:
         toks = toks[:-1]
+    if toks[:3] == ["just", "test", "bats-path"]:
+        if len(toks) != 4 or not BATS_PATH.fullmatch(toks[3]):
+            raise ValueError("bats-path 只接受 test/bats/ 下的一個 .bats 檔")
+        return "", {}, toks
     where = ""
     if len(toks) >= 3 and toks[0] == "cd" and toks[2] == "&&":
         where = toks[1]
@@ -81,4 +87,8 @@ def replay_commands(message):
 
 
 def summary_names(message):
-    return list(dict.fromkeys(SUMMARY_NAME.findall(section(message, SUMMARY))))
+    summary = section(message, SUMMARY)
+    failures = BATS_FAILURE.findall(summary)
+    if failures:
+        return list(dict.fromkeys(name.rstrip() for name in failures))
+    return list(dict.fromkeys(SUMMARY_NAME.findall(summary)))
