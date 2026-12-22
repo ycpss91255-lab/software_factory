@@ -131,6 +131,14 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertIn(self.task, sent[0][3])
         self.assertEqual(code, 5, result)
 
+    def test_retry_after_an_invalid_result_sends_nothing_into_the_review_screen(self):
+        code, result, sent = self.dispatch("› ")
+        self.assertEqual((code, len(sent)), (5, 1), result)
+        code, result, sent = self.dispatch(HOOK_REVIEW, poll_s=60)
+        self.assertEqual(sent, [], result)
+        self.assertEqual((code, result["status"]), (3, "blocked"), result)
+        self.assertIn("Trust all", result["hint"])
+
 
 if __name__ == "__main__":
     unittest.main()
