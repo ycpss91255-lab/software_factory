@@ -111,6 +111,9 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
         table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
         team_layout.save_table(box, issue, table)
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
+    if cmd:
+        herdr("pane", "run", pane, cmd)
+        return name
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
