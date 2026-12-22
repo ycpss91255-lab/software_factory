@@ -1232,7 +1232,7 @@ class Runner:
                            "unrecoverable")
                 return
             prev = st["name"]
-        if self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True):
+        if self._merge_blocks_writer():
             return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
@@ -1301,6 +1301,9 @@ class Runner:
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
+        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
+            return
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
         if r["status"] == "red_conflict" and self.writes_red():
