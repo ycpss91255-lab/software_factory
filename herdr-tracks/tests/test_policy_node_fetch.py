@@ -147,3 +147,13 @@ class ReadOnlyCommands(unittest.TestCase):
             for command in ("node -e 1", f"git fetch {url}", f"git ls-remote {url}"):
                 with self.subTest(role=role, command=command):
                     self.assertIn(self.verdict_as(role, command), (("deny", 2), ("uncovered", 3)))
+
+    def test_git_checks_remote_names_against_repo_config(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "mirror", url], cwd=self.root, check=True)
+        for action in ("fetch", "ls-remote"):
+            with self.subTest(action=action, remote="mirror"):
+                self.assertEqual(self.verdict(f"git {action} mirror"), ("allow", 0))
+            for remote in ("origin", "upstream"):
+                with self.subTest(action=action, remote=remote):
+                    self.assertBlocked(f"git {action} {remote}")
