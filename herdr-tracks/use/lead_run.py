@@ -1120,12 +1120,46 @@ class Runner:
         gaps = evidence_gaps(r["evidence"])
         self.ctx["pending_feedback"] = ("builder 證據不齊：" + "；".join(gaps)) if gaps else None
 
+    def _verified_strengthening(self):
+        category = "strengthen_tests"
+        try:
+            rule = policy.load(self.policy_file)["lead_whitelist"][category]
+            argv = [sys.executable, "-I", os.path.join(HERE, rule["script"]), "--category", category,
+                    "--worktree", self.wt_path, "--branch", self.branch, "--base", f"origin/{self.base}",
+                    "--box", self.box]
+            if self.ctx.get("head"):
+                argv += ["--pr-head", self.ctx["head"]]
+            rc, out = self.sh(argv, timeout=600)
+            report = json.loads(out)
+            if rc or report["category"] != category or report["allowed"] is not True:
+                return False
+            checks = report["checks"]
+            if set(checks) != set(rule["checks"]):
+                return False
+            lines = [f"決定：{category} 檢查通過，續派 builder。"]
+            for key in rule["checks"]:
+                item = checks[key]
+                if item["passed"] is not True or not all(
+                    isinstance(item[k], str) and item[k].strip() for k in ("command", "result")
+                ):
+                    return False
+                lines.append(f"- {key}：`{item['command']}` → {item['result']}")
+            body = "\n".join(lines)
+            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+            return bool(self.io.comment(self.n, f"{body}\n\n[decision:lead-{digest}]"))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _tests_wrong(self, r, feedback):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
         state = round_restart.read_state(self.box, self.n)
         base = state.get("writer_base")
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
+        if strikes == 2 and state.get("strengthened_cycle") != cycle and self._verified_strengthening():
+            round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
+            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
+            return
         if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
@@ -1524,6 +1558,7 @@ class Runner:
         task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
+                "核對 issue 的 [decision:lead-…] 紀錄、政策類別、逐項指令與結果，證據不足或測試語意變弱須退回。"
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)

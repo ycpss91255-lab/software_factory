@@ -3,6 +3,8 @@ import ast
 from collections import Counter
 import json
 from pathlib import Path
+import re
+import subprocess
 import sys
 
 
@@ -87,15 +89,103 @@ def evaluate(category, before, after, evidence):
     return checks
 
 
+def verified_change(args):
+    tools = Path(__file__).resolve().parents[1] / "tools"
+    sys.path.insert(0, str(tools))
+    import accept
+
+    def git(*cmd):
+        return accept.git_in(args.worktree, *cmd)
+
+    def clean():
+        return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
+                and git("rev-parse", "HEAD") == head)
+
+    if args.category != "strengthen_tests" or not args.branch or not args.base or not args.box:
+        raise ValueError
+    head = git("rev-parse", "HEAD")
+    prior = git("rev-parse", "--verify", f"refs/remotes/origin/{args.branch}^{{commit}}")
+    if args.pr_head and args.pr_head != prior:
+        raise ValueError
+    if not clean() or prior == head or git("merge-base", prior, head) != prior:
+        raise ValueError
+    base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+    scope = git("diff", "--no-renames", "--name-only", f"{base}...{prior}").splitlines()
+    paths = git("diff", "--no-renames", "--name-only", prior, head).splitlines()
+    if not paths or not set(paths) <= set(scope) or any(
+        gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in paths
+    ):
+        raise ValueError
+    for sha in git("rev-list", f"{prior}..{head}").splitlines():
+        files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
+        if not set(files) <= set(paths) or len(git("rev-list", "--parents", "-1", sha).split()) != 2:
+            raise ValueError
+
+    def contents(sha):
+        result = {}
+        for path in scope:
+            if path not in paths and not Path(path).match("test_*.py"):
+                continue
+            entry = git("ls-tree", sha, "--", ":(literal)" + path)
+            if not entry:
+                continue
+            if not entry.startswith("100644 blob "):
+                raise ValueError
+            result[path] = subprocess.check_output(["git", "cat-file", "blob", entry.split()[2]], cwd=args.worktree)
+        return result
+
+    before, after = contents(prior), contents(head)
+    if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
+        raise ValueError
+    pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+    paired = {red for red, _, ordered in pairs if ordered}
+    names = []
+    for sha in git("rev-list", f"{base}..{head}").splitlines():
+        message = git("log", "-1", "--format=%B", sha)
+        if accept.commit_lint.kind(message) == "red":
+            failures = accept.summary_names(message)
+            if sha not in paired or not failures:
+                raise ValueError
+            names.extend(failures)
+    cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
+           "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
+    output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
+            for name in group.split("、")]
+    if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
+        raise ValueError
+    evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
+                    external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
+    checks = evaluate(args.category, before, after, evidence)
+    for key, item in checks.items():
+        item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
+    checks["external_writes"]["result"] += "（只授權 issue 留言）"
+    checks["reversible"]["command"] = f"git merge-base {prior} {head}"
+    checks["scope"]["command"] = f"git diff --name-only {prior} {head}（範圍 {base}...{prior}）"
+    checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
+    checks["replay"]["result"] += f"（{len(pairs)} 組）"
+    return checks
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--category", required=True)
-    parser.add_argument("--before", type=Path, required=True)
-    parser.add_argument("--after", type=Path, required=True)
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--after", type=Path)
+    parser.add_argument("--worktree")
+    parser.add_argument("--branch")
+    parser.add_argument("--pr-head")
+    parser.add_argument("--base")
+    parser.add_argument("--box")
     args = parser.parse_args()
     try:
-        checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin))
-    except (ValueError, TypeError, KeyError, SyntaxError, OSError, RecursionError):
+        if args.worktree:
+            checks = verified_change(args)
+        elif args.before and args.after:
+            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin))
+        else:
+            raise ValueError
+    except (ValueError, TypeError, KeyError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
         checks = {"input": dict(command="lead_decision.py", result="證據不足或格式錯誤", passed=False)}
     allowed = all(item["passed"] for item in checks.values())
     print(json.dumps(dict(category=args.category, allowed=allowed, checks=checks), ensure_ascii=False))
