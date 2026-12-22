@@ -152,6 +152,18 @@ class RmGuardTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", nested], check=True)
         self.assertNotEqual(self.reply_from(self.root, "rm -rf group"), "allow")
 
+    def test_trailing_slash_on_link_to_parent_of_work_tree(self):
+        group = self.root / "group"
+        nested = group / "nested"
+        subprocess.run(["git", "init", "-q", nested], check=True)
+        (self.root / "link").symlink_to(group, target_is_directory=True)
+        self.decision("rm -rf link", "allow")
+        for command in ("rm -rf link/", "rm -rf -- link/"):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn("link", reason)
+                self.assertIn(str(nested), reason)
+
     def test_long_options_do_not_hide_target_location(self):
         for option in (
             "--interactive=never", "--interactive=once", "--interactive=always",
