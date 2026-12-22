@@ -39,3 +39,12 @@ class UsageRoundsTest(unittest.TestCase):
         self.assertEqual((roles["tester"]["sessions"], roles["tester"]["uncached_input"]), (1, 40))
         self.assertEqual(roles.get("未歸類", {}).get("sessions", 0), 0)
         self.assertEqual(data["total"]["tokens"], 73)
+
+    def test_average_call_differs_from_average_opening(self):
+        worktree = self.ws / "worktree/39/demo"
+        self.claude("long", worktree, "sf-i39-builder",
+                    [("2026-12-22T01:00:00Z", 10, 20, 1), ("2026-12-22T01:05:00Z", 50, 40, 1)])
+        self.claude("short", worktree, "sf-i39-builder", [("2026-12-22T01:00:00Z", 60, 0, 1)])
+        row = self.fixture.report("--issue", "39")["roles"]["builder"]
+        self.assertEqual((row["sessions"], row["calls"], row["avg_input"], row["avg_opening_input"]),
+                         (2, 3, 60, 45))
