@@ -139,6 +139,11 @@ echo probe_ok=1
             with self.subTest(title=title):
                 self.assertEqual(self.stop(title)[0], "")
 
+    def test_transcript_titled_non_coordinator_skips_gh(self):
+        for title in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", None):
+            with self.subTest(title=title):
+                self.assertEqual(self.stop(title)[1], [])
+
 
 class StopHookTest(unittest.TestCase):
     def test_claude_stop_uses_dispatch_state(self):
