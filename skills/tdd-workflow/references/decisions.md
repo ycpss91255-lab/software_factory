@@ -9,14 +9,14 @@
 - 交接留言（#122）的 `decisions` 欄列出本階段的決定；本文件定義每一筆決定的結構與權限。
 
 ## 必須記錄的決定
-supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
+lead 對 builder 的批准與拒絕（記錄指令類型與理由，不貼完整輸出）、reviewer 的 blocker 與退回、跳過測試或驗收的例外、範圍與設計變更。
 
 ## 決策權限
 
 | 角色 | 可決定 | 不可決定 |
 |---|---|---|
 | admin（owner） | 全部：`approve`、`reject`、`return`、`skip`、`scope_change`、`seam_change`、`destructive`、`merge` | — |
-| supervisor | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
+| lead（`by` 仍填舊別名 `supervisor`） | `approve`（單次指令批准）、`reject`、`return`（退回修正） | 範圍與 seam 變更、跳過、破壞性操作、合併 |
 | coordinator（#377） | `approve`、`reject`、`return`（依 contract 決定） | 範圍與 seam 變更、跳過、破壞性操作、合併（使用者決定後以 `--by owner` 記錄） |
 | builder、tester、reviewer、researcher | 只提出（留言），不決定 | 一律不可自行放行 |
 
@@ -29,7 +29,7 @@ supervisor 對 builder 的批准與拒絕（記錄指令類型與理由，不貼
 {"id": "d1", "kind": "approve", "by": "supervisor", "summary": "核准 builder 在 worktree 內安裝測試相依"}
 ```
 
-對應的決策留言（`decisions.format_comment` 產生）：
+`decisions.format_comment` 依 `by` 欄位產生留言標題。此例中的 `supervisor` 是 lead 在決策協定中沿用的舊別名。
 
 ```text
 supervisor 決定（2026-12-03）

@@ -1,0 +1,378 @@
+import argparse
+import ast
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def snapshot(root):
+    files = {}
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = path.read_bytes()
+    return files
+
+
+def discovered(tree, aliases):
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    names = {node.name for node in classes}
+    if len(names) != len(classes):
+        raise ValueError
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "load_tests":
+            raise ValueError
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name in names or name.startswith("test") or name == "load_tests":
+                raise ValueError
+    for cls in classes:
+        methods = [node for node in cls.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and node.name.startswith("test")]
+        if not methods:
+            continue
+        bases = {ast.unparse(base) for base in cls.bases}
+        if not bases.intersection(aliases) or len({m.name for m in methods}) != len(methods):
+            raise ValueError
+        for method in methods:
+            yield cls.name, method
+
+
+def preserves_block(before, after):
+    editable = (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Import, ast.ImportFrom, ast.Pass)
+    remaining = iter(after)
+    for statement in before:
+        if isinstance(statement, editable):
+            continue
+        if not any(preserves_node(statement, candidate) for candidate in remaining):
+            return False
+    return True
+
+
+def preserves_node(before, after):
+    if type(before) is not type(after):
+        return False
+    if not isinstance(before, ast.AST):
+        return before == after
+    if not isinstance(before, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+        return ast.dump(before) == ast.dump(after)
+    for field, original in ast.iter_fields(before):
+        current = getattr(after, field)
+        if field in ("body", "orelse", "finalbody") and isinstance(original, list):
+            if not preserves_block(original, current):
+                return False
+        elif isinstance(original, list):
+            if len(original) != len(current) or not all(
+                preserves_node(left, right) for left, right in zip(original, current)
+            ):
+                return False
+        elif isinstance(original, ast.AST):
+            if not preserves_node(original, current):
+                return False
+        elif original != current:
+            return False
+    return True
+
+
+def inventory(files, paths):
+    tests, bodies, skips = Counter(), {}, Counter()
+    for path in paths:
+        tree = ast.parse(files[path])
+        aliases = {}
+        for statement in tree.body:
+            if isinstance(statement, ast.ImportFrom):
+                for item in statement.names:
+                    aliases[item.asname or item.name] = f"{statement.module}.{item.name}"
+            elif isinstance(statement, ast.Import):
+                for item in statement.names:
+                    aliases[item.asname or item.name] = item.name
+        bases = {name for name, target in aliases.items()
+                 if target in ("unittest.TestCase", "unittest.IsolatedAsyncioTestCase")}
+        bases.update(f"{name}.{case}" for name, target in aliases.items() if target == "unittest"
+                     for case in ("TestCase", "IsolatedAsyncioTestCase"))
+        for owner, method in discovered(tree, bases):
+            key = path, owner, method.name
+            tests[key] += 1
+            for decorator in method.decorator_list:
+                skips[key, ast.dump(decorator)] += 1
+            bodies[key] = method.body
+    return tests, bodies, skips
+
+
+def check_import(node, bound):
+    if getattr(node, "module", None) == "__future__":
+        raise ValueError
+    for item in node.names:
+        name = item.asname or item.name.split(".")[0]
+        if name == "*" or name in bound:
+            raise ValueError
+        bound.add(name)
+
+
+def local_imports(method, scope=()):
+    for node in ast.iter_child_nodes(method):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            yield (scope, ast.dump(node)), node
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield from local_imports(node, (*scope, node.name))
+        else:
+            yield from local_imports(node, scope)
+
+
+def fixed_structure(source, methods, classes, imports, bound):
+    tree = ast.parse(source)
+    retained = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
+            check_import(node, bound)
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports[ast.dump(node)] -= 1
+        if isinstance(node, ast.ClassDef):
+            if node.name not in classes and node.name in bound:
+                raise ValueError
+            members = []
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test"):
+                    key = node.name, member.name
+                    previous = methods.get(key, Counter()).copy()
+                    reserved = bound.copy()
+                    for signature, statement in local_imports(member):
+                        if previous[signature]:
+                            previous[signature] -= 1
+                        else:
+                            check_import(statement, reserved)
+                    member.body = []
+                    if key not in methods:
+                        continue
+                members.append(member)
+            node.body = members
+            if node.name not in classes and not members and not node.decorator_list:
+                if len(node.bases) != 1 or node.keywords:
+                    raise ValueError
+                continue
+        retained.append(node)
+    tree.body = retained
+    return ast.dump(tree)
+
+
+def allowed_edits(before, after, paths, tests):
+    for path in paths:
+        source = before.get(path, b"")
+        tree = ast.parse(source)
+        methods = {
+            (cls.name, method.name): Counter(signature for signature, _ in local_imports(method))
+            for cls in tree.body if isinstance(cls, ast.ClassDef)
+            for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (path, cls.name, method.name) in tests
+        }
+        imports = Counter(ast.dump(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
+        classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        bound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        bound.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+        bound.update(node.name for node in ast.walk(tree)
+                     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+        bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
+        prior = fixed_structure(source, methods, classes, imports.copy(), set())
+        if prior != fixed_structure(after[path], methods, classes, imports, bound):
+            return False
+    return True
+
+
+def gated(name):
+    parts = Path(name).parts
+    return bool(set(parts) & {".github", ".claude", ".git", ".githooks", "CODEOWNERS", "conftest.py",
+                              "pyproject.toml", "tox.ini", "setup.cfg", "pytest.ini", ".coveragerc",
+                              "policy.default.toml", ".gitlab-ci.yml"})
+
+
+def verify_results(root, tests, tmp=None):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import accept
+
+    runner = str(Path(__file__).resolve().with_name("lead_unittest.py"))
+    for path in sorted({file for file, _, _ in tests}):
+        expected = sorted(f"{Path(path).stem}.{owner}.{name}" for file, owner, name in tests if file == path)
+        result = accept.run_command([sys.executable, "-I", "-B", runner, path], cwd=root,
+                                    extra={"TMPDIR": tmp} if tmp else {}, hermetic=True,
+                                    timeout=accept.REPLAY_TIMEOUT)
+        if result.returncode or json.loads(result.stdout) != expected:
+            raise ValueError
+
+
+def evaluate(category, before, after, evidence, verify):
+    checks = {}
+
+    def check(key, passed, detail=""):
+        checks[key] = dict(command=f"lead_decision.py --category {category} ({key})",
+                           result=("通過" if passed else "拒絕") + detail, passed=bool(passed))
+
+    changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+    paths = set(before) | set(after) if category == "stash_builder" else changed
+    scope = evidence["scope"]
+    writes = evidence["external_writes"]
+    check("scope", paths and isinstance(scope, list) and paths <= set(scope), f"（{len(paths)} 個檔案）")
+    check("gates", not any(map(gated, paths)))
+    check("reversible", evidence["reversible"] is True)
+    check("external_writes", isinstance(writes, list) and set(writes) <= {"push", "comment"})
+    if category == "stash_builder":
+        issue = evidence["issue"]
+        check("worktree", type(issue) is int and issue > 0 and type(evidence["worktree_issue"]) is int
+              and issue == evidence["worktree_issue"])
+        check("restore", before == after)
+        check("no_push", evidence["pushed_uncommitted"] is False and "push" not in writes)
+    elif category == "strengthen_tests":
+        old, original, skips = inventory(before, before.keys() & paths)
+        new, updated, ignored = inventory(after, after.keys() & paths)
+        check("tests_only", before.keys() <= after.keys() and all(
+            "tests" in Path(p).parts[:-1] and Path(p).match("test_*.py") for p in paths)
+            and allowed_edits(before, after, paths, old))
+        check("test_count", new and old <= new, f"（{old.total()} → {new.total()}）")
+        preserved = sum(key in updated and preserves_block(body, updated[key]) for key, body in original.items())
+        check("assertions", preserved == len(original), f"（保留敘述順序與區塊 {preserved}/{len(original)} 個方法）")
+        check("skip", ignored <= skips)
+        names, replay = evidence["red_names"], evidence["replay"]
+        current, _, _ = inventory(after, [p for p in after if Path(p).match("test_*.py")])
+        runnable = {name for _, _, name in current}
+        check("red_names", isinstance(names, list) and names and set(names) <= runnable)
+        check("replay", isinstance(replay, dict) and replay.get("green") is True
+              and isinstance(replay.get("red"), list) and set(names) <= set(replay["red"]) <= runnable,
+              "（accept.py --replay）")
+        if all(item["passed"] for item in checks.values()):
+            if {file for file, _, _ in new} != paths or {file for file, _, _ in old} != paths & before.keys():
+                raise ValueError
+            verify(old, new)
+    else:
+        raise ValueError
+    return checks
+
+
+def verified_change(args):
+    tools = Path(__file__).resolve().parents[1] / "tools"
+    sys.path.insert(0, str(tools))
+    import accept
+
+    def git(*cmd):
+        return accept.git_in(args.worktree, *cmd)
+
+    def clean():
+        return (git("branch", "--show-current") == args.branch and not git("status", "--porcelain")
+                and git("rev-parse", "HEAD") == head)
+
+    if args.category != "strengthen_tests" or not args.branch or not args.base or not args.box:
+        raise ValueError
+    head = git("rev-parse", "HEAD")
+    prior = git("rev-parse", "--verify", f"refs/remotes/origin/{args.branch}^{{commit}}")
+    if args.pr_head and args.pr_head != prior:
+        raise ValueError
+    if not clean() or prior == head or git("merge-base", prior, head) != prior:
+        raise ValueError
+    base = git("rev-parse", "--verify", f"{args.base}^{{commit}}")
+    scope = git("diff", "--no-renames", "--name-only", f"{base}...{prior}").splitlines()
+    paths = git("diff", "--no-renames", "--name-only", prior, head).splitlines()
+    if not paths or not set(paths) <= set(scope) or any(
+        gated(p) or "tests" not in Path(p).parts[:-1] or not Path(p).match("test_*.py") for p in paths
+    ):
+        raise ValueError
+    for sha in git("rev-list", f"{prior}..{head}").splitlines():
+        files = git("diff", "--no-renames", "--name-only", sha + "^", sha).splitlines()
+        if not set(files) <= set(paths) or len(git("rev-list", "--parents", "-1", sha).split()) != 2:
+            raise ValueError
+
+    def contents(sha):
+        result = {}
+        for path in scope:
+            if path not in paths and not Path(path).match("test_*.py"):
+                continue
+            entry = git("ls-tree", sha, "--", ":(literal)" + path)
+            if not entry:
+                continue
+            if not entry.startswith("100644 blob "):
+                raise ValueError
+            result[path] = subprocess.check_output(["git", "cat-file", "blob", entry.split()[2]], cwd=args.worktree)
+        return result
+
+    before, after = contents(prior), contents(head)
+    if set(paths) != {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}:
+        raise ValueError
+    pairs, _, _ = accept.replay_pairs(args.worktree, base, head)
+    paired = {red for red, _, ordered in pairs if ordered}
+    names = []
+    for sha in git("rev-list", f"{base}..{head}").splitlines():
+        message = git("log", "-1", "--format=%B", sha)
+        if accept.commit_lint.kind(message) == "red":
+            failures = accept.summary_names(message)
+            if sha not in paired or not failures:
+                raise ValueError
+            names.extend(failures)
+    cmd = [sys.executable, "-I", str(tools / "accept.py"), "--replay", "--worktree", args.worktree,
+           "--branch", args.branch, "--base", base, "--box", args.box, "--head", head]
+    output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
+            for name in group.split("、")]
+
+    def verify(old, new):
+        with tempfile.TemporaryDirectory(dir=args.box) as directory:
+            for sha, tests in ((prior, old), (head, new)):
+                clone = str(Path(directory) / sha)
+                git("clone", "--shared", "--no-checkout", "-q", str(Path(args.worktree).resolve()), clone)
+                accept.git_in(clone, "checkout", "-q", "--detach", sha)
+                verify_results(clone, tests, directory)
+
+    if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
+        raise ValueError
+    evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
+                    external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
+    checks = evaluate(args.category, before, after, evidence, verify)
+    if not clean():
+        raise ValueError
+    for key, item in checks.items():
+        item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
+    checks["external_writes"]["result"] += "（只授權 issue 留言）"
+    checks["reversible"]["command"] = f"git merge-base {prior} {head}"
+    checks["scope"]["command"] = f"git diff --name-only {prior} {head}（範圍 {base}...{prior}）"
+    checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
+    if all(item["passed"] for item in checks.values()):
+        checks["replay"]["command"] += f"（{prior} 與 {head} 分別執行 python3 -I -B lead_unittest.py <測試檔>）"
+        checks["replay"]["result"] += f"（{len(pairs)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
+    return checks
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--category", required=True)
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--after", type=Path)
+    parser.add_argument("--worktree")
+    parser.add_argument("--branch")
+    parser.add_argument("--pr-head")
+    parser.add_argument("--base")
+    parser.add_argument("--box")
+    args = parser.parse_args()
+    try:
+        if args.worktree:
+            checks = verified_change(args)
+        elif args.before and args.after:
+            def verify(old, new):
+                verify_results(args.before, old)
+                verify_results(args.after, new)
+
+            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin), verify)
+        else:
+            raise ValueError
+    except (ValueError, TypeError, KeyError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
+        checks = {"input": dict(command="lead_decision.py", result="證據不足或格式錯誤", passed=False)}
+    allowed = all(item["passed"] for item in checks.values())
+    print(json.dumps(dict(category=args.category, allowed=allowed, checks=checks), ensure_ascii=False))
+    return 0 if allowed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
