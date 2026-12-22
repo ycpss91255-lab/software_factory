@@ -211,3 +211,8 @@ class RmGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.decision(command, "allow")
         self.assertEqual(self.hook("rm scratch # note\nrm repo/protected"), "")
+
+    def test_silent_for_other_paths_ending_like_system_rm(self):
+        for executable in ("/tmp/evil/bin/rm", "/tmp/evil/usr/bin/rm", "bin/rm", "usr/bin/rm"):
+            with self.subTest(executable=executable):
+                self.assertEqual(self.hook(f"{executable} scratch"), "")
