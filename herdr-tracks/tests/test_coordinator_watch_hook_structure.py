@@ -73,6 +73,16 @@ class WatchStructureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("while", result.stderr)
 
+    def test_ansi_c_quotes_follow_shell_quoting(self):
+        for command, expected, fragment in (
+            ("printf $'it\\'s'", 0, ""),
+            (f"bash -c $'{POLL}' &", 2, "while"),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn(fragment, result.stderr)
+
     def test_rejection_message_follows_the_offending_fragment(self):
         messages = []
         for keyword, loop in (
