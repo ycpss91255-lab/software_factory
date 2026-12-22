@@ -35,6 +35,18 @@ class StopHookTest(unittest.TestCase):
     def decide(self, ready, stdin='{"hook_event_name":"Stop"}', state="/s/state.json"):
         return coordinator_stop.decide(stdin, ["--state", state], plan=plan_with(ready))
 
+    def test_only_coordinator_blocks_for_ready_issue(self):
+        def event(name):
+            return json.dumps({"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False})
+
+        code, out, _ = self.decide([771], stdin=event("sf-coordinator"))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["decision"], "block")
+        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer"):
+            with self.subTest(name=name):
+                code, out, _ = self.decide([771], stdin=event(name))
+                self.assertEqual((code, out), (0, ""))
+
     def test_blocks_while_expand_would_dispatch(self):
         code, out, _ = self.decide([3, 5])
         self.assertEqual(code, 0)
