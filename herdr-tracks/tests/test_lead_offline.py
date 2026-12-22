@@ -50,6 +50,33 @@ class OfflineLead(unittest.TestCase):
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
+    def test_pending_record_restart(self):
+        for offline in (False, True):
+            with self.subTest(offline=offline):
+                self.sent.clear()
+                self.online = True
+                self.connect().issue_comments(788)
+                self.online = False
+                self.connect().record_lint_exempt(788, 900)
+                self.online = not offline
+                self.connect().record_lint_exempt(788, 900)
+                self.online = True
+                self.connect().flush()
+                self.assertEqual(sum("issue_lint_since" in body for body in self.sent), 1)
+
+    def test_pending_report_restart(self):
+        self.online = True
+        self.client.issue_comment_records(788)
+        self.online = False
+        question = "請確認範圍"
+        for client in (self.client, self.connect()):
+            client.decision_authors = {"owner"}
+            lead._escalate(788, client, dict(kind="coordinator_decision", question=question))
+        self.online = True
+        self.connect().flush()
+        marker = lead.escalation_hash("coordinator_decision", question)
+        self.assertEqual(sum(marker in body for body in self.sent), 1)
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
