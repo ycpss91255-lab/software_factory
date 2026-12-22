@@ -404,14 +404,13 @@ class LeadIO:
         self._gh(*args)
 
     def labels(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
-                       "--jq", "[.labels[].name]")[1]
+        args = ("issue", "view", str(issue), "-R", self.repo, "--json", "labels", "--jq", "[.labels[].name]")
+        out = self._gh(*args)[1] if self._defer_retry else self._cached(*args, fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [str(n) for n in data] if isinstance(data, list) else []
 
     def has_label(self, issue, label):
-        names = _parse_json(self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
-                                         "--jq", "[.labels[].name]", fallback=None) or "[]", "gh issue view")
+        names = self.labels(issue)
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
