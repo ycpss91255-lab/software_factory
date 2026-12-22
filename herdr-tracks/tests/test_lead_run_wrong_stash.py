@@ -66,6 +66,8 @@ class WrongStashTest(unittest.TestCase):
         self.git("commit", "-qm", "red", "--", "test_x.py")
 
     def restored(self):
+        self.assertEqual(self.git("show", ":impl.py"), "questions = [1, 2]\n")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "impl.py\n")
         self.assertEqual(self.impl.read_text(), "questions = [1, 2]\n")
         self.assertEqual(self.new.read_text(), "extra = True\n")
         self.assertFalse(self.old.exists())
