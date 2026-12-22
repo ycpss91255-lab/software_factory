@@ -1017,7 +1017,70 @@ class Runner:
         except team_layout.TeamLayoutError as e:
             print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
 
+    def _writer_backup(self, cycle, restore=False):
+        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        if saved and (saved["cycle"] != cycle or saved["phase"] != "ready"):
+            self._hold(f"實作存檔或還原未完成，請核對 <box>/{saved['dir']} 後上報。", "unrecoverable")
+            return False
+        if bool(saved) != restore:
+            return True
+
+        def git(*args, env=None):
+            return subprocess.check_output(["git", *args], cwd=self.wt_path, env=env, stderr=subprocess.PIPE)
+
+        def mark(phase):
+            record = dict(cycle=cycle, dir=folder.name, phase=phase)
+            round_restart.update_state(self.box, self.n, writer_backup=record)
+
+        folder = None
+        try:
+            if restore:
+                folder = Path(self.box) / saved["dir"]
+            else:
+                if not (Path(self.wt_path) / ".git").exists():
+                    rc, status = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "status", "--porcelain"])
+                    if rc or status:
+                        raise OSError
+                    return True
+                if not git("status", "--porcelain", "-uall"):
+                    return True
+                folder = Path(tempfile.mkdtemp(prefix=f"i{self.n}-builder-", dir=self.box))
+            staged = folder / "index.patch"
+            work = folder / "work.patch"
+            if restore:
+                mark("restoring")
+                if staged.stat().st_size:
+                    git("apply", "--index", "--whitespace=nowarn", str(staged))
+                if work.stat().st_size:
+                    git("apply", "--whitespace=nowarn", str(work))
+                round_restart.update_state(self.box, self.n, writer_backup=None, writers_done=cycle)
+            else:
+                tree = git("write-tree").strip().decode("ascii")
+                env = dict(os.environ, GIT_INDEX_FILE=str(folder / "index"))
+                git("read-tree", tree, env=env)
+                git("add", "-A", env=env)
+                diff = ("diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv",
+                        "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
+                staged.write_bytes(git(*diff, "HEAD"))
+                work.write_bytes(git(*diff, tree, env=env))
+                mark("saving")
+                if work.stat().st_size:
+                    git("apply", "-R", "--whitespace=nowarn", str(work))
+                if staged.stat().st_size:
+                    git("apply", "-R", "--index", "--whitespace=nowarn", str(staged))
+                if git("status", "--porcelain", "-uall"):
+                    raise OSError
+                mark("ready")
+            return True
+        except (OSError, subprocess.CalledProcessError) as exc:
+            action = "還原" if restore else "存檔"
+            location = f"<box>/{folder.name}" if folder else "worktree"
+            self._hold(f"實作{action}失敗（{type(exc).__name__}），請核對 {location} 與工作樹。", "unrecoverable")
+            return False
+
     def _writers(self, cycle=1, feedback=None):
+        if feedback and not self._writer_backup(cycle):
+            return
         self.retire_writers(cycle - 1)
         self.finish_reviewers()
         prev = None
@@ -1025,10 +1088,13 @@ class Runner:
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
             if r["status"] != "done":
-                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"]),
+                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+                           + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
             prev = st["name"]
+        if feedback and not self._writer_backup(cycle, restore=True):
+            return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
         self.retire_writers(cycle)
