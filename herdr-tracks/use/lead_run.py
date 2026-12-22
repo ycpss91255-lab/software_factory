@@ -596,7 +596,24 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        rc, data = self.parse_drive(*self.drive(argv))
+        previous = None
+        while True:
+            rc, data = self.parse_drive(*self.drive(argv))
+            if rc != 3:
+                break
+            scr = data.get("screen", "")
+            prompt = approvals.parse_prompt(scr)
+            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+                break
+            ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+            try:
+                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
+            except (OSError, ValueError, RuntimeError):
+                break
+            if result["action"] != "approved":
+                break
+            previous = prompt
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
@@ -670,6 +687,15 @@ class Runner:
     @staticmethod
     def approval_role(role):
         return {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+
+    def _approval_herdr(self, *args):
+        rc, out = self.herdr_run(list(args))
+        if rc:
+            raise RuntimeError("無法讀取或操作核准提示")
+        try:
+            return json.loads(out) if out.strip() else {}
+        except json.JSONDecodeError:
+            return {"raw": out}
 
     def approve_cmd(self, name, kind, role):
         argrole = self.approval_role(role)
@@ -747,6 +773,9 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+- 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
+- 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
+- 在目標 repo 執行 python3 -I {_tool('gates/body_lint.py')} <模式> <留言檔>，交接用 handoff、審查用 review、決策用 decision，通過才送出。
 - 每次修復依 rules.md 先找出 Root cause，附指令與輸出、檔案:行號或連結。再用最小範例重現問題或驗證新做法，記錄指令與輸出。以該範例作為紅燈測試，確認失敗原因後才做最小修正。各角色依分工執行或核對這些步驟。
 - 同一問題第 2 次退回時先重新核對 Root cause 與最小範例，不再逐案補洞。回報測試有誤或要求退回時，請在 blockers 或退回理由列出根因與根據。
 - 所有 GitHub 文字用 {lang}；進度記錄在對應 issue／PR。
@@ -1453,14 +1482,14 @@ class Runner:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
     def _poll_steps(self, steps, tasks, done, poll_s):
-        blocked = []
+        blocked = {}
         for s in steps:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
             except Waiting as w:
                 if w.reason != "running":
-                    blocked.append(w)
+                    blocked[s["name"]] = w
                     if poll_s:
                         break
         return blocked
@@ -1481,7 +1510,9 @@ class Runner:
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s)
             if blocked:
-                blocked = self._poll_steps([s for s in pending if s["name"] not in done], tasks, done, 0) or blocked
+                others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
+                blocked.update(self._poll_steps(others, tasks, done, 0))
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
 

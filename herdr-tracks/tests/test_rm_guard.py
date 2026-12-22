@@ -21,6 +21,113 @@ class RmGuardTest(unittest.TestCase):
         (self.root / "scratch").touch()
         (self.root / "two words").touch()
 
+    def run_with_path_api(self, command, missing):
+        launcher = """
+import os
+import pathlib
+import runpy
+import sys
+import types
+
+path = types.ModuleType(os.path.__name__)
+vars(path).update(vars(os.path))
+vars(path).pop(sys.argv[2], None)
+os.path = sys.modules["os.path"] = path
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+        data = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
+        return subprocess.run(
+            [sys.executable, "-I", "-c", launcher, HOOK, missing],
+            cwd=self.root, input=json.dumps(data), capture_output=True, text=True, timeout=10,
+        )
+
+    def test_rm_decisions_without_allow_missing(self):
+        (self.tree / "sub").mkdir()
+        (self.root / "alias").symlink_to(self.tree / "sub", target_is_directory=True)
+        (self.root / "broken").symlink_to("repo/gone")
+        (self.root / "loop").symlink_to("loop")
+        for command, expected in (
+            ("rm repo/protected", "ask"),
+            ("rm scratch", "allow"),
+            ("rm missing", "allow"),
+            ("rm alias/../protected", "ask"),
+            ("rm -rf alias/", "ask"),
+            ("rm broken", "ask"),
+            ("rm loop/file", None),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if expected is None:
+                        self.assertEqual(result.stdout.strip(), "")
+                    else:
+                        self.assertTrue(result.stdout.strip(), result.stderr)
+                        reply = json.loads(result.stdout)["hookSpecificOutput"]
+                        self.assertEqual(reply["permissionDecision"], expected)
+
+    def test_only_missing_components_are_tolerated_before_parent_reference(self):
+        (self.tree / "sub").mkdir()
+        (self.root / "alias").symlink_to(self.tree / "sub", target_is_directory=True)
+        (self.root / "loop").symlink_to("loop")
+        for command, expected in (
+            ("rm gone/../alias/../protected", "ask"),
+            ("rm repo/gone", "ask"),
+            ("rm loop/../scratch", None),
+            ("rm gone/../loop/../scratch", None),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    output = result.stdout.strip()
+                    actual = json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
+                    self.assertEqual(actual, expected, result.stderr)
+
+    def test_symlink_target_with_trailing_slash_requires_directory(self):
+        (self.root / "tofile").symlink_to("scratch/")
+        for missing in ("", "ALLOW_MISSING"):
+            with self.subTest(missing=missing):
+                result = self.run_with_path_api("rm gone/../tofile/", missing)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout, "")
+
+    def test_directory_requirement_in_link_content_applies_wherever_the_link_appears(self):
+        (self.root / "plain").mkdir()
+        for name, content in (
+            ("tofile", "scratch/"),
+            ("dotfile", "scratch/."),
+            ("viagone", "gone/../scratch/"),
+            ("insidefile", "repo/protected/"),
+            ("todir", "plain/"),
+            ("totree", "repo/."),
+            ("toabsent", "absent/"),
+        ):
+            os.symlink(content, self.root / name)
+        for command, expected in (
+            ("rm gone/../tofile", None),
+            ("rm gone/../dotfile", None),
+            ("rm viagone", None),
+            ("rm gone/../insidefile", None),
+            ("rm gone/../todir", "allow"),
+            ("rm gone/../totree", "ask"),
+            ("rm gone/../toabsent", "allow"),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    output = result.stdout.strip()
+                    actual = json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
+                    self.assertEqual(actual, expected)
+
+    def test_missing_path_function_reports_to_stderr(self):
+        result = self.run_with_path_api("rm scratch", "realpath")
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("realpath", result.stderr)
+
     def hook(self, command):
         data = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
         result = subprocess.run(

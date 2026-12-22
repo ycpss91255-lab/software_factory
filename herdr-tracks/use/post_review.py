@@ -5,8 +5,10 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import evidence  # noqa: E402
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 PR_URL = re.compile(r"^https://[^/]+/([^/\s]+/[^/\s]+)/pull/(\d+)$")
@@ -46,6 +48,10 @@ def _args(argv):
         raise Refused(f"--head 必須是完整 40 位小寫十六進位 SHA：{a.head!r}")
     if not os.path.isfile(a.body_file) or os.path.getsize(a.body_file) == 0:
         raise Refused(f"留言檔不存在或是空的：{a.body_file}")
+    with open(a.body_file, encoding="utf-8") as stream:
+        errors = evidence.check_comment(stream.read())
+    if errors:
+        raise Refused("；".join(errors))
     return a
 
 
