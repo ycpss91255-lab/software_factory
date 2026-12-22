@@ -164,6 +164,24 @@ class RmGuardTest(unittest.TestCase):
                 self.assertIn("link", reason)
                 self.assertIn(str(nested), reason)
 
+    def test_trailing_slash_follows_link_chain_and_checks_every_target(self):
+        nested = self.root / "group" / "nested"
+        subprocess.run(["git", "init", "-q", nested], check=True)
+        (self.root / "plain").mkdir()
+        (self.root / "link").symlink_to("group", target_is_directory=True)
+        (self.root / "chain").symlink_to("link", target_is_directory=True)
+        (self.root / "plink").symlink_to("plain", target_is_directory=True)
+        self.decision("rm -rf plink/", "allow")
+        for command, name in (
+            ("rm -rf chain/", "chain"),
+            ("rm -rf link//", "link"),
+            ("rm -rf scratch link/", "link"),
+        ):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn(name, reason)
+                self.assertIn(str(nested), reason)
+
     def test_long_options_do_not_hide_target_location(self):
         for option in (
             "--interactive=never", "--interactive=once", "--interactive=always",
