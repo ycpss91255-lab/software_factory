@@ -596,7 +596,24 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        rc, data = self.parse_drive(*self.drive(argv))
+        previous = None
+        while True:
+            rc, data = self.parse_drive(*self.drive(argv))
+            if rc != 3:
+                break
+            scr = data.get("screen", "")
+            prompt = approvals.parse_prompt(scr)
+            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+                break
+            ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+            try:
+                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
+            except (OSError, ValueError, RuntimeError):
+                break
+            if result["action"] != "approved":
+                break
+            previous = prompt
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
@@ -670,6 +687,15 @@ class Runner:
     @staticmethod
     def approval_role(role):
         return {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+
+    def _approval_herdr(self, *args):
+        rc, out = self.herdr_run(list(args))
+        if rc:
+            raise RuntimeError("無法讀取或操作核准提示")
+        try:
+            return json.loads(out) if out.strip() else {}
+        except json.JSONDecodeError:
+            return {"raw": out}
 
     def approve_cmd(self, name, kind, role):
         argrole = self.approval_role(role)
