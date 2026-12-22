@@ -384,6 +384,36 @@ class CapReturnTest(StashFixture):
         self.assertEqual(self.seen[1:], [before], result)
         self.assertEqual(self.git("rev-parse", "MERGE_HEAD").strip(), incoming)
 
+    def test_gate_fix_restore_conflict_blocks_rerun_before_gates(self):
+        from test_lead_run import GOOD_BODY
+
+        drive = chain_drive(builder=[ok(GOOD_BUILD), WRONG])
+
+        def dispatch(argv):
+            if "builder" in val(argv, "--name"):
+                self.io.head = "c" * 40
+                self.io.snap = dict(self.io.snap, body=GOOD_BODY.replace("Closes #7", ""))
+                if len(self.seen) == 2:
+                    (self.root / "test_x.py").write_text(OLD_TEST.replace("[1]", "[1, 3]"))
+            return drive(argv)
+
+        self.rewrite = lambda: None
+        gate = self.after_return(dispatch)
+        self.assertFalse(gate["gates_ok"], gate)
+        self.assertIn("closes_exactly_one", gate["feedback"])
+        self.rewritten = False
+        self.rewrite = super().rewrite
+        self.io.fix(7, gate["feedback"])
+        self.assertEqual(len(self.seen), 2)
+        self.assertIn("[1, 2]", self.git("show", "HEAD:test_x.py"))
+        self.io.snap = dict(self.io.snap, body=GOOD_BODY)
+        retry = chain_drive()
+        self.io.calls.clear()
+        result = self.resume_runner(retry).verify(7)
+        self.assertNotIn(("snapshot", 12), self.io.calls, result)
+        self.assertEqual(names(retry), [], result)
+        self.assertTrue(result.get("blocker"), result)
+
     def check_approve(self, interrupt):
         import decisions
         from test_stale_verdict import SPEC_FAIL2
