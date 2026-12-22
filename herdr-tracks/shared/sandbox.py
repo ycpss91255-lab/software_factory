@@ -163,7 +163,8 @@ def _result(conf, checks, warnings):
 
 
 def _image_libc(run, image, env):
-    rc, out, err = dockerenv.call(run, [*SAFE_RUN, "--entrypoint", "sh", image, "-c", LIBC_SCRIPT], env)
+    rc, out, err = dockerenv.call(run, [*SAFE_RUN, "--name", f"cc-libc-{secrets.token_hex(8)}",
+                                       "--entrypoint", "sh", image, "-c", LIBC_SCRIPT], env)
     lines = (out or "").strip().splitlines()
     libc = lines[-1].strip() if lines else ""
     if rc == 125 or "Unable to find image" in (err or ""):
@@ -186,7 +187,8 @@ def _path_probe(run, image, ws, env):
         with open(os.path.join(probe_dir, "probe"), "w", encoding="utf-8") as f:
             f.write(nonce)
         os.chmod(os.path.join(probe_dir, "probe"), 0o644)
-        rc, out, _ = dockerenv.call(run, [*SAFE_RUN, "-v", f"{os.path.realpath(probe_dir)}:/probe:ro", "--entrypoint", "cat", image,
+        rc, out, _ = dockerenv.call(run, [*SAFE_RUN, "--name", f"cc-mount-{secrets.token_hex(8)}",
+                                         "-v", f"{os.path.realpath(probe_dir)}:/probe:ro", "--entrypoint", "cat", image,
                                          "/probe/probe"], env)
     except OSError as e:
         return _check("path-consistency", False, tr("sandbox.probe_create", error=type(e).__name__), tr("sandbox.probe_create_fix", path=box))
