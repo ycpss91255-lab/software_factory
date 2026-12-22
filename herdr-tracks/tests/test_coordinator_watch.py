@@ -109,4 +109,8 @@ class WatchTest(unittest.TestCase):
         self.assertIn("#7 需 coordinator 決定", alert)
         self.assertIn(url, alert)
         self.assertEqual(self.poll(102), "")
-        self.assertIn(url, self.poll(3701))
+        self.assertEqual(self.poll(3701), "")
+        newer = "https://example.invalid/o/r/issues/7#issuecomment-11"
+        self.report = {"kind": "needs-coordinator", "handoff_url": newer}
+        self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
+        self.assertEqual(self.poll(3703), "")
