@@ -225,6 +225,8 @@ class LeadIO:
             token = token.strip()
         else:
             token = self._auth_env()["GH_TOKEN"]
+        if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
+            self.invalidate_issue(args[2])
         rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
         if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
             self._env = None
@@ -232,8 +234,6 @@ class LeadIO:
         if check and rc != 0:
             detail = self._brief(out.replace(token, "<REDACTED>"))
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
-        if not rc and args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
-            self._issues.pop(args[2], None)
         return rc, out
 
     def git_identity(self, login):
