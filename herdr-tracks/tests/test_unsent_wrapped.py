@@ -47,6 +47,15 @@ class UnsentWrappedTest(unittest.TestCase):
         self.assertEqual((after, code, data.get("agent_status"), len(d.prompts)), (before, 5, "working", 2))
         self.assertEqual(d.state()["hash"], d.new)
 
+    def test_approval_over_unsent_draft_gets_no_keys_and_restores_state(self):
+        d = WrappedDrive()
+        d.prior(PILOT_STATE_HASH)
+        before = d.state()
+        d.approval_on_stall = True
+        code, data = d.run("claude")
+        self.assertEqual((code, data["status"], data.get("reason"), d.keys, d.state()),
+                         (3, "blocked", "approval_prompt", [], before))
+
 
 if __name__ == "__main__":
     unittest.main()
