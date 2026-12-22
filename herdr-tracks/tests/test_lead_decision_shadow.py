@@ -10,6 +10,23 @@ EMPTY = "    def test_path(self):\n        pass\n"
 class ShadowedAssertions(unittest.TestCase):
     check = base.DecisionChecks.check
 
+    def test_moving_skip_between_classes_is_denied(self):
+        def source(skipped):
+            code = base.OLD
+            for owner in ("A", "B"):
+                code += f"\nclass {owner}(unittest.TestCase):\n"
+                if owner == skipped:
+                    code += "    @unittest.skip('x')\n"
+                code += "    def test_x(self):\n        pass\n"
+            return code
+
+        before, after = source("A"), source("B")
+        for code, owner in ((before, "A"), (after, "B")):
+            result = execute(code)
+            self.assertEqual(result.testsRun, 4)
+            self.assertEqual([test.id() for test, _ in result.skipped], [f"sample.{owner}.test_x"])
+        self.check("strengthen_tests", {base.FILE: before}, {base.FILE: after}, EVIDENCE, False)
+
     def test_assertions_stay_in_the_original_class_method(self):
         assertion = "        self.assertEqual(1, 1)\n"
         first = base.OLD + "\nclass A(unittest.TestCase):\n    def test_x(self):\n"
