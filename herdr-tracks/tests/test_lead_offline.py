@@ -104,6 +104,19 @@ class OfflineLead(unittest.TestCase):
                 self.assertRegex(warning.getvalue(), "帳號|token|401|憑證")
                 self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second"])
 
+    def test_graphql_eof_replay(self):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "comment"]:
+                return 1, 'Post "https://api.github.com/graphql": EOF'
+            return self.gh(cmd, env, stdin)
+
+        self.online = True
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        client.comment(788, "retry-me")
+        self.assertEqual(len(self.pending()), 1)
+        self.connect().flush()
+        self.assertEqual([body.splitlines()[-1] for body in self.sent], ["retry-me"])
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
