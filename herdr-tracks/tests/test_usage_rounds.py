@@ -48,3 +48,15 @@ class UsageRoundsTest(unittest.TestCase):
         row = self.fixture.report("--issue", "39")["roles"]["builder"]
         self.assertEqual((row["sessions"], row["calls"], row["avg_input"], row["avg_opening_input"]),
                          (2, 3, 60, 45))
+
+    def test_claude_calls_outside_window_are_excluded(self):
+        worktree = self.ws / "worktree/39/demo"
+        self.claude("spanning", worktree, "sf-i39-builder",
+                    [("2026-12-22T01:00:00Z", 100, 0, 1), ("2026-12-22T02:30:00Z", 7, 5, 3),
+                     ("2026-12-22T04:00:00Z", 1000, 0, 1)])
+        data = self.fixture.report("--issue", "39", "--since", "2026-12-22T02:00:00Z",
+                                   "--until", "2026-12-22T03:00:00Z")
+        row = data["roles"]["builder"]
+        self.assertEqual((row["sessions"], row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
+                         (1, 1, 7, 5, 3))
+        self.assertEqual(data["total"]["tokens"], 15)
