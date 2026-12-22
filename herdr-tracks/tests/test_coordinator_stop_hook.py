@@ -73,6 +73,73 @@ esac
         self.assertEqual(second[len(first):], [])
 
 
+class TranscriptStopTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(_paths.tmpdir())
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        self.program("gh", """echo "$1 $2" >> "$CALLS"
+case "$1 $2" in
+    "auth token") echo dummy ;;
+    "api user") echo lead ;;
+    "api graphql") echo '{"data":{"repository":{"issue":{"number":771,"state":"OPEN","title":"demo","body":""}}}}' ;;
+    *) exit 1 ;;
+esac
+""")
+        self.program("sh", """echo cpu_cores=64
+echo load_1m=0
+echo mem_total_kb=268435456
+echo mem_available_kb=268435456
+echo probe_ok=1
+""")
+        self.configure("sf-coordinator")
+        (self.root / "state.json").write_text("{}")
+        (self.root / "state.queue.json").write_text(json.dumps(
+            {"options": {"config": str(self.root / "sf.toml")}, "issues": {"771": {"status": "queued", "slug": "demo"}}}))
+
+    def program(self, name, body):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o700)
+
+    def configure(self, coordinator):
+        (self.root / "sf.toml").write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n'
+                                           f'[coordinator]\nname="{coordinator}"\n')
+
+    def stop(self, title):
+        rows = [{"type": "user", "message": {"role": "user", "content": "回報給 sf-coordinator"}, "sessionId": "s1"}]
+        if title:
+            rows += [{"type": "custom-title", "customTitle": title, "sessionId": "s1"},
+                     {"type": "agent-name", "agentName": title, "sessionId": "s1"}]
+        transcript = self.root / "s1.jsonl"
+        transcript.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        event = {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
+                 "permission_mode": "default", "hook_event_name": "Stop", "stop_hook_active": False,
+                 "last_assistant_message": "ok", "background_tasks": [], "session_crons": []}
+        self.calls.write_text("")
+        env = dict(os.environ, PATH=str(self.root), CALLS=str(self.calls))
+        p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
+                           input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout, self.calls.read_text().splitlines()
+
+    def assert_blocked(self, out):
+        self.assertTrue(out)
+        decision = json.loads(out)
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("#771", decision["reason"])
+
+    def test_only_transcript_titled_coordinator_is_blocked(self):
+        for name in ("sf-coordinator", "front-desk"):
+            with self.subTest(coordinator=name):
+                self.configure(name)
+                self.assert_blocked(self.stop(name)[0])
+        self.configure("sf-coordinator")
+        for title in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", None):
+            with self.subTest(title=title):
+                self.assertEqual(self.stop(title)[0], "")
+
+
 class StopHookTest(unittest.TestCase):
     def test_claude_stop_uses_dispatch_state(self):
         ws = "/work space/demo_ws"
