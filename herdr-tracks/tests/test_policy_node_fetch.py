@@ -136,6 +136,18 @@ class ReadOnlyCommands(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertBlocked(command)
 
+    def test_git_remote_listing_allows_merged_stderr(self):
+        self.assertEqual(self.verdict("git remote -v | tail -n 5"), ("allow", 0))
+        for command in ("git remote -v 2>&1", "git remote -v 2>&1 | tail -n 5"):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(command), ("allow", 0))
+        for command in (
+            "git remote -v add other https://other.invalid/r 2>&1 | tail -n 5",
+            "git remote -v 2>&1 add other https://other.invalid/r",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
+
     def verdict_as(self, role, command, cwd=None):
         result = subprocess.run(
             [sys.executable, "-I", POLICY, "check-command", "--role", role,
