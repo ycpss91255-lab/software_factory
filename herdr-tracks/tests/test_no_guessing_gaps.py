@@ -17,6 +17,18 @@ class CheckCommentCase(unittest.TestCase):
 
 
 class HandoffItemTest(CheckCommentCase):
+    def test_handoff_fields_require_json_backtick_fence(self):
+        self.assertEqual(self.check('~~~json\n{"note":"完成"}\n~~~'), [])
+        for field in ("decisions", "blockers"):
+            for item in ("退回 demo.py:7", "退回"):
+                payload = f'{{"{field}":["{item}"]}}'
+                standard = self.check(f"```json\n{payload}\n```")
+                self.assertEqual(bool(standard), item == "退回", payload)
+                for fence, lang in (("~~~", "json"), ("```", ""), ("```", "text"), ("````", "json")):
+                    with self.subTest(field=field, item=item, fence=fence, lang=lang):
+                        errors = self.check(f"{fence}{lang}\n{payload}\n{fence}")
+                        self.assertRegex("\n".join(errors), r"交接格式|```json|三個反引號")
+
     def test_check_each_handoff_even_if_partial_or_followed_by_text(self):
         def comment(field, item, complete):
             data = {field: ["已查 demo.py:7", item]}
