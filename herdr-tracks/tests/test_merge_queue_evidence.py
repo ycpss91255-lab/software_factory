@@ -23,6 +23,21 @@ def queued_pr(compare, queue=True):
 
 
 class QueueConfigTest(unittest.TestCase):
+    def test_declared_tests_skip_compare_only_with_queue(self):
+        io, run, enqueued = queued_pr(ok(dict(behind_by=250)), queue=False)
+        io.queue_runs_tests = True
+        with self.assertRaises(lead_io.StaleBaseError):
+            io.merge(7, BIND)
+        self.assertEqual(merges(run), [])
+        self.assertEqual(enqueued, [])
+
+        io, run, _ = queued_pr(ok(dict(behind_by=0)))
+        io.queue_runs_tests = True
+        self.assertEqual(io.merge(7, BIND)["pr"], 12)
+        self.assertEqual(len(merges(run)), 1)
+        self.assertEqual([cmd[2] for cmd in run.cmds() if cmd[:2] == ["gh", "api"]
+                          and "/compare/" in cmd[2]], [])
+
     def test_only_boolean_queue_setting_is_valid(self):
         for value in ("true", "false", 1, 0, [], {}):
             for queue in (True, False):
