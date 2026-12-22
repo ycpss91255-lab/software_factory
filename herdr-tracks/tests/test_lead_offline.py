@@ -77,6 +77,33 @@ class OfflineLead(unittest.TestCase):
         marker = lead.escalation_hash("coordinator_decision", question)
         self.assertEqual(sum(marker in body for body in self.sent), 1)
 
+    def test_account_failure_preserves_order(self):
+        for failure in ("token", "HTTP 401: Bad credentials"):
+            with self.subTest(failure=failure):
+                def forge(cmd, env=None, stdin=None):
+                    if failure == "token" and cmd[1:3] == ["auth", "token"]:
+                        return 1, "no token"
+                    if failure != "token" and cmd[1:3] == ["issue", "view"]:
+                        return 1, failure
+                    return self.gh(cmd, env, stdin)
+
+                self.sent.clear()
+                self.online = False
+                self.connect().comment(788, "first")
+                self.connect().comment(789, "second")
+                self.online = True
+                client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+                with contextlib.redirect_stderr(io.StringIO()) as warning:
+                    try:
+                        client.flush()
+                    except lead_io.AccountError as exc:
+                        print(exc, file=warning)
+                count = len(self.pending())
+                self.connect().flush()
+                self.assertEqual(count, 2)
+                self.assertRegex(warning.getvalue(), "帳號|token|401|憑證")
+                self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second"])
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
