@@ -50,6 +50,33 @@ class OfflineLead(unittest.TestCase):
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
+    def test_connecting_error_allows_work_and_ordered_recovery(self):
+        def disconnected(cmd, env=None, stdin=None):
+            if cmd[1] == "issue":
+                return 1, "error connecting to api.github.com"
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=disconnected, box=str(self.box))
+        steps = []
+
+        def work():
+            client.add_label(788, "review-stage")
+            steps.append("review")
+            client.comment(788, "review-complete")
+            return {"status": "ok"}
+
+        result = lead._guarded(788, client, work)
+        self.assertEqual(steps, ["review"])
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(self.pending()), 2)
+        self.online = True
+        self.connect().comment(788, "next-stage")
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(self.sent[0], "review-stage")
+        self.assertIn("review-complete", self.sent[1])
+        self.assertIn("next-stage", self.sent[2])
+        self.assertFalse(self.pending())
+
     def test_offline_records_allow_local_work(self):
         steps = []
 
