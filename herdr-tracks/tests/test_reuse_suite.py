@@ -23,7 +23,7 @@ class ReuseSuiteTest(unittest.TestCase):
         rows = {}
         head = HEAD_A
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=runner.branch)
-        s.io.snap = dict(s.io.snap, head_sha=head)
+        s.io.snap = dict(s.io.snap, head_sha=head, comments=list(s.io.snap.get("comments") or []))
 
         def statuses(*args):
             for sha, row in rows.items():

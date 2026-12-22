@@ -20,7 +20,7 @@ class SuiteWaitTest(unittest.TestCase):
     def setUp(self):
         self.s = s = two_stage(final=(EARLY, FINAL_PASS))
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=suite.HEAD, head_ref=s.r.branch)
-        s.io.snap = dict(s.io.snap, head_sha=suite.HEAD)
+        s.io.snap = dict(s.io.snap, head_sha=suite.HEAD, comments=list(s.io.snap.get("comments") or []))
         s.io.snap.setdefault("comments", []).append(
             cmt(dict(GOOD, head_sha=suite.HEAD), author="fin-acct", prose="## final-r1 最後把關"))
         s.io.gh = self.statuses
