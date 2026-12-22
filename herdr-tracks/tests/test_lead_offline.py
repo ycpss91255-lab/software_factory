@@ -263,6 +263,24 @@ class OfflineLead(unittest.TestCase):
         self.assertFalse(self.pending())
         self.assertTrue(any("worker-handoff" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
 
+    def test_online_outdated_review_is_kept(self):
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(headRefOid="b" * 40, number=12))
+            self.assertNotEqual(cmd[1:3], ["pr", "review"])
+            return self.gh(cmd, env, stdin)
+
+        self.online = True
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            try:
+                client.worker_record(788, 12, "obsolete-review", "a" * 40)
+            except lead_io.StaleVerificationError as exc:
+                self.fail(str(exc))
+        self.assertIn("PR #12", warning.getvalue())
+        self.assertFalse(self.pending())
+        self.assertTrue(any("obsolete-review" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
