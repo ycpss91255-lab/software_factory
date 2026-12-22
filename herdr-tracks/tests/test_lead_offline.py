@@ -218,6 +218,38 @@ class OfflineLead(unittest.TestCase):
                  if marker in body or "[decision:" in body]
         self.assertEqual(kinds, ["report", "decision", "report"])
 
+    def test_credential_loss_keeps_new_comment(self):
+        def lead_token(cmd):
+            return (1, "no token") if cmd[1:3] == ["auth", "token"] else None
+
+        def role_token(cmd):
+            return (1, "no token") if cmd[1:3] == ["auth", "token"] and cmd[-1] == "tester" else None
+
+        def rejected(cmd):
+            if cmd[1:3] == ["issue", "comment"]:
+                return 1, "HTTP 401: Bad credentials (https://api.github.com/graphql)"
+            return None
+
+        for fault in (lead_token, role_token, rejected):
+            with self.subTest(fault=fault.__name__):
+                self.sent.clear()
+                self.online = False
+                self.connect().worker_record(788, None, "first", None, "tester")
+                self.connect().comment(789, "second")
+                self.online = True
+                client = lead_io.LeadIO("org/repo", "lead", box=str(self.box), sleep=self.waits.append,
+                                        run=lambda cmd, env=None, stdin=None: fault(cmd) or self.gh(cmd, env, stdin))
+                with contextlib.redirect_stderr(io.StringIO()) as warning:
+                    try:
+                        client.comment(788, "third")
+                    except lead_io.AccountError as exc:
+                        print(exc, file=warning)
+                kept = len(self.pending())
+                self.connect().flush()
+                self.assertEqual(kept, 3)
+                self.assertRegex(warning.getvalue(), "帳號|token|401|憑證")
+                self.assertEqual([body.splitlines()[-1] for body in self.sent], ["first", "second", "third"])
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
