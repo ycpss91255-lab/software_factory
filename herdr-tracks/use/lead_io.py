@@ -213,6 +213,9 @@ class LeadIO:
         else:
             token = self._auth_env()["GH_TOKEN"]
         rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
+        if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
+            self._env = None
+            raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
         if check and rc != 0:
             detail = self._brief(out.replace(token, "<REDACTED>"))
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
@@ -323,6 +326,11 @@ class LeadIO:
                         raise ValueError("未知的 outbox 動作")
                     replay = path != current or row["action"] in ("issue", "pr", "review")
                     result = self._try_once(self._deliver, row, replay)
+                except AccountError as exc:
+                    print(f"outbox 暫停送出，保留待送項目：{exc}", file=sys.stderr)
+                    if item:
+                        return ""
+                    raise
                 except (GhError, ValueError) as exc:
                     if isinstance(exc, GhError) and transient(exc):
                         if not item:
