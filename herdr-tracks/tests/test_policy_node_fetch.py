@@ -83,3 +83,27 @@ class ReadOnlyCommands(unittest.TestCase):
             ):
                 with self.subTest(command=command):
                     self.assertBlocked(command)
+
+    def test_git_rejects_reordered_and_alternate_transport_options(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, check=True)
+        for command in (
+            "git fetch -q origin",
+            "git fetch origin main",
+            "git ls-remote --heads origin main",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(command), ("allow", 0))
+        for command in (
+            f"git fetch -q {url}",
+            f"git fetch -- {url}",
+            f"git ls-remote --heads {url}",
+            "git fetch git@example.invalid:x.git",
+            "git fetch origin --upload-pack=other",
+            "git fetch --upload-pac=other origin",
+            "git ls-remote --exec=other origin",
+            "git ls-remote --exec other origin",
+            "GIT_SSH_COMMAND=other git fetch origin",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
