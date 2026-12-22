@@ -98,6 +98,20 @@ class MajorEscalatesTest(Base):
         result = self.cls(f"GH_HOST=other.example {comment}", "tester")
         self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
 
+    def test_gh_host_bypass_forms(self):
+        comment = f"gh issue comment 7 --body-file {self.box}/b.md"
+        foreign = "GH_HOST=other.example"
+        for cmd in (
+            f"{TOK}{foreign} {comment}",
+            f"env {foreign} {TOK}{comment}",
+            f"export {foreign} && {TOK}{comment}",
+            f"{foreign} {TOK}{comment} -R {REPO}",
+            f"{foreign} GH_REPO={REPO} {TOK}{comment}",
+        ):
+            with self.subTest(cmd=cmd):
+                result = self.cls(cmd, "tester")
+                self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
     def test_major_list_escalates(self):
         for role, cmd, rule in self.CASES:
             cmd = cmd.replace("{wt}", self.wt)
