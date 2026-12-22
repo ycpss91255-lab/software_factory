@@ -1528,7 +1528,10 @@ class Runner:
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
+        head = head or snap.get("head_sha")
         final = self._final_handoff(snap) if self.two_stage() and head else None
+        if self.two_stage() and "head_sha" in snap and final is None:
+            return "缺少最後把關者的交接，無法比對 PR head，不合併"
         if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
             return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
                     f"不是綁定的 PR head {str(head)[:12]}，不合併")
