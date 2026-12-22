@@ -93,6 +93,36 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(result.stdout, "")
 
+    def test_directory_requirement_in_link_content_applies_wherever_the_link_appears(self):
+        (self.root / "plain").mkdir()
+        for name, content in (
+            ("tofile", "scratch/"),
+            ("dotfile", "scratch/."),
+            ("viagone", "gone/../scratch/"),
+            ("insidefile", "repo/protected/"),
+            ("todir", "plain/"),
+            ("totree", "repo/."),
+            ("toabsent", "absent/"),
+        ):
+            os.symlink(content, self.root / name)
+        for command, expected in (
+            ("rm gone/../tofile", None),
+            ("rm gone/../dotfile", None),
+            ("rm viagone", None),
+            ("rm gone/../insidefile", None),
+            ("rm gone/../todir", "allow"),
+            ("rm gone/../totree", "ask"),
+            ("rm gone/../toabsent", "allow"),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    output = result.stdout.strip()
+                    actual = json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
+                    self.assertEqual(actual, expected)
+
     def test_missing_path_function_reports_to_stderr(self):
         result = self.run_with_path_api("rm scratch", "realpath")
         self.assertEqual(result.stdout.strip(), "")
