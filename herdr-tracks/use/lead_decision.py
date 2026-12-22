@@ -110,18 +110,32 @@ def inventory(files, paths):
     return tests, assertions, skips
 
 
+def check_import(node, bound):
+    if getattr(node, "module", None) == "__future__":
+        raise ValueError
+    for item in node.names:
+        name = item.asname or item.name.split(".")[0]
+        if name == "*" or name in bound:
+            raise ValueError
+        bound.add(name)
+
+
+def local_imports(method, scope=()):
+    for node in ast.iter_child_nodes(method):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            yield (scope, ast.dump(node)), node
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield from local_imports(node, (*scope, node.name))
+        else:
+            yield from local_imports(node, scope)
+
+
 def fixed_structure(source, methods, classes, imports, bound):
     tree = ast.parse(source)
     retained = []
     for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
-            if getattr(node, "module", None) == "__future__":
-                raise ValueError
-            for item in node.names:
-                name = item.asname or item.name.split(".")[0]
-                if name == "*" or name in bound:
-                    raise ValueError
-                bound.add(name)
+            check_import(node, bound)
             continue
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             imports[ast.dump(node)] -= 1
@@ -131,8 +145,16 @@ def fixed_structure(source, methods, classes, imports, bound):
             members = []
             for member in node.body:
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test"):
+                    key = node.name, member.name
+                    previous = methods.get(key, Counter()).copy()
+                    reserved = bound.copy()
+                    for signature, statement in local_imports(member):
+                        if previous[signature]:
+                            previous[signature] -= 1
+                        else:
+                            check_import(statement, reserved)
                     member.body = []
-                    if (node.name, member.name) not in methods:
+                    if key not in methods:
                         continue
                 members.append(member)
             node.body = members
@@ -149,10 +171,16 @@ def allowed_edits(before, after, paths, tests):
     for path in paths:
         source = before.get(path, b"")
         tree = ast.parse(source)
-        methods = {(owner, name) for file, owner, name in tests if file == path}
+        methods = {
+            (cls.name, method.name): Counter(signature for signature, _ in local_imports(method))
+            for cls in tree.body if isinstance(cls, ast.ClassDef)
+            for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (path, cls.name, method.name) in tests
+        }
         imports = Counter(ast.dump(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         bound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        bound.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
         bound.update(node.name for node in ast.walk(tree)
                      if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
         bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
