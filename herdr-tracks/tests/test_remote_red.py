@@ -17,6 +17,22 @@ import herdr_drive as drive
 
 APP = Path(__file__).resolve().parents[1]
 TEST = "tests/test_calc.py"
+INVALID_FAILURES = (
+    "ERROR: test_calc.py: Connection refused",
+    "ERROR: test_calc: Connection refused",
+    "FAIL: test_calc",
+    "FAIL: test_calc (bad-id)",
+    "ERROR: test_calc (tests.Test.test_calc): Connection refused",
+    "FAILED tests/test_calc.txt::test_add",
+    "ERROR tests/test_calc.py::test_add: Connection refused",
+    "FAILED tests/test_calc.py::test_add[1]invalid",
+)
+VALID_FAILURES = (
+    "ERROR: test_add (test_calc.Test.test_add) (x=1)",
+    "FAILED tests/test_calc.py::test_add",
+    "ERROR tests/test_calc.py::test_add[1-2] - setup failed",
+    "FAILED tests/test_calc.py::Test::test_add[1-2]",
+)
 
 
 class RemoteRedTest(unittest.TestCase):
@@ -152,7 +168,7 @@ print(json.dumps(dict(result=result)))
                 self.assertIn("received print('draft-814')", result.stdout)
                 self.assertEqual(result.returncode, 17, result.stdout)
 
-    def replay(self, red_code=1):
+    def replay(self, red_code=1, message=None):
         self.repo.write(TEST, f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
                         "import sys\nsys.path.insert(0, str(Path.cwd()))\n"
                         "import unittest, calc\nclass Test(unittest.TestCase):\n"
@@ -166,6 +182,8 @@ print(json.dumps(dict(result=result)))
             "red = 'return 0' in Path('calc.py').read_text()\n"
             f"with Path({str(self.log)!r}).open('a') as log:\n"
             "    print(test, 'red' if red else 'green', file=log)\n"
+            f"message = {message!r}\n"
+            "if red and message is not None: print(message, file=sys.stderr)\n"
             f"if red and {red_code} == 1: print('FAIL: test_add (test_calc.Test.test_add)')\n"
             f"if red and {red_code} == 6: print('Could not resolve host', file=sys.stderr)\n"
             f"if red and {red_code} == 7: print('Connection refused', file=sys.stderr)\n"
@@ -202,8 +220,28 @@ print(json.dumps(dict(result=result)))
     def test_replay_unnamed_failure_is_not_red(self):
         self.check_unavailable_replay(43)
 
-    def check_unavailable_replay(self, code):
-        result = self.replay(red_code=code)
+    def test_replay_requires_complete_failure_line(self):
+        for message in INVALID_FAILURES:
+            with self.subTest(message=message):
+                self.setUp()
+                self.check_unavailable_replay(43, message)
+
+    def test_draft_requires_complete_failure_line(self):
+        for message in INVALID_FAILURES:
+            with self.subTest(message=message):
+                self.check_unavailable_draft(43, message)
+
+    def test_replay_accepts_complete_failure_lines(self):
+        for message in VALID_FAILURES:
+            with self.subTest(message=message):
+                self.setUp()
+                result = self.replay(43, message)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("無法執行", result.stdout)
+                self.assertEqual(self.log.read_text().splitlines(), [f"{TEST} red", f"{TEST} green"])
+
+    def check_unavailable_replay(self, code, message=None):
+        result = self.replay(red_code=code, message=message)
         self.assertFalse(self.local.exists(), result.stdout)
         self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -225,6 +263,7 @@ print(json.dumps(dict(result=result)))
     def test_draft_named_failure_is_a_test_failure_for_any_exit_code(self):
         for path, failure in (
             (TEST, "FAIL: test_add (test_calc.Test.test_add)"),
+            *((TEST, message) for message in VALID_FAILURES),
             (TEST, "FAILED tests/test_calc.py::Test::test_add - assert 0 == 3"),
             ("test/bats/unit/run_sh_spec.bats", "not ok 1 opens"),
         ):
