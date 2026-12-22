@@ -146,3 +146,8 @@ class RmGuardTest(unittest.TestCase):
         ):
             with self.subTest(cwd=cwd, command=command):
                 self.assertNotEqual(self.reply_from(cwd, command), "allow")
+
+    def test_never_allow_parent_directory_holding_work_tree(self):
+        nested = self.root / "group" / "nested"
+        subprocess.run(["git", "init", "-q", nested], check=True)
+        self.assertNotEqual(self.reply_from(self.root, "rm -rf group"), "allow")
