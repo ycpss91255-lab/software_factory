@@ -197,7 +197,7 @@ def unwrap(args, background):
     return args, background
 
 
-def simple(tokens, background, finite, functions):
+def simple(tokens, background, finite, functions, upstream):
     if (len(tokens) == 3 and tokens[1][:3] == ("(", "", [[]])
             and tokens[2][:2] == ("compound", "{")):
         functions[tokens[0][1]] = tokens[2][2][0]
@@ -246,6 +246,11 @@ def simple(tokens, background, finite, functions):
     if name == "eval":
         scripts = [" ".join(args[1:])]
     elif name in ("bash", "sh", "dash", "zsh", "ksh"):
+        if upstream and not scripts and all(arg.startswith("-") for arg in args[1:]):
+            source, _ = unwrap([token[1] for token in upstream], False)
+            if source and source[0].rsplit("/", 1)[-1] == "echo":
+                words = source[2:] if source[1:2] == ["-n"] else source[1:]
+                scripts.append(" ".join(words))
         for i, option in enumerate(args[1:], 1):
             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option):
                 if i + 1 == len(args):
@@ -279,12 +284,14 @@ def inspect_jobs(tokens, inherited, finite=False, functions=None):
     for job, asynchronous in jobs(tokens):
         background = inherited or asynchronous
         part = []
+        upstream = []
         for token in job + [(";", ";", [])]:
             raw = token[0]
             if raw in SEPARATORS:
-                reason = simple(part, background, finite, functions)
+                reason = simple(part, background, finite, functions, upstream)
                 if reason:
                     return reason
+                upstream = part if raw in ("|", "|&") else []
                 part = []
             else:
                 part.append(token)
