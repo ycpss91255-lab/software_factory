@@ -30,3 +30,18 @@ class WatchStructureTest(unittest.TestCase):
             with self.subTest(command=command):
                 result = self.run_hook(command)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_quoted_text_and_heredoc_count_only_when_executed_by_shell(self):
+        for command, expected in (
+            ("grep 'while true' notes", 0),
+            ("cat <<'EOF' > notes\nwait for it\nEOF", 0),
+            (f"bash <<'EOF'\n{POLL}\nEOF", 2),
+            (f"bash <<< '{POLL}'", 2),
+            (f"eval '{POLL}'", 2),
+            (f'echo "$({POLL})"', 2),
+        ):
+            for tool, options in (("Monitor", {}), ("Bash", {"run_in_background": True})):
+                with self.subTest(command=command, tool=tool):
+                    result = self.run_hook(command, tool, **options)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertEqual(self.run_hook(f"bash -c '{POLL} &'").returncode, 2)
