@@ -43,3 +43,8 @@ class RateLimitTest(unittest.TestCase):
             self.io._gh("issue", "view", "784")
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.waits, [])
+
+    def test_retry_after(self):
+        self.errors = ["HTTP 403\nRetry-After: 7", "HTTP 429\nRetry-After: 11"]
+        self.assertEqual(self.io._gh("issue", "view", "784"), (0, "ok"))
+        self.assertEqual(self.waits, [7, 11])
