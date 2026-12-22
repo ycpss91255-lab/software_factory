@@ -41,6 +41,33 @@ class DockerNamingTest(unittest.TestCase):
                     self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX)[0], "allow")
 
 
+def docker_allowed_policy():
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "policy.toml")
+        with open(policy.DEFAULT, encoding="utf-8") as source, open(path, "w", encoding="utf-8") as target:
+            target.write(source.read())
+            target.write('\n[[commands.allow]]\npattern = "^docker "\n')
+        return policy.load(path)
+
+
+class DockerNamingEffectiveNameTest(unittest.TestCase):
+    def test_only_the_name_docker_actually_applies_counts(self):
+        pol = docker_allowed_policy()
+        for cmd in ("docker run --rm alpine --name cc-probe-42",
+                    "docker run --rm alpine echo --name=cc-probe-42",
+                    "docker container run --rm alpine sh -c 'echo --name cc-probe-42'",
+                    "docker run --rm --name cc-probe-42 --name other alpine",
+                    "docker run --rm --name=cc-probe-42 --name=other alpine"):
+            with self.subTest(cmd=cmd):
+                verdict, reason = policy.decide_command(pol, "builder", cmd, CTX)
+                self.assertEqual(verdict, "deny")
+                self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
+        for cmd in ("docker run --rm -e A=1 -v /tmp/a:/a:ro --name cc-probe-42 alpine echo ok",
+                    "docker run --rm --name=\"cc-probe-42\" alpine --name other"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX)[0], "allow")
+
+
 class InteractiveGitTest(unittest.TestCase):
     def test_interactive_add_abbreviations_and_combined_options_denied(self):
         pol = P()
