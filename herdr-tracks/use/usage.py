@@ -93,7 +93,6 @@ def session(path, ws, kind, assignments, since, until, seen):
             if not cwd.is_relative_to(ws):
                 return
             sid = (kind, ident)
-            inferred = assignments.get(sid)
         if codex:
             if (not inferred and event == "response_item" and payload.get("type") == "message"
                     and payload.get("role") == "user"):
@@ -137,7 +136,9 @@ def session(path, ws, kind, assignments, since, until, seen):
             calls.append((sid, when, *delta))
     if not calls:
         return
-    inferred = inferred or named
+    if named == (None, "coordinator"):
+        inferred = named
+    inferred = assignments.get(sid) or inferred or named
     parts = cwd.relative_to(ws).parts
     if not inferred and len(parts) >= 2 and parts[0] == "worktree" and parts[1].isdecimal():
         inferred = (int(parts[1]), "未歸類")
