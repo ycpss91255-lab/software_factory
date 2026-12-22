@@ -43,7 +43,7 @@ def timestamp(value):
 def task(content):
     if isinstance(content, list):
         for block in content:
-            if obj(block).get("type") == "text":
+            if obj(block).get("type") in ("text", "input_text"):
                 found = task(block.get("text"))
                 if found:
                     return found
@@ -95,6 +95,9 @@ def session(path, ws, kind, assignments, since, until, seen):
             sid = (kind, ident)
             inferred = assignments.get(sid)
         if codex:
+            if (not inferred and event == "response_item" and payload.get("type") == "message"
+                    and payload.get("role") == "user"):
+                inferred = task(payload.get("content"))
             if event != "event_msg":
                 continue
             if not inferred and payload.get("type") == "user_message":
