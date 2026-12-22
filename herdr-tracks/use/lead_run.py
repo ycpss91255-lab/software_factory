@@ -1138,11 +1138,10 @@ class Runner:
                         self._hold(f"請核對 <box>/{folder.name} 並完成人工復原，再以新的 --decision 續跑。",
                                    "unrecoverable")
                         return False
-                    if saved["phase"] == "restoring":
+                    if restore and saved["phase"] == "restoring":
                         if git("ls-files", "-u"):
                             raise OSError
-                        round_restart.update_state(self.box, self.n, writer_backup=None, writers_done=cycle)
-                        self.ctx["tests_written"] = True
+                        round_restart.update_state(self.box, self.n, writer_backup=None)
                         return True
                     if saved["phase"] != "saving" or git("status", "--porcelain", "-uall"):
                         raise OSError
@@ -1169,7 +1168,7 @@ class Runner:
                     git("apply", "--index", "--whitespace=nowarn", str(staged))
                 if work.stat().st_size:
                     git("apply", "--whitespace=nowarn", str(work))
-                round_restart.update_state(self.box, self.n, writer_backup=None, writers_done=cycle)
+                round_restart.update_state(self.box, self.n, writer_backup=None)
             else:
                 tree = git("write-tree").strip().decode("ascii")
                 env = dict(os.environ, GIT_INDEX_FILE=str(folder / "index"))
@@ -1212,11 +1211,7 @@ class Runner:
         return True
 
     def _writers(self, cycle=1, feedback=None):
-        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
-            return
-        if saved and saved["phase"] == "restoring":
-            self.retire_writers(cycle)
             return
         self.retire_writers(cycle - 1)
         self.finish_reviewers()
@@ -1494,13 +1489,17 @@ class Runner:
             if self.writes_red():
                 self.reopen_writers()
             done = None
+            pending_restore = False
             if self.writes_red():
                 self.restore_writers()
-                done = round_restart.read_state(self.box, self.n).get("writers_done")
+                state = round_restart.read_state(self.box, self.n)
+                done = state.get("writers_done")
+                saved = state.get("writer_backup")
+                pending_restore = bool(saved and (saved["phase"] == "restoring" or self.ctx.get("tests_written")))
                 if isinstance(done, int):
                     self.retire_writers(done)
             rewrote = False
-            if self.writes_red() and not self.ctx.get("tests_written") and (
+            if self.writes_red() and not pending_restore and not self.ctx.get("tests_written") and (
                     not self.ctx["built"] or isinstance(done, int) or cap):
                 rewrote = self.ctx["built"]
                 self.ensure_worktree()
@@ -1517,7 +1516,7 @@ class Runner:
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
-            elif rewrote and not self._fix_pending():
+            elif (rewrote or pending_restore) and not self._fix_pending():
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
