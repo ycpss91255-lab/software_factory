@@ -1,0 +1,45 @@
+import json
+import time
+import unittest
+from datetime import datetime, timezone
+
+import _paths  # noqa: F401
+import coordinator
+import lead_io
+
+
+class RateLimitTest(unittest.TestCase):
+    def setUp(self):
+        self.errors = []
+        self.calls = []
+        self.waits = []
+        self.io = lead_io.LeadIO("org/repo", "lead", run=self.run_gh,
+                                 sleep=self.waits.append, clock=lambda: sum(self.waits))
+
+    def run_gh(self, args, env, stdin=None):
+        if args[1] == "auth":
+            return 0, "fake-token"
+        if args[1:3] == ["api", "user"]:
+            return 0, "lead"
+        if args[1] == "api":
+            return 1, "quota unavailable"
+        self.calls.append((args, stdin))
+        if self.errors:
+            return 1, self.errors.pop(0)
+        return 0, "ok"
+
+    def test_backoff(self):
+        self.errors = ["GraphQL: API rate limit already exceeded for user ID 42.",
+                       "gh: secondary rate limit"]
+        self.assertEqual(self.io._gh("issue", "view", "784"), (0, "ok"))
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.waits), 2)
+        self.assertGreater(self.waits[0], 0)
+        self.assertGreater(self.waits[1], self.waits[0])
+
+    def test_permission_denied(self):
+        self.errors = ["HTTP 403: Resource not accessible by integration"]
+        with self.assertRaisesRegex(lead_io.GhError, "403"):
+            self.io._gh("issue", "view", "784")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.waits, [])
