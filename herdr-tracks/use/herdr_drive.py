@@ -689,13 +689,22 @@ def start_retryable(text, new_pane=False):
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def idle_shell(info):
-    pi = (info.get("result") or {}).get("process_info") if isinstance(info, dict) else None
+def _foreground(info):
+    result = info.get("result") if isinstance(info, dict) else None
+    pi = result.get("process_info") if isinstance(result, dict) else None
     if not isinstance(pi, dict):
-        return False
+        return []
     fg = pi.get("foreground_processes")
     if not isinstance(fg, list) or not all(isinstance(p, dict) for p in fg):
+        return []
+    return fg
+
+
+def idle_shell(info):
+    fg = _foreground(info)
+    if not fg:
         return False
+    pi = info["result"]["process_info"]
     shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
     return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
 
@@ -704,15 +713,22 @@ def process_info(call, pane):
     return call("pane", "process-info", "--pane", pane)
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, idle=None):
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, inspect_pane=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
-            owned = new_pane or (idle is not None and _pane_busy(str(e)) and idle())
-            if attempt == START_ATTEMPTS or not start_retryable(str(e), owned):
+            busy = _pane_busy(str(e))
+            if attempt == START_ATTEMPTS:
+                if busy and inspect_pane is not None:
+                    names = [p["name"] for p in _foreground(inspect_pane()) if p.get("name")]
+                    if names:
+                        raise RuntimeError(f"{e}（前景程序：{', '.join(names)}）") from e
                 raise
-            if settle is not None and _pane_busy(str(e)):
+            owned = new_pane or (busy and inspect_pane is not None and idle_shell(inspect_pane()))
+            if not start_retryable(str(e), owned):
+                raise
+            if settle is not None and busy:
                 settle()
         (sleep or time.sleep)(START_RETRY_S)
         if exists is not None and exists():
@@ -835,7 +851,7 @@ def ensure_agent(a):
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
                                                      close=new_pane),
-                         idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
+                         inspect_pane=lambda: process_info(lambda *x: herdr(*x, check=False), pane))
         return True
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
