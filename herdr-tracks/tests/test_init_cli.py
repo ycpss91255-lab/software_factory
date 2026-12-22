@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from init_helpers import WsCase, snapshot, trust_codex_hooks
+from test_init_interact_cli import run_pty
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "init", "init.py")
 
@@ -148,6 +149,19 @@ class CodexHookTrustHintTest(WsCase):
                 self.assert_last_line_asks_for_trust(out)
         trust_codex_hooks(self.home, self.ws)
         self.assertNotIn(self.command, self.apply())
+
+    def test_interactive_run_also_ends_with_the_trust_step_until_trusted(self):
+        args = ["--ws", self.ws, "--home", self.home, "--only", "ws-harness"]
+        for stage, typed in (("install", "y\n"), ("unchanged_untrusted", "")):
+            with self.subTest(stage=stage):
+                rc, out = run_pty(args, typed, env=self.env)
+                self.assertEqual(rc, 0, out)
+                self.assertTrue(os.path.isfile(self.hooks), out)
+                self.assert_last_line_asks_for_trust(out)
+        trust_codex_hooks(self.home, self.ws)
+        rc, out = run_pty(args, "", env=self.env)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.command, out)
 
 
 if __name__ == "__main__":
