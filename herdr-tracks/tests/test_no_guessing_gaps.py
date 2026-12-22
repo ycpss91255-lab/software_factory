@@ -58,6 +58,13 @@ class DecisionLayoutTest(CheckCommentCase):
             self.assertTrue(self.check(decision_comment(basis=basis)), basis)
 
 
+class SectionGapTest(CheckCommentCase):
+    def test_marker_in_command_output_does_not_mark_item(self):
+        output = "\n~~~\n$ cat x.md\n未驗證\n~~~"
+        self.assertEqual(self.check("## 阻擋\n- 未驗證：可能缺檔 demo.py:7" + output), [])
+        self.assertTrue(self.check("## 阻擋\n- 可能缺檔 demo.py:7" + output))
+
+
 class DecideSpeculationTest(unittest.TestCase):
     def test_decide_rejects_speculation_despite_locatable_basis(self):
         def decide(basis, text):
