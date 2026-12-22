@@ -5,7 +5,7 @@ import unittest
 import _paths  # noqa: F401
 import lead
 from test_generated_escalations import CASES
-from test_lead import FakeIO
+from test_lead import OK, FakeIO
 
 URL = re.compile(r"https?://[^\s<>`()（）「」，。；、]+")
 FILE = re.compile(r"`[^`\s:]+:[1-9][0-9]*`")
@@ -54,6 +54,23 @@ class GeneratedEvidence(unittest.TestCase):
                     io = ProjectIO([result], project)
                     lead.run_issue(7, io)
                     self.assert_only_known(split(io.comments[0])[0], io.known())
+
+    def assert_items_cite_event(self, items, io):
+        self.assertTrue(items)
+        for item in items:
+            self.assert_only_known(item, io.known("ab" * 20))
+
+    def test_escalation_blockers_carry_evidence(self):
+        for name, result in CASES.items():
+            with self.subTest(case=name):
+                io = ProjectIO([result], "alpha")
+                lead.run_issue(7, io)
+                self.assert_items_cite_event(split(io.comments[0])[1]["blockers"], io)
+
+    def test_merged_decisions_carry_evidence(self):
+        io = ProjectIO([{**OK, "decision": {"kind": "merge", "summary": "驗收通過，合併變更"}}], "alpha")
+        lead.run_issue(7, io)
+        self.assert_items_cite_event(split(io.comments[0])[1]["decisions"], io)
 
 
 if __name__ == "__main__":
