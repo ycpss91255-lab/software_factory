@@ -42,11 +42,13 @@ def dead_reason(cmd):
         tokens = shlex.split(cmd)
     except ValueError:
         return "cannot be parsed"
-    for t in tokens:
+    for i, t in enumerate(tokens):
         if "/" not in t and os.sep not in t:
             continue
         if not os.path.isabs(t):
             return f"uses the relative path {t}"
+        if i == 4 and tokens[3] == "--state" and os.path.basename(tokens[2]) == "coordinator_stop.py":
+            continue
         if not os.path.exists(t):
             return f"points at the missing program {t}"
     return None

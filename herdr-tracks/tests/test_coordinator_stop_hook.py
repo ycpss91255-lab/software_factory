@@ -1,8 +1,10 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
@@ -10,6 +12,7 @@ import _paths  # noqa: F401
 HOOK_DIR = os.path.join(os.path.dirname(__file__), "..", "hooks")
 sys.path.insert(0, os.path.abspath(HOOK_DIR))
 import coordinator_stop  # noqa: E402
+import ws_harness  # noqa: E402
 
 HOOK = os.path.abspath(os.path.join(HOOK_DIR, "coordinator_stop.py"))
 DOC = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow", "references", "hooks.md")
@@ -19,7 +22,167 @@ def plan_with(ready, deferred=()):
     return lambda state: {"ready": list(ready), "deferred": list(deferred), "capacity": {"recommended_parallel": 4}}
 
 
+class StopGhTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(_paths.tmpdir())
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        gh = self.root / "gh"
+        gh.write_text("""#!/bin/sh
+echo "$1 $2" >> "$CALLS"
+case "$1 $2" in
+    "auth token") echo dummy ;;
+    "api user") echo lead ;;
+    "api graphql") echo '{"data":{"repository":{"issue":{"state":"CLOSED"}}}}' ;;
+    *) exit 1 ;;
+esac
+""")
+        gh.chmod(0o700)
+        self.cfg = self.root / "sf.toml"
+        self.cfg.write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n'
+                            '[coordinator]\nname="sf-coordinator"\n')
+        (self.root / "state.json").write_text("{}")
+        self.queue(771)
+
+    def queue(self, number):
+        data = {"options": {"config": str(self.cfg)},
+                "issues": {str(number): {"status": "queued", "slug": "demo"}}}
+        (self.root / "state.queue.json").write_text(json.dumps(data))
+
+    def stop(self, name):
+        event = {"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False}
+        env = dict(os.environ, PATH=str(self.root), CALLS=str(self.calls))
+        p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
+                           input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        return self.calls.read_text().splitlines()
+
+    def test_non_coordinator_skips_gh(self):
+        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer"):
+            with self.subTest(name=name):
+                self.calls.write_text("")
+                self.assertEqual(self.stop(name), [])
+
+    def test_coordinator_reuses_plan_until_queue_changes(self):
+        first = self.stop("sf-coordinator")
+        self.assertIn("api graphql", first)
+        second = self.stop("sf-coordinator")
+        self.queue(772)
+        changed = self.stop("sf-coordinator")
+        self.assertIn("api graphql", changed[len(second):])
+        self.assertEqual(second[len(first):], [])
+
+
+class TranscriptStopTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(_paths.tmpdir())
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        self.program("gh", """echo "$1 $2" >> "$CALLS"
+case "$1 $2" in
+    "auth token") echo dummy ;;
+    "api user") echo lead ;;
+    "api graphql") echo '{"data":{"repository":{"issue":{"number":771,"state":"OPEN","title":"demo","body":""}}}}' ;;
+    *) exit 1 ;;
+esac
+""")
+        self.program("sh", """echo cpu_cores=64
+echo load_1m=0
+echo mem_total_kb=268435456
+echo mem_available_kb=268435456
+echo probe_ok=1
+""")
+        self.configure("sf-coordinator")
+        (self.root / "state.json").write_text("{}")
+        (self.root / "state.queue.json").write_text(json.dumps(
+            {"options": {"config": str(self.root / "sf.toml")}, "issues": {"771": {"status": "queued", "slug": "demo"}}}))
+
+    def program(self, name, body):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o700)
+
+    def configure(self, coordinator):
+        (self.root / "sf.toml").write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n'
+                                           f'[coordinator]\nname="{coordinator}"\n')
+
+    def stop(self, title):
+        rows = [{"type": "user", "message": {"role": "user", "content": "回報給 sf-coordinator"}, "sessionId": "s1"}]
+        if title:
+            rows += [{"type": "custom-title", "customTitle": title, "sessionId": "s1"},
+                     {"type": "agent-name", "agentName": title, "sessionId": "s1"}]
+        transcript = self.root / "s1.jsonl"
+        transcript.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        event = {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
+                 "permission_mode": "default", "hook_event_name": "Stop", "stop_hook_active": False,
+                 "last_assistant_message": "ok", "background_tasks": [], "session_crons": []}
+        return self.run_hook(event)
+
+    def run_hook(self, event):
+        self.calls.write_text("")
+        env = dict(os.environ, PATH=str(self.root), CALLS=str(self.calls))
+        p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
+                           input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout, self.calls.read_text().splitlines()
+
+    def assert_blocked(self, out):
+        self.assertTrue(out)
+        decision = json.loads(out)
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("#771", decision["reason"])
+
+    def test_only_transcript_titled_coordinator_is_blocked(self):
+        for name in ("sf-coordinator", "front-desk"):
+            with self.subTest(coordinator=name):
+                self.configure(name)
+                self.assert_blocked(self.stop(name)[0])
+        self.configure("sf-coordinator")
+        for title in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", None):
+            with self.subTest(title=title):
+                self.assertEqual(self.stop(title)[0], "")
+
+    def test_transcript_titled_non_coordinator_skips_gh(self):
+        for title in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", None):
+            with self.subTest(title=title):
+                self.assertEqual(self.stop(title)[1], [])
+
+    def test_ready_queue_blocks_coordinator_before_first_state(self):
+        (self.root / "state.json").unlink()
+        self.assert_blocked(self.stop("sf-coordinator")[0])
+
+    def test_reused_plan_still_blocks_coordinator(self):
+        out, calls = self.stop("sf-coordinator")
+        self.assert_blocked(out)
+        self.assertIn("api graphql", calls)
+        out, calls = self.stop("sf-coordinator")
+        self.assert_blocked(out)
+        self.assertEqual(calls, [])
+
+
+    def test_only_coordinator_blocks_for_ready_issue(self):
+        self.configure("front-desk")
+
+        def stop(name):
+            return self.run_hook({"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False})
+
+        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer", "other-coordinator"):
+            with self.subTest(name=name):
+                self.assertEqual(stop(name), ("", []))
+        self.assert_blocked(stop("front-desk")[0])
+
+
 class StopHookTest(unittest.TestCase):
+    def test_claude_stop_uses_dispatch_state(self):
+        ws = "/work space/demo_ws"
+        hooks = ws_harness.claude_settings(ws)["hooks"]
+        self.assertIn("Stop", hooks)
+        commands = [shlex.split(h["command"]) for group in hooks["Stop"]
+                    for h in group["hooks"] if h["type"] == "command"]
+        script = os.path.join(ws, ".herdr-tracks", "app", "hooks", "coordinator_stop.py")
+        self.assertIn(["python3", "-I", script, "--state", os.path.join(ws, ".box", "coord", "state.json")],
+                      commands)
+
     def decide(self, ready, stdin='{"hook_event_name":"Stop"}', state="/s/state.json"):
         return coordinator_stop.decide(stdin, ["--state", state], plan=plan_with(ready))
 
