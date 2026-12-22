@@ -344,18 +344,70 @@ class LayeredStashTest(StashFixture):
 
 
 class CapReturnTest(StashFixture):
-    def after_return(self):
+    def after_return(self, drive=None):
         from test_cap_decision import CapScenario
 
         scenario = CapScenario()
         scenario.reach_cap()
         self.tmp, self.io = scenario.tmp, scenario.io
-        runner = self.runner(chain_drive(builder=[ok(GOOD_BUILD)]))
+        runner = self.runner(drive or chain_drive(builder=[ok(GOOD_BUILD)]))
         runner.bind(self.io)
         self.assertEqual(runner.resume_state(7)["stage"], "verify")
         self.changed = True
         self.change()
         return runner.verify(7)
+
+    def check_approve(self, interrupt):
+        import decisions
+        from test_stale_verdict import SPEC_FAIL2
+
+        blocked = FakeDrive()
+        blocked.on("test-writer", ok(dict(WROTE, status="blocked_real", red_commits=[], blockers=["無法補測"])))
+        self.rewrite = lambda: None
+        report = self.after_return(blocked)
+        self.assertIn("無法補測", report["blocker"])
+        self.assertEqual(self.states, [""])
+        decision = "同意繼續審查"
+        self.io.comment(7, decisions.coordinator_comment("approve", "#682", decision, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        steps = [WRONG, ok(GOOD_BUILD)]
+        drive = chain_drive(builder=[RUNNING, *steps] if interrupt else steps)
+        drive.on("review-spec", ok(SPEC_FAIL2))
+
+        def dispatch(argv):
+            if "builder" in val(argv, "--name") and len(self.seen) == (2 if interrupt else 1):
+                (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+            return drive(argv)
+
+        def resume():
+            runner = self.runner(dispatch)
+            runner.bind(self.io)
+            self.assertEqual(runner.resume_state(7)["stage"], "verify")
+            return runner
+
+        runner = resume()
+        review = runner.verify(7)
+        self.assertEqual(review.get("review"), "return", review)
+        if interrupt:
+            with self.assertRaises(lead_run.Waiting):
+                runner.fix(7, review["feedback"])
+            resume().verify(7)
+        else:
+            runner.fix(7, review["feedback"])
+        attempts = 2 if interrupt else 1
+        restored = [tree["impl.py"] for tree in self.seen[:attempts]]
+        self.assertEqual((restored, self.states), (["questions = [1, 2]\n"] * attempts, ["", "", ""]))
+        self.assertEqual(len(self.seen), attempts + 1)
+        for tree in self.seen[:attempts]:
+            self.assertEqual(tree["new.py"], f"{MARKER} = True\n")
+        self.assertEqual(self.seen[-1]["impl.py"], "questions = [1, 2, 3]\n")
+        self.assertEqual(self.seen[-1]["new.py"], f"{MARKER} = True\n")
+
+    def test_approve_after_blocked_writer_restores_before_fix(self):
+        self.check_approve(False)
+
+    def test_approve_after_blocked_writer_restores_on_fix_resume(self):
+        self.check_approve(True)
 
     def test_cap_return_isolates_uncommitted_implementation(self):
         result = self.after_return()
