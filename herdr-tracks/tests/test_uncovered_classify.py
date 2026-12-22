@@ -75,6 +75,61 @@ class MajorEscalatesTest(Base):
         ("builder", "chmod +x /etc/hosts", "outside_workspace"),
     )
 
+    def test_gh_repo_environment(self):
+        comment = f"gh issue comment 7 --body-file {self.box}/b.md"
+        local = self.cls(f"GH_REPO={REPO} {TOK}{comment}", "tester")
+        self.assertEqual(local["verdict"], "allow", local)
+        foreign = "GH_REPO=other/repo"
+        for cmd in (
+            f"{foreign} {TOK}{comment}",
+            f"{TOK}{foreign} {comment}",
+            f"env {foreign} {TOK}{comment}",
+            f"export {foreign} && {TOK}{comment}",
+            f"{foreign} {TOK}{comment} -R {REPO}",
+        ):
+            with self.subTest(cmd=cmd):
+                result = self.cls(cmd, "tester")
+                self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
+    def test_gh_host_environment(self):
+        comment = f"{TOK}gh issue comment 7 --body-file {self.box}/b.md"
+        local = self.cls(f"GH_HOST=github.com {comment}", "tester")
+        self.assertEqual(local["verdict"], "allow", local)
+        result = self.cls(f"GH_HOST=other.example {comment}", "tester")
+        self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
+    def test_gh_host_bypass_forms(self):
+        comment = f"gh issue comment 7 --body-file {self.box}/b.md"
+        foreign = "GH_HOST=other.example"
+        for cmd in (
+            f"{TOK}{foreign} {comment}",
+            f"env {foreign} {TOK}{comment}",
+            f"export {foreign} && {TOK}{comment}",
+            f"{foreign} {TOK}{comment} -R {REPO}",
+            f"{foreign} GH_REPO={REPO} {TOK}{comment}",
+        ):
+            with self.subTest(cmd=cmd):
+                result = self.cls(cmd, "tester")
+                self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
+    def test_gh_repo_with_host(self):
+        comment = f"{TOK}gh issue comment 7 --body-file {self.box}/b.md"
+        for same in ("github.com/org/proj", "ORG/PROJ"):
+            with self.subTest(same=same):
+                local = self.cls(f"GH_REPO={same} {comment}", "tester")
+                self.assertEqual(local["verdict"], "allow", local)
+        result = self.cls(f"GH_REPO=other.example/org/proj {comment}", "tester")
+        self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
+    def test_gh_repo_environment_on_read(self):
+        view = f"{TOK}gh issue view 7"
+        local = self.cls(f"GH_REPO={REPO} {view}", "tester")
+        self.assertEqual(local["verdict"], "allow", local)
+        for cmd in (f"{view} -R other/repo", f"GH_REPO=other/repo {view}"):
+            with self.subTest(cmd=cmd):
+                result = self.cls(cmd, "tester")
+                self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
     def test_major_list_escalates(self):
         for role, cmd, rule in self.CASES:
             cmd = cmd.replace("{wt}", self.wt)
