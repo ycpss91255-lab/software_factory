@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bounded_run  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
+import tool_paths  # noqa: E402
 
 def default_box(ws=None):
     if not ws:
@@ -440,8 +442,54 @@ def upload_guard_settings(a, edit_guard, shell_guard):
     return f"{a.remote_home}/{a.remote_box}/{name}"
 
 
+def codex_role(name):
+    if re.search(r"-test-writer(?:-r\d+)?$", name or ""):
+        return "test_writer"
+    slot = team_layout.role_of_agent(name)
+    if slot and slot.startswith("reviewer-"):
+        return "reviewer"
+    return slot if slot in ("builder", "tester") else None
+
+
+POLICY_FILES = ("hooks/policy_guard.py", "policy.default.toml", "shared/command_approval.py",
+                "shared/path_rules.py", "shared/policy.py", "shared/uncovered.py",
+                "shared/target.py", "shared/tool_paths.py", "shared/herdr_space.py")
+
+
+def policy_network(ws, role, config=None):
+    config = config or os.environ.get("HERDR_TRACKS_CONFIG")
+    if not ws or not role or not config:
+        return False
+    try:
+        with open(config, "rb") as f:
+            modes = tomllib.load(f).get("codex", {}).get("approval", {})
+        if modes.get(role) != "policy":
+            return False
+        app = Path(ws).resolve() / tool_paths.APP_REL
+        source = tool_paths.source_root()
+        if not source or app == Path(source).resolve():
+            return False
+        for rel in POLICY_FILES:
+            installed = app / rel
+            if (not installed.is_file() or installed.resolve() != installed
+                    or installed.read_bytes() != (Path(source) / rel).read_bytes()):
+                return False
+        target = app / "hooks/policy_guard.py"
+        groups = json.loads((Path(ws) / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        for group in groups:
+            if group.get("matcher") != "Bash" or group.get("disabled"):
+                continue
+            for hook in group["hooks"]:
+                if (hook.get("type") == "command" and not hook.get("async") and not hook.get("disabled")
+                        and hook.get("command") == shlex.join(["python3", "-I", str(target)])):
+                    return True
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return False
+    return False
+
+
 def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
-               settings_file=None, ws=None):
+               settings_file=None, ws=None, config=None):
     ws = None if MACHINE else ws
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
@@ -453,6 +501,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
                 *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
+        if worker and policy_network(ws, codex_role(name), config):
+            base += ["-c", "sandbox_workspace_write.network_access=true"]
     elif kind == "agy":
         base = ["--add-dir", ws] if ws else []
     else:
@@ -490,7 +540,8 @@ def issue_from_tab(label):
 EDIT_GUARD_ENV = "HERDR_TRACKS_EDIT_GUARD"
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None, edit_guard=None):
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None, edit_guard=None,
+                  policy_env=None):
     if marker is not None and not re.fullmatch(r"[A-Za-z0-9_]+", marker):
         raise ValueError(f"marker 只能是英數與底線：{marker!r}")
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
@@ -510,6 +561,8 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
     guard = f" {EDIT_GUARD_ENV}={shlex.quote(edit_guard or '')}"
+    for key, value in (policy_env or {}).items():
+        guard += f" HERDR_TRACKS_{key}={shlex.quote(value or '')}"
     return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
 
@@ -649,7 +702,8 @@ def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
 def worker_args(a, settings_file=None):
     return start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
                       getattr(a, "add_dirs", None), worker=True, edit_guard=_opt(a, "edit_guard"),
-                      shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"))
+                      shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"),
+                      config=_opt(a, "config"))
 
 
 def dispatched_worker(a, pane):
@@ -657,6 +711,11 @@ def dispatched_worker(a, pane):
     expected = worker_args(a)
     identity = _identity(a)
     required = {"HERDR_TRACKS_AGENT": "1"}
+    if a.kind == "codex" and _opt(a, "worktree"):
+        required["HERDR_TRACKS_WORKTREE"] = a.worktree
+    if "sandbox_workspace_write.network_access=true" in expected:
+        required["HERDR_TRACKS_ROLE"] = codex_role(a.name)
+        required["HERDR_TRACKS_REPO"] = _opt(a, "repo") or ""
     if identity:
         for role in ("AUTHOR", "COMMITTER"):
             required[f"GIT_{role}_NAME"], required[f"GIT_{role}_EMAIL"] = identity
@@ -719,8 +778,16 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
+    policy_env = None
+    if a.kind == "codex" and not MACHINE:
+        role = codex_role(a.name)
+        policy_env = {"ROLE": role, "WS": _opt(a, "ws"), "BOX": _opt(a, "box"),
+                      "REPO": _opt(a, "repo"),
+                      "WORKTREE": _opt(a, "worktree") or (a.cwd if role in ("builder", "test_writer") else None),
+                      "POLICY": _opt(a, "policy")}
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
+                                             policy_env=policy_env,
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m,
                                              edit_guard=guards[0] if a.kind == "agy" else None),
                      close=not a.use_pane)
@@ -767,6 +834,10 @@ def run():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--config")
+    ap.add_argument("--repo")
+    ap.add_argument("--worktree")
+    ap.add_argument("--policy")
     ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
