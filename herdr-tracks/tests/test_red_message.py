@@ -54,6 +54,17 @@ class BatsReplayTest(unittest.TestCase):
             [(filtered, ("", {}, ["just", "test", "bats-path", path]))],
         )
 
+    def test_bats_summary_ignores_only_trailing_timing(self):
+        summary = (
+            "失敗輸出摘要：\n"
+            "  not ok 501 reaches (base#1948) in 50ms\n"
+            "  not ok 502 finishes in 20ms under load\n"
+        )
+        self.assertEqual(
+            red_message.summary_names(summary),
+            ["reaches (base#1948)", "finishes in 20ms under load"],
+        )
+
     def test_summary_names_lists_failed_bats_cases(self):
         summary = (
             "失敗輸出摘要：\n"
