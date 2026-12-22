@@ -39,6 +39,38 @@ class StandaloneConflictCheck(DispatchCase):
     def check(self):
         return name_conflicts.main(["--ws", self.ws, "--issue", "7"])
 
+    def check_empty_slot(self, issue, rnd, label, *, slot="tester", workspace="w7",
+                         tab="t1", pane="p3", duplicate=False, table_issue=None):
+        owner = table_issue or issue
+        table = team_layout.new_table(owner, "t1", workspace, None, False, 0.5)
+        table["slots"] = {"lead": "p1", slot: "p3"}
+        team_layout.save_table(str(Path(self.ws, ".box")), owner, table)
+        self.panes = [{"workspace_id": "w7", "tab_id": tab, "pane_id": pane, "label": label}]
+        if duplicate:
+            self.panes.append(dict(self.panes[0], pane_id="p4"))
+        self.err.seek(0)
+        self.err.truncate()
+        return name_conflicts.main(["--ws", self.ws, "--issue", str(issue), "--round", str(rnd)])
+
+    def test_round_label_requires_own_empty_slot(self):
+        label = "sf-i708-tester-r11"
+        for mismatch in ({"slot": "builder"}, {"table_issue": 709}, {"pane": "p4"},
+                         {"tab": "t2"}, {"workspace": "w8"}, {"duplicate": True}):
+            with self.subTest(**mismatch):
+                rc = self.check_empty_slot(708, 11, label, **mismatch)
+                self.assertEqual(rc, 8, self.err.getvalue())
+                report = self.err.getvalue().strip().splitlines()[-1]
+                self.assertIn("名稱衝突", report)
+                foreign = "p4" if mismatch.get("duplicate") else mismatch.get("pane", "p3")
+                self.assertIn(f"{label} @ w7 ({foreign})", report)
+                if mismatch.get("duplicate"):
+                    self.assertNotIn("(p3)", report)
+        self.assertEqual(self.check_empty_slot(708, 11, label), 0, self.err.getvalue())
+
+    def test_empty_reviewer_slot_after_failed_start(self):
+        rc = self.check_empty_slot(682, 8, "sf-i682-review-standards-r8", slot="reviewer-standards")
+        self.assertEqual(rc, 0, self.err.getvalue())
+
     def test_recorded_coordinator_in_another_workspace_is_allowed(self):
         box = str(Path(self.ws, ".box"))
         table, _ = team_layout.load_table(box, 7)
