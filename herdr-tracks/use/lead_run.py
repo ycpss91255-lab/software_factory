@@ -558,6 +558,8 @@ class Runner:
         if instance:
             argv += ["--instance", str(instance)]
         argv += ["--audit-role", self.approval_role(role)]
+        if kind == "codex":
+            argv += ["--repo", self.repo]
         if kind == "codex" and self.config:
             argv += ["--config", self.config]
             if self.policy_file:

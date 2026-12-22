@@ -258,11 +258,12 @@ def space_denial(command):
 
 
 def command_policy(command, cwd):
-    role = os.environ.get("HERDR_TRACKS_ROLE") or "reviewer"
+    from command_approval import classify_command
+    role = os.environ["HERDR_TRACKS_ROLE"]
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
-           for key in ("ws", "box", "worktree", "issue") if os.environ.get("HERDR_TRACKS_" + key.upper())}
+           for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
-    return policy.decide_command(rules, role, command, ctx, cwd, bool(os.environ.get("GH_TOKEN")))
+    return classify_command(rules, role, command, ctx, cwd)[:2]
 
 
 def main():
@@ -279,15 +280,14 @@ def main():
     reason = space_denial(command)
     if not reason and os.environ.get("HERDR_TRACKS_AGENT") == "1":
         _, reason = decide(command)
-        if not reason and data.get("hook_event_name") == "PreToolUse":
+        if not reason and data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
             try:
                 verdict, reason = command_policy(command, data.get("cwd") or os.getcwd())
-            except (OSError, ValueError, TypeError, KeyError):
+            except (ImportError, OSError, ValueError, TypeError, KeyError):
                 verdict, reason = "deny", "無法載入或判定指令政策"
-            if verdict != "deny":
-                decision = "allow" if verdict == "allow" else "ask"
+            if verdict == "approve":
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                        "permissionDecision": decision}}))
+                                                        "permissionDecision": "allow"}}))
                 return 0
             reason = reason or "政策禁止此指令"
     if reason:

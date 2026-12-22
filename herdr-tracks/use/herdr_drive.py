@@ -765,6 +765,7 @@ def ensure_agent(a):
     if a.kind == "codex" and not MACHINE:
         role = codex_role(a.name)
         policy_env = {"ROLE": role, "WS": _opt(a, "ws"), "BOX": _opt(a, "box"),
+                      "REPO": _opt(a, "repo"),
                       "WORKTREE": a.cwd if role in ("builder", "test_writer") else None,
                       "POLICY": _opt(a, "policy")}
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
@@ -817,6 +818,7 @@ def run():
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
     ap.add_argument("--config")
+    ap.add_argument("--repo")
     ap.add_argument("--policy")
     ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
