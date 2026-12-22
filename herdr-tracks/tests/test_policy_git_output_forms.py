@@ -40,6 +40,11 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git log {option} -- --output /w/ws/.herdr-tracks/x", DENY)
             self.check(f"git log {option} -- HEAD", ALLOW)
 
+    def test_cluster_does_not_hide_output(self):
+        self.check("git log -rS --output=/w/ws/.herdr-tracks/x", DENY)
+        self.check("git log -rS --output /w/ws/.herdr-tracks/x", DENY)
+        self.check("git log -rS pattern HEAD", ALLOW)
+
     def test_shell_expansion_can_form_output_option(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} --out${{empty:+}}put=/w/ws/.herdr-tracks/x HEAD", DENY)
