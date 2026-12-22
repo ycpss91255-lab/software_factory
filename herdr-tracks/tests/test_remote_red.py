@@ -143,3 +143,13 @@ class RemoteRedTest(unittest.TestCase):
         self.assertEqual(result.returncode, 17, result.stdout)
         self.assertFalse(pushed.exists(), result.stdout)
         self.assertEqual((self.repo.state(), self.repo.git("for-each-ref", cwd=origin)), before)
+
+    def test_replay_rejects_unsafe_runner_before_execution(self):
+        for extra in ([";", "echo"], ["a&&b"], ["a|b"], ["$(id)"], ["`id`"], ["a\nb"], None):
+            with self.subTest(extra=extra):
+                self.setUp()
+                self.configure([] if extra is None else [*self.command, *extra])
+                result = self.replay()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.log.exists(), result.stdout)
+                self.assertFalse(self.local.exists(), result.stdout)
