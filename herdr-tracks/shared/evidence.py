@@ -72,6 +72,15 @@ def _handoff(data):
     return errors + check_item(str(data.get("next", "")), "next")
 
 
+SECTION_NAMES = ("決定", "決策", "阻擋")
+
+
+def _section_title(text):
+    text = re.sub(r"<[^>]+>", "", text).strip()
+    text = re.sub(r"^(?:(?:[-*+]|\d+[.)、．])[ \t]*)+", "", text)
+    return text.strip().rstrip(":：").strip()
+
+
 def _comment_items(prose, errors):
     sections = []
     parts = []
@@ -97,8 +106,14 @@ def _comment_items(prose, errors):
         line = raw.strip().replace("**", "").replace("__", "")
         if not section:
             line = re.sub(r"^(?:>[ \t]*)+", "", line)
+        if not heading and _section_title(line) in SECTION_NAMES:
+            errors.append("段落名稱請改用井號標題，例如「## 決定」")
+            continue
         marker = MARKER.match(line)
         field = FIELD.match(line)
+        if section and parts and raw[0].isspace() and field and field[1] in SECTION_NAMES:
+            errors.append(f"{field[1]}須另起一項，不能寫在續行")
+            continue
         continuation = not field or (listed and (bool(section) or field[1] in ("依據", "根據")))
         if (parts and not marker and not heading and continuation
                 and raw[0].isspace() and not line.startswith((">", "|"))):
@@ -112,8 +127,8 @@ def _comment_items(prose, errors):
             level = len(heading[1])
             while sections and sections[-1][0] >= level:
                 sections.pop()
-            title = re.sub(r"[ \t]+#+$", "", line[level:]).strip().rstrip(":：").strip()
-            if title in ("決定", "決策", "阻擋"):
+            title = _section_title(re.sub(r"[ \t]+#+$", "", line[level:]))
+            if title in SECTION_NAMES:
                 parent = sections[-1][1] if sections else ""
                 sections.append((level, parent if parent in ("決定", "決策") else title))
             yield "", False, False, title
@@ -141,11 +156,12 @@ def check_comment(body):
     prose = body
     end = len(body.rstrip())
     for match in handoff.JSON_BLOCK.finditer(body):
-        if match.end() == end:
-            data = handoff.parse(match.group())
-            if data is not None and not handoff.validate(data):
-                errors.extend(_handoff(data))
-                prose = body[:match.start()]
+        data = handoff.parse(match.group())
+        if data is None or not {"decisions", "blockers"}.intersection(data):
+            continue
+        errors.extend(_handoff(data))
+        if match.end() == end and not handoff.validate(data):
+            prose = body[:match.start()]
     formal = bool(re.search(r"(?m)^\S+ 決定（", prose))
     if formal and not re.search(r"(?m)^(?:依據|根據)[:：]", prose):
         errors.append("決策留言缺少依據")
