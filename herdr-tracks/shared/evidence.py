@@ -3,7 +3,7 @@ import re
 import handoff
 
 
-def markdown_blocks(text):
+def markdown_blocks(text, errors=None):
     fence = None
     offset = 0
     for line in text.splitlines(keepends=True):
@@ -18,6 +18,8 @@ def markdown_blocks(text):
         else:
             yield offset, end, line, False
         offset = end
+    if fence and errors is not None:
+        errors.append("程式碼圍欄未閉合")
 
 
 FILE_LINE = re.compile(
@@ -25,6 +27,7 @@ FILE_LINE = re.compile(
 )
 
 
+COMMENT_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 HEADING = re.compile(r"^ {0,3}#{2,3}[ \t]+(.+)")
 COMMAND = re.compile(r"^[ \t]*\$[ \t]+\S[^\n]*\n\s*\S", re.M)
 GUESS = re.compile("應該是|可能|推定|推測|大概|或許|看起來")
@@ -36,13 +39,20 @@ FIELD = re.compile(r"^(決定|決策|阻擋|依據|根據)\s*[:：]")
 
 def check_item(text, label, decision=False, required=False, allow_issue=False, allow_output=True):
     errors = []
+    if allow_output:
+        content = []
+        for _, _, block, code in markdown_blocks(text, errors):
+            if code and COMMAND.match(block):
+                required = False
+            else:
+                content.append(block)
+        text = "\n".join(content)
     if decision and "未驗證" in text:
         errors.append(f"{label}不得採用未驗證內容")
     elif GUESS.search(text) and "未驗證" not in text:
         errors.append(f"{label}含推測字眼，須在同一項標明未驗證")
     if required and not FILE_LINE.search(text) and not SOURCE.search(text) and not (allow_issue and ISSUE.search(text)):
-        if not allow_output or not any(code and COMMAND.search(block) for _, _, block, code in markdown_blocks(text)):
-            errors.append(f"{label}缺少可定位的根據")
+        errors.append(f"{label}缺少可定位的根據")
     return errors
 
 
@@ -62,6 +72,66 @@ def _handoff(data):
     return errors + check_item(str(data.get("next", "")), "next")
 
 
+def _comment_items(prose, errors):
+    sections = []
+    parts = []
+    label = ""
+    listed = False
+    output = False
+    for _, _, raw, code in markdown_blocks(prose, errors):
+        section = sections[-1][1] if sections else ""
+        if code:
+            if section and not parts:
+                errors.append(f"{section}只接受清單，請先寫「- 項目」再附指令輸出")
+            if COMMAND.match(raw):
+                output = bool(parts)
+            elif section:
+                errors.append(f"{section}清單只接受指令及輸出區塊")
+            else:
+                for line in raw.splitlines():
+                    yield "", False, False, line
+            continue
+        if not raw.strip():
+            continue
+        heading = COMMENT_HEADING.match(raw)
+        line = raw.strip().replace("**", "").replace("__", "")
+        if not section:
+            line = re.sub(r"^(?:>[ \t]*)+", "", line)
+        marker = MARKER.match(line)
+        if (parts and not marker and not heading and (listed or not FIELD.match(line))
+                and raw[0].isspace() and not line.startswith((">", "|"))):
+            parts.append(line)
+            continue
+        if parts:
+            yield label, listed, output, "\n".join(parts)
+            parts = []
+            output = False
+        if heading:
+            level = len(heading[1])
+            while sections and sections[-1][0] >= level:
+                sections.pop()
+            title = re.sub(r"[ \t]+#+$", "", line[level:]).strip().rstrip(":：").strip()
+            if title in ("決定", "決策", "阻擋"):
+                sections.append((level, title))
+            yield "", False, False, title
+            continue
+        if section and not marker:
+            errors.append(f"{section}只接受清單，請使用「- 項目」並縮排續行")
+            continue
+        listed = bool(marker)
+        if marker:
+            line = line[marker.end():]
+        field = FIELD.match(line)
+        label = section or (field[1] if field else "")
+        if field:
+            if field[1] in ("決定", "決策"):
+                label = field[1]
+            line = line[field.end():]
+        parts = [line]
+    if parts:
+        yield label, listed, output, "\n".join(parts)
+
+
 def check_comment(body):
     errors = []
 
@@ -76,31 +146,11 @@ def check_comment(body):
     formal = bool(re.search(r"(?m)^\S+ 決定（", prose))
     if formal and not re.search(r"(?m)^(?:依據|根據)[:：]", prose):
         errors.append("決策留言缺少依據")
-    section = ""
-    blocks = list(markdown_blocks(prose))
-    for i, (_, end, line, code) in enumerate(blocks):
-        if code:
-            for output_line in line.splitlines():
-                errors.extend(check_item(output_line, "留言", decision=formal))
-            continue
-        heading = HEADING.match(line)
-        if heading:
-            section = heading[1].strip().replace("**", "")
-        line = line.strip().replace("**", "")
-        marker = MARKER.match(line)
-        if marker:
-            line = line[marker.end():]
-        field = FIELD.match(line)
-        name = field[1] if field else ""
-        if marker and section in ("決定", "決策", "阻擋"):
-            name = section
+    for name, listed, output, line in _comment_items(prose, errors):
         basis = name in ("依據", "根據")
-        decision = name in ("決定", "決策") or bool(field and field[1] in ("決定", "決策"))
-        if field:
-            line = line[field.end():]
-        if name and i + 1 < len(blocks) and blocks[i + 1][3]:
-            line += "\n" + prose[end:blocks[i + 1][1]]
+        decision = name in ("決定", "決策")
+        required = basis or name == "阻擋" or (decision and (listed or not formal))
         errors.extend(check_item(line, name or "留言", decision=formal or decision,
-                                 required=basis or name == "阻擋" or (decision and (marker or not formal)),
+                                 required=required and not output, allow_output=False,
                                  allow_issue=formal and basis))
     return errors
