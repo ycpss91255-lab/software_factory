@@ -357,6 +357,33 @@ class CapReturnTest(StashFixture):
         self.change()
         return runner.verify(7)
 
+    def resume_runner(self, drive):
+        runner = self.runner(drive)
+        runner.bind(self.io)
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        return runner
+
+    def test_second_return_resumes_builder_during_merge_without_saving_again(self):
+        import decisions
+
+        blocked = FakeDrive()
+        blocked.on("test-writer", ok(dict(WROTE, status="blocked_real", red_commits=[], blockers=["無法補測"])))
+        self.rewrite = lambda: None
+        self.assertIn("無法補測", self.after_return(blocked)["blocker"])
+        decision = "再次退回補測"
+        self.io.comment(7, decisions.coordinator_comment("return", "#682", decision, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        drive = chain_drive(builder=[RUNNING, ok(GOOD_BUILD)])
+        self.interrupt(self.resume_runner(drive))
+        self.assertEqual(self.seen[0]["impl.py"], "questions = [1, 2]\n")
+        incoming = self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "base").strip()
+        self.git("merge", "--no-ff", "--no-commit", incoming)
+        (self.root / "impl.py").write_text("questions = [1, 2, 3]\n")
+        before = self.snapshot_tree()
+        result = self.resume_runner(drive).verify(7)
+        self.assertEqual(self.seen[1:], [before], result)
+        self.assertEqual(self.git("rev-parse", "MERGE_HEAD").strip(), incoming)
+
     def check_approve(self, interrupt):
         import decisions
         from test_stale_verdict import SPEC_FAIL2
