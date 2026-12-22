@@ -269,6 +269,15 @@ class WatchTest(unittest.TestCase):
         forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
         return forge, handoff_comment, message
 
+    def test_same_escalation_after_retry_without_decision(self):
+        forge, handoff_comment, message = self.lead_thread()
+        for number in (80, 82):
+            url = message(number, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+            self.assertEqual(self.poll(number, forge=forge), f"#7 需 coordinator 決定 {url}")
+            if number == 80:
+                handoff_comment(81, "review", "ok")
+            self.assertEqual(self.poll(number + 1, forge=forge), "")
+
     def test_session_message_after_review_opening_reported_once(self):
         forge, handoff_comment, message = self.lead_thread("needs-coordinator")
         handoff_comment(60, "review", "ok")
