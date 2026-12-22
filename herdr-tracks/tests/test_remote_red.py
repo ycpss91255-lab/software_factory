@@ -167,6 +167,7 @@ print(json.dumps(dict(result=result)))
             f"with Path({str(self.log)!r}).open('a') as log:\n"
             "    print(test, 'red' if red else 'green', file=log)\n"
             f"if red and {red_code} == 1: print('FAIL: test_add (test_calc.Test.test_add)')\n"
+            f"if red and {red_code} == 6: print('Could not resolve host', file=sys.stderr)\n"
             f"if red and {red_code} == 7: print('Connection refused', file=sys.stderr)\n"
             f"sys.exit({red_code} if red else 0)\n"
         )
@@ -193,6 +194,32 @@ print(json.dumps(dict(result=result)))
         self.assertFalse(self.local.exists(), result.stdout)
         self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
         self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("無法執行", result.stdout)
+
+    def test_replay_dns_failure_is_not_red(self):
+        self.check_unavailable_replay(6)
+
+    def test_replay_unnamed_failure_is_not_red(self):
+        self.check_unavailable_replay(43)
+
+    def check_unavailable_replay(self, code):
+        result = self.replay(red_code=code)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("無法執行", result.stdout)
+
+    def test_draft_dns_failure_is_unavailable(self):
+        self.check_unavailable_draft(6, "Could not resolve host")
+
+    def test_draft_unnamed_failure_is_unavailable(self):
+        self.check_unavailable_draft(43, "")
+
+    def check_unavailable_draft(self, code, message):
+        self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
+        self.runner.write_text(f"import sys\nprint({message!r}, file=sys.stderr)\nsys.exit({code})\n")
+        result = self.draft()
+        self.assertEqual(result.returncode, code, result.stdout)
         self.assertIn("無法執行", result.stdout)
 
     def draft(self, path=TEST):
