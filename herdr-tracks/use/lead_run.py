@@ -1453,6 +1453,9 @@ class Runner:
                 cycle = state.get("writer_cycle", 1) + 1
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
                                writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
+                saved = state.get("writer_backup")
+                if saved and saved["phase"] == "restoring":
+                    changes["writers_done"] = cycle
             round_restart.update_state(self.box, self.n, cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
