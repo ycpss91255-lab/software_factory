@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 
 import _paths  # noqa: F401
@@ -56,3 +57,67 @@ class IssueReads(unittest.TestCase):
                 self.assertEqual(len(self.views), before + 1)
                 self.assertEqual(self.io.issue_body(issue), f"{issue}-new")
                 self.assertEqual(len(self.views), before + 1)
+
+
+class ForgeReads(unittest.TestCase):
+    def setUp(self):
+        self.views = []
+        self.fault = None
+        self.issues = {}
+        self.seed("793")
+        self.seed("794")
+
+    def seed(self, number):
+        self.issues[number] = dict(
+            body="old-body", labels=["bug"], comments=[dict(author="owner", body="note", url="link-1")])
+
+    def connect(self, box=None):
+        return lead_io.LeadIO("org/repo", "lead", run=self.run_gh, box=box)
+
+    def box(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return tmp.name
+
+    def run_gh(self, cmd, env=None, stdin=None):
+        if cmd[1] in ("auth", "api"):
+            return 0, "lead"
+        issue = self.issues[cmd[3]]
+        if cmd[1:3] == ["issue", "comment"]:
+            issue["comments"].append(dict(author="lead", body=stdin, url="link-new"))
+            return 0, "link-new"
+        if cmd[1:3] == ["issue", "edit"]:
+            for flag, value in zip(cmd, cmd[1:]):
+                if flag == "--add-label":
+                    issue["labels"].append(value)
+                if flag == "--remove-label":
+                    issue["labels"].remove(value)
+            return 0, ""
+        self.assertEqual(cmd[:3], ["gh", "issue", "view"])
+        self.views.append(cmd[3])
+        if self.fault:
+            return 1, self.fault
+        fields = cmd[cmd.index("--json") + 1].split(",")
+        if "--jq" in cmd and len(fields) == 1:
+            if fields == ["body"]:
+                return 0, issue["body"]
+            if fields == ["comments"] and ".author.login" not in cmd[cmd.index("--jq") + 1]:
+                return 0, json.dumps([c["body"] for c in issue["comments"]])
+            return 0, json.dumps(issue[fields[0]])
+        data = dict(body=issue["body"], labels=[dict(name=n) for n in issue["labels"]],
+                    comments=[dict(c, author=dict(login=c["author"])) for c in issue["comments"]])
+        return 0, json.dumps({key: data[key] for key in fields})
+
+    def test_comment_records_share_issue_read(self):
+        for box in (None, self.box()):
+            with self.subTest(box=bool(box)):
+                self.views.clear()
+                client = self.connect(box)
+                self.assertEqual(client.issue_comment_records(793),
+                                 [dict(author="owner", body="note", url="link-1")])
+                self.assertEqual(client.issue_body(793), "old-body")
+                self.assertEqual(client.labels(793), ["bug"])
+                self.assertEqual(client.issue_comments(793), ["note"])
+                self.assertEqual(client.issue_comment_records(793),
+                                 [dict(author="owner", body="note", url="link-1")])
+                self.assertEqual(self.views, ["793"])
