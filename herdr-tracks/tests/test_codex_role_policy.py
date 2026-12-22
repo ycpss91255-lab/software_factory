@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +10,42 @@ import herdr_drive
 
 
 class RolePolicyTest(unittest.TestCase):
+    def register_hook(self, ws, script="policy_guard.py", matcher="Bash"):
+        target = Path(ws) / ".herdr-tracks" / "app" / "hooks" / script
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "hooks" / script, target)
+        command = {"type": "command", "command": f"python3 -I {target}", "timeout": 30}
+        group = {"matcher": matcher, "hooks": [command]}
+        hooks = Path(ws) / ".codex" / "hooks.json"
+        hooks.parent.mkdir()
+        hooks.write_text(json.dumps({"hooks": {"PreToolUse": [group]}}), encoding="utf-8")
+        return hooks, target
+
+    def test_policy_keeps_approval_without_confirmed_bash_guard(self):
+        for case in ("absent", "missing_script", "unreadable", "invalid", "other_hook", "wrong_tool"):
+            with self.subTest(case=case):
+                ws = _paths.tmpdir()
+                config = Path(ws) / "config.toml"
+                config.write_text('[codex.approval]\nbuilder = "policy"\n', encoding="utf-8")
+                if case == "other_hook":
+                    self.register_hook(ws, "gh_explicit_account.py")
+                elif case == "wrong_tool":
+                    self.register_hook(ws, matcher="Edit")
+                elif case != "absent":
+                    hooks, target = self.register_hook(ws)
+                    if case == "missing_script":
+                        target.unlink()
+                    elif case == "unreadable":
+                        hooks.unlink()
+                        hooks.mkdir()
+                    elif case == "invalid":
+                        hooks.write_text(hooks.read_text(encoding="utf-8")[:-1], encoding="utf-8")
+                with patch.dict(os.environ, HERDR_TRACKS_CONFIG=str(config)):
+                    args = herdr_drive.start_args("codex", "i7-codex-builder", worker=True, ws=ws)
+                self.assertEqual(args[args.index("-s") + 1], "workspace-write")
+                self.assertEqual(args[args.index("-a") + 1], "on-request")
+                self.assertNotIn("sandbox_workspace_write.network_access=true", "".join(args).replace(" ", ""))
+
     def test_policy_mode_enables_network_only_for_selected_role(self):
         ws = _paths.tmpdir()
         config = Path(ws) / "config.toml"
