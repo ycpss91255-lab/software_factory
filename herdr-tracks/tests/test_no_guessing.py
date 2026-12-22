@@ -120,6 +120,16 @@ class CommentTest(unittest.TestCase):
                 self.assertRegex("\n".join(errors), r"清單|列表|[-*+] ")
 
 
+    def test_item_continuation(self):
+        for body in ("## 決定\n- 退回\n  demo.py:7", "- 阻擋：缺少測試\n  demo.py:7",
+                     "## 阻擋\n- 缺少測試\n\n~~~\n$ echo missing\nmissing\n~~~",
+                     "## 阻擋\n- 可能缺少測試 demo.py:7\n\n  未驗證"):
+            with self.subTest(body=body):
+                self.assertEqual(self.check(body), [])
+        self.assertTrue(self.check("## 決定\n- 退回 demo.py:7\n  未驗證：原因待查"))
+        self.assertTrue(self.check("## 阻擋\n- 未驗證 demo.py:7\n- 缺檔\n  可能遺漏 x.py:3"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
