@@ -63,3 +63,18 @@ class ResumeTest(ApprovalCase):
         self.assertLess(count, 20)
         self.assertIn(rc, (2, 4))
         self.check_approvals(count)
+
+    def test_delayed_clear_finishes_with_one_key(self):
+        tmp = self.scenario({"builder": ["git status"] * 2})
+        drive = self.screen.drive
+
+        def delayed(argv):
+            rc, out = drive(argv)
+            if rc == 3 and self.screen.keys:
+                name = argv[argv.index("--name") + 1]
+                next(a for a in self.screen.agents if a["name"] == name)["screen"] = "已核准"
+            return rc, out
+
+        self.screen.drive = delayed
+        self.assertEqual(self.cli(tmp)[0], 0)
+        self.check_approvals(1)
