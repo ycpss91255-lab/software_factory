@@ -201,6 +201,23 @@ class OfflineLead(unittest.TestCase):
                 self.connect().flush()
                 self.assertEqual(sum(decision["summary"] in body for body in self.sent), 1)
 
+    def test_queued_decision_reopens_same_report(self):
+        question = "請確認範圍"
+        marker = lead.escalation_hash("coordinator_decision", question)
+
+        def report():
+            lead._escalate(788, self.unsent(), dict(kind="coordinator_decision", question=question))
+
+        report()
+        report()
+        self.assertIsNone(lead_run.apply_decision(self.unsent(), 788, "維持範圍"))
+        report()
+        report()
+        self.connect().flush()
+        kinds = ["report" if marker in body else "decision" for body in self.sent
+                 if marker in body or "[decision:" in body]
+        self.assertEqual(kinds, ["report", "decision", "report"])
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
