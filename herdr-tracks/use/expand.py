@@ -268,6 +268,9 @@ def plan(q, live, fetch, cap, held=None):
             continue
         if len(ready) >= slots:
             defer(n, "capacity")
+            tests = cap.get("test_slots")
+            if tests and len(ready) >= sum(tests.values()):
+                deferred[-1]["reason"] += ":" + ",".join(tests)
             continue
         ready.append((n, q["issues"][n]["slug"], files))
         busy.append((n, files))
