@@ -7,8 +7,20 @@ import sys
 
 
 def targets(command):
-    if any(c in command for c in "\n\r;&|<>()$`*?[]{}~!#\\"):
+    if "\n" in command or "\r" in command:
         return []
+    quote = None
+    for index, char in enumerate(command):
+        if char in ";&|<>()$`*?[]{}~!\\":
+            return []
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (index == 0 or command[index - 1] in " \t"):
+            command = command[:index]
+            break
     try:
         words = shlex.split(command)
     except ValueError:
