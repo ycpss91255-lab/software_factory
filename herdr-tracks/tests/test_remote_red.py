@@ -222,6 +222,43 @@ print(json.dumps(dict(result=result)))
         self.assertEqual(result.returncode, code, result.stdout)
         self.assertIn("無法執行", result.stdout)
 
+    def test_draft_named_failure_is_a_test_failure_for_any_exit_code(self):
+        for path, failure in (
+            (TEST, "FAIL: test_add (test_calc.Test.test_add)"),
+            (TEST, "FAILED tests/test_calc.py::Test::test_add - assert 0 == 3"),
+            ("test/bats/unit/run_sh_spec.bats", "not ok 1 opens"),
+        ):
+            for code in (7, 255):
+                with self.subTest(failure=failure, code=code):
+                    self.repo.write(path, "draft-814\n", self.repo.wt)
+                    self.runner.write_text(f"import sys\nprint({failure!r})\nsys.exit({code})\n")
+                    result = self.draft(path)
+                    self.assertIn(failure, result.stdout)
+                    self.assertEqual(result.returncode, code, result.stdout)
+                    self.assertNotIn("無法執行", result.stdout)
+
+    def test_replay_named_failure_is_red_for_any_exit_code(self):
+        for code in (7, 255):
+            with self.subTest(code=code):
+                self.setUp()
+                self.repo.write(TEST, "import unittest, calc\nclass Test(unittest.TestCase):\n"
+                                "    def test_add(self):\n        self.assertEqual(calc.add(1, 2), 3)\n",
+                                self.repo.wt)
+                self.repo.green(self.repo.commit(red_message(DISCOVER), self.repo.wt))
+                self.runner.write_text(
+                    "from pathlib import Path\nimport sys\n"
+                    "red = 'return 0' in Path('calc.py').read_text()\n"
+                    f"with Path({str(self.log)!r}).open('a') as log:\n"
+                    "    print(sys.argv[1], 'red' if red else 'green', file=log)\n"
+                    "if red: print('FAIL: test_add (test_calc.Test.test_add)')\n"
+                    f"sys.exit({code} if red else 0)\n"
+                )
+                result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
+                                     "--base", "base", "--box", self.repo.box)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("無法執行", result.stdout)
+                self.assertEqual(self.log.read_text().splitlines(), [f"{TEST} red", f"{TEST} green"])
+
     def draft(self, path=TEST):
         entry = "use/run_draft.py"
         self.assertTrue((APP / entry).is_file(), "缺少未提交草稿的執行入口")
