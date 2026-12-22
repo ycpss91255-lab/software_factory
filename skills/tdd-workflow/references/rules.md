@@ -4,7 +4,7 @@
 
 coordinator、lead 與各角色每次陳述、判斷或決定時，都要附 issue、留言或官方文件連結、`檔案:行號`，或實際執行的指令與輸出。查不到就寫「沒有寫」或「未驗證」，禁止推測。未驗證的內容不得作為決定或合併依據。
 
-送出決策、交接或審查留言前執行 `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py comment <留言檔>`。決定與阻擋項目逐項附根據，詳見下方格式。使用 `coordinator.py decide` 時，`--basis` 須含連結、`檔案:行號` 或 issue 編號。
+送出決策、交接或審查留言前執行 `python3 -I <ws>/.herdr-tracks/app/gates/body_lint.py <模式> <留言檔>`。決策用 `decision`、交接用 `handoff`、審查用 `review`。三種模式都檢查留言寫法與逐項根據。決定與阻擋項目逐項附根據，詳見下方格式。使用 `coordinator.py decide` 時，`--basis` 須含連結、`檔案:行號` 或 issue 編號。
 
 留言中的 JSON 物件只要含 `decisions` 或 `blockers` 欄位，就必須使用交接格式。開頭寫三個反引號緊接小寫 `json`，結尾寫三個反引號。波浪號、四個反引號或缺少 `json` 標記都會被拒絕。每個交接區塊都要逐項檢查，即使欄位不全或後面還有文字。只有文末的完整交接區塊免做段落格式檢查。
 
