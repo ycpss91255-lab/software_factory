@@ -51,3 +51,15 @@ class ResumeTest(ApprovalCase):
         rc = self.run_events(["git status", 0, "git status", "git push origin HEAD"])
         self.assertEqual(rc, 4)
         self.check_approvals(2)
+
+    def test_changed_screen_allows_same_command_again(self):
+        self.assertEqual(self.run_events(["git status"] * 2), 0)
+        self.check_approvals(2)
+
+    def test_consecutive_approvals_are_bounded(self):
+        rc = self.run_events(["git status"] * 20)
+        count = len(self.screen.keys)
+        self.assertGreaterEqual(count, 2)
+        self.assertLess(count, 20)
+        self.assertIn(rc, (2, 4))
+        self.check_approvals(count)
