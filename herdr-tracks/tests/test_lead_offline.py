@@ -119,6 +119,33 @@ class OfflineLead(unittest.TestCase):
         self.assertFalse(self.pending())
         self.assertTrue(any("bad-entry" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
 
+    def test_missing_final_handoff_blocks_merge(self):
+        import test_lead_run as fixture
+
+        head = "a" * 40
+        record = dict(phase="review", role="reviewer", issue=7, pr=12, head_sha=head, status="ok",
+                      decisions=[], blockers=[], next="完成", task_hash="1" * 16)
+        review = dict(author=dict(login="rev"), body=f"```json\n{json.dumps(record)}\n```")
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(headRefOid=head, reviews=[review]))
+            if "/statuses?" in cmd[-1]:
+                return 0, json.dumps([[dict(context="full-suite", creator=dict(login="fin"),
+                                            state="success", description="test --all (exit 0) tests=5")]])
+            return self.gh(cmd, env, stdin)
+
+        self.online = True
+        resolved = dict(fixture.RESOLVED, chain=dict(final_review=True),
+                        accounts=dict(fixture.RESOLVED["accounts"], final_reviewer="fin"))
+        runner, _, _ = fixture.make(str(self.box), resolved=resolved)
+        runner.io = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        runner.snapshot = lambda pr: lead_run.fetch_snapshot(runner.io, "org/repo", pr)
+        review["author"]["login"] = "fin"
+        self.assertIsNone(runner.handoff_problem(12, head))
+        review["author"]["login"] = "rev"
+        self.assertTrue(runner.handoff_problem(12, head))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
