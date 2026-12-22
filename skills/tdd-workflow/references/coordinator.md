@@ -29,7 +29,7 @@ Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `c
 - **循環相依：** 排隊中的 issue 互相 Blocked by（關係或內文皆算，含多於兩個的環）時一個都不派，原因 `cycle`，由 owner 在 GitHub 解除其中一條；其他 issue 照常展開。
 - **預估改動檔案：** 只取 issue 標題與內文中的路徑字樣（例如 `use/coordinator.py`，字面比對，不解讀內文；這是 `expand` 唯一讀內文的地方）；與進行中（或本次已選）的 issue 重疊（路徑相同或一方是另一方的結尾）→ `file_overlap`；抓不到任何路徑視為不衝突，合併時以 merge 解衝突。
 - **資源（#80、#769）** 每次批次派工或展開都用 `resources.collect(cfg)` 重新取樣。每台取可用核心（核心數減一分鐘負載，最低為零）與可用記憶體各除以預估用量、向下取整後的較小值。取樣已反映執行中的工作，`can_admit(..., running=0)` 不再扣進行中數。連不上、過載、未通過准入或遠端沒有 Docker 時，該機名額為零。
-  - 未標示測試機時，只算本機，以 `[resources]` 的 `per_job_cores`（預設 2）與 `per_job_mem_mb`（預設 4096）估算。匯入或收集失敗時沿用本機總量估算，至少一個名額再扣進行中數。
+  - 未標示測試機時，名額只算派工所在的主機（本機）的 `recommended_parallel`，不再減去進行中的 issue 數，以 `[resources]` 的 `per_job_cores`（預設 2）與 `per_job_mem_mb`（預設 4096）估算。匯入或收集失敗時沿用本機總量估算，至少一個名額再扣進行中數。
   - 在每筆測試機的 `[[resources.hosts]]` 設定唯一的 `name` 代稱、`ssh_target` 與布林值 `test_host = true`（預設 false）。本機改用 `[resources]` 的 `per_agent_cores` 與 `per_agent_mem_mb`，各自省略時沿用對應的 per_job 值，用量都須為正數。測試機仍用 per_job。若本機可容納 6、兩台測試機各可容納 1 和 2，則 `capacity.slots` 為 min(6, 1 + 2) = 3。取樣失敗時不以本機估算放行。
   - 依設定順序分配各機名額，狀態表 `test_host` 與 lead 簡報只帶代稱。測試機名額耗盡時，`deferred.reason` 例如 `capacity:build-a,build-b`。lead 仍在本機啟動，dispatch 暫不支援 `--machine`（#497），遠端執行另見 #814、#787。
 - **Stop hook（`hooks/coordinator_stop.py`）** 由 init 自動安裝，只對 coordinator session 生效。仍有可派工的 issue 時，第一次停止會被擋下並提示執行 `expand`。詳見 `hooks.md`。
