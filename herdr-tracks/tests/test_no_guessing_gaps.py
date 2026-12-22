@@ -73,6 +73,20 @@ class DecisionLayoutTest(CheckCommentCase):
 
 
 class SectionGapTest(CheckCommentCase):
+    def test_require_hash_heading_for_standalone_labels(self):
+        self.assertEqual(self.check("說明\n\n---\n\n## 決定\n- 退回 demo.py:7"), [])
+        for body in ("決定\n---\n- 退回", "決策\n===\n- 退回", "**決定**\n- 退回",
+                     "阻擋\n- 缺少測試", "<h2>決定</h2>\n\n- 退回", "- 決定\n  - 退回",
+                     "1. **決策**：\n   - 退回 demo.py:7"):
+            with self.subTest(body=body):
+                self.assertIn("## 決定", "\n".join(self.check(body)))
+
+    def test_numbered_hash_headings_start_sections(self):
+        for title in ("## 1. 決定", "### 2. **決策**：", "# 3. 阻擋"):
+            with self.subTest(title=title):
+                self.assertEqual(self.check(title + "\n- 退回 demo.py:7"), [])
+                self.assertTrue(self.check(title + "\n- 退回"))
+
     def test_indented_decision_and_blocker_checked_independently(self):
         self.assertEqual(self.check("- 決定：退回\n  依據：rules.md:12"), [])
         for field in ("決定：退回，見上面", "阻擋：缺少測試，見上面", "決定：未驗證，退回 demo.py:7"):
