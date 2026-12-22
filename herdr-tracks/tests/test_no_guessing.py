@@ -110,6 +110,16 @@ class CommentTest(unittest.TestCase):
             self.assertEqual(self.check(f"## 阻擋\n- 缺測試 demo.py:7\n{end}\n- 補充"), [])
 
 
+    def test_section_list(self):
+        for body in ("## 決定\n退回，見上面", "## 阻擋\n缺少測試，見上面",
+                     "## 決定\n未驗證：退回 demo.py:7", "## 決策\n退回 demo.py:7",
+                     "## 阻擋\n> 缺少測試 demo.py:7"):
+            with self.subTest(body=body):
+                errors = self.check(body)
+                self.assertTrue(errors)
+                self.assertRegex("\n".join(errors), r"清單|列表|[-*+] ")
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
