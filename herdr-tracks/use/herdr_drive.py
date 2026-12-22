@@ -361,6 +361,13 @@ def turn_start_error(text):
 
 PROMPT_UNTIL = ("--until", "working", "--until", "idle", "--until", "done", "--until", "blocked")
 WORKER_DISALLOWED = ("SendMessage",)
+CLAUDE_WORKER_TOOLS = {
+    "builder": ("Bash", "Read", "Write", "Edit"),
+    "test_writer": ("Bash", "Read", "Write", "Edit"),
+    "tester": ("Bash", "Read", "Write", "Edit"),
+    "reviewer": ("Bash", "Read", "Write", "Edit"),
+    "reviewer-final": ("Bash", "Read", "Write", "Edit"),
+}
 
 
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
@@ -515,6 +522,14 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         if ws and add_dirs:
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
+        if worker:
+            slot = team_layout.role_of_agent(name)
+            role = slot if slot == "reviewer-final" else codex_role(name)
+            if role in CLAUDE_WORKER_TOOLS:
+                base.extend(["--tools", ",".join(CLAUDE_WORKER_TOOLS[role]),
+                             "--strict-mcp-config", "--disable-slash-commands"])
+            elif slot is None:
+                print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
                 *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
