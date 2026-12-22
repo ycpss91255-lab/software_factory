@@ -60,6 +60,16 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual(client.labels(788), [])
         self.assertFalse(client.has_label(788, "needs-decision"))
 
+    def test_repeat_report_after_decision(self):
+        self.online = True
+        first = self.client.comment(788, "請決定範圍")
+        self.assertTrue(first)
+        self.sent.append("決定：維持範圍")
+        second = self.connect().comment(788, "請決定範圍")
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+        self.assertEqual(sum("請決定範圍" in body for body in self.sent), 2)
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
