@@ -89,6 +89,17 @@ class CommentTest(unittest.TestCase):
         self.assertTrue(self.check("## 決定\n- 未驗證：退回 demo.py:7"))
 
 
+    def test_placeholder_file_line(self):
+        self.assertEqual(self.check("阻擋：缺少測試 demo.py:1"), [])
+        with self.subTest(seam="body_lint"):
+            self.assertTrue(self.check("阻擋：缺少測試 見上面.如下:1"))
+        with self.subTest(seam="decide"):
+            io = FakeIO()
+            with self.assertRaises(ValueError):
+                coordinator.decide(io, "issue", 7, "approve", "見上面.如下:1", "通過")
+            self.assertEqual(io.posted, [])
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
