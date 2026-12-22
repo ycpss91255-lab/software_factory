@@ -95,6 +95,12 @@ reviewer       = "example-reviewer"        # PR review；必須與 builder 不�
 # 編號小於它的既有 issue 一併豁免 Test seams 與格式檢查；沒設定就不豁免（程式內沒有預設門檻）。
 # 這份設定檔若還留著舊的 [gates] issue_lint_since，lead 與 coordinator 會拒絕並要求移除。
 
+[codex.approval]
+builder = "on-request"
+tester = "on-request"
+test_writer = "on-request"
+reviewer = "on-request"
+
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]
 # file = "<路徑>/policy.toml"

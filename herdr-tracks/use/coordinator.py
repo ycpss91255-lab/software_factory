@@ -277,7 +277,7 @@ def stale_final(row, fs):
     return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
 
 
-def refresh(n, run, machine, table, now, forge=None, box=None):
+def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
@@ -304,6 +304,24 @@ def refresh(n, run, machine, table, now, forge=None, box=None):
         agents = None
     if agents is None:
         return "unknown"
+    if show_pending:
+        import herdr_drive
+        for agent in agents:
+            if agent.get("agent_status") != "blocked":
+                continue
+            name = agent.get("name") or ""
+            if herdr_space.box_code(box):
+                if not team_layout.registered(box, n, agent):
+                    continue
+            elif not name.startswith(f"i{n}-"):
+                continue
+            try:
+                rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
+            except Exception:  # noqa: BLE001
+                continue
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            if prompt and prompt.get("command"):
+                print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
     if mine:
         table.on_agent_status(n, mine.get("agent_status"), now)
@@ -1023,7 +1041,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box)
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box, show_pending=True)
         for n in sorted(t.rows):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a, t.rows[n]))
             if res is not None:
