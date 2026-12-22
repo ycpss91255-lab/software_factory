@@ -1,0 +1,41 @@
+import json
+import unittest
+
+import _paths  # noqa: F401
+import test_usage
+
+
+class UsageRoundsTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = test_usage.UsageTest()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.ws = self.fixture.ws
+
+    def claude(self, sid, cwd, task, calls):
+        cwd.mkdir(parents=True, exist_ok=True)
+        folder = self.fixture.home / ".claude/projects" / str(cwd).replace("/", "-")
+        folder.mkdir(parents=True, exist_ok=True)
+        base = dict(cwd=str(cwd), sessionId=sid)
+        rows = [dict(base, type="user", timestamp="2026-12-22T00:30:00Z",
+                     message=dict(role="user", content=f"private-dialog {self.ws}/.box/{task}.task.md"))]
+        for n, (stamp, fresh, cached, output) in enumerate(calls):
+            usage = dict(input_tokens=fresh, cache_creation_input_tokens=0, cache_read_input_tokens=cached,
+                         output_tokens=output)
+            rows.append(dict(base, type="assistant", timestamp=stamp,
+                             message=dict(id=f"msg-{sid}-{n}", role="assistant", usage=usage, content=[])))
+        (folder / f"{sid}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+
+    def test_round_suffix_and_shared_cwd_keep_role(self):
+        worktree = self.ws / "worktree/39/demo"
+        stamp = "2026-12-22T01:00:00Z"
+        self.claude("writer-1", worktree, "sf-i39-test-writer", [(stamp, 10, 0, 1)])
+        self.claude("writer-2", worktree, "sf-i39-test-writer-r2", [(stamp, 20, 0, 1)])
+        self.claude("tester-3", self.ws / "src", "sf-i39-tester-r3", [(stamp, 40, 0, 1)])
+        self.claude("near", self.ws / "src", "sf-i395-tester", [(stamp, 80, 0, 1)])
+        data = self.fixture.report("--issue", "39")
+        roles = {name.replace("-", "_"): row for name, row in data["roles"].items()}
+        self.assertEqual((roles["test_writer"]["sessions"], roles["test_writer"]["uncached_input"]), (2, 30))
+        self.assertEqual((roles["tester"]["sessions"], roles["tester"]["uncached_input"]), (1, 40))
+        self.assertEqual(roles.get("未歸類", {}).get("sessions", 0), 0)
+        self.assertEqual(data["total"]["tokens"], 73)
