@@ -17,6 +17,20 @@ class CheckCommentCase(unittest.TestCase):
 
 
 class HandoffItemTest(CheckCommentCase):
+    def test_check_each_handoff_even_if_partial_or_followed_by_text(self):
+        def comment(field, item, complete):
+            data = {field: ["已查 demo.py:7", item]}
+            if complete:
+                return handoff.render("交接", blk(**data)) + "補充說明"
+            return handoff.render("交接", data)
+
+        for complete in (True, False):
+            for field, item in (("decisions", "退回"), ("decisions", "未驗證 demo.py:7"),
+                                ("blockers", "缺少測試")):
+                with self.subTest(complete=complete, field=field, item=item):
+                    self.assertEqual(self.check(comment(field, "退回 demo.py:8", complete)), [])
+                    self.assertTrue(self.check(comment(field, item, complete)))
+
     def test_unmarked_speculation_in_handoff_items_rejected(self):
         def comment(field, item):
             return handoff.render("查核完成 demo.py:7", blk(**{field: [item]}))
