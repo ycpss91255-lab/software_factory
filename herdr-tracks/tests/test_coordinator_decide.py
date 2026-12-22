@@ -62,9 +62,9 @@ class CoordinatorCommentTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 io = FakeIO()
                 with self.assertRaises(ValueError):
-                    coordinator.decide(io, "issue", 7, kind, "依 contract", "接受 PR 少做第三項", date="2026-12-05")
+                    coordinator.decide(io, "issue", 7, kind, "依 contract.md:4", "接受 PR 少做第三項", date="2026-12-05")
                 self.assertEqual(io.posted, [])
-                coordinator.decide(io, "issue", 7, kind, "使用者在對話中同意", "接受 PR 少做第三項", date="2026-12-05", by="owner")
+                coordinator.decide(io, "issue", 7, kind, "使用者在 #7 同意", "接受 PR 少做第三項", date="2026-12-05", by="owner")
                 self.assertTrue(io.posted[0][2].startswith("owner 決定（"))
 
     def test_marker_matches_the_forwarded_decision(self):
@@ -78,7 +78,7 @@ class DecideTest(unittest.TestCase):
             with self.subTest(acceptance=acceptance):
                 io = FakeIO()
                 args = ["decide", "--config", "demo.toml", "--issue", "7",
-                        "--kind", "approve", "--basis", "依 rules.md", "通過"]
+                        "--kind", "approve", "--basis", "依 rules.md:8", "通過"]
                 if acceptance is not None:
                     args.extend(["--acceptance", acceptance])
                 try:
@@ -97,7 +97,7 @@ class DecideTest(unittest.TestCase):
             io = FakeIO()
             try:
                 result = coordinator.main(["decide", "--config", "demo.toml", "--issue", "7", "--kind", "approve",
-                                           "--basis", "依 rules.md", "--acceptance", acceptance, "通過"], decide_io=io)
+                                           "--basis", "依 rules.md:8", "--acceptance", acceptance, "通過"], decide_io=io)
             except SystemExit as exc:
                 result = exc.code
             return result, [line for _, _, body in io.posted for line in body.splitlines()], len(io.posted)
@@ -116,27 +116,27 @@ class DecideTest(unittest.TestCase):
 
     def test_decide_posts_on_issue_or_pr(self):
         io = FakeIO()
-        coordinator.decide(io, "issue", 7, "approve", "依 rules.md", "通過", date="2026-12-05")
-        coordinator.decide(io, "pr", 12, "return", "依 rules.md", "退回補測試", date="2026-12-05")
+        coordinator.decide(io, "issue", 7, "approve", "依 rules.md:8", "通過", date="2026-12-05")
+        coordinator.decide(io, "pr", 12, "return", "依 rules.md:8", "退回補測試", date="2026-12-05")
         self.assertEqual([(k, n) for k, n, _ in io.posted], [("issue", 7), ("pr", 12)])
         self.assertTrue(all(b.startswith("coordinator 決定（2026-12-05）") for _, _, b in io.posted))
 
     def test_decide_by_owner_names_the_owner(self):
         io = FakeIO()
-        coordinator.decide(io, "issue", 7, "merge", "使用者在對話中同意", "先合併 #12", date="2026-12-05", by="owner")
+        coordinator.decide(io, "issue", 7, "merge", "使用者在 #7 同意", "先合併 #12", date="2026-12-05", by="owner")
         body = io.posted[0][2]
         self.assertTrue(body.startswith("owner 決定（2026-12-05）"))
         self.assertIn(decisions.marker(decisions.decision_id("owner", "先合併 #12")), body)
 
     def test_bypass_decide_defaults_to_coordinator(self):
         io = FakeIO()
-        coordinator.decide(io, "issue", 7, "approve", "依 rules.md", "通過", date="2026-12-05")
+        coordinator.decide(io, "issue", 7, "approve", "依 rules.md:8", "通過", date="2026-12-05")
         self.assertNotIn("owner", io.posted[0][2])
 
     def test_decide_refuses_private_text(self):
         io = FakeIO()
         with self.assertRaises(ValueError):
-            coordinator.decide(io, "issue", 7, "approve", "依 rules.md", "寄到 someone" + "@" + "example.com", date="2026-12-05")
+            coordinator.decide(io, "issue", 7, "approve", "依 rules.md:8", "寄到 someone" + "@" + "example.com", date="2026-12-05")
         self.assertEqual(io.posted, [])
 
     def test_cli_decide_requires_basis(self):

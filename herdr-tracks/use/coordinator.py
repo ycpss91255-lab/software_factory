@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import evidence  # noqa: E402
 import herdr_space  # noqa: E402
 import name_conflicts  # noqa: E402
 import team_layout  # noqa: E402
@@ -393,6 +394,7 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
+    errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
@@ -431,7 +433,7 @@ def recorded_targets(n, run, machine, box):
     if problem:
         raise RuntimeError(problem)
     if not table:
-        return []
+        return None
     if table.get("machine") != machine or not table.get("tab_id"):
         raise RuntimeError("位置表與目標機器或分頁不符")
     h = team_layout.Herdr(run, machine, table.get("workspace"))
@@ -445,67 +447,57 @@ def recorded_targets(n, run, machine, box):
     return [("pane", pane) for pane in sorted(live & recorded)]
 
 
-def close_issue_resources(n, run, machine=None, box=None):
-    if herdr_space.box_code(box):
-        closed = []
-        for kind, target in recorded_targets(n, run, machine, box):
-            rc, _ = run(_h(machine, [kind, "close", target]))
-            if rc == 0:
-                closed.append(f"{kind} {target}")
-        return closed
+def _live_team(n, run, machine, box, code):
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
         if rc != 0:
             raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
         return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
-    code = herdr_space.box_code(box)
+    if code:
+        workspace = herdr_space.configured_id(Path(box).resolve().parent) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
+        tabs = [t for t in tabs if t.get("workspace_id", t["tab_id"].partition(":")[0]) == workspace]
     live_tabs = {t["tab_id"] for t in tabs}
     mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
-            and (not code or a.get("tab_id") in live_tabs)]
-    closed, closed_panes = [], set()
+            and (not code or (a.get("tab_id") in live_tabs and a.get("workspace_id", workspace) == workspace))]
+    owned = []
     for t in tabs:
         if not _owned_label(n, t.get("label")):
             continue
         inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
         if (code and not inside) or any(a not in mine for a in inside):
             continue
-        run(_h(machine, ["tab", "close", t["tab_id"]]))
-        closed.append(f"tab {t['tab_id']}")
-        closed_panes.update(a["pane_id"] for a in inside)
-    for a in mine:
-        if a["pane_id"] in closed_panes:
-            continue
-        run(_h(machine, ["pane", "close", a["pane_id"]]))
-        closed.append(f"pane {a['pane_id']}")
+        owned.append(t["tab_id"])
+    return mine, owned
+
+
+def close_issue_resources(n, run, machine=None, box=None):
+    code = herdr_space.box_code(box)
+    targets = recorded_targets(n, run, machine, box) if code else None
+    if targets is None:
+        mine, tabs = _live_team(n, run, machine, box, code)
+        targets = [("tab", tab) for tab in tabs]
+        targets.extend(("pane", a["pane_id"]) for a in mine if a.get("tab_id") not in tabs)
+    closed = []
+    for kind, target in targets:
+        rc, _ = run(_h(machine, [kind, "close", target]))
+        if rc == 0:
+            closed.append(f"{kind} {target}")
     return closed
 
 
 def residual_resources(n, run, machine=None, box=None):
     try:
-        if herdr_space.box_code(box):
-            return [f"{kind} {target}" for kind, target in recorded_targets(n, run, machine, box)]
-        out = []
-        rc, txt = run(_h(machine, ["agent", "list"]))
-        if rc != 0:
-            return ["無法確認：herdr agent list 失敗"]
-        agents = json.loads(txt)["result"]["agents"]
-        rc, txt = run(_h(machine, ["tab", "list"]))
-        if rc != 0:
-            return ["無法確認：herdr tab list 失敗"]
-        tabs = json.loads(txt)["result"]["tabs"]
+        code = herdr_space.box_code(box)
+        targets = recorded_targets(n, run, machine, box) if code else None
+        if targets is not None:
+            return [f"{kind} {target}" for kind, target in targets]
+        mine, tabs = _live_team(n, run, machine, box, code)
+        return [f"agent {a['name']}" for a in mine] + [f"tab {tab}" for tab in tabs]
+    except RuntimeError as exc:
+        return [f"無法確認：{exc}"]
     except Exception:  # noqa: BLE001
         return ["無法確認：herdr 輸出無法解析"]
-    code = herdr_space.box_code(box)
-    live_tabs = {t["tab_id"] for t in tabs}
-    mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
-            and (not code or a.get("tab_id") in live_tabs)]
-    out += [f"agent {a['name']}" for a in mine]
-    for t in tabs:
-        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
-        if _owned_label(n, t.get("label")) and (inside or not code) and all(a in mine for a in inside):
-            out.append(f"tab {t['tab_id']}")
-    return out
 
 
 def close_verified(n, run, machine=None, box=None):

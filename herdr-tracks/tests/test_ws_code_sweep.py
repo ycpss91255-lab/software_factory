@@ -10,14 +10,14 @@ import team_layout
 
 
 class WorkspaceSweep(WsCase):
-    def test_sweep_without_table_never_closes_by_name(self):
+    def test_sweep_without_table_requires_explicit_close(self):
         configure_code(self.ws, "sf")
         herdr = FakeHerdr()
         _, pane = herdr.add_tab("i680")
         herdr.add_agent("sf-i680-lead", pane)
         with redirect_stdout(io.StringIO()):
             coordinator.main(["sweep", "--ws", self.ws, "--state", str(Path(self.tmp, "state.json")),
-                              "--done", "680", "--close"], run=herdr)
+                              "--done", "680"], run=herdr)
         self.assertEqual([c for c in herdr.calls if c[1] == "close"], [])
 
     def test_sweep_closes_only_local_issue(self):
