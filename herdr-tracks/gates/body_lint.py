@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import pr_gates  # noqa: E402
 import seams  # noqa: E402
 import tool_paths  # noqa: E402
+from evidence import check_comment  # noqa: E402, F401
 
 TEMPLATES = os.path.join(tool_paths.skills_dir(), "tdd-workflow", "templates")
 KINDS = ("feature", "bug", "research")
@@ -275,7 +276,7 @@ def _example(mode):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=("issue", "pr"))
+    ap.add_argument("mode", choices=("issue", "pr", "comment"))
     ap.add_argument("file")
     ap.add_argument("--kind", default="feature", choices=KINDS)
     ap.add_argument("--issue", type=int, help="既有 issue 的編號（mode 為 issue）：小於 issue_lint_since 就豁免；建立前沒有編號就不要給")
@@ -300,12 +301,17 @@ def main(argv=None):
         print(f"讀不到 {a.file}：{e}", file=sys.stderr)
         return 2
     labels = [x.strip() for x in a.labels.split(",") if x.strip()]
-    errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
+    if a.mode == "comment":
+        errs = check_comment(text)
+    else:
+        errs = check_issue_submission(text, a.kind, labels) if a.mode == "issue" else check_pr(text)
     if not errs:
         return 0
     print(f"✗ {a.mode} 描述格式不符：")
     for e in errs:
         print(f"    - {e}")
+    if a.mode == "comment":
+        return 1
     print("\n範例（.agents/skills/tdd-workflow/templates/%s）：\n" % ("issue.md" if a.mode == "issue" else "pr.md"))
     print(_example(a.mode))
     return 1
