@@ -59,6 +59,16 @@ class DecisionLayoutTest(CheckCommentCase):
 
 
 class SectionGapTest(CheckCommentCase):
+    def test_only_complete_trailing_handoff_exempt_from_section(self):
+        section = "## 決定\n- 退回 demo.py:7"
+        complete = handoff.render(section, blk())
+        self.assertEqual(self.check(complete), [])
+        partial = '\n```json\n{"decisions":[],"note":"未驗證"}\n```'
+        for body in ("## 決定" + partial + "\n- 退回 demo.py:7",
+                     section + partial, complete + "\n- 補測 demo.py:8"):
+            with self.subTest(body=body):
+                self.assertTrue(self.check(body))
+
     def test_parent_decision_applies_inside_blockers(self):
         for title in ("決定", "決策"):
             with self.subTest(title=title):
