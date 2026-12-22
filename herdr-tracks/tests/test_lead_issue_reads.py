@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -140,3 +142,30 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual([r["body"].splitlines()[-1] for r in client.issue_comment_records(793)], comments)
                 self.assertEqual(client.labels(794), ["bug"])
                 self.assertEqual(self.views, ["793"])
+
+    def test_failed_reload_is_not_reused(self):
+        client = self.connect()
+        self.assertEqual(client.labels(793), ["bug"])
+        client.add_label(793, "docs")
+        self.views.clear()
+        self.fault = "permission denied"
+        with self.assertRaises(lead_io.GhError):
+            client.labels(793)
+        self.fault = None
+        self.assertEqual(client.labels(793), ["bug", "docs"])
+        self.assertEqual(client.issue_comments(793), ["note"])
+        self.assertEqual(self.views, ["793", "793"])
+
+    def test_offline_copy_is_not_reused(self):
+        box = self.box()
+        self.assertEqual(self.connect(box).issue_body(793), "old-body")
+        self.issues["793"]["body"] = "new-body"
+        client = self.connect(box)
+        self.views.clear()
+        self.fault = "HTTP 502"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(client.issue_body(793), "old-body")
+        self.fault = None
+        self.assertEqual(client.issue_body(793), "new-body")
+        self.assertEqual(client.labels(793), ["bug"])
+        self.assertEqual(self.views, ["793", "793"])
