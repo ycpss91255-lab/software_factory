@@ -78,3 +78,21 @@ class ApiQuotaTest(test_expand.Env):
     def test_graphql_exhausted_despite_rest_balance(self):
         self.remaining = 0
         self.assertEqual(self.sample()["remaining"], 0)
+
+    def test_expand_defers_below_configured_threshold(self):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write("[resources]\napi_quota_min=1234\n")
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({1: test_expand.issue(1)})
+        rc, out, err = self.batch("1:a")
+        self.assertEqual(rc, 0, out + err)
+        self.resources = None
+        plans = {}
+        for self.remaining in (1234, 1233):
+            rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+            self.assertEqual(rc, 0, out + err)
+            plans[self.remaining] = self.summary(out)
+        self.assertEqual(plans[1234]["ready"], [1])
+        self.assertEqual(plans[1233]["ready"], [])
+        self.assertEqual([(d["issue"], d["reason"]) for d in plans[1233]["deferred"]], [(1, "api_quota")])
+        self.assertFalse(plans[1233]["capacity"]["hosts"][0]["admit"])
