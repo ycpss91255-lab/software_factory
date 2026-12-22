@@ -1,4 +1,7 @@
+import os
+
 import _paths  # noqa: F401
+import coordinator
 import expand
 import test_expand
 from init_helpers import fake_gh_login
@@ -15,6 +18,7 @@ OVERLOADED = dict(reachable=True, cpu_busy_pct=99, recommended_parallel=4)
 class RemoteUnavailableTest(test_expand.Env):
     def setUp(self):
         super().setUp()
+        self.briefs = {}
         self.gh = test_expand.FakeGh({1: test_expand.issue(1)})
         with open(self.cfg, "a", encoding="utf-8") as f:
             for name in ("build-a", "build-b"):
@@ -25,6 +29,10 @@ class RemoteUnavailableTest(test_expand.Env):
         remote = [dict(sample, name=name, local=False) for name, sample in self.samples.items()]
         return expand.capacity(cfg, collect=lambda c: {"hosts": [local] + remote}, **kwargs)
 
+    def launcher(self, n, *args, **kwargs):
+        self.briefs[n] = str(kwargs)
+        return super().launcher(n, *args, **kwargs)
+
     def test_deferred_names_offline_and_overloaded_hosts(self):
         self.samples = {"build-a": OFFLINE, "build-b": OVERLOADED}
         rc, out, err = self.batch("1:a")
@@ -34,3 +42,16 @@ class RemoteUnavailableTest(test_expand.Env):
         self.assertEqual([d["issue"] for d in deferred], [1])
         for name in self.samples:
             self.assertIn(name, deferred[0]["reason"])
+
+    def test_dispatch_skips_unavailable_hosts(self):
+        for sample in (OFFLINE, OVERLOADED):
+            with self.subTest(sample=sample):
+                self.samples = {"build-a": sample, "build-b": dict(reachable=True, recommended_parallel=1)}
+                self.briefs = {}
+                self.state = os.path.join(self.tmp, f"s{sample['reachable']}.json")
+                rc, out, err = self.batch("1:a")
+                self.assertEqual(rc, 0, out + err)
+                row = coordinator.StatusTable.load(self.state).rows[1]
+                self.assertIn("build-b", row.values())
+                self.assertIn("build-b", self.briefs[1])
+                self.assertNotIn("build-a", str(row) + self.briefs[1])
