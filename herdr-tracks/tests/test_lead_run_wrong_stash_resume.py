@@ -291,5 +291,28 @@ class ConflictKeepsWorkTest(StashFixture):
         self.assertTrue(self.saved_in_box(f"{MARKER} = True"))
 
 
+class LayeredStashTest(StashFixture):
+    def change(self):
+        path = self.root / "impl.py"
+        path.write_text("questions = [1, 3]\n")
+        self.git("add", "impl.py")
+        path.write_text("questions = [1, 2]\n")
+        self.assertEqual(self.git("status", "--porcelain"), "MM impl.py\n")
+
+    def snapshot_tree(self):
+        return super().snapshot_tree() | {"index": self.git("show", ":impl.py")}
+
+    def assert_layers(self, result):
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assertEqual(self.seen[0]["index"], "questions = [1, 3]\n")
+        self.assertEqual(self.seen[0]["impl.py"], "questions = [1, 2]\n")
+        self.assertIn("[1, 2]", self.seen[0]["test_x.py"])
+
+    def test_same_file_layers_survive_writer_round(self):
+        result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assert_layers(result)
+
+
 if __name__ == "__main__":
     unittest.main()
