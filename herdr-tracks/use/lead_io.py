@@ -485,7 +485,7 @@ class LeadIO:
 
     def issue_comment_records(self, issue):
         out = self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                           "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]", fallback="[]")
+                           "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]", fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}

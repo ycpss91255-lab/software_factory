@@ -802,6 +802,8 @@ class Runner:
         fn = getattr(self.io, "issue_comment_records", None)
         try:
             records = list(fn(issue)) if fn else []
+        except lead_io.GhError:
+            raise
         except Exception:  # noqa: BLE001
             records = []
         trusted = self.trusted_authors()
@@ -894,9 +896,10 @@ class Runner:
             os.replace(tmp.name, target)
         return context
 
-    def _with_handoff(self, task, phase, role, pr, head="", identity=None):
-        context = self._task_context(phase, pr, head, identity)
-        task += "\n\n【本機附錄，僅供核對需求，快取可能過時】\n" + context
+    def _with_handoff(self, task, phase, role, pr, head="", identity=None, *, redo=False):
+        if not redo:
+            context = self._task_context(phase, pr, head, identity)
+            task += "\n\n【本機附錄，僅供核對需求，快取可能過時】\n" + context
         th = hashlib.sha256(task.encode("utf-8")).hexdigest()[:16]
         who = f"本輪識別 {identity} 寫在留言內文（例如標題），不寫進區塊；" if identity else ""
         sha = "head_sha 填本任務指定的審查對象；" if head else "head_sha 填 push 後的 HEAD SHA（7 到 40 位十六進位）；"
@@ -1635,7 +1638,7 @@ class Runner:
                 "不重做審查：在留言檔補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
                 "完整測試依提交狀態判定，補留言不重跑。結尾區塊照下面骨架填寫。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
-                                  head, ident)
+                                  head, ident, redo=True)
 
     def _redo_handoff(self, t):
         axis, rnd = t["axis"], t["round"]
