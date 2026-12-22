@@ -124,6 +124,30 @@ class OfflineLead(unittest.TestCase):
         self.assertIn("stage-c", self.sent[3])
         self.assertFalse(self.pending())
 
+    def test_required_read_uploads_queue_first(self):
+        calls = []
+
+        def recording(cmd, env=None, stdin=None):
+            op = cmd[1:3]
+            if self.online and op in (["issue", "comment"], ["pr", "view"]):
+                calls.append(" ".join(op))
+            if self.online and op == ["pr", "view"]:
+                return 0, json.dumps({"number": 12, "state": "OPEN", "baseRefName": "agent",
+                                      "headRefOid": "b" * 40, "headRefName": "fix/788-x"})
+            return self.gh(cmd, env, stdin)
+
+        with contextlib.suppress(lead_io.GhError):
+            self.client.comment(788, "stage-a")
+        self.online = True
+        client = lead_io.LeadIO("org/repo", "lead", run=recording, box=str(self.box))
+        binding = client.pr_binding(12)
+        self.assertEqual(binding["head_sha"], "b" * 40)
+        self.assertIn("issue comment", calls)
+        self.assertLess(calls.index("issue comment"), calls.index("pr view"), calls)
+        self.assertEqual(len(self.sent), 1, self.sent)
+        self.assertIn("stage-a", self.sent[0])
+        self.assertFalse(self.pending())
+
     def test_required_read_waits_then_retries(self):
         import test_lead_run as fixture
 
