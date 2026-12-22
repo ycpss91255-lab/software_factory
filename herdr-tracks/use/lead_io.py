@@ -272,7 +272,7 @@ class LeadIO:
         return out
 
     def issue_body(self, issue):
-        return self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body", fallback="")
+        return self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body", fallback=None)
 
     def comment(self, issue, body):
         return self._comment("issue", issue, body)
