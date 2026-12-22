@@ -25,8 +25,8 @@ _IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
 
 def transient(exc):
     return bool(re.search(r"遭限流|rate limit|rate_limit|error connecting to |connection|network|timed? ?out|timeout|resolve host|"
-                          r"temporary failure|dial tcp|HTTP (429|5\d\d)|unexpected EOF|unavailable",
-                          str(exc), re.I))
+                          r"temporary failure|dial tcp|HTTP (429|5\d\d)|\bEOF[ \t]*\r?$|unavailable",
+                          str(exc), re.I | re.M))
 
 
 class GhError(RuntimeError):
