@@ -109,3 +109,10 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f'git {verb} --output "/w/ws/.box/$name" HEAD', DENY)
             self.check(f'git {verb} --format="$a"$b HEAD', DENY)
             self.check(f'git {verb} --format="${{x:-y}}" HEAD', DENY)
+
+    def test_output_without_path_is_denied_at_any_position(self):
+        for verb in ("diff", "log", "show"):
+            for option in ("--output", "--output="):
+                self.check(f"git {verb} {option}", DENY)
+                self.check(f"git {verb} HEAD -- {option}", DENY)
+                self.check(f"git {verb} -S {option}", DENY)
