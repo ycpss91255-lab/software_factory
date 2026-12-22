@@ -262,6 +262,18 @@ class ForgeReads(unittest.TestCase):
         self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
         self.assertIn("793", self.views)
 
+    def test_record_same_marker_once(self):
+        for method, value in (("record_lint_exempt", 800), ("record_skip_issue_lint", "既有議題")):
+            with self.subTest(method=method):
+                self.seed("793")
+                first, second = self.connect(), self.connect()
+                self.assertEqual(first.issue_comments(793), ["note"])
+                self.assertTrue(getattr(second, method)(793, value))
+                self.views.clear()
+                getattr(first, method)(793, value)
+                self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
+                self.assertIn("793", self.views)
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
