@@ -83,6 +83,12 @@ class CommentTest(unittest.TestCase):
         self.assertTrue(self.check(review("見上面\n見上面")))
 
 
+    def test_unverified_item_under_decision_heading(self):
+        self.assertEqual(self.check("## 決定\n- 退回 demo.py:7"), [])
+        self.assertEqual(self.check("## 阻擋\n- 未驗證：退回 demo.py:7"), [])
+        self.assertTrue(self.check("## 決定\n- 未驗證：退回 demo.py:7"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
