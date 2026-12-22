@@ -22,6 +22,11 @@ class RateLimitTest(unittest.TestCase):
         if args[1:3] == ["api", "user"]:
             return 0, "lead"
         if args[1] == "api":
+            if hasattr(self, "reset"):
+                quota = {"remaining": 0, "resetAt": self.reset}
+                if "--jq" in args or "-q" in args:
+                    return 0, self.reset
+                return 0, json.dumps({"data": {"rateLimit": quota}})
             return 1, "quota unavailable"
         self.calls.append((args, stdin))
         if self.errors:
@@ -48,3 +53,9 @@ class RateLimitTest(unittest.TestCase):
         self.errors = ["HTTP 403\nRetry-After: 7", "HTTP 429\nRetry-After: 11"]
         self.assertEqual(self.io._gh("issue", "view", "784"), (0, "ok"))
         self.assertEqual(self.waits, [7, 11])
+
+    def test_reset_at(self):
+        self.errors = ["GraphQL: API rate limit already exceeded for user ID 42."]
+        self.reset = datetime.fromtimestamp(time.time() + 37, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(self.io._gh("issue", "view", "784"), (0, "ok"))
+        self.assertAlmostEqual(sum(self.waits), 37, delta=2)
