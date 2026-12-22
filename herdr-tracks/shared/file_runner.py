@@ -32,6 +32,9 @@ def file_command(command, root, name):
     return [*command, str(path)]
 
 
+RUNNER_FAILURE_CODES = {7, 126, 127, 255}
+
+
 def check_execution(code):
-    if code < 0 or code in (126, 127, 255):
+    if code < 0 or code in RUNNER_FAILURE_CODES:
         raise ValueError(f"無法執行：測試執行器退出碼 {code}")
