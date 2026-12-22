@@ -20,18 +20,18 @@ class GitOutputFormsTest(unittest.TestCase):
             )
             self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
 
-    def test_pickaxe_pattern_consumes_one_argument(self):
+    def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
-                self.check(f"git {verb} {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
+                self.check(f"git {verb} {option} --output=/w/ws/.herdr-tracks/x HEAD", DENY)
                 self.check(f"git {verb} {option} -- --output=/w/ws/.herdr-tracks/x HEAD", DENY)
 
-    def test_any_option_value_consumes_one_argument(self):
+    def test_output_checked_after_search_and_prefix_options(self):
         for option in ("-S", "-pS", "--src-prefix"):
             self.check(f"git diff --no-index {option} -- --output=/w/ws/.herdr-tracks/x a b", DENY)
             self.check(f"git diff --no-index {option} -- --output=/w/ws/.box/x a b", ALLOW)
         for option in ("--grep", "--src-prefix"):
-            self.check(f"git log {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
+            self.check(f"git log {option} --output=/w/ws/.herdr-tracks/x HEAD", DENY)
             self.check(f"git log {option} x --output=/w/ws/.herdr-tracks/x HEAD", DENY)
 
     def test_shell_expansion_can_form_output_option(self):
@@ -54,7 +54,7 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"sh -c 'git {verb} HEAD --output=/w/ws/.herdr-tracks/x'", DENY)
             self.check(f"git {verb} HEAD --output=/w/ws/.box/x", ALLOW)
             self.check(f"git {verb} --output-indicator-new=+ HEAD", ALLOW)
-            self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", ALLOW)
+            self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", DENY)
         self.check("git log --grep=--output=/w/ws/.herdr-tracks/x", ALLOW)
 
     def test_relative_output_resolves_from_git_directory(self):
