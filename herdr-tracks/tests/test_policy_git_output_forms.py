@@ -116,3 +116,16 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"git {verb} {option}", DENY)
                 self.check(f"git {verb} HEAD -- {option}", DENY)
                 self.check(f"git {verb} -S {option}", DENY)
+
+    def test_expansion_denial_suggests_quoted_form(self):
+        for verb in ("diff", "log", "show"):
+            command = f"git {verb} --format=$fmt HEAD"
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [sys.executable, "-I", str(POLICY), "check-command",
+                     "--role", "reviewer", "--cwd", "/w/ws", "--ws", "/w/ws", "--box", "/w/ws/.box",
+                     "--worktree", "/w/ws/worktree/1/x", command],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual((result.stdout.strip(), result.returncode), DENY, result.stderr)
+                self.assertRegex(result.stderr, r'="\$\{?\w+\}?"')
