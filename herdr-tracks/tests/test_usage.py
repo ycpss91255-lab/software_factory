@@ -9,6 +9,13 @@ import unittest
 import _paths  # noqa: F401
 
 
+def codex_message(stamp, ordinal, text, role="user"):
+    return dict(type="response_item", timestamp=stamp, ordinal=ordinal, metadata={},
+                payload=dict(type="message", id=f"msg_{ordinal}", role=role,
+                             content=[dict(type="input_text", text=text)],
+                             internal_chat_message_metadata_passthrough={}))
+
+
 class UsageTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -66,8 +73,8 @@ class UsageTest(unittest.TestCase):
         cwd.mkdir(parents=True)
         rows = [dict(type="session_meta", timestamp="2026-12-22T00:00:00Z",
                      payload=dict(id="round", cwd=str(cwd))),
-                dict(type="event_msg", timestamp="2026-12-22T00:00:01Z",
-                     payload=dict(type="user_message", message=f"{self.ws}/.box/sf-i39-tester.task.md"))]
+                codex_message("2026-12-22T00:00:00Z", 10, "環境說明"),
+                codex_message("2026-12-22T00:00:01Z", 12, f"請執行 {self.ws}/.box/sf-i39-tester.task.md。")]
         for hour, n in enumerate((1, 3, 6, 10)):
             total = dict(input_tokens=20*n, cached_input_tokens=5*n, output_tokens=3*n, total_tokens=23*n)
             rows.append(dict(type="event_msg", timestamp=f"2026-12-22T0{hour}:10:00Z",

@@ -80,8 +80,8 @@ class UsageRoundsTest(unittest.TestCase):
         stamp = "2026-12-22T01:00:00Z"
         message = f"private-dialog {ws}/.box/sf-i{issue}-builder.task.md"
         lines = [json.dumps(dict(type="session_meta", timestamp=stamp, payload=dict(id=sid, cwd=str(cwd)))),
-                 json.dumps(dict(type="event_msg", timestamp=stamp,
-                                 payload=dict(type="user_message", message=message)))]
+                 json.dumps(test_usage.codex_message(stamp, 10, "環境說明")),
+                 json.dumps(test_usage.codex_message(stamp, 12, message))]
         for fresh, cached, output in totals:
             total = dict(input_tokens=fresh + cached, cached_input_tokens=cached, output_tokens=output,
                          total_tokens=fresh + cached + output)
