@@ -16,6 +16,9 @@ class FakeIO:
         self.gh_user = user
         self.posted = []
 
+    def issue_url(self, issue):
+        return f"https://github.com/o/r/issues/{issue}"
+
     def issue_comment_records(self, issue):
         return list(self.records)
 
