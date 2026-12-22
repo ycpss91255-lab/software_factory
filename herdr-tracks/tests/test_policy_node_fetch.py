@@ -43,6 +43,26 @@ class ReadOnlyCommands(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertBlocked(f"node {args}".strip())
 
+    def test_node_rejects_separated_and_inherited_code_options(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "sample.test.js").touch()
+        (self.root / "app.js").touch()
+        self.assertEqual(self.verdict("node tests/sample.test.js"), ("allow", 0))
+        for command in (
+            "node --eval 1",
+            "node --print 1",
+            "node -pe 1",
+            "node --require ./app.js tests/sample.test.js",
+            "node --require=./app.js tests/sample.test.js",
+            "node --import ./app.js tests/sample.test.js",
+            "node -- app.js",
+            "echo 1 | node",
+            "NODE_OPTIONS=--require=./app.js node tests/sample.test.js",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
+
     def test_git_requires_configured_remote_names(self):
         url = "https://example.invalid/x.git"
         for remote in ("origin", "upstream"):
