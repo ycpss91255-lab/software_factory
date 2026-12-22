@@ -119,3 +119,27 @@ class RemoteRedTest(unittest.TestCase):
                 result = self.draft()
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("無法執行", result.stdout)
+
+    def test_draft_delivers_modified_content_without_pushing_to_origin(self):
+        origin, pushed = self.runner.with_name("origin.git"), self.runner.with_name("pushed")
+        self.repo.git("init", "-q", "--bare", str(origin))
+        self.repo.git("config", "core.hooksPath", str(origin / "hooks"), cwd=origin)
+        hook = origin / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch '{pushed}'\n")
+        hook.chmod(0o755)
+        self.repo.git("remote", "add", "origin", str(origin))
+        self.repo.write(TEST, "print('committed')\n", self.repo.wt)
+        self.repo.commit("test: 既有測試（#1）", self.repo.wt)
+        self.repo.git("push", "-q", "origin", "base", "topic")
+        self.assertTrue(pushed.exists())
+        pushed.unlink()
+        self.repo.write(TEST, "print('modified-814')\n", self.repo.wt)
+        self.runner.write_text("from pathlib import Path\nimport sys\n"
+                               "print('received', Path(sys.argv[1]).read_text())\nsys.exit(17)\n")
+        before = self.repo.state(), self.repo.git("for-each-ref", cwd=origin)
+        result = self.draft()
+        self.assertIn("received print('modified-814')", result.stdout)
+        self.assertEqual(result.returncode, 17, result.stdout)
+        self.assertFalse(pushed.exists(), result.stdout)
+        self.assertEqual((self.repo.state(), self.repo.git("for-each-ref", cwd=origin)), before)
