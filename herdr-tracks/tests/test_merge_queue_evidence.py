@@ -75,6 +75,16 @@ class QueueEvidenceTest(unittest.TestCase):
                 self.assertEqual(merges(run), [])
                 self.assertEqual(enqueued, [])
 
+    def test_unverified_queue_with_unusable_compare_does_not_merge(self):
+        for name, compare in [("lookup failed", FAILED), ("behind count missing", ok(dict(ahead_by=41)))]:
+            with self.subTest(name):
+                io, run, enqueued = queued_pr(ok([]), ok({"workflow_runs": []}), ok({"jobs": []}), compare)
+                with self.assertRaises(lead_io.MergeError) as caught:
+                    io.merge(7, BIND)
+                self.assertNotIsInstance(caught.exception, lead_io.StaleBaseError)
+                self.assertEqual(merges(run), [])
+                self.assertEqual(enqueued, [])
+
 
 if __name__ == "__main__":
     unittest.main()
