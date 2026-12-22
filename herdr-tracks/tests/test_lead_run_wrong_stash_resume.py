@@ -343,5 +343,26 @@ class LayeredStashTest(StashFixture):
         self.assert_layers(result)
 
 
+class CapReturnTest(StashFixture):
+    def after_return(self):
+        from test_cap_decision import CapScenario
+
+        scenario = CapScenario()
+        scenario.reach_cap()
+        self.tmp, self.io = scenario.tmp, scenario.io
+        runner = self.runner(chain_drive(builder=[ok(GOOD_BUILD)]))
+        runner.bind(self.io)
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        self.changed = True
+        self.change()
+        return runner.verify(7)
+
+    def test_cap_return_isolates_uncommitted_implementation(self):
+        result = self.after_return()
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assert_restored(self.seen[0])
+
+
 if __name__ == "__main__":
     unittest.main()
