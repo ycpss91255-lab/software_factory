@@ -91,3 +91,8 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(len(self.waits), 1)
         self.assertGreater(self.waits[0], 0)
         self.assertLess(self.waits[0], 2900)
+
+    def test_unchecked_call_retries(self):
+        self.errors = ["gh: secondary rate limit"]
+        self.assertEqual(self.io._gh("pr", "checks", "7", check=False), (0, "ok"))
+        self.assertEqual(len(self.calls), 2)
