@@ -142,7 +142,7 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], env.copy())
+            rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
@@ -150,7 +150,8 @@ class LeadIO:
 
     def _reset_delay(self, env):
         try:
-            _, out = self._run(["gh", "api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"], env)
+            query = "query={rateLimit{remaining resetAt}}"
+            _, out = self._run(["gh", "api", "graphql", "-f", query], {"GH_TOKEN": env["GH_TOKEN"]})
             quota = _parse_json(out, "rateLimit")["data"]["rateLimit"]
             if quota["remaining"] == 0 and isinstance(quota["resetAt"], str):
                 reset = datetime.fromisoformat(quota["resetAt"].replace("Z", "+00:00"))
@@ -189,7 +190,7 @@ class LeadIO:
 
     def _gh(self, *args, check=True, stdin=None):
         kw = {"stdin": stdin} if stdin is not None else {}
-        rc, out = self._run_gh(["gh", *args], self._auth_env().copy(), **kw)
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
         if check and rc != 0:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
         return rc, out
