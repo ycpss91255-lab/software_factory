@@ -322,7 +322,7 @@ def run_at(clone, tmp, sha, commands, runner):
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
             line_code, output = result.returncode, result.stdout
             if runner:
-                check_execution(line_code)
+                check_execution(line_code, output)
         except subprocess.TimeoutExpired:
             if runner:
                 raise ValueError("無法執行：測試執行器逾時") from None

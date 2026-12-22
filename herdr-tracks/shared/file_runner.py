@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import tomllib
 
+from red_message import bats_failure_names
+
 
 def configured_command():
     config = os.environ.get("HERDR_TRACKS_CONFIG")
@@ -32,9 +34,11 @@ def file_command(command, root, name):
     return [*command, str(path)]
 
 
-RUNNER_FAILURE_CODES = {7, 126, 127, 255}
+PYTHON_FAILURE = re.compile(
+    r"^(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+\S*::)test_\w+\b", re.M
+)
 
 
-def check_execution(code):
-    if code < 0 or code in RUNNER_FAILURE_CODES:
+def check_execution(code, output):
+    if code and not PYTHON_FAILURE.search(output) and not bats_failure_names(output):
         raise ValueError(f"無法執行：測試執行器退出碼 {code}")
