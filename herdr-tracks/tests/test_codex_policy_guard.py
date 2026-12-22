@@ -7,19 +7,30 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def guard(self, command, role="builder", repo=None):
+        root = Path(__file__).resolve().parents[1]
+        env = {"HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_WORKTREE": str(root.parent),
+               "HERDR_TRACKS_ISSUE": "790", "PATH": os.defpath}
+        if role:
+            env["HERDR_TRACKS_ROLE"] = role
+        if repo:
+            env["HERDR_TRACKS_REPO"] = repo
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "cwd": str(root.parent), "tool_input": {"command": command}}
+        return subprocess.run([sys.executable, "-I", str(root / "hooks" / "policy_guard.py")],
+                              input=json.dumps(payload), env=env, text=True, capture_output=True)
+
+    def assertAllowed(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+
     def test_policy_distinguishes_view_from_forbidden_edit(self):
-        hook = Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py"
         prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue "
         edit = prefix + "edit 790 --title changed"
-        for command, expected in ((prefix + "view 790", 0), (edit, 2), (f"sh -c '{edit}'", 2)):
+        for role in ("builder", "tester", "reviewer", "test_writer"):
+            with self.subTest(role=role):
+                self.assertAllowed(self.guard(prefix + "view 790", role))
+        for command in (edit, f"sh -c '{edit}'"):
             with self.subTest(command=command):
-                payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                           "tool_input": {"command": command}}
-                result = subprocess.run(
-                    [sys.executable, "-I", str(hook)], input=json.dumps(payload),
-                    env=dict(os.environ, HERDR_TRACKS_AGENT="1"), text=True, capture_output=True,
-                )
-                self.assertEqual(result.returncode, expected, result.stderr)
-                if expected == 0 and result.stdout.strip():
-                    decision = json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"]
-                    self.assertEqual(decision, "allow")
+                result = self.guard(command, "reviewer")
+                self.assertEqual(result.returncode, 2, result.stderr)

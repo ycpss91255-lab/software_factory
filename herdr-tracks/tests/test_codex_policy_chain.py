@@ -17,6 +17,7 @@ class CodexPolicyChainTest(unittest.TestCase):
                            "tool_input": {"command": command}}
                 result = subprocess.run(
                     [sys.executable, "-I", str(hook)], input=json.dumps(payload),
-                    env=dict(os.environ, HERDR_TRACKS_AGENT="1"), text=True, capture_output=True,
+                    env=dict(os.environ, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE="reviewer"),
+                    text=True, capture_output=True,
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
