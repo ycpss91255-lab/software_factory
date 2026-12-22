@@ -42,3 +42,24 @@ class ReadOnlyCommands(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 self.assertBlocked(f"node {args}".strip())
+
+    def test_git_requires_configured_remote_names(self):
+        url = "https://example.invalid/x.git"
+        for remote in ("origin", "upstream"):
+            subprocess.run(["git", "remote", "add", remote, url], cwd=self.root, check=True)
+        for action in ("fetch", "ls-remote"):
+            for remote in ("origin", "upstream"):
+                command = f"git {action} {remote}"
+                with self.subTest(command=command):
+                    self.assertEqual(self.verdict(command), ("allow", 0))
+            for command in (
+                f"git {action} {url}",
+                f"git {action} ../other",
+                f"git {action} unknown",
+                f"git -c remote.origin.url=https://other.invalid/r {action} origin",
+                f"git -cremote.origin.url=https://other.invalid/r {action} origin",
+                f"git {action} --upload-pack=other origin",
+                f"git {action} --upload-pack other origin",
+            ):
+                with self.subTest(command=command):
+                    self.assertBlocked(command)
