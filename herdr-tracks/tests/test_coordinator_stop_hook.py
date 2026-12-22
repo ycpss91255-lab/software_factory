@@ -144,6 +144,14 @@ echo probe_ok=1
             with self.subTest(title=title):
                 self.assertEqual(self.stop(title)[1], [])
 
+    def test_reused_plan_still_blocks_coordinator(self):
+        out, calls = self.stop("sf-coordinator")
+        self.assert_blocked(out)
+        self.assertIn("api graphql", calls)
+        out, calls = self.stop("sf-coordinator")
+        self.assert_blocked(out)
+        self.assertEqual(calls, [])
+
 
 class StopHookTest(unittest.TestCase):
     def test_claude_stop_uses_dispatch_state(self):
