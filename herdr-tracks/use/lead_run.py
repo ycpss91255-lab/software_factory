@@ -829,6 +829,8 @@ class Runner:
         return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
 
     def _comment_records(self):
+        if hasattr(self.io, "invalidate_issue"):
+            self.io.invalidate_issue(self.n)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
             return list(fn(self.n)) if fn else []

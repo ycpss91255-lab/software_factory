@@ -156,6 +156,7 @@ class LeadIO:
         self.box = box
         self.stale = False
         self._defer_retry = False
+        self._issues = {}
         self._env = None
         self.branch, self.ignore_prs = None, set()
 
@@ -231,6 +232,8 @@ class LeadIO:
         if check and rc != 0:
             detail = self._brief(out.replace(token, "<REDACTED>"))
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
+        if not rc and args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
+            self._issues.pop(args[2], None)
         return rc, out
 
     def git_identity(self, login):
@@ -275,7 +278,7 @@ class LeadIO:
 
     def _cached(self, *args, fallback):
         if not self.box:
-            return self._gh(*args)[1]
+            return self._gh(*args)[1], True
         path = self._cache_path(args)
         try:
             out = self._try_once(self._gh, *args)[1]
@@ -285,15 +288,43 @@ class LeadIO:
             self.stale = True
             print(f"GitHub 暫時無法讀取，快取可能過時：{exc}", file=sys.stderr)
             if path.exists():
-                return path.read_text(encoding="utf-8")
+                return path.read_text(encoding="utf-8"), False
             if fallback is None:
                 raise
-            return fallback
+            return fallback, False
         self._save_cache(path, out)
-        return out
+        return out, True
+
+    def _issue_args(self, issue):
+        return ("issue", "view", str(issue), "-R", self.repo, "--json", "body,labels,comments")
+
+    def invalidate_issue(self, issue):
+        self._issues.pop(str(issue), None)
+
+    def _issue(self, issue, fresh=False):
+        key = str(issue)
+        if fresh:
+            self.invalidate_issue(issue)
+        if key in self._issues:
+            return self._issues[key]
+        args = self._issue_args(issue)
+        if fresh or self._defer_retry:
+            out, online = self._gh(*args)[1], True
+        else:
+            out, online = self._cached(*args, fallback=None)
+        data = _parse_json(out, "gh issue view")
+        if not (isinstance(data, dict) and isinstance(data.get("body"), str)
+                and isinstance(data.get("comments"), list)):
+            raise GhError("gh issue view 回傳格式錯誤")
+        if not isinstance(data.get("labels"), list):
+            data["labels"] = []
+            return data
+        if online:
+            self._issues[key] = data
+        return data
 
     def issue_body(self, issue):
-        return self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body", fallback=None)
+        return self._issue(issue)["body"]
 
     def comment(self, issue, body):
         return self._comment("issue", issue, body)
@@ -468,16 +499,15 @@ class LeadIO:
         self._gh(*args)
 
     def labels(self, issue):
-        args = ("issue", "view", str(issue), "-R", self.repo, "--json", "labels", "--jq", "[.labels[].name]")
-        out = self._gh(*args)[1] if self._defer_retry else self._cached(*args, fallback=None)
-        data = _parse_json(out or "[]", "gh issue view")
-        return [str(n) for n in data] if isinstance(data, list) else []
+        return [label["name"] for label in self._issue(issue, fresh=self._defer_retry)["labels"]]
 
     def has_label(self, issue, label):
         names = self.labels(issue)
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
+        if hasattr(self, "invalidate_issue"):
+            self.invalidate_issue(issue)
         trusted = set(getattr(self, "decision_authors", None) or ())
         if trusted:
             recs = recorded_comments(self, issue)
@@ -527,36 +557,26 @@ class LeadIO:
                             f"{mark}\n")
         return True
 
-    def _comment_args(self, issue, records):
-        query = "[.comments[] | {author: .author.login, body: .body, url: .url}]" if records else "[.comments[].body]"
-        return ("issue", "view", str(issue), "-R", self.repo, "--json", "comments", "--jq", query)
-
     def _remember_comment(self, issue, body, author, url):
-        for records in (False, True):
-            path = self._cache_path(self._comment_args(issue, records))
-            try:
-                entries = json.loads(path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                continue
-            except ValueError:
-                print(f"issue #{issue} 留言快取損毀，無法更新", file=sys.stderr)
-                continue
-            if isinstance(entries, list):
-                entries.append(dict(author=author, body=body, url=url) if records else body)
-                self._save_cache(path, json.dumps(entries, ensure_ascii=False))
+        path = self._cache_path(self._issue_args(issue))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except ValueError:
+            print(f"issue #{issue} 留言快取損毀，無法更新", file=sys.stderr)
+            return
+        if isinstance(data, dict) and isinstance(data.get("comments"), list):
+            data["comments"].append(dict(author=dict(login=author), body=body, url=url))
+            self._save_cache(path, json.dumps(data, ensure_ascii=False))
 
     def issue_comments(self, issue, fresh=False):
-        args = self._comment_args(issue, False)
-        out = self._gh(*args)[1] if fresh else self._cached(*args, fallback=None)
-        data = _parse_json(out or "[]", "gh issue view")
-        return [str(c) for c in data] if isinstance(data, list) else []
+        return [str(c.get("body") or "") for c in self._issue(issue, fresh)["comments"]]
 
     def issue_comment_records(self, issue):
-        out = self._cached(*self._comment_args(issue, True), fallback=None)
-        data = _parse_json(out or "[]", "gh issue view")
-        return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
+        return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
-                for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+                for c in self._issue(issue)["comments"]]
 
     def _issue_prs(self, issue):
         return [p for p in self._branch_prs(issue) if p.get("number") not in self.ignore_prs]
@@ -568,7 +588,7 @@ class LeadIO:
         head = ["--head", self.branch] if self.branch else []
         args = ("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
                 "--json", "number,state,body,headRefOid,headRefName")
-        out = self._cached(*args, fallback=None) if cached else self._gh(*args)[1]
+        out = self._cached(*args, fallback=None)[0] if cached else self._gh(*args)[1]
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
         hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
         if self.branch:
