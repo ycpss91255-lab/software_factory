@@ -29,3 +29,13 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} --output-indicator-new=+ HEAD", ALLOW)
             self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", ALLOW)
         self.check("git log --grep=--output=/w/ws/.herdr-tracks/x", ALLOW)
+
+    def test_relative_output_resolves_from_git_directory(self):
+        for verb in ("diff", "log", "show"):
+            for command in (
+                f"git -C /w/ws/.herdr-tracks {verb} --output=x HEAD",
+                f"git -C /w/ws/.herdr-tracks {verb} --output x HEAD",
+                f"git -C ../.herdr-tracks {verb} --output=x HEAD",
+                f"sh -c 'git -C /w/ws/.herdr-tracks {verb} --output=x HEAD'",
+            ):
+                self.check(command, DENY, cwd="/w/ws/.box")
