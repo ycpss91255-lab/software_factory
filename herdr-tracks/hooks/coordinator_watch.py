@@ -20,6 +20,7 @@ class Shell:
         start = self.pos
         quote = ""
         nested = []
+        variables = set()
         value = []
         while self.pos < len(self.text):
             ch = self.text[self.pos]
@@ -48,10 +49,14 @@ class Shell:
                     self.pos = end + 1
                 value.append("$()")
             else:
+                if ch == "$" and quote != "'":
+                    variable = re.compile(r"\{?([a-zA-Z_]\w*)").match(self.text, self.pos)
+                    if variable:
+                        variables.add(variable[1])
                 value.append(ch)
         if quote:
             raise ValueError(self.text[start:])
-        return self.text[start:self.pos], "".join(value), nested
+        return self.text[start:self.pos], "".join(value), nested, variables
 
     def tokens(self, end=""):
         items = []
@@ -86,7 +91,7 @@ class Shell:
             elif op in ("<<", "<<-"):
                 while self.text[self.pos:self.pos+1] in (" ", "\t"):
                     self.pos += 1
-                raw, delimiter, _ = self.word()
+                raw, delimiter, _, _ = self.word()
                 if not raw:
                     raise ValueError(op)
                 documents.append((len(items), delimiter, op == "<<-"))
@@ -161,7 +166,8 @@ def simple(tokens, background, finite):
     args = []
     scripts = []
     redirect = ""
-    for raw, value, nested in tokens:
+    varies = False
+    for raw, value, nested, *expansions in tokens:
         for group in nested:
             variable = finite
             if raw == "compound":
@@ -187,6 +193,8 @@ def simple(tokens, background, finite):
             redirect = raw
         elif raw not in ("(", "compound"):
             args.append(value)
+            if expansions and finite in expansions[0]:
+                varies = True
     if not args:
         return
     args, background = unwrap(args, background)
@@ -219,7 +227,6 @@ def simple(tokens, background, finite):
             query = name in ("curl", "wget", "cat", "grep", "stat") or (
                 name == "gh" and any(a in ("api", "view", "list", "status", "checks") for a in args)
             )
-            varies = re.search(r"\$\{?" + re.escape(finite) + r"\b", " ".join(args))
             if name in ("sleep", "wait") or (query and not varies):
                 return "for … " + name
 
