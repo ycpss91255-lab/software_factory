@@ -118,6 +118,24 @@ class CodexHookTrustHintTest(WsCase):
         self.assertRegex(last, r"(?i)trust|信任")
         self.assertRegex(last, r"(?i)dispatch|派工")
 
+    def test_only_trust_still_reports_untrusted_installed_hooks(self):
+        self.apply()
+        self.assertTrue(os.path.isfile(self.hooks))
+        for trusted in (False, True):
+            with self.subTest(trusted=trusted):
+                if trusted:
+                    trust_codex_hooks(self.home, self.ws)
+                result = subprocess.run(
+                    [sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home,
+                     "--only", "trust", "--apply", "--yes"],
+                    env=self.env, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if trusted:
+                    self.assertNotIn(self.command, result.stdout)
+                else:
+                    self.assert_last_line_asks_for_trust(result.stdout)
+
     def install_previous_hooks_trusted_by_the_user(self):
         self.apply()
         with open(self.hooks, encoding="utf-8") as f:
