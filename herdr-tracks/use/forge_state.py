@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -9,6 +10,9 @@ import report  # noqa: E402
 
 READ_VERBS = (("issue", "view"), ("pr", "view"), ("issue", "list"))
 FINISHED_PR = ("MERGED", "CLOSED")
+LEAD_MESSAGE = re.compile(
+    r"lead 訊息（\d{4}-\d{2}-\d{2}）：([\w-]+)\n\n收件者：[^\n]+（session message 只帶本留言連結）\n\n(?=\S)"
+)
 
 
 class ForgeWriteRefused(RuntimeError):
@@ -28,15 +32,24 @@ def _final_handoff(block, issue):
 
 def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_branch=None):
     trusted = set(trusted or ())
-    final, url, latest = None, None, None
+    final, url = None, None
+    candidates = ()
     for c in snapshot.get("comments") or []:
         author = ((c.get("author") or {}).get("login")) if isinstance(c, dict) else None
         if author not in trusted:
             continue
-        b = handoff.parse(c.get("body") or "")
+        body = c.get("body") or ""
+        message = LEAD_MESSAGE.match(body)
+        if message:
+            if message[1] in report.ESCALATION_LABELS and report.comment_issue(c.get("url")) == issue:
+                candidates = (message[1],)
+                url = c["url"]
+            continue
+        b = handoff.parse(body)
         if not b or handoff.validate(b) or b.get("issue") != issue:
             continue
-        latest = b
+        blocked_report = b["phase"] == "report" and b["status"] == "blocked" and b["role"] == "supervisor"
+        candidates = report.ESCALATION_LABELS if blocked_report else ()
         url = c.get("url") or url
         if _final_handoff(b, issue):
             final = (b, c.get("url"), _posted_at(c))
@@ -62,11 +75,11 @@ def classify(snapshot, issue, trusted, pr_state=None, pr_head=None, current_bran
         if ps in FINISHED_PR:
             out["kind"] = "done"
             return out
-    if not latest or latest["phase"] != "report" or latest["status"] != "blocked" or latest["role"] != "supervisor":
+    if not candidates:
         return out
     out["handoff_url"] = url
     names = [report.canonical_label(str((x or {}).get("name") or "")) for x in snapshot.get("labels") or []]
-    for label in report.ESCALATION_LABELS:
+    for label in candidates:
         if label in names:
             out["kind"] = label
             break
