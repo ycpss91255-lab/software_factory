@@ -1119,6 +1119,7 @@ class Runner:
                 if not status:
                     round_restart.update_state(self.box, self.n, writer_clean_cycle=cycle)
                     return True
+                os.makedirs(self.box, exist_ok=True)
                 folder = Path(tempfile.mkdtemp(prefix=f"i{self.n}-builder-", dir=self.box))
             staged = folder / "index.patch"
             work = folder / "work.patch"
@@ -1172,8 +1173,7 @@ class Runner:
 
     def _writers(self, cycle=1, feedback=None):
         saved = round_restart.read_state(self.box, self.n).get("writer_backup")
-        backup = saved or feedback
-        if backup and (self._merge_blocks_writer() or not self._writer_backup(cycle)):
+        if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
         if saved and saved["phase"] == "restoring":
             self.retire_writers(cycle)
@@ -1182,7 +1182,7 @@ class Runner:
         self.finish_reviewers()
         prev = None
         for st in self.writer_steps(cycle):
-            if backup and self._merge_blocks_writer():
+            if self._merge_blocks_writer():
                 return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
@@ -1192,7 +1192,7 @@ class Runner:
                            "unrecoverable")
                 return
             prev = st["name"]
-        if backup and (self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True)):
+        if self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True):
             return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
