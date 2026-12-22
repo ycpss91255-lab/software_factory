@@ -48,6 +48,8 @@ name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 cla
 # extra_packages = []                 # 外包一層時額外安裝的套件名稱（不含 docker、ssh）
 
 [merge]
+# queue_runs_tests 只接受布林值，預設為 false。設為 true 且目標分支有 merge queue 時，會略過落後檢查。
+# 僅在佇列確實對合併結果執行完整測試時啟用，否則落後的 PR 可能在合併結果未經測試時就合入。
 queue_runs_tests = false
 
 [forge]
