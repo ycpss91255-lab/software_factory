@@ -10,6 +10,20 @@ EMPTY = "    def test_path(self):\n        pass\n"
 class ShadowedAssertions(unittest.TestCase):
     check = base.DecisionChecks.check
 
+    def test_assertions_stay_in_the_original_class_method(self):
+        assertion = "        self.assertEqual(1, 1)\n"
+        first = base.OLD + "\nclass A(unittest.TestCase):\n    def test_x(self):\n"
+        second = "\nclass B(unittest.TestCase):\n    def test_x(self):\n"
+        empty = "        pass\n"
+        before = first + assertion + second + empty
+        for case, after in (
+            ("class", first + empty + second + assertion),
+            ("module", first + empty + second + empty + "\ndef test_x(self):\n" + assertion),
+        ):
+            with self.subTest(case=case):
+                self.assertTrue(execute(after).wasSuccessful())
+                self.check("strengthen_tests", {base.FILE: before}, {base.FILE: after}, EVIDENCE, False)
+
     def test_redefinition_that_discards_assertions_is_denied(self):
         for case, extra, allowed in (
             ("separate", "\nclass More(unittest.TestCase):\n" + EMPTY, True),
