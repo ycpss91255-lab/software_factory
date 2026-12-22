@@ -7,6 +7,12 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def test_uncovered_network_command_is_blocked_with_reason(self):
+        result = self.guard("curl https://example.invalid")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertTrue(result.stderr.strip())
+        self.assertNotIn("ask", result.stdout)
+
     def guard(self, command, role="builder", repo=None):
         root = Path(__file__).resolve().parents[1]
         env = {"HERDR_TRACKS_AGENT": "1", "HERDR_TRACKS_WORKTREE": str(root.parent),
