@@ -85,8 +85,8 @@ def respond(decision, reason):
     }}, ensure_ascii=False))
 
 
-def resolve_missing(path, active):
-    current = Path(path.anchor)
+def resolve_missing(path, active, require_dir=False):
+    current = Path(os.path.realpath(path.anchor, strict=True))
     for index, part in enumerate(path.parts[1:], 1):
         if part == "..":
             current = current.parent
@@ -99,9 +99,10 @@ def resolve_missing(path, active):
         if stat.S_ISLNK(mode):
             if current in active:
                 raise RuntimeError("symlink loop")
-            target = current.parent / current.readlink()
-            current = resolve_missing(target, active | {current})
-        if index < len(path.parts) - 1:
+            content = os.readlink(current)
+            target = current.parent / content
+            current = resolve_missing(target, active | {current}, os.path.basename(content) in ("", "."))
+        if require_dir or index < len(path.parts) - 1:
             try:
                 mode = current.stat().st_mode
             except FileNotFoundError:
@@ -112,6 +113,8 @@ def resolve_missing(path, active):
 
 
 def resolve_path(path):
+    if os.name == "posix" and sys.version_info < (3, 14):
+        return resolve_missing(path, set())
     if hasattr(os.path, "ALLOW_MISSING"):
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))
     try:
