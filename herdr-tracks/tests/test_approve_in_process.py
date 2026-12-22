@@ -1,12 +1,16 @@
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import _paths
 import lead_run
 import test_lead_run as tlr
 from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
+from test_session_message import BASE_CFG
 from test_tester_approvals import RUN_SCREEN
 
 
@@ -49,7 +53,7 @@ class Screens(tlr.FakeHerdr):
         return super().__call__(argv)
 
 
-class ApprovalTest(unittest.TestCase):
+class ApprovalCase(unittest.TestCase):
     def scenario(self, prompts, changed=None):
         self.screen = Screens(prompts, changed)
         tmp = _paths.tmpdir()
@@ -57,13 +61,38 @@ class ApprovalTest(unittest.TestCase):
         resolved = dict(tlr.RESOLVED, roles=dict(tlr.RESOLVED["roles"], review="codex"))
         return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, resolved=resolved)[0]
 
-    def completed(self, runner):
-        try:
-            result = runner.verify(7)
-        except lead_run.Waiting as wait:
-            self.fail(f"核准流程中斷：{wait.reason}")
-        self.assertEqual(result.get("review"), "pass", result)
+    def cli(self, runner):
+        cfg = Path(runner.cwd, "c.toml")
+        cfg.write_text(BASE_CFG % '[workspace]\ndefault_branch="agent"\n')
+        tlr.complete_marker(runner.ws)
 
+        def run_review(issue, lead_io, *args, **kwargs):
+            return dict(lead_io.verify(issue), status="done")
+
+        out = io.StringIO()
+        with mock.patch.object(lead_run, "src_trust_block", return_value=None), \
+                mock.patch.object(lead_run, "Runner", return_value=runner), \
+                mock.patch.object(lead_run.lead, "run_issue_safe", run_review), redirect_stdout(out):
+            rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
+                                "--ws", runner.ws, "--cwd", runner.cwd],
+                               run=lambda *a, **k: (0, "agent", ""))
+        return rc, json.loads(out.getvalue())
+
+    def completed(self, runner):
+        rc, result = self.cli(runner)
+        self.assertEqual(rc, 0, result)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["review"], "pass")
+
+    def blocked(self, runner):
+        rc, result = self.cli(runner)
+        self.assertEqual(rc, 4, result)
+        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["reason"], "blocked")
+        return result["detail"]
+
+
+class ApprovalTest(ApprovalCase):
     def test_two_prompts_finish_and_log_in_one_run(self):
         commands = ["git status", "git diff"]
         self.completed(self.scenario({"builder": commands.copy()}))
@@ -78,9 +107,7 @@ class ApprovalTest(unittest.TestCase):
                              ("git status", None)):
             with self.subTest(cmd=cmd):
                 runner = self.scenario({"builder": ["git status", cmd]}, changed)
-                with self.assertRaises(lead_run.Waiting) as stop:
-                    runner.verify(7)
-                self.assertEqual(stop.exception.reason, "blocked")
+                self.blocked(runner)
                 expected = [("i7-codex-builder", "y")]
                 if cmd.startswith("git push"):
                     self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
@@ -106,24 +133,18 @@ class ClaudeScreens(Screens):
         return rc, json.dumps(dict(json.loads(out), screen=screen))
 
 
-class BoundaryTest(unittest.TestCase):
-    scenario = ApprovalTest.scenario
-
+class BoundaryTest(ApprovalCase):
     def test_allowed_reviewer_is_approved_while_the_denied_one_stops_the_run(self):
         runner = self.scenario({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]})
-        with self.assertRaises(lead_run.Waiting) as stop:
-            runner.verify(7)
-        self.assertEqual(stop.exception.reason, "blocked")
-        self.assertIn("git push origin HEAD", stop.exception.detail)
+        detail = self.blocked(runner)
+        self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
     def test_prompt_needing_escalation_after_an_allowed_one_gets_no_key(self):
         runner = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
-        with self.assertRaises(lead_run.Waiting) as stop:
-            runner.verify(7)
-        self.assertEqual(stop.exception.reason, "blocked")
+        detail = self.blocked(runner)
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
-        self.assertIn("sudo ls", stop.exception.detail)
+        self.assertIn("sudo ls", detail)
 
     def test_command_denied_only_by_the_custom_policy_is_not_approved(self):
         tmp = _paths.tmpdir()
@@ -131,10 +152,8 @@ class BoundaryTest(unittest.TestCase):
         write_custom_policy(policy_file)
         self.screen = Screens({"builder": ["git diff"] + ["git status"] * 5})
         runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, policy_file=policy_file)[0]
-        with self.assertRaises(lead_run.Waiting) as stop:
-            runner.verify(7)
-        self.assertEqual(stop.exception.reason, "blocked")
-        self.assertIn("$ git status", stop.exception.detail)
+        detail = self.blocked(runner)
+        self.assertIn("$ git status", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
 
     def test_claude_reviewer_is_approved_once_with_its_own_key_and_logged_as_reviewer(self):
@@ -142,7 +161,7 @@ class BoundaryTest(unittest.TestCase):
         path = str(Path(tmp, "p_ws", "src", "README.md"))
         self.screen = ClaudeScreens({"review-spec": [path]})
         runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen)[0]
-        ApprovalTest.completed(self, runner)
+        self.completed(runner)
         self.assertEqual(self.screen.keys, [("i7-claude-review-spec", "4")])
         entries = [json.loads(line) for line in Path(tmp, "box", "approvals-7.jsonl").read_text().splitlines()]
         self.assertEqual([(e["action"], e["role"], e["type"]) for e in entries],
