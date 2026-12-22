@@ -141,6 +141,34 @@ class ForgeReads(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(self.connect(box).issue_body(793), "old-body")
 
+    def connect_with_bad_author(self, box=None):
+        def forge(cmd, env=None, stdin=None):
+            rc, out = self.run_gh(cmd, env, stdin)
+            if rc or cmd[1:3] != ["issue", "view"]:
+                return rc, out
+            data = json.loads(out)
+            data["comments"][0]["author"] = "owner"
+            return 0, json.dumps(data)
+        return lead_io.LeadIO("org/repo", "lead", run=forge, box=box)
+
+    def test_invalid_author_requires_new_read(self):
+        client = self.connect_with_bad_author()
+        with self.assertRaises((lead_io.GhError, AttributeError)):
+            client.issue_comment_records(793)
+        with contextlib.suppress(lead_io.GhError):
+            client.issue_body(793)
+        self.assertEqual(self.views, ["793", "793"])
+
+    def test_invalid_author_preserves_last_offline_copy(self):
+        box = self.box()
+        self.assertEqual(self.connect(box).issue_body(793), "old-body")
+        self.issues["793"]["body"] = "invalid-copy"
+        with self.assertRaises((lead_io.GhError, AttributeError)):
+            self.connect_with_bad_author(box).issue_comment_records(793)
+        self.fault = "HTTP 502"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.connect(box).issue_body(793), "old-body")
+
     def test_comment_records_share_issue_read(self):
         for box in (None, self.box()):
             with self.subTest(box=bool(box)):
