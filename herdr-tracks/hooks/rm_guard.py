@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shlex
 import stat
@@ -47,6 +48,10 @@ def respond(decision, reason):
     }}, ensure_ascii=False))
 
 
+def resolve_path(path):
+    return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))
+
+
 def evaluate(data):
     if data.get("tool_name") != "Bash":
         return
@@ -56,21 +61,27 @@ def evaluate(data):
     cwd = Path(data.get("cwd", Path.cwd()))
     if not cwd.is_absolute():
         return
+    uncertain = False
     for name in paths:
         target = cwd / name
-        entry = target.parent.resolve(strict=True) / target.name
-        root = tree_root(entry) or tree_root(target.resolve(strict=True))
+        try:
+            entry = resolve_path(target.parent) / target.name
+            root = tree_root(entry) or tree_root(resolve_path(target))
+        except (OSError, RuntimeError):
+            uncertain = True
+            continue
         if root:
             respond("ask", f"rm 目標 {name} 位於或指向 Git 工作樹 {root}")
             return
-    respond("allow", "所有 rm 目標都在 Git 工作樹外")
+    if not uncertain:
+        respond("allow", "所有 rm 目標都在 Git 工作樹外")
 
 
 def guard(data=None):
     try:
         evaluate(json.load(sys.stdin) if data is None else data)
     except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError):
-        respond("ask", "無法確認 rm 目標是否位於 Git 工作樹內")
+        return
 
 
 if __name__ == "__main__":
