@@ -86,3 +86,26 @@ class RemoteRedTest(unittest.TestCase):
         self.assertIn(f"received {TEST} print('draft-814')", result.stdout)
         self.assertEqual(result.returncode, 17, result.stdout)
         self.assertEqual(self.repo.state(), before)
+
+    def test_draft_rejects_unsafe_or_incomplete_requests_before_execution(self):
+        self.runner.write_text(f"from pathlib import Path\nPath({str(self.log)!r}).touch()\n")
+        body = f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
+        self.repo.write(TEST, body, self.repo.wt)
+        self.repo.write("test_outside.py", body, self.repo.root)
+        for path, command in (
+            ("../test_outside.py", self.command),
+            (TEST, [*self.command, ";", "echo", "unexpected"]),
+            (TEST, []),
+        ):
+            with self.subTest(path=path, command=command):
+                self.configure(command)
+                result = self.draft(path)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.log.exists(), result.stdout)
+                self.assertFalse(self.local.exists(), result.stdout)
+
+    def test_replay_incomplete_runner_never_falls_back_to_local(self):
+        self.config.write_text("[test]\n")
+        result = self.replay()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.local.exists(), result.stdout)
