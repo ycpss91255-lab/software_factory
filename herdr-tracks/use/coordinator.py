@@ -949,6 +949,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if not a.stuck:
             ap.error("watch --all 需要 --stuck")
         return watch_all(a, run or _herdr_run, now, git, forge, readers)
+    if a.cmd == "watch":
+        import expand
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
         warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
@@ -1080,6 +1084,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
             return 1
         rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
