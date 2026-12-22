@@ -398,3 +398,17 @@ class OfflineLead(unittest.TestCase):
         except lead_io.GhError as exc:
             self.fail(f"離線重跑中止：{exc}")
         self.assertTrue("本機目標-788" in review and "首次補充-788" in review, "離線重跑缺少上次需求")
+
+    def test_later_rounds_refresh_supplements(self):
+        runner, forge = self.context_runner()
+        runner.build_task()
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        first = runner.review_task("spec", 12)
+        forge.records.append(dict(author="adm", body="後續補充-788"))
+        self.assertNotIn("後續補充-788", first)
+        fix = runner.build_task("請修正")
+        self.assertTrue("後續補充-788" in fix, "退回修正缺少可信補充")
+        forge.records.append(dict(author="adm", body="再次補充-788"))
+        runner.ctx.update(round=2, head="b" * 40)
+        second = runner.review_task("spec", 12)
+        self.assertTrue("後續補充-788" in second and "再次補充-788" in second, "第 2 輪審查缺少可信補充")
