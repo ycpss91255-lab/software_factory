@@ -64,6 +64,16 @@ class SectionGapTest(CheckCommentCase):
         self.assertEqual(self.check("## 阻擋\n- 未驗證：可能缺檔 demo.py:7" + output), [])
         self.assertTrue(self.check("## 阻擋\n- 可能缺檔 demo.py:7" + output))
 
+    def test_non_list_content_beside_valid_items_rejected(self):
+        self.assertEqual(self.check("## 決定說明\n退回的背景"), [])
+        self.assertEqual(self.check("## 決定\n- 退回 demo.py:7\n### 說明\n- 補充 demo.py:8"), [])
+        for body in ("## 阻擋\n- 缺測試 demo.py:7\n\n> 另缺文件 demo.py:8",
+                     "## 決定\n- 退回 demo.py:7\n### 說明\n補充 demo.py:8",
+                     "## 決定\n~~~\n$ echo ok\nok\n~~~",
+                     "## 決定\n| 退回 | demo.py:7 |"):
+            with self.subTest(body=body):
+                self.assertRegex("\n".join(self.check(body)), r"清單|列表|[-*+] ")
+
 
 class DecideSpeculationTest(unittest.TestCase):
     def test_decide_rejects_speculation_despite_locatable_basis(self):
