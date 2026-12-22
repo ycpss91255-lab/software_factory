@@ -153,3 +153,22 @@ class RemoteRedTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.log.exists(), result.stdout)
                 self.assertFalse(self.local.exists(), result.stdout)
+
+    def test_draft_rejects_disguised_escapes_and_missing_command(self):
+        self.runner.write_text(f"from pathlib import Path\nPath({str(self.log)!r}).touch()\n")
+        body = f"from pathlib import Path\nPath({str(self.local)!r}).touch()\n"
+        outside = self.runner.with_name("test_outside.py")
+        outside.write_text(body)
+        chained = "tests/test_calc.py;id"
+        for path in (TEST, chained):
+            self.repo.write(path, body, self.repo.wt)
+        link = "tests/test_link.py"
+        Path(self.repo.wt, link).symlink_to(outside)
+        valid = self.config.read_text()
+        for path, config in ((str(outside), valid), (link, valid), (chained, valid), (TEST, "[test]\n")):
+            with self.subTest(path=path, config=config):
+                self.config.write_text(config)
+                result = self.draft(path)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.log.exists(), result.stdout)
+                self.assertFalse(self.local.exists(), result.stdout)
