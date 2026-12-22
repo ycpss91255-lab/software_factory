@@ -138,3 +138,21 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(101, forge=forge), "")
         newer = post(12, "report", "blocked")
         self.assertIn(newer, self.poll(102, forge=forge))
+
+    def test_issue_pause_preserves_new_report_until_resume(self):
+        queue = os.path.join(self.ws, "state.queue.json")
+        issue = {"status": "running", "slug": "demo"}
+
+        def save():
+            with open(queue, "w", encoding="utf-8") as stream:
+                json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+        issue["pause"] = {"reason": "先核對用量", "basis": "#863"}
+        save()
+        url = "https://example.invalid/o/r/issues/7#issuecomment-20"
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        self.assertEqual(self.poll(100), "")
+        del issue["pause"]
+        save()
+        self.assertIn(url, self.poll(101))
+        self.assertEqual(self.poll(102), "")
