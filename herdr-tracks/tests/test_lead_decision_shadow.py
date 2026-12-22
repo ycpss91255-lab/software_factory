@@ -10,6 +10,16 @@ EMPTY = "    def test_path(self):\n        pass\n"
 class ShadowedAssertions(unittest.TestCase):
     check = base.DecisionChecks.check
 
+    def test_removing_aliased_assertion_is_denied(self):
+        before = base.OLD.replace("        pass\n", """        value = True
+        check = self.assertTrue
+        check(value)
+""")
+        after = before.replace("        check(value)\n", "")
+        for source in (before, after):
+            self.assertTrue(execute(source).wasSuccessful())
+        self.check("strengthen_tests", {base.FILE: before}, {base.FILE: after}, EVIDENCE, False)
+
     def test_moving_skip_between_classes_is_denied(self):
         def source(skipped):
             code = base.OLD
