@@ -731,9 +731,10 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
                 return "deny", why
     htoks = _canon_tokens(body)
     if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
-        if ctx.get("repo_commands_blocked") or not _repo_command(seg, ctx, cwd):
+        command = re.sub(r"[ \t]+2>&1\Z", "", seg)
+        if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
             return "deny", "node 只允許庫內測試檔，Git 查詢與擷取只允許已設定的遠端名稱和指定選項"
-    if re.match(r"^git\s+remote\b", body) and not re.fullmatch(r"git\s+remote\s+-v", body):
+    if re.match(r"^git\s+remote\b", body) and not re.fullmatch(r"git\s+remote\s+-v(?:[ \t]+2>&1)?", body):
         return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
