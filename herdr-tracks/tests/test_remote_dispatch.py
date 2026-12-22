@@ -51,3 +51,11 @@ class RemoteDispatchTest(test_expand.Env):
         self.assertEqual([d["issue"] for d in summary["deferred"]], [1])
         for name in ("build-a", "build-b"):
             self.assertIn(name, summary["deferred"][0]["reason"])
+
+    def test_dispatch_passes_only_available_alias(self):
+        self.available = 1
+        summary = self.check_output(self.batch("1:a"))
+        self.assertEqual(summary["dispatched"], [1])
+        row = coordinator.StatusTable.load(self.state).rows[1]
+        self.assertIn("build-b", row.values())
+        self.assertIn("build-b", self.briefs[0])
