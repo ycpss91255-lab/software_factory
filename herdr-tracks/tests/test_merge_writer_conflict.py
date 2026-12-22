@@ -1,0 +1,72 @@
+import unittest
+
+from test_merge_base import BLD, BLD_EMAIL, Repo, commit_tdd
+
+
+class WriterConflictTest(Repo):
+    path = "tests/test_shared.py"
+    common = "def test_common():\n    assert 1 == 1\n"
+    ours = "\ndef test_feature():\n    assert 2 == 2\n"
+    theirs = "\ndef test_base():\n    assert 3 == 3\n"
+
+    def start(self, message, base):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write('test_writer = "tw-acct"\n')
+        self.advance_base(self.path, self.common)
+        self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
+        self.put(self.wt, self.path, self.common + self.ours)
+        self.commit(self.wt, message)
+        self.advance_base(self.path, base)
+        self.before = self.head()
+        self.target = self.git(self.wt, "rev-parse", "origin/agent")
+
+    def expect(self, code, state):
+        rc, res, text = self.main()
+        self.assertEqual((rc, res.get("status")), (code, state), text)
+        return res
+
+    def as_writer(self):
+        commit_tdd.write_record(self.ws, 582, "tw-acct", "tw-acct", "77+tw-acct@users.noreply.github.com",
+                                self.cfg, role="test_writer", base="agent")
+
+    def as_builder(self):
+        commit_tdd.write_record(self.ws, 582, BLD, BLD, BLD_EMAIL, self.cfg, role="builder", base="agent")
+
+    def stage(self, content):
+        self.put(self.wt, self.path, content)
+        self.git(self.wt, "add", self.path)
+
+    def check_flow(self, message):
+        self.start(message, self.common + self.theirs)
+        self.assertEqual(self.expect(3, "red_conflict")["files"], [self.path])
+        both = self.common + self.ours + self.theirs
+        self.stage(both)
+        self.expect(2, "refused")
+        self.assertEqual(self.head(), self.before)
+        self.as_writer()
+        self.expect(0, "resolved")
+        self.as_builder()
+        self.stage(both + "\ndef test_extra():\n    assert True\n")
+        self.expect(2, "refused")
+        self.assertEqual(self.head(), self.before)
+        self.stage(both)
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), both.strip())
+
+    def test_premise_conflict_is_resolved_by_the_writer_and_finished_by_the_builder(self):
+        self.check_flow("test(x): premise — 調整前提（#582）\n\n原因：更新資料")
+
+    def test_existing_test_conflict_is_resolved_by_the_writer_and_finished_by_the_builder(self):
+        self.check_flow("chore: 同步資料（#582）")
+
+    def test_clean_base_edit_of_a_premise_test_still_merges(self):
+        self.common = "import sys\n" + "\n" * 6 + self.common
+        base = self.common.replace("import sys", "import os")
+        self.start("test(x): premise — 調整前提（#582）\n\n原因：更新資料", base)
+        self.expect(0, "merged")
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), (base + self.ours).strip())
+
+
+if __name__ == "__main__":
+    unittest.main()
