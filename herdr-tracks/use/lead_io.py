@@ -203,11 +203,19 @@ class LeadIO:
             self._sleep(delay)
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
-    def _gh(self, *args, check=True, stdin=None):
+    def _gh(self, *args, check=True, stdin=None, author=None):
         kw = {"stdin": stdin} if stdin is not None else {}
-        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
+        if author and author != self.gh_user:
+            rc, token = self._run(["gh", "auth", "token", "--user", author], None)
+            if rc or not token.strip():
+                raise AccountError("取不到交接角色的 GitHub 憑證")
+            token = token.strip()
+        else:
+            token = self._auth_env()["GH_TOKEN"]
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
         if check and rc != 0:
-            raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
+            detail = self._brief(out.replace(token, "<REDACTED>"))
+            raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
         return rc, out
 
     def git_identity(self, login):
@@ -275,12 +283,14 @@ class LeadIO:
     def _comment(self, kind, n, body):
         return self._record(kind, n, body)
 
-    def worker_record(self, issue, pr, body, head):
-        return self._record("review" if head else "pr" if pr else "issue", pr or issue, body, head, issue)
+    def worker_record(self, issue, pr, body, head, author=None, source=None):
+        action = "review" if head else "pr" if pr else "issue"
+        key = hashlib.sha256(json.dumps([issue, pr, action, author, source]).encode()).hexdigest() if source else None
+        return self._record(action, pr or issue, body, head, issue, author, key)
 
-    def _record(self, action, n, body, head=None, issue=None):
+    def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
         item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
-                    key=hashlib.sha256(json.dumps([action, n, body, head]).encode()).hexdigest())
+                    author=author, key=key or uuid.uuid4().hex)
         if not self.box:
             return self._deliver(item, False)
         return self.flush(item)
@@ -357,8 +367,10 @@ class LeadIO:
         if kind == "review":
             if self._pr_view(n).get("headRefOid") != row["head"]:
                 raise StaleVerificationError(f"PR #{n} 審查對象已變更")
-            return self._gh("pr", "review", str(n), "-R", self.repo, "--comment", "--body-file", "-", stdin=body)[1]
-        _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body)
+            return self._gh("pr", "review", str(n), "-R", self.repo, "--comment", "--body-file", "-",
+                            stdin=body, author=row.get("author"))[1]
+        _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body,
+                          author=row.get("author"))
         return out.strip().splitlines()[-1] if out.strip() else ""
 
     def add_label(self, issue, label):

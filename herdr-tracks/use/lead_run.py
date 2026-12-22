@@ -604,7 +604,7 @@ class Runner:
                 head = self.ctx.get("head")
                 if review and not head:
                     head = (handoff.parse(body) or {}).get("head_sha")
-                self.io.worker_record(self.n, pr, body, head if review else None)
+                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
             return result
         if rc == 3:
             scr = data.get("screen", "")
