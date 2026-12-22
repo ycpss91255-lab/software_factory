@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -14,11 +15,6 @@ from test_session_message import BASE_CFG
 from test_tester_approvals import RUN_SCREEN
 
 
-def setUpModule():
-    from init_helpers import fake_gh_login
-    fake_gh_login()
-
-
 class Screens(tlr.FakeHerdr):
     def __init__(self, prompts, changed=None):
         super().__init__()
@@ -26,6 +22,8 @@ class Screens(tlr.FakeHerdr):
         self.changed = changed
         self.keys = []
         self.polls = 0
+        self.final_head = "a" * 40
+        self.built = self.reviewed = False
 
     def drive(self, argv):
         self.polls += 1
@@ -40,8 +38,58 @@ class Screens(tlr.FakeHerdr):
             agent = next(a for a in self.agents if a["name"] == name)
             agent["screen"] = self.changed if self.changed and not self.prompts[role] else screen
             return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
-        result = tlr.GOOD_BUILD if role == "builder" else tlr.finding(role.removeprefix("review-"))
+        if role == "builder":
+            self.built = True
+            result = tlr.GOOD_BUILD
+        elif role == "review-final":
+            self.reviewed = True
+            result = dict(verdict="pass", summary="通過", fixes=[])
+        else:
+            result = tlr.finding(role.removeprefix("review-"))
         return 0, json.dumps(tlr.ok(result)[1])
+
+    def gh(self, args, env):
+        cmd = args[:2]
+        if cmd == ["auth", "token"]:
+            return args[-1]
+        if cmd == ["api", "user"]:
+            return env["GH_TOKEN"]
+        if cmd == ["issue", "view"]:
+            return json.dumps(dict(body=tlr.GOOD_ISSUE, labels=[], comments=[], state="CLOSED" if self.reviewed else "OPEN"))
+        if cmd == ["issue", "comment"]:
+            return "https://github.com/o/r/issues/7#issuecomment-123"
+        if cmd in (["issue", "edit"], ["pr", "diff"]):
+            return ""
+        if "--slurp" in args:
+            return json.dumps([[dict(context="full-suite", state="success", creator=dict(login="fin"),
+                                     description="test --all (exit 0) tests=8")]])
+        head = "a" * 40
+        pr = dict(tlr.SNAP, number=12, headRefOid=head, headRefName="feat/7-demo",
+                  baseRefName="agent", state="OPEN")
+        if cmd == ["pr", "list"]:
+            return json.dumps([pr] if self.built else [])
+        if cmd == ["pr", "view"]:
+            if self.reviewed:
+                block = dict(phase="review", role="reviewer", issue=7, pr=12, head_sha=self.final_head,
+                             status="ok", decisions=[], blockers=[], next="合併", task_hash="abcdef0123456789")
+                pr["comments"] = [dict(author=dict(login="fin"), body="```json\n" + json.dumps(block) + "\n```")]
+                pr["state"] = "MERGED"
+            return json.dumps(pr)
+        raise AssertionError(args)
+
+    def run(self, argv, **kw):
+        rc = 0
+        if argv[0] == "gh":
+            out = self.gh(argv[1:], kw.get("env"))
+        elif argv[0] == "herdr":
+            rc, out = self(argv[1:])
+        elif "--task-file" in argv:
+            rc, out = self.drive(argv)
+        elif any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py")) for arg in argv):
+            out = ""
+        else:
+            raise AssertionError(argv[:3])
+        return subprocess.CompletedProcess(argv, rc, out, "")
 
     def __call__(self, argv):
         if argv[:2] in (["pane", "read"], ["pane", "send-keys"]):
@@ -58,34 +106,33 @@ class ApprovalCase(unittest.TestCase):
         self.screen = Screens(prompts, changed)
         tmp = _paths.tmpdir()
         self.audit = Path(tmp, "box", "approvals-7.jsonl")
-        resolved = dict(tlr.RESOLVED, roles=dict(tlr.RESOLVED["roles"], review="codex"))
-        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, resolved=resolved)[0]
+        return tmp
 
-    def cli(self, runner):
-        cfg = Path(runner.cwd, "c.toml")
-        cfg.write_text(BASE_CFG % '[workspace]\ndefault_branch="agent"\n')
-        tlr.complete_marker(runner.ws)
-
-        def run_review(issue, lead_io, *args, **kwargs):
-            return dict(lead_io.verify(issue), status="done")
-
+    def cli(self, tmp):
+        cfg = Path(tmp, "c.toml")
+        ws = str(Path(tmp, "p_ws"))
+        home = str(Path(tmp, "home"))
+        review = "claude" if isinstance(self.screen, ClaudeScreens) else "codex"
+        config = BASE_CFG % f'code_review="{review}"\n[workspace]\ndefault_branch="agent"\n'
+        if Path(tmp, "custom.toml").exists():
+            config += f'[policy]\nfile="{tmp}/custom.toml"\n'
+        cfg.write_text(config)
+        tlr.complete_marker(ws, home=home)
         out = io.StringIO()
-        with mock.patch.object(lead_run, "src_trust_block", return_value=None), \
-                mock.patch.object(lead_run, "Runner", return_value=runner), \
-                mock.patch.object(lead_run.lead, "run_issue_safe", run_review), redirect_stdout(out):
+        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep"), redirect_stdout(out):
             rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
-                                "--ws", runner.ws, "--cwd", runner.cwd],
-                               run=lambda *a, **k: (0, "agent", ""))
-        return rc, json.loads(out.getvalue())
+                                "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"],
+                               home=home)
+        return rc, json.loads(out.getvalue().splitlines()[0])
 
-    def completed(self, runner):
-        rc, result = self.cli(runner)
+    def completed(self, tmp):
+        rc, result = self.cli(tmp)
         self.assertEqual(rc, 0, result)
         self.assertEqual(result["status"], "done")
-        self.assertEqual(result["review"], "pass")
+        self.assertTrue(self.screen.reviewed)
 
-    def blocked(self, runner):
-        rc, result = self.cli(runner)
+    def blocked(self, tmp):
+        rc, result = self.cli(tmp)
         self.assertEqual(rc, 4, result)
         self.assertEqual(result["status"], "waiting")
         self.assertEqual(result["reason"], "blocked")
@@ -93,6 +140,15 @@ class ApprovalCase(unittest.TestCase):
 
 
 class ApprovalTest(ApprovalCase):
+    def test_final_handoff_for_another_head_prevents_completion(self):
+        tmp = self.scenario({"builder": ["git status", "git diff"]})
+        self.screen.final_head = "b" * 40
+        rc, result = self.cli(tmp)
+        self.assertEqual(rc, 2, result)
+        self.assertEqual(result["status"], "blocked")
+        self.assertTrue(self.screen.reviewed)
+        self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")] * 2)
+
     def test_two_prompts_finish_and_log_in_one_run(self):
         commands = ["git status", "git diff"]
         self.completed(self.scenario({"builder": commands.copy()}))
@@ -106,8 +162,8 @@ class ApprovalTest(ApprovalCase):
                              ("git diff", RUN_SCREEN.format(cmd="git log")),
                              ("git status", None)):
             with self.subTest(cmd=cmd):
-                runner = self.scenario({"builder": ["git status", cmd]}, changed)
-                self.blocked(runner)
+                tmp = self.scenario({"builder": ["git status", cmd]}, changed)
+                self.blocked(tmp)
                 expected = [("i7-codex-builder", "y")]
                 if cmd.startswith("git push"):
                     self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
@@ -135,14 +191,14 @@ class ClaudeScreens(Screens):
 
 class BoundaryTest(ApprovalCase):
     def test_allowed_reviewer_is_approved_while_the_denied_one_stops_the_run(self):
-        runner = self.scenario({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]})
-        detail = self.blocked(runner)
+        tmp = self.scenario({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]})
+        detail = self.blocked(tmp)
         self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
     def test_prompt_needing_escalation_after_an_allowed_one_gets_no_key(self):
-        runner = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
-        detail = self.blocked(runner)
+        tmp = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
+        detail = self.blocked(tmp)
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertIn("sudo ls", detail)
 
@@ -151,8 +207,7 @@ class BoundaryTest(ApprovalCase):
         policy_file = str(Path(tmp, "custom.toml"))
         write_custom_policy(policy_file)
         self.screen = Screens({"builder": ["git diff"] + ["git status"] * 5})
-        runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, policy_file=policy_file)[0]
-        detail = self.blocked(runner)
+        detail = self.blocked(tmp)
         self.assertIn("$ git status", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
 
@@ -160,8 +215,7 @@ class BoundaryTest(ApprovalCase):
         tmp = _paths.tmpdir()
         path = str(Path(tmp, "p_ws", "src", "README.md"))
         self.screen = ClaudeScreens({"review-spec": [path]})
-        runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen)[0]
-        self.completed(runner)
+        self.completed(tmp)
         self.assertEqual(self.screen.keys, [("i7-claude-review-spec", "4")])
         entries = [json.loads(line) for line in Path(tmp, "box", "approvals-7.jsonl").read_text().splitlines()]
         self.assertEqual([(e["action"], e["role"], e["type"]) for e in entries],
@@ -182,8 +236,7 @@ class LatePromptTest(ApprovalCase):
     def late(self, prompts):
         self.screen = LateScreens(prompts)
         tmp = _paths.tmpdir()
-        resolved = dict(tlr.RESOLVED, roles=dict(tlr.RESOLVED["roles"], review="codex"))
-        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, resolved=resolved)[0]
+        return tmp
 
     def test_reviewer_prompt_stuck_after_approval_while_polling_gets_one_key(self):
         detail = self.blocked(self.late({"review-spec": ["git status"] * 10}))
