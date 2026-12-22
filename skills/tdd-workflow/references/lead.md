@@ -1,6 +1,11 @@
 # issue lead（#143）
 
-每個 issue 一個 lead：herdr 裡的長駐 agent `i<n>-claude-lead`，在 `i<n>` tab 內全權負責該 issue 到完成。coordinator（與使用者互動的 main session）只派工與追蹤狀態，不審核內容（#141）。
+每個 issue 在 `i<n>` tab 保留 lead pane。派工後由程式直接執行 `lead_run.py`，等待下層工作、審查、合併與收尾。派工回傳的 lead 名稱沿用原有規則，平常沒有長駐模型（#854）。
+
+1. 在 lead pane 查看進度。coordinator 依[監看指令](coordinator.md#派工與監控)讀取 forge 標籤與交接連結。沒有模型時，以上報留言和標籤為準。
+2. 下層回報 `stalled` 時，程式在同一 pane 執行一次 `claude -p`，提供原因、已記錄決定與檔案位置。結束後重新交派。相同原因再度停下或啟動失敗就上報。登入畫面沿用人工上報流程。
+3. 中斷或重開機後，在工作區根目錄以原派工的設定、issue、slug、路徑與選項重跑同一條 `lead_run.py` 指令。舊隊伍也可直接接續，保留原本的 `.box`。同一 issue 已在執行時，第二次執行回傳 4。
+4. 要對話時，等程式停下或用 Ctrl+C 中斷，在原 lead pane 執行 `claude "請擔任 issue #854 的 lead，先讀取現有進度，等我提問"`，將 854 換成該 issue 編號。退出對話後重跑原指令。
 
 ## 修復派工（#712）
 
