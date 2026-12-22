@@ -199,3 +199,24 @@ class ReadOnlyCommands(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertIn(self.verdict_as("reviewer", command, cwd), (("deny", 2), ("uncovered", 3)))
+
+    def test_node_rejects_other_program_entry_points(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "sample.test.js").touch()
+        (self.root / "app.js").touch()
+        self.assertEqual(self.verdict("node tests/sample.test.js"), ("allow", 0))
+        for command in (
+            "node --experimental-loader=./app.js tests/sample.test.js",
+            "node --env-file=app.env tests/sample.test.js",
+            "node --test --test-global-setup=./app.js tests/sample.test.js",
+            "node --test --test-reporter=./app.js tests/sample.test.js",
+            "node --run build",
+            "node -i",
+            "node <<< 1",
+            "node <<'EOF'\n1\nEOF",
+            "node <(echo 1)",
+            'node "-e" 1',
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
