@@ -147,6 +147,10 @@ echo probe_ok=1
             with self.subTest(title=title):
                 self.assertEqual(self.stop(title)[1], [])
 
+    def test_ready_queue_blocks_coordinator_before_first_state(self):
+        (self.root / "state.json").unlink()
+        self.assert_blocked(self.stop("sf-coordinator")[0])
+
     def test_reused_plan_still_blocks_coordinator(self):
         out, calls = self.stop("sf-coordinator")
         self.assert_blocked(out)
