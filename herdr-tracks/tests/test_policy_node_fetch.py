@@ -168,3 +168,14 @@ class ReadOnlyCommands(unittest.TestCase):
                 command = f"git {action} {option} origin {url}"
                 with self.subTest(command=command):
                     self.assertBlocked(command)
+
+    def test_git_environment_cannot_replace_repo_or_transport(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, check=True)
+        for action in ("fetch", "ls-remote"):
+            with self.subTest(action=action):
+                self.assertEqual(self.verdict(f"git {action} origin"), ("allow", 0))
+            for setting in ("GIT_DIR=../other/.git", "GIT_SSH=./other"):
+                command = f"{setting} git {action} origin"
+                with self.subTest(command=command):
+                    self.assertBlocked(command)
