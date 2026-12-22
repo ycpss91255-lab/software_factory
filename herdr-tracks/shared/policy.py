@@ -645,6 +645,49 @@ def _interactive_git(toks):
     return None
 
 
+def _git_output(pol, role, toks, ctx, cwd):
+    if not toks or os.path.basename(toks[0]) != "git":
+        return None
+    args = iter(toks[1:])
+    verb = next(args, None)
+    while verb == "-C":
+        directory = next(args, "")
+        if directory:
+            if re.search(r"[$`*?\[{]|^~", directory):
+                cwd = None
+            elif os.path.isabs(directory):
+                cwd = directory
+            elif cwd:
+                cwd = os.path.join(cwd, directory)
+        verb = next(args, None)
+    if verb not in ("diff", "log", "show"):
+        return None
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--output":
+            target = next(args, "")
+        elif arg.startswith("--output="):
+            target = arg.partition("=")[2]
+        else:
+            continue
+        if not target or re.search(r"[$`*?\[{]|^~", target):
+            return "deny", "git --output 必須指定明確的寫入路徑"
+        if not os.path.isabs(target):
+            if not cwd:
+                return "deny", "無法判定 git --output 的工作目錄"
+            target = os.path.join(cwd, target)
+        verdict, why = decide_path(pol, target, "write", ctx)
+        if verdict != "allow":
+            return "deny", why
+        if ctx.get("box") and _under(_real(target), _real(ctx["box"])):
+            continue
+        if not any(r["rx"].match("touch x") and (r["roles"] is None or role in r["roles"])
+                   for r in pol["commands"]["allow"]):
+            return "deny", f"角色 {role} 只能將 git --output 寫入 .box"
+    return None
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -690,6 +733,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    output = _git_output(pol, role, htoks, ctx, cwd)
+    if output:
+        return output
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
     interactive = _interactive_git(htoks)
@@ -762,4 +808,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, HERE)
     sys.exit(main())
