@@ -123,6 +123,13 @@ class CodexHookReviewTest(unittest.TestCase):
     def test_hook_menu_blocks_dispatch_without_input(self):
         self.assert_review(self.MENU)
 
+    def test_quoted_review_text_does_not_block_dispatch(self):
+        for quote in ("1 hook needs review before it can run.", "Hooks need review"):
+            with self.subTest(quote=quote):
+                code, result, sent = self.dispatch(f"文件中的提示如下：\n{quote}\n› ")
+                self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                self.assertEqual(code, 5, result)
+
     def test_same_command_delivers_the_task_once_after_the_user_trusts_the_hooks(self):
         self.dispatch(HOOK_REVIEW)
         code, result, sent = self.dispatch("› ")
