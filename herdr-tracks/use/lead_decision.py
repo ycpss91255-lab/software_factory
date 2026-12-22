@@ -62,24 +62,69 @@ def inventory(files, paths):
         bases.update(f"{name}.{case}" for name, target in aliases.items() if target == "unittest"
                      for case in ("TestCase", "IsolatedAsyncioTestCase"))
         for owner, method in discovered(tree, bases):
-            tests[path, owner, method.name] += 1
-        for node in ast.walk(tree):
-            for decorator in getattr(node, "decorator_list", ()):
-                skips[path, node.name, ast.dump(decorator)] += 1
-            if isinstance(node, (ast.Name, ast.Attribute)):
-                name = node.id if isinstance(node, ast.Name) else node.attr
-                original = aliases.get(name, name).split(".")[-1]
-                if original.lower().startswith(("skip", "xfail", "expectedfailure", "__unittest_skip")):
-                    skips[path, ast.dump(node)] += 1
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for item in ast.walk(node):
+            key = path, owner, method.name
+            tests[key] += 1
+            for decorator in method.decorator_list:
+                skips[key, ast.dump(decorator)] += 1
+            for item in ast.walk(method):
                 if isinstance(item, ast.Assert) or (
                     isinstance(item, ast.Call) and
                     getattr(item.func, "attr", getattr(item.func, "id", "")).startswith(("assert", "fail"))
                 ):
-                    assertions[path, node.name, ast.dump(item)] += 1
+                    assertions[key, ast.dump(item)] += 1
     return tests, assertions, skips
+
+
+def fixed_structure(source, methods, classes, imports, bound):
+    tree = ast.parse(source)
+    retained = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not imports[ast.dump(node)]:
+            if getattr(node, "module", None) == "__future__":
+                raise ValueError
+            for item in node.names:
+                name = item.asname or item.name.split(".")[0]
+                if name == "*" or name in bound:
+                    raise ValueError
+                bound.add(name)
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports[ast.dump(node)] -= 1
+        if isinstance(node, ast.ClassDef):
+            if node.name not in classes and node.name in bound:
+                raise ValueError
+            members = []
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test"):
+                    member.body = []
+                    if (node.name, member.name) not in methods:
+                        continue
+                members.append(member)
+            node.body = members
+            if node.name not in classes and not members and not node.decorator_list:
+                if len(node.bases) != 1 or node.keywords:
+                    raise ValueError
+                continue
+        retained.append(node)
+    tree.body = retained
+    return ast.dump(tree)
+
+
+def allowed_edits(before, after, paths, tests):
+    for path in paths:
+        source = before.get(path, b"")
+        tree = ast.parse(source)
+        methods = {(owner, name) for file, owner, name in tests if file == path}
+        imports = Counter(ast.dump(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
+        classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        bound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        bound.update(node.name for node in ast.walk(tree)
+                     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+        bound.update(node.asname or node.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.alias))
+        prior = fixed_structure(source, methods, classes, imports.copy(), set())
+        if prior != fixed_structure(after[path], methods, classes, imports, bound):
+            return False
+    return True
 
 
 def gated(name):
@@ -111,10 +156,11 @@ def evaluate(category, before, after, evidence):
         check("restore", before == after)
         check("no_push", evidence["pushed_uncommitted"] is False and "push" not in writes)
     elif category == "strengthen_tests":
-        check("tests_only", before.keys() <= after.keys() and all(
-            "tests" in Path(p).parts[:-1] and Path(p).match("test_*.py") for p in paths))
         old, asserts, skips = inventory(before, before.keys() & paths)
         new, now, ignored = inventory(after, after.keys() & paths)
+        check("tests_only", before.keys() <= after.keys() and all(
+            "tests" in Path(p).parts[:-1] and Path(p).match("test_*.py") for p in paths)
+            and allowed_edits(before, after, paths, old))
         check("test_count", new and old <= new, f"（{old.total()} → {new.total()}）")
         check("assertions", asserts <= now, f"（{asserts.total()} → {now.total()}）")
         check("skip", ignored <= skips)
