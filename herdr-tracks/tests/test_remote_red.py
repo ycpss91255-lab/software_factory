@@ -58,3 +58,11 @@ class RemoteRedTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(self.log.exists(), result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), [f"{TEST} red", f"{TEST} green"])
+
+    def test_replay_connection_failure_is_not_red(self):
+        result = self.replay(offline=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertTrue(self.log.exists(), result.stdout)
+        self.assertIn(f"{TEST} red", self.log.read_text().splitlines())
+        self.assertIn("無法執行", result.stdout)
