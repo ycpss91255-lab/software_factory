@@ -166,3 +166,26 @@ class BoundaryTest(ApprovalCase):
         entries = [json.loads(line) for line in Path(tmp, "box", "approvals-7.jsonl").read_text().splitlines()]
         self.assertEqual([(e["action"], e["role"], e["type"]) for e in entries],
                          [("approved", "reviewer", "read_outside")])
+
+
+class LateScreens(Screens):
+    def drive(self, argv):
+        name = argv[argv.index("--name") + 1]
+        waiting = self.prompts.get(name.split("-", 2)[2])
+        if waiting and argv[argv.index("--poll-s") + 1] == "0" and not any(a["name"] == name for a in self.agents):
+            self.add_agent(name, self.add_tab(name)[1])
+            return 5, json.dumps(dict(status="running", agent_status="working"))
+        return super().drive(argv)
+
+
+class LatePromptTest(ApprovalCase):
+    def late(self, prompts):
+        self.screen = LateScreens(prompts)
+        tmp = _paths.tmpdir()
+        resolved = dict(tlr.RESOLVED, roles=dict(tlr.RESOLVED["roles"], review="codex"))
+        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, resolved=resolved)[0]
+
+    def test_reviewer_prompt_stuck_after_approval_while_polling_gets_one_key(self):
+        detail = self.blocked(self.late({"review-spec": ["git status"] * 10}))
+        self.assertIn("$ git status", detail)
+        self.assertEqual(self.screen.keys, [("i7-codex-review-spec", "y")])
