@@ -52,7 +52,8 @@ class ApprovalTest(unittest.TestCase):
         self.screen = Screens(prompts, changed)
         tmp = _paths.tmpdir()
         self.audit = Path(tmp, "box", "approvals-7.jsonl")
-        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen)[0]
+        resolved = dict(tlr.RESOLVED, roles=dict(tlr.RESOLVED["roles"], review="codex"))
+        return tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, resolved=resolved)[0]
 
     def completed(self, runner):
         try:
@@ -83,3 +84,8 @@ class ApprovalTest(unittest.TestCase):
                     self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
                 else:
                     self.assertEqual(self.screen.keys, expected)
+
+    def test_both_reviewers_approved_in_one_round(self):
+        self.completed(self.scenario({"review-spec": ["git status"], "review-standards": ["git diff"]}))
+        self.assertCountEqual(self.screen.keys, [("i7-codex-review-spec", "y"),
+                                                 ("i7-codex-review-standards", "y")])
