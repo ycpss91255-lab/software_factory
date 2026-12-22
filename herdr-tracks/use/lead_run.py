@@ -173,6 +173,8 @@ class DriveFailed(RuntimeError):
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
+MAX_CONSECUTIVE_APPROVALS = 3
+APPROVAL_RECHECKS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
 
@@ -598,14 +600,37 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         previous = None
+        pending_screen = None
+        consecutive = 0
+        unknown_since = None
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
-            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+            if prompt is None:
+                if previous is None or (data.get("reason") or "unknown") != "unknown":
+                    break
+                pending_screen = None
+                if unknown_since is None:
+                    unknown_since = self.clock()
+                since = self.clock() - unknown_since
+                if since >= UNRECOGNISED_GRACE_S:
+                    raise WorkerNeedsHuman(f"{name} 核准後畫面持續無法辨識（unknown，已持續 {int(since)} 秒）"
+                                           f"。補法：{data.get('hint', '')}\n{scr[-800:]}")
+                time.sleep(min(1, UNRECOGNISED_GRACE_S - since))
+                continue
+            if kind not in approvals.APPROVE_KEY:
                 break
+            unknown_since = None
+            if screen_key(scr) == pending_screen:
+                if not self._approval_screen_changed(name, pending_screen):
+                    raise Waiting("blocked", f"{name} 核准按鍵未生效，提示持續未變\n{scr}")
+                pending_screen = None
+                continue
+            if prompt == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
+                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{scr}")
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
             try:
                 result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
@@ -614,7 +639,9 @@ class Runner:
                 break
             if result["action"] != "approved":
                 break
+            consecutive = consecutive + 1 if prompt == previous else 1
             previous = prompt
+            pending_screen = screen_key(scr)
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
@@ -661,6 +688,19 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def _approval_screen_changed(self, name, pending_screen):
+        try:
+            pane = approvals._pane_of(self._approval_herdr, name, self.box, self.n, self.ws)
+            if pane:
+                for _ in range(APPROVAL_RECHECKS):
+                    time.sleep(1)
+                    screen = approvals._read_screen(self._approval_herdr, pane)
+                    if screen.strip() and screen_key(herdr_drive.redact(screen)) != pending_screen:
+                        return True
+        except (OSError, ValueError, RuntimeError):
+            return False
+        return False
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
