@@ -66,6 +66,11 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                         reply = json.loads(result.stdout)["hookSpecificOutput"]
                         self.assertEqual(reply["permissionDecision"], expected)
 
+    def test_missing_path_function_reports_to_stderr(self):
+        result = self.run_with_path_api("rm scratch", "realpath")
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("realpath", result.stderr)
+
     def hook(self, command):
         data = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
         result = subprocess.run(
