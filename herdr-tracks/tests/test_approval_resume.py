@@ -17,7 +17,11 @@ class Timeline(Screens):
         if rc != 3:
             return rc, out
         data = json.loads(out)
-        if isinstance(event, int):
+        if isinstance(event, tuple):
+            work_seconds, screen = event
+            self.now += work_seconds
+            data.update(reason="unknown", screen=screen)
+        elif isinstance(event, int):
             self.now += event
             data.update(reason="unknown", screen="正在處理")
         else:
@@ -42,6 +46,11 @@ class ResumeTest(ApprovalCase):
     def test_unknown_recovers_before_deadline(self):
         self.assertEqual(self.run_events(["git status", 0, 89]), 0)
         self.check_approvals(1)
+
+    def test_work_between_unknown_screens_does_not_consume_grace(self):
+        rc = self.run_events(["git status", 0, (300, "已完成建置，正在整理結果")])
+        self.check_approvals(1)
+        self.assertEqual(rc, 0)
 
     def test_unknown_reaches_deadline_in_one_run(self):
         self.assertEqual(self.run_events(["git status", 0, 89, 1]), 2)
