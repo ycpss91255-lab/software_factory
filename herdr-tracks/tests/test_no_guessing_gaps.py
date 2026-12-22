@@ -29,6 +29,18 @@ class HandoffItemTest(CheckCommentCase):
                         errors = self.check(f"{fence}{lang}\n{payload}\n{fence}")
                         self.assertRegex("\n".join(errors), r"交接格式|```json|三個反引號")
 
+    def test_nonstandard_fence_rejected_beside_valid_final_handoff(self):
+        def comment(field, opening, closing):
+            block = f'{opening}\n{{\n  "{field}": [\n    "退回 demo.py:7"\n  ]\n}}\n{closing}'
+            return handoff.render(block, blk(decisions=["通過 demo.py:9"]))
+
+        for field in ("decisions", "blockers"):
+            self.assertEqual(self.check(comment(field, "```json", "```")), [])
+            for opening, closing in (("~~~json", "~~~"), ("```", "```")):
+                with self.subTest(field=field, opening=opening):
+                    errors = self.check(comment(field, opening, closing))
+                    self.assertRegex("\n".join(errors), r"交接格式|```json|三個反引號")
+
     def test_check_each_handoff_even_if_partial_or_followed_by_text(self):
         def comment(field, item, complete):
             data = {field: ["已查 demo.py:7", item]}
