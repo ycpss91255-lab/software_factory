@@ -49,6 +49,17 @@ def queued_pr(rules, group, ran, compare):
 
 
 class QueueEvidenceTest(unittest.TestCase):
+    def test_same_name_without_required_integration_requires_sync(self):
+        rules = required({"context": "unit", "integration_id": 123})
+        for source in [{}, {"app": {"id": 456}}]:
+            with self.subTest(source=source):
+                job = dict(name="unit", status="completed", conclusion="success", **source)
+                io, run, enqueued = queued_pr(rules, runs(), ok({"jobs": [job]}), ok(dict(behind_by=250)))
+                with self.assertRaises(lead_io.StaleBaseError):
+                    io.merge(7, BIND)
+                self.assertEqual(merges(run), [])
+                self.assertEqual(enqueued, [])
+
     def test_incomplete_queue_evidence_requires_current_base(self):
         behind = ok(dict(behind_by=250, ahead_by=41))
         with self.subTest("every required check ran in the queue"):
