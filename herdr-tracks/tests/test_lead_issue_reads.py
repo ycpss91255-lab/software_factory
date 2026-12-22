@@ -337,6 +337,23 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
                 self.assertIn("793", self.views)
 
+    def test_verify_reads_trusted_seam_supplement_after_build(self):
+        import lead_run
+        from test_lead_run import RESOLVED
+
+        box = self.box()
+        first, second = self.connect(), self.connect()
+        resolved = dict(RESOLVED, accounts=dict(RESOLVED["accounts"], lead="lead"))
+        runner = lead_run.Runner(first, None, None, None, resolved, 793, "demo", "org/repo",
+                                 box, box, box, "driver", "workspace")
+        self.assertEqual(first.issue_body(793), "old-body")
+        second.comment(793, "## Test seams\n- 介面：demo.py｜抓得到：A｜抓不到：B")
+        runner.ctx.update(built=True)
+        self.views.clear()
+        decision = runner.verify(793)["decision"]
+        self.assertEqual(decision["kind"], "scope_change", decision["question"])
+        self.assertIn("793", self.views)
+
     def test_final_task_reads_trusted_update_during_review(self):
         import lead_run
         from test_lead_run import RESOLVED
