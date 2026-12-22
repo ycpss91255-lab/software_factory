@@ -26,6 +26,11 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"git {verb} {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
                 self.check(f"git {verb} {option} -- --output=/w/ws/.herdr-tracks/x HEAD", DENY)
 
+    def test_shell_expansion_can_form_output_option(self):
+        for verb in ("diff", "log", "show"):
+            self.check(f"git {verb} --out${{empty:+}}put=/w/ws/.herdr-tracks/x HEAD", DENY)
+            self.check(f"git {verb} --out{{put,put}}=/w/ws/.herdr-tracks/x HEAD", DENY)
+
     def test_output_option_found_at_any_position(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} HEAD --output=/w/ws/.herdr-tracks/x", DENY)
