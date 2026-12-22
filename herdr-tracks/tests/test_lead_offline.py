@@ -188,6 +188,23 @@ class OfflineLead(unittest.TestCase):
         connect().flush()
         self.assertEqual(writes, [("comment", "fake-tst"), ("review", "fake-rev")])
 
+    def test_uncached_comments_delay_task(self):
+        import test_lead_run as fixture
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "view"] and "body" in cmd:
+                return 0, fixture.GOOD_ISSUE
+            if self.online and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
+                return 0, json.dumps([dict(author="adm", body="補充需求-788")])
+            return self.gh(cmd, env, stdin)
+
+        runner, _, _ = fixture.make(str(self.box), box=str(self.box), repo="org/repo")
+        runner.io = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+        with self.assertRaises((lead_io.GhError, lead_run.Waiting)):
+            runner.build_task()
+        self.online = True
+        self.assertIn("補充需求-788", runner.build_task())
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
