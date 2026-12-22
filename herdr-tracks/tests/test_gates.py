@@ -158,6 +158,21 @@ class GateTest(unittest.TestCase):
         self.assertIn("deadbee1234", res["detail"])
         self.assertEqual(result(pr_gates.evaluate(pr()), "description_shas")["status"], "pass")
 
+    def test_description_shas_ignore_decision_ids(self):
+        for prefix in ("coordinator", "owner"):
+            with self.subTest(prefix=prefix):
+                res = pr_gates.gate_description_shas(pr(body=f"依 {prefix}-4b725d0134 的實測"))
+                self.assertEqual(res["status"], "pass", res["detail"])
+
+    def test_description_shas_check_other_tokens_on_decision_line(self):
+        for token in ("deadbee123", "unknown-deadbee123"):
+            with self.subTest(token=token):
+                body = f"依 coordinator-4881c62467，參考 {token}"
+                res = pr_gates.gate_description_shas(pr(body=body))
+                self.assertEqual(res["status"], "fail")
+                self.assertIn("deadbee123", res["detail"])
+                self.assertNotIn("4881c62467", res["detail"])
+
     def test_commit_links_in_description_are_checked(self):
         r = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + "6" * 40 + "\n")
         self.assertEqual(result(pr_gates.evaluate(r), "description_shas")["status"], "fail")
