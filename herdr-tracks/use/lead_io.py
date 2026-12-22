@@ -313,15 +313,14 @@ class LeadIO:
                 tmp.replace(current)
             result = ""
             for path in sorted(folder.iterdir()):
+                owner = "outbox"
                 try:
                     row = json.loads(path.read_text(encoding="utf-8"))
                     if not isinstance(row, dict) or not row.keys() >= {"issue", "action", "target", "body", "key", "head"}:
                         raise ValueError("欄位不完整")
+                    owner = f"issue #{row['issue']}"
                     if row["action"] not in ("issue", "pr", "review", "add", "remove"):
                         raise ValueError("未知的 outbox 動作")
-                except (ValueError, KeyError, TypeError) as exc:
-                    raise ValueError(f"outbox {path.name}：{exc}") from exc
-                try:
                     replay = path != current or row["action"] in ("issue", "pr", "review")
                     result = self._try_once(self._deliver, row, replay)
                 except (GhError, ValueError) as exc:
@@ -333,7 +332,7 @@ class LeadIO:
                     rejected = root / ("stale-reviews" if isinstance(exc, StaleVerificationError) else "failed-outbox")
                     rejected.mkdir(exist_ok=True)
                     path.replace(rejected / path.name)
-                    print(f"issue #{row['issue']}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
+                    print(f"{owner}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
                     result = ""
                     continue
                 path.unlink()
