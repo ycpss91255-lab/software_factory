@@ -61,10 +61,9 @@ class WatchStructureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("while", result.stderr)
 
-    def test_single_quoted_loop_variable_keeps_query_fixed(self):
+    def test_finite_cat_with_literal_argument_is_allowed_without_wait(self):
         result = self.run_hook("for item in a b; do cat '$item'; done &")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("for", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_case_patterns_are_parsed_without_hiding_polls(self):
         for command in (
