@@ -36,6 +36,18 @@ class DisabledTest(SandboxCase):
 
 
 class HappyPathTest(SandboxCase):
+    def test_each_probe_has_a_cc_purpose_and_identifier(self):
+        fake = FakeDocker()
+        self.pf(fake)
+        runs = fake.runs()
+        self.assertEqual(len(runs), 2)
+        for argv in runs:
+            options = argv[:argv.index("proj:devel")]
+            names = [options[i + 1] if arg == "--name" else arg.split("=", 1)[1]
+                     for i, arg in enumerate(options) if arg == "--name" or arg.startswith("--name=")]
+            self.assertEqual(len(names), 1)
+            self.assertRegex(names[0], r"^cc-[A-Za-z0-9][\w.-]*-[A-Za-z0-9][\w.-]*$")
+
     def test_rootless_passes_with_every_check_listed(self):
         fake = FakeDocker(rootless=True)
         res = self.pf(fake)
