@@ -754,7 +754,57 @@ class LeadIO:
                                                f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
         return None
 
-    def _require_current_base(self, n, base, sha):
+    def _queue_checks_verified(self, base):
+        def records(path, field=None):
+            data = json.loads(self.gh("api", f"repos/{self.repo}/{path}"))
+            if field:
+                data = data[field]
+            if not isinstance(data, list):
+                raise ValueError
+            return data
+
+        try:
+            required = set()
+            for rule in records(f"rules/branches/{quote(base, safe='')}"):
+                if rule["type"] != "required_status_checks":
+                    continue
+                checks = rule["parameters"]["required_status_checks"]
+                if not isinstance(checks, list) or not checks:
+                    return False
+                for check in checks:
+                    context = check["context"]
+                    if not isinstance(context, str) or not context.strip():
+                        return False
+                    required.add(context)
+            if not required:
+                return False
+
+            prefix = f"gh-readonly-queue/{base}/"
+            group_sha = None
+            for run in records("actions/runs?event=merge_group", "workflow_runs"):
+                branch = run["head_branch"]
+                if not isinstance(branch, str) or not branch.startswith(prefix) or "/" in branch[len(prefix):]:
+                    continue
+                sha = run["head_sha"]
+                if not re.fullmatch(r"[0-9a-f]{40}", sha) or run["event"] != "merge_group":
+                    return False
+                if group_sha is None:
+                    group_sha = sha
+                if sha != group_sha:
+                    continue
+                if run["status"] != "completed" or run["conclusion"] != "success":
+                    return False
+                run_id = run["id"]
+                if type(run_id) is not int or run_id <= 0:
+                    return False
+                for job in records(f"actions/runs/{run_id}/jobs", "jobs"):
+                    if job["status"] == "completed" and job["conclusion"] == "success":
+                        required.discard(job["name"])
+            return not required
+        except (GhError, ValueError, KeyError, TypeError):
+            return False
+
+    def _require_current_base(self, n, base, sha, queue=False):
         path = f"repos/{self.repo}/compare/{quote(base, safe='')}...{sha}"
         try:
             comparison = json.loads(self.gh("api", path))
@@ -764,7 +814,8 @@ class LeadIO:
         if type(behind) is not int or behind < 0:
             raise MergeError(f"PR #{n} 與目標分支 {base} 的比較缺少有效的 behind_by，不合併")
         if behind:
-            raise StaleBaseError(n, base, f"PR #{n} 落後目標分支 {base} 共 {behind} 筆提交，須先同步並重新驗收")
+            reason = "無法確認 merge queue 會執行必要檢查，" if queue else ""
+            raise StaleBaseError(n, base, f"PR #{n} 落後目標分支 {base} 共 {behind} 筆提交，{reason}須先同步並重新驗收")
 
     def _enqueue(self, n, base, pid, sha):
         rc, out = self._gh("api", "graphql", "-f", "query=" + _ENQUEUE_MUTATION, "-f", f"id={pid}", "-f", f"sha={sha}",
@@ -869,8 +920,9 @@ class LeadIO:
             raise conflict
         self._require_checks(n)
         sha = binding["head_sha"]
-        if getattr(self, "merge_guard", None) and not (st and st["queue"]):
-            self._require_current_base(n, binding["base"], sha)
+        queue = bool(st and st["queue"])
+        if getattr(self, "merge_guard", None) and not (queue and self._queue_checks_verified(binding["base"])):
+            self._require_current_base(n, binding["base"], sha, queue)
         rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
         if rc != 0:
             drift = self._drift(binding, self._pr_view(n, check=False))
