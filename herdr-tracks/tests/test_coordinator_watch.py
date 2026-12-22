@@ -174,3 +174,14 @@ class WatchTest(unittest.TestCase):
         self.save_pause(None)
         resumed = self.poll(10901) + self.poll(14501)
         self.assertIn("#7 疑似卡住", resumed)
+
+    def test_issue_pause_keeps_other_issue_reports(self):
+        table = running()
+        table.dispatched(8, 0)
+        table.save(self.state)
+        self.herdr.screens["i8-claude-lead"] = WORK
+        self.save_pause({"reason": "先核對用量", "basis": "#863"})
+        base = "https://example.invalid/o/r/issues/"
+        reports = {n: {"kind": "needs-coordinator", "handoff_url": f"{base}{n}#issuecomment-30"} for n in (7, 8)}
+        self.assertEqual(self.poll(100, forge=reports.get),
+                         "#8 需 coordinator 決定 https://example.invalid/o/r/issues/8#issuecomment-30")
