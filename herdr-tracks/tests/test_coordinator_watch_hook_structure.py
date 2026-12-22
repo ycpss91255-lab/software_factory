@@ -1,0 +1,32 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+HOOK = Path(__file__).resolve().parents[1] / "hooks" / "coordinator_watch.py"
+POLL = "while true; do cat state.json; sleep 30; done"
+
+
+class WatchStructureTest(unittest.TestCase):
+    def run_hook(self, command, tool="Bash", **options):
+        event = {"hook_event_name": "PreToolUse", "tool_name": tool,
+                 "tool_input": {"command": command, **options}}
+        return subprocess.run([sys.executable, "-I", str(HOOK)], input=json.dumps(event),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_background_requires_control_operator_or_nohup_command(self):
+        for command, expected in (
+            (f"{POLL} &> log", 0),
+            (f"echo nohup; {POLL}", 0),
+            (f"echo a\\&b; {POLL}", 0),
+            ("date # R&D for all", 0),
+            (f"{POLL} &> log &", 2),
+            (f"{{ {POLL}; }} &", 2),
+            (f"cd .box && {POLL} &", 2),
+            (f"{POLL} | tee log &", 2),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, expected, result.stderr)
