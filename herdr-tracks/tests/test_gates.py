@@ -197,6 +197,13 @@ class GateTest(unittest.TestCase):
                 self.assertIn(tail, res["detail"])
                 self.assertNotIn("4881c62467", res["detail"])
 
+    def test_description_shas_check_bare_token_equal_to_decision_tail(self):
+        body = "依 owner-4881c62467 與 coordinator-4b725d0134，參考 4b725d0134"
+        res = pr_gates.gate_description_shas(pr(body=body))
+        self.assertEqual(res["status"], "fail")
+        self.assertIn("4b725d0134", res["detail"])
+        self.assertNotIn("4881c62467", res["detail"])
+
     def test_commit_links_in_description_are_checked(self):
         r = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + "6" * 40 + "\n")
         self.assertEqual(result(pr_gates.evaluate(r), "description_shas")["status"], "fail")
