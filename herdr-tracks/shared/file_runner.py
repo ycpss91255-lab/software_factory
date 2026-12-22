@@ -35,7 +35,9 @@ def file_command(command, root, name):
 
 
 PYTHON_FAILURE = re.compile(
-    r"^(?:(?:FAIL|ERROR):[ \t]+|(?:FAILED|ERROR)[ \t]+\S*::)test_\w+\b", re.M
+    r"^(?:(?:FAIL|ERROR): test_\w+ \(\w+(?:\.\w+)*\)(?: [^\r\n]+)?"
+    r"|(?:FAILED|ERROR) \S+\.py::(?:\w+::)*test_\w+(?:\[[^\]\r\n]*\])?(?: - [^\r\n]+)?)\r?$",
+    re.M,
 )
 
 
