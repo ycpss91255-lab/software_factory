@@ -112,6 +112,15 @@ class MajorEscalatesTest(Base):
                 result = self.cls(cmd, "tester")
                 self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
 
+    def test_gh_repo_with_host(self):
+        comment = f"{TOK}gh issue comment 7 --body-file {self.box}/b.md"
+        for same in ("github.com/org/proj", "ORG/PROJ"):
+            with self.subTest(same=same):
+                local = self.cls(f"GH_REPO={same} {comment}", "tester")
+                self.assertEqual(local["verdict"], "allow", local)
+        result = self.cls(f"GH_REPO=other.example/org/proj {comment}", "tester")
+        self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
     def test_major_list_escalates(self):
         for role, cmd, rule in self.CASES:
             cmd = cmd.replace("{wt}", self.wt)
