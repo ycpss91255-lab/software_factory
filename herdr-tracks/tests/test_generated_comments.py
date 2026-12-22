@@ -5,11 +5,26 @@ from pathlib import Path
 import _paths  # noqa: F401
 import coordinator
 import decisions
+import lead
 from test_coordinator_decide import FakeIO
 from test_decisions import dec
+from test_lead import FakeIO as LeadIO
 
 
 class GeneratedComments(unittest.TestCase):
+    def test_handoff_evidence_outside_json(self):
+        for outcome, pr, sha in (("merged", 12, "ab" * 20), ("closed", 12, "abc1234"), ("abandoned", None, None)):
+            io = LeadIO([])
+            lead.close_team(7, io, outcome, pr, sha, False, reason="需求取消")
+            prose = io.comments[0].partition("```json")[0]
+            with self.subTest(outcome=outcome, check="evidence"):
+                evidence = r"(?<![\w+.-])https://[\w-]+"
+                if sha and len(sha) == 40:
+                    evidence += rf"|(?<![a-zA-Z0-9_]){sha}(?![a-zA-Z0-9_])"
+                self.assertRegex(prose, evidence)
+            with self.subTest(outcome=outcome, check="conclusion"):
+                self.assertTrue(prose.startswith("結論："), prose)
+
     def test_decision_format_with_plain_basis(self):
         date = "2026-12-05"
         basis = "依範圍規則"
