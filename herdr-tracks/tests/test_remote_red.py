@@ -109,3 +109,13 @@ class RemoteRedTest(unittest.TestCase):
         result = self.replay()
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertFalse(self.local.exists(), result.stdout)
+
+    def test_draft_connection_failure_is_reported_as_unable_to_run(self):
+        self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
+        self.runner.write_text("import sys\nprint('offline')\nsys.exit(255)\n")
+        for command in (self.command, [str(self.runner.with_name("missing-runner"))]):
+            with self.subTest(command=command):
+                self.configure(command)
+                result = self.draft()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("無法執行", result.stdout)
