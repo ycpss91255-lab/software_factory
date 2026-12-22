@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from test_accept_replay import DISCOVER, ReplayRepo, red_message
 
@@ -191,3 +192,26 @@ class RemoteRedTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("無法執行", result.stdout)
         self.assertIn(other, self.log.read_text().splitlines())
+
+    def test_bats_replay_routes_both_snapshots_to_configured_runner(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        self.repo.write(path, '@test "opens" { true; }\n', self.repo.wt)
+        red = self.repo.commit(red_message(f"just test bats-path {path}", "not ok 1 opens"), self.repo.wt)
+        self.repo.green(red, rel="fixed", body="done\n")
+        just = self.runner.with_name("just")
+        just.write_text(f"#!/bin/sh\ntouch '{self.local}'\n"
+                        "[ -f fixed ] && exit 0\necho 'not ok 1 opens'\nexit 1\n")
+        just.chmod(0o755)
+        self.runner.write_text(
+            "from pathlib import Path\nimport sys\n"
+            "green = Path('fixed').exists()\n"
+            f"with Path({str(self.log)!r}).open('a') as log:\n"
+            "    print(sys.argv[1], 'green' if green else 'red', file=log)\n"
+            "print('ok 1 opens' if green else 'not ok 1 opens')\nsys.exit(0 if green else 1)\n"
+        )
+        with mock.patch.dict(os.environ, {"PATH": f"{just.parent}{os.pathsep}{os.environ['PATH']}"}):
+            result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
+                                 "--base", "base", "--box", self.repo.box)
+        self.assertFalse(self.local.exists(), result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), [f"{path} red", f"{path} green"])
