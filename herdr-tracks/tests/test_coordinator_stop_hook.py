@@ -4,6 +4,7 @@ import shlex
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: F401
@@ -19,6 +20,48 @@ DOC = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflo
 
 def plan_with(ready, deferred=()):
     return lambda state: {"ready": list(ready), "deferred": list(deferred), "capacity": {"recommended_parallel": 4}}
+
+
+class StopGhTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(_paths.tmpdir())
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        gh = self.root / "gh"
+        gh.write_text("""#!/bin/sh
+echo "$1 $2" >> "$CALLS"
+case "$1 $2" in
+    "auth token") echo dummy ;;
+    "api user") echo lead ;;
+    "api graphql") echo '{"data":{"repository":{"issue":{"state":"CLOSED"}}}}' ;;
+    *) exit 1 ;;
+esac
+""")
+        gh.chmod(0o700)
+        self.cfg = self.root / "sf.toml"
+        self.cfg.write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead"\n'
+                            '[coordinator]\nname="sf-coordinator"\n')
+        (self.root / "state.json").write_text("{}")
+        self.queue(771)
+
+    def queue(self, number):
+        data = {"options": {"config": str(self.cfg)},
+                "issues": {str(number): {"status": "queued", "slug": "demo"}}}
+        (self.root / "state.queue.json").write_text(json.dumps(data))
+
+    def stop(self, name):
+        event = {"hook_event_name": "Stop", "session_name": name, "stop_hook_active": False}
+        env = dict(os.environ, PATH=str(self.root), CALLS=str(self.calls))
+        p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
+                           input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        return self.calls.read_text().splitlines()
+
+    def test_non_coordinator_skips_gh(self):
+        for name in ("sf-i771-lead", "another-lead", "sf-i771-reviewer"):
+            with self.subTest(name=name):
+                self.calls.write_text("")
+                self.assertEqual(self.stop(name), [])
 
 
 class StopHookTest(unittest.TestCase):
