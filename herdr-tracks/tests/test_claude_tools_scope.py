@@ -57,3 +57,16 @@ class ClaudeToolsScopeTest(unittest.TestCase):
                 self.assertEqual(args, ["--permission-mode", "auto", "--disallowedTools", "SendMessage",
                                         "-n", name, "--settings", "remote.json"])
                 self.assertTrue(stderr.getvalue().strip(), "遠端未知角色未顯示警告")
+
+    def test_malformed_prefix_warns_and_keeps_full_tools(self):
+        for name in ("unknown-test-writer-r2", "sf-853-test-writer"):
+            for machine in (None, "remote"):
+                with self.subTest(name=name, machine=machine), mock.patch.object(drive, "MACHINE", machine), \
+                        redirect_stderr(io.StringIO()) as stderr:
+                    args = drive.start_args("claude", name, worker=True, shell_guard="guard-shell",
+                                            settings_file="remote.json")
+                    self.assertEqual(args[args.index("--disallowedTools") + 1], "SendMessage")
+                    self.assertEqual(args.count("--settings"), 1)
+                    for flag in SLIM_FLAGS:
+                        self.assertNotIn(flag, args)
+                    self.assertTrue(stderr.getvalue().strip(), "前綴不合法的名稱未顯示警告")
