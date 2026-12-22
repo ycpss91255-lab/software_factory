@@ -295,6 +295,14 @@ def input_box(text):
     return [x.strip() for x in body if x.strip()]
 
 
+def matches_draft(scr, message):
+    for line in input_box(scr) or []:
+        if not message.startswith(line):
+            return False
+        message = message[len(line):].lstrip()
+    return not message
+
+
 def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
     key = CLEAR_INPUT_KEY.get(kind)
     if key:
@@ -946,7 +954,23 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
         if "agent_prompt_stalled" in json.dumps(r):
-            scr = screen(a.name)
+            for attempt in range(2):
+                activity = agent_status(a.name)
+                scr = screen(a.name)
+                pending = activity in ("idle", "blocked") and matches_draft(scr, msg)
+                if parse_prompt(strip_input_box(scr)):
+                    if pending:
+                        unsent()
+                    emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
+                if attempt and activity == "working":
+                    return
+                if activity != "idle" or not pending:
+                    break
+                if attempt:
+                    unsent()
+                    break
+                herdr("agent", "send-keys", a.name, "enter", check=False)
+                time.sleep(CLEAR_PAUSE_S)
             fail_if_turn_not_started(scr)
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
