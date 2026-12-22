@@ -45,7 +45,27 @@ class ClaudeDrive(SentDrive):
         return result
 
 
+class DelayedDrive(ClaudeDrive):
+    observed_idle = False
+
+    def status(self, name):
+        if self.keys.count("enter") == 1 and self.draft == self.prompts[0]:
+            if not self.observed_idle:
+                self.observed_idle = True
+                return "idle"
+            self.activity = "working"
+            self.draft = ""
+        return super().status(name)
+
+
 class UnsentTaskTest(unittest.TestCase):
+    def test_retry_waits_for_delayed_start(self):
+        d = DelayedDrive()
+        code, data = d.run("claude")
+        self.assertEqual((code, data["status"], data.get("agent_status")),
+                         (5, "running", "working"))
+        self.assertEqual(d.state()["hash"], d.new)
+
     def test_approval_appearing_on_stall_remains_pending(self):
         d = ClaudeDrive()
         d.approval_on_stall = True
