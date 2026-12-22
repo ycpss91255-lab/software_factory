@@ -269,6 +269,8 @@ _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
+RETRY_POLLS = 10
+RETRY_INTERVAL_S = 0.5
 
 
 def _input_spans(lines):
@@ -948,23 +950,24 @@ def run():
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
 
         def on_stall(send_enter):
-            for attempt in range(2):
+            for poll in range(RETRY_POLLS + 1):
+                if poll:
+                    time.sleep(RETRY_INTERVAL_S)
                 activity = agent_status(a.name)
                 scr = screen(a.name)
-                pending = activity in ("idle", "blocked") and matches_draft(scr, msg)
-                if parse_prompt(strip_input_box(scr)):
+                pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                if activity == "blocked" or parse_prompt(strip_input_box(scr)):
                     if pending:
                         unsent()
                     emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
-                if attempt and activity == "working":
+                if poll and activity == "working":
                     return
-                if activity != "idle" or not pending:
-                    break
-                if attempt:
+                if not poll:
+                    if not pending:
+                        break
+                    send_enter()
+                elif poll == RETRY_POLLS and pending:
                     unsent()
-                    break
-                send_enter()
-                time.sleep(CLEAR_PAUSE_S)
             fail_if_turn_not_started(scr)
             emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
 
