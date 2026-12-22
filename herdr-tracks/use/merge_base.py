@@ -2,7 +2,8 @@
 import argparse
 import ast
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 import json
 import os
@@ -230,12 +231,12 @@ class Merge:
         def checks(ref):
             code = self.blob(f"{ref}:{file}")
             if not file.endswith(".py"):
-                return Counter(line.strip() for line in code.splitlines() if re.search(r"assert|expect|test\(", line))
+                return {(): [line.strip() for line in code.splitlines() if re.search(r"assert|expect|test\(", line)]}
             try:
                 tree = ast.parse(code)
             except SyntaxError as e:
                 raise Refused(f"{file} 語法錯誤：{e.msg}") from e
-            result = Counter()
+            result = defaultdict(list)
             definitions = Counter()
             test_scopes = set()
 
@@ -244,11 +245,11 @@ class Merge:
                     scope += (node.name,)
                     definitions[scope] += 1
                     if node.name.startswith("test"):
-                        result[scope] += 1
+                        result[scope].append(None)
                         test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
                 if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
                         getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
-                    result[scope, ast.dump(node)] += 1
+                    result[scope].append(ast.dump(node))
                 for child in ast.iter_child_nodes(node):
                     visit(child, scope)
             visit(tree, ())
@@ -258,8 +259,44 @@ class Merge:
                         raise Refused(f"{file} 同名定義覆蓋測試：{'.'.join(scope)}")
             return result
 
-        if not (checks("HEAD") | checks("MERGE_HEAD")) <= checks(""):
-            raise Refused(f"{file} 未保留雙方測試與斷言")
+        ancestor = checks(self.out("merge-base", "HEAD", "MERGE_HEAD").strip())
+        ours, theirs, resolved = checks("HEAD"), checks("MERGE_HEAD"), checks("")
+        for scope in ours.keys() | theirs.keys():
+            original = ancestor.get(scope, [])
+            left, right = ours.get(scope, []), theirs.get(scope, [])
+            if not self.preserves_checks(original, left, right, resolved.get(scope, [])):
+                raise Refused(f"{file} 未保留雙方測試與斷言")
+
+    @staticmethod
+    def preserves_checks(original, left, right, resolved):
+        def replacements(side):
+            changes = {}
+            for tag, i, j, start, end in SequenceMatcher(None, original, side, autojunk=False).get_opcodes():
+                if tag == "replace" and j - i == end - start:
+                    changes.update(enumerate(side[start:end], i))
+            return changes
+
+        base, ours, theirs = map(Counter, (original, left, right))
+        common = ours & theirs & base
+        required = (ours - base) | (theirs - base)
+        available = Counter(resolved)
+        if not common <= available:
+            return False
+        available -= common
+        if required <= available:
+            return True
+        first, second = replacements(left), replacements(right)
+        for index in sorted(first.keys() & second.keys()):
+            a, b = first[index], second[index]
+            if a == b or not required[a] or not required[b]:
+                continue
+            for missing, chosen in ((a, b), (b, a)):
+                if available[missing] < required[missing] and available[chosen]:
+                    required[missing] -= 1
+                    required[chosen] -= 1
+                    available[chosen] -= 1
+                    break
+        return required <= available
 
     def finish(self, tree):
         left = self.unmerged()
