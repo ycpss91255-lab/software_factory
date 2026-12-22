@@ -35,15 +35,36 @@ class GeneratedComments(unittest.TestCase):
             with self.subTest(outcome=outcome, check="conclusion"):
                 self.assertTrue(prose.startswith("結論："), prose)
 
-    def test_decision_format_with_plain_basis(self):
+    def test_plain_basis_is_refused(self):
         date = "2026-12-05"
         basis = "依範圍規則"
+        io = FakeIO()
+        for source, make in {
+            "decide": lambda: coordinator.decide(io, "issue", 7, "approve", basis, "見 #7", date=date),
+            "owner": lambda: decisions.decision_comment("owner", "approve", basis, "見 #7", date),
+            "coordinator": lambda: decisions.coordinator_comment("approve", basis, "見 #7", date),
+            "supervisor": lambda: decisions.format_comment(dec(), date, basis=basis),
+            "forwarded": lambda: decisions.forwarded_comment("owner", "見 #7", date),
+        }.items():
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                make()
+        self.assertEqual(io.posted, [])
+
+    def test_forwarded_format_with_source(self):
+        link = "https://example.org/issues/7#issuecomment-123"
+        body = decisions.forwarded_comment("owner", "通過", "2026-12-05", link)
+        self.assertTrue(body.startswith("結論："), body)
+        self.assertIn(link, body.partition("```json")[0])
+
+    def test_decision_format_with_evidence(self):
+        date = "2026-12-05"
+        basis = "依 #7"
         io = FakeIO()
         coordinator.decide(io, "issue", 7, "approve", basis, "通過", date=date)
         bodies = {
             "decide": io.posted[0][2],
             "owner": decisions.decision_comment("owner", "approve", basis, "通過", date),
-            "forwarded": decisions.forwarded_comment("owner", "通過", date),
+            "coordinator": decisions.coordinator_comment("approve", basis, "通過", date),
             "supervisor": decisions.format_comment(dec(), date, basis=basis),
         }
         root = Path(__file__).resolve().parents[2]
