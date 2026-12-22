@@ -82,5 +82,55 @@ class DispatchReturnsTest(unittest.TestCase):
         self.assertLess(spent[0], self.TURN_S)
 
 
+HOOK_REVIEW = """  PreToolUse hooks
+  1 hook needs review before it can run.
+› [x]  1  Unnamed hook
+  [!]  2  Unnamed hook · new
+  Trust     Trusted
+  space/enter toggle · esc back"""
+
+
+class CodexHookReviewTest(unittest.TestCase):
+    READS = ("read", "wait", "get", "list")
+
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.task, self.schema = (os.path.join(self.tmp, name) for name in ("task.md", "schema.json"))
+        for path in (self.task, self.schema):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{}")
+
+    def dispatch(self, screen, poll_s=0):
+        sent = []
+
+        def fake_herdr(*args, **kwargs):
+            if args[1] == "read":
+                return {"raw": screen}
+            if args[1] not in self.READS:
+                sent.append(args)
+                if screen == HOOK_REVIEW:
+                    return {"error": "agent_prompt_stalled"}
+            return {}
+
+        argv = ["herdr_drive.py", "--name", "i7-codex-tester", "--task-file", self.task, "--schema-file", self.schema,
+                "--tab", "i7", "--kind", "codex", "--box", self.tmp, "--cwd", self.tmp, "--poll-s", str(poll_s)]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "ensure_agent"), \
+                mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
+                mock.patch.object(hd, "agent_status", return_value="idle"), \
+                mock.patch.object(hd, "screen", return_value=screen), \
+                mock.patch.object(hd, "box_in_worktree", return_value=False), \
+                mock.patch.object(hd.time, "sleep"), redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            hd.main()
+        return cm.exception.code, json.loads(out.getvalue()), sent
+
+    def test_same_command_delivers_the_task_once_after_the_user_trusts_the_hooks(self):
+        self.dispatch(HOOK_REVIEW)
+        code, result, sent = self.dispatch("› ")
+        self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+        self.assertIn(self.task, sent[0][3])
+        self.assertEqual(code, 5, result)
+
+
 if __name__ == "__main__":
     unittest.main()
