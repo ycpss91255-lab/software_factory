@@ -83,6 +83,15 @@ class SectionGapTest(CheckCommentCase):
         self.assertTrue(self.check("## 檢查\n~~~\n可能缺檔\n~~~"))
         self.assertTrue(self.check("阻擋：可能缺檔" + output))
 
+    def test_quoted_field_matches_unquoted_result(self):
+        for good, bad in (("- 阻擋：缺少測試 demo.py:7", "- 阻擋：缺少測試，見上面"),
+                          ("**決定**：退回 demo.py:7", "**決定**：退回，見上面"),
+                          ("決定：退回 demo.py:7", "決定：未驗證，退回 demo.py:7")):
+            for prefix in ("", "> "):
+                with self.subTest(prefix=prefix, bad=bad):
+                    self.assertEqual(self.check(prefix + good), [])
+                    self.assertTrue(self.check(prefix + bad))
+
 
 class DecideSpeculationTest(unittest.TestCase):
     def test_decide_rejects_speculation_despite_locatable_basis(self):
