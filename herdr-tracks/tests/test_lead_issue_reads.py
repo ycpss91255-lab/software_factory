@@ -278,6 +278,23 @@ class ForgeReads(unittest.TestCase):
         self.assertTrue(runner.already_reported(793, 813))
         self.assertIn("793", self.views)
 
+    def test_offline_already_reported_uses_saved_copy(self):
+        import lead_run
+        from test_lead_run import RESOLVED
+
+        box = self.box()
+        first, second = self.connect(box), self.connect(box)
+        runner = lead_run.Runner(first, None, None, None, RESOLVED, 793, "demo", "org/repo",
+                                 box, box, box, "driver", "workspace")
+        self.assertEqual(first.issue_comments(793), ["note"])
+        second.comment(793, handoff.skeleton("report", "supervisor", 793, 813, "a" * 40, "final-813"))
+        self.fault = "HTTP 502"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(self.connect(box).issue_comments(793)[1:], "本機副本缺少結案留言")
+            self.views.clear()
+            self.assertTrue(runner.already_reported(793, 813), "離線時未以本機副本查到結案留言")
+        self.assertEqual(self.views, ["793"])
+
     def test_record_same_marker_once(self):
         for method, value in (("record_lint_exempt", 800), ("record_skip_issue_lint", "既有議題")):
             with self.subTest(method=method):
