@@ -276,7 +276,7 @@ class LeadIO:
         tmp.write_text(out, encoding="utf-8")
         tmp.replace(path)
 
-    def _cached(self, *args, fallback):
+    def _cached(self, *args, fallback, save=True):
         if not self.box:
             return self._gh(*args)[1], True
         path = self._cache_path(args)
@@ -292,7 +292,8 @@ class LeadIO:
             if fallback is None:
                 raise
             return fallback, False
-        self._save_cache(path, out)
+        if save:
+            self._save_cache(path, out)
         return out, True
 
     def _issue_args(self, issue):
@@ -311,15 +312,27 @@ class LeadIO:
         if fresh or self._defer_retry:
             out, online = self._gh(*args)[1], True
         else:
-            out, online = self._cached(*args, fallback=None)
+            out, online = self._cached(*args, fallback=None, save=False)
         data = _parse_json(out, "gh issue view")
         if not (isinstance(data, dict) and isinstance(data.get("body"), str)
                 and isinstance(data.get("comments"), list)):
             raise GhError("gh issue view 回傳格式錯誤")
+        for comment in data["comments"]:
+            if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
+                raise GhError("gh issue view 留言格式錯誤")
+            author = comment.get("author")
+            if author is not None and not (isinstance(author, dict) and isinstance(author.get("login"), str)):
+                raise GhError("gh issue view 留言作者格式錯誤")
+            if comment.get("url") is not None and not isinstance(comment["url"], str):
+                raise GhError("gh issue view 留言連結格式錯誤")
         if not isinstance(data.get("labels"), list):
             data["labels"] = []
             return data
+        if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in data["labels"]):
+            raise GhError("gh issue view 標籤格式錯誤")
         if online:
+            if self.box and not fresh and not self._defer_retry:
+                self._save_cache(self._cache_path(args), out)
             self._issues[key] = data
         return data
 
