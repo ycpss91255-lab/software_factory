@@ -78,7 +78,7 @@ class DecideTest(unittest.TestCase):
             with self.subTest(acceptance=acceptance):
                 io = FakeIO()
                 args = ["decide", "--config", "demo.toml", "--issue", "7",
-                        "--kind", "approve", "--basis", "依 rules.md", "通過"]
+                        "--kind", "approve", "--basis", "依 rules.md:8", "通過"]
                 if acceptance is not None:
                     args.extend(["--acceptance", acceptance])
                 try:
@@ -97,7 +97,7 @@ class DecideTest(unittest.TestCase):
             io = FakeIO()
             try:
                 result = coordinator.main(["decide", "--config", "demo.toml", "--issue", "7", "--kind", "approve",
-                                           "--basis", "依 rules.md", "--acceptance", acceptance, "通過"], decide_io=io)
+                                           "--basis", "依 rules.md:8", "--acceptance", acceptance, "通過"], decide_io=io)
             except SystemExit as exc:
                 result = exc.code
             return result, [line for _, _, body in io.posted for line in body.splitlines()], len(io.posted)
