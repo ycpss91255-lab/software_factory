@@ -70,6 +70,29 @@ class OfflineLead(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertEqual(sum("請決定範圍" in body for body in self.sent), 2)
 
+    def test_stale_review_allows_verification(self):
+        def forge(cmd, env=None, stdin=None):
+            if self.online and cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(headRefOid="b" * 40, number=12))
+            self.assertNotEqual(cmd[1:3], ["pr", "review"])
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        client.worker_record(788, 12, "obsolete-review", "a" * 40)
+        client.comment(788, "next-stage")
+        self.online = True
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            try:
+                binding = client.pr_binding(12)
+            except lead_io.StaleVerificationError as exc:
+                self.fail(str(exc))
+        self.assertIn("12", warning.getvalue())
+        self.assertEqual(binding["head_sha"], "b" * 40)
+        self.assertIn("next-stage", self.sent[0])
+        self.assertFalse(self.pending())
+        self.assertTrue(any("obsolete-review" in p.read_text()
+                            for p in (self.box / "stale-reviews").iterdir()))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
