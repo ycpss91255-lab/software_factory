@@ -123,6 +123,37 @@ class ReplayRepo:
                        "--box", self.box, *extra])
 
 
+class BatsReplayTest(unittest.TestCase):
+    def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        command = f"just test bats-path {path}"
+        for summary, output, expected in (
+            ("opens", "not ok 1 opens", 0),
+            ("opens (", "not ok 3 opens (", 0),
+            ("opens in 50ms", "not ok 2 opens in 7ms", 0),
+            ("opens", "not ok 1 opens another", 1),
+            ("opens", "ok 1 opens\nnot ok 2 closes", 1),
+            ("opens .", "not ok 1 opens x", 1),
+        ):
+            with self.subTest(summary=summary, output=output):
+                r = ReplayRepo(self)
+                r.write(path, '@test "opens" { true; }\n', r.wt)
+                red = r.commit(red_message(command, f"not ok 1 {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    "if [ -f fixed ]; then echo 'ok 1 opens'; exit 0; fi\n"
+                    f"echo '{output}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
+
 class ReplayPassTest(unittest.TestCase):
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
