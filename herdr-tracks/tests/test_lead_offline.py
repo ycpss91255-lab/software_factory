@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -171,6 +172,60 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual(forge.attempts, 2)
         self.assertIn("wrong-base", result["feedback"])
         self.assertEqual(len(drive.calls), 1)
+
+    def test_worker_handoff_and_review_are_queued_and_replayed_in_order(self):
+        import test_lead_run as fixture
+
+        head = "a" * 40
+        sent = []
+
+        def forge(cmd, env=None, stdin=None):
+            op = cmd[1:3]
+            if self.online and op in (["pr", "comment"], ["pr", "review"]):
+                path = cmd[cmd.index("--body-file") + 1]
+                sent.append((op[1], cmd[3], stdin if path == "-" else Path(path).read_text()))
+                return 0, "https://github.com/org/repo/pull/12#issuecomment-1"
+            if self.online and op == ["pr", "view"] and "headRefOid" in " ".join(cmd):
+                return 0, json.dumps(dict(headRefOid=head, state="OPEN", url="https://github.com/org/repo/pull/12"))
+            if self.online and "repos/org/repo/pulls/12/reviews" in cmd:
+                if not any(op == "review" for op, _, _ in sent):
+                    return 0, "" if "--jq" in cmd else "[]"
+                return 0, json.dumps(dict(login="lead", commit_id=head, html_url="https://github.com/org/repo/pull/12"))
+            return self.gh(cmd, env, stdin)
+
+        def connect():
+            return lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+
+        def worker(argv):
+            name = argv[argv.index("--name") + 1]
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            axis = "tester" if "tester" in name else "spec"
+            result = fixture.finding(axis, checks=[])
+            prefix = self.box / f"{name}.{digest}"
+            Path(f"{prefix}.result.json").write_text(json.dumps(result))
+            block = task.rsplit("```json", 1)[1].split("```")[0]
+            record = dict(json.loads(block), status="ok", next="完成")
+            body = f"{axis}-r1 local-{axis}\n\n```json\n{json.dumps(record)}\n```"
+            Path(f"{prefix}.comment.md").write_text(body)
+            return 0, json.dumps(fixture.ok(result)[1])
+
+        runner, _, _ = fixture.make(str(self.box), box=str(self.box), drive=worker, repo="org/repo")
+        runner.io = connect()
+        runner.ctx.update(pr=12, head=head, round=1, gate_redo=[
+            dict(axis=axis, round=1, head=head, errors=["缺欄位"]) for axis in ("tester", "spec")])
+        runner.fix(7, "補交接")
+        queued = [p.read_text() for p in self.pending()]
+        for marker in ("local-tester", "local-spec"):
+            self.assertEqual(sum(marker in row for row in queued), 1, queued)
+        self.online = True
+        connect().comment(7, "resume")
+        connect().comment(7, "again")
+        self.assertEqual([(op, pr) for op, pr, _ in sent], [("comment", "12"), ("review", "12")])
+        self.assertIn("local-tester", sent[0][2])
+        self.assertIn("local-spec", sent[1][2])
+        self.assertFalse(self.pending())
 
     def test_corruption_is_reported_and_preserved(self):
         with contextlib.suppress(lead_io.GhError):
