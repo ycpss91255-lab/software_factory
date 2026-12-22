@@ -120,6 +120,9 @@ class CodexHookReviewTest(unittest.TestCase):
     def test_hook_menu_blocks_startup_without_input(self):
         self.assert_review(self.MENU, startup=True)
 
+    def test_hook_menu_blocks_dispatch_without_input(self):
+        self.assert_review(self.MENU)
+
     def test_same_command_delivers_the_task_once_after_the_user_trusts_the_hooks(self):
         self.dispatch(HOOK_REVIEW)
         code, result, sent = self.dispatch("› ")
