@@ -166,7 +166,7 @@ def jobs(tokens):
             job = []
             head = True
             continue
-        head = raw in SEPARATORS or (head and raw == "!")
+        head = raw in SEPARATORS or (head and raw == "!") or (raw == "(" and token[2] == [[]])
         job.append(token)
     if stack:
         raise ValueError(stack[-1][1])
@@ -191,7 +191,11 @@ def unwrap(args, background):
     return args, background
 
 
-def simple(tokens, background, finite):
+def simple(tokens, background, finite, functions):
+    if (len(tokens) == 3 and tokens[1][:3] == ("(", "", [[]])
+            and tokens[2][:2] == ("compound", "{")):
+        functions[tokens[0][1]] = tokens[2][2][0]
+        return
     args = []
     scripts = []
     redirect = ""
@@ -209,7 +213,7 @@ def simple(tokens, background, finite):
                     else:
                         variable = group[0][1]
                         group = group[1:]
-            reason = inspect_jobs(group, background, variable)
+            reason = inspect_jobs(group, background, variable, functions.copy())
             if reason:
                 return reason
         if redirect:
@@ -230,6 +234,9 @@ def simple(tokens, background, finite):
     if not args:
         return
     name = args[0].rsplit("/", 1)[-1]
+    if args[0] in functions:
+        scope = functions.copy()
+        return inspect_jobs(scope.pop(args[0]), background, finite, scope)
     if name == "eval":
         scripts = [" ".join(args[1:])]
     elif name in ("bash", "sh", "dash", "zsh", "ksh"):
@@ -260,14 +267,16 @@ def simple(tokens, background, finite):
                 return "for … " + name
 
 
-def inspect_jobs(tokens, inherited, finite=False):
+def inspect_jobs(tokens, inherited, finite=False, functions=None):
+    if functions is None:
+        functions = {}
     for job, asynchronous in jobs(tokens):
         background = inherited or asynchronous
         part = []
         for token in job + [(";", ";", [])]:
             raw = token[0]
             if raw in SEPARATORS:
-                reason = simple(part, background, finite)
+                reason = simple(part, background, finite, functions)
                 if reason:
                     return reason
                 part = []
