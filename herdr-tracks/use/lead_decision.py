@@ -134,7 +134,21 @@ def gated(name):
                               "policy.default.toml", ".gitlab-ci.yml"})
 
 
-def evaluate(category, before, after, evidence):
+def verify_results(root, tests, tmp=None):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import accept
+
+    runner = str(Path(__file__).resolve().with_name("lead_unittest.py"))
+    for path in sorted({file for file, _, _ in tests}):
+        expected = sorted(f"{Path(path).stem}.{owner}.{name}" for file, owner, name in tests if file == path)
+        result = accept.run_command([sys.executable, "-I", "-B", runner, path], cwd=root,
+                                    extra={"TMPDIR": tmp} if tmp else {}, hermetic=True,
+                                    timeout=accept.REPLAY_TIMEOUT)
+        if result.returncode or json.loads(result.stdout) != expected:
+            raise ValueError
+
+
+def evaluate(category, before, after, evidence, verify):
     checks = {}
 
     def check(key, passed, detail=""):
@@ -171,6 +185,10 @@ def evaluate(category, before, after, evidence):
         check("replay", isinstance(replay, dict) and replay.get("green") is True
               and isinstance(replay.get("red"), list) and set(names) <= set(replay["red"]) <= runnable,
               "（accept.py --replay）")
+        if all(item["passed"] for item in checks.values()):
+            if {file for file, _, _ in new} != paths or {file for file, _, _ in old} != paths & before.keys():
+                raise ValueError
+            verify(old, new)
     else:
         raise ValueError
     return checks
@@ -239,30 +257,31 @@ def verified_change(args):
     output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
     seen = [name for group in re.findall(r"^  紅燈原因：符合（([^）]+)）$", output, re.M)
             for name in group.split("、")]
-    commands = []
-    for path in paths:
-        file = Path(path)
-        argv = [sys.executable, "-I", "-m", "unittest", "discover", "-s", str(file.parent), "-p", file.name]
-        commands.append((" ".join(["python3", *argv[1:]]), (".", {}, argv)))
-    with tempfile.TemporaryDirectory(dir=args.box) as directory:
-        clone = str(Path(directory) / "repo")
-        git("clone", "--shared", "--no-checkout", "-q", str(Path(args.worktree).resolve()), clone)
-        code, report = accept.run_at(clone, directory, head, commands)
-        if code or len(re.findall(r"^Ran [1-9]\d* tests? in ", report, re.M)) != len(paths):
-            raise ValueError
+
+    def verify(old, new):
+        with tempfile.TemporaryDirectory(dir=args.box) as directory:
+            for sha, tests in ((prior, old), (head, new)):
+                clone = str(Path(directory) / sha)
+                git("clone", "--shared", "--no-checkout", "-q", str(Path(args.worktree).resolve()), clone)
+                accept.git_in(clone, "checkout", "-q", "--detach", sha)
+                verify_results(clone, tests, directory)
+
     if not clean() or len(re.findall(r"^  紅燈原因：符合", output, re.M)) != len(pairs):
         raise ValueError
     evidence = dict(scope=scope, reversible=git("merge-base", prior, head) == prior,
                     external_writes=["comment"], red_names=names, replay=dict(red=seen, green=True))
-    checks = evaluate(args.category, before, after, evidence)
+    checks = evaluate(args.category, before, after, evidence, verify)
+    if not clean():
+        raise ValueError
     for key, item in checks.items():
         item["command"] = f"lead_decision.py --category {args.category} --worktree <workdir> --branch {args.branch} --base {base} --box <box>"
     checks["external_writes"]["result"] += "（只授權 issue 留言）"
     checks["reversible"]["command"] = f"git merge-base {prior} {head}"
     checks["scope"]["command"] = f"git diff --name-only {prior} {head}（範圍 {base}...{prior}）"
     checks["replay"]["command"] = f"accept.py --replay --base {base} --head {head}"
-    checks["replay"]["command"] += " && " + " && ".join(command for command, _ in commands)
-    checks["replay"]["result"] += f"（{len(pairs)} 組，HEAD {len(paths)} 個測試檔通過）"
+    if all(item["passed"] for item in checks.values()):
+        checks["replay"]["command"] += f"（{prior} 與 {head} 分別執行 python3 -I -B lead_unittest.py <測試檔>）"
+        checks["replay"]["result"] += f"（{len(pairs)} 組，{len(paths)} 個變更檔的測試識別碼與通過紀錄相符）"
     return checks
 
 
@@ -281,7 +300,11 @@ def main():
         if args.worktree:
             checks = verified_change(args)
         elif args.before and args.after:
-            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin))
+            def verify(old, new):
+                verify_results(args.before, old)
+                verify_results(args.after, new)
+
+            checks = evaluate(args.category, snapshot(args.before), snapshot(args.after), json.load(sys.stdin), verify)
         else:
             raise ValueError
     except (ValueError, TypeError, KeyError, SyntaxError, OSError, RecursionError, subprocess.SubprocessError):
