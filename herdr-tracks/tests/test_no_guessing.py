@@ -100,6 +100,16 @@ class CommentTest(unittest.TestCase):
             self.assertEqual(io.posted, [])
 
 
+    def test_section_scope(self):
+        for heading in ("# 決定", "## 決定：", "### **決策：**", "#### 阻擋",
+                        "##### 決策", "###### 決定", "## 決定\n### 第一項"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.check(heading + "\n- 退回 demo.py:7"), [])
+                self.assertTrue(self.check(heading + "\n- 退回，見上面"))
+        for end in ("## 說明", "# 說明"):
+            self.assertEqual(self.check(f"## 阻擋\n- 缺測試 demo.py:7\n{end}\n- 補充"), [])
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
