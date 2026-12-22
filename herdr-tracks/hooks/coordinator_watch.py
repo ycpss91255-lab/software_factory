@@ -245,9 +245,12 @@ def simple(tokens, background, finite, functions, upstream):
                 scripts.append(" ".join(words))
         for i, option in enumerate(args[1:], 1):
             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option):
-                if i + 1 == len(args):
+                script_index = i + 1
+                if args[script_index:script_index + 1] == ["--"]:
+                    script_index += 1
+                if script_index >= len(args):
                     raise ValueError(option)
-                scripts = [args[i+1]]
+                scripts = [args[script_index]]
                 break
     else:
         scripts = []
