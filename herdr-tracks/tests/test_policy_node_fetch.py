@@ -82,6 +82,31 @@ class ReadOnlyCommands(unittest.TestCase):
                 self.assertEqual(self.verdict(f"{command} | tail -n 5"), ("allow", 0))
                 self.assertEqual(self.verdict(f"{command} 2>&1 | tail -n 5"), ("allow", 0))
 
+    def test_stderr_merge_only_accepted_after_allowed_command(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, check=True)
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "sample.test.js").touch()
+        (self.root / "app.js").touch()
+        for command in ("node tests/sample.test.js", "git fetch origin", "git ls-remote origin"):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(command), ("allow", 0))
+                self.assertEqual(self.verdict(f"{command} 2>&1"), ("allow", 0))
+        for command in (
+            "node -e 1 2>&1 | tail -n 5",
+            "node 2>&1 -e 1",
+            "node app.js 2>&1 | tail -n 5",
+            "node tests/sample.test.js 2>&1 < app.js",
+            f"git fetch {url} 2>&1 | tail -n 5",
+            f"git ls-remote {url} 2>&1 | tail -n 5",
+            f"git fetch 2>&1 {url}",
+            "git fetch origin 2>&1 --upload-pack=other",
+            "git ls-remote origin 2>&1 --upload-pack=other",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
+
     def test_git_requires_configured_remote_names(self):
         url = "https://example.invalid/x.git"
         for remote in ("origin", "upstream"):
