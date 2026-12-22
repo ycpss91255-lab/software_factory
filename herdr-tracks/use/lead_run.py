@@ -1481,14 +1481,14 @@ class Runner:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
     def _poll_steps(self, steps, tasks, done, poll_s):
-        blocked = []
+        blocked = {}
         for s in steps:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
             except Waiting as w:
                 if w.reason != "running":
-                    blocked.append(w)
+                    blocked[s["name"]] = w
                     if poll_s:
                         break
         return blocked
@@ -1509,7 +1509,9 @@ class Runner:
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s)
             if blocked:
-                blocked = self._poll_steps([s for s in pending if s["name"] not in done], tasks, done, 0) or blocked
+                others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
+                blocked.update(self._poll_steps(others, tasks, done, 0))
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
 
