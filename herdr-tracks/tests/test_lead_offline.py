@@ -225,6 +225,26 @@ class OfflineLead(unittest.TestCase):
                          ["請決定範圍", "決定：維持範圍", "請決定範圍", "next-stage", "last-stage"])
         self.assertFalse(self.pending())
 
+    def test_label_conflict_keeps_queue_moving(self):
+        def forge(cmd, env=None, stdin=None):
+            if self.online and cmd[1:3] == ["issue", "view"] and "labels" in cmd:
+                return 0, json.dumps(["needs-decision"])
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box))
+        client.add_label(788, "needs-triage")
+        client.comment(789, "other-issue")
+        self.online = True
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            try:
+                client.flush()
+            except ValueError as exc:
+                self.fail(str(exc))
+        self.assertRegex(warning.getvalue(), r"(?<![0-9a-f])788(?![0-9a-f])")
+        self.assertEqual([body.splitlines()[-1] for body in self.sent], ["other-issue"])
+        self.assertFalse(self.pending())
+        self.assertTrue(any("needs-triage" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
