@@ -20,19 +20,58 @@ def snapshot(root):
     return files
 
 
+def discovered(tree, aliases):
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    names = {node.name for node in classes}
+    if len(names) != len(classes):
+        raise ValueError
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "load_tests":
+            raise ValueError
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name in names or name.startswith("test") or name == "load_tests":
+                raise ValueError
+    for cls in classes:
+        methods = [node for node in cls.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and node.name.startswith("test")]
+        if not methods:
+            continue
+        bases = {ast.unparse(base) for base in cls.bases}
+        if not bases.intersection(aliases) or len({m.name for m in methods}) != len(methods):
+            raise ValueError
+        for method in methods:
+            yield cls.name, method
+
+
 def inventory(files, paths):
     tests, assertions, skips = Counter(), Counter(), Counter()
     for path in paths:
         tree = ast.parse(files[path])
+        aliases = {}
+        for statement in tree.body:
+            if isinstance(statement, ast.ImportFrom):
+                for item in statement.names:
+                    aliases[item.asname or item.name] = f"{statement.module}.{item.name}"
+            elif isinstance(statement, ast.Import):
+                for item in statement.names:
+                    aliases[item.asname or item.name] = item.name
+        bases = {name for name, target in aliases.items()
+                 if target in ("unittest.TestCase", "unittest.IsolatedAsyncioTestCase")}
+        bases.update(f"{name}.{case}" for name, target in aliases.items() if target == "unittest"
+                     for case in ("TestCase", "IsolatedAsyncioTestCase"))
+        for owner, method in discovered(tree, bases):
+            tests[path, owner, method.name] += 1
         for node in ast.walk(tree):
+            for decorator in getattr(node, "decorator_list", ()):
+                skips[path, node.name, ast.dump(decorator)] += 1
             if isinstance(node, (ast.Name, ast.Attribute)):
                 name = node.id if isinstance(node, ast.Name) else node.attr
-                if name.lower().startswith(("skip", "xfail", "expectedfailure")):
+                original = aliases.get(name, name).split(".")[-1]
+                if original.lower().startswith(("skip", "xfail", "expectedfailure", "__unittest_skip")):
                     skips[path, ast.dump(node)] += 1
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if node.name.startswith("test"):
-                tests[node.name] += 1
             for item in ast.walk(node):
                 if isinstance(item, ast.Assert) or (
                     isinstance(item, ast.Call) and
@@ -80,9 +119,10 @@ def evaluate(category, before, after, evidence):
         check("skip", ignored <= skips)
         names, replay = evidence["red_names"], evidence["replay"]
         current, _, _ = inventory(after, [p for p in after if Path(p).match("test_*.py")])
-        check("red_names", isinstance(names, list) and names and set(names) <= current.keys())
+        runnable = {name for _, _, name in current}
+        check("red_names", isinstance(names, list) and names and set(names) <= runnable)
         check("replay", isinstance(replay, dict) and replay.get("green") is True
-              and isinstance(replay.get("red"), list) and set(names) <= set(replay["red"]) <= current.keys(),
+              and isinstance(replay.get("red"), list) and set(names) <= set(replay["red"]) <= runnable,
               "（accept.py --replay）")
     else:
         raise ValueError
