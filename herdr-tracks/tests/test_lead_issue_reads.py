@@ -320,6 +320,17 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual(first.labels(793), ["bug"])
                 self.assertEqual(self.views, ["793"])
 
+    def test_marked_records_written_once_with_box(self):
+        records = dict(
+            owner=lambda c: c.record_owner_decision(793, "維持範圍"),
+            abandon=lambda c: c.record_abandon(793, "不再需要", None),
+            vendor=lambda c: c.record_same_vendor(793, "僅一家可用", ["角色同廠牌"]),
+            ignore=lambda c: c.record_ignore_pr(793, 12),
+        )
+        for name, record in records.items():
+            with self.subTest(record=name):
+                self.record_twice(record, self.box(), self.box())
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
