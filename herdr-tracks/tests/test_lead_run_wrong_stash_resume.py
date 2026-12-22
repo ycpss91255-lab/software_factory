@@ -85,6 +85,56 @@ class StashFixture(unittest.TestCase):
             runner.verify(7)
 
 
+class PendingWriterTest(StashFixture):
+    def check_pending(self, mode, backup=False):
+        if not backup:
+            self.change = lambda: None
+        path = "test_new.py" if mode == "??" else "test_x.py"
+        text = OLD_TEST.replace("[1]", "[1, 2]")
+
+        def edit():
+            (self.root / path).write_text(text)
+            if mode == "M ":
+                self.git("add", path)
+
+        self.rewrite = edit
+        drive = FakeDrive()
+        drive.on("test-writer-r3", RUNNING)
+        drive.on("test-writer", ok(WROTE))
+        drive.on("builder", WRONG)
+        self.interrupt(self.runner(drive))
+        self.assertEqual(self.states, [""])
+        expected = f"{mode} {path}\n"
+        self.assertEqual(self.git("status", "--porcelain"), expected)
+        finish = chain_drive(builder=[ok(GOOD_BUILD)])
+
+        def resume(argv):
+            if "test-writer-r3" in val(argv, "--name"):
+                self.assertEqual(self.states[-1], expected)
+                self.assertEqual((self.root / path).read_text(), text)
+                self.git("add", path)
+                self.git("commit", "-qm", "red")
+            return finish(argv)
+
+        result = self.runner(resume).verify(7)
+        self.assertEqual(self.states, ["", expected, ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        if backup:
+            self.assert_restored(self.seen[0])
+
+    def test_unstaged_writer_edit_survives_restart(self):
+        self.check_pending(" M")
+
+    def test_staged_writer_edit_survives_restart(self):
+        self.check_pending("M ")
+
+    def test_untracked_writer_file_survives_restart(self):
+        self.check_pending("??")
+
+    def test_pending_edit_survives_restart_with_builder_backup(self):
+        self.check_pending(" M", backup=True)
+
+
 class RerunStashTest(StashFixture):
     def test_rerun_after_an_interrupted_writer_keeps_the_implementation_aside_then_restores_it(self):
         drive = FakeDrive()
