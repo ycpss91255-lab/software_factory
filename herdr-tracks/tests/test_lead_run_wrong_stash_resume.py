@@ -2,6 +2,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _paths
 import lead_run
@@ -311,6 +312,34 @@ class LayeredStashTest(StashFixture):
 
     def test_same_file_layers_survive_writer_round(self):
         result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assert_layers(result)
+
+    def test_saving_requires_new_decision_and_clean_tree(self):
+        original = subprocess.check_output
+
+        def interrupt_apply(args, **kwargs):
+            if args[:2] == ["git", "apply"] and "-R" in args:
+                raise subprocess.CalledProcessError(1, args)
+            return original(args, **kwargs)
+
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        with mock.patch.object(subprocess, "check_output", interrupt_apply):
+            first = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertTrue(first.get("blocker"), first)
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "impl.py")
+        again = self.runner(chain_drive()).verify(7)
+        self.assertTrue(again.get("blocker"), again)
+        self.assertEqual(self.states, [])
+        newer = ("coordinator 決定（2026-12-09）\n\n決定：已核對存檔，繼續派測試\n\n"
+                 "[decision:coordinator-1c86262fad]\n")
+        self.io.records.append({"author": "lead-acct", "body": newer})
+        self.change()
+        dirty = self.runner(chain_drive()).verify(7)
+        self.assertTrue(dirty.get("blocker"), dirty)
+        self.assertEqual(self.states, [])
+        self.assertEqual(self.seen, [])
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "impl.py")
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
         self.assert_layers(result)
 
 
