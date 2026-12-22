@@ -10,6 +10,42 @@ def setUpModule():
 
 
 class PauseTest(Env):
+    def test_watch_suppresses_and_recovers_pending_report(self):
+        import io
+        from contextlib import redirect_stdout
+        import coordinator
+        from test_coordinator_stuck import FakeGit, FakeHerdr, URL, WORK
+
+        self.single()
+        run = FakeHerdr({"i7-claude-lead": WORK})
+        report = {}
+
+        def poll(now, *args):
+            out = io.StringIO()
+            argv = ["watch", *args, "--once", "--state", self.state, "--ws", self.ws]
+            with redirect_stdout(out):
+                rc = coordinator.main(argv, run=run, now=now, git=FakeGit(), forge=lambda n: report)
+            self.assertEqual(rc, 0, out.getvalue())
+            return out.getvalue()
+
+        stuck = ("--all", "--stuck")
+        self.assertEqual(poll(100, *stuck), "")
+        self.command("pause", "--issue", "7", "--reason", "等審查")
+        self.assertEqual(poll(3700, *stuck), "")
+        report.update(kind="needs-coordinator", handoff_url=URL)
+        self.assertEqual(poll(3701, *stuck), "")
+        direct = poll(3702, "--issue", "7")
+        self.assertNotIn("#7 需 coordinator 決定", direct)
+        self.assertNotIn(URL, direct)
+        self.command("resume", "--issue", "7")
+        self.assertIn(URL, poll(3703, "--issue", "7"))
+        self.command("pause", "--issue", "7", "--reason", "等核對")
+        report["handoff_url"] = URL + "0"
+        self.assertEqual(poll(3704, *stuck), "")
+        self.command("resume", "--issue", "7")
+        self.assertIn(URL + "0", poll(3705, *stuck))
+        self.assertEqual(poll(3706, *stuck), "")
+
     def test_stop_tracks_queue_and_issue_pauses_independently(self):
         from unittest.mock import patch
         from test_coordinator_stop_hook import coordinator_stop
