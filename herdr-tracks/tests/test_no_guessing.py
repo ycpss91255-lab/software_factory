@@ -147,6 +147,13 @@ class CommentTest(unittest.TestCase):
         self.assertTrue(self.check("## 決定\n- 可能缺檔\n~~~\n$ cat x.md\n未驗證\n~~~"))
 
 
+    def test_quoted_field(self):
+        for field in ("阻擋", "決定"):
+            with self.subTest(field=field):
+                self.assertEqual(self.check(f"> {field}：缺少測試 demo.py:7"), [])
+                self.assertTrue(self.check(f"> {field}：缺少測試，見上面"))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
