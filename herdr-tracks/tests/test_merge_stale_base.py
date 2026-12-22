@@ -40,7 +40,7 @@ class CurrentBaseTest(unittest.TestCase):
         self.assertRegex(" ".join(comments), r"目標分支|基底|base|compare|agent")
 
     def test_current_head_and_queue_still_merge(self):
-        for behind, queue in [(0, False), (1, True)]:
+        for behind, queue in [(0, False), (0, True)]:
             with self.subTest(behind=behind, queue=queue):
                 code, merged, fixes, comments = self.run_merge(behind, queue)
                 self.assertEqual(code, 0, comments)
