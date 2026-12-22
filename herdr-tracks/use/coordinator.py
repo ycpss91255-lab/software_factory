@@ -648,7 +648,7 @@ def _default_gh(cfg):
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
-    if not any(e.get("status") == "queued" for e in q["issues"].values()):
+    if expand.paused(q, queue=True) or not any(e.get("status") == "queued" for e in q["issues"].values()):
         return {"ready": [], "deferred": [], "skipped": [], "capacity": None}, q
     import tomllib
     with open(q["options"]["config"], "rb") as f:
@@ -731,6 +731,7 @@ def run_decide(a, io=None):
 
 
 def watch_all(a, run, now, git, forge, readers):
+    import expand
     import stuck
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
@@ -743,8 +744,9 @@ def watch_all(a, run, now, git, forge, readers):
         table = StatusTable.load(a.state)
         original = {n: dict(row) for n, row in table.rows.items()}
         alerts = {}
+        issues = expand.load_queue(a.state)["issues"]
         for n, row in sorted(table.rows.items()):
-            if row.get("closed") or row["state"] == "完成":
+            if row.get("closed") or row["state"] == "完成" or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
@@ -767,7 +769,12 @@ def watch_all(a, run, now, git, forge, readers):
             if row.get("handoff_url"):
                 message += " " + row["handoff_url"]
             last = row.get("watch_alert", {})
-            if last.get("message") != message or ts - last["at"] >= 300:
+            if row["state"] in ESCALATED_STATES:
+                key = row.get("handoff_url") or message
+                if row.get("watch_report") == key:
+                    continue
+                row["watch_report"] = key
+            if last.get("message") != message or (row["state"] not in ESCALATED_STATES and ts - last["at"] >= 300):
                 alerts[n] = message
                 row["watch_alert"] = {"message": message, "at": ts}
         current = StatusTable.load(a.state)
