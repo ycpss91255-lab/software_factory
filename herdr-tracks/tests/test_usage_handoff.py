@@ -8,7 +8,8 @@ import _paths  # noqa: F401
 import lead
 import test_usage
 from test_lead import FakeIO, OK
-from test_lead_run import make
+import test_lead_run
+from test_lead_run import RESOLVED, make
 
 
 class CompletionIO(FakeIO):
@@ -26,7 +27,7 @@ class HandoffTest(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
 
-    def complete(self):
+    def complete(self, dispatch_agy=False):
         home = self.fixture.home
         ws = self.fixture.ws
         client = CompletionIO([OK])
@@ -34,7 +35,14 @@ class HandoffTest(unittest.TestCase):
         with patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home),
                         CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude")), \
                 contextlib.redirect_stderr(err):
-            runner, _, _ = make(str(home), ws=str(ws), box=str(ws / ".box"), io=client)
+            if dispatch_agy:
+                config = dict(RESOLVED, roles=dict(RESOLVED["roles"], coding="agy"))
+                runner, drive, _ = make(str(home), ws=str(ws), box=str(ws / ".box"),
+                                        resolved=config, drive=test_lead_run.VerifyTest().happy_drive())
+                self.assertEqual(runner.verify(7)["review"], "pass")
+                self.assertIn("i7-agy-builder", drive.tasks)
+            else:
+                runner, _, _ = make(str(home), ws=str(ws), box=str(ws / ".box"), io=client)
             runner.ctx["pr"] = 12
             runner.bind(client)
             client.resume_state = lambda issue: {"stage": "start"}
@@ -45,6 +53,10 @@ class HandoffTest(unittest.TestCase):
         self.assertNotIn("incomplete", result)
         self.assertEqual([op for op in client.log if op in ("merge", "cleanup")], ["merge", "cleanup"])
         return client.comments[-1], err.getvalue()
+
+    def test_dispatched_agy_without_usage(self):
+        body, _ = self.complete(dispatch_agy=True)
+        self.assertRegex(body, r"(?m)^\|\s*builder\s*\|\s*沒有資料\s*\|")
 
     def test_final_usage_table(self):
         self.fixture.claude("builder-session", issue=7, size=123)
