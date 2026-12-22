@@ -321,6 +321,33 @@ class OfflineLead(unittest.TestCase):
             runner.fix(7, "補交接")
         self.assertEqual([(op, token) for op, token, _ in writes], [("review", "fake-fin")])
 
+    def test_unread_seam_supplement_waits(self):
+        import test_lead_run as fixture
+
+        seam = "## Test seams\n- 介面：介面X.py｜抓得到：A｜抓不到：B\n\n"
+        body = fixture.GOOD_ISSUE.replace(seam, "")
+        self.assertNotIn("Test seams", body)
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["issue", "view"] and "body" in cmd:
+                return 0, body
+            if self.online and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
+                return 0, json.dumps([dict(author="adm", body=seam)])
+            return self.gh(cmd, env, stdin)
+
+        runner, drive, _ = fixture.make(str(self.box), box=str(self.box), repo="org/repo")
+        drive.on("builder", (5, {"status": "running", "agent_status": "working"}))
+        runner.io = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+        result = None
+        with contextlib.suppress(lead_io.GhError, lead_run.Waiting):
+            result = runner.verify(7)
+        self.assertIsNone(result)
+        self.assertEqual(drive.calls, [])
+        self.online = True
+        with self.assertRaises(lead_run.Waiting):
+            runner.verify(7)
+        self.assertEqual(len(drive.calls), 1)
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
