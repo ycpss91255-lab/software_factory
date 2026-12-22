@@ -37,3 +37,22 @@ class ClaudeToolsScopeTest(unittest.TestCase):
                     self.assertEqual(rest, ["--permission-mode", "auto", "--disallowedTools", "SendMessage", "-n", name,
                                             *([] if machine else ["--add-dir", str(ws)]), "--settings",
                                             "--model", "opus", "--effort", "high", "--add-dir", "/outside"])
+
+    def test_warning_only_for_unknown_claude_worker(self):
+        for kind, name, worker in (("claude", "sf-i853-lead", False), ("claude", "i853-claude-lead", False),
+                                   ("codex", "sf-i853-builder", True), ("codex", "sf-i853-unknown", True),
+                                   ("agy", "sf-i853-tester", True), ("agy", "sf-i853-unknown", True)):
+            with self.subTest(kind=kind, name=name), redirect_stderr(io.StringIO()) as stderr:
+                args = drive.start_args(kind, name, worker=worker)
+                self.assertEqual(stderr.getvalue(), "")
+                self.assertFalse(set(SLIM_FLAGS) & set(args))
+        with self.subTest(name="research"), redirect_stderr(io.StringIO()):
+            args = drive.start_args("claude", "sf-i853-research", worker=True)
+            self.assertFalse(set(SLIM_FLAGS) & set(args))
+        with self.subTest(name="remote unknown"), mock.patch.object(drive, "MACHINE", "remote"), \
+                redirect_stderr(io.StringIO()) as stderr:
+            args = drive.start_args("claude", "sf-i853-unknown-r2", worker=True, shell_guard="guard-shell",
+                                    settings_file="remote.json")
+            self.assertEqual(args, ["--permission-mode", "auto", "--disallowedTools", "SendMessage",
+                                    "-n", "sf-i853-unknown-r2", "--settings", "remote.json"])
+            self.assertTrue(stderr.getvalue().strip(), "遠端未知角色未顯示警告")
