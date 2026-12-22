@@ -258,6 +258,23 @@ class ConflictKeepsWorkTest(StashFixture):
         self.assertEqual(self.seen, [resolved], result)
         self.assertEqual(result["review"], "pass", result)
 
+    def test_only_a_decision_newer_than_the_hold_resumes_after_manual_restore(self):
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        first = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertTrue(first.get("blocker"), first)
+        super().change()
+        resolved = self.snapshot_tree()
+        self.assert_restored(resolved)
+        again = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertTrue(again.get("blocker"), again)
+        self.assertEqual(self.seen, [], again)
+        newer = ("coordinator 決定（2026-12-09）\n\n決定：已人工還原實作並解決衝突，繼續派 builder\n\n"
+                 "[decision:coordinator-1c86262fad]\n")
+        self.io.records.append({"author": "lead-acct", "body": newer})
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.seen, [resolved], result)
+        self.assertEqual(result["review"], "pass", result)
+
     def saved_in_box(self, text):
         box = Path(self.tmp) / "box"
         return any(text.encode() in p.read_bytes() for p in box.rglob("*") if p.is_file())
