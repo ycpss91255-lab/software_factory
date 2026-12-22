@@ -1142,6 +1142,7 @@ class Runner:
                 if work.stat().st_size:
                     git("apply", "-R", "--whitespace=nowarn", str(work))
                 if staged.stat().st_size:
+                    git("update-index", "--refresh")
                     git("apply", "-R", "--index", "--whitespace=nowarn", str(staged))
                 if git("status", "--porcelain", "-uall"):
                     raise OSError
