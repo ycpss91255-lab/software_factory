@@ -283,7 +283,7 @@ def check_comment(text, kind):
         errors.append("請刪除開場白、客套或重複摘要")
     if not COMMENT_EVIDENCE.search(prose) and not _has_file_evidence(prose):
         errors.append("請附 HTTPS 連結、庫內的 `檔案路徑:行號` 或 40 碼完整 SHA")
-    return errors
+    return errors + check_evidence(text)
 
 
 def _example(mode):
