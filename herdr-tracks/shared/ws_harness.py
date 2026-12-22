@@ -17,8 +17,17 @@ APP_PARTS = ("hooks", "gates", "shared", "use", "tools", "sandbox", os.path.join
 APP_REL = os.path.join(".herdr-tracks", "app")
 SKIP_DIRS = ("__pycache__",)
 SKILL_INSTALL = "copy"
-BASH_HOOKS = ("gh_explicit_account.py",)
+AGY_COMMAND_HOOKS = ("gh_explicit_account.py",)
+BASH_HOOKS = (*AGY_COMMAND_HOOKS, "no_edit_guard.py")
 AGY_EDIT_HOOK = "edit_scope_guard.py"
+HOOK_DEPLOYMENTS = {
+    "gh_explicit_account.py": (("claude", "PreToolUse"), ("codex", "PreToolUse"), ("agy", "PreToolUse")),
+    "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
+    "coordinator_watch.py": (("claude", "PreToolUse"),),
+    AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
+    "policy_guard.py": "待 #240",
+    "coordinator_stop.py": "待 #771",
+}
 AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
@@ -59,7 +68,7 @@ def codex_hooks(ws):
 
 
 def agy_hooks(ws):
-    hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in BASH_HOOKS]
+    hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in AGY_COMMAND_HOOKS]
     edit = [{"type": "command", "command": hook_cmd(ws, AGY_EDIT_HOOK) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S}]
     return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks},
                                            *({"matcher": t, "hooks": edit} for t in AGY_EDIT_TOOLS)]}}
