@@ -191,19 +191,29 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
     mod = _resources_module() if mod is _AUTO else mod
     collect = collect or (mod.collect if mod else None)
     admit = admit or (mod.can_admit if mod else None)
+    tests = {str(h["name"]): 0 for h in (cfg.get("resources") or {}).get("hosts") or [] if h.get("test_host")}
+    if tests and (not collect or not admit):
+        return {"slots": 0, "source": "resources", "hosts": [], "test_slots": tests}
     if not collect or not admit:
         return _estimate(running, cores, mem_total)
     try:
         hosts = collect(cfg)["hosts"]
     except Exception:  # noqa: BLE001
+        if tests:
+            raise
         return _estimate(running, cores, mem_total)
     out, total = [], 0
     for h in hosts:
         here = (h.get("name") == machine) if machine else bool(h.get("local"))
         ok, why = admit(h, cfg, running=0)
-        n = max(0, int(h.get("recommended_parallel") or 0)) if (ok and here) else 0
-        total += n
+        n = max(0, int(h.get("recommended_parallel") or 0)) if ok and (here or h.get("name") in tests) else 0
+        if here:
+            total += n
+        elif h.get("name") in tests:
+            tests[h["name"]] = n
         out.append({"name": h.get("name"), "dispatch_host": here, "admit": bool(ok), "reason": why, "slots": n})
+    if tests:
+        return {"slots": min(total, sum(tests.values())), "source": "resources", "hosts": out, "test_slots": tests}
     return {"slots": total, "source": "resources", "hosts": out}
 
 

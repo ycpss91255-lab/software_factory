@@ -209,7 +209,12 @@ def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=
     hosts = hosts_from_config(cfg)
     if local_only:
         hosts = hosts[:1]
-    samples = [_safe_probe(h, per_job, run, timeout) for h in hosts]
+    r = cfg.get("resources") or {}
+    local_cost = per_job
+    if any(h.get("test_host") for h in r.get("hosts") or []):
+        local_cost = {"cores": r.get("per_agent_cores", per_job["cores"]),
+                      "mem_mb": r.get("per_agent_mem_mb", per_job["mem_mb"])}
+    samples = [_safe_probe(h, local_cost if h["name"] == LOCAL_NAME else per_job, run, timeout) for h in hosts]
     lead = cfg.get("forge", {}).get("accounts", {}).get("lead")
     if lead:
         quota = _api_quota(lead)
