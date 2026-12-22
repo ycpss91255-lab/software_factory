@@ -186,12 +186,22 @@ def _estimate(running, cores, mem_total):
     return {"slots": max(0, total - running), "recommended_parallel": total, "source": "estimate"}
 
 
+def test_hosts(cfg):
+    options = cfg.get("resources") or {}
+    hosts = options.get("hosts") or []
+    if any("test_host" in h for h in hosts) or "per_agent_cores" in options or "per_agent_mem_mb" in options:
+        import resources
+        resources.hosts_from_config(cfg)
+        resources.per_job_from_config(cfg)
+    return {str(h["name"]): 0 for h in hosts if h.get("test_host")}
+
+
 def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_AUTO, cores=_AUTO, mem_total=_AUTO):
     cfg = cfg or {}
     mod = _resources_module() if mod is _AUTO else mod
     collect = collect or (mod.collect if mod else None)
     admit = admit or (mod.can_admit if mod else None)
-    tests = {str(h["name"]): 0 for h in (cfg.get("resources") or {}).get("hosts") or [] if h.get("test_host")}
+    tests = test_hosts(cfg)
     if tests and (not collect or not admit):
         return {"slots": 0, "source": "resources", "hosts": [], "test_slots": tests}
     if not collect or not admit:
