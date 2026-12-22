@@ -251,6 +251,17 @@ class ForgeReads(unittest.TestCase):
         self.assertEqual(client.labels(793), ["bug"])
         self.assertEqual(self.views, ["793", "793"])
 
+    def test_forward_same_decision_once(self):
+        import lead_run
+
+        first, second = self.connect(), self.connect()
+        self.assertEqual(first.issue_comments(793), ["note"])
+        self.assertIsNone(lead_run.apply_decision(second, 793, "同意補測"))
+        self.views.clear()
+        self.assertIsNone(lead_run.apply_decision(first, 793, "同意補測"))
+        self.assertEqual(len(self.issues["793"]["comments"][1:]), 1)
+        self.assertIn("793", self.views)
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
