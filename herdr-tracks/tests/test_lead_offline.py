@@ -172,6 +172,35 @@ class OfflineLead(unittest.TestCase):
                 lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box)).flush()
                 self.assertEqual(targets, ["788", "789"])
 
+    def test_merge_decision_survives_outage_once(self):
+        binding = dict(repo="org/repo", pr=800, base="agent", head_sha="a" * 40)
+        decision = dict(kind="merge", summary="驗收通過，合併變更")
+        verified = dict(gates_ok=True, review="pass", binding=binding, decision=decision)
+
+        for delivered in (False, True):
+            with self.subTest(delivered=delivered):
+                def forge(cmd, env=None, stdin=None):
+                    if cmd[1:3] == ["pr", "list"]:
+                        self.online = False
+                        return 1, "network timeout"
+                    if cmd[1:3] == ["issue", "comment"] and not delivered:
+                        return 1, "network timeout"
+                    return self.gh(cmd, env, stdin)
+
+                self.sent.clear()
+                self.online = True
+                self.connect().issue_comments(788)
+                self.connect().issue_comment_records(788)
+                for _ in range(2):
+                    client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box),
+                                            sleep=self.waits.append, verifier=lambda issue: verified)
+                    with self.assertRaises(lead_io.GhError) as raised:
+                        lead.run_issue(788, client)
+                    self.assertTrue(lead_io.transient(raised.exception))
+                self.online = True
+                self.connect().flush()
+                self.assertEqual(sum(decision["summary"] in body for body in self.sent), 1)
+
     def test_label_lookup_uses_labels(self):
         def forge(cmd, env=None, stdin=None):
             if cmd[1:3] == ["issue", "view"] and "labels" in cmd:
