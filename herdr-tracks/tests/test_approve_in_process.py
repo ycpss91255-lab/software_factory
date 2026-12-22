@@ -5,6 +5,7 @@ from pathlib import Path
 import _paths
 import lead_run
 import test_lead_run as tlr
+from test_approve_policy import write_custom_policy
 from test_tester_approvals import RUN_SCREEN
 
 
@@ -109,3 +110,15 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(stop.exception.reason, "blocked")
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertIn("sudo ls", stop.exception.detail)
+
+    def test_command_denied_only_by_the_custom_policy_is_not_approved(self):
+        tmp = _paths.tmpdir()
+        policy_file = str(Path(tmp, "custom.toml"))
+        write_custom_policy(policy_file)
+        self.screen = Screens({"builder": ["git diff"] + ["git status"] * 5})
+        runner = tlr.make(tmp, drive=self.screen.drive, herdr_run=self.screen, policy_file=policy_file)[0]
+        with self.assertRaises(lead_run.Waiting) as stop:
+            runner.verify(7)
+        self.assertEqual(stop.exception.reason, "blocked")
+        self.assertIn("$ git status", stop.exception.detail)
+        self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
