@@ -39,3 +39,6 @@ class ReviewerResumeTest(ApprovalCase):
 
     def test_reviewer_same_command_again_is_approved_and_finishes(self):
         self.check_review(["git status"] * 2, 2)
+
+    def test_reviewer_unknown_after_approval_recovers_and_finishes(self):
+        self.check_review(["git status", 0, 89], 1)
