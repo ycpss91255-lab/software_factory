@@ -27,7 +27,7 @@ i<n> tab
 | 最低高度 | 每欄容量為 tab 高度整除 16，每個 pane 至少 16 行（#522）。左欄三個角色到齊需 48 行。高 47 時可放 lead 和一位 reviewer，加入第二位時拒絕切分 |
 | 最小欄寬 | 左右等寬，每欄 60 字加 2 字餘裕（#531）。tab 寬 124 時各 62 字，低於 124 時拒絕切分，增加高度也不會降低寬度門檻 |
 | 容量不足 | 右欄滿時先收掉右欄可退役的 `finished` 位置。最後把關也標記完成時，一併收掉已完成的左欄 reviewer，否則保留給修正輪 builder 參照（#570）。收完再計算容量（#566、#588）。仍放不下就拒絕，固定兩欄。拒絕時將原因寫入 `<box>/team-<n>.layout.log`，拋出 `TeamLayoutError`，由 lead 上報 |
-| 切法 | 由 lead 向右切出右欄，欄內向下切分。`--ratio` 預設 0.5，只影響首次左右切分，過窄時改用 0.5。最後以 `pane resize` 平分寬度，各欄內大致等高 |
+| 切法 | 由 lead 向右切出右欄，欄內向下切分。`--ratio` 預設 0.5，只影響首次左右切分，指定左欄所占比例。後續調整沿用首次切分的比例。若任一欄會低於 62 欄，改用 0.5。各欄內以 `pane resize` 調至大致等高 |
 | 焦點 | 所有切出的 pane 與 tab 一律 `--no-focus`（不搶焦點）；只有 forge 上出現上報標籤（被擋或需要決定，coordinator 以 `status --refresh` 讀到）時才提示該 tab |
 | 命名 | tab 標籤 `i<n>`（herdr 可能在前面加圖示，比對取最後一個字）；agent 命名維持 `i<n>-<cli>-<role>`，清理與 sweep 依賴它；lead_run 的 `review-<axis>` 對到 `reviewer-<axis>`；每輪重啟的 reviewer、tester 第 2 輪起加 `-r<輪次>`（`role_of_agent` 與位置表重建都會剝掉這個後綴） |
 | 範圍 | 只處理 `i<n>` 命名的 tab；其他 tab（例如 worktool、seggpt、使用者自己的 tab）不動 |

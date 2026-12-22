@@ -9,6 +9,7 @@ QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$own
          "number state title body blockedBy(first:100){nodes{number state}} subIssues(first:100){nodes{number state}}}}}")
 
 HINTS = {
+    "api_quota": "lead 的 GraphQL 剩餘額度低於門檻，請在額度重置後再執行 expand",
     "blocked_by": "等 Blocked by 的 issue 關閉後再執行 expand",
     "sub_issues_open": "這是 parent issue，底下的 sub-issue 還沒全部完成",
     "cycle": "循環相依：這幾個 issue 互相 Blocked by，程式不會猜先後；請 owner 在 GitHub 解除其中一條關係後再執行 expand",
@@ -210,6 +211,8 @@ def plan(q, live, fetch, cap, held=None):
     queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued")
     deferred, skipped, info, edges = [], [], {}, {}
     held = held or {}
+    low_quota = any(h.get("dispatch_host") and h.get("reason") == "api_quota"
+                    for h in cap.get("hosts", []))
 
     def defer(n, reason, blk=()):
         deferred.append({"issue": n, "reason": reason, "blockers": list(blk), "hint": HINTS[reason]})
@@ -220,6 +223,9 @@ def plan(q, live, fetch, cap, held=None):
         h = held.get(n)
         if h and not (h == "kept" and q["issues"][n].get("retry")):
             skip(n, h)
+            continue
+        if low_quota:
+            defer(n, "api_quota")
             continue
         try:
             info[n] = fetch(n)

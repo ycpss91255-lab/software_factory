@@ -180,14 +180,39 @@ def probe_host(host, per_job, run=_run, timeout=DEFAULT_SSH_TIMEOUT):
     return out
 
 
+def _api_quota(lead):
+    unavailable = {"remaining": None, "reset_at": None, "error": "quota_unavailable"}
+    try:
+        auth = subprocess.run(["gh", "auth", "token", "--user", lead],
+                              capture_output=True, text=True, timeout=5)
+        if auth.returncode or not auth.stdout.strip():
+            return unavailable
+        env = {**os.environ, "GH_TOKEN": auth.stdout.strip()}
+        query = "query={rateLimit{remaining resetAt}}"
+        result = subprocess.run(["gh", "api", "graphql", "-f", query], env=env,
+                                capture_output=True, text=True, timeout=10)
+        rate = json.loads(result.stdout)["data"]["rateLimit"]
+        remaining, reset = rate["remaining"], rate["resetAt"]
+        if type(remaining) is not int or remaining < 0 or not isinstance(reset, str) or not reset:
+            return unavailable
+        return {"remaining": remaining, "reset_at": reset, "error": None}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return unavailable
+
+
 def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=None, local_only=False):
     per_job = per_job_from_config(cfg, per_job_cores, per_job_mem_mb)
     timeout = ssh_timeout or (cfg.get("resources") or {}).get("ssh_timeout", DEFAULT_SSH_TIMEOUT)
     hosts = hosts_from_config(cfg)
     if local_only:
         hosts = hosts[:1]
-    return {"per_job": per_job, "formula": FORMULA,
-            "hosts": [_safe_probe(h, per_job, run, timeout) for h in hosts]}
+    samples = [_safe_probe(h, per_job, run, timeout) for h in hosts]
+    lead = cfg.get("forge", {}).get("accounts", {}).get("lead")
+    if lead:
+        quota = _api_quota(lead)
+        for sample in samples:
+            sample["api_quota"] = quota
+    return {"per_job": per_job, "formula": FORMULA, "hosts": samples}
 
 
 def _safe_probe(host, per_job, run, timeout):
@@ -270,6 +295,10 @@ def transitions(prev, result, th):
 
 def can_admit(host_sample, cfg, running=None):
     h = host_sample
+    remaining = h.get("api_quota", {}).get("remaining")
+    minimum = (cfg.get("resources") or {}).get("api_quota_min", 100)
+    if remaining is not None and remaining < minimum:
+        return False, "api_quota"
     if not h.get("reachable"):
         return False, f"unreachable:{h.get('reason') or 'unknown'}"
     reasons = overload_reasons(h, monitor_thresholds(cfg))

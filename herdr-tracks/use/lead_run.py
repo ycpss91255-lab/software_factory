@@ -30,7 +30,7 @@ import tomllib
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_COMMIT_APPROVAL = ("git add、commit_tdd.py、gh 都要直接申請核准在沙箱外執行，每個核准提示只放一個指令。"
+_COMMIT_APPROVAL = ("git add、commit_tdd.py{gh} 都要直接申請核准在沙箱外執行，每個核准提示只放一個指令。"
                     "沙箱內的 Git 索引刻意設為唯讀，不得將索引唯讀回報為故障。")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -193,7 +193,7 @@ SEAM_FORMAT_HINT = ("每個 seam 一行，三個欄位都必填，格式為 `介
 
 
 def exit_code(status):
-    return {"done": 0, "blocked": 2, "needs-decision": 3}[status]
+    return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
 
 
 def emit_result(res):
@@ -558,6 +558,12 @@ class Runner:
         if instance:
             argv += ["--instance", str(instance)]
         argv += ["--audit-role", self.approval_role(role)]
+        if kind == "codex":
+            argv += ["--repo", self.repo, "--worktree", self.wt_path]
+        if kind == "codex" and self.config:
+            argv += ["--config", self.config]
+            if self.policy_file:
+                argv += ["--policy", self.policy_file]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
         if role == "coding" and kind == "claude":
@@ -594,7 +600,18 @@ class Runner:
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
-            return data["result"]
+            result = data["result"]
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            path = Path(self.box) / f"{name}.{digest}.comment.md"
+            if path.is_file() and hasattr(self.io, "worker_record"):
+                pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
+                review = role in ("review", "final_review")
+                body = path.read_text(encoding="utf-8")
+                head = self.ctx.get("head")
+                if review and not head:
+                    head = (handoff.parse(body) or {}).get("head_sha")
+                self.io.worker_record(self.n, pr, body, head if review else None, author=gh_user, source=path.name)
+            return result
         if rc == 3:
             scr = data.get("screen", "")
             if approvals.parse_prompt(scr) is not None:
@@ -749,7 +766,7 @@ class Runner:
 - 結果檔：交派訊息指定的 <box>/<agent>.<hash>.result.json 是唯一合法路徑，用 CLI 內建的編輯功能直接寫入；不得先寫到 worktree 或其他位置再複製（cp、mv、重新導向），也不得寫別的 agent 或其他輪次的結果檔與 <box> 的其他控制檔（政策拒絕，#348）。
 - 隱私：issue、PR、留言、commit、檔案中不放個資（姓名、信箱、主機名、內網 IP、登入名稱與家目錄路徑、token），一律用 <user>、<host>、<workdir>。
 - 留言完整但聚焦、不寫客套與重貼；階段結束留交接留言，結尾附機器可讀 JSON 區塊（格式見 references/handoff.md）。
-- 送出文字一律帶檔（#530）：GitHub 留言、review 與開 PR 時要送出的文字，先用 CLI 內建的編輯功能存成派工訊息指定的留言檔 <box>/<agent>.<hash>.comment.md，再以 --body-file <留言檔字面路徑> 送出；不得用 --body／-b 或 stdin 帶行內文字（多行文字會讓核准提示收合到讀不到，政策拒絕）。
+- 交接與 review 只寫本機留言檔 <box>/<agent>.<hash>.comment.md 和結果檔，由 lead 入佇列送出。lead 使用 --body-file，不得用 --body／-b 或 stdin 帶行內文字（#530）。
 - 指令避免過長的單一字詞（#547）：核准提示會依 pane 寬度換行，超過換行寬度的單一字詞（長 URL、長路徑）會被硬切而無法判讀並上報；gh api 的長路徑改用 -f／-F 帶欄位或先放進環境變數，長路徑先 cd 到所在目錄再用相對路徑。
 - 受操作邊界約束（references/boundaries.md）：只寫入自己的 worktree 與任務暫存目錄；政策未涵蓋的指令視為禁止，遇到就停下並回報。
 - 不使用 fork：分支一律在本 repo（origin），不 fork、不從 fork 開 PR。
@@ -791,6 +808,8 @@ class Runner:
         fn = getattr(self.io, "issue_comment_records", None)
         try:
             records = list(fn(issue)) if fn else []
+        except lead_io.GhError:
+            raise
         except Exception:  # noqa: BLE001
             records = []
         trusted = self.trusted_authors()
@@ -804,7 +823,7 @@ class Runner:
             return ""
         lines = "\n".join(f"- {s['interface']}｜抓得到：{s['catches']}｜抓不到：{s['misses']}" for s in sm)
         return (f"Test seams（issue 約定的 seam，測試只能經由這些介面）：\n{lines}\n"
-                "只測約定的 seam；認為 seam 不合適時不自行更改，在 issue 留言請 owner 同意後再改。")
+                "只測約定的 seam；認為 seam 不合適時不自行更改，在留言檔請 owner 同意後再改。")
 
     def trusted_authors(self):
         return {a for a in (self.acct.get("lead"), self.acct.get("admin")) if a}
@@ -854,7 +873,39 @@ class Runner:
             lines += [f"- {c.get('author') or '?'}：" + str(c["body"]).strip()[:limit].replace("\n", "\n  ") for c in notes]
         return "\n".join(lines)
 
-    def _with_handoff(self, task, phase, role, pr, head="", identity=None):
+    def _task_context(self, phase, pr, head, identity):
+        stage = "review" if identity and not identity.startswith("final-") else phase
+        if identity and identity.startswith("final-"):
+            stage = "final"
+        scope = [self.repo, self.branch, self.n, sorted(self.trusted_authors())]
+        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds()]
+        folder = Path(self.box) / "task-context" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+        path = folder / hashlib.sha256(json.dumps(key).encode()).hexdigest()
+        if path.exists():
+            return path.read_text(encoding="utf-8")
+        latest = folder / "latest"
+        try:
+            body = self.io.issue_body(self.n)
+            fetch = getattr(self.io, "issue_comment_records", None)
+            records = fetch(self.n) if fetch else []
+            comments = [str(rec.get("body") or "") for rec in records
+                        if rec.get("author") in self.trusted_authors() and not handoff.parse(rec.get("body") or "")]
+            context = "\n\n".join([body or "", *comments])
+        except lead_io.GhError as exc:
+            if not lead_io.transient(exc) or not latest.exists():
+                raise
+            context = latest.read_text(encoding="utf-8")
+        folder.mkdir(parents=True, exist_ok=True)
+        for target in (path, latest):
+            with tempfile.NamedTemporaryFile("w", dir=folder, encoding="utf-8", delete=False) as tmp:
+                tmp.write(context)
+            os.replace(tmp.name, target)
+        return context
+
+    def _with_handoff(self, task, phase, role, pr, head="", identity=None, *, redo=False):
+        if not redo:
+            context = self._task_context(phase, pr, head, identity)
+            task += "\n\n【本機附錄，僅供核對需求，快取可能過時】\n" + context
         th = hashlib.sha256(task.encode("utf-8")).hexdigest()[:16]
         who = f"本輪識別 {identity} 寫在留言內文（例如標題），不寫進區塊；" if identity else ""
         sha = "head_sha 填本任務指定的審查對象；" if head else "head_sha 填 push 後的 HEAD SHA（7 到 40 位十六進位）；"
@@ -865,13 +916,18 @@ class Runner:
                 f"status 只能是 {'、'.join(handoff.STATUSES)}；decisions、blockers 是字串陣列，next 是字串。\n"
                 + handoff.skeleton(phase, role, self.n, pr, head, th))
 
+    def commit_approval(self, role, kind):
+        network = (kind == "codex" and not self.remote_roles.get(role)
+                   and herdr_drive.policy_network(self.ws, self.approval_role(role), self.config))
+        return _COMMIT_APPROVAL.format(gh="" if network else "、gh")
+
     def build_task(self, feedback=None):
         found = self.owner_decisions()
         self.ctx["decision_ids"] = [d for _, d, _ in found]
-        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
+        head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在 PR 留言回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -883,7 +939,8 @@ class Runner:
                      + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
                         "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
-        task = "\n\n".join(x for x in (self._rules(), _COMMIT_APPROVAL, self._changed_tests(), head + body, self._decision_text(found),
+        approval = self.commit_approval("coding", self.roles["coding"])
+        task = "\n\n".join(x for x in (self._rules(), approval, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -903,13 +960,7 @@ class Runner:
                 "也不要把 gh pr create 與 body_lint、gh pr view 等串成複合指令（核准提示會折行收合，政策拒絕）。")
 
     def _post_review(self, pr):
-        script = os.path.join(HERE, "post_review.py")
-        script = shlex.quote(script) if re.search(r"[^\w@%+=:,./-]", script) else script
-        head = self.ctx.get("head") or "<PR head 的完整 40 位 SHA>"
-        return (f"完成後以 python3 -I {script} --pr {pr} --head {head} --body-file <留言檔> 送出 review："
-                "它先確認 PR head 等於 --head，相符才以 gh pr review --comment --body-file <留言檔> 送出並印出 review 網址；"
-                "不符就拒絕（結束碼 2），此時停止並回報，不沿用先前的結果；結束碼 1 且附 commit 表示 review 已送出但送出前 PR 有新的 push，不要再送一次，在交接留言回報。不要自己串接 gh pr view、test、rg 與 gh pr review"
-                "（複合指令會讓核准提示收合又硬切，政策拒絕，#558）。")
+        return "審查內容寫到留言檔，由 lead 核對 PR head 後送出。"
 
     def _replay(self):
         script = os.path.normpath(os.path.join(HERE, os.pardir, "tools", "accept.py"))
@@ -961,7 +1012,7 @@ class Runner:
             duty = ("獨立驗證，不信任 builder 的自述：以下方固定入口重跑每組紅綠。它依 commit 訊息的 Red: 找出紅 commit 的 SHA 與綠 commit 的 SHA，"
                     "在 box 下的拋棄式快照依序檢出重跑，確認紅 commit 的測試確實失敗、綠 commit 後同一指令通過；"
                     "快照取代原本的拋棄式 worktree，不要自己另開 worktree。"
-                    "結果、指令與輸出（個資用佔位）以留言記錄在 PR，不編輯任何既有留言或描述。"
+                    "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
         tester = axis == "tester"
         common += self._suite_task(axis, pr)
@@ -973,7 +1024,7 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         head = (f"你是 issue #{self.n}（repo {self.repo}）寫測試的 tester（第 {step['order']} 位），帳號 {step['gh_user']}"
-                f"（不是 builder 的帳號）。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，先用 gh issue view --comments 讀完。\n"
+                f"（不是 builder 的帳號）。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 "只寫測試、不寫實作：只能修改測試檔與自己的結果檔，改到測試檔以外的檔案會被 commit_tdd 與 PR 閘門拒絕。"
                 "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
@@ -991,7 +1042,8 @@ class Runner:
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
-        task = "\n\n".join(x for x in (self._rules(), _COMMIT_APPROVAL, self._changed_tests(), head,
+        approval = self.commit_approval("test_writer", step.get("kind"))
+        task = "\n\n".join(x for x in (self._rules(), approval, self._changed_tests(), head,
                                        self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
@@ -1227,6 +1279,8 @@ class Runner:
             research = self.research()
             if not self.no_behavior and not self.exempt():
                 text = self.issue_text(issue)
+                if not text and getattr(self.io, "stale", False):
+                    raise Waiting("running", "等待 GitHub 恢復以取得 issue 內文")
                 _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
@@ -1287,7 +1341,9 @@ class Runner:
             try:
                 binding, bad = self._binding()
             except lead_io.GhError as e:
-                return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
+                if not lead_io.transient(e):
+                    return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
+                raise Waiting("running", f"等待重新讀取 PR：{e}") from e
             if cap:
                 head = (binding or {}).get("head_sha")
                 if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
@@ -1299,6 +1355,8 @@ class Runner:
             try:
                 snap = self.snapshot(self.ctx["pr"])
             except (RuntimeError, ValueError) as e:
+                if lead_io.transient(e):
+                    raise Waiting("running", f"等待 PR 快照：{e}") from e
                 return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
             gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
@@ -1471,6 +1529,8 @@ class Runner:
             return "沒有對應的 PR，無法在合併前重檢交接留言，不合併"
         cfg = dict(pr_gates.DEFAULTS, **self.gate_config(merging=True))
         try:
+            if hasattr(self.io, "flush"):
+                self.io.flush()
             snap = self.snapshot(pr)
             if "head_sha" in snap or "full_suite_ci_check" in self.R:
                 sha = snap.get("head_sha")
@@ -1478,11 +1538,16 @@ class Runner:
                     return "無法確認完整測試對應的 PR head，不合併"
                 snap["statuses"] = full_suite.statuses(self.io.gh, self.repo, sha)
         except Exception as e:  # noqa: BLE001
+            if lead_io.transient(e):
+                raise Waiting("running", f"等待 PR 快照：{e}") from e
             return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言或提交狀態，不合併"
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
+        head = head or snap.get("head_sha")
         final = self._final_handoff(snap) if self.two_stage() and head else None
+        if self.two_stage() and "head_sha" in snap and final is None:
+            return "缺少最後把關者的交接，無法比對 PR head，不合併"
         if final is not None and str(final.get("head_sha") or "").lower() != str(head).lower():
             return (f"最後把關的交接對應 head {str(final.get('head_sha') or '空白')[:12]}，"
                     f"不是綁定的 PR head {str(head)[:12]}，不合併")
@@ -1583,10 +1648,10 @@ class Runner:
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
-                "不重做審查：在 PR 補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
+                "不重做審查：在留言檔補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
                 "完整測試依提交狀態判定，補留言不重跑。結尾區塊照下面骨架填寫。" + fill)
         return self._with_handoff(task, "test" if tester else "review", "tester" if tester else "reviewer", self.ctx["pr"],
-                                  head, ident)
+                                  head, ident, redo=True)
 
     def _redo_handoff(self, t):
         axis, rnd = t["axis"], t["round"]
@@ -2035,7 +2100,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         if errs:
             raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
         mark = decisions.marker(decisions.decision_id(by, text))
-        if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in io.issue_comment_records(issue)):
+        records = lead_io.recorded_comments(io, issue)
+        if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
         io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
     except (lead_io.GhError, ValueError) as e:
