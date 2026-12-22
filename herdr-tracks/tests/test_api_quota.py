@@ -49,3 +49,20 @@ class ApiQuotaTest(test_expand.Env):
         quota = self.sample()
         self.assertEqual(quota["remaining"], 37)
         self.assertEqual(quota["reset_at"], self.reset)
+
+    def test_expand_defers_only_when_quota_exhausted(self):
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({1: test_expand.issue(1)})
+        rc, out, err = self.batch("1:a")
+        self.assertEqual(rc, 0, out + err)
+        self.resources = None
+        for self.remaining in (4900, None, 0):
+            rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+            self.assertEqual(rc, 0, out + err)
+            plan = self.summary(out)
+            if self.remaining == 0:
+                self.assertEqual(plan["ready"], [])
+                self.assertEqual([(d["issue"], d["reason"]) for d in plan["deferred"]],
+                                 [(1, "api_quota")])
+            else:
+                self.assertEqual(plan["ready"], [1])
