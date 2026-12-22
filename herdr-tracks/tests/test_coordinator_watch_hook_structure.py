@@ -56,6 +56,11 @@ class WatchStructureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("while", result.stderr)
 
+    def test_single_quoted_loop_variable_keeps_query_fixed(self):
+        result = self.run_hook("for item in a b; do cat '$item'; done &")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("for", result.stderr)
+
     def test_rejection_message_follows_the_offending_fragment(self):
         messages = []
         for keyword, loop in (
