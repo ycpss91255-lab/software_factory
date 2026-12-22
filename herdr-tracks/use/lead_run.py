@@ -1022,24 +1022,37 @@ class Runner:
         saved = state.get("writer_backup")
         if not saved and state.get("writer_clean_cycle") == cycle:
             return True
-        if saved and (saved["cycle"] != cycle or saved["phase"] != "ready"):
-            self._hold(f"實作存檔或還原未完成，請核對 <box>/{saved['dir']} 後上報。", "unrecoverable")
-            return False
-        if bool(saved) != restore:
-            return True
 
         def git(*args, env=None):
             return subprocess.check_output(["git", *args], cwd=self.wt_path, env=env, stderr=subprocess.PIPE)
 
         def mark(phase):
-            record = dict(cycle=cycle, dir=folder.name, phase=phase)
+            record = dict(cycle=cycle, dir=folder.name, phase=phase,
+                          decision=round_restart.decision_key(self.owner_decisions()))
             round_restart.update_state(self.box, self.n, writer_backup=record)
 
         folder = None
         try:
-            if restore:
+            if saved:
                 folder = Path(self.box) / saved["dir"]
-            else:
+                if saved["phase"] != "ready":
+                    key = round_restart.decision_key(self.owner_decisions())
+                    if not key or key == saved.get("decision"):
+                        self._hold(f"請核對 <box>/{folder.name} 並完成人工復原，再以新的 --decision 續跑。",
+                                   "unrecoverable")
+                        return False
+                    if saved["phase"] == "restoring":
+                        if git("ls-files", "-u"):
+                            raise OSError
+                        round_restart.update_state(self.box, self.n, writer_backup=None, writers_done=cycle)
+                        self.ctx["tests_written"] = True
+                        return True
+                    if saved["phase"] != "saving" or git("status", "--porcelain", "-uall"):
+                        raise OSError
+                    mark("ready")
+            if bool(saved) != restore:
+                return True
+            if not restore:
                 if not (Path(self.wt_path) / ".git").exists():
                     rc, status = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "status", "--porcelain"])
                     if rc or status:
@@ -1100,13 +1113,18 @@ class Runner:
         return True
 
     def _writers(self, cycle=1, feedback=None):
-        if feedback and (self._merge_blocks_writer() or not self._writer_backup(cycle)):
+        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        backup = saved or feedback
+        if backup and (self._merge_blocks_writer() or not self._writer_backup(cycle)):
+            return
+        if saved and saved["phase"] == "restoring":
+            self.retire_writers(cycle)
             return
         self.retire_writers(cycle - 1)
         self.finish_reviewers()
         prev = None
         for st in self.writer_steps(cycle):
-            if feedback and self._merge_blocks_writer():
+            if backup and self._merge_blocks_writer():
                 return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
@@ -1116,7 +1134,7 @@ class Runner:
                            "unrecoverable")
                 return
             prev = st["name"]
-        if feedback and (self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True)):
+        if backup and (self._merge_blocks_writer() or not self._writer_backup(cycle, restore=True)):
             return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
