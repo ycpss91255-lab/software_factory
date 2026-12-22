@@ -90,7 +90,8 @@ def replay_commands(message):
 
 
 def bats_failure_names(text):
-    names = (re.sub(r" in \d+ms$", "", name.rstrip()) for name in BATS_FAILURE.findall(text))
+    names = (re.sub(r" in \d+ms(?: # timeout after \d+s)?$", "", name.rstrip())
+             for name in BATS_FAILURE.findall(text))
     return list(dict.fromkeys(names))
 
 
