@@ -4,7 +4,7 @@ import os
 import subprocess
 import unittest
 
-from init_helpers import CHAIN_CFG, WsCase, complete_marker
+from init_helpers import CHAIN_CFG, WsCase, complete_marker, trust_codex_hooks
 
 import trust
 import use_check
@@ -163,16 +163,15 @@ class HarnessGateTest(WsCase):
         self.assertIsNone(rc, res)
         self.assertFalse([w for w in res["warnings"] if "folder trust" in w], res["warnings"])
 
-    def test_missing_codex_hook_trust_only_warns_and_disappears_once_trusted(self):
+    def test_missing_codex_hook_trust_is_reported_and_disappears_once_trusted(self):
+        os.unlink(os.path.join(self.home, ".codex", "config.toml"))
         self.trust_all()
         _, res, _ = self.gate()
-        self.assertTrue([w for w in res["warnings"] if "Trust all" in w], res["warnings"])
-        cfg = os.path.join(self.home, ".codex", "config.toml")
-        with open(cfg, "a", encoding="utf-8") as f:
-            for key in ws_harness.codex_hook_keys(self.ws):
-                f.write(f'\n[hooks.state."{key}"]\ntrusted_hash = "sha256:x"\n')
-        _, res, _ = self.gate()
-        self.assertFalse([w for w in res["warnings"] if "Trust all" in w], res["warnings"])
+        self.assertIn("Trust all", " ".join(res["problems"] + res["warnings"]))
+        trust_codex_hooks(self.home, self.ws)
+        rc, res, _ = self.gate()
+        self.assertIsNone(rc, res)
+        self.assertNotIn("Trust all", " ".join(res["problems"] + res["warnings"]))
 
 
 if __name__ == "__main__":
