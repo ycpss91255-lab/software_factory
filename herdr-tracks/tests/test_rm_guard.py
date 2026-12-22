@@ -66,6 +66,24 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                         reply = json.loads(result.stdout)["hookSpecificOutput"]
                         self.assertEqual(reply["permissionDecision"], expected)
 
+    def test_only_missing_components_are_tolerated_before_parent_reference(self):
+        (self.tree / "sub").mkdir()
+        (self.root / "alias").symlink_to(self.tree / "sub", target_is_directory=True)
+        (self.root / "loop").symlink_to("loop")
+        for command, expected in (
+            ("rm gone/../alias/../protected", "ask"),
+            ("rm repo/gone", "ask"),
+            ("rm loop/../scratch", None),
+            ("rm gone/../loop/../scratch", None),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    output = result.stdout.strip()
+                    actual = json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else None
+                    self.assertEqual(actual, expected, result.stderr)
+
     def test_missing_path_function_reports_to_stderr(self):
         result = self.run_with_path_api("rm scratch", "realpath")
         self.assertEqual(result.stdout.strip(), "")
