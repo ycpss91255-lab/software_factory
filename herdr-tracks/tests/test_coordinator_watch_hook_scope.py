@@ -61,3 +61,14 @@ class WatchScopeTest(unittest.TestCase):
                 with self.subTest(body=body, tool=tool):
                     result = self.run_hook(command, tool, **options)
                     self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_rejection_identifies_polling_or_unparseable_fragment_and_alternative(self):
+        for command, fragment in (
+            (f"date & {POLL} &", "while"),
+            ("bash -c 'while true; do sleep 5; done", "while"),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command, run_in_background=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(fragment, result.stderr)
+                self.assertIn("coordinator.py watch", result.stderr)
