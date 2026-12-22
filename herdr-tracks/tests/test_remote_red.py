@@ -119,6 +119,13 @@ class RemoteRedTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertFalse(self.local.exists(), result.stdout)
 
+    def test_draft_reports_connection_exit_7_as_unable_to_run(self):
+        self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
+        self.runner.write_text("import sys\nprint('Connection refused', file=sys.stderr)\nsys.exit(7)\n")
+        result = self.draft()
+        self.assertEqual(result.returncode, 7, result.stdout)
+        self.assertIn("無法執行", result.stdout)
+
     def test_draft_connection_failure_is_reported_as_unable_to_run(self):
         self.repo.write(TEST, "print('draft-814')\n", self.repo.wt)
         self.runner.write_text("import sys\nprint('offline')\nsys.exit(255)\n")
