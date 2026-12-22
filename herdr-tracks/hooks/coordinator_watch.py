@@ -22,7 +22,6 @@ class Shell:
         start = self.pos
         quote = ""
         nested = []
-        variables = set()
         value = []
         while self.pos < len(self.text):
             ch = self.text[self.pos]
@@ -57,14 +56,10 @@ class Shell:
                     self.pos = end + 1
                 value.append("$()")
             else:
-                if ch == "$" and quote != "'":
-                    variable = re.compile(r"\{?([a-zA-Z_]\w*)").match(self.text, self.pos)
-                    if variable:
-                        variables.add(variable[1])
                 value.append(ch)
         if quote:
             raise ValueError(self.text[start:])
-        return self.text[start:self.pos], "".join(value), nested, variables
+        return self.text[start:self.pos], "".join(value), nested
 
     def tokens(self, end=""):
         items = []
@@ -120,7 +115,7 @@ class Shell:
             elif op in ("<<", "<<-"):
                 while self.text[self.pos:self.pos+1] in (" ", "\t"):
                     self.pos += 1
-                raw, delimiter, _, _ = self.word()
+                raw, delimiter, _ = self.word()
                 if not raw:
                     raise ValueError(op)
                 documents.append((len(items), delimiter, op == "<<-"))
@@ -205,10 +200,9 @@ def simple(tokens, background, finite, functions, upstream):
     args = []
     scripts = []
     redirect = ""
-    varies = False
-    for raw, value, nested, *expansions in tokens:
+    for raw, value, nested in tokens:
         for group in nested:
-            variable = finite
+            in_finite_loop = finite
             if raw == "compound":
                 if background and value in ("while", "until"):
                     return value
@@ -217,9 +211,9 @@ def simple(tokens, background, finite, functions, upstream):
                         if background:
                             return "for (("
                     else:
-                        variable = group[0][1]
+                        in_finite_loop = True
                         group = group[1:]
-            reason = inspect_jobs(group, background, variable, functions.copy())
+            reason = inspect_jobs(group, background, in_finite_loop, functions.copy())
             if reason:
                 return reason
         if redirect:
@@ -232,8 +226,6 @@ def simple(tokens, background, finite, functions, upstream):
             redirect = raw
         elif raw not in ("(", "compound"):
             args.append(value)
-            if expansions and finite in expansions[0]:
-                varies = True
     if not args:
         return
     args, background = unwrap(args, background)
@@ -266,16 +258,12 @@ def simple(tokens, background, finite, functions, upstream):
     if background:
         if name in ("watch", "while", "until", "for"):
             return name
+        if finite:
+            return "for … " + name if name in ("sleep", "wait") else None
         if name.startswith("python") or name == "coordinator.py":
             for script, action in zip(args, args[1:]):
                 if script.rsplit("/", 1)[-1] == "coordinator.py" and action in ("status", "watch"):
                     return "coordinator.py " + action
-        if finite:
-            query = name in ("curl", "wget", "cat", "grep", "stat") or (
-                name == "gh" and any(a in ("api", "view", "list", "status", "checks") for a in args)
-            )
-            if name in ("sleep", "wait") or (query and not varies):
-                return "for … " + name
 
 
 def inspect_jobs(tokens, inherited, finite=False, functions=None):
