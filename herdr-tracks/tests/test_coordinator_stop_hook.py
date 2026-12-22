@@ -63,6 +63,15 @@ esac
                 self.calls.write_text("")
                 self.assertEqual(self.stop(name), [])
 
+    def test_coordinator_reuses_plan_until_queue_changes(self):
+        first = self.stop("sf-coordinator")
+        self.assertIn("api graphql", first)
+        second = self.stop("sf-coordinator")
+        self.queue(772)
+        changed = self.stop("sf-coordinator")
+        self.assertIn("api graphql", changed[len(second):])
+        self.assertEqual(second[len(first):], [])
+
 
 class StopHookTest(unittest.TestCase):
     def test_claude_stop_uses_dispatch_state(self):
