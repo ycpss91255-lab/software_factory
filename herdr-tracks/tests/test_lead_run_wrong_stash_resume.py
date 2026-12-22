@@ -137,5 +137,27 @@ class SameFileStashTest(StashFixture):
         self.assertIn("assertTrue(bool(questions))", self.seen[0]["test_x.py"])
         self.assertEqual(result["review"], "pass", result)
 
+class ConflictKeepsWorkTest(StashFixture):
+    def change(self):
+        super().change()
+        path = self.root / "test_x.py"
+        path.write_text(path.read_text().replace("[1]", "[1, 3]"))
+
+    def saved_in_box(self, text):
+        box = Path(self.tmp) / "box"
+        return any(text.encode() in p.read_bytes() for p in box.rglob("*") if p.is_file())
+
+    def test_a_restore_conflict_leaves_the_implementation_saved_in_box_and_a_rerun_stays_blocked(self):
+        first = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.seen, [], first)
+        self.assertTrue(first.get("blocker"), first)
+        for text in (f"{MARKER} = True", "questions = [1, 2]", "[1, 3]"):
+            self.assertTrue(self.saved_in_box(text), text)
+        again = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.seen, [], again)
+        self.assertTrue(again.get("blocker"), again)
+        self.assertTrue(self.saved_in_box(f"{MARKER} = True"))
+
+
 if __name__ == "__main__":
     unittest.main()
