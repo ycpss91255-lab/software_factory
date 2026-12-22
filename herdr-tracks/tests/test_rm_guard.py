@@ -190,3 +190,13 @@ class RmGuardTest(unittest.TestCase):
         for command in (r"rm notes\#1", "rm notes#1 $file", "rm notes#1 *", "rm notes#1 && true"):
             with self.subTest(command=command):
                 self.assertEqual(self.hook(command), "")
+
+    def test_only_system_rm_commands_receive_decisions(self):
+        for executable in ("rm", "/bin/rm", "/usr/bin/rm"):
+            with self.subTest(executable=executable):
+                self.decision(f"{executable} scratch", "allow")
+                self.decision(f"{executable} repo/protected", "ask")
+        for executable in ("./rm", "repo/rm", "/tmp/evil/rm"):
+            for target in ("scratch", "repo/protected"):
+                with self.subTest(executable=executable, target=target):
+                    self.assertEqual(self.hook(f"{executable} {target}"), "")
