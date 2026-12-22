@@ -7,10 +7,12 @@ from unittest.mock import patch
 
 import _paths
 import herdr_drive
+from test_codex_policy_fixture import deploy_dependencies
 
 
 class RolePolicyTest(unittest.TestCase):
     def register_hook(self, ws, script="policy_guard.py", matcher="Bash"):
+        deploy_dependencies(ws)
         target = Path(ws) / ".herdr-tracks" / "app" / "hooks" / script
         target.parent.mkdir(parents=True)
         shutil.copyfile(Path(__file__).resolve().parents[1] / "hooks" / script, target)

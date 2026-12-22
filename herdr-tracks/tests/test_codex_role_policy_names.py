@@ -7,11 +7,13 @@ from unittest.mock import patch
 
 import _paths
 import herdr_drive
+from test_codex_policy_fixture import deploy_dependencies
 
 
 class RolePolicyNamesTest(unittest.TestCase):
     def test_dispatched_names_follow_role_policy(self):
         ws = _paths.tmpdir()
+        deploy_dependencies(ws)
         target = Path(ws) / ".herdr-tracks" / "app" / "hooks" / "policy_guard.py"
         target.parent.mkdir(parents=True)
         shutil.copyfile(Path(__file__).resolve().parents[1] / "hooks" / "policy_guard.py", target)

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import _paths
 import herdr_drive
+from test_codex_policy_fixture import deploy_dependencies
 
 
 class RolePolicyHooksTest(unittest.TestCase):
@@ -15,6 +16,7 @@ class RolePolicyHooksTest(unittest.TestCase):
         for case in ("same_group", "later_group"):
             with self.subTest(case=case):
                 ws = _paths.tmpdir()
+                deploy_dependencies(ws)
                 hook_dir = Path(ws) / ".herdr-tracks" / "app" / "hooks"
                 hook_dir.mkdir(parents=True)
                 entries = []
