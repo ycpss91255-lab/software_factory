@@ -281,6 +281,46 @@ class OfflineLead(unittest.TestCase):
         self.assertFalse(self.pending())
         self.assertTrue(any("obsolete-review" in p.read_text() for p in self.box.rglob("*") if p.is_file()))
 
+    def test_final_review_uses_own_account_once(self):
+        import test_lead_run as fixture
+
+        head = "a" * 40
+        writes = []
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "fake-" + cmd[-1]
+            if cmd[1:3] == ["api", "user"]:
+                return 0, env["GH_TOKEN"].removeprefix("fake-")
+            if cmd[1:3] == ["pr", "view"]:
+                return 0, json.dumps(dict(headRefOid=head))
+            if "repos/org/repo/pulls/12/reviews" in cmd:
+                return 0, "\n".join(body for _, _, body in writes)
+            if cmd[1:3] in (["pr", "comment"], ["pr", "review"]):
+                writes.append((cmd[2], env["GH_TOKEN"], stdin))
+                return 0, ""
+            return self.gh(cmd, env, stdin)
+
+        def worker(argv):
+            name = argv[argv.index("--name") + 1]
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            schema = json.loads(Path(argv[argv.index("--schema-file") + 1]).read_text())
+            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+            (self.box / f"{name}.{digest}.comment.md").write_text("final-handoff")
+            return 0, json.dumps(fixture.ok(dict(verdict="pass", fixes=[], summary="可合併"))[1])
+
+        self.online = True
+        resolved = dict(fixture.RESOLVED, chain=dict(final_review="claude"),
+                        accounts=dict(fixture.RESOLVED["accounts"], final_reviewer="fin"))
+        for _ in range(2):
+            runner, _, _ = fixture.make(str(self.box), box=str(self.box), drive=worker, repo="org/repo",
+                                        resolved=resolved)
+            runner.io = lead_io.LeadIO("org/repo", "lead-acct", run=forge, box=str(self.box))
+            runner.ctx.update(pr=12, head=head, round=1, gate_redo=[
+                dict(axis="final", round=1, head=head, errors=["缺欄位"])])
+            runner.fix(7, "補交接")
+        self.assertEqual([(op, token) for op, token, _ in writes], [("review", "fake-fin")])
+
     def test_connecting_error_allows_work_and_ordered_recovery(self):
         def disconnected(cmd, env=None, stdin=None):
             if cmd[1] == "issue":
