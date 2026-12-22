@@ -83,6 +83,18 @@ class WatchStructureTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertIn(fragment, result.stderr)
 
+    def test_function_body_counts_when_called_in_background(self):
+        for command, expected, fragment in (
+            (f"poll() {{ {POLL}; }}; poll &", 2, "while"),
+            (f"poll() {{\n{POLL}\n}}\npoll &", 2, "while"),
+            (f"poll() {{ {POLL}; }}; date &", 0, ""),
+            ("greet() { echo hi; }; greet &", 0, ""),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn(fragment, result.stderr)
+
     def test_rejection_message_follows_the_offending_fragment(self):
         messages = []
         for keyword, loop in (
