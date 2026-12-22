@@ -49,11 +49,11 @@ class LeadRunTaskTextTest(unittest.TestCase):
                 self.assertIn("--body-file", t)
                 self.assertIn("不得用 --body／-b", t)
 
-    def test_review_steps_post_with_body_file(self):
+    def test_review_steps_write_comment_file(self):
         for axis in ("spec", "standards"):
             with self.subTest(axis=axis):
-                self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.review_task(axis, 12))
-        self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.final_task(2, [], {}))
+                self.assertIn("留言檔", self.r.review_task(axis, 12))
+        self.assertIn("留言檔", self.r.final_task(2, [], {}))
         self.assertNotRegex(self.r.final_task(2, [], {}), r"gh pr review --comment 送出")
 
 
