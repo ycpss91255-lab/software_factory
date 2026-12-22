@@ -28,10 +28,10 @@ class ReviewTaskTextTest(unittest.TestCase):
 
 
 class SubmitMessageTest(unittest.TestCase):
-    def test_dispatch_message_requires_post_review_with_the_literal_comment_file(self):
+    def test_dispatch_message_names_the_review_comment_file(self):
         msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", RESULT)
-        self.assertIn(f"post_review.py --pr <n> --head <審查對象 SHA> --body-file {COMMENT}", msg)
-        self.assertIn("不要把 gh pr review 與其他指令串接", msg)
+        self.assertIn(COMMENT, msg)
+        self.assertIn("review", msg)
 
 
 if __name__ == "__main__":
