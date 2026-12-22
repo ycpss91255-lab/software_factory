@@ -29,3 +29,16 @@ class BatsReplayTest(unittest.TestCase):
             red_message.replay_commands(f"指令：\n  {command}\n"),
             [(command, ("", {}, ["just", "test", "bats-path", path]))],
         )
+
+    def test_summary_names_lists_failed_bats_cases(self):
+        summary = (
+            "失敗輸出摘要：\n"
+            "  1..3\n"
+            "  not ok 1 rejects unknown option\n"
+            "  ok 2 prints usage\n"
+            "  not ok 3 run.sh: keeps exit code\n"
+        )
+        self.assertEqual(
+            red_message.summary_names(summary),
+            ["rejects unknown option", "run.sh: keeps exit code"],
+        )
