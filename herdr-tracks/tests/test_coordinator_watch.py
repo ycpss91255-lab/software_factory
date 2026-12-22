@@ -1,10 +1,13 @@
 import io
+import json
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator
+import forge_state
+import handoff
 import team_layout
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
@@ -114,3 +117,24 @@ class WatchTest(unittest.TestCase):
         self.report = {"kind": "needs-coordinator", "handoff_url": newer}
         self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
         self.assertEqual(self.poll(3703), "")
+
+    def test_old_label_does_not_turn_review_into_escalation(self):
+        snapshot = {"state": "OPEN", "labels": [{"name": "needs-coordinator"}], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+        def post(number, phase, status):
+            url = f"https://example.invalid/o/r/issues/7#issuecomment-{number}"
+            block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": 8,
+                     "head_sha": "abcdef1", "status": status, "decisions": [],
+                     "blockers": ["等待決定"] if status == "blocked" else [],
+                     "next": "等待決定" if status == "blocked" else "開始審查", "task_hash": str(number)}
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url,
+                                         "body": handoff.render(block["next"], block)})
+            return url
+
+        first = post(10, "report", "blocked")
+        self.assertIn(first, self.poll(100, forge=forge))
+        post(11, "review", "ok")
+        self.assertEqual(self.poll(101, forge=forge), "")
+        newer = post(12, "report", "blocked")
+        self.assertIn(newer, self.poll(102, forge=forge))
