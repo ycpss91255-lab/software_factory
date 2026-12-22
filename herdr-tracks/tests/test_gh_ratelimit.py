@@ -96,3 +96,18 @@ class RateLimitTest(unittest.TestCase):
         self.errors = ["gh: secondary rate limit"]
         self.assertEqual(self.io._gh("pr", "checks", "7", check=False), (0, "ok"))
         self.assertEqual(len(self.calls), 2)
+
+    def test_decide_auth_rate_limited(self):
+        pending = ["gh: secondary rate limit"]
+
+        def run(args, env, stdin=None):
+            if args[1:3] == ["api", "user"] and pending:
+                return 1, pending.pop()
+            return self.run_gh(args, env, stdin)
+
+        io = lead_io.LeadIO("org/repo", "lead", run=run,
+                            sleep=self.waits.append, clock=lambda: sum(self.waits))
+        result = coordinator.decide(io, "issue", 784, "return", "依 #784", "補上測試")
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(self.calls), 1)
+        self.assertGreater(sum(self.waits), 0)
