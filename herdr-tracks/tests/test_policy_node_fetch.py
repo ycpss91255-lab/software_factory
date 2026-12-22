@@ -107,3 +107,12 @@ class ReadOnlyCommands(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertBlocked(command)
+
+    def test_git_remote_listing_cannot_change_remotes(self):
+        self.assertEqual(self.verdict("git remote -v"), ("allow", 0))
+        for command in (
+            "git remote -v add other https://other.invalid/r",
+            "git remote -v set-url origin https://other.invalid/r",
+        ):
+            with self.subTest(command=command):
+                self.assertBlocked(command)
