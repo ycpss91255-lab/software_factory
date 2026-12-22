@@ -106,6 +106,15 @@ class SectionGapTest(CheckCommentCase):
             with self.subTest(body=body):
                 self.assertIn("## 決定", "\n".join(self.check(body)))
 
+    def test_standalone_label_in_continuation_requires_hash_heading(self):
+        for good in ("- 說明\n  決定退回的背景\n  - 補充", "- 說明\n~~~\n$ cat x.md\n決定\n~~~"):
+            self.assertEqual(self.check(good), [])
+        for body in ("- 說明\n  決定\n  - 退回", "- 說明\n\n  **決策**\n  - 退回",
+                     "- 說明\n  <b>阻擋</b>\n  - 缺少測試",
+                     "## 決定\n- 退回 demo.py:7\n  阻擋\n  - 缺檔 demo.py:8"):
+            with self.subTest(body=body):
+                self.assertIn("## 決定", "\n".join(self.check(body)))
+
     def test_numbered_hash_headings_start_sections(self):
         for title in ("## 1. 決定", "### 2. **決策**：", "# 3. 阻擋"):
             with self.subTest(title=title):
