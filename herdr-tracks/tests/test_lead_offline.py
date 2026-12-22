@@ -150,3 +150,13 @@ class OfflineLead(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertTrue("本機目標-788" in task and "補充需求-788" in task, role)
                 self.assertNotIn("先用 gh issue view", task)
+
+    def test_worker_leaves_publication_to_lead(self):
+        for role, task in self.worker_tasks():
+            with self.subTest(role=role):
+                for instruction in ("再以 --body-file", "post_review.py --pr", "gh pr review --comment",
+                                    "gh issue comment", "gh pr comment"):
+                    self.assertFalse(instruction in task, instruction)
+                self.assertIn("留言檔", task)
+                self.assertIn("結果檔", task)
+                self.assertRegex(task, r"lead[^。\n]*(?:佇列|補送|送出|上傳|發布|發佈)")
