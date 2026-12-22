@@ -368,3 +368,33 @@ class OfflineLead(unittest.TestCase):
                 self.assertTrue("首次補充-788" in waiting[0], "重跑前缺少首次補充")
                 for name, tasks in drive.tasks.items():
                     self.assertEqual(len(set(tasks)), 1, f"{name} 的任務在重跑後改變")
+
+    def test_relaunch_offline_reuses_saved_issue(self):
+        import test_lead_run as fixture
+
+        body = fixture.GOOD_ISSUE.replace("做 demo", "本機目標-788")
+
+        def forge(cmd, env=None, stdin=None):
+            if self.online and cmd[1:3] == ["issue", "view"]:
+                fields = cmd[cmd.index("--json") + 1]
+                if fields == "body":
+                    return 0, body
+                if fields == "comments":
+                    return 0, json.dumps([dict(author="adm", body="首次補充-788", url="")])
+            return self.gh(cmd, env, stdin)
+
+        def launch():
+            runner, _, _ = fixture.make(str(self.box), box=str(self.box), repo="org/repo")
+            runner.io = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append)
+            return runner
+
+        self.online = True
+        launch().build_task()
+        self.online = False
+        runner = launch()
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        try:
+            review = runner.review_task("tester", 12)
+        except lead_io.GhError as exc:
+            self.fail(f"離線重跑中止：{exc}")
+        self.assertTrue("本機目標-788" in review and "首次補充-788" in review, "離線重跑缺少上次需求")
