@@ -1,0 +1,251 @@
+import argparse
+from collections import defaultdict
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+from statistics import median
+import sys
+
+
+ROLES = {"builder", "tester", "test-writer", "reviewer", "reviewer-spec",
+         "reviewer-standards", "reviewer-final", "researcher", "lead", "coordinator"}
+TASK = re.compile(r"(?:^|[/\\\s])(?:[\w.-]+-)?i([0-9]{1,12})-([\w-]+?)(?:-r\d+)?\.task\.md\b")
+
+
+def role_name(value):
+    name = re.sub(r"^(claude|codex|agy)-", "", str(value).replace("_", "-"))
+    name = name.replace("review-", "reviewer-")
+    return name if name in ROLES else "未歸類"
+
+
+def records(path):
+    with path.open("rb") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except (ValueError, UnicodeError, RecursionError):
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def timestamp(value):
+    stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+
+def task(content):
+    if isinstance(content, list):
+        for block in content:
+            if obj(block).get("type") in ("text", "input_text"):
+                found = task(block.get("text"))
+                if found:
+                    return found
+    if isinstance(content, str):
+        match = TASK.search(content)
+        if match:
+            return int(match[1]), role_name(match[2])
+
+
+def counts(data, codex):
+    cached = "cached_input_tokens" if codex else "cache_read_input_tokens"
+    values = (data.get("input_tokens"), data.get(cached, 0),
+              data.get("output_tokens"), data.get("cache_creation_input_tokens", 0))
+    if any(type(n) is not int or n < 0 for n in values):
+        return
+    inputs, reads, outputs, writes = values
+    if codex and inputs < reads:
+        return
+    return (inputs - reads if codex else inputs + writes, reads, outputs)
+
+
+def session(path, ws, kind, assignments, since, until, seen):
+    codex = kind == "codex"
+    sid = cwd = inferred = named = None
+    previous = (0, 0, 0)
+    calls = []
+    for row in records(path):
+        event = row.get("type")
+        if not codex and event == "custom-title":
+            title = row.get("customTitle")
+            if isinstance(title, str):
+                if re.fullmatch(r"(?:[\w-]+-)?coordinator", title):
+                    named = (None, "coordinator")
+                else:
+                    named = task(title + ".task.md")
+        payload = obj(row.get("payload"))
+        message = obj(row.get("message"))
+        if not sid:
+            if codex and event != "session_meta":
+                continue
+            meta = payload if codex else row
+            ident = meta.get("id" if codex else "sessionId")
+            directory = meta.get("cwd")
+            if not isinstance(ident, str) or not ident or not isinstance(directory, str):
+                continue
+            cwd = Path(os.path.normpath(directory))
+            if not cwd.is_relative_to(ws):
+                return
+            sid = (kind, ident)
+        if codex:
+            if (not inferred and event == "response_item" and payload.get("type") == "message"
+                    and payload.get("role") == "user"):
+                inferred = task(payload.get("content"))
+            if event != "event_msg":
+                continue
+            if not inferred and payload.get("type") == "user_message":
+                inferred = task(payload.get("message"))
+            if payload.get("type") != "token_count":
+                continue
+            data = obj(obj(payload.get("info")).get("total_token_usage"))
+        else:
+            if not inferred and event == "user":
+                inferred = task(message.get("content"))
+            if event != "assistant":
+                continue
+            data = obj(message.get("usage"))
+        value = counts(data, codex)
+        if not value:
+            continue
+        try:
+            when = timestamp(row.get("timestamp"))
+        except (ValueError, OverflowError):
+            continue
+        if codex:
+            delta = tuple(n - old for n, old in zip(value, previous))
+            if min(delta) < 0 or not any(delta):
+                continue
+            previous = value
+            key = (sid, value)
+        else:
+            mid = message.get("id")
+            if not isinstance(mid, str) or not mid:
+                continue
+            key = (kind, mid)
+            delta = value
+        if key in seen:
+            continue
+        seen.add(key)
+        if (since is None or when >= since) and (until is None or when < until):
+            calls.append((sid, when, *delta))
+    if not calls:
+        return
+    if named == (None, "coordinator"):
+        inferred = named
+    inferred = assignments.get(sid) or inferred or named
+    parts = cwd.relative_to(ws).parts
+    if not inferred and len(parts) >= 2 and parts[0] == "worktree" and parts[1].isdecimal():
+        inferred = (int(parts[1]), "未歸類")
+    return inferred or (None, "未歸類"), calls
+
+
+def summarize(calls):
+    if not calls:
+        return {"status": "沒有資料"}
+    openings = {}
+    fresh = cached = output = 0
+    for sid, when, a, b, c in calls:
+        if sid not in openings or when < openings[sid][0]:
+            openings[sid] = (when, a + b)
+        fresh += a
+        cached += b
+        output += c
+    return dict(sessions=len(openings), calls=len(calls), uncached_input=fresh,
+                cached_input=cached, output=output, tokens=fresh + cached + output,
+                avg_input=(fresh + cached) / len(calls),
+                avg_opening_input=sum(size for _, size in openings.values()) / len(openings))
+
+
+def report(ws, issue, since=None, until=None):
+    ws = Path(ws).resolve()
+    assignments = {}
+    groups = defaultdict(list)
+    mapping = ws / ".box/usage-sessions.jsonl"
+    if mapping.exists():
+        for row in records(mapping):
+            kind, sid, number = row.get("kind"), row.get("session_id"), row.get("issue")
+            role = role_name(row.get("role"))
+            if kind not in ("claude", "codex", "agy") or not isinstance(sid, str):
+                continue
+            if role != "coordinator" and type(number) is not int:
+                continue
+            assignments[kind, sid] = (number, role)
+            if kind == "agy":
+                groups[number, role] = []
+    roots = {"claude": Path(os.getenv("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects",
+             "codex": Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "sessions"}
+    seen = set()
+    coordinator = []
+    for kind, root in roots.items():
+        if not root.exists():
+            continue
+        if not root.is_dir():
+            raise NotADirectoryError
+        for path in root.rglob("*.jsonl"):
+            result = session(path, ws, kind, assignments, since, until, seen)
+            if result:
+                (number, role), calls = result
+                if role == "coordinator":
+                    coordinator.extend(calls)
+                else:
+                    groups[number, role].extend(calls)
+    common = dict(coordinator=summarize(coordinator),
+                  unassigned=summarize(groups.get((None, "未歸類"), [])))
+    if issue is None:
+        totals = defaultdict(int)
+        for (number, role), calls in groups.items():
+            if number is not None and calls:
+                totals[number] += summarize(calls)["tokens"]
+        return dict(common, median_tokens=median(totals.values()) if totals else None)
+    selected = {role: calls for (number, role), calls in groups.items() if number == issue}
+    return dict(common, roles={role: summarize(calls) for role, calls in selected.items()},
+                total=summarize([call for calls in selected.values() for call in calls]))
+
+
+def table(data):
+    lines = ["## Token 用量", "|角色|Session|呼叫|非快取輸入|讀快取|輸出|平均輸入|平均開場|總量|",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    rows = {**data["roles"], "issue 合計": data["total"], "coordinator（另計）": data["coordinator"],
+            "未歸類（無 issue，另計）": data["unassigned"]}
+    for role, row in rows.items():
+        if "status" in row:
+            lines.append(f"|{role}|沒有資料|" + "—|" * 7)
+        else:
+            lines.append(f"|{role}|" + "|".join(str(round(row[key], 2)) for key in
+                         ("sessions", "calls", "uncached_input", "cached_input", "output",
+                          "avg_input", "avg_opening_input", "tokens")) + "|")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ws", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--issue", type=int)
+    mode.add_argument("--median", action="store_true")
+    parser.add_argument("--since", type=timestamp)
+    parser.add_argument("--until", type=timestamp)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    try:
+        data = report(args.ws, args.issue, args.since, args.until)
+    except (OSError, ValueError):
+        print("警告：無法讀取用量紀錄", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False))
+    elif args.median:
+        print("issue 總量中位數", data["median_tokens"] if data["median_tokens"] is not None else "沒有資料")
+    else:
+        print(table(data))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

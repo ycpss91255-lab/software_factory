@@ -36,6 +36,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import usage  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
@@ -618,6 +619,18 @@ class Runner:
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
+            session_id = data.get("session_id")
+            if kind == "agy" or (isinstance(session_id, str) and session_id):
+                mapping = Path(self.ws) / ".box" / "usage-sessions.jsonl"
+                assignment = usage.task(f"{name}.task.md")
+                record = dict(kind=kind, issue=self.n, role=assignment[1] if assignment else role_slot,
+                              session_id=session_id or name)
+                try:
+                    mapping.parent.mkdir(exist_ok=True)
+                    with mapping.open("a", encoding="utf-8") as stream:
+                        stream.write(json.dumps(record) + "\n")
+                except OSError as exc:
+                    print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             if path.is_file() and hasattr(self.io, "worker_record"):
@@ -2119,6 +2132,7 @@ class Runner:
         io.record_cap = self.record_cap
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
+        io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
         return io
