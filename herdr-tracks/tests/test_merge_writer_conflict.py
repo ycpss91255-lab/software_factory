@@ -83,6 +83,31 @@ class WriterConflictTest(Repo):
         self.check_replacement(updated + self.ours, self.common + self.theirs,
                                updated + self.ours + self.theirs)
 
+    def check_choice(self, feature, base, lossy, resolved):
+        self.start("test(x): premise — 調整前提（#582）\n\n原因：更新資料", base, feature)
+        self.assertEqual(self.expect(3, "red_conflict")["files"], [self.path])
+        self.as_writer()
+        for name, content in lossy.items():
+            with self.subTest(lost=name):
+                self.stage(content)
+                self.expect(2, "refused")
+        self.stage(resolved)
+        self.expect(0, "resolved")
+        self.as_builder()
+        self.expect(0, "merged")
+        self.assertEqual(self.parents(), [self.before, self.target])
+        self.assertEqual(self.git(self.wt, "show", "HEAD:" + self.path), resolved.strip())
+
+    def test_writer_keeps_a_premise_deletion_without_losing_independent_tests(self):
+        kept = "\n" * 6 + "def test_anchor():\n    assert True\n"
+        feature = "import sys\n" + kept
+        self.common = "import sys\n\n" + self.common + kept
+        self.check_choice(feature + self.ours, self.common + self.theirs, {
+            "base addition": feature + self.ours,
+            "feature addition": feature + self.theirs,
+            "untouched test": "import sys\n" + self.ours + self.theirs,
+        }, feature + self.ours + self.theirs)
+
     def test_clean_base_edit_of_a_premise_test_still_merges(self):
         self.common = "import sys\n" + "\n" * 6 + self.common
         base = self.common.replace("import sys", "import os")
