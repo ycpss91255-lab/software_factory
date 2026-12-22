@@ -47,6 +47,9 @@ name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 cla
 # base_image     = "proj:devel"       # repo 的 devel stage 建出的本機映像；enabled = true 時必填
 # extra_packages = []                 # 外包一層時額外安裝的套件名稱（不含 docker、ssh）
 
+[merge]
+queue_runs_tests = false
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
