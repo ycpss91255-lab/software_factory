@@ -26,6 +26,14 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"git {verb} {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
                 self.check(f"git {verb} {option} -- --output=/w/ws/.herdr-tracks/x HEAD", DENY)
 
+    def test_any_option_value_consumes_one_argument(self):
+        for option in ("-S", "-pS", "--src-prefix"):
+            self.check(f"git diff --no-index {option} -- --output=/w/ws/.herdr-tracks/x a b", DENY)
+            self.check(f"git diff --no-index {option} -- --output=/w/ws/.box/x a b", ALLOW)
+        for option in ("--grep", "--src-prefix"):
+            self.check(f"git log {option} --output=/w/ws/.herdr-tracks/x HEAD", ALLOW)
+            self.check(f"git log {option} x --output=/w/ws/.herdr-tracks/x HEAD", DENY)
+
     def test_shell_expansion_can_form_output_option(self):
         for verb in ("diff", "log", "show"):
             self.check(f"git {verb} --out${{empty:+}}put=/w/ws/.herdr-tracks/x HEAD", DENY)
