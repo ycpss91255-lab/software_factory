@@ -208,3 +208,13 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(self.poll(100, forge=forge), "")
                 post(42, "report", "blocked", None, "等待決定")
                 self.assertEqual(self.poll(101, forge=forge), f"#7 {state} {base}42")
+
+    def test_human_escalations_are_reported_once(self):
+        url = "https://example.invalid/o/r/issues/7#issuecomment-50"
+        for kind, state in (("needs-decision", "需要決定"), ("needs-info", "需要決定"),
+                            ("ready-for-human", "需要人處理")):
+            with self.subTest(kind=kind):
+                running().save(self.state)
+                self.report = {"kind": kind, "handoff_url": url}
+                self.assertEqual(self.poll(100), f"#7 {state} {url}")
+                self.assertEqual(self.poll(5000), "")
