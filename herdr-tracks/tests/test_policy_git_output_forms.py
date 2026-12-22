@@ -1,0 +1,31 @@
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+POLICY = Path(__file__).resolve().parents[1] / "shared" / "policy.py"
+DENY = ("deny", 2)
+ALLOW = ("allow", 0)
+
+
+class GitOutputFormsTest(unittest.TestCase):
+    def check(self, command, expected, cwd="/w/ws", role="reviewer"):
+        with self.subTest(command=command, cwd=cwd, role=role):
+            result = subprocess.run(
+                [sys.executable, "-I", str(POLICY), "check-command",
+                 "--role", role, "--cwd", cwd, "--ws", "/w/ws", "--box", "/w/ws/.box",
+                 "--worktree", "/w/ws/worktree/1/x", command],
+                capture_output=True, text=True,
+            )
+            self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+
+    def test_output_option_found_at_any_position(self):
+        for verb in ("diff", "log", "show"):
+            self.check(f"git {verb} HEAD --output=/w/ws/.herdr-tracks/x", DENY)
+            self.check(f"git {verb} --stat --output /w/ws/.herdr-tracks/x HEAD", DENY)
+            self.check(f"sh -c 'git {verb} HEAD --output=/w/ws/.herdr-tracks/x'", DENY)
+            self.check(f"git {verb} HEAD --output=/w/ws/.box/x", ALLOW)
+            self.check(f"git {verb} --output-indicator-new=+ HEAD", ALLOW)
+            self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", ALLOW)
+        self.check("git log --grep=--output=/w/ws/.herdr-tracks/x", ALLOW)
