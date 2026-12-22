@@ -39,3 +39,11 @@ class StaleTabsStateRows(WsCase):
         self.assertEqual([row["issue"] for row in orphans], [395])
         self.assertCountEqual(orphans[0]["items"], ["agent sf-i395-lead", "tab w1:t1"])
         self.assertEqual(self.herdr.closes(), [])
+
+    def test_refresh_closes_only_completed_local_team(self):
+        self.rows(i395="完成")
+        report = self.output("status", "--refresh")
+        self.assertRegex(report, r"關閉 #395：已關閉 [^；]*tab w1:t1\b[^；]*；殘留：無")
+        self.assertEqual([tab["tab_id"] for tab in self.herdr.tabs], ["w2:t2", "w1:t3", "w1:t4", "w1:t5", "w1:t6"])
+        self.assertEqual([agent["pane_id"] for agent in self.herdr.agents],
+                         ["w2:p2", "w1:p3", "w1:p4", "w1:p5", "w1:p6"])
