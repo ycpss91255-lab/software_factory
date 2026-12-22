@@ -59,3 +59,11 @@ class RateLimitTest(unittest.TestCase):
         self.reset = datetime.fromtimestamp(time.time() + 37, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.assertEqual(self.io._gh("issue", "view", "784"), (0, "ok"))
         self.assertAlmostEqual(sum(self.waits), 37, delta=2)
+
+    def test_exhausted(self):
+        self.errors = ["HTTP 429\nRetry-After: 10"] * 10000
+        with self.assertRaisesRegex(lead_io.GhError, "(?i)rate limit|限流"):
+            self.io._gh("issue", "view", "784")
+        self.assertGreater(len(self.calls), 1)
+        self.assertTrue(self.errors)
+        self.assertGreaterEqual(sum(self.waits), 10)
