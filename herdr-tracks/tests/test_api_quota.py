@@ -66,3 +66,9 @@ class ApiQuotaTest(test_expand.Env):
                                  [(1, "api_quota")])
             else:
                 self.assertEqual(plan["ready"], [1])
+
+    def test_unavailable_quota_is_reported(self):
+        self.remaining = None
+        quota = self.sample()
+        self.assertIsNone(quota["remaining"])
+        self.assertTrue(quota["error"])
