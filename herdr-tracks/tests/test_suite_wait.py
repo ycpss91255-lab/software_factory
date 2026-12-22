@@ -9,6 +9,7 @@ import lead
 import lead_run
 import test_suite_integration as suite
 from test_lead_run import ok
+from test_review_handoff_gate import GOOD, cmt
 from test_two_stage_review import FINAL_PASS, LeadIO, called, two_stage
 
 
@@ -20,6 +21,8 @@ class SuiteWaitTest(unittest.TestCase):
         self.s = s = two_stage(final=(EARLY, FINAL_PASS))
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=suite.HEAD, head_ref=s.r.branch)
         s.io.snap = dict(s.io.snap, head_sha=suite.HEAD)
+        s.io.snap.setdefault("comments", []).append(
+            cmt(dict(GOOD, head_sha=suite.HEAD), author="fin-acct", prose="## final-r1 最後把關"))
         s.io.gh = self.statuses
         self.row = dict(context="full-suite", state="pending", creator={"login": "fin-acct"},
                         description="test --all (exit pending) tests=0")

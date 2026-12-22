@@ -5,6 +5,7 @@ import _paths
 import lead
 import lead_run
 from test_lead_run import make
+from test_review_handoff_gate import GOOD, cmt
 from test_stale_verdict import HEAD_A, HEAD_B
 from test_two_stage_review import FINAL_PASS, LeadIO, TWO, called, two_stage
 
@@ -32,6 +33,10 @@ class ReuseSuiteTest(unittest.TestCase):
 
         def start(name):
             if "review-final" in name:
+                round_id = "final-r1" if head == HEAD_A else "final-r2"
+                s.io.snap.setdefault("comments", []).append(
+                    cmt(dict(GOOD, head_sha=head, task_hash=round_id), author="fin-acct",
+                        prose=f"## {round_id} 最後把關"))
                 task = s.drive.tasks[name][-1]
                 self.assertTrue(any("full_suite.py" in line and f"--head {head}" in line for line in task.splitlines()))
                 failed = head == HEAD_A and FAILURE in fixes
