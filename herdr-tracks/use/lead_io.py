@@ -169,6 +169,13 @@ class LeadIO:
             if not (re.search(r"\brate limit\b", out, re.I)
                     or (retry and re.search(r"\bHTTP (403|429)\b", out, re.I))):
                 return rc, out
+            if cmd[1:3] == ["pr", "checks"] and "--json" in cmd:
+                try:
+                    checks = json.loads(out)
+                except ValueError:
+                    checks = None
+                if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
+                    return rc, out
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
             if retry:
