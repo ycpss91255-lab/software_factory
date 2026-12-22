@@ -9,6 +9,8 @@ WATCH = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck"
 
 OPERATORS = re.compile(r"&&|\|\||\|&|&>>?|[<>]&|<<<|<<-?|>>|[;<>&|()\n]")
 SEPARATORS = {";", "\n", "&", "&&", "||", "|", "|&"}
+ANSI_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'", re.S)
+ANSI_ESCAPE = re.compile(r"""\\(?:[abfnrtv\\'"]|[0-7]{1,3}|x[\da-fA-F]{1,2}|u[\da-fA-F]{4}|U[\da-fA-F]{8})""")
 
 
 class Shell:
@@ -29,6 +31,12 @@ class Shell:
             self.pos += 1
             if ch == quote:
                 quote = ""
+            elif not quote and ch == "$" and self.text.startswith("'", self.pos):
+                literal = ANSI_STRING.match(self.text, self.pos)
+                if not literal:
+                    raise ValueError(self.text[start:])
+                value.append(ANSI_ESCAPE.sub(lambda m: m[0].encode().decode("unicode_escape"), literal[1]))
+                self.pos = literal.end()
             elif not quote and ch in "'\"":
                 quote = ch
             elif ch == "\\" and quote != "'":
