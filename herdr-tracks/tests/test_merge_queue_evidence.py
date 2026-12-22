@@ -2,9 +2,10 @@ import json
 import unittest
 
 import _paths  # noqa: F401
+import lead
 import lead_io
 from test_merge_binding import BIND, SHA, io_for, merges, view
-from test_merge_conflict_queue import status, with_graphql
+from test_merge_conflict_queue import status, team, with_graphql
 
 FAILED = (1, "HTTP 503")
 
@@ -84,6 +85,16 @@ class QueueEvidenceTest(unittest.TestCase):
                 self.assertNotIsInstance(caught.exception, lead_io.StaleBaseError)
                 self.assertEqual(merges(run), [])
                 self.assertEqual(enqueued, [])
+
+    def test_unverified_queue_sends_stale_head_to_sync(self):
+        io, run, fixes, comments = team([view(), view(state="MERGED")], [status(), status(state="MERGED")])
+        io.merge_guard = lambda issue, binding=None: None
+        answer(run, ok([]), ok({"workflow_runs": []}), ok({"jobs": []}), ok(dict(behind_by=250, ahead_by=41)))
+        result = lead.run_issue(7, io, max_failures=1)
+        self.assertEqual(merges(run), [])
+        self.assertEqual(len(fixes), 1, comments)
+        self.assertIn("origin/agent", fixes[0])
+        self.assertEqual(result["status"], "blocked")
 
 
 if __name__ == "__main__":
