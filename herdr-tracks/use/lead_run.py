@@ -535,11 +535,16 @@ class Runner:
                         "role": "final_review", "axis": fin})
         return out
 
-    def _judgment(self, name, cause, task_key):
+    def _judgment(self, name, cause, task_key, category=None):
         state = round_restart.read_state(self.box, self.n)
         seen = state.get("lead_causes", [])
-        key = hashlib.sha256(" ".join(cause.split()).encode()).hexdigest()
-        if key in seen:
+        if category is None:
+            groups = {"format": ("格式", "交接"), "sync": ("同步", "落後", "衝突"),
+                      "review": ("審查", "驗收"), "tests": ("測試", "紅燈")}
+            category = next((k for k, words in groups.items() if any(w in cause for w in words)), "stalled")
+        step = f"{name}:{self.ctx['round']}:{self.ctx.get('writer_cycle', 1)}:"
+        key = step + category
+        if key in seen or sum(item.startswith(step) for item in seen) >= 3:
             return False
         attempts = state.get("lead_attempts", {})
         attempts[task_key] = attempts.get(task_key, 0) + 1
