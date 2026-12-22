@@ -36,3 +36,18 @@ class StaleTabs(WsCase):
         self.assertEqual([row["issue"] for row in rows], [395])
         self.assertCountEqual(rows[0]["items"], ["agent sf-i395-lead", "tab w1:t1"])
         self.assertEqual(self.herdr.closes(), [])
+
+    def completed(self, **fields):
+        row = dict(state="完成", updated=2, **fields)
+        self.state.write_text(json.dumps({"rows": {"395": row}, "pending": []}), encoding="utf-8")
+
+    def test_sweep_close_rechecks_previous_clean_record_and_protects_shared_tab(self):
+        self.completed(closed={"at": 1, "items": ["tab w1:t1A"], "residual": []})
+        self.herdr.agents.append(dict(name="sf-i395-builder", workspace_id="w1",
+                                      tab_id="w1:t6", pane_id="w1:p7"))
+        report = self.output("sweep", "--close")
+        self.assertRegex(report, r"關閉 #395：已關閉 [^；]*tab w1:t1\b")
+        self.assertNotIn("tab w1:t6", report)
+        self.assertIn(["tab", "close", "w1:t1"], self.herdr.closes())
+        for call in self.herdr.closes():
+            self.assertIn(call[2], {"w1:t1", "w1:p7"})
