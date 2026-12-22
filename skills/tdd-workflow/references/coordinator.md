@@ -22,50 +22,19 @@ Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `c
 
 ## 暫停、查詢與解除（#863）
 
-在工作區根目錄使用已安裝本版的程式。以下 shell 函式沿用派工的狀態檔，請依實際路徑調整 state。請在 dispatch 和 expand 都沒有寫入佇列時操作。單一議題以佇列已有的編號為準，整體用 queue。原因不可空白，整體暫停還要填寫依據。
+在工作區根目錄執行，`--state` 沿用派工時的狀態檔。以下指令按需要分別使用。單一議題只要在狀態表或批次佇列中就能暫停。單筆派工的議題不會因暫停或解除而排入待派工清單。
 
 ```sh
-coord_pause() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-from pathlib import Path
-sys.path.insert(0, ".herdr-tracks/app/use")
-import expand
-state = ".box/coord/state.json"
-action, scope, *args = sys.argv[1:]
-path = Path(expand.queue_path(state))
-queue = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"issues": {}, "options": {}}
-target = queue if scope == "queue" else queue["issues"][str(int(scope))]
-if action == "show":
-    print(json.dumps(target.get("pause"), ensure_ascii=False))
-elif action == "pause":
-    reason, basis = args
-    target["pause"] = {"reason": reason, "basis": basis}
-    if not expand.paused(target, queue=scope == "queue"):
-        sys.exit("請填寫原因，整體暫停另須依據")
-    expand.save_queue(state, queue)
-elif action == "resume":
-    target.pop("pause", None)
-    expand.save_queue(state, queue)
-else:
-    sys.exit("請使用 pause、show 或 resume")
-PY
-}
+python3 -I .herdr-tracks/app/use/coordinator.py pause --issue 771 --reason '等待審查' --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py pause --queue --reason '先核對用量' --basis '#863' --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py pauses --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resume --issue 771 --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resume --queue --state .box/coord/state.json
 ```
 
-按需要選用指令。show 顯示暫停原因與依據，沒有暫停紀錄時顯示 null。
+`pause` 必須提供非空白原因。單一議題可選填 `--basis`，整個佇列必填。未知議題、空白原因或缺少必要依據時回傳非零結束碼，保留原紀錄。`pauses` 列出有效暫停的 JSON 陣列，包含範圍、原因及已填寫的依據，沒有暫停時輸出 `[]`。批次派工與展開期間，暫停及解除會等候同一狀態目錄的寫入鎖。
 
-```sh
-coord_pause pause 771 '等待審查' '#863'
-coord_pause show 771
-coord_pause resume 771
-
-coord_pause pause queue '先核對用量' '#863'
-coord_pause show queue
-coord_pause resume queue
-```
-
-單一議題暫停時，批次展開、Stop 提醒及持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。暫停時可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
+單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
 
 ```sh
 python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/coord/state.json --ws .
