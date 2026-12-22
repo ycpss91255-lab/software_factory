@@ -1,0 +1,51 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+HOOK = Path(__file__).resolve().parents[1] / "hooks" / "coordinator_watch.py"
+POLL = "while true; do cat state.json; sleep 30; done"
+
+
+class WatchScopeTest(unittest.TestCase):
+    def run_hook(self, command, tool="Bash", **options):
+        event = {"hook_event_name": "PreToolUse", "tool_name": tool,
+                 "tool_input": {"command": command, **options}}
+        return subprocess.run([sys.executable, "-I", str(HOOK)], input=json.dumps(event),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_only_executable_background_polling_is_blocked(self):
+        downloads = (
+            "gh api repos/org/project/issues > issues &\n"
+            "gh api repos/org/project/pulls > pulls &\nwait\n"
+            "python3 - <<'PY'\nfor path in ('issues', 'pulls'):\n    print(open(path).read())\nPY"
+        )
+        for command in (
+            "cat <<'EOF' > notes\nR&D 說明 for 讀者\nEOF",
+            downloads,
+            "echo 'R&D 說明 for 讀者'",
+            'echo "while reading" &',
+            "echo wait for results &",
+            f"date &\n{POLL}",
+            f"{POLL}\necho 'R&D'",
+            f"{POLL}\ncat <<EOF\n&\nEOF",
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        for command in (
+            f"{POLL} &",
+            f"bash -c '{POLL}' &",
+            "while true\ndo\ncat state.json\nsleep 30\ndone &",
+            f"({POLL}) &",
+            f"nohup bash -c '{POLL}'",
+            f"echo 'lead_run.py'; {POLL} &",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(command).returncode, 2)
+        self.assertEqual(self.run_hook(POLL, run_in_background=True).returncode, 2)
+        self.assertEqual(self.run_hook(POLL, "Monitor").returncode, 2)
+        watch = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/state.json"
+        self.assertEqual(self.run_hook(watch, "Monitor").returncode, 0)
