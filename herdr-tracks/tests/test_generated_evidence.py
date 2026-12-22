@@ -3,10 +3,15 @@ import re
 import unittest
 
 import _paths  # noqa: F401
+import coordinator
+import decisions
 import lead
+from test_coordinator_decide import FakeIO as DecideIO
+from test_decisions import dec
 from test_generated_escalations import CASES
 from test_lead import OK, FakeIO
 
+DATE = "2026-12-05"
 URL = re.compile(r"https?://[^\s<>`()（）「」，。；、]+")
 FILE = re.compile(r"`[^`\s:]+:[1-9][0-9]*`")
 SHA = re.compile(r"(?<![a-zA-Z0-9_])[0-9a-fA-F]{40}(?![a-zA-Z0-9_])")
@@ -71,6 +76,33 @@ class GeneratedEvidence(unittest.TestCase):
         io = ProjectIO([{**OK, "decision": {"kind": "merge", "summary": "驗收通過，合併變更"}}], "alpha")
         lead.run_issue(7, io)
         self.assert_items_cite_event(split(io.comments[0])[1]["decisions"], io)
+
+    def test_decision_evidence_is_the_given_basis(self):
+        def decide(link):
+            io = DecideIO()
+            coordinator.decide(io, "issue", 7, "approve", link, "通過", date=DATE)
+            return io.posted[0][2]
+
+        def forwarded(link):
+            try:
+                return decisions.forwarded_comment("owner", "通過", DATE, link)
+            except TypeError as error:
+                self.fail(f"轉述決定不接受來源連結：{error}")
+
+        makers = {
+            "decide": decide,
+            "owner": lambda link: decisions.decision_comment("owner", "approve", link, "通過", DATE),
+            "coordinator": lambda link: decisions.coordinator_comment("approve", link, "通過", DATE),
+            "supervisor": lambda link: decisions.format_comment(dec(), DATE, basis=link),
+            "forwarded": forwarded,
+        }
+        for source, make in makers.items():
+            for link in ("https://alpha.example/o/a/issues/7#issuecomment-1", "https://beta.example/o/b/pull/12"):
+                with self.subTest(source=source, link=link):
+                    body = make(link)
+                    self.assertTrue(body.startswith("結論："), body)
+                    self.assertRegex(body, rf"(?m)^依據：.*{re.escape(link)}")
+                    self.assertEqual(tokens(body), {link})
 
 
 if __name__ == "__main__":
