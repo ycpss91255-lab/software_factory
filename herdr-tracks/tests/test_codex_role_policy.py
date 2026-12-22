@@ -48,6 +48,7 @@ class RolePolicyTest(unittest.TestCase):
 
     def test_policy_mode_enables_network_only_for_selected_role(self):
         ws = _paths.tmpdir()
+        self.register_hook(ws)
         config = Path(ws) / "config.toml"
         roles = {"builder": "builder", "tester": "tester", "test_writer": "test-writer",
                  "reviewer": "reviewer-spec"}
