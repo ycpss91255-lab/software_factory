@@ -182,6 +182,12 @@ class GateTest(unittest.TestCase):
                 self.assertIn("deadbee123", res["detail"])
                 self.assertNotIn("4881c62467", res["detail"])
 
+    def test_description_shas_ignore_decision_ids_in_markers_and_punctuation(self):
+        for body in ("[decision:owner-4b725d0134]", "`coordinator-4b725d0134`", "依據\ncoordinator-4b725d0134，移至 #814"):
+            with self.subTest(body=body):
+                res = pr_gates.gate_description_shas(pr(body=body))
+                self.assertEqual(res["status"], "pass", res["detail"])
+
     def test_commit_links_in_description_are_checked(self):
         r = pr(body=BODY + "\nhttps://github.com/o/r/commit/" + "6" * 40 + "\n")
         self.assertEqual(result(pr_gates.evaluate(r), "description_shas")["status"], "fail")
