@@ -1,9 +1,12 @@
 import io
 import json
 import subprocess
+import sys
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 import test_expand
+from test_coordinator_stop_hook import coordinator_stop
 from test_resources import probe_out
 import resources
 
@@ -28,6 +31,10 @@ class ApiQuotaTest(test_expand.Env):
             account = argv[argv.index("--user") + 1]
             return subprocess.CompletedProcess(argv, 0, account + "\n", "")
         if argv[:2] == ["gh", "api"]:
+            if argv[2] == "user":
+                return subprocess.CompletedProcess(argv, 0, "lead-acct", "")
+            if "number=1" in argv:
+                return subprocess.CompletedProcess(argv, 0, self.gh(*argv[1:]), "")
             if self.remaining is None:
                 return subprocess.CompletedProcess(argv, 1, "", "offline")
             lead = kwargs.get("env", {}).get("GH_TOKEN") == "lead-acct"
@@ -46,6 +53,25 @@ class ApiQuotaTest(test_expand.Env):
         self.assertTrue(host["reachable"])
         self.assertIn("api_quota", host)
         return host["api_quota"]
+
+    def test_stop_hook_allows_below_quota_threshold(self):
+        with open(self.cfg, "a", encoding="utf-8") as f:
+            f.write("[resources]\napi_quota_min=1234\n")
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({1: test_expand.issue(1)})
+        rc, out, err = self.batch("1:a")
+        self.assertEqual(rc, 0, out + err)
+        for self.remaining in (1234, 1233):
+            stdin = io.StringIO('{"hook_event_name":"Stop","stop_hook_active":false}')
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with mock.patch.object(sys, "argv", ["coordinator_stop.py", "--state", self.state]), \
+                    mock.patch.object(sys, "stdin", stdin), redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = coordinator_stop.main()
+            self.assertEqual((rc, stderr.getvalue()), (0, ""))
+            if self.remaining == 1234:
+                self.assertEqual(json.loads(stdout.getvalue())["decision"], "block")
+            else:
+                self.assertEqual(stdout.getvalue(), "")
 
     def test_lead_quota_and_reset(self):
         quota = self.sample()
