@@ -609,6 +609,44 @@ def _interactive_git(toks):
     return None
 
 
+_DOCKER_SWITCHES = {
+    "--debug", "--tls", "--tlsverify", "--detach", "--disable-content-trust",
+    "--help", "--init", "--interactive", "--no-healthcheck", "--oom-kill-disable",
+    "--privileged", "--publish-all", "--quiet", "--read-only", "--rm",
+    "--sig-proxy", "--tty", "--use-api-socket",
+}
+
+
+def _unnamed_docker_run(tokens):
+    if not tokens or os.path.basename(tokens[0]) != "docker":
+        return False
+    args = iter(tokens[1:])
+    running = False
+    name = ""
+    for arg in args:
+        if arg == "--":
+            if running:
+                break
+            continue
+        if not arg.startswith("-") or arg == "-":
+            if running:
+                break
+            if arg == "container":
+                continue
+            if arg != "run":
+                return False
+            running = True
+            continue
+        flag, equals, value = arg.partition("=")
+        if flag in _DOCKER_SWITCHES or re.fullmatch(r"-[DditPq]+", flag):
+            continue
+        if not equals and (flag.startswith("--") or re.fullmatch(r"-[DditPq]*.", flag)):
+            value = next(args, "")
+        if flag == "--name" and running:
+            name = value
+    return running and not name.startswith("cc-")
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -618,6 +656,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
     for r in pol["commands"]["deny"]:
         if (r["roles"] is None or role in r["roles"]) and _deny_hit(r, plain, canon, ctx, cwd):
             return "deny", r["reason"]
+    if _unnamed_docker_run(_canon_tokens(plain)):
+        return "deny", "容器名稱須以 cc- 開頭，請改用 docker run --name cc-probe-42 --rm alpine"
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
