@@ -21,6 +21,51 @@ class RmGuardTest(unittest.TestCase):
         (self.root / "scratch").touch()
         (self.root / "two words").touch()
 
+    def run_with_path_api(self, command, missing):
+        launcher = """
+import os
+import pathlib
+import runpy
+import sys
+import types
+
+path = types.ModuleType(os.path.__name__)
+vars(path).update(vars(os.path))
+vars(path).pop(sys.argv[2], None)
+os.path = sys.modules["os.path"] = path
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+        data = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
+        return subprocess.run(
+            [sys.executable, "-I", "-c", launcher, HOOK, missing],
+            cwd=self.root, input=json.dumps(data), capture_output=True, text=True, timeout=10,
+        )
+
+    def test_rm_decisions_without_allow_missing(self):
+        (self.tree / "sub").mkdir()
+        (self.root / "alias").symlink_to(self.tree / "sub", target_is_directory=True)
+        (self.root / "broken").symlink_to("repo/gone")
+        (self.root / "loop").symlink_to("loop")
+        for command, expected in (
+            ("rm repo/protected", "ask"),
+            ("rm scratch", "allow"),
+            ("rm missing", "allow"),
+            ("rm alias/../protected", "ask"),
+            ("rm -rf alias/", "ask"),
+            ("rm broken", "ask"),
+            ("rm loop/file", None),
+        ):
+            for missing in ("", "ALLOW_MISSING"):
+                with self.subTest(command=command, missing=missing):
+                    result = self.run_with_path_api(command, missing)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if expected is None:
+                        self.assertEqual(result.stdout.strip(), "")
+                    else:
+                        self.assertTrue(result.stdout.strip(), result.stderr)
+                        reply = json.loads(result.stdout)["hookSpecificOutput"]
+                        self.assertEqual(reply["permissionDecision"], expected)
+
     def hook(self, command):
         data = {"tool_name": "Bash", "cwd": str(self.root), "tool_input": {"command": command}}
         result = subprocess.run(
