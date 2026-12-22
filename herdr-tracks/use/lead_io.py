@@ -479,6 +479,7 @@ class LeadIO:
             return ""
         if label in report.LEGACY_LABELS:
             raise ValueError(f"{label} 已移除，不得再套用；請改用 {'／'.join(report.ESCALATION_LABELS)}")
+        self.invalidate_issue(issue)
         present = [n for n in self.labels(issue) if n in report.STATUS_LABELS]
         held = {report.canonical_label(n) for n in present}
         if label == report.TRIAGE_LABEL and held - {report.TRIAGE_LABEL}:

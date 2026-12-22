@@ -804,6 +804,7 @@ class Runner:
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
     def issue_text(self, issue):
+        lead_io.invalidate_issue_if_cached(self.io, issue)
         body = self.io.issue_body(issue)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
