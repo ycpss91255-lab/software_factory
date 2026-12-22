@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -12,47 +13,6 @@ import herdr_drive as hd  # noqa: E402
 
 class DispatchReturnsTest(unittest.TestCase):
     TURN_S = 600
-
-    def test_codex_hook_review_blocks_before_any_input(self):
-        tmp = _paths.tmpdir()
-        task, schema = (os.path.join(tmp, name) for name in ("task.md", "schema.json"))
-        for path in (task, schema):
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("{}")
-        review = """  PreToolUse hooks
-  1 hook needs review before it can run.
-› [x]  1  Unnamed hook
-  [!]  2  Unnamed hook · new
-  Trust     Trusted
-  space/enter toggle · esc back"""
-        sent = []
-
-        def fake_herdr(*args, **kwargs):
-            if args[1] == "read":
-                return {"raw": review}
-            if args[1] in ("prompt", "send", "send-keys", "paste"):
-                sent.append(args[:2])
-                return {"error": "agent_prompt_stalled"}
-            return {}
-
-        argv = ["herdr_drive.py", "--name", "i7-codex-tester", "--task-file", task,
-                "--schema-file", schema, "--tab", "i7", "--kind", "codex",
-                "--box", tmp, "--cwd", tmp, "--poll-s", "0"]
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "ensure_agent"), \
-                mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
-                mock.patch.object(hd, "agent_status", return_value="idle"), \
-                mock.patch.object(hd, "screen", return_value=review), \
-                mock.patch.object(hd, "box_in_worktree", return_value=False), \
-                mock.patch.object(hd.time, "sleep"), redirect_stdout(out), self.assertRaises(SystemExit) as cm:
-            hd.main()
-        result = json.loads(out.getvalue())
-        self.assertEqual(sent, [], result)
-        self.assertEqual(cm.exception.code, 3, result)
-        self.assertEqual(result["status"], "blocked")
-        self.assertIn("hook", result["reason"].lower())
-        self.assertIn("codex --no-daemon", result["hint"])
-        self.assertIn("Trust all", result["hint"])
 
     def test_poll_zero_dispatch_returns_once_the_agent_has_started(self):
         tmp = _paths.tmpdir()
@@ -91,7 +51,7 @@ HOOK_REVIEW = """  PreToolUse hooks
 
 
 class CodexHookReviewTest(unittest.TestCase):
-    READS = ("read", "wait", "get", "list")
+    READS = ("read", "wait", "get", "list", "wait-output")
 
     def setUp(self):
         self.tmp = _paths.tmpdir()
@@ -100,29 +60,57 @@ class CodexHookReviewTest(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write("{}")
 
-    def dispatch(self, screen, poll_s=0):
+    def dispatch(self, screen, poll_s=0, startup=False, after_wait=None):
         sent = []
+        started = False
 
-        def fake_herdr(*args, **kwargs):
-            if args[1] == "read":
-                return {"raw": screen}
-            if args[1] not in self.READS:
+        def run(argv, **kwargs):
+            nonlocal started, screen
+            self.assertEqual(argv[0], "herdr")
+            args = tuple(argv[1:])
+            command = args[:2]
+            if command == ("agent", "get") and not started:
+                return subprocess.CompletedProcess(argv, 1, "", "agent not found")
+            if command == ("pane", "run") and not started:
+                return subprocess.CompletedProcess(argv, 0, "{}", "")
+            if command == ("agent", "start") and not started:
+                started = True
+                if startup:
+                    return subprocess.CompletedProcess(argv, 1, "", "agent_not_ready: blocked during startup")
+            elif args[1] not in self.READS:
                 sent.append(args)
-                if screen == HOOK_REVIEW:
-                    return {"error": "agent_prompt_stalled"}
-            return {}
+            if command == ("agent", "wait") and after_wait:
+                screen = after_wait
+            if args[1] == "read":
+                return subprocess.CompletedProcess(argv, 0, screen, "")
+            agent = {"agent_status": "idle", "pane_id": "p"}
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"result": {"agent": agent}}), "")
 
         argv = ["herdr_drive.py", "--name", "i7-codex-tester", "--task-file", self.task, "--schema-file", self.schema,
-                "--tab", "i7", "--kind", "codex", "--box", self.tmp, "--cwd", self.tmp, "--poll-s", str(poll_s)]
+                "--use-pane", "p", "--gh-user", "u", "--kind", "codex",
+                "--box", self.tmp, "--cwd", self.tmp, "--poll-s", str(poll_s)]
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd, "ensure_agent"), \
-                mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
-                mock.patch.object(hd, "agent_status", return_value="idle"), \
-                mock.patch.object(hd, "screen", return_value=screen), \
-                mock.patch.object(hd, "box_in_worktree", return_value=False), \
-                mock.patch.object(hd.time, "sleep"), redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(hd.bounded_run, "run", side_effect=run), \
+                redirect_stdout(out), self.assertRaises(SystemExit) as cm:
             hd.main()
         return cm.exception.code, json.loads(out.getvalue()), sent
+
+    def assert_review(self, screen, startup=False):
+        code, result, sent = self.dispatch(screen, startup=startup)
+        self.assertEqual(sent, [], result)
+        self.assertEqual((code, result["status"]), (3, "blocked"), result)
+        self.assertEqual(result["reason"], "codex_hook_review")
+        self.assertIn(f"""cd {self.tmp} && codex --no-daemon -c 'project_root_markers=[".herdr-tracks"]'""",
+                      result["hint"])
+        self.assertIn("Trust all", result["hint"])
+
+    def test_codex_hook_review_blocks_before_any_input(self):
+        self.assert_review(HOOK_REVIEW)
+
+    def test_review_appearing_while_waiting_prevents_a_second_prompt(self):
+        code, result, sent = self.dispatch("› ", poll_s=60, after_wait=HOOK_REVIEW)
+        self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+        self.assertEqual((code, result["reason"]), (3, "codex_hook_review"), result)
 
     def test_same_command_delivers_the_task_once_after_the_user_trusts_the_hooks(self):
         self.dispatch(HOOK_REVIEW)
