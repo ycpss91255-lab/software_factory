@@ -375,5 +375,19 @@ class CapReturnTest(StashFixture):
         self.assertEqual(self.merge_state(), self.before)
 
 
+class FirstWriterRoundTest(StashFixture):
+    def first_round(self):
+        runner = self.runner(chain_drive(builder=[ok(GOOD_BUILD)]))
+        self.changed = True
+        self.change()
+        return runner.verify(7)
+
+    def test_first_round_isolates_uncommitted_implementation(self):
+        result = self.first_round()
+        self.assertEqual(self.states, ["", ""], result)
+        self.assertEqual(len(self.seen), 1, result)
+        self.assert_restored(self.seen[0])
+
+
 if __name__ == "__main__":
     unittest.main()
