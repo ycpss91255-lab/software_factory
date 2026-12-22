@@ -61,6 +61,40 @@ class CliTest(WsCase):
         self.assertEqual(rc, 0, result)
         self.assertIn("Trust all", " ".join(result["warnings"]))
 
+    NO_CODEX = {"coding": "agy", "supervise": "claude", "review": "claude", "triage": "claude", "research": "agy",
+                "test_writers": ["claude"], "acceptance": "claude", "code_review": "agy", "final_review": "claude"}
+
+    def check_roles(self, roles):
+        body = "[roles]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in roles.items())
+        cfg, env = self.chain_config(body)
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        return rc, json.loads(out)
+
+    def forget_codex_hooks(self):
+        state = Path(self.home, ".codex", "config.toml")
+        state.write_text(state.read_text().split("[hooks.state.")[0])
+
+    def assert_blocked_with_trust_command(self, rc, result):
+        self.assertEqual(rc, 6, result)
+        message = " ".join(result["problems"] + [result["hint"]])
+        self.assertIn(f"cd {self.ws} && codex --no-daemon", message)
+        self.assertIn("Trust all", message)
+
+    def test_codex_in_any_role_requires_hook_trust(self):
+        complete_marker(self.ws, home=self.home)
+        self.forget_codex_hooks()
+        rc, result = self.check_roles(self.NO_CODEX)
+        self.assertEqual(rc, 0, result)
+        for role in ("coding", "review", "triage", "research", "acceptance", "code_review", "final_review"):
+            with self.subTest(role=role):
+                self.assert_blocked_with_trust_command(*self.check_roles({**self.NO_CODEX, role: "codex"}))
+        with self.subTest(role="recorded by init"):
+            settings = Path(self.ws, ".herdr-tracks", "settings")
+            settings.mkdir(exist_ok=True)
+            Path(settings, "role_code_review.json").write_text('{"key": "role_code_review", "value": "codex"}')
+            roles = {k: v for k, v in self.NO_CODEX.items() if k != "code_review"}
+            self.assert_blocked_with_trust_command(*self.check_roles(roles))
+
     def run_cli(self, *args, env=None, cwd=None):
         p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
                            capture_output=True, text=True, env=env, cwd=cwd)
