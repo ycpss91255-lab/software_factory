@@ -35,6 +35,14 @@ class AllowedEdits(unittest.TestCase):
         after = {base.FILE: source} | {f"tests/{name}.py": data for name, data in files.items()}
         self.check("strengthen_tests", {base.FILE: SUITE}, after, EVIDENCE | {"scope": list(after)}, allowed)
 
+    def test_local_import_cannot_shadow_existing_name(self):
+        before = "from math import floor as pick\n" + SUITE.replace(
+            "        pass\n", "        self.assertGreater(pick(1.5), 0)\n")
+        after = before.replace("        self.assertGreater", "        from math import ceil as pick\n        self.assertGreater")
+        for source in (before, after):
+            self.assertTrue(execute(source).wasSuccessful())
+        self.check("strengthen_tests", {base.FILE: before}, {base.FILE: after}, EVIDENCE, False)
+
     def test_only_listed_edits_are_allowed(self):
         self.verify(STRONGER, True)
         self.verify(STRONGER.replace(IMPORT, IMPORT + "import json\n"), True)
