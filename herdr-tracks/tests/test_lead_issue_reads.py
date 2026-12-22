@@ -121,3 +121,22 @@ class ForgeReads(unittest.TestCase):
                 self.assertEqual(client.issue_comment_records(793),
                                  [dict(author="owner", body="note", url="link-1")])
                 self.assertEqual(self.views, ["793"])
+
+    def test_queued_write_reloads_only_that_issue(self):
+        writes = (("comment", "done", ["bug"], ["note", "done"]),
+                  ("add_label", "docs", ["bug", "docs"], ["note"]),
+                  ("remove_label", "bug", [], ["note"]))
+        for write, value, labels, comments in writes:
+            with self.subTest(write=write):
+                self.seed("793")
+                client = self.connect(self.box())
+                for issue in (793, 794):
+                    self.assertEqual(client.labels(issue), ["bug"])
+                    self.assertEqual(client.issue_comments(issue), ["note"])
+                getattr(client, write)(793, value)
+                self.views.clear()
+                self.assertEqual(client.labels(793), labels)
+                self.assertEqual([c.splitlines()[-1] for c in client.issue_comments(793)], comments)
+                self.assertEqual([r["body"].splitlines()[-1] for r in client.issue_comment_records(793)], comments)
+                self.assertEqual(client.labels(794), ["bug"])
+                self.assertEqual(self.views, ["793"])
