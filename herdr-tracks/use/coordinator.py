@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -645,6 +646,17 @@ def _default_gh(cfg):
     return io.gh
 
 
+@contextmanager
+def queue_lock(state):
+    import fcntl
+    directory = os.open(Path(state).parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
 def run_pause(a):
     import expand
     queue = expand.load_queue(a.state)
@@ -931,15 +943,19 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": str(e)[:300]})
             return 1
         return 0
-    if a.cmd in ("pause", "resume", "pauses"):
+    if a.cmd == "pauses":
         return run_pause(a)
+    if a.cmd in ("pause", "resume"):
+        with queue_lock(a.state):
+            return run_pause(a)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
         ap.error("--no-behavior、--skip-issue-lint 只適用單一 --issue（各 issue 不同，批次不轉傳）")
     ts = now if now is not None else time.time()
     if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):
-        return run_expand(a, run, launcher, ts, gh, resources)
+        with queue_lock(a.state):
+            return run_expand(a, run, launcher, ts, gh, resources)
     if a.cmd == "report":
         _emit({"error": "report 已移除（#371）：lead 不回傳 coordinator，狀態以 forge 為準；請用 status --refresh "
                         "（從 forge 讀交接留言與狀態標籤，done 時整組關閉）"})
