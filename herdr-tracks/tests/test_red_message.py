@@ -9,6 +9,13 @@ import red_message
 
 
 class BatsReplayTest(unittest.TestCase):
+    def test_bats_summary_requires_tap_failure(self):
+        message = (
+            "指令：just test bats-path test/bats/unit/run_sh_spec.bats\n\n"
+            "失敗輸出摘要：FAIL: test_add\n"
+        )
+        self.assertEqual(red_message.summary_names(message), [])
+
     def test_python_summary_ignores_tap(self):
         for runner, failure in (
             ("unittest", "FAIL: test_demo"),
