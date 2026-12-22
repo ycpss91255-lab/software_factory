@@ -205,6 +205,22 @@ class OfflineLead(unittest.TestCase):
         self.online = True
         self.assertIn("補充需求-788", runner.build_task())
 
+    def test_corrupt_entry_isolated(self):
+        self.client.comment(788, "broken-entry")
+        broken = self.pending()[0]
+        self.client.comment(789, "other-issue")
+        broken.write_text('{"issue":788,')
+        self.online = True
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            try:
+                self.connect().flush()
+            except ValueError as exc:
+                self.fail(str(exc))
+        self.assertIn(broken.name, warning.getvalue())
+        self.assertEqual([body.splitlines()[-1] for body in self.sent], ["other-issue"])
+        self.assertFalse(self.pending())
+        self.assertTrue(any(p.read_bytes() == b'{"issue":788,' for p in self.box.rglob("*") if p.is_file()))
+
     def test_queued_same_text_sent_once_each(self):
         lost = []
 
