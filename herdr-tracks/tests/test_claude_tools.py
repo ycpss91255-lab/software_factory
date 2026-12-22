@@ -51,7 +51,8 @@ class ClaudeToolsTest(unittest.TestCase):
                 self.assertNotIn(flag, args)
 
     def test_unknown_worker_warns_and_keeps_full_tools(self):
-        for name in ("sf-i853-builder-extra-r2", "i853-claude-unknown"):
+        for name in ("sf-i853-builder-extra-r2", "i853-claude-unknown",
+                     "sf-i853-unknown-test-writer", "i853-claude-unknown-test-writer-r2"):
             with self.subTest(name=name), redirect_stderr(io.StringIO()) as stderr:
                 args = drive.start_args("claude", name, worker=True)
                 self.assertEqual(args[args.index("--disallowedTools") + 1], "SendMessage")
