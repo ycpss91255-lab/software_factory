@@ -45,6 +45,7 @@ class WorktreeBypass(unittest.TestCase):
         self.assertEqual(len(records), 1)
         test = "tests/test_calc.py"
         for case, edit in (
+            ("setattr", (test, lambda s: s + "\nsetattr(CalcTest.test_add, '__unittest_skip__', True)\n")),
             ("assertion", (test, lambda s: s.replace("        self.assertEqual(value, 3)\n", ""))),
             ("skip", (test, lambda s: s.replace("    def test_add", "    @unittest.skip('x')\n    def test_add"))),
             ("implementation", ("calc.py", lambda s: s.replace("a + b", "b + a"))),
