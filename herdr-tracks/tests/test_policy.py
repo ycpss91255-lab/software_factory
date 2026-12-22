@@ -81,6 +81,16 @@ class DockerNamingCoverageTest(unittest.TestCase):
                 self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
 
 
+class DockerNamingRoleTest(unittest.TestCase):
+    def test_unnamed_run_is_denied_for_every_role(self):
+        pol = P()
+        for role in policy.ROLES:
+            with self.subTest(role=role):
+                verdict, reason = policy.decide_command(pol, role, "docker run --rm alpine", CTX)
+                self.assertEqual(verdict, "deny")
+                self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
+
+
 class InteractiveGitTest(unittest.TestCase):
     def test_interactive_add_abbreviations_and_combined_options_denied(self):
         pol = P()
