@@ -265,12 +265,16 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                 pass
 
 
-def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
+def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None):
     pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
-    prompt = parse_prompt(_read_screen(herdr, pane))
-    if _collapsed_prompt(prompt):
+    screen = _read_screen(herdr, pane)
+    prompt = parse_prompt(screen)
+    if expected_screen is not None:
+        if expected_screen.strip() not in (screen.strip(), herdr_drive.redact(screen).strip()) or _unreadable_prompt(prompt):
+            return {"action": "none", "reason": "提示已改變或無法辨識"}
+    elif _collapsed_prompt(prompt):
         prompt = _grow_and_read(herdr, pane, then=lambda: _grow_and_read(herdr, pane, "left", "right",
                                                                           _unreadable_prompt)) or prompt
     elif _ambiguous_prompt(prompt):
@@ -281,6 +285,8 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None):
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
+    if expected_screen is not None and (verdict != "approve" or _read_screen(herdr, pane) != screen):
+        return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)

@@ -596,7 +596,24 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        rc, data = self.parse_drive(*self.drive(argv))
+        previous = None
+        while True:
+            rc, data = self.parse_drive(*self.drive(argv))
+            if rc != 3:
+                break
+            scr = data.get("screen", "")
+            prompt = approvals.parse_prompt(scr)
+            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+                break
+            ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+            try:
+                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
+            except (OSError, ValueError, RuntimeError):
+                break
+            if result["action"] != "approved":
+                break
+            previous = prompt
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
@@ -670,6 +687,15 @@ class Runner:
     @staticmethod
     def approval_role(role):
         return {"coding": "builder", "tester": "tester", "test_writer": "test_writer"}.get(role, "reviewer")
+
+    def _approval_herdr(self, *args):
+        rc, out = self.herdr_run(list(args))
+        if rc:
+            raise RuntimeError("無法讀取或操作核准提示")
+        try:
+            return json.loads(out) if out.strip() else {}
+        except json.JSONDecodeError:
+            return {"raw": out}
 
     def approve_cmd(self, name, kind, role):
         argrole = self.approval_role(role)
@@ -1456,14 +1482,14 @@ class Runner:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
     def _poll_steps(self, steps, tasks, done, poll_s):
-        blocked = []
+        blocked = {}
         for s in steps:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
             except Waiting as w:
                 if w.reason != "running":
-                    blocked.append(w)
+                    blocked[s["name"]] = w
                     if poll_s:
                         break
         return blocked
@@ -1484,7 +1510,9 @@ class Runner:
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s)
             if blocked:
-                blocked = self._poll_steps([s for s in pending if s["name"] not in done], tasks, done, 0) or blocked
+                others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
+                blocked.update(self._poll_steps(others, tasks, done, 0))
+        blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
 
