@@ -21,7 +21,14 @@ def targets(command):
         if options and word == "--":
             options = False
         elif options and word.startswith("-") and word != "-":
-            if word not in ("--force", "--recursive", "--verbose", "--interactive") and set(word[1:]) - set("fIiRrdv"):
+            if word in (
+                "--force", "--recursive", "--verbose", "--interactive",
+                "--interactive=never", "--interactive=once", "--interactive=always",
+                "--dir", "--one-file-system", "--no-preserve-root",
+                "--preserve-root", "--preserve-root=all",
+            ):
+                continue
+            if set(word[1:]) - set("fIiRrdv"):
                 return []
         elif word:
             paths.append(word)
