@@ -3,7 +3,7 @@ import unittest
 import _paths  # noqa: F401
 import lead_io
 from test_merge_binding import BIND, merges
-from test_merge_queue_evidence import ok, queued_pr
+from test_merge_queue_evidence import FAILED, ok, queued_pr
 
 
 class QueueConfigEdgeTest(unittest.TestCase):
@@ -19,6 +19,19 @@ class QueueConfigEdgeTest(unittest.TestCase):
                     self.assertIn("queue_runs_tests", str(caught.exception))
                     self.assertEqual(merges(run), [])
                     self.assertEqual(enqueued, [])
+
+    def test_unusable_compare_names_undeclared_queue_as_reason(self):
+        for name, compare in [("lookup failed", FAILED), ("behind count missing", ok(dict(ahead_by=41)))]:
+            with self.subTest(name):
+                io, run, enqueued = queued_pr(compare)
+                with self.assertRaises(lead_io.MergeError) as caught:
+                    io.merge(7, BIND)
+                self.assertEqual(merges(run), [])
+                self.assertEqual(enqueued, [])
+                self.assertRegex(str(caught.exception), r"(?i)queue|佇列")
+                self.assertRegex(str(caught.exception), r"未宣告|未設定|沒有宣告|未明確")
+                self.assertIn("測試", str(caught.exception))
+                self.assertIn("同步", str(caught.exception))
 
 
 if __name__ == "__main__":
