@@ -1,5 +1,7 @@
+import io
 import json
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -47,3 +49,12 @@ class ClaudeToolsTest(unittest.TestCase):
             args = drive.start_args("claude", name)
             for flag in ("--tools", "--strict-mcp-config", "--disable-slash-commands", "--disallowedTools"):
                 self.assertNotIn(flag, args)
+
+    def test_unknown_worker_warns_and_keeps_full_tools(self):
+        for name in ("sf-i853-builder-extra-r2", "i853-claude-unknown"):
+            with self.subTest(name=name), redirect_stderr(io.StringIO()) as stderr:
+                args = drive.start_args("claude", name, worker=True)
+                self.assertEqual(args[args.index("--disallowedTools") + 1], "SendMessage")
+                for flag in ("--tools", "--strict-mcp-config", "--disable-slash-commands"):
+                    self.assertNotIn(flag, args)
+                self.assertTrue(stderr.getvalue().strip(), "未知角色未顯示警告")
