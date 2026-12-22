@@ -89,3 +89,15 @@ class ApprovalTest(unittest.TestCase):
         self.completed(self.scenario({"review-spec": ["git status"], "review-standards": ["git diff"]}))
         self.assertCountEqual(self.screen.keys, [("i7-codex-review-spec", "y"),
                                                  ("i7-codex-review-standards", "y")])
+
+
+class BoundaryTest(unittest.TestCase):
+    scenario = ApprovalTest.scenario
+
+    def test_allowed_reviewer_is_approved_while_the_denied_one_stops_the_run(self):
+        runner = self.scenario({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]})
+        with self.assertRaises(lead_run.Waiting) as stop:
+            runner.verify(7)
+        self.assertEqual(stop.exception.reason, "blocked")
+        self.assertIn("git push origin HEAD", stop.exception.detail)
+        self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
