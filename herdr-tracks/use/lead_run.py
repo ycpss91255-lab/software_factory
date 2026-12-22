@@ -560,9 +560,9 @@ class Runner:
         argv += ["--audit-role", self.approval_role(role)]
         if kind == "codex":
             argv += ["--repo", self.repo, "--worktree", self.wt_path]
-        if kind == "codex" and self.config:
+        if self.config:
             argv += ["--config", self.config]
-            if self.policy_file:
+            if kind == "codex" and self.policy_file:
                 argv += ["--policy", self.policy_file]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
