@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import _paths  # noqa: F401
+import handoff
 import lead_io
 
 
@@ -169,3 +170,26 @@ class ForgeReads(unittest.TestCase):
         self.assertEqual(client.issue_body(793), "new-body")
         self.assertEqual(client.labels(793), ["bug"])
         self.assertEqual(self.views, ["793", "793"])
+
+    def test_report_checks_see_comments_from_others(self):
+        report = handoff.render("決策請求", dict(
+            phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
+            decisions=[], blockers=["x"], next="等待 owner 決定", task_hash="esc-1"))
+        for authors in ((), ("lead", "owner")):
+            with self.subTest(authors=authors):
+                self.seed("793")
+                self.views.clear()
+                client = self.connect(self.box())
+                client.decision_authors = authors
+                self.assertEqual(client.issue_body(793), "old-body")
+                self.assertEqual(client.issue_comments(793), ["note"])
+                self.assertEqual(client.issue_comment_records(793),
+                                 [dict(author="owner", body="note", url="link-1")])
+                self.assertEqual(self.views, ["793"])
+                self.assertFalse(client.has_comment(793, "esc-1"))
+                self.issues["793"]["comments"].append(dict(author="lead", body=report, url="link-2"))
+                self.assertTrue(client.has_comment(793, "esc-1"))
+                self.assertEqual(client.escalation_comment_url(793, "esc-1"), "link-2")
+                self.issues["793"]["comments"].append(
+                    dict(author="owner", body="[decision:owner-1]", url="link-3"))
+                self.assertEqual(client.has_comment(793, "esc-1"), not authors)
