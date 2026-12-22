@@ -193,6 +193,23 @@ class ConflictKeepsWorkTest(StashFixture):
         path = self.root / "test_x.py"
         path.write_text(path.read_text().replace("[1]", "[1, 3]"))
 
+    def test_new_decision_resumes_after_manual_restore_without_reapplying(self):
+        first = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertTrue(first.get("blocker"), first)
+        self.assertEqual(self.seen, [])
+        super().change()
+        resolved = self.snapshot_tree()
+        self.assert_restored(resolved)
+        again = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertTrue(again.get("blocker"), again)
+        self.assertEqual(self.seen, [])
+        decision = DECISION.replace("寫測試的 tester 補經 verify CLI 的正向案例",
+                                    "已人工還原實作並解決衝突，繼續派 builder")
+        self.io.records.append({"author": "lead-acct", "body": decision})
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.seen, [resolved], result)
+        self.assertEqual(result["review"], "pass", result)
+
     def saved_in_box(self, text):
         box = Path(self.tmp) / "box"
         return any(text.encode() in p.read_bytes() for p in box.rglob("*") if p.is_file())
