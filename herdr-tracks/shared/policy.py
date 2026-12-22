@@ -645,18 +645,15 @@ def _interactive_git(toks):
     return None
 
 
-_GIT_VALUE_OPTIONS = {
-    "--src-prefix", "--dst-prefix", "--line-prefix", "--inter-hunk-context",
-    "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
-    "--word-diff-regex", "--diff-algorithm", "--diff-filter", "--find-object",
-    "--skip-to", "--rotate-to", "--anchored", "--ignore-matching-lines",
-}
+_GIT_SCALAR = re.compile(r"\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*\})", re.ASCII)
 
 
-def _git_expands(word):
+def _git_unsafe_expansion(word, raw):
+    prefix = word.partition("$")[0]
+    safe_prefix = not ("--output=".startswith(prefix) or prefix.startswith("--output="))
     braces = []
     quote = None
-    chars = enumerate(word)
+    chars = enumerate(raw)
     for i, ch in chars:
         if ch == "\\" and quote != "'":
             next(chars, None)
@@ -664,12 +661,17 @@ def _git_expands(word):
             quote = None
         elif not quote and ch in "'\"":
             quote = ch
-        elif quote != "'" and ch == "$" and re.match(r"""[\w@*#?$!({'"-]""", word[i+1:i+2]):
+        elif quote != "'" and ch == "`":
+            return True
+        elif quote != "'" and ch == "$" and re.match(r"""[\w@*#?$!({['"-]""", raw[i+1:i+2]):
+            if quote != '"' or not safe_prefix or not _GIT_SCALAR.match(raw, i):
+                return True
+        elif not quote and (ch in "*?[" or (i == 0 and ch == "~")):
             return True
         elif not quote and ch == "{":
             braces.append(False)
         elif not quote and braces:
-            if ch == "," or word.startswith("..", i):
+            if ch == "," or raw.startswith("..", i):
                 braces[-1] = True
             elif ch == "}" and braces.pop():
                 return True
@@ -683,7 +685,7 @@ def _git_words(body):
     start = 0
     for word in lexer:
         end = lexer.instream.tell()
-        yield word, _git_expands(body[start:end])
+        yield word, _git_unsafe_expansion(word, body[start:end])
         start = end
 
 
@@ -707,37 +709,26 @@ def _git_output(pol, role, toks, ctx, cwd, body):
         verb, _ = next(words, ("", False))
     if verb not in ("diff", "log", "show"):
         return None
-    options = _GIT_VALUE_OPTIONS
-    if verb in ("log", "show"):
-        options = options | {"--grep", "--author", "--committer", "--grep-reflog"}
-    unknown = "deny", "git 參數含 shell 展開，無法判定 --output 寫入位置"
-    for arg, expands in words:
-        if expands:
-            return unknown
-        if arg == "--":
-            break
-        if arg in options or re.fullmatch(r"-[pRrsabuwzW]*[GSIO]", arg):
-            _, expands = next(words, ("", False))
-            if expands:
-                return unknown
-            continue
+    hint = "請指定可寫的明確路徑；搜尋樣式可用 --grep=--output=…，檔名可用 ./--output=…"
+    args = list(words)
+    for i, (arg, unsafe) in enumerate(args):
+        if unsafe:
+            return "deny", 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
         if arg == "--output":
-            target, expands = next(words, ("", False))
-            if expands:
-                return unknown
+            target = args[i + 1][0] if i + 1 < len(args) else ""
         elif arg.startswith("--output="):
             target = arg.partition("=")[2]
         else:
             continue
         if not target or re.search(r"[$`*?\[{]|^~", target):
-            return "deny", "git --output 必須指定明確的寫入路徑"
+            return "deny", f"git --output：{hint}"
         if not os.path.isabs(target):
             if not cwd:
-                return "deny", "無法判定 git --output 的工作目錄"
+                return "deny", "無法判定 git --output 的工作目錄，請指定絕對路徑"
             target = os.path.join(cwd, target)
         verdict, why = decide_path(pol, target, "write", ctx)
         if verdict != "allow":
-            return "deny", why
+            return "deny", f"{why}；{hint}"
         if ctx.get("box") and _under(_real(target), _real(ctx["box"])):
             continue
         if not any(r["rx"].match("touch x") and (r["roles"] is None or role in r["roles"])
