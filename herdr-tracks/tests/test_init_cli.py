@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -95,6 +96,58 @@ class CliTest(WsCase):
         self.go("--only", "zzz", expect=2)
         self.go(expect=2, ws=os.path.join(self.tmp, "nope_ws"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "nope_ws")))
+
+
+class CodexHookTrustHintTest(WsCase):
+    def setUp(self):
+        super().setUp()
+        self.env = dict(os.environ, HOME=self.home, CODEX_HOME=os.path.join(self.home, ".codex"))
+        self.hooks = os.path.join(self.ws, ".codex", "hooks.json")
+        self.command = f"""cd {self.ws} && codex --no-daemon -c 'project_root_markers=[".herdr-tracks"]'"""
+
+    def apply(self):
+        p = subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home,
+                            "--only", "ws-harness", "--apply", "--yes"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout
+
+    def assert_last_line_asks_for_trust(self, out):
+        last = out.rstrip().splitlines()[-1]
+        self.assertIn(self.command, last)
+        self.assertRegex(last, r"(?i)trust|信任")
+        self.assertRegex(last, r"(?i)dispatch|派工")
+
+    def install_previous_hooks_trusted_by_the_user(self):
+        self.apply()
+        with open(self.hooks, encoding="utf-8") as f:
+            data = json.load(f)
+        data["hooks"]["PreToolUse"][0]["hooks"].pop()
+        text = json.dumps(data)
+        with open(self.hooks, "w", encoding="utf-8") as f:
+            f.write(text)
+        manifest = os.path.join(self.ws, ".herdr-tracks", "harness.json")
+        with open(manifest, encoding="utf-8") as f:
+            recorded = json.load(f)
+        digest = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+        recorded["files"][os.path.join(".codex", "hooks.json")]["sha256"] = digest
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump(recorded, f)
+        trust_codex_hooks(self.home, self.ws)
+
+    def test_upgrade_adding_a_hook_asks_for_trust_until_the_new_hook_is_trusted(self):
+        self.install_previous_hooks_trusted_by_the_user()
+        before = snapshot(self.home)
+        with open(self.hooks, encoding="utf-8") as f:
+            previous = f.read()
+        for stage in ("hooks_updated", "unchanged_partly_trusted"):
+            with self.subTest(stage=stage):
+                out = self.apply()
+                with open(self.hooks, encoding="utf-8") as f:
+                    self.assertNotEqual(f.read(), previous)
+                self.assertEqual(snapshot(self.home), before)
+                self.assert_last_line_asks_for_trust(out)
+        trust_codex_hooks(self.home, self.ws)
+        self.assertNotIn(self.command, self.apply())
 
 
 if __name__ == "__main__":
