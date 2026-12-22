@@ -170,3 +170,23 @@ class RmGuardTest(unittest.TestCase):
     def test_silent_when_target_path_cannot_be_resolved(self):
         (self.root / "loop").symlink_to("loop")
         self.assertEqual(self.hook("rm loop/file"), "")
+
+    def test_hash_literal_and_word_start_comment(self):
+        (self.tree / "AGENTS.md").touch()
+        (self.root / "notes#1").touch()
+        for command in (
+            'rm repo/AGENTS.md "notes#1"',
+            "rm repo/AGENTS.md # 註解",
+            "rm notes#1 repo/AGENTS.md",
+            "rm '#notes' repo/AGENTS.md",
+        ):
+            with self.subTest(command=command):
+                reason = self.decision(command, "ask")["permissionDecisionReason"]
+                self.assertIn("AGENTS.md", reason)
+                self.assertIn(str(self.tree), reason)
+        for command in ('rm "notes#1"', "rm notes#1", "rm scratch # repo/AGENTS.md"):
+            with self.subTest(command=command):
+                self.decision(command, "allow")
+        for command in (r"rm notes\#1", "rm notes#1 $file", "rm notes#1 *", "rm notes#1 && true"):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command), "")
