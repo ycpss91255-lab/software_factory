@@ -14,6 +14,33 @@ def P():
     return policy.load()
 
 
+class DockerNamingTest(unittest.TestCase):
+    def test_docker_run_requires_cc_name_and_suggests_alternative(self):
+        pol = P()
+        with self.subTest(policy="default"):
+            verdict, reason = policy.decide_command(pol, "builder", "docker run --rm alpine", CTX)
+            self.assertEqual(verdict, "deny")
+            self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "policy.toml")
+            with open(policy.DEFAULT, encoding="utf-8") as source, open(path, "w", encoding="utf-8") as target:
+                target.write(source.read())
+                target.write('\n[[commands.allow]]\npattern = "^docker "\n')
+            pol = policy.load(path)
+        for run in ("docker run", "docker container run"):
+            for option in ("", "--name other", "--name=other", "--name="):
+                cmd = f"{run} --rm {option} alpine"
+                with self.subTest(cmd=cmd):
+                    verdict, reason = policy.decide_command(pol, "builder", cmd, CTX)
+                    self.assertEqual(verdict, "deny")
+                    self.assertRegex(reason, r"--name(?:=|\s+)cc-\S+")
+            for option in ("--name cc-probe-42", "--name=cc-probe-42"):
+                cmd = f"{run} --rm {option} alpine"
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(policy.decide_command(pol, "builder", cmd, CTX)[0], "allow")
+
+
 class InteractiveGitTest(unittest.TestCase):
     def test_interactive_add_abbreviations_and_combined_options_denied(self):
         pol = P()
