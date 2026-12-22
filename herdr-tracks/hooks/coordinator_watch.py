@@ -72,6 +72,8 @@ class Shell:
             match = OPERATORS.match(self.text, self.pos)
             if not match:
                 token = self.word()
+                if re.fullmatch(r"[0-9]+", token[0]) and self.text.startswith(("<", ">"), self.pos):
+                    continue
                 if token[0] != "\\\n":
                     items.append(token)
                 continue
