@@ -7,6 +7,19 @@ import unittest
 
 
 class CodexPolicyTest(unittest.TestCase):
+    def test_without_role_skips_command_policy_but_keeps_edit_and_delete_bans(self):
+        prefix = "GH_TOKEN=$(gh auth token --user example-agent) gh issue "
+        for command in ("curl https://example.invalid", prefix + "view 790"):
+            with self.subTest(command=command):
+                result = self.guard(command, role=None)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "")
+        for method in ("PATCH", "DELETE"):
+            with self.subTest(method=method):
+                command = f"GH_TOKEN=$(gh auth token --user example-agent) gh api -X {method} repos/org/project/issues/comments/1"
+                result = self.guard(command, role=None)
+                self.assertEqual(result.returncode, 2, result.stdout)
+
     def test_writer_cannot_touch_implementation(self):
         command = "touch herdr-tracks/use/herdr_drive.py"
         self.assertAllowed(self.guard(command, "builder"))
