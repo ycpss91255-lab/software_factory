@@ -74,6 +74,15 @@ class SectionGapTest(CheckCommentCase):
             with self.subTest(body=body):
                 self.assertRegex("\n".join(self.check(body)), r"清單|列表|[-*+] ")
 
+    def test_command_output_outside_sections_is_literal(self):
+        output = "\n~~~\n$ rg 可能 x.md\n可能缺檔\n~~~"
+        for body in ("## 檢查" + output, "阻擋：缺少測試" + output,
+                     decision_comment(basis=output)):
+            with self.subTest(body=body):
+                self.assertEqual(self.check(body), [])
+        self.assertTrue(self.check("## 檢查\n~~~\n可能缺檔\n~~~"))
+        self.assertTrue(self.check("阻擋：可能缺檔" + output))
+
 
 class DecideSpeculationTest(unittest.TestCase):
     def test_decide_rejects_speculation_despite_locatable_basis(self):
