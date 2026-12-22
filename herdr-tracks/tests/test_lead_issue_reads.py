@@ -331,6 +331,19 @@ class ForgeReads(unittest.TestCase):
             with self.subTest(record=name):
                 self.record_twice(record, self.box(), self.box())
 
+    def test_offline_duplicate_check_uses_saved_copy(self):
+        records = dict(
+            decision=lambda c: c.record_decision(793, dict(kind="merge", summary="驗收通過")),
+            exempt=lambda c: c.record_lint_exempt(793, 800),
+        )
+        for name, record in records.items():
+            with self.subTest(record=name):
+                box = self.box()
+                first = self.record_twice(record, box, box, fault="HTTP 502")
+                self.fault = None
+                first.flush()
+                self.assertEqual(len(self.issues["793"]["comments"]), 2, "恢復連線後重複送出相同記錄")
+
     def test_report_checks_see_comments_from_others(self):
         report = handoff.render("決策請求", dict(
             phase="report", role="supervisor", issue=793, pr=None, head_sha="", status="blocked",
