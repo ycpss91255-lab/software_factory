@@ -101,3 +101,11 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(stop.exception.reason, "blocked")
         self.assertIn("git push origin HEAD", stop.exception.detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
+
+    def test_prompt_needing_escalation_after_an_allowed_one_gets_no_key(self):
+        runner = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
+        with self.assertRaises(lead_run.Waiting) as stop:
+            runner.verify(7)
+        self.assertEqual(stop.exception.reason, "blocked")
+        self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
+        self.assertIn("sudo ls", stop.exception.detail)
