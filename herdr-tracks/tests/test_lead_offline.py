@@ -336,3 +336,11 @@ class OfflineLead(unittest.TestCase):
         self.assertNotIn("後續補充-788", initial)
         self.assertTrue("後續補充-788" in review, "新階段缺少可信補充")
         self.assertNotIn("外部留言-788", review)
+
+    def test_offline_context(self):
+        runner, forge = self.context_runner()
+        runner.build_task()
+        forge.offline = True
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        review = runner.review_task("tester", 12)
+        self.assertTrue("本機目標-788" in review and "首次補充-788" in review, "離線缺少上次需求")
