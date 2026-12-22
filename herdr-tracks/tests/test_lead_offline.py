@@ -222,3 +222,20 @@ class OfflineLead(unittest.TestCase):
                 self.assertIn("留言檔", task)
                 self.assertIn("結果檔", task)
                 self.assertRegex(task, r"lead[^。\n]*(?:佇列|補送|送出|上傳|發布|發佈)")
+
+    def test_final_and_redo_tasks_leave_publication_to_lead(self):
+        import test_lead_run as fixture
+
+        runner, _, _ = fixture.make(str(self.box))
+        runner.ctx.update(round=2, head="a" * 40, pr=12)
+        tasks = {"tester": runner.review_task("tester", 12), "final": runner.final_task(2, [], {}),
+                 "redo_tester": runner.redo_handoff_task("tester", 2, ["缺欄位"]),
+                 "redo_final": runner.redo_handoff_task("final", 2, ["缺欄位"])}
+        for role, task in tasks.items():
+            with self.subTest(role=role):
+                for instruction in ("再以 --body-file", "post_review.py --pr", "gh pr review --comment",
+                                    "gh issue comment", "gh pr comment"):
+                    self.assertFalse(instruction in task, instruction)
+                self.assertNotRegex(task, r"在 PR (?:補|留|送)|留言記錄在 PR")
+                self.assertIn("留言檔", task)
+                self.assertRegex(task, r"lead[^。\n]*(?:佇列|補送|送出|上傳|發布|發佈)")
