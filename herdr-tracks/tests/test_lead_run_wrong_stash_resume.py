@@ -107,6 +107,16 @@ class RerunStashTest(StashFixture):
             self.assert_restored(tree)
         self.assertEqual(result["review"], "pass", result)
 
+class ReopenedWriterStashTest(StashFixture):
+    def test_writers_reopened_by_a_decision_also_see_head_and_the_builder_gets_it_back(self):
+        first = self.runner(chain_drive(builder=[WRONG, WRONG])).verify(7)
+        self.assertEqual(first["reason"], "coordinator_decision", first)
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(names(self.drive)[:2], ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6"])
+        self.assertEqual(self.states, [""] * 4, result)
+        self.assert_restored(self.seen[-1])
+        self.assertEqual(result["review"], "pass", result)
 
 if __name__ == "__main__":
     unittest.main()
