@@ -62,6 +62,20 @@ class WatchScopeTest(unittest.TestCase):
                     result = self.run_hook(command, tool, **options)
                     self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_finite_curl_downloads_block_only_when_waiting_in_background(self):
+        for url in ("https://example.org/state", "https://example.org/$item"):
+            for pause in ("", "; sleep 5", "; wait"):
+                command = f'for item in a b; do curl "{url}" -o "$item"{pause}; done'
+                with self.subTest(url=url, pause=pause):
+                    foreground = self.run_hook(command)
+                    self.assertEqual(foreground.returncode, 0, foreground.stderr)
+                    background = self.run_hook(command + " &")
+                    self.assertEqual(background.returncode, 2 if pause else 0, background.stderr)
+
+    def test_finite_fixed_url_without_wait_is_allowed(self):
+        result = self.run_hook("for item in a b; do curl https://example.org/state; done &")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejection_identifies_polling_or_unparseable_fragment_and_alternative(self):
         for command, fragment in (
             (f"date & {POLL} &", "while"),
