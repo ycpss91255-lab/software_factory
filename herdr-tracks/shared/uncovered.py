@@ -393,6 +393,33 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         "auto", "local", f"自動放行（#305）：{prog} 只影響本 issue 的 worktree 或 <box>，可還原、無對外寫入")
 
 
+def _foreign_gh_env(segs, repo):
+    exported = {}
+    for seg in segs:
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            continue
+        env = exported if tokens[:1] == ["export"] else exported.copy()
+        for token in tokens:
+            if token in ("env", "export"):
+                continue
+            if re.match(r"^[A-Za-z_]\w*=", token):
+                key, value = token.split("=", 1)
+                if key in ("GH_HOST", "GH_REPO"):
+                    env[key] = value.lower()
+                continue
+            if os.path.basename(token) == "gh":
+                host = env.get("GH_HOST")
+                target = env.get("GH_REPO", "").rstrip("/")
+                if host and host != "github.com":
+                    return "GH_HOST"
+                if target and target.removeprefix("github.com/") != (repo or "").lower():
+                    return "GH_REPO"
+            break
+    return None
+
+
 def classify(pol, role, cmd, ctx, cwd):
     cmd = policy.strip_pipefail(cmd)
     v, why = policy.decide_command(pol, role, cmd, ctx, cwd)
@@ -405,6 +432,10 @@ def classify(pol, role, cmd, ctx, cwd):
         worst = _major("unverifiable", "引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束")
     if not segs:
         return _major("unverifiable", "空白指令")
+    if balanced and ("GH_REPO" in cmd or "GH_HOST" in cmd):
+        foreign = _foreign_gh_env(segs, ctx.get("repo"))
+        if foreign:
+            return _major("external_repo", f"{foreign} 指向本 issue 以外的 repo")
     here = cwd
     for seg in segs:
         r = _segment(pol, role, seg, ctx, here)
