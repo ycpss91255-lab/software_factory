@@ -109,3 +109,20 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual(forge.attempts, 2)
         self.assertIn("wrong-base", result["feedback"])
         self.assertEqual(len(drive.calls), 1)
+
+    def test_corruption_is_reported_and_preserved(self):
+        with contextlib.suppress(lead_io.GhError):
+            self.client.comment(788, "pending")
+        folder = self.box / "outbox"
+        folder.mkdir(exist_ok=True)
+        path = next(iter(self.pending()), folder / "788-001.json")
+        path.write_text('{"issue":788,')
+        self.online = True
+        warning = io.StringIO()
+        with contextlib.redirect_stderr(warning):
+            try:
+                self.connect().comment(788, "next")
+            except (lead_io.GhError, ValueError) as exc:
+                warning.write(str(exc))
+        self.assertRegex(warning.getvalue(), r"(?i)outbox|佇列|損毀|損壞|json|788-001")
+        self.assertTrue(any(p.read_bytes() == b'{"issue":788,' for p in self.box.rglob("*") if p.is_file()))
