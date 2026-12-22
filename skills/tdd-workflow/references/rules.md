@@ -14,7 +14,7 @@
 - 夠小（單一事件、單一 PR、最小單元 commit）就直接執行。
 - 大型 issue：先拆成 parent／sub-issue，每個 sub-issue 各一個 workflow、各一個 PR。判斷標準與例子見 `issue-scope.md`。
 - 用詞：一個 issue 開啟的所有 herdr agent（lead、builder、tester、reviewer、researcher，在同一個 `i<n>` tab）合稱「issue team」；herdr 指令只限自己的 issue team（見 `boundaries.md`）。
-- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理，只有 admin 可以開 issue（政策只對 admin 放行 `gh issue create`）；triage 角色在政策角色裡沒有對應（supervisor 是 lead 的舊別名，設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、reviewer、researcher、supervisor、coordinator 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
+- 開 issue 與 parent／sub 連結只由 owner 帳號（admin）處理，只有 admin 可以開 issue（政策只對 admin 放行 `gh issue create`）；triage 角色在政策角色裡沒有對應（設定檔的 triage 只是 agent 分配），對應待確認，確認前不放行。builder、lead、tester、reviewer、researcher、coordinator 不開 issue（政策 deny），發現問題在自己的 issue 留言並上報。所有 agent 帳號都不能連結 sub-issue、不能 `gh pr close`／`gh issue close`（關閉由 admin 執行，政策 deny），也不自己下 `gh pr merge`（見「合併規則」）。
 
 連結 sub-issue（owner 帳號，REST）：
 
@@ -115,7 +115,7 @@ builder 宣告完成前，必須在本機實際跑過全部相關測試。TDD �
 - 只改文件或註解、沒有行為變更：不需要紅綠證據，但仍要在本機跑相關檢查並回報。
 - **PR 描述**在建立時一次寫好（範本 `.agents/skills/tdd-workflow/templates/pr.md`）：`Closes #n` 與單一事件說明、commit 對照表、Test seams、未涵蓋、檢查結果一行；不重貼測試輸出。**建立後不得編輯**（見「建立後不編輯」）。
 - **之後的補充一律用留言**：tester 在拋棄式 worktree 檢出紅 SHA 確認失敗、再檢出綠 SHA 確認通過；Spec／Standards reviewer 的結論；退回修正新增的 commit 對照。
-- 監督者驗收：supervisor 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
+- lead 驗收：builder 的回報必須帶 `evidence` 欄位（`local_tests`、`behavior_change`、`red`、`green`、`red_reason`、`pairs`）。缺項時 workflow 判定未完成（回傳 `incomplete`），不進入 Review。
 
 ### reviewer 的兩個面向與測試品質檢查（#119）
 
@@ -140,11 +140,25 @@ reviewer 分成兩個面向，各用**全新的 context**（各自獨立的 agen
 
 ## 角色分工（預設）
 
-- research：claude 驅動 agy 查資料，結果貼回該 issue。
-- build：claude supervisor 在該 issue 專屬的 `<name>_ws/worktree/<issue>/<slug>`（見 `worktree.md`）啟動並監督 builder（預設 codex），每個指令單次批准（只按 `y`，不選「don't ask again」），不合理就 esc 加理由退回。
+下表以工作區代號 `sf` 和 issue #680 為例。帳號欄位位於 `[forge.accounts]`。
+
+| 角色 | 工作 | 溝通對象 | agent 名稱 | 帳號欄位 |
+| --- | --- | --- | --- | --- |
+| coordinator | 分派 issue、彙整進度 | 使用者、各 lead | `sf-coordinator` | `lead`（讀取 GitHub） |
+| lead | 管理單一 issue、核對閘門 | coordinator、issue team | `sf-i680-lead` | `lead` |
+| 寫測試的 tester | 確認失敗原因、提交紅燈 | lead | `<代號>-i<issue>-test-writer` | `test_writer` |
+| builder | 實作綠燈、開 PR、修正 | lead | `sf-i680-builder` | `builder` |
+| 驗收 tester | 重播紅綠、驗證結果 | lead | `sf-i680-tester` | `acceptance`（未設定時用 `tester`） |
+| Spec reviewer | 核對驗收標準與證據 | lead | `sf-i680-review-spec` | `reviewer` |
+| Standards reviewer | 檢查規範與提交歷史 | lead | `sf-i680-review-standards` | `reviewer` |
+| 最後把關 | 第二階段審查整份 PR | lead | `sf-i680-review-final` | `final_reviewer` |
+| researcher | 查證資料、回報研究結果 | lead | `sf-i680-research` | `researcher` |
+
+- 研究類 issue 由 lead 派 researcher 查證，結果貼回 issue。
+- 實作類 issue 由 lead 在工作區根目錄啟動流程。寫測試的 tester 先提交紅燈，builder 在 `<name>_ws/worktree/<issue>/<slug>` 提交綠燈並開 PR。若測試有誤，由 lead 退回原作者處理。
 - review：每個視角一個 reviewer，同時檢查 TDD 與 commit 是否乾淨，以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/post_review.py --pr <n> --head <審查對象的 40 位 SHA> --body-file <留言檔>` 送出：它先確認 PR head 等於 `--head`，相符才以 `gh pr review --comment --body-file <留言檔>` 送出並印出 review 網址，不符就拒絕（結束碼 2），reviewer 停止並回報（#558）。留言檔為派工訊息指定的 `<box>/<agent>.<hash>.comment.md`；行內 `--body`／`-b` 政策拒絕（#530）；reviewer 把 `gh pr review` 與其他指令串成複合指令（`&&`、`||`、`;`、換行、管線、`sh -c`）政策拒絕（#558）；admin 以外的角色直接執行 `gh pr review`（任何旗標、單段或複合）一律拒絕，理由指向 `post_review.py`（#615）。
 - 開 PR：builder 以固定入口 `python3 -I <ws>/.herdr-tracks/app/use/open_pr.py --config <設定檔> --worktree <worktree> --title-file <ws>/.box/i<n>-pr-title.txt --body-file <描述檔>` 開 PR：它先跑 `body_lint pr`，repo 與 base 取自設定檔、head 取自 worktree 的 HEAD 分支，建立後印出 PR 網址；已有開啟中的 PR 只回報網址不重開。builder 把 `gh pr create` 與其他指令串成複合指令政策拒絕（#563）。
-- fix：有 blocker／major 時 supervisor 驅動 builder 以 TDD 修。
+- 驗收 tester 與 Spec、Standards reviewer 同輪驗證。採兩階段審查時，第一階段通過後再派最後把關。遇到 blocker／major，由 lead 退回修正，修正後重新驗收與審查。
 - 明顯不可行就把原因記在 issue 並停止。
 
 ## 帳號
@@ -169,7 +183,7 @@ python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --work
 
 ### 權限與不使用 fork（#112，依 #53）
 
-- 最低權限：admin≥MAINTAIN（連結 sub-issue、合併）；builder=WRITE（直接推 feature branch 到主 repo 的 `origin`、開 PR，**不使用 fork**）；lead≥WRITE（issue lead 專用帳號，須與 builder、reviewer 不同）；reviewer、tester、researcher（含舊別名 supervisor）≥TRIAGE（管理 issue 與 sub-issue、留言、review）。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。
+- 最低權限：admin≥MAINTAIN（連結 sub-issue、合併）；builder=WRITE（直接推 feature branch 到主 repo 的 `origin`、開 PR，**不使用 fork**）；lead≥WRITE（issue lead 專用帳號，須與 builder、reviewer 不同）；reviewer、tester、researcher≥TRIAGE（管理 issue 與 sub-issue、留言、review）。無 CI 時，寫入 `full-suite` 的帳號至少須具 WRITE，`min_permission` 只能提高此門檻。兩階段由 `final_reviewer` 寫入，單階段由 `acceptance` 寫入，舊流程使用 `tester`。
 - agent 帳號（admin 以外）不得為 admin、不得在 ruleset 的 bypass 名單；builder 有寫入權，所以 `main` 必須有 ruleset（需 PR、禁直接 push 與 force push）。預檢會檢查，細節見 `preflight.md`。
 - 與 seggpt 原做法不同：seggpt 讓 agent 只有 pull、推到自己的 fork 再開 PR；本工具依 #53 不用 fork（fork 的 PR 會被當外部 PR，受 #83 限制）。
 - 與 #53 的 `GH_CONFIG_DIR` 建議的關係：#53 建議 agent 用獨立 `GH_CONFIG_DIR`（裡面只有 agent 帳號的 token），讓 agent 沒有可切換到高權限帳號的路徑；本工具的 #99 規則是「每個 gh 呼叫都帶明確帳號」，兩者互補：#99 保證手動切換 active 帳號不會影響工作中的 agent，`GH_CONFIG_DIR` 則進一步限制 agent 能取得哪些 token。後者只是慣例層級的隔離（同一個作業系統使用者仍讀得到其他設定檔），目前不強制，要啟用就在 agent 的 pane 啟動前設定該變數。
@@ -177,7 +191,7 @@ python3 -I <ws>/.herdr-tracks/app/use/push_branch.py --config <設定檔> --work
 ## 合併規則（#96）
 
 - 只允許 merge commit；不 squash、不 rebase。合併只有兩個入口：**admin** 以 `gh pr merge --merge`，與 **`lead_run`**（`use/lead_io.py` 在閘門與審查通過後由程式呼叫 `gh pr merge --merge`，不經 agent 的 Bash）。
-- agent 不自己下 gh pr merge：政策 `policy.default.toml` 只對 `admin` 放行該指令，lead、supervisor 等所有 agent 角色一律 deny（含 `gh api` 的 `/merge`、graphql `mergePullRequest`、`--auto`），理由訊息指向 lead_run。這消除了「agent 不合併」的文字與舊政策放行 lead、supervisor 之間的矛盾；lead 的合併動作由它執行的 `lead_run.py` 完成。
+- agent 不自己下 gh pr merge：政策 `policy.default.toml` 只對 `admin` 放行該指令，含 lead 在內的所有 agent 角色一律 deny（含 `gh api` 的 `/merge`、graphql `mergePullRequest`、`--auto`），理由訊息指向 lead_run。lead 透過 `lead_run.py` 完成合併。
 - 不直接修改 `main`（或設定的 base 分支）：所有變更先有 issue，再以 feature branch 開 PR；PR 引用 issue（`Closes #n`），描述放 commit 對照表，紅綠證據在 commit 訊息。
 - 預檢會唯讀檢查 repo 的合併方式設定與 base 分支保護，不符就列出補法，由 owner 決定是否調整；工具本身不修改 repo 設定。
 - 空 repo 的起步：`main` 無法經 PR 建立，由 owner 放一個空的初始 commit 作為唯一一次例外，之後一律走 PR。
