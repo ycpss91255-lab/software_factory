@@ -295,6 +295,27 @@ class ForgeReads(unittest.TestCase):
             self.assertTrue(runner.already_reported(793, 813), "離線時未以本機副本查到結案留言")
         self.assertEqual(self.views, ["793"])
 
+    def test_same_review_round_announced_once(self):
+        import lead_run
+        from fake_herdr import FakeHerdr
+        from test_lead_run import RESOLVED
+
+        runners = []
+        for _ in range(2):
+            box = self.box()
+            runner = lead_run.Runner(self.connect(box), None, None, None, RESOLVED, 793, "demo", "org/repo",
+                                     box, box, box, "driver", "workspace", herdr_run=FakeHerdr(), clock=lambda: 100.0)
+            runner.ctx.update(round=1, head="a" * 40, pr=813)
+            runners.append(runner)
+        first, second = runners
+        self.assertEqual(first.io.issue_comments(793), ["note"])
+        self.assertEqual(second.start_round(1)[0], 1)
+        self.assertEqual(len(self.issues["793"]["comments"]), 2)
+        self.views.clear()
+        self.assertEqual(first.start_round(1)[0], 1)
+        self.assertEqual(len(self.issues["793"]["comments"]), 2, "同一輪審查重複留言")
+        self.assertEqual(self.views, ["793"])
+
     def test_record_same_marker_once(self):
         for method, value in (("record_lint_exempt", 800), ("record_skip_issue_lint", "既有議題")):
             with self.subTest(method=method):
