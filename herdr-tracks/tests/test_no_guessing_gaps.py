@@ -59,6 +59,14 @@ class DecisionLayoutTest(CheckCommentCase):
 
 
 class SectionGapTest(CheckCommentCase):
+    def test_indented_decision_and_blocker_checked_independently(self):
+        self.assertEqual(self.check("- 決定：退回\n  依據：rules.md:12"), [])
+        for field in ("決定：退回，見上面", "阻擋：缺少測試，見上面", "決定：未驗證，退回 demo.py:7"):
+            with self.subTest(field=field):
+                parent = "- 說明 rules.md:12\n"
+                self.assertTrue(self.check(parent + field))
+                self.assertTrue(self.check(parent + "  " + field))
+
     def test_only_complete_trailing_handoff_exempt_from_section(self):
         section = "## 決定\n- 退回 demo.py:7"
         complete = handoff.render(section, blk())
