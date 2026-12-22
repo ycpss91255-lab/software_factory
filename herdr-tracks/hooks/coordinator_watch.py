@@ -7,12 +7,232 @@ import sys
 WATCH = "python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck"
 
 
-def restricted(command):
-    if product_watch(command):
-        return False
-    if re.search(r"""\bcoordinator\.py["']?\s+["']?(?:status|watch)\b""", command):
-        return True
-    return "lead_run.py" not in command and bool(re.search(r"(?<![\w./-])(?:while|until|for|watch)\s", command))
+OPERATORS = re.compile(r"&&|\|\||\|&|&>>?|[<>]&|<<<|<<-?|>>|[;<>&|()\n]")
+SEPARATORS = {";", "\n", "&", "&&", "||", "|", "|&"}
+
+
+class Shell:
+    def __init__(self, text):
+        self.text = text
+        self.pos = 0
+
+    def word(self):
+        start = self.pos
+        quote = ""
+        nested = []
+        value = []
+        while self.pos < len(self.text):
+            ch = self.text[self.pos]
+            if not quote and (ch.isspace() or OPERATORS.match(self.text, self.pos)):
+                break
+            self.pos += 1
+            if ch == quote:
+                quote = ""
+            elif not quote and ch in "'\"":
+                quote = ch
+            elif ch == "\\" and quote != "'":
+                if self.pos == len(self.text):
+                    raise ValueError(self.text[start:])
+                if self.text[self.pos] != "\n":
+                    value.append(self.text[self.pos])
+                self.pos += 1
+            elif quote != "'" and (ch == "`" or (ch == "$" and self.text.startswith("(", self.pos))):
+                if ch == "$":
+                    self.pos += 1
+                    nested.append(self.tokens(")"))
+                else:
+                    end = self.text.find(ch, self.pos)
+                    if end < 0:
+                        raise ValueError(self.text[start:])
+                    nested.append(Shell(self.text[self.pos:end]).tokens())
+                    self.pos = end + 1
+                value.append("$()")
+            else:
+                value.append(ch)
+        if quote:
+            raise ValueError(self.text[start:])
+        return self.text[start:self.pos], "".join(value), nested
+
+    def tokens(self, end=""):
+        items = []
+        documents = []
+        while self.pos < len(self.text):
+            ch = self.text[self.pos]
+            if ch == end:
+                self.pos += 1
+                return items
+            if ch == "#":
+                self.pos = self.text.find("\n", self.pos)
+                if self.pos < 0:
+                    self.pos = len(self.text)
+                continue
+            if ch.isspace() and ch != "\n":
+                self.pos += 1
+                continue
+            match = OPERATORS.match(self.text, self.pos)
+            if not match:
+                token = self.word()
+                if token[0] != "\\\n":
+                    items.append(token)
+                continue
+            op = match.group()
+            self.pos = match.end()
+            if op == ")":
+                raise ValueError(op)
+            if op == "(":
+                items.append((op, "", [self.tokens(")")]))
+            elif op in ("<<", "<<-"):
+                while self.text[self.pos:self.pos+1] in (" ", "\t"):
+                    self.pos += 1
+                raw, delimiter, _ = self.word()
+                if not raw:
+                    raise ValueError(op)
+                documents.append((len(items), delimiter, op == "<<-"))
+                items.append((op, "", []))
+            else:
+                items.append((op, op, []))
+            if op == "\n":
+                for index, delimiter, tabs in documents:
+                    pattern = (r"^\t*" if tabs else "^") + re.escape(delimiter) + "$"
+                    close = re.compile(pattern, re.M).search(self.text, self.pos)
+                    if not close:
+                        raise ValueError("<< " + delimiter)
+                    items[index] = ("<<<", self.text[self.pos:close.start()], [])
+                    self.pos = close.end()
+                documents.clear()
+        if end or documents:
+            raise ValueError(self.text[-80:])
+        return items
+
+
+def jobs(tokens):
+    stack = []
+    job = []
+    head = True
+    for token in tokens:
+        raw = token[0]
+        if head and raw in ("for", "while", "until", "{", "if"):
+            stack.append((job, raw, {"{": "}", "if": "fi"}.get(raw, "done")))
+            job = []
+            head = raw != "for"
+            continue
+        if head and stack and raw == stack[-1][2]:
+            body = job
+            job, opener, _ = stack.pop()
+            token = ("compound", opener, [body])
+        elif head and stack and raw in ("do", "then", "else", "elif"):
+            continue
+        elif not stack and raw in (";", "&", "\n"):
+            if job:
+                yield job, raw == "&"
+            job = []
+            head = True
+            continue
+        head = raw in SEPARATORS or (head and raw == "!")
+        job.append(token)
+    if stack:
+        raise ValueError(stack[-1][1])
+    if job:
+        yield job, False
+
+
+def unwrap(args, background):
+    while args:
+        name = args[0].rsplit("/", 1)[-1]
+        if re.match(r"^\w+=", args[0]) or name in ("!", "command", "exec", "time"):
+            args = args[1:]
+        elif name in ("env", "nice", "setsid", "timeout", "nohup"):
+            background = background or name == "nohup"
+            args = args[1:]
+            while args and args[0].startswith("-"):
+                args = args[2:] if args[0] in ("-k", "-s", "-n", "--kill-after", "--signal") else args[1:]
+            if name == "timeout":
+                args = args[1:]
+        else:
+            break
+    return args, background
+
+
+def simple(tokens, background, finite):
+    args = []
+    scripts = []
+    redirect = ""
+    for raw, value, nested in tokens:
+        for group in nested:
+            variable = finite
+            if raw == "compound":
+                if background and value in ("while", "until"):
+                    return value
+                if value == "for":
+                    if not group or group[0][0] == "(":
+                        if background:
+                            return "for (("
+                    else:
+                        variable = group[0][1]
+                        group = group[1:]
+            reason = inspect_jobs(group, background, variable)
+            if reason:
+                return reason
+        if redirect:
+            if redirect == "<<<":
+                scripts.append(value)
+            redirect = ""
+        elif raw == "<<<" and value != raw:
+            scripts.append(value)
+        elif raw.startswith(("<", ">", "&>")):
+            redirect = raw
+        elif raw not in ("(", "compound"):
+            args.append(value)
+    if not args:
+        return
+    args, background = unwrap(args, background)
+    if not args:
+        return
+    name = args[0].rsplit("/", 1)[-1]
+    if name == "eval":
+        scripts = [" ".join(args[1:])]
+    elif name in ("bash", "sh", "dash", "zsh", "ksh"):
+        for i, option in enumerate(args[1:], 1):
+            if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option):
+                if i + 1 == len(args):
+                    raise ValueError(option)
+                scripts = [args[i+1]]
+                break
+    else:
+        scripts = []
+    for script in scripts:
+        reason = inspect_jobs(Shell(script).tokens(), background, finite)
+        if reason:
+            return reason
+    if background:
+        if name in ("watch", "while", "until", "for"):
+            return name
+        if name.startswith("python") or name == "coordinator.py":
+            for script, action in zip(args, args[1:]):
+                if script.rsplit("/", 1)[-1] == "coordinator.py" and action in ("status", "watch"):
+                    return "coordinator.py " + action
+        if finite:
+            query = name in ("curl", "wget", "cat", "grep", "stat") or (
+                name == "gh" and any(a in ("api", "view", "list", "status", "checks") for a in args)
+            )
+            varies = re.search(r"\$\{?" + re.escape(finite) + r"\b", " ".join(args))
+            if name in ("sleep", "wait") or (query and not varies):
+                return "for … " + name
+
+
+def inspect_jobs(tokens, inherited, finite=False):
+    for job, asynchronous in jobs(tokens):
+        background = inherited or asynchronous
+        part = []
+        for token in job + [(";", ";", [])]:
+            raw = token[0]
+            if raw in SEPARATORS:
+                reason = simple(part, background, finite)
+                if reason:
+                    return reason
+                part = []
+            else:
+                part.append(token)
 
 
 def product_watch(command):
@@ -45,11 +265,15 @@ def main(event):
     tool = event.get("tool_name")
     options = event.get("tool_input") or {}
     command = options.get("command", "").strip()
-    background = options.get("run_in_background") or re.search(r"(?<![&>])&(?!&)|\bnohup\b", command)
-    if tool == "Monitor" or (tool == "Bash" and background):
-        if restricted(command):
-            print(f"派工監看只允許單獨執行 {WATCH} --state .box/coord/state.json --ws .", file=sys.stderr)
-            return 2
+    if tool not in ("Monitor", "Bash") or product_watch(command):
+        return 0
+    try:
+        reason = inspect_jobs(Shell(command).tokens(), tool == "Monitor" or options.get("run_in_background"))
+    except (ValueError, RecursionError) as error:
+        reason = f"無法解析 {str(error)[:80]}"
+    if reason:
+        print(f"偵測到 {reason}，派工監看請單獨執行 {WATCH} --state .box/coord/state.json --ws .", file=sys.stderr)
+        return 2
     return 0
 
 
