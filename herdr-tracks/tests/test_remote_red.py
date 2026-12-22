@@ -172,3 +172,22 @@ class RemoteRedTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertFalse(self.log.exists(), result.stdout)
                 self.assertFalse(self.local.exists(), result.stdout)
+
+    def test_replay_connection_failure_after_a_real_failure_is_not_red(self):
+        other = "tests/test_more.py"
+        for path in (TEST, other):
+            self.repo.write(path, "import os, unittest\nclass Test(unittest.TestCase):\n"
+                            "    def test_add(self):\n        self.assertTrue(os.path.exists('fixed'))\n",
+                            self.repo.wt)
+        red = self.repo.commit(red_message("python3 -I -m unittest discover -s tests"), self.repo.wt)
+        self.repo.green(red, rel="fixed", body="done\n")
+        self.runner.write_text(
+            "from pathlib import Path\nimport sys\n"
+            f"with Path({str(self.log)!r}).open('a') as log:\n    print(sys.argv[1], file=log)\n"
+            f"sys.exit(0 if Path('fixed').exists() else 255 if sys.argv[1] == {other!r} else 1)\n"
+        )
+        result = self.invoke("tools/accept.py", "--replay", "--branch", "topic",
+                             "--base", "base", "--box", self.repo.box)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("無法執行", result.stdout)
+        self.assertIn(other, self.log.read_text().splitlines())
