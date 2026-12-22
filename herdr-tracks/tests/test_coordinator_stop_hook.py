@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import unittest
@@ -10,6 +11,7 @@ import _paths  # noqa: F401
 HOOK_DIR = os.path.join(os.path.dirname(__file__), "..", "hooks")
 sys.path.insert(0, os.path.abspath(HOOK_DIR))
 import coordinator_stop  # noqa: E402
+import ws_harness  # noqa: E402
 
 HOOK = os.path.abspath(os.path.join(HOOK_DIR, "coordinator_stop.py"))
 DOC = os.path.join(os.path.dirname(__file__), "..", "..", "skills", "tdd-workflow", "references", "hooks.md")
@@ -20,6 +22,16 @@ def plan_with(ready, deferred=()):
 
 
 class StopHookTest(unittest.TestCase):
+    def test_claude_stop_uses_dispatch_state(self):
+        ws = "/work space/demo_ws"
+        hooks = ws_harness.claude_settings(ws)["hooks"]
+        self.assertIn("Stop", hooks)
+        commands = [shlex.split(h["command"]) for group in hooks["Stop"]
+                    for h in group["hooks"] if h["type"] == "command"]
+        script = os.path.join(ws, ".herdr-tracks", "app", "hooks", "coordinator_stop.py")
+        self.assertIn(["python3", "-I", script, "--state", os.path.join(ws, ".box", "coord", "state.json")],
+                      commands)
+
     def decide(self, ready, stdin='{"hook_event_name":"Stop"}', state="/s/state.json"):
         return coordinator_stop.decide(stdin, ["--state", state], plan=plan_with(ready))
 
