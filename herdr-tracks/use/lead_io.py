@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +24,7 @@ _IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
 
 
 def transient(exc):
-    return bool(re.search(r"rate limit|rate_limit|connection|network|timed? ?out|timeout|resolve host|"
+    return bool(re.search(r"遭限流|rate limit|rate_limit|connection|network|timed? ?out|timeout|resolve host|"
                           r"temporary failure|dial tcp|HTTP (429|5\d\d)|unexpected EOF|unavailable",
                           str(exc), re.I))
 
@@ -75,6 +76,8 @@ _QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I
 NEEDS_UPDATE_MERGEABLE = ("CONFLICTING",)
 NEEDS_UPDATE_STATES = ("DIRTY", "BEHIND")
 UNKNOWN_REREADS = 3
+RATE_LIMIT_TIMEOUT = 3660
+RATE_LIMIT_RETRIES = 10
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
@@ -140,6 +143,7 @@ class LeadIO:
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
         self.stale = False
+        self._defer_retry = False
         self._env = None
         self.branch, self.ignore_prs = None, set()
 
@@ -149,7 +153,7 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._run(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
+            rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
             if rc and transient(login):
                 raise GhError(self._brief(login))
             if rc != 0 or login.strip() != self.gh_user:
@@ -157,9 +161,51 @@ class LeadIO:
             self._env = env
         return self._env
 
+    def _reset_delay(self, env):
+        try:
+            query = "query={rateLimit{remaining resetAt}}"
+            _, out = self._run(["gh", "api", "graphql", "-f", query], {"GH_TOKEN": env["GH_TOKEN"]})
+            quota = _parse_json(out, "rateLimit")["data"]["rateLimit"]
+            if quota["remaining"] == 0 and isinstance(quota["resetAt"], str):
+                reset = datetime.fromisoformat(quota["resetAt"].replace("Z", "+00:00"))
+                return max(0, reset.timestamp() - time.time() + 1)
+        except (GhError, ValueError, KeyError, TypeError, OverflowError, OSError):
+            pass
+        return 0
+
+    def _run_gh(self, cmd, env, **kw):
+        deadline = self._clock() + RATE_LIMIT_TIMEOUT
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            rc, out = self._run(cmd, env, **kw)
+            if rc == 0:
+                return rc, out
+            retry = re.search(r"\bRetry-After:\s*(\d+)\b", out, re.I)
+            if not (re.search(r"\brate limit\b", out, re.I)
+                    or (retry and re.search(r"\bHTTP (403|429)\b", out, re.I))):
+                return rc, out
+            if cmd[1:3] == ["pr", "checks"] and "--json" in cmd:
+                try:
+                    checks = json.loads(out)
+                except ValueError:
+                    checks = None
+                if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
+                    return rc, out
+            if self._defer_retry:
+                raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
+            if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
+                break
+            if retry:
+                delay = max(1, int(retry[1]))
+            else:
+                delay = self._reset_delay(env) or 60 * 2 ** attempt
+            if self._clock() + delay > deadline:
+                break
+            self._sleep(delay)
+        raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
+
     def _gh(self, *args, check=True, stdin=None):
         kw = {"stdin": stdin} if stdin is not None else {}
-        rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
         if check and rc != 0:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
         return rc, out
@@ -186,13 +232,21 @@ class LeadIO:
     def issue_url(self, issue):
         return f"https://github.com/{self.repo}/issues/{issue}"
 
+    def _try_once(self, fn, *args):
+        previous = self._defer_retry
+        self._defer_retry = True
+        try:
+            return fn(*args)
+        finally:
+            self._defer_retry = previous
+
     def _cached(self, *args, fallback):
         if not self.box:
             return self._gh(*args)[1]
         key = hashlib.sha256(json.dumps([self.repo, self.gh_user, *args]).encode()).hexdigest()
         path = Path(self.box) / "forge-cache" / key
         try:
-            out = self._gh(*args)[1]
+            out = self._try_once(self._gh, *args)[1]
         except GhError as exc:
             if not transient(exc):
                 raise
@@ -253,7 +307,8 @@ class LeadIO:
                     row = json.loads(path.read_text(encoding="utf-8"))
                     if not isinstance(row, dict) or not row.keys() >= {"action", "target", "body", "key", "head"}:
                         raise ValueError("欄位不完整")
-                    result = self._deliver(row, path != current or row["action"] in ("issue", "pr", "review"))
+                    replay = path != current or row["action"] in ("issue", "pr", "review")
+                    result = self._try_once(self._deliver, row, replay)
                 except StaleVerificationError as exc:
                     rejected = root / "stale-reviews"
                     rejected.mkdir(exist_ok=True)
