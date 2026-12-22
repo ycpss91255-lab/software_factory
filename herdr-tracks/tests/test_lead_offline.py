@@ -176,6 +176,29 @@ class OfflineLead(unittest.TestCase):
         self.assertIn("stage-a", self.sent[0])
         self.assertFalse(self.pending())
 
+    def test_connecting_error_waits_for_required_read(self):
+        import test_lead_run as fixture
+
+        class ReadIO(fixture.FakeIO):
+            attempts = 0
+
+            def pr_binding(self, pr):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise lead_io.GhError("error connecting to api.github.com")
+                return dict(repo="o/r", pr=pr, head_sha="a" * 40,
+                            base="changed-base", head_ref="feat/7-demo")
+
+        forge = ReadIO()
+        runner, drive, _ = fixture.make(str(self.box), io=forge)
+        drive.on("builder", fixture.ok(fixture.GOOD_BUILD))
+        with self.assertRaises(lead_run.Waiting):
+            runner.verify(7)
+        self.assertEqual(forge.calls, [])
+        self.assertIn("changed-base", runner.verify(7)["feedback"])
+        self.assertEqual(forge.attempts, 2)
+        self.assertEqual(len(drive.calls), 1)
+
     def test_required_read_waits_then_retries(self):
         import test_lead_run as fixture
 
