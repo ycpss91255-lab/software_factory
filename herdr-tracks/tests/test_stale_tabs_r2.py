@@ -47,3 +47,10 @@ class StaleTabsStateRows(WsCase):
         self.assertEqual([tab["tab_id"] for tab in self.herdr.tabs], ["w2:t2", "w1:t3", "w1:t4", "w1:t5", "w1:t6"])
         self.assertEqual([agent["pane_id"] for agent in self.herdr.agents],
                          ["w2:p2", "w1:p3", "w1:p4", "w1:p5", "w1:p6"])
+
+    def test_sweep_close_records_surviving_resources_in_status(self):
+        self.rows(i395="完成")
+        self.herdr.never.update({"w1:t1", "w1:p1"})
+        self.output("sweep", "--close")
+        report = self.output("status")
+        self.assertRegex(report, r"\| #395 \| 完成 \|.*\| 殘留 2 項 \|")
