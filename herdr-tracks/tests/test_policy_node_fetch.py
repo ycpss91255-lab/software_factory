@@ -124,3 +124,26 @@ class ReadOnlyCommands(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertBlocked(command)
+
+    def verdict_as(self, role, command, cwd=None):
+        result = subprocess.run(
+            [sys.executable, "-I", POLICY, "check-command", "--role", role,
+             "--cwd", cwd or self.root, "--worktree", self.root,
+             "--box", self.root.parents[2] / ".box", command],
+            capture_output=True, text=True,
+        )
+        return result.stdout.strip(), result.returncode
+
+    def test_other_read_only_roles_have_same_limits(self):
+        url = "https://example.invalid/x.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, check=True)
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "sample.test.js").touch()
+        for role in ("tester", "researcher"):
+            for command in ("node tests/sample.test.js", "git fetch origin", "git ls-remote origin"):
+                with self.subTest(role=role, command=command):
+                    self.assertEqual(self.verdict_as(role, command), ("allow", 0))
+            for command in ("node -e 1", f"git fetch {url}", f"git ls-remote {url}"):
+                with self.subTest(role=role, command=command):
+                    self.assertIn(self.verdict_as(role, command), (("deny", 2), ("uncovered", 3)))
