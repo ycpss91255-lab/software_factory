@@ -42,3 +42,17 @@ class IssueReads(unittest.TestCase):
         self.assertEqual(self.io.issue_comments(793), ["note"])
         self.assertEqual([n for n, _ in self.views], ["793", "793", "794"])
         self.assertTrue({"body", "labels", "comments"} <= self.views[1][1])
+
+    def test_reload_once_after_issue_write(self):
+        writes = (self.io.comment, self.io.add_label, self.io.remove_label)
+        for issue, write in enumerate(writes, 800):
+            with self.subTest(write=write.__name__):
+                self.version = "old"
+                self.assertEqual(self.io.issue_body(issue), f"{issue}-old")
+                before = len(self.views)
+                write(issue, "bug")
+                self.assertEqual(len(self.views), before)
+                self.assertEqual(self.io.issue_body(issue), f"{issue}-new")
+                self.assertEqual(len(self.views), before + 1)
+                self.assertEqual(self.io.issue_body(issue), f"{issue}-new")
+                self.assertEqual(len(self.views), before + 1)
