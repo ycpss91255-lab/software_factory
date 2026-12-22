@@ -179,3 +179,23 @@ class ReadOnlyCommands(unittest.TestCase):
                 command = f"{setting} git {action} origin"
                 with self.subTest(command=command):
                     self.assertBlocked(command)
+
+    def test_node_resolves_test_path_from_actual_directory(self):
+        box = self.root.parents[2] / ".box"
+        for base in (self.root, self.root.parent, box):
+            (base / "tests").mkdir(parents=True)
+            (base / "tests" / "sample.test.js").touch()
+        (self.root / "app.js").touch()
+        (self.root.parent / "outside.test.js").touch()
+        run = "node tests/sample.test.js"
+        for command in (run, f"cd {self.root} && {run}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict_as("reviewer", command), ("allow", 0))
+        for name, command, cwd in (
+            ("parent segment to app", "node tests/../app.js", self.root),
+            ("parent segment outside", "node tests/../../outside.test.js", self.root),
+            ("cwd outside", run, self.root.parent),
+            ("cd outside", f"cd {box} && {run}", self.root),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(self.verdict_as("reviewer", command, cwd), (("deny", 2), ("uncovered", 3)))
