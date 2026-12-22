@@ -597,7 +597,12 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
     return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
 
-QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+QUIET_PROMPT = (" [ -n \"$FISH_VERSION\" ] && eval 'begin; "
+                "for handler in (functions --handlers-type generic | "
+                "string replace -rf \"^fish_(?:pre|post)exec +\" \"\"); "
+                "functions --erase -- \"$handler\"; end; "
+                "set -g fish_history \"\"; command true; end; "
+                "function fish_prompt; printf \"%s\" \"> \"; end; "
                 "function fish_right_prompt; end'")
 
 
