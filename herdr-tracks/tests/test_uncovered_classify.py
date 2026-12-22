@@ -75,6 +75,22 @@ class MajorEscalatesTest(Base):
         ("builder", "chmod +x /etc/hosts", "outside_workspace"),
     )
 
+    def test_gh_repo_environment(self):
+        comment = f"gh issue comment 7 --body-file {self.box}/b.md"
+        local = self.cls(f"GH_REPO={REPO} {TOK}{comment}", "tester")
+        self.assertEqual(local["verdict"], "allow", local)
+        foreign = "GH_REPO=other/repo"
+        for cmd in (
+            f"{foreign} {TOK}{comment}",
+            f"{TOK}{foreign} {comment}",
+            f"env {foreign} {TOK}{comment}",
+            f"export {foreign} && {TOK}{comment}",
+            f"{foreign} {TOK}{comment} -R {REPO}",
+        ):
+            with self.subTest(cmd=cmd):
+                result = self.cls(cmd, "tester")
+                self.assertEqual((result["verdict"], result["rule"]), ("escalate", "external_repo"))
+
     def test_major_list_escalates(self):
         for role, cmd, rule in self.CASES:
             cmd = cmd.replace("{wt}", self.wt)
