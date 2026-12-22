@@ -294,3 +294,34 @@ class OfflineLead(unittest.TestCase):
                 self.assertNotRegex(task, r"在 PR (?:補|留|送)|留言記錄在 PR")
                 self.assertIn("留言檔", task)
                 self.assertRegex(task, r"lead[^。\n]*(?:佇列|補送|送出|上傳|發布|發佈)")
+
+    def context_runner(self):
+        import test_lead_run as fixture
+
+        class ChangingIO(fixture.FakeIO):
+            offline = False
+
+            def issue_body(self, n):
+                if self.offline:
+                    raise lead_io.GhError("connection reset by peer")
+                return super().issue_body(n)
+
+            def issue_comment_records(self, n):
+                if self.offline:
+                    raise lead_io.GhError("connection reset by peer")
+                return list(self.records)
+
+        forge = ChangingIO(body=fixture.GOOD_ISSUE.replace("做 demo", "本機目標-788"))
+        forge.records = [dict(author="adm", body="首次補充-788")]
+        runner, _, _ = fixture.make(str(self.box), io=forge)
+        return runner, forge
+
+    def test_same_round(self):
+        runner, forge = self.context_runner()
+        runner.ctx.update(round=1, head="a" * 40, pr=12)
+        first = runner.review_task("spec", 12)
+        forge.records.append(dict(author="adm", body="後續補充-788"))
+        again = runner.review_task("spec", 12)
+        self.assertEqual(first, again)
+        self.assertTrue("首次補充-788" in again, "同輪缺少首次補充")
+        self.assertNotIn("後續補充-788", again)
