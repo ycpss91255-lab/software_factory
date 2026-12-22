@@ -19,6 +19,16 @@ class SubmitMessageCommentFileTest(unittest.TestCase):
         self.assertIn(COMMENT, msg)
         self.assertIn(RESULT, msg)
 
+    def test_comment_file_is_not_paired_with_a_send_flag(self):
+        remote = "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.result.json"
+        cases = {"local": (RESULT, COMMENT),
+                 "remote": (remote, "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.comment.md")}
+        for name, (result, comment) in cases.items():
+            with self.subTest(ref=name):
+                msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", result)
+                self.assertIn(comment, msg)
+                self.assertNotIn(f"--body-file {comment}", msg)
+
     def test_remote_result_ref_keeps_same_base(self):
         ref = "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.result.json"
         msg = hd.submit_message("t", "s", ref)
