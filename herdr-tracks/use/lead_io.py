@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -66,6 +67,8 @@ _QUEUE_MSG = re.compile(r"merge strategy for .* is set by the merge queue", re.I
 NEEDS_UPDATE_MERGEABLE = ("CONFLICTING",)
 NEEDS_UPDATE_STATES = ("DIRTY", "BEHIND")
 UNKNOWN_REREADS = 3
+RATE_LIMIT_TIMEOUT = 3660
+RATE_LIMIT_RETRIES = 10
 _NO_CHECKS = re.compile(r"^no (?:required )?checks reported on the .* branch$", re.I | re.M)
 
 
@@ -139,15 +142,55 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._run(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
+            rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
         return self._env
 
+    def _reset_delay(self, env):
+        try:
+            query = "query={rateLimit{remaining resetAt}}"
+            _, out = self._run(["gh", "api", "graphql", "-f", query], {"GH_TOKEN": env["GH_TOKEN"]})
+            quota = _parse_json(out, "rateLimit")["data"]["rateLimit"]
+            if quota["remaining"] == 0 and isinstance(quota["resetAt"], str):
+                reset = datetime.fromisoformat(quota["resetAt"].replace("Z", "+00:00"))
+                return max(0, reset.timestamp() - time.time() + 1)
+        except (GhError, ValueError, KeyError, TypeError, OverflowError, OSError):
+            pass
+        return 0
+
+    def _run_gh(self, cmd, env, **kw):
+        deadline = self._clock() + RATE_LIMIT_TIMEOUT
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            rc, out = self._run(cmd, env, **kw)
+            if rc == 0:
+                return rc, out
+            retry = re.search(r"\bRetry-After:\s*(\d+)\b", out, re.I)
+            if not (re.search(r"\brate limit\b", out, re.I)
+                    or (retry and re.search(r"\bHTTP (403|429)\b", out, re.I))):
+                return rc, out
+            if cmd[1:3] == ["pr", "checks"] and "--json" in cmd:
+                try:
+                    checks = json.loads(out)
+                except ValueError:
+                    checks = None
+                if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
+                    return rc, out
+            if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
+                break
+            if retry:
+                delay = max(1, int(retry[1]))
+            else:
+                delay = self._reset_delay(env) or 60 * 2 ** attempt
+            if self._clock() + delay > deadline:
+                break
+            self._sleep(delay)
+        raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
+
     def _gh(self, *args, check=True, stdin=None):
         kw = {"stdin": stdin} if stdin is not None else {}
-        rc, out = self._run(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
         if check and rc != 0:
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
         return rc, out
