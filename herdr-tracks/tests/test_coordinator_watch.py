@@ -238,3 +238,45 @@ class WatchTest(unittest.TestCase):
                 self.report = {"kind": kind, "handoff_url": url}
                 self.assertEqual(self.poll(100), f"#7 {state} {url}")
                 self.assertEqual(self.poll(5000), "")
+
+    def lead_thread(self, *labels):
+        snapshot = {"state": "OPEN", "labels": [{"name": x} for x in labels], "comments": []}
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def add(number, body):
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": f"{base}{number}", "body": body})
+            return f"{base}{number}"
+
+        def handoff_comment(number, phase, status):
+            blocked = status == "blocked"
+            block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": None if blocked else 8,
+                     "head_sha": "", "status": status, "decisions": [], "task_hash": f"h{number}",
+                     "blockers": ["等待決定"] if blocked else [], "next": "等待決定" if blocked else "開始審查"}
+            return add(number, handoff.render(block["next"], block))
+
+        def message(number, kind, to, text):
+            class LeadIO:
+                def comment(self, issue, body):
+                    return add(number, body)
+
+                def add_label(self, issue, label):
+                    if {"name": label} not in snapshot["labels"]:
+                        snapshot["labels"].append({"name": label})
+
+            session_message.compose(kind, 7, to, "sf-coordinator", LeadIO(), text=text)
+            return f"{base}{number}"
+
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        return forge, handoff_comment, message
+
+    def test_session_message_after_review_opening_reported_once(self):
+        forge, handoff_comment, message = self.lead_thread("needs-coordinator")
+        handoff_comment(60, "review", "ok")
+        self.assertEqual(self.poll(100, forge=forge), "")
+        url = message(61, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
+        handoff_comment(62, "review", "ok")
+        self.assertEqual(self.poll(103, forge=forge), "")
+        running().save(self.state)
+        self.assertEqual(self.poll(104, forge=forge), "")
