@@ -447,6 +447,7 @@ class Runner:
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config
         self.test_host = None
+        self.autonomous = False
         self.policy_file = policy_file
         self.branch = self.root_branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint
@@ -565,7 +566,13 @@ class Runner:
         while True:
             attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
-            result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            try:
+                result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            except Waiting as wait:
+                if not self.autonomous or wait.reason != "blocked" or wait.approve_cmds:
+                    raise
+                time.sleep(1)
+                continue
             if result.get("status") != "stalled":
                 return result
             cause = "；".join(result["blockers"]) or result["summary"]
@@ -2443,6 +2450,7 @@ def main(argv=None, run=None, home=None):
 
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
     runner.test_host = a.test_host
+    runner.autonomous = True
     runner.bind(io)
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:
