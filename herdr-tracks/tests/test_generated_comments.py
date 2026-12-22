@@ -1,4 +1,5 @@
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -6,12 +7,21 @@ import _paths  # noqa: F401
 import coordinator
 import decisions
 import lead
+from test_coordinator import FakeHerdr
 from test_coordinator_decide import FakeIO
 from test_decisions import dec
 from test_lead import FakeIO as LeadIO
 
 
 class GeneratedComments(unittest.TestCase):
+    def test_lead_prompt_references_writing_rules(self):
+        runner = FakeHerdr()
+        with tempfile.TemporaryDirectory() as box:
+            coordinator.dispatch(7, runner, cwd="<workdir>/demo_ws", box=box)
+        prompts = [call for call in runner.calls if call[:2] == ["agent", "prompt"]]
+        self.assertTrue(prompts)
+        self.assertIn("writing.md", " ".join(prompts[0]))
+
     def test_handoff_evidence_outside_json(self):
         for outcome, pr, sha in (("merged", 12, "ab" * 20), ("closed", 12, "abc1234"), ("abandoned", None, None)):
             io = LeadIO([])
