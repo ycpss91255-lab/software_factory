@@ -49,6 +49,17 @@ class CommentTest(unittest.TestCase):
             self.assertTrue(self.check(comment(item)), item)
 
 
+    def test_indented_handoff(self):
+        for field in ("decisions", "blockers"):
+            with self.subTest(field=field):
+                def render(item):
+                    body = handoff.render("查核完成", blk(**{field: [item]}))
+                    return "\n".join("  " + line for line in body.splitlines())
+
+                self.assertEqual(self.check(render("退回 demo.py:7")), [])
+                self.assertTrue(self.check(render("退回，見上面")))
+
+
 class TaskTest(unittest.TestCase):
     def test_role_tasks_require_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
