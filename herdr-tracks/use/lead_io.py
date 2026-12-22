@@ -1,4 +1,7 @@
+import fcntl
 import hashlib
+from pathlib import Path
+import uuid
 import json
 import os
 import re
@@ -18,6 +21,24 @@ LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
 IGNORE_MARKER = "<!-- herdr-tracks:ignore-pr:{n} -->"
 _IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
+
+
+def transient(exc):
+    return bool(re.search(r"遭限流|rate limit|rate_limit|error connecting to |connection|network|timed? ?out|timeout|resolve host|"
+                          r"temporary failure|dial tcp|HTTP (429|5\d\d)|\bEOF[ \t]*\r?$|unavailable",
+                          str(exc), re.I | re.M))
+
+
+def recorded_comments(io, issue, *, bodies=False):
+    read = io.issue_comments if bodies else io.issue_comment_records
+    pending = list(io._pending_comments(issue)) if hasattr(io, "_pending_comments") else []
+    try:
+        records = list(read(issue))
+    except GhError as exc:
+        if not pending or not transient(exc):
+            raise
+        records = []
+    return records + ([r["body"] for r in pending] if bodies else pending)
 
 
 class GhError(RuntimeError):
@@ -133,6 +154,8 @@ class LeadIO:
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
+        self.stale = False
+        self._defer_retry = False
         self._env = None
         self.branch, self.ignore_prs = None, set()
 
@@ -143,6 +166,8 @@ class LeadIO:
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
             rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
+            if rc and transient(login):
+                raise GhError(self._brief(login))
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
@@ -177,6 +202,8 @@ class LeadIO:
                     checks = None
                 if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
                     return rc, out
+            if self._defer_retry:
+                raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
             if retry:
@@ -188,11 +215,22 @@ class LeadIO:
             self._sleep(delay)
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
-    def _gh(self, *args, check=True, stdin=None):
+    def _gh(self, *args, check=True, stdin=None, author=None):
         kw = {"stdin": stdin} if stdin is not None else {}
-        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": self._auth_env()["GH_TOKEN"]}, **kw)
+        if author and author != self.gh_user:
+            rc, token = self._run(["gh", "auth", "token", "--user", author], None)
+            if rc or not token.strip():
+                raise AccountError("取不到交接角色的 GitHub 憑證")
+            token = token.strip()
+        else:
+            token = self._auth_env()["GH_TOKEN"]
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
+        if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
+            self._env = None
+            raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
         if check and rc != 0:
-            raise GhError(f"gh {' '.join(args[:2])} 失敗：{self._brief(out)}")
+            detail = self._brief(out.replace(token, "<REDACTED>"))
+            raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
         return rc, out
 
     def git_identity(self, login):
@@ -217,8 +255,45 @@ class LeadIO:
     def issue_url(self, issue):
         return f"https://github.com/{self.repo}/issues/{issue}"
 
+    def _try_once(self, fn, *args):
+        previous = self._defer_retry
+        self._defer_retry = True
+        try:
+            return fn(*args)
+        finally:
+            self._defer_retry = previous
+
+    def _cache_path(self, args):
+        key = hashlib.sha256(json.dumps([self.repo, self.gh_user, *args]).encode()).hexdigest()
+        return Path(self.box) / "forge-cache" / key
+
+    def _save_cache(self, path, out):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix("." + uuid.uuid4().hex)
+        tmp.write_text(out, encoding="utf-8")
+        tmp.replace(path)
+
+    def _cached(self, *args, fallback):
+        if not self.box:
+            return self._gh(*args)[1]
+        path = self._cache_path(args)
+        try:
+            out = self._try_once(self._gh, *args)[1]
+        except GhError as exc:
+            if not transient(exc):
+                raise
+            self.stale = True
+            print(f"GitHub 暫時無法讀取，快取可能過時：{exc}", file=sys.stderr)
+            if path.exists():
+                return path.read_text(encoding="utf-8")
+            if fallback is None:
+                raise
+            return fallback
+        self._save_cache(path, out)
+        return out
+
     def issue_body(self, issue):
-        return self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body")[1]
+        return self._cached("issue", "view", str(issue), "-R", self.repo, "--json", "body", "--jq", ".body", fallback=None)
 
     def comment(self, issue, body):
         return self._comment("issue", issue, body)
@@ -227,10 +302,128 @@ class LeadIO:
         return self._comment("pr", pr, body)
 
     def _comment(self, kind, n, body):
-        _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body)
-        return out.strip().splitlines()[-1] if out.strip() else ""
+        return self._record(kind, n, body)
+
+    def worker_record(self, issue, pr, body, head, author=None, source=None):
+        action = "review" if head else "pr" if pr else "issue"
+        key = hashlib.sha256(json.dumps([issue, pr, action, author, source]).encode()).hexdigest() if source else None
+        return self._record(action, pr or issue, body, head, issue, author, key)
+
+    def _record(self, action, n, body, head=None, issue=None, author=None, key=None):
+        item = dict(action=action, target=n, issue=issue or n, body=body, head=head,
+                    author=author, key=key or uuid.uuid4().hex)
+        if not self.box:
+            return self._deliver(item, False)
+        return self.flush(item)
+
+    def _outbox(self):
+        scope = hashlib.sha256(f"{self.repo}:{self.gh_user}".encode()).hexdigest()[:16]
+        return Path(self.box) / "outbox" / scope
+
+    def _pending_comments(self, issue):
+        if not self.box:
+            return
+        for path in sorted(self._outbox().glob("*.json")):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                continue
+            if (isinstance(row, dict) and row.get("action") == "issue" and row.get("target") == issue
+                    and isinstance(row.get("body"), str)):
+                yield {"author": row.get("author") or self.gh_user, "body": row["body"]}
+
+    def _recorded_bodies(self, issue):
+        return recorded_comments(self, issue, bodies=True)
+
+    def flush(self, item=None):
+        if not self.box:
+            return ""
+        root = Path(self.box)
+        folder = self._outbox()
+        scope = folder.name
+        folder.mkdir(parents=True, exist_ok=True)
+        with (root / f"outbox-{scope}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = None
+            if item:
+                item["created"] = time.time_ns()
+                current = folder / f"{item['created']:020}-{uuid.uuid4().hex}.json"
+                tmp = root / current.name
+                tmp.write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(current)
+            result = ""
+            for path in sorted(folder.iterdir()):
+                owner = "outbox"
+                try:
+                    row = json.loads(path.read_text(encoding="utf-8"))
+                    if not isinstance(row, dict) or not row.keys() >= {"issue", "action", "target", "body", "key", "head"}:
+                        raise ValueError("欄位不完整")
+                    owner = f"issue #{row['issue']}"
+                    if row["action"] not in ("issue", "pr", "review", "add", "remove"):
+                        raise ValueError("未知的 outbox 動作")
+                    replay = path != current or row["action"] in ("issue", "pr", "review")
+                    result = self._try_once(self._deliver, row, replay)
+                except AccountError as exc:
+                    print(f"outbox 暫停送出，保留待送項目：{exc}", file=sys.stderr)
+                    if item:
+                        return ""
+                    raise
+                except (GhError, ValueError) as exc:
+                    if isinstance(exc, GhError) and transient(exc):
+                        if not item:
+                            raise
+                        print(f"outbox 暫緩送出：{exc}", file=sys.stderr)
+                        return ""
+                    rejected = root / ("stale-reviews" if isinstance(exc, StaleVerificationError) else "failed-outbox")
+                    rejected.mkdir(exist_ok=True)
+                    path.replace(rejected / path.name)
+                    print(f"{owner}：{exc}，原文保留於 {rejected.name}/{path.name}", file=sys.stderr)
+                    result = ""
+                    continue
+                path.unlink()
+            return result
+
+    def _deliver(self, row, replay):
+        kind, n, body = row["action"], row["target"], row["body"]
+        if kind == "add":
+            if replay and body not in report.STATUS_LABELS and body in self.labels(n):
+                return ""
+            return self._add_label(n, body)
+        if kind == "remove":
+            if not replay or body in self.labels(n):
+                self._gh("issue", "edit", str(n), "-R", self.repo, "--remove-label", body)
+            return ""
+        if kind not in ("issue", "pr", "review"):
+            raise ValueError("未知的 outbox 動作")
+        marker = f"<!-- outbox:{row['key']} -->"
+        if replay:
+            if kind == "review":
+                existing = self._gh("api", f"repos/{self.repo}/pulls/{n}/reviews", "--paginate",
+                                    "--jq", ".[].body")[1]
+            else:
+                existing = self.issue_comments(n, fresh=True)
+            if isinstance(existing, str):
+                existing = [existing]
+            if any(marker in c for c in existing):
+                return ""
+        if self.box:
+            body = marker + "\n" + body
+        if kind == "review":
+            if self._pr_view(n).get("headRefOid") != row["head"]:
+                raise StaleVerificationError(f"PR #{n} 審查對象已變更")
+            return self._gh("pr", "review", str(n), "-R", self.repo, "--comment", "--body-file", "-",
+                            stdin=body, author=row.get("author"))[1]
+        _, out = self._gh(kind, "comment", str(n), "-R", self.repo, "--body-file", "-", stdin=body,
+                          author=row.get("author"))
+        url = out.strip().splitlines()[-1] if out.strip() else ""
+        if self.box and kind == "issue":
+            self._remember_comment(n, body, row.get("author") or self.gh_user, url)
+        return url
 
     def add_label(self, issue, label):
+        return self._record("add", issue, label)
+
+    def _add_label(self, issue, label):
         if label not in report.STATUS_LABELS:
             self._add(issue, label, ())
             return ""
@@ -275,8 +468,8 @@ class LeadIO:
         self._gh(*args)
 
     def labels(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "labels",
-                       "--jq", "[.labels[].name]")[1]
+        args = ("issue", "view", str(issue), "-R", self.repo, "--json", "labels", "--jq", "[.labels[].name]")
+        out = self._gh(*args)[1] if self._defer_retry else self._cached(*args, fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [str(n) for n in data] if isinstance(data, list) else []
 
@@ -287,10 +480,10 @@ class LeadIO:
     def has_comment(self, issue, task_hash):
         trusted = set(getattr(self, "decision_authors", None) or ())
         if trusted:
-            recs = self.issue_comment_records(issue)
+            recs = recorded_comments(self, issue)
             after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0]
             return any(_is_escalation(r["body"], task_hash) for r in recs[after + 1:])
-        return any(_is_escalation(c, task_hash) for c in self.issue_comments(issue))
+        return any(_is_escalation(c, task_hash) for c in recorded_comments(self, issue, bodies=True))
 
     def escalation_comment_url(self, issue, task_hash):
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
@@ -304,7 +497,7 @@ class LeadIO:
         return hits[-1] if hits else ""
 
     def remove_label(self, issue, label):
-        self._gh("issue", "edit", str(issue), "-R", self.repo, "--remove-label", label)
+        self._record("remove", issue, label)
 
     def record_decision(self, issue, decision):
         kind = decision.get("kind")
@@ -312,6 +505,9 @@ class LeadIO:
             raise ValueError(f"lead 無權做 {kind!r} 類決定，必須上報")
         summary = decision.get("summary", "")
         did = decision.get("id") or f"i{issue}-{kind}-" + hashlib.sha256(summary.encode("utf-8")).hexdigest()[:6]
+        if self.box and any(r["author"] == self.gh_user and decisions.marker(did) in r["body"]
+                            for r in recorded_comments(self, issue)):
+            return ""
         body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
         return self.comment(issue, body)
 
@@ -324,22 +520,39 @@ class LeadIO:
             raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
         did = "owner-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
         mark = decisions.marker(did)
-        if any(r["author"] == self.gh_user and mark in r["body"] for r in self.issue_comment_records(issue)):
+        if any(r["author"] == self.gh_user and mark in r["body"] for r in recorded_comments(self, issue)):
             return False
         self.comment(issue, f"owner 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{text}\n\n"
                             "記錄：lead 依 coordinator 轉述的使用者決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
                             f"{mark}\n")
         return True
 
-    def issue_comments(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                       "--jq", "[.comments[].body]")[1]
+    def _comment_args(self, issue, records):
+        query = "[.comments[] | {author: .author.login, body: .body, url: .url}]" if records else "[.comments[].body]"
+        return ("issue", "view", str(issue), "-R", self.repo, "--json", "comments", "--jq", query)
+
+    def _remember_comment(self, issue, body, author, url):
+        for records in (False, True):
+            path = self._cache_path(self._comment_args(issue, records))
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except ValueError:
+                print(f"issue #{issue} 留言快取損毀，無法更新", file=sys.stderr)
+                continue
+            if isinstance(entries, list):
+                entries.append(dict(author=author, body=body, url=url) if records else body)
+                self._save_cache(path, json.dumps(entries, ensure_ascii=False))
+
+    def issue_comments(self, issue, fresh=False):
+        args = self._comment_args(issue, False)
+        out = self._gh(*args)[1] if fresh else self._cached(*args, fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [str(c) for c in data] if isinstance(data, list) else []
 
     def issue_comment_records(self, issue):
-        out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
-                       "--jq", "[.comments[] | {author: .author.login, body: .body, url: .url}]")[1]
+        out = self._cached(*self._comment_args(issue, True), fallback=None)
         data = _parse_json(out or "[]", "gh issue view")
         return [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
@@ -351,10 +564,11 @@ class LeadIO:
     def ignored_on_branch(self, issue):
         return {p.get("number") for p in self._branch_prs(issue)} & set(self.ignore_prs)
 
-    def _branch_prs(self, issue):
+    def _branch_prs(self, issue, cached=False):
         head = ["--head", self.branch] if self.branch else []
-        _, out = self._gh("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
-                          "--json", "number,state,body,headRefOid,headRefName")
+        args = ("pr", "list", "-R", self.repo, "--state", "all", "--limit", "100", *head,
+                "--json", "number,state,body,headRefOid,headRefName")
+        out = self._cached(*args, fallback=None) if cached else self._gh(*args)[1]
         pat = re.compile(rf"(?:Closes|Fixes|Resolves|Refs)\s+#{issue}\b", re.I)
         hits = [p for p in _parse_json(out or "[]", "gh pr list") if pat.search(p.get("body") or "")]
         if self.branch:
@@ -362,7 +576,7 @@ class LeadIO:
         return hits
 
     def pr_state(self, issue):
-        hits = self._issue_prs(issue)
+        hits = [p for p in self._branch_prs(issue, cached=True) if p.get("number") not in self.ignore_prs]
         if not hits:
             return None
         live = [p for p in hits if p.get("state") != "CLOSED"]
@@ -375,7 +589,7 @@ class LeadIO:
         state = _parse_json(out, "gh pr view").get("state")
         if state != "CLOSED":
             raise GhError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
-        if n in ignored_prs(self.issue_comments(issue)):
+        if n in ignored_prs(self._recorded_bodies(issue)):
             return
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作；新一輪改用下一個分支（`-r<k>`）重做，不重用遠端仍保留舊提交的同名分支。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
@@ -383,7 +597,7 @@ class LeadIO:
 
     def record_abandon(self, issue, reason, pr):
         marker = abandon_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         what = f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR"
         self.comment(issue, f"lead 放棄 issue #{issue}（{what}）\n\n原因：{reason}\n\n"
@@ -393,7 +607,7 @@ class LeadIO:
 
     def record_skip_issue_lint(self, issue, reason):
         marker = skip_lint_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         self.comment(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
                             "只略過 body_lint 的 issue 格式檢查；Test seams 檢查（research 類除外）仍適用。\n\n" + marker + "\n")
@@ -401,7 +615,7 @@ class LeadIO:
 
     def record_lint_exempt(self, issue, since):
         marker = lint_exempt_marker(since)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         self.comment(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
                             "新 issue（編號大於或等於門檻）照常檢查；門檻只能由 init 寫入，agent 不得修改。\n\n" + marker + "\n")
@@ -409,7 +623,7 @@ class LeadIO:
 
     def record_same_vendor(self, issue, reason, warnings):
         marker = same_vendor_marker(reason)
-        if any(marker in c for c in self.issue_comments(issue)):
+        if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         lines = "\n".join(f"- {w}" for w in warnings)
         self.comment(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
@@ -424,6 +638,7 @@ class LeadIO:
         return hits[0]
 
     def pr_binding(self, pr):
+        self.flush()
         info = self._pr_view(pr)
         sha = str(info.get("headRefOid") or "")
         if not _FULL_SHA.fullmatch(sha):
@@ -588,6 +803,7 @@ class LeadIO:
         return [f"{c.get('name') or '?'}=pending" for c in items if c.get("bucket") == "pending"]
 
     def merge(self, issue, binding=None):
+        self.flush()
         if not isinstance(binding, dict) or any(not binding.get(k) for k in BINDING_KEYS) \
                 or not _FULL_SHA.fullmatch(str(binding["head_sha"])):
             raise MergeError(f"issue #{issue} 沒有綁定驗收對象（repo、PR 編號、base、完整 head SHA），拒絕合併")

@@ -515,10 +515,7 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
             f"必須符合 JSON Schema {schema_ref}。"
-            f"GitHub 留言、review 與開 PR 時要送出的文字，先以同樣的方式存成 {comment_ref}，"
-            f"再以 --body-file {comment_ref} 送出（路徑照抄字面值）；不得用 --body／-b 或 stdin 帶行內文字（政策拒絕，#530）。"
-            f"送出 PR review 一律用任務指定的 post_review.py --pr <n> --head <審查對象 SHA> --body-file {comment_ref}；"
-            f"不要把 gh pr review 與其他指令串接（&&、||、;、管線，政策拒絕，#558）。"
+            f"交接留言與 review 只寫入 {comment_ref}，由 lead 排入佇列送出。不要自行發布。"
             f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
             f"{extra}最後只回覆 DONE。")
 
@@ -900,7 +897,9 @@ def run():
 
     def check_result():
         if MACHINE:
-            scp_get(os.path.basename(result_path), result_path)
+            if scp_get(os.path.basename(result_path), result_path):
+                comment = result_path.removesuffix(".result.json") + ".comment.md"
+                scp_get(os.path.basename(comment), comment)
         if not os.path.exists(result_path):
             return None, "結果檔不存在"
         try:
