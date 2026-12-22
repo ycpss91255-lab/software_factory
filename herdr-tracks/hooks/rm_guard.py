@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+import shlex
+import stat
+import sys
+
+
+def targets(command):
+    if any(c in command for c in "\n\r;&|<>()$`*?[]{}~!#\\"):
+        return []
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return []
+    if not words or Path(words[0]).name != "rm":
+        return []
+    paths = []
+    options = True
+    for word in words[1:]:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("-") and word != "-":
+            if word not in ("--force", "--recursive", "--verbose", "--interactive") and set(word[1:]) - set("fIiRrdv"):
+                return []
+        elif word:
+            paths.append(word)
+    return paths
+
+
+def tree_root(path):
+    for directory in (path, *path.parents):
+        try:
+            marker = directory / ".git"
+            if stat.S_ISDIR(marker.stat().st_mode):
+                (marker / "HEAD").stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return directory
+    return None
+
+
+def respond(decision, reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
+    }}, ensure_ascii=False))
+
+
+def evaluate(data):
+    if data.get("tool_name") != "Bash":
+        return
+    paths = targets(data["tool_input"]["command"])
+    if not paths:
+        return
+    cwd = Path(data.get("cwd", Path.cwd()))
+    if not cwd.is_absolute():
+        return
+    for name in paths:
+        target = cwd / name
+        entry = target.parent.resolve(strict=True) / target.name
+        root = tree_root(entry) or tree_root(target.resolve(strict=True))
+        if root:
+            respond("ask", f"rm 目標 {name} 位於或指向 Git 工作樹 {root}")
+            return
+    respond("allow", "所有 rm 目標都在 Git 工作樹外")
+
+
+def guard(data=None):
+    try:
+        evaluate(json.load(sys.stdin) if data is None else data)
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError):
+        respond("ask", "無法確認 rm 目標是否位於 Git 工作樹內")
+
+
+if __name__ == "__main__":
+    guard()
