@@ -110,6 +110,29 @@ class MergeInProgressTest(StashFixture):
         self.assertEqual(self.merge_state(), self.before)
 
 
+class LinkedWorktreeMergeTest(MergeInProgressTest):
+    def build_repo(self, root):
+        super().build_repo(Path(self.tmp) / "main-repo")
+        self.git("worktree", "add", "-q", "-b", "linked", str(root))
+        self.root = root
+
+    def merge_without_changes(self):
+        self.git("checkout", "-qb", "incoming")
+        self.git("commit", "-q", "--allow-empty", "-m", "incoming")
+        self.git("checkout", "-q", "-")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "incoming")
+        self.before = self.merge_state()
+
+    def test_clean_pending_merge_in_linked_worktree_blocks_writers(self):
+        self.change = self.merge_without_changes
+        result = self.runner(chain_drive(builder=[WRONG, ok(GOOD_BUILD)])).verify(7)
+        self.assertEqual(self.before[2], "")
+        self.assertEqual(self.states, [], result)
+        self.assertEqual(self.seen, [], result)
+        self.assertTrue(result.get("blocker"), result)
+        self.assertEqual(self.merge_state(), self.before)
+
+
 class PendingWriterTest(StashFixture):
     def check_pending(self, mode, backup=False):
         if not backup:
