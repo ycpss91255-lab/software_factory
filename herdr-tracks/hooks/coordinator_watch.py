@@ -179,11 +179,17 @@ def unwrap(args, background):
         name = args[0].rsplit("/", 1)[-1]
         if re.match(r"^\w+=", args[0]) or name in ("!", "command", "exec", "time"):
             args = args[1:]
-        elif name in ("env", "nice", "setsid", "timeout", "nohup"):
+        elif name in ("env", "nice", "setsid", "timeout", "nohup", "sudo", "xargs"):
             background = background or name == "nohup"
             args = args[1:]
+            takes_value = {
+                "sudo": ("-u", "-g", "--user", "--group", "-C", "-D"),
+                "xargs": ("-I", "-n", "-P", "-L", "-s", "-d", "-a"),
+                "nice": ("-n", "--adjustment"),
+                "timeout": ("-k", "-s", "--kill-after", "--signal"),
+            }.get(name, ())
             while args and args[0].startswith("-"):
-                args = args[2:] if args[0] in ("-k", "-s", "-n", "--kill-after", "--signal") else args[1:]
+                args = args[2:] if args[0] in takes_value else args[1:]
             if name == "timeout":
                 args = args[1:]
         else:
