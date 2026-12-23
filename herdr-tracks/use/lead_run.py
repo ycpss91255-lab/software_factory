@@ -1432,20 +1432,52 @@ class Runner:
     def _resolve_red(self, files):
         cycle = self.ctx.get("writer_cycle", 1)
         st = self.writer_steps(cycle)[0]
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.wt_path, stderr=subprocess.PIPE)
+
+        pending = round_restart.read_state(self.box, self.n).get("pending_red")
+        parents = ""
+        if (Path(self.wt_path) / ".git").exists():
+            try:
+                head, target = git("rev-parse", "HEAD", "MERGE_HEAD").decode().split()
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                self._hold("無法核對紅燈衝突的合併雙親。", "unrecoverable")
+                return False
+            parents = f"HEAD {head}，MERGE_HEAD {target}。"
+            if not pending or pending["parents"] != parents:
+                pending = dict(parents=parents, files=files, retry=False)
+                round_restart.update_state(self.box, self.n, pending_red=pending)
         task = (self._rules() + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
+                f"{parents}"
                 "只解開下列紅燈測試檔，保留雙方測試，不刪除或放寬斷言。用 CLI 內建編輯功能修改後只 git add 這些檔案。"
                 "不執行合併、提交或推送。完成回報 done，red_commits 填空陣列，派工程式會驗證暫存內容。"
                 "無法完成回報 blocked_real 並列原因。\n" + "\n".join(files))
-        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                       self._with_handoff(task, "test", "tester", self.ctx.get("pr")),
-                       TESTW_SCHEMA, instance=st["instance"])
-        if r["status"] != "done":
-            self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
-            return False
+        while True:
+            retry = pending and pending["retry"]
+            request = task + ("\n仍有未解衝突，請重新處理一次。" if retry else "")
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           self._with_handoff(request, "test", "tester", self.ctx.get("pr")),
+                           TESTW_SCHEMA, instance=st["instance"])
+            if r["status"] != "done":
+                self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+                return False
+            try:
+                if not pending or not git("--literal-pathspecs", "ls-files", "-u", "-z", "--", *files):
+                    break
+            except (OSError, subprocess.CalledProcessError):
+                self._hold("無法查詢紅燈測試檔的衝突狀態。", "unrecoverable")
+                return False
+            if retry:
+                self._hold("重派 tester 後紅燈測試檔仍有未解衝突。", "unrecoverable")
+                return False
+            pending["retry"] = True
+            round_restart.update_state(self.box, self.n, pending_red=pending)
         rc, out = self.sh(shlex.split(self.merge_base_command()))
         if rc:
             self._hold("紅燈衝突交接失敗：" + out, "unrecoverable")
             return False
+        round_restart.update_state(self.box, self.n, remove=("pending_red",))
         self.retire_writers(cycle)
         return True
 
@@ -1480,13 +1512,25 @@ class Runner:
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
-        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        state = round_restart.read_state(self.box, self.n)
+        saved = state.get("writer_backup")
         if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
             return
-        r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                       self.build_task(feedback), BUILD_SCHEMA)
-        if r["status"] == "red_conflict" and self.writes_red():
-            if not self._resolve_red(r["blockers"]):
+        pending = state.get("pending_red") if self.writes_red() else None
+        if pending:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "-q", "MERGE_HEAD"],
+                                   cwd=self.wt_path, capture_output=True)
+            if probe.returncode == 1:
+                round_restart.update_state(self.box, self.n, remove=("pending_red",))
+                pending = None
+        files = pending["files"] if pending else None
+        if files is None:
+            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                           self.build_task(feedback), BUILD_SCHEMA)
+            if r["status"] == "red_conflict" and self.writes_red():
+                files = r["blockers"]
+        if files is not None:
+            if not self._resolve_red(files):
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
