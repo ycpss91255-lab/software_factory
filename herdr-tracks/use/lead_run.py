@@ -119,13 +119,14 @@ TESTW_SCHEMA = {
 RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
                                               "output": {"type": "string"}},
              "required": ["command", "exit_code", "output"]}
+FIX_ROLE = {"type": "string", "enum": ["builder", "test_writer"]}
 FIND_SCHEMA = {
     "type": "object",
     "properties": {
         "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
         "findings": {"type": "array", "items": {"type": "object", "properties": {
             "file": {"type": "string"}, "issue": {"type": "string"}, "fix": {"type": "string"},
-            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+            "role": FIX_ROLE, "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
             "repro": {"type": "object", "properties": {
                 "command": {"type": "string"}, "output": {"type": "string"}, "sha": {"type": "string"}}},
             "base": {"type": "object", "properties": {
@@ -144,7 +145,7 @@ FINAL_SCHEMA = {
     "properties": {
         "verdict": {"type": "string", "enum": ["pass", "fixes"]},
         "summary": {"type": "string"},
-        "fixes": {"type": "array", "items": {"type": "string"}},
+        "role": FIX_ROLE, "fixes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["verdict", "summary", "fixes"],
 }
@@ -288,6 +289,7 @@ def classify_finding(f, pr_shas):
 
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
+    writer_first = False
     lines, sugg, pre, problems = [], [], [], []
     for axis in ("spec", "standards"):
         if axis not in by:
@@ -306,6 +308,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
+                writer_first |= f.get("role") == "test_writer"
                 problems.append([f["file"].strip(), " ".join(f["issue"].split())])
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
             elif kind == "suggestion":
@@ -315,7 +318,8 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     fb = "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
-    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems}
+    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems,
+            "writer_first": writer_first}
 
 
 def review_result(results, pr_shas=(), need_rerun=True):
@@ -1076,6 +1080,7 @@ class Runner:
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
                   f"交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。"
+                  "需由寫測試的 tester 先處理時，在該 finding 填 role=test_writer，其他填 builder。"
                   "findings 中 severity 為 blocker 或 major 的每一項都要附 repro：實際跑過、能重現問題的 command、output（輸出摘要，個資用佔位）、"
                   "sha（執行時的 commit SHA，git rev-parse HEAD，須是本 PR 的 commit）；缺任一項或 SHA 不屬於本 PR 的，程式一律降為建議、不擋 PR。"
                   f"懷疑問題原本就存在時，在 {self.base or 'base'} 上重跑同一指令，重現就填 base（reproduces=true、command、output、sha 為 base 的 commit），"
@@ -1133,7 +1138,7 @@ class Runner:
         else:
             head += "\n依 issue 的 Test seams 寫測試。"
         if feedback:
-            head += f"\n\nbuilder 回報測試有誤，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+            head += f"\n\n收到補測需求，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
@@ -1695,7 +1700,7 @@ class Runner:
                 o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"), problems=o["problems"])
+                                         decision=self.ctx.get("decision"), problems=o["problems"], writer_first=o.get("writer_first", False))
             self.ctx["verdict_round"] = rnd
             previous = self.ctx.get("last_review")
             self.ctx["last_review"] = rnd
@@ -1799,7 +1804,7 @@ class Runner:
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
         code = self._code_fixes(items)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
-        return dict(o, ok=False, feedback=self._final_feedback(items),
+        return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
     @staticmethod
@@ -1885,6 +1890,7 @@ class Runner:
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
                 "核對 issue 的 [decision:lead-…] 紀錄、政策類別、逐項指令與結果，證據不足或測試語意變弱須退回。"
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
+                "需由寫測試的 tester 先處理時，在結果最外層填 role=test_writer，其他填 builder。"
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
@@ -2001,6 +2007,14 @@ class Runner:
         return bool(self.ctx["blocker"])
 
     def _fix_builder(self, rnd, feedback):
+        if rnd and self.writes_red():
+            state = round_restart.read_state(self.box, self.n)
+            cycle = state.get("writer_cycle", 1)
+            if cycle > self.ctx.get("writer_cycle", 1):
+                self.ctx.update(writer_cycle=cycle, tests_written=False)
+                self._writers(cycle, state["writer_feedback"])
+                if self.ctx["blocker"]:
+                    return
         self._builder(feedback)
         if rnd and not self.ctx["blocker"]:
             round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
@@ -2057,6 +2071,7 @@ class Runner:
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
+                                     writer_first=v.get("role") == "test_writer",
                                      decision=self.ctx.get("decision"))
         self.ctx["verdict_round"] = rnd
         try:
@@ -2078,7 +2093,7 @@ class Runner:
         o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                     decision=self.ctx.get("decision"), problems=o["problems"])
+                                     decision=self.ctx.get("decision"), problems=o["problems"], writer_first=o.get("writer_first", False))
         self.ctx["verdict_round"] = rnd
         self.ctx["last_review"] = rnd
         return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
@@ -2307,7 +2322,8 @@ class Runner:
                 self._hold(f"驅動補交接留言的 agent 失敗：{e}", "coordinator_decision")
             return
         if vr:
-            round_restart.mark_fix(self.box, self.n, vr, feedback, done=False)
+            cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
+            round_restart.mark_fix(self.box, self.n, vr, feedback, done=False, writer_cycle=cycle)
         try:
             self._fix_builder(vr, feedback)
         except DriveFailed as e:
