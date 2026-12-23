@@ -44,7 +44,7 @@ class PendingSyncTest(unittest.TestCase):
         def dispatch(argv):
             name = val(argv, "--name")
             task = Path(val(argv, "--task-file")).read_text()
-            if "builder" in name and "git merge --no-edit origin/agent" in task:
+            if "builder" in name and ("git merge --no-edit origin/agent" in task or "已交接紅燈測試" in task):
                 self.events.append("sync")
                 self.tasks.append(task)
                 action = next(replies)
@@ -149,6 +149,22 @@ class PendingSyncTest(unittest.TestCase):
         code, result = self.execute("wait")
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events, ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "sync"])
+
+    def test_resume_sync_task_after_red_conflict_handoff(self):
+        self.prepare()
+        self.start_sync()
+        git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-commit", "origin/agent")
+        code, result = self.execute("red_conflict", "wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["sync", "i7-codex-test-writer", "sync"])
+        latest = self.tasks[-1]
+        self.assertIn("已交接紅燈測試", latest)
+        self.events.clear()
+        code, result = self.execute("wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["sync"])
+        self.assertEqual(self.tasks[-1], latest)
 
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
