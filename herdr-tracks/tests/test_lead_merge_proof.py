@@ -91,3 +91,32 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(result.get("review"), "pass", result)
         self.h.check(("pass",))
         self.assertEqual(sum("test-writer" in n for n in names(self.drive)), 1)
+
+    def resumed(self):
+        head = self.h.git("rev-parse", "HEAD")
+        runner = self.runner(ResumeIOForRunner(dict(OPEN, headRefOid=head),
+                                               [_comment(dict(_block("builder", "fix"), head_sha=head))]))
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        return runner
+
+    def settle(self, runner):
+        result = runner.verify(7)
+        if result.get("review") == "return":
+            runner.fix(7, result["feedback"])
+            result = runner.verify(7)
+        return result
+
+    def writers(self):
+        return [n for n in names(self.drive) if "test-writer" in n]
+
+    def test_later_conflicting_merge_is_confirmed_again_by_the_writer(self):
+        first = self.h.merge("a = 5\n")
+        self.h.confirm(*[(first, self.h.blob(first, p), p) for p in self.paths])
+        self.h.check(("pass",))
+        self.h.advance_base("a = 6\n")
+        self.merged = self.h.merge("a = 7\n")
+        result = self.settle(self.resumed())
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(len(self.writers()), 1, result)
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
