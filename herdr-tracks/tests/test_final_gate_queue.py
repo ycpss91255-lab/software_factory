@@ -6,6 +6,7 @@ import unittest
 import _paths
 import lead
 import lead_run
+import test_coordinator_watch as watch
 from fake_herdr import FakeHerdr
 from test_lead_io import FakeRun, REPO, mk
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
@@ -210,3 +211,18 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.receive(second), "final")
         self.finish(second)
         self.assertFalse(premature, "把關尚未退回就已派工")
+
+    def test_watch_excludes_lead_waiting_for_pr(self):
+        _, _, second = self.pair("pass")
+        second.poll(1)
+        monitor = watch.WatchTest()
+        monitor.ws = self.ws
+        monitor.state = str(Path(self.ws, "state.json"))
+        watch.running().save(monitor.state)
+        monitor.herdr = watch.FakeHerdr({"i7-claude-lead": watch.WORK})
+        monitor.report = None
+        self.assertEqual(monitor.poll(100), "")
+        self.assertNotIn("#7 疑似卡住", monitor.poll(3700))
+        state = Path(self.ws, ".box/lead-7.state.json").read_text()
+        self.assertRegex(state, r"(?i)wait|等待|queue|排隊")
+        self.assertRegex(state, r"\b13\b")
