@@ -239,6 +239,31 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(git(forge.wt, "rev-parse", "HEAD"), local)
         self.assertFalse(forge.merged)
 
+    def test_return_after_blocked_sync_dispatches_builder_once(self):
+        for at_merge in (True, False):
+            with self.subTest(at_merge=at_merge):
+                self.prepare()
+                forge = self.forge
+                forge.behind = 0 if at_merge else 1
+                code, result = self.execute("blocked")
+                self.assertEqual(code, 2, result)
+                self.assertEqual(self.events[-1], "sync")
+                self.assertEqual(forge.reviewed, self.initial if at_merge else None)
+                self.assertIn("固定入口拒絕合併", forge.messages[-1])
+                text = "保留雙方的紅燈測試檔，再重新合併目標分支"
+                forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：return\n\n"
+                                  "[decision:coordinator-0123456789]\n")
+                git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                    "merge", "--no-edit", "origin/agent")
+                local = git(forge.wt, "rev-parse", "HEAD")
+                self.events.clear()
+                code, result = self.execute("push")
+                self.assertEqual(forge.head, local)
+                self.assertIn(text, self.tasks[-1])
+                self.assertEqual([e for e in self.events if e == "sync" or "builder" in e], ["sync"])
+                self.assertEqual(code, 0, result)
+                self.assertEqual(forge.reviewed, local)
+
     def test_new_decision_after_blocked_sync_reaches_the_builder(self):
         for at_merge in (True, False):
             with self.subTest(at_merge=at_merge):
