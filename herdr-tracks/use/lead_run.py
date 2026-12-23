@@ -2268,6 +2268,31 @@ class Runner:
     def _code_fixes(items):
         return [x for x in items if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", x.strip())]
 
+    @classmethod
+    def _return_fixes(cls, rec):
+        stages = rec.get("stages", {})
+        items = [text for _, text in rec.get("review_items") or []]
+        if not items:
+            items = stages.get("code_fixes")
+            if items is None and stages.get("final") == "fixes" and rec.get("problems"):
+                items = [p[1] for p in rec["problems"]]
+        if items is None:
+            return None
+        fixes = []
+        for item in cls._code_fixes(items):
+            if re.search(r"(?<![a-z])CI(?![a-z])|原因不明|待查|不確定", item, re.I):
+                return None
+            if re.search(r"分支落後|缺少\s*base|主線既有缺陷", item):
+                if re.search(r"另外|同時|還需|並修正|也需|並修改|\w+\(\)", item):
+                    return None
+                continue
+            if re.search(r"\bbase\b|full-suite|完整測試|merge_base", item, re.I):
+                return None
+            if not re.search(r"\w+\(\)|\S+\.\w+:\d+|程式碼|程式缺陷| → ", item):
+                return None
+            fixes.append(item)
+        return fixes
+
     @staticmethod
     def _final_feedback(items):
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
@@ -2422,10 +2447,10 @@ class Runner:
                    self.account_of(axis), "tester" if tester else "final_review" if final else "review",
                    self.redo_handoff_task(axis, rnd, t["errors"], t.get("head") or ""), FINAL_SCHEMA if final else FIND_SCHEMA)
 
-    def patch_id(self):
+    def patch_id(self, head=None):
         if self.patch_id_fn:
             return self.patch_id_fn()
-        head = self.ctx.get("head")
+        head = head or self.ctx.get("head")
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
                                       head=head or "HEAD")
 
@@ -2476,7 +2501,13 @@ class Runner:
                     return
         self._builder(feedback)
         if rnd and not self.ctx["blocker"]:
-            round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
+            rec = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd)
+            synced = False
+            if rec.get("fix", {}).get("check_sync"):
+                binding, bad = self._binding()
+                head = (binding or {}).get("head_sha")
+                synced = bool(not bad and head and head != rec["head"] and self.patch_id(head) == rec["patch_id"])
+            round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True, synced=synced)
             self.ctx.setdefault("refixed", set()).add(rnd)
 
     def issue_link(self):
@@ -2515,10 +2546,12 @@ class Runner:
             while source.get("reused_from") is not None:
                 source = round_restart.round_record(state, source["reused_from"])
             stages = source.get("stages", {})
-            fixes = stages.get("code_fixes")
-            if fixes is None and stages.get("final") == "fixes" and source.get("problems"):
-                fixes = self._code_fixes([p[1] for p in source["problems"]])
-            if fixes:
+            fixes = self._return_fixes(source) if v["review"] == "return" else None
+            if v["review"] == "return" and fixes is None:
+                return None
+            if stages.get("code_review") != "pass" and fixes == []:
+                return None
+            if fixes and stages.get("code_review") == "pass":
                 v = dict(v, feedback=self._final_feedback(fixes))
                 review_items = [["final", item] for item in fixes]
             elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
@@ -2795,7 +2828,10 @@ class Runner:
             return
         if vr:
             cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
-            round_restart.mark_fix(self.box, self.n, vr, feedback, done=False, writer_cycle=cycle)
+            check_sync = (not sync and not gk and not rec.get("fix") and self.two_stage()
+                          and rec.get("head") and rec.get("patch_id") and rec["verdict"]["review"] == "return"
+                          and self._return_fixes(rec) == [])
+            round_restart.mark_fix(self.box, self.n, vr, feedback, done=False, writer_cycle=cycle, check_sync=check_sync)
         try:
             self._fix_builder(vr, feedback)
         except DriveFailed as e:
