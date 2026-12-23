@@ -4,9 +4,21 @@ import _paths  # noqa: F401
 from test_lead_run import GOOD_ISSUE
 from test_red_by_tester_chain import names, val
 from test_team_fills_sections import EXAMPLE, ROOT, SEAM, verify
+import report
 
 
 class ResearchDispatchTest(unittest.TestCase):
+    def test_research_blockers_route_to_coordinator(self):
+        for reason in ("無法重現空值錯誤", "根因屬於 #999", "介面需要改變本 issue 的範圍"):
+            with self.subTest(reason=reason):
+                result, drive, _ = verify(GOOD_ISSUE + ROOT, reason, "blocked_real")
+                self.assertEqual(len(drive.calls), 1)
+                self.assertIn("research", names(drive)[0])
+                self.assertIn(reason, result.get("blocker", ""))
+                kind = result.get("reason")
+                self.assertEqual((kind, report.label_for({"kind": kind})),
+                                 ("coordinator_decision", "needs-coordinator"))
+
     def test_researcher_uses_own_account_and_slot(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
         calls = [call for call in drive.calls if "research" in val(call, "--name")]
