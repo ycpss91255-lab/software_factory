@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import _paths
 from test_issue_supplement import CommentIO
@@ -27,6 +28,20 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_lead_repairs_checklist_and_rechecks_posted_text(self):
+        body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出後保留欄名") + ROOT + EXAMPLE
+        result, drive, io = verify(body, "")
+        posted = "\n".join(row["body"] for row in io.records)
+        self.assertRegex(posted, r"## 驗收標準\s+[-*]\s+\[ \]\s+匯出後保留欄名", result)
+        self.assertNotIn("decision", result)
+        self.assertIn("test-writer", names(drive)[0])
+
+        with patch.object(Issue, "issue_comment_records", return_value=[]):
+            stopped, drive, io = verify(body, "")
+        self.assertTrue(io.records)
+        self.assertFalse(drive.calls)
+        self.assertTrue(stopped.get("blocker") or stopped.get("decision"), stopped)
+
     def test_lead_supplies_known_parent(self):
         body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#42）").replace("上層：#1", "關聯：#9")
         result, drive, io = verify(body, "", branch="feat")
