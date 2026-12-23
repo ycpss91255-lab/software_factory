@@ -92,6 +92,13 @@ class AmbiguousCommandTest(unittest.TestCase):
         for prefix in ("GIT_AUTHOR_NAME=a", "GIT_AUTHOR_NAME='a b'", 'GIT_AUTHOR_NAME="a b"'):
             self.check(f"{prefix} {command}", "deny", role="builder")
 
+    def test_restricted_names_after_any_accepted_value(self):
+        self.check('X="a b" git status', "allow")
+        for prefix in ("X=a", 'X="a b"', "Y=c X='a b'", "X='a b' Y=c"):
+            for name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_ASKPASS", "SSH_ASKPASS"):
+                self.check(f"{prefix} {name}=0 git status", "deny")
+            self.check(f"{prefix} PYTHONWARNINGS=ignore pytest", "deny")
+
     def test_assignment_positions(self):
         self.check(r"X='$a`b\c' git status", "allow")
         self.check("X='a'b git status", "uncovered")
