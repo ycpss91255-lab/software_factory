@@ -1515,7 +1515,8 @@ class Runner:
             return
         if not cap or cap["pr"] != pr["number"]:
             _, last = round_restart.last_round(state)
-            if not key or (last.get("pr") == pr["number"] and last.get("decision") == key):
+            dispatched = last.get("dispatch_decision", last.get("decision"))
+            if not key or (last.get("pr") == pr["number"] and dispatched == key):
                 return
             cap = None
         if key and (not cap or key != cap["decision"]):
@@ -1678,7 +1679,8 @@ class Runner:
             head = self.ctx["head"] = (binding or {}).get("head_sha") or None
             pid = self.ctx["patch_id"] = self.patch_id()
             found = self.owner_decisions()
-            self.ctx["decision"] = round_restart.decision_key(self.dispatch_decisions(found))
+            self.ctx["dispatch_decision"] = round_restart.decision_key(self.dispatch_decisions(found))
+            self.ctx["decision"] = round_restart.decision_key(found)
             self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""
             repeat = self._pick_round(head, pid, binding)
             if repeat:
@@ -1703,7 +1705,8 @@ class Runner:
                 o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"), problems=o["problems"])
+                                         decision=self.ctx.get("decision"), problems=o["problems"],
+                                         dispatch_decision=self.ctx.get("dispatch_decision"))
             self.ctx["verdict_round"] = rnd
             previous = self.ctx.get("last_review")
             self.ctx["last_review"] = rnd
@@ -2065,7 +2068,7 @@ class Runner:
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
-                                     decision=self.ctx.get("decision"))
+                                     decision=self.ctx.get("decision"), dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         try:
             body = round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"], head=self.ctx.get("head") or "")
@@ -2086,7 +2089,8 @@ class Runner:
         o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                     decision=self.ctx.get("decision"), problems=o["problems"])
+                                     decision=self.ctx.get("decision"), problems=o["problems"],
+                                     dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         self.ctx["last_review"] = rnd
         return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
@@ -2147,7 +2151,8 @@ class Runner:
             raise RestartFailed("；".join(problems))
         target = {"pr": pr, "head": self.ctx["head"], "patch_id": self.ctx.get("patch_id")} if self.ctx.get("head") else None
         if target and self.ctx.get("decision"):
-            target.update(decision=self.ctx["decision"], review_context=self.ctx.get("review_context") or "")
+            target.update(decision=self.ctx["decision"], dispatch_decision=self.ctx["dispatch_decision"],
+                          review_context=self.ctx.get("review_context") or "")
         info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
                                          workspace=self.workspace, target=target)
         state = round_restart.read_state(self.box, self.n)
