@@ -46,6 +46,16 @@ class WatchStructureTest(unittest.TestCase):
                     self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(self.run_hook(f"bash -c '{POLL} &'").returncode, 2)
 
+    def test_shell_stdin_is_data_when_running_a_script_file(self):
+        for command, expected in (
+            ('bash report.sh <<< "it\'s R&D, watch it"', 0),
+            ('bash report.sh <<< "watch the report" &', 0),
+            ("bash <<< 'while true; do sleep 30; done' &", 2),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_foreground_script_accepts_trailing_c_flag(self):
         result = self.run_hook("bash report.sh -c")
         self.assertEqual(result.returncode, 0, result.stderr)
