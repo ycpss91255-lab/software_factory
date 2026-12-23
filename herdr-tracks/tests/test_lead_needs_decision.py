@@ -1,0 +1,78 @@
+import json
+import re
+import unittest
+
+import _paths
+import lead
+import lead_run
+from test_cap_decision import BUILDER
+from test_lead_run import GOOD_BUILD, PASS_CHECKS, SNAP, finding, make, ok
+from test_lead_run_sync_limit import BehindIO
+from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+from test_review_writer_rounds import SHA, problem
+from test_two_stage_review import FINAL_PASS, TWO
+
+MEANINGS = {"scope": "範圍", "acceptance": "驗收標準", "permission": "權限", "irreversible": "不可還原", "rule": "規則"}
+VALUES = {"none", *MEANINGS}
+PLAIN = "輸出少一欄"
+FIRST = finding("spec", [problem("缺少空值檢查", needs_decision="none")])
+
+
+def failed_check(reason, findings=(), **fields):
+    first, *rest = PASS_CHECKS["spec"]
+    return finding("spec", findings, checks=[{**first, "pass": False, "reason": reason, **fields}, *rest])
+
+
+def owners(node):
+    if isinstance(node, dict):
+        if "needs_decision" in (node.get("properties") or {}):
+            yield node
+        for child in node.values():
+            yield from owners(child)
+
+
+class NeedsDecisionTest(unittest.TestCase):
+    def run_lead(self, *reviews, resolved=CHAIN, builds=(GOOD_BUILD,), finals=(), writers=(WROTE,)):
+        self.io = BehindIO()
+        self.io.conflicts = 0
+        self.io.snap = dict(SNAP, commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
+                                                author_email="bld@users.noreply.github.com",
+                                                files=[dict(path="docs/a.md", additions=1, deletions=0)])])
+        self.drive = chain_drive([ok(b) for b in builds])
+        self.drive.on("test-writer", *[ok(w) for w in writers])
+        self.drive.on("review-spec", *[ok(r) for r in reviews], ok(finding("spec")))
+        self.drive.on("review-final", *[ok(f) for f in finals], ok(FINAL_PASS))
+        self.schemas = {}
+        heads = iter("bcdef0123456789")
+
+        def dispatch(argv):
+            response = self.drive(argv)
+            name = val(argv, "--name")
+            with open(val(argv, "--schema-file"), encoding="utf-8") as f:
+                self.schemas[name] = json.load(f)
+            if name == BUILDER:
+                self.io.head = next(heads) * 40
+            return response
+
+        runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=self.io, resolved=resolved,
+                            patch_id_fn=lambda: self.io.head)
+        runner.bind(self.io)
+        return lead_run.exit_code(lead.run_issue(7, self.io, max_failures=1)["status"])
+
+    def fixes(self, reason):
+        return sum(reason in task for task in self.drive.tasks.get(BUILDER, []))
+
+    def assert_escalated(self, code, listed, reason=PLAIN):
+        self.assertEqual(self.fixes(reason), 0)
+        self.assertEqual(code, 2)
+        self.assertRegex(self.io.issue_comments(7)[-1], rf"(?a:\b{listed}\b)")
+
+    def test_plain_wording_still_escalates_by_value(self):
+        for value in MEANINGS:
+            with self.subTest(value=value):
+                code = self.run_lead(FIRST, finding("spec", [problem(PLAIN, needs_decision=value)]))
+                self.assert_escalated(code, value)
+
+
+if __name__ == "__main__":
+    unittest.main()
