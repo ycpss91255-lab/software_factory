@@ -187,6 +187,25 @@ echo probe_ok=1
                                        isMeta=True)]), "")
         self.assertEqual(stop([message("user", "目前進度如何？")]), "")
 
+    def discuss(self, *rows, title="sf-coordinator"):
+        transcript = self.root / "s1.jsonl"
+        lines = [{"type": "custom-title", "customTitle": title, "sessionId": "s1"}]
+        for role, content in [*rows, ("assistant", "完成")]:
+            lines.append({"type": role, "sessionId": "s1", "message": {"role": role, "content": content}})
+        transcript.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
+        return self.run_hook({"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
+                              "hook_event_name": "Stop", "stop_hook_active": False,
+                              "last_assistant_message": "完成"})
+
+    def test_ready_issue_and_unrecorded_request_are_reported_together(self):
+        ask = ("user", "請把匯出功能排到第一優先")
+        out, _ = self.discuss(ask)
+        self.assert_blocked(out)
+        reason = json.loads(out)["reason"]
+        self.assertIn("expand", reason)
+        self.assertRegex(reason, "要求|優先")
+        self.assertEqual(self.discuss(ask, title="sf-i771-lead"), ("", []))
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
