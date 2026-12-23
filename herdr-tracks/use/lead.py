@@ -248,6 +248,10 @@ def _run_issue(issue, io, max_failures):
             getattr(io, "sync_base", io.fix)(issue, feedback)
             syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            return _escalate(issue, io, {"kind": "unrecoverable", "question": f"驗收失敗：{exc}"})
         act = judge(res, failures, max_failures)
         if act["action"] != "merge":
             _hook(io, "release_final", None)
