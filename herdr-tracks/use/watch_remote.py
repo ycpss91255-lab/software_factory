@@ -80,8 +80,9 @@ def update(io, numbers, cache, branch_for):
         page = before
     else:
         tag, page, more = response
-        full = not etag or not tag or (more and not any(
-            before.get(k) == item for k, item in page.items()))
+        previous_latest = max((item["updated_at"] for item in before.values()), default="")
+        page_tail = min((item["updated_at"] for item in page.values()), default="")
+        full = not etag or not tag or (more and page_tail >= previous_latest)
         etag = tag
     entries = {}
     for key, branch in branches.items():
