@@ -527,3 +527,32 @@ class Digest(unittest.TestCase):
         self.assertIn(REPORT, notice)
         self.assertIn("needs-decision", notice)
         self.assertFalse(self.decisions() or self.leads)
+
+    def drop_cause(self):
+        import handoff
+
+        record = self.forge_io.records[-1]
+        block = handoff.parse(record["body"])
+        block.pop("cause", None)
+        prose = handoff.before_block(record["body"], handoff.blocks(record["body"])[-1])
+        record["body"] = handoff.render(prose, block)
+
+    def check_handed_back(self):
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertIn("other", " ".join(self.models[0]))
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
+
+    def test_sync_text_without_cause(self):
+        self.sync_report()
+        self.drop_cause()
+        self.prepare({"kind": "approve"})
+        self.check_handed_back()
+
+    def test_review_text_without_cause(self):
+        self.review_report(ROOT)
+        self.drop_cause()
+        self.prepare({"kind": "return", "items": [1]})
+        self.check_handed_back()
