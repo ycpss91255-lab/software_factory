@@ -243,7 +243,13 @@ def simple(tokens, background, finite, functions, upstream):
             if source and source[0].rsplit("/", 1)[-1] == "echo":
                 words = source[2:] if source[1:2] == ["-n"] else source[1:]
                 scripts.append(" ".join(words))
-        for i, option in enumerate(args[1:], 1):
+        options = iter(enumerate(args[1:], 1))
+        for i, option in options:
+            if option in ("-", "--") or not option.startswith(("-", "+")):
+                break
+            if option in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+                next(options, None)
+                continue
             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option):
                 script_index = i + 1
                 if args[script_index:script_index + 1] == ["--"]:
