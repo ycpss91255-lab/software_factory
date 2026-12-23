@@ -69,6 +69,11 @@ class ExistingTestPermissions(unittest.TestCase):
         self.case.unlink()
         self.git(self.wt, "add", "-u")
 
+    def test_writer_cannot_disguise_deletion_only_as_red(self):
+        self.stage_writer_deletion()
+        rc, out = self.commit(RED, "red.txt")
+        self.assertEqual(rc, 2, out)
+
     def test_writer_deletion_requires_premise_reason(self):
         self.stage_writer_deletion()
         subject = "test(x): premise — 移除舊編號案例（#303）"
