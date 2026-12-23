@@ -339,6 +339,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE), final_status="failure")
 
+    def test_two_early_suite_failures_preserve_clean_stage(self):
+        reviews, count, merged = self.run_lead((FINAL_PASS,), suite_exits=(1, 1, 0), limit=1)
+        self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
+        self.assertEqual((reviews[3:], count, merged), ([f"{FINAL}-r3"], 0, True))
+
     def test_consecutive_behind_base_reaches_third_final_without_failure(self):
         behind = returned(ISSUE_825, reasons=["behind_base"])
         reviews, count, merged = self.run_lead((behind, behind, FINAL_PASS), behind=(2, 1, 0), limit=1)
