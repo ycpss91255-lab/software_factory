@@ -83,6 +83,36 @@ class ResumeTest(ApprovalCase):
     def test_changing_unknown_screens_recover_before_wait_limit(self):
         self.assertEqual(self.changing_screens(89), 0)
 
+    def changing_screens_per_approval(self, first, second):
+        tmp = self.scenario({"builder": ["git status", "git diff"]})
+        drive = self.screen.drive
+        segments = {1: [f"等待中 {i}" for i in range(first)],
+                    2: [f"整理中 {i}" for i in range(second)]}
+
+        def poll(argv):
+            name = argv[argv.index("--name") + 1]
+            screens = segments.get(len(self.screen.keys))
+            if name.endswith("-builder") and screens:
+                screen = screens.pop(0)
+                next(a for a in self.screen.agents if a["name"] == name)["screen"] = screen
+                return 3, json.dumps(dict(status="blocked", reason="unknown", screen=screen))
+            return drive(argv)
+
+        self.screen.drive = poll
+        with mock.patch("time.time", return_value=1000):
+            rc = self.cli(tmp)[0]
+        self.assertEqual([key for _, key in self.screen.keys], ["y", "y"])
+        entries = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual([(e["action"], e["target"]) for e in entries],
+                         [("approved", "git status"), ("approved", "git diff")])
+        return rc
+
+    def test_new_approval_restarts_wait_for_changing_screens(self):
+        self.assertEqual(self.changing_screens_per_approval(60, 60), 0)
+
+    def test_changing_screens_reach_wait_limit_after_second_approval(self):
+        self.assertEqual(self.changing_screens_per_approval(60, 91), 2)
+
     def test_unknown_then_denied_command(self):
         rc = self.run_events(["git status", 0, "git status", "git push origin HEAD"])
         self.assertEqual(rc, 4)
