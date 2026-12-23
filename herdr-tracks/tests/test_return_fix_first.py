@@ -288,6 +288,21 @@ class DecideReturnTest(unittest.TestCase):
         self.assertIn("#12", text)
         self.assertIn(self.io.head, text)
 
+    def test_closed_pr_reports_changed_head_before_stopping(self):
+        recorded = self.pr()
+        self.record([recorded])
+        self.io.head = "c" * 40
+        self.io.pr_state = lambda issue: self.pr(state="CLOSED", headRefName=self.io.branch)
+        runner, _, _ = make(self.tmp, drive=chain_drive(), io=self.io, resolved=CHAIN)
+        runner.bind(self.io)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            state = runner.resume_state(7)
+        self.assertEqual(state["stage"], "closed")
+        self.assertEqual(state["pr"], 12)
+        for head in (recorded["headRefOid"], self.io.head):
+            self.assertIn(f"PR #12 @ {head}", output.getvalue())
+
     def test_changed_head_reports_both_targets(self):
         self.check_mismatch([self.pr()], "PR #12 @ " + self.io.head)
 
