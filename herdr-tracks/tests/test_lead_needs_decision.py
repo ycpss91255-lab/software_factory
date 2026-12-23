@@ -136,6 +136,16 @@ class NeedsDecisionTest(unittest.TestCase):
                 self.assertIn("修改範圍判斷", task)
                 self.assertIn("排序規則", task)
 
+    def test_acceptance_role_receives_decision_contract(self):
+        self.assertEqual(self.run_lead(), 0)
+        name = next(n for n in names(self.drive) if "tester" in n)
+        task = self.drive.tasks[name][0]
+        for value in ("needs_decision", *VALUES):
+            self.assertRegex(task, rf"(?a:\b{value}\b)")
+        item = self.schemas[name]["properties"]["findings"]["items"]
+        self.assertIn("needs_decision", item["required"])
+        self.assertEqual(set(item["properties"]["needs_decision"]["enum"]), VALUES)
+
 
 if __name__ == "__main__":
     unittest.main()
