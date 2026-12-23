@@ -68,6 +68,8 @@ class QueryScreens(MergeScreens):
     def run(self, argv, **kw):
         if argv[0] == "gh":
             op = " ".join(argv[1:3])
+            if "--slurp" in argv and any("/statuses" in arg for arg in argv):
+                op = "suite"
             if self.merged and op == "issue view" and argv[-1] == "state":
                 op = "issue state"
             if argv[1] == "api" and "/compare/" in argv[2]:
@@ -84,6 +86,9 @@ class QueryScreens(MergeScreens):
 
 
 class QueryRetryTest(ApprovalCase):
+    def test_suite_status_recovers(self):
+        self.recovered({"suite": 1})
+
     def test_issue_state_recovers_after_merge(self):
         self.recovered({"issue state": 1})
 
