@@ -464,7 +464,6 @@ class Runner:
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
         self.expired_prompts = set()
-        self.github_waited = 0
         self.patch_id_fn = patch_id_fn
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -748,8 +747,6 @@ class Runner:
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
-            if not data.get("cached"):
-                self.github_waited = 0
             session_id = data.get("session_id")
             if kind == "agy" or (isinstance(session_id, str) and session_id):
                 mapping = Path(self.ws) / ".box" / "usage-sessions.jsonl"
@@ -1795,9 +1792,9 @@ class Runner:
 
     def _suite_result(self, head, account):
         try:
-            rows = full_suite.statuses(self.io.gh, self.repo, head)
+            rows = lead_io.resume_call(self.io, full_suite.statuses, self.io.gh, self.repo, head)
         except Exception as e:
-            raise DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）") from e
+            lead_io.raise_converted(self.io, e, DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）"))
         return full_suite.latest(rows, head, account) or {}
 
     def _final_review(self, step, rnd, results, o, head):
@@ -2671,39 +2668,64 @@ def main(argv=None, run=None, home=None):
         return run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
 
 
+def startup_records(io, a, resolved, lint_since, skip_reason):
+    err = apply_ignores(io, a.issue, a.ignore_pr)
+    if err:
+        return f"--ignore-pr 被拒絕：{err}"
+    err = apply_same_vendor_warning(io, a.issue, resolved)
+    if err:
+        return f"同廠牌警告留言失敗：{err}"
+    err = apply_lint_exempt(io, a.issue, lint_since)
+    if err:
+        return f"既有 issue 豁免記錄留言失敗：{err}"
+    if skip_reason is not None:
+        err = apply_skip_issue_lint(io, a.issue, skip_reason)
+        if err:
+            return f"--skip-issue-lint 留言失敗：{err}"
+    if a.decision is not None:
+        err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
+        if err:
+            return f"--decision 記錄失敗：{err}"
+
+
 def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
     runner.test_host = a.test_host
     runner.autonomous = True
     runner.bind(io)
-    err = apply_ignores(io, a.issue, a.ignore_pr)
-    if err:
-        print(json.dumps({"error": f"--ignore-pr 被拒絕：{err}"}, ensure_ascii=False))
-        return 1
     if lint_warning:
         print("警告：" + lint_warning, file=sys.stderr)
-    err = apply_same_vendor_warning(io, a.issue, resolved)
-    if err:
-        print(json.dumps({"error": f"同廠牌警告留言失敗：{err}"}, ensure_ascii=False))
-        return 1
-    err = apply_lint_exempt(io, a.issue, lint_since)
-    if err:
-        print(json.dumps({"error": f"既有 issue 豁免記錄留言失敗：{err}"}, ensure_ascii=False))
-        return 1
-    if skip_reason is not None:
-        err = apply_skip_issue_lint(io, a.issue, skip_reason)
-        if err:
-            print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
-            return 1
-    if a.decision is not None:
-        err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
-        if err:
-            print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
-            return 1
-    if a.abandon is not None:
-        return run_abandon(runner, io, a, box)
+
+    def wait_for_github(detail):
+        waited = max(io.github_waits.values(), default=0)
+        remaining = lead_io.RATE_LIMIT_TIMEOUT - waited
+        if remaining <= 0:
+            return False
+        delay = min(60, remaining)
+        print(f"{herdr_drive.redact(detail)}，{delay} 秒後重試", file=sys.stderr, flush=True)
+        time.sleep(delay)
+        io.github_waits.setdefault(io.failed_operation, 0)
+        for operation in io.github_waits:
+            io.github_waits[operation] += delay
+        io.invalidate_issue(a.issue)
+        io.stale = False
+        return True
+
+    io.wait_for_github = wait_for_github
+    starting = True
     try:
         while True:
+            io.failed_operation = None
             try:
+                if starting:
+                    err = startup_records(io, a, resolved, lint_since, skip_reason)
+                    if err:
+                        if io.failed_operation and lead_io.transient(err):
+                            raise GitHubWaiting("running", err)
+                        print(json.dumps({"error": err}, ensure_ascii=False))
+                        return 1
+                    starting = False
+                    if a.abandon is not None:
+                        return run_abandon(runner, io, a, box)
                 res = lead.run_issue_safe(a.issue, io, a.max_failures,
                                           passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation))
                 if res["status"] != "waiting":
@@ -2717,19 +2739,11 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 print(wait.detail, file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
-            detail = herdr_drive.redact(detail)
-            remaining = lead_io.RATE_LIMIT_TIMEOUT - runner.github_waited
-            if remaining <= 0:
-                reason = f"GitHub 連續失敗，已等待 {runner.github_waited} 秒：{detail}"
+            if not wait_for_github(detail):
+                reason = f"GitHub 連續失敗，已等待 {lead_io.RATE_LIMIT_TIMEOUT} 秒：{herdr_drive.redact(detail)}"
                 res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": reason})
                 emit_result({**res, "detail": reason})
                 return 3
-            delay = min(60, remaining)
-            print(f"{detail}，{delay} 秒後重試", file=sys.stderr, flush=True)
-            time.sleep(delay)
-            runner.github_waited += delay
-            io.invalidate_issue(a.issue)
-            io.stale = False
     except PolicyEscalation as exc:
         res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
     except name_conflicts.Conflict as exc:

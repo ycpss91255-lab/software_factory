@@ -51,6 +51,22 @@ class GhError(RuntimeError):
     pass
 
 
+def raise_converted(io, exc, fallback):
+    if getattr(io, "wait_for_github", None) and isinstance(exc, GhError) and transient(exc):
+        raise exc
+    raise fallback from exc
+
+
+def resume_call(io, fn, *args):
+    wait = getattr(io, "wait_for_github", None)
+    while True:
+        try:
+            return fn(*args)
+        except GhError as exc:
+            if not wait or not transient(exc) or not wait(str(exc)):
+                raise
+
+
 class AccountError(GhError):
     pass
 
@@ -174,6 +190,9 @@ class LeadIO:
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
         self.stale = False
+        self.github_waits = {}
+        self.failed_operation = None
+        self.wait_for_github = None
         self._defer_retry = False
         self._issues = {}
         self._env = None
@@ -236,6 +255,18 @@ class LeadIO:
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
     def _gh(self, *args, check=True, stdin=None, author=None):
+        operation = (author, args)
+        try:
+            rc, out = self._request(*args, check=check, stdin=stdin, author=author)
+        except GhError as exc:
+            if transient(exc):
+                self.failed_operation = operation
+            raise
+        if not rc:
+            self.github_waits.pop(operation, None)
+        return rc, out
+
+    def _request(self, *args, check=True, stdin=None, author=None):
         kw = {"stdin": stdin} if stdin is not None else {}
         if author and author != self.gh_user:
             rc, token = self._run(["gh", "auth", "token", "--user", author], None)
@@ -250,7 +281,8 @@ class LeadIO:
         if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
             self._env = None
             raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
-        if check and rc != 0:
+        checks = rc and args[:2] == ("pr", "checks") and out.lstrip().startswith("[")
+        if rc and (check or (self.wait_for_github and not checks and transient(out))):
             detail = self._brief(out.replace(token, "<REDACTED>"))
             raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
         return rc, out
@@ -714,6 +746,9 @@ class LeadIO:
         return str(data.get("state") or "") if isinstance(data, dict) else ""
 
     def _ensure_issue_closed(self, issue, pr):
+        resume_call(self, self._close_issue, issue, pr)
+
+    def _close_issue(self, issue, pr):
         st = self._issue_state(issue)
         if st == "CLOSED":
             return
@@ -767,7 +802,7 @@ class LeadIO:
         try:
             comparison = json.loads(self.gh("api", path))
         except (GhError, ValueError) as exc:
-            raise MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}") from exc
+            raise_converted(self, exc, MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}"))
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
             raise MergeError(f"PR #{n} 與目標分支 {base} 的比較缺少有效的 behind_by，不合併。{reason}")
