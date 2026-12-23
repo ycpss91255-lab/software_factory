@@ -172,3 +172,28 @@ class SharedReviewTest(unittest.TestCase):
             self.assertIn(updated, task)
         self.assertIn(updated, self.packet().read_text())
         self.assertEqual(self.events.count("replay"), 2)
+
+    def test_next_round_preserves_problem_and_incremental_diff(self):
+        from test_lead_run import ok
+        from test_two_stage_review import FINAL_FIXES, FINAL_PASS
+
+        self.s.drive.on("review-final", ok(FINAL_FIXES), ok(FINAL_PASS))
+        first = self.s.r.verify(7)
+        self.assertEqual(first["review"], "return", first)
+        self.s.r.fix(7, first["feedback"])
+        self.head = "c" * 40
+        self.s.io.snap.update(head_sha=self.head, commits=[red(), green("bld", sha=self.head)],
+                              body=self.s.io.snap["body"].replace(G, self.head))
+
+        def changes(argv, **kw):
+            if "diff" in argv and G in " ".join(argv):
+                return 0, "-bad_parse\n+fixed_parse\n"
+            return self.command(argv, **kw)
+
+        self.s.r.sh = changes
+        self.s.drive.tasks.clear()
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        data = self.packet().read_text()
+        for item in (G, self.head, "IndexError", "fixed_parse", "new_value"):
+            self.assertIn(item, data)
