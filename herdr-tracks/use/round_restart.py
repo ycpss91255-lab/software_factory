@@ -345,7 +345,7 @@ def repeated_problems(state, rnd, previous_review=None):
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None, problems=(), writer_first=False):
+                   decision=None, problems=(), writer_first=False, dispatch_decision=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
@@ -360,6 +360,8 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
         new["head"] = head
     if decision:
         new["decision"] = decision
+    if dispatch_decision:
+        new["dispatch_decision"] = dispatch_decision
     if reused_from is not None:
         new["reused_from"] = reused_from
     if isinstance(rec.get("verdict"), dict):

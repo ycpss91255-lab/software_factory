@@ -1593,19 +1593,88 @@ class Runner:
         if self.ctx["pr"]:
             cap = self.ctx.get("cap")
             if not cap or cap["pr"] != self.ctx["pr"]:
-                cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
+                found = self.dispatch_decisions(self.owner_decisions())
+                cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(found)}
             round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback, "sync": sync})
+
+    @staticmethod
+    def dispatch_decisions(found):
+        for i in range(len(found) - 1, -1, -1):
+            _, did, body = found[i]
+            if not did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES):
+                continue
+            kinds = [line.removeprefix("類型：").strip() for line in body.splitlines() if line.startswith("類型：")]
+            if kinds:
+                return found[:i + 1] if kinds == ["return"] else found
+        return found
+
+    def remember_return(self, found, mark=None):
+        found = self.dispatch_decisions(found)
+        key = round_restart.decision_key(found)
+        if not key:
+            return
+        latest = next(body for _, did, body in reversed(found)
+                      if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
+        if "類型：return" not in latest.splitlines() or "\n退回對象：" in latest:
+            return
+        if mark and mark not in latest:
+            return
+        state = round_restart.read_state(self.box, self.n)
+        if state.get("cap"):
+            return
+        saved = state.get("return_target")
+        if not saved or saved["decision"] != key:
+            pr = self.io.pr_state(self.n) if mark else None
+            target = {"decision": key, "target": decisions.return_target(pr)}
+            round_restart.update_state(self.box, self.n, return_target=target)
+
+    @staticmethod
+    def return_target_changed(state, pr, key, latest):
+        target = next((line.removeprefix("退回對象：") for line in latest.splitlines()
+                       if line.startswith("退回對象：")), None)
+        saved = state.get("return_target")
+        if not target and saved and saved["decision"] == key:
+            target = saved["target"]
+        if not target:
+            return False
+        current = (f"PR #{pr['number']} @ {pr.get('headRefOid') or '未知'}" if pr
+                   else decisions.return_target(None))
+        if target == current:
+            return False
+        print(f"退回對象不符，決定記錄為 {target}，目前為 {current}", file=sys.stderr)
+        return True
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
-        if not cap or cap["pr"] != pr["number"]:
-            return
-        found = self.owner_decisions()
+        all_decisions = self.owner_decisions()
+        found = self.dispatch_decisions(all_decisions)
         key = round_restart.decision_key(found)
-        if key and key != cap["decision"]:
-            latest = next(body for _, did, body in reversed(found)
-                          if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
-            kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
+        latest = next((body for _, did, body in reversed(found)
+                       if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES)), "")
+        kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
+        changed = kinds == ["return"] and self.return_target_changed(state, pr, key, latest)
+        if not pr:
+            self.remember_return(found)
+            return
+        if pr.get("state") in ("CLOSED", "MERGED"):
+            return
+        if cap and cap["pr"] == pr["number"] and state.get("tests_wrong_hold") and key == cap["decision"]:
+            self._hold("測試退回已達上限，須有新的決定並明列類型：return 或 approve", "coordinator_decision")
+            return
+        if not cap or cap["pr"] != pr["number"]:
+            _, last = round_restart.last_round(state)
+            if "dispatch_decision" in last:
+                handled = last["dispatch_decision"] == key
+            else:
+                handled = last.get("decision") in (key, round_restart.decision_key(all_decisions))
+            if not key or (last.get("pr") == pr["number"] and handled):
+                return
+            cap = None
+        if key and (not cap or key != cap["decision"]):
+            if not cap:
+                if kinds != ["return"]:
+                    return
+                cap = {"pr": pr["number"], "feedback": latest}
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
@@ -1618,6 +1687,8 @@ class Runner:
             head = pr.get("headRefOid")
             if not head:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
+                return
+            if changed:
                 return
             cap.update(decision=key, head=head, done=False)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
@@ -1682,7 +1753,12 @@ class Runner:
                 if self.ctx["blocker"]:
                     return self._held()
             if cap and not cap["done"]:
-                self._builder(cap["feedback"])
+                pending = self._fix_pending()
+                if pending:
+                    rnd, feedback = pending
+                    self._fix_builder(rnd, feedback + "\n" + cap["feedback"])
+                else:
+                    self._builder(cap["feedback"])
                 if self.ctx["blocker"]:
                     return self._held()
                 cap.update(done=True)
@@ -1763,6 +1839,7 @@ class Runner:
             head = self.ctx["head"] = (binding or {}).get("head_sha") or None
             pid = self.ctx["patch_id"] = self.patch_id()
             found = self.owner_decisions()
+            self.ctx["dispatch_decision"] = round_restart.decision_key(self.dispatch_decisions(found))
             self.ctx["decision"] = round_restart.decision_key(found)
             self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""
             repeat = self._pick_round(head, pid, binding)
@@ -1788,7 +1865,9 @@ class Runner:
                 o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"), problems=o["problems"], writer_first=o.get("writer_first", False))
+                                         decision=self.ctx.get("decision"), problems=o["problems"],
+                                         writer_first=o.get("writer_first", False),
+                                         dispatch_decision=self.ctx.get("dispatch_decision"))
             self.ctx["verdict_round"] = rnd
             previous = self.ctx.get("last_review")
             self.ctx["last_review"] = rnd
@@ -2161,7 +2240,7 @@ class Runner:
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
                                      writer_first=v.get("role") == "test_writer",
-                                     decision=self.ctx.get("decision"))
+                                     decision=self.ctx.get("decision"), dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         try:
             body = round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"], head=self.ctx.get("head") or "")
@@ -2182,7 +2261,9 @@ class Runner:
         o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                     decision=self.ctx.get("decision"), problems=o["problems"], writer_first=o.get("writer_first", False))
+                                     decision=self.ctx.get("decision"), problems=o["problems"],
+                                     writer_first=o.get("writer_first", False),
+                                     dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         self.ctx["last_review"] = rnd
         return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
@@ -2243,7 +2324,8 @@ class Runner:
             raise RestartFailed("；".join(problems))
         target = {"pr": pr, "head": self.ctx["head"], "patch_id": self.ctx.get("patch_id")} if self.ctx.get("head") else None
         if target and self.ctx.get("decision"):
-            target.update(decision=self.ctx["decision"], review_context=self.ctx.get("review_context") or "")
+            target.update(decision=self.ctx["decision"], dispatch_decision=self.ctx["dispatch_decision"],
+                          review_context=self.ctx.get("review_context") or "")
         info = round_restart.start_round(self.n, f"i{self.n}", self.box, rnd, names, self.herdr_run, self.clock,
                                          workspace=self.workspace, target=target)
         state = round_restart.read_state(self.box, self.n)
@@ -2358,6 +2440,8 @@ class Runner:
         self.resume_decision()
         comments = self._load_ignores()
         pr = self.current_pr(comments)
+        state = round_restart.read_state(self.box, self.n)
+        self.resume_cap(state, pr)
         if not pr:
             return {"stage": "start"}
         blocks = self._blocks(comments)
@@ -2368,15 +2452,13 @@ class Runner:
             self.closed_unmerged = True
             return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
-        state = round_restart.read_state(self.box, self.n)
         rounds = state.get("rounds")
         built = built or any(isinstance(rec, dict) and rec.get("pr") == n
                              for rec in (rounds.values() if isinstance(rounds, dict) else ()))
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
-        self.resume_cap(state, pr)
-        if not built and (state.get("cap") or {}).get("pr") != n:
+        if not built and not self.ctx.get("cap") and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
         self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
         return {"stage": "verify"}
@@ -2486,6 +2568,7 @@ class Runner:
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
         io.record_cap = self.record_cap
+        io.remember_return = self.remember_return
         io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
@@ -2544,6 +2627,9 @@ def apply_decision(io, issue, text, by="coordinator"):
         mark = decisions.marker(decisions.decision_id(by, text))
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
+            if hasattr(io, "remember_return"):
+                found = decisions.trusted_decisions(records, io.decision_authors)
+                io.remember_return(found, mark)
             return None
         body = decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d"), io.issue_url(issue))
         lead_io.send_generated(io, issue, body)
