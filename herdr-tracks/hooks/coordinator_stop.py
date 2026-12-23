@@ -44,7 +44,15 @@ def _writes_issue(command, repo, config, cwd):
         args = shlex.split(command)
     except ValueError:
         return False
+    if any(a.split("=", 1)[0] in ("--help", "-h", "--version", "--dry-run") for a in args):
+        return False
     if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
+        if any(a.split("=", 1)[0] in ("--web", "-w", "--delete-last", "--edit-last") for a in args):
+            return False
+        if not any(a in ("--body-file", "--body", "-F", "-b") and args[i + 1].strip()
+                   for i, a in enumerate(args[:-1])) and not any(
+                       re.fullmatch(r"--body(?:-file)?=.+", a) for a in args):
+            return False
         targets = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-R", "--repo")]
         targets.extend(a[7:] for a in args if a.startswith("--repo="))
         return bool(repo) and targets == [repo] and not any("://" in a for a in args)
