@@ -276,6 +276,54 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("衝突", runner.verify(7)["blocker"])
         self.assertIn(history.OTHER, self.h.git("ls-files", "-u"))
 
+    def rerun_reporting_conflict(self, interrupt_at=None):
+        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=self.paths)
+        dispatch, handed = self.dispatch, []
+        self.continued = False
+
+        def report(argv):
+            writer = "test-writer" in val(argv, "--name")
+            if not writer:
+                self.drive.on("builder", ok(GOOD_BUILD if handed else conflict))
+                self.continued = self.continued or bool(handed)
+            reply = dispatch(argv)
+            if writer:
+                handed.append(argv)
+                if len(self.writers()) == interrupt_at:
+                    raise lead_run.Waiting("中斷")
+            return reply
+
+        self.dispatch = report
+        runner = self.runner()
+        self.dispatch = dispatch
+        try:
+            runner.sync_base(7, "合併 origin/agent")
+        except lead_run.Waiting:
+            self.assertIsNotNone(interrupt_at)
+        return runner
+
+    def complete_reported_conflict(self, count):
+        head = self.h.git("rev-parse", "HEAD")
+        target = self.h.git("rev-parse", "MERGE_HEAD")
+        self.rerun_reporting_conflict()
+        self.assertEqual(len(self.writers()), count)
+        self.assertTrue(self.continued)
+        self.assertEqual(self.h.git("show", "-s", "--format=%P"), f"{head} {target}")
+
+    def test_reported_conflict_with_new_target_reaches_the_writer(self):
+        self.interrupt_after_resolution()
+        self.h.git("merge", "--abort")
+        self.h.advance_base("a = 6\n")
+        self.h.start_merge()
+        self.complete_reported_conflict(2)
+
+    def test_reported_conflict_with_new_feature_head_reaches_the_writer(self):
+        self.interrupt_after_resolution()
+        self.h.git("merge", "--abort")
+        self.h.commit("bld-acct", "更新功能分支")
+        self.h.start_merge()
+        self.complete_reported_conflict(2)
+
     def test_restore_then_confirm_does_not_reuse_cached_red(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
