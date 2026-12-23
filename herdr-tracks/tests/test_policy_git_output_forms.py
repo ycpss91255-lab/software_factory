@@ -79,6 +79,18 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check("sh -c 'git log --out\\\nput=/w/ws/.herdr-tracks/x'", None)
         self.check('sh -c "git log --out\\\nput=/w/ws/.herdr-tracks/x"', None)
 
+    def test_outer_expansion_in_other_shell_forms(self):
+        for command in (
+            """sh -c "git log --grep='${x}' HEAD\"""",
+            """sh -c 'git log --grep='"'$x'"' HEAD'""",
+            """sh -c "git status && git log '$x'\"""",
+            """sh -c "git diff '$x'\"""",
+            """sh -c "git blame '$x'\"""",
+        ):
+            self.check(command, DENY)
+        self.check("""sh -c "git stash show '$x'\"""", DENY, role="builder")
+        self.check('sh -c "git log HEAD"', ALLOW)
+
     def test_wildcard_hint(self):
         self.check("git diff --outp*/w/ws/other", DENY,
                    hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
