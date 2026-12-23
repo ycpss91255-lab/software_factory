@@ -76,6 +76,15 @@ class SyncLimitTest(unittest.TestCase):
         self.assertEqual(len(self.syncs(resumed)), 1, names(resumed))
         self.assertIn(DECISION, self.syncs(resumed)[0])
 
+    def test_sync_does_not_use_up_the_review_limit(self):
+        self.io.conflicts = 1
+        drive, code = self.run_lead("缺少輸入驗證", "錯誤訊息不完整", None, "沒有處理空值", None)
+        report = self.io.records[-1]["body"] if self.io.records else ""
+        self.assertEqual(len(self.syncs(drive)), 1, report)
+        fixes = [task for task in drive.tasks[BUILDER] if "沒有處理空值" in task]
+        self.assertEqual(len(fixes), 1, report)
+        self.assertEqual(code, 0, report)
+
 
 if __name__ == "__main__":
     unittest.main()
