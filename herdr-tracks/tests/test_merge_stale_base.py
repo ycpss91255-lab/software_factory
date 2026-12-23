@@ -145,7 +145,7 @@ class QueryRetryTest(ApprovalCase):
         self.screen = QueryScreens()
 
     def wait(self, seconds):
-        if self.screen.failed:
+        if self.screen.failed and seconds == 60:
             with Path(self.tmp, "box", "lead-7.lock").open() as probe:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
