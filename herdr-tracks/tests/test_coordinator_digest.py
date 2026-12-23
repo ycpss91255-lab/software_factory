@@ -220,10 +220,10 @@ class Digest(unittest.TestCase):
     def answer(self, kind="approve"):
         return {"kind": kind, "text": "依範圍處理空輸入案例", "basis": RELATED}
 
-    def check_decision(self, kind):
+    def check_decision(self, kind, basis=RELATED):
         self.assertEqual(len(self.decisions()), 1)
         body = self.decisions()[0]
-        for piece in ("[decision:coordinator-", "類型：" + kind, self.answer()["text"], RELATED):
+        for piece in ("[decision:coordinator-", "類型：" + kind, self.answer()["text"], basis):
             self.assertIn(piece, body)
         self.assertEqual(len(self.leads), 1)
         command, count = self.leads[0]
@@ -289,7 +289,10 @@ class Digest(unittest.TestCase):
         self.assertIn("coordinator", notice)
 
     def require_user(self, question, answer):
-        self.forge_io.records[-1]["body"] = f"問題：{question}\n根因：{ROOT}\n依據：{RELATED}"
+        self.check_user_handoff(f"問題：{question}\n根因：{ROOT}\n依據：{RELATED}", answer)
+
+    def check_user_handoff(self, body, answer):
+        self.forge_io.records[-1]["body"] = body
         self.prepare(answer)
         _, out, err = self.call("resolve")
         self.assertFalse(self.decisions() or self.leads)
@@ -388,16 +391,26 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(len(self.models), 1, out + err)
         self.forge_io.add_label.assert_not_called()
-        self.check_decision("return")
+        self.check_decision("return", basis)
 
-    def test_resolve_lead_review_items(self):
+    def review_items_report(self, *texts):
         import lead
         from test_lead import BAD, FakeIO as LeadIO
 
-        items = [("spec", ROOT), ("standards", "缺少重現步驟")]
-        source = LeadIO([dict(BAD, review_items=items)] * 3)
+        source = LeadIO([dict(BAD, review_items=[("spec", text) for text in texts])] * 3)
         lead.run_issue(7, source, max_failures=2)
-        self.check_routine_return(source.comments[-1])
+        for text in texts:
+            self.assertIn("\n- " + text, source.comments[-1])
+        return source.comments[-1]
+
+    def test_resolve_lead_review_items(self):
+        self.check_routine_return(self.review_items_report(ROOT, "缺少重現步驟"))
+
+    def test_resolve_security_review_item(self):
+        self.check_user_handoff(self.review_items_report(ROOT, "安全需求要求擴大憑證權限"), self.answer())
+
+    def test_resolve_gate_review_item(self):
+        self.check_user_handoff(self.review_items_report(ROOT, "移除合併前必跑的 CI 檢查"), self.answer())
 
     def delivered_retry_report(self):
         import lead
