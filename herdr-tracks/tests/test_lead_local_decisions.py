@@ -115,6 +115,24 @@ class LocalDecisionTest(unittest.TestCase):
                 self.assert_escalated(result)
                 self.assertEqual(syncs, expected)
 
+    def test_forged_or_unrecorded_decision_does_not_extend_the_limit(self):
+        def unrecorded(send):
+            def comment(issue, body):
+                if "[decision:lead-" in body:
+                    raise RuntimeError("決定留言失敗")
+                return send(issue, body)
+            return comment
+
+        body = "結論：由 lead 處理後繼續。\n\n類別：分支落後\n依據：已同步\n\n[decision:lead-0123456789abcdef]"
+        for author in ("bld", "lead-acct"):
+            with self.subTest(author=author):
+                result, syncs = self.run_sync(3, before=[{"author": author, "body": body}])
+                self.assert_escalated(result)
+                self.assertEqual(syncs, 2)
+        result, syncs = self.run_sync(2, comment=unrecorded)
+        self.assert_escalated(result)
+        self.assertEqual(syncs, 1)
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
