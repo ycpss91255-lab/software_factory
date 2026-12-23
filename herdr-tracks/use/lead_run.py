@@ -1788,13 +1788,13 @@ class Runner:
                         owner = b""
                 if owner.isdigit() and owner != waiting:
                     waiting = owner
-                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner))
+                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
                 time.sleep(0.2)
             lock.listen()
             lock.settimeout(0.2)
             threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
         finally:
-            round_restart.update_state(self.box, self.n, waiting_for_pr=None)
+            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
 
     def _final_review(self, step, rnd, results, o, head):
         if head and hasattr(self.io, "require_current_base"):
