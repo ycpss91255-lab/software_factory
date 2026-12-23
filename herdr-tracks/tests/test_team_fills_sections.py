@@ -28,6 +28,14 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_checklist_keeps_spacing_after_marker(self):
+        body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
+        result, drive, io = verify(body, "", branch="feat")
+        posted = "\n".join(row["body"] for row in io.records if "## 驗收標準" in row["body"])
+        self.assertIn("[ ] ", posted)
+        self.assertIn("-  匯出", posted.replace("[ ] ", "", 1).splitlines())
+        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_parent_followed_by_plain_text_is_not_filled(self):
         for following in ("\n或 #42", "\n其他文字", "\n\n其他文字"):
             with self.subTest(following=following):
