@@ -219,7 +219,7 @@ def simple(tokens, background, finite, functions, upstream):
                         if background:
                             return "for (("
                     else:
-                        in_finite_loop = True
+                        in_finite_loop = bool(background)
                         group = group[1:]
             reason = inspect_jobs(group, background, in_finite_loop, functions.copy())
             if reason:
