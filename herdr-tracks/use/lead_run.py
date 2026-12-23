@@ -1729,7 +1729,11 @@ class Runner:
         if "final_lock" in self.ctx:
             return
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        lock = open(Path(self.box, f"final-{key}.lock"), "a+")
+        directory = Path("/tmp", f"herdr-final-{os.getuid()}")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+            raise DriveFailed("最後把關鎖目錄的擁有者或權限不符")
+        lock = open(directory / f"{key}.lock", "a+")
         self.ctx["final_lock"] = lock
         waiting = None
         try:
