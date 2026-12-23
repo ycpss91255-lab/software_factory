@@ -36,6 +36,11 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git log {arg} HEAD", DENY, hint="一行|單行")
         self.check("git log --grep='a\\\nb' HEAD", ALLOW)
 
+    def test_grep_literal_dollar(self):
+        self.check('git log --grep="fix$" HEAD', ALLOW)
+        self.check('git log --grep=$"fix" HEAD', DENY)
+        self.check("git log --grep=$'fix' HEAD", DENY)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
