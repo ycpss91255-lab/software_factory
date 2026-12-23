@@ -105,3 +105,20 @@ class AgentTempTest(unittest.TestCase):
                 self.assertTrue(str(self.temp.with_name(name)) in task, "任務缺少自己的暫存目錄")
                 self.assertIn("暫存檔", task)
                 self.assertIn("拋棄式", task)
+
+    def test_team_cleanup_preserves_other_issues(self):
+        runner = self.runner()
+        runner.ctx["pr"] = 12
+        other = self.box / "tmp/70" / NAME
+        other.mkdir(parents=True)
+        (other / "keep").write_bytes(b"keep")
+        (self.temp / "link").symlink_to(other, target_is_directory=True)
+        peer = self.temp.with_name("i7-claude-tester")
+        peer.mkdir()
+        (peer / "probe").touch()
+        subprocess.run(["git", "init", "-q", self.temp / "scratch"], check=True)
+        runner.close_agents(7)
+        runner.cleanup(7)
+        self.assertEqual((other / "keep").read_bytes(), b"keep")
+        self.assertFalse(self.temp.exists(), "關閉後仍留下 builder 暫存目錄")
+        self.assertFalse(peer.exists(), "關閉後仍留下 tester 暫存目錄")
