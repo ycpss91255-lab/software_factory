@@ -105,6 +105,13 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
                 self.assertEqual((reviews[7:], merged), ([f"{FINAL}-r2"], True))
 
+    def test_sync_instructions_repeat_only_final_without_counting(self):
+        for reason in ("分支落後，請先合併主線", "分支落後 origin/agent 9 筆",
+                       "缺少 #834 的修正，請先合併 origin/agent", "請先合併 origin/agent"):
+            with self.subTest(reason=reason):
+                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
+                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
         checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
                   *finding("spec")["checks"][1:]]
