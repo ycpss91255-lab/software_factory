@@ -290,6 +290,16 @@ class LocalDecisionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.check_review_dispatch(reason, escalate)
 
+    def test_defect_targets_at_limit(self):
+        for reason, escalate in (
+            ("需要變更工作範圍", True),
+            ("修改索引超出範圍的錯誤", False),
+            ("應調整迴圈範圍", False),
+            ("請修改排序規則以納入空字串", False),
+        ):
+            with self.subTest(reason=reason):
+                self.check_review_dispatch(reason, escalate)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
