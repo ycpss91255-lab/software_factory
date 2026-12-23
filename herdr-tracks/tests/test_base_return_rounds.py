@@ -83,6 +83,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
                 self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
 
+    def test_base_only_return_naming_function_repeats_only_final_without_counting(self):
+        reason = "分支落後，缺少 base 對 foo() 的修正，請合併 origin/agent，無需修改本 PR"
+        reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
+        self.assertEqual((reviews[4:], count), ([f"{FINAL}-r2"], 0))
+
     def test_ci_or_unclear_return_repeats_first_stage_before_final(self):
         for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
             with self.subTest(reason=reason):
