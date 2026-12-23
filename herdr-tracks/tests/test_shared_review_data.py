@@ -79,6 +79,24 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(files), 1, "各角色應引用同一份含完整 head 的審查資料")
         return files[0]
 
+    def test_replay_exit_zero_keeps_raw_log(self):
+        log = "ERROR:root: sample\nFAILED (failures=1)\n"
+
+        def replay(argv, **kw):
+            if "--replay" in argv:
+                return 0, log
+            return self.command(argv, **kw)
+
+        self.s.r.sh = replay
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass")
+        packet = json.loads(self.packet().read_text())
+        check, = [c for c in packet["checks"] if c["kind"] == "replay"]
+        self.assertEqual(packet["head"], G)
+        self.assertEqual(check["command"][check["command"].index("--head") + 1], G)
+        self.assertEqual(check["exit_code"], 0)
+        self.assertEqual(check["output"], log)
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
