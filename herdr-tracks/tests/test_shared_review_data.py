@@ -254,6 +254,22 @@ class SharedReviewTest(unittest.TestCase):
             self.assertEqual(self.events.count(kind), 1, self.events)
         self.assertEqual(self.packet(), packet)
 
+    def test_final_starts_after_interrupted_suite_succeeds(self):
+        self.status = "pending"
+        try:
+            result = self.s.r.verify(7)
+        except lead_run.Waiting:
+            result = {}
+        self.assertNotEqual(result.get("review"), "return", "完整測試未結束不是檢查失敗")
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+        self.status = "success"
+        self.restart()
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(sum("review-final" in e for e in self.events), 1, self.events)
+        for kind in ("replay", "related"):
+            self.assertEqual(self.events.count(kind), 1, self.events)
+
     def test_failed_suite_returns_without_final(self):
         self.failed, self.status = "suite", "failure"
         result = self.s.r.verify(7)
