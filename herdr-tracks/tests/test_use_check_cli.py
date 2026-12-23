@@ -23,7 +23,8 @@ class CliTest(WsCase):
         env["HOME"] = self.home
         hooks = Path(self.ws, ".codex", "hooks.json")
         group = json.loads(hooks.read_text())["hooks"]["PreToolUse"][0]
-        first, second = group["hooks"]
+        commands = group["hooks"]
+        self.assertTrue(any("policy_guard.py" in hook["command"] for hook in commands))
         state = Path(self.home, ".codex", "config.toml")
         folders = state.read_text().split("[hooks.state.")[0]
 
@@ -38,24 +39,26 @@ class CliTest(WsCase):
             rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
             return rc, json.loads(out)
 
-        partial = folders + record(0, first)
-        stale = record(1, dict(second, timeout=second["timeout"] + 1))
-        for case, extra in (("missing", ""), ("changed", stale)):
-            with self.subTest(case=case):
-                state.write_text(partial + extra)
-                rc, result = check()
-                self.assertEqual(rc, 6, result)
-                message = " ".join(result["problems"] + [result["hint"]])
-                self.assertIn(f"cd {self.ws} && codex --no-daemon -c 'project_root_markers=[\".herdr-tracks\"]'", message)
-                self.assertIn("Trust all", message)
+        records = [record(i, hook) for i, hook in enumerate(commands)]
+        for i, hook in enumerate(commands):
+            partial = folders + "".join(records[:i] + records[i + 1:])
+            stale = record(i, dict(hook, timeout=hook["timeout"] + 1))
+            for case, extra in (("missing", ""), ("changed", stale)):
+                with self.subTest(index=i, case=case):
+                    state.write_text(partial + extra)
+                    rc, result = check()
+                    self.assertEqual(rc, 6, result)
+                    message = " ".join(result["problems"] + [result["hint"]])
+                    self.assertIn(f"cd {self.ws} && codex --no-daemon -c 'project_root_markers=[\".herdr-tracks\"]'", message)
+                    self.assertIn("Trust all", message)
 
-        state.write_text(partial + record(1, second))
+        state.write_text(folders + "".join(records))
         rc, result = check()
         self.assertEqual(rc, 0, result)
         self.assertTrue(result["ok"])
         self.assertNotIn("Trust all", " ".join(result["warnings"]))
 
-        state.write_text(partial)
+        state.write_text(folders + records[0])
         Path(cfg).write_text(roles + 'test_writers=["claude"]\n' + CHAIN_TOML)
         rc, result = check()
         self.assertEqual(rc, 0, result)
