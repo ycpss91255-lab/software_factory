@@ -40,6 +40,18 @@ class GithubResultTest(ApprovalCase):
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.events, [])
 
+    def test_certificate_error_with_timeout_url_escalates_without_waiting(self):
+        self.screen.failures = {"compare": 1}
+        self.screen.error = ('Get "https://api.github.com/repos/o/r/compare/agent...feat/timeout": '
+                             "x509: certificate signed by unknown authority")
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(self.screen.waits, [])
+        self.assertEqual(rc, 2, result)
+        self.assertIn("ready-for-human", result["report"])
+        self.assertEqual(self.screen.failed, ["compare"])
+        self.assertEqual(self.screen.attempts, 0)
+        self.assertEqual(self.screen.events, [])
+
     def test_closed_network_connection_waits_then_merges(self):
         self.screen.failures = {"compare": 1}
         self.screen.error = "read tcp: use of closed network connection"
