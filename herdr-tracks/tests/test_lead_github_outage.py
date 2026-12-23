@@ -51,3 +51,12 @@ class GithubOutageTest(ApprovalCase):
         label = actions.index(("add", "needs-coordinator"))
         self.assertTrue(any(kind == "issue" and "network timeout" in body
                             for kind, body in actions[:label]), actions)
+
+    def test_restart_limit_after_work_resumes(self):
+        self.outages = [40, 40]
+        self.screen.offline = True
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.waits, [60] * 80)
+        self.assertEqual(self.screen.attempts, 2)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
