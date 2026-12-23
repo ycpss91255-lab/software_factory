@@ -18,6 +18,7 @@ import bounded_run  # noqa: E402
 import decisions  # noqa: E402
 import evidence  # noqa: E402
 import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
 import report  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
@@ -661,7 +662,15 @@ class LeadIO:
         self._notice(issue, body)
 
     def _notice(self, issue, text):
-        return send_generated(self, issue, f"結論：{text.rstrip()}\n\n依據：{self.issue_url(issue)}\n")
+        source = self.issue_url(issue)
+
+        def recover(error):
+            print(f"#{issue} 紀錄原文（未上 forge）：{herdr_drive.redact(text)}；檢查結果：{error}", file=sys.stderr)
+            lines = text.splitlines()
+            return (f"結論：{lines[0]}\n\n詳細內容未通過格式檢查，請查閱 lead 本機紀錄。\n\n"
+                    f"{lines[-1]}\n\n依據：{source}\n")
+
+        return send_generated(self, issue, f"結論：{text.rstrip()}\n\n依據：{source}\n", recover=recover)
 
     def record_abandon(self, issue, reason, pr):
         marker = abandon_marker(reason)
