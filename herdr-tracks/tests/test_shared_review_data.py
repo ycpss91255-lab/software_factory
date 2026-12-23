@@ -233,6 +233,14 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("未執行", skipped[0]["output"])
         self.assertRegex(skipped[0]["output"], r"執行器|test\.command|runner")
 
+    def test_unavailable_files_follow_configured_test_paths(self):
+        self.related_files(["script/test/deploy.sh", "tests/test_demo.sh"], configured=False)
+        Path(self.s.r.config).write_text('[test]\nnot_tests = ["script/test/"]\n')
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        checks = json.loads(self.packet().read_text())["checks"]
+        self.assertEqual([c["path"] for c in checks if c["kind"] == "unavailable"], ["tests/test_demo.sh"])
+
     def test_configured_runner_replaces_local_discovery(self):
         names = ["tests/test_a.py", "tests/test_b.py"]
         calls = self.related_files(names)
