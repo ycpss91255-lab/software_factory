@@ -97,6 +97,36 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(check["exit_code"], 0)
         self.assertEqual(check["output"], log)
 
+    def related_files(self, names, configured=True, response=(0, "remote OK tests=1")):
+        config = Path(self.s.box) / "runner.toml"
+        config.write_text('[test]\ncommand = ["remote-test", "--single"]\n' if configured else "")
+        self.s.r.config = str(config)
+        for name in names:
+            path = Path(self.s.r.wt_path) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        calls = []
+
+        def run(argv, **kw):
+            if "diff" in argv and "--name-only" in argv:
+                return 0, "\0".join(names) + "\0"
+            if argv[0] == "remote-test":
+                calls.append(list(argv))
+                return response
+            return self.command(argv, **kw)
+
+        self.s.r.sh = run
+        return calls
+
+    def test_configured_runner_replaces_local_discovery(self):
+        names = ["tests/test_a.py", "tests/test_b.py"]
+        calls = self.related_files(names)
+        result = self.s.r.verify(7)
+        self.assertNotIn("related", self.events)
+        self.assertCountEqual(calls, [["remote-test", "--single", name] for name in names])
+        self.assertEqual(result["review"], "pass")
+        self.assertIn("remote OK", self.packet().read_text())
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
