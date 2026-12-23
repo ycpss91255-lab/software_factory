@@ -182,6 +182,18 @@ class SharedReviewTest(unittest.TestCase):
         checks = json.loads(self.packet().read_text())["checks"]
         self.assertCountEqual([c["command"][-1] for c in checks if c["kind"] == "related"], [first, last])
 
+    def test_exit_zero_with_zero_case_text_still_dispatches(self):
+        for output in ("Ran 0 tests in 0.000s\n\nOK", "1..0\n", "no tests ran in 0.01s"):
+            with self.subTest(output=output):
+                self.setUp()
+                self.related_files(["tests/test_a.py"], response=(0, output))
+                result = self.s.r.verify(7)
+                self.assertEqual(result.get("review"), "pass", result)
+                self.assertEqual(len(self.tasks()), 4)
+                checks = json.loads(self.packet().read_text())["checks"]
+                check, = [c for c in checks if c["kind"] == "related"]
+                self.assertEqual((check["exit_code"], check["output"]), (0, output))
+
     def test_directory_file_without_runner_is_reported(self):
         name = "tests/widget.spec.js"
         self.related_files([name], configured=False)
