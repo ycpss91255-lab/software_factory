@@ -257,6 +257,25 @@ class LeadMergeProofTest(unittest.TestCase):
         self.interrupt_after_resolution()
         self.finish_resolution(1)
 
+    def restore_one_conflict(self):
+        self.interrupt_after_resolution()
+        self.h.git("checkout", "-m", "--", history.OTHER)
+        self.assertIn(history.OTHER, self.h.git("ls-files", "-u"))
+
+    def test_cached_done_with_unresolved_file_dispatches_writer_again(self):
+        self.restore_one_conflict()
+        self.finish_resolution(2)
+
+    def test_unresolved_after_one_retry_holds_before_builder(self):
+        self.restore_one_conflict()
+        self.resolve = False
+        runner = self.runner()
+        runner.sync_base(7, "合併 origin/agent")
+        self.assertEqual(len(self.writers()), 2)
+        self.assertEqual(names(self.drive)[-1], self.writers()[-1])
+        self.assertIn("衝突", runner.verify(7)["blocker"])
+        self.assertIn(history.OTHER, self.h.git("ls-files", "-u"))
+
     def test_restore_then_confirm_does_not_reuse_cached_red(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
