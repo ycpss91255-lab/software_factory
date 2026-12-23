@@ -228,6 +228,22 @@ class LocalDecisionTest(unittest.TestCase):
         for held in labels:
             self.assertNotIn("needs-coordinator", held)
 
+    def test_ordinary_defects_mentioning_rules_continue_locally(self):
+        regression = (
+            "[blocker] herdr-tracks/use/lead_io.py:243: 9eb8d094 改以位置參數傳入 env，"
+            "herdr-tracks/use/ghscan.py:23 只認得同一行的 GH_TOKEN、--user 或 env=，"
+            "因此判定這個 gh 呼叫沒有明確帳號。test_ghscan.py 有 2 例失敗。"
+            "herdr-tracks/use/preflight.py:677 使用同一個掃描，環境檢查的「gh 呼叫皆帶明確帳號」也失敗，"
+            "test_preflight.py 有 15 例失敗、3 例錯誤。agent 7d81c121a40963ad3aea6b4a1f7e91c29dc14021 "
+            "上兩個測試檔都通過，屬本 PR 造成的回歸。 → 在該行明確寫出帳號環境，例如 env=env。"
+            "不放寬 ghscan 的規則，不修改測試。修正後重跑 test_ghscan.py 與 test_preflight.py。"
+        )
+        for reason in (regression, "索引超出範圍", "檔案權限應為 0600", "不符命名規則"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.assert_completed(self.run_issue("缺少空值檢查", reason))
+                self.assertTrue(any(reason in task for task in self.drive.tasks[BUILDER]))
+
     def test_unconfirmed_label_suppresses_notification_even_with_comment_url(self):
         class LabelIO(BehindIO):
             def comment(self, issue, body):
