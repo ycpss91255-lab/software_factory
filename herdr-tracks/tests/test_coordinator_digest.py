@@ -608,3 +608,12 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.models), 1)
         self.assertEqual(rc, 0, out + err)
         self.check_decision("approve")
+
+    def test_sync_cap_user(self):
+        self.sync_report()
+        self.prepare({"kind": "user", "reason": "需使用者確認"})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 1)
+        self.forge_io.add_label.assert_called_once_with(7, "needs-decision")
+        self.assertIn(REPORT, out + err + str(self.forge_io.posted))
+        self.assertFalse(self.decisions() or self.leads)
