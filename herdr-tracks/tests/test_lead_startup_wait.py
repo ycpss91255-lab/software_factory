@@ -84,15 +84,15 @@ class StartupWaitTest(ApprovalCase):
         run = self.screen.run
 
         def interrupted(argv, **kw):
-            if argv[:3] == ["gh", "pr", "checks"] and 30 <= len(self.screen.waits) < 35:
-                self.screen.failed.append("pr checks")
+            if argv[:3] == ["gh", "pr", "view"] and 30 <= len(self.screen.waits) < 35:
+                self.screen.failed.append("pr view")
                 return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
             return run(argv, **kw)
 
         self.screen.run = interrupted
         rc, result = self.cli(self.tmp)
         self.assertEqual(rc, 3, result)
-        self.assertEqual(self.screen.failed.count("pr checks"), 5)
+        self.assertEqual(self.screen.failed.count("pr view"), 5)
         self.assertGreaterEqual(self.screen.failed.count("compare"), 57)
         self.assertLessEqual(self.screen.failed.count("compare"), 62)
         self.assertEqual(self.screen.attempts, 0)
