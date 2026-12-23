@@ -224,6 +224,18 @@ class SharedReviewTest(unittest.TestCase):
         self.assertNotRegex(related["tests/test_b.py"], label)
         self.assertNotRegex(related["tests/test_c.py"], label)
 
+    def test_invalid_module_without_runner_skips_unittest(self):
+        name = "tests/test_a-b.py"
+        self.related_files([name], configured=False)
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertNotIn("related", self.events)
+        checks = json.loads(self.packet().read_text())["checks"]
+        skipped = [c["output"] for c in checks if c["kind"] == "unavailable" and c["path"] == name]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("未執行", skipped[0])
+        self.assertTrue(skipped[0].replace("未執行", "").strip(" ：:，。"))
+
     def test_directory_file_without_runner_is_reported(self):
         name = "tests/widget.spec.js"
         self.related_files([name], configured=False)
