@@ -118,6 +118,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
 
+    def test_merge_base_for_function_fix_repeats_only_final_regardless_of_spacing(self):
+        for reason in ("請合併 base 以取得 foo() 的修正", "請合併base以取得 foo() 的修正"):
+            with self.subTest(reason=reason):
+                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
+                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
         checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
                   *finding("spec")["checks"][1:]]
