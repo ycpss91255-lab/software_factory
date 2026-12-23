@@ -65,6 +65,8 @@ def command():
                 rc, out = 0, json.dumps({"result": {"agent": agent}})
     if key == "agent prompt":
         rc, out = 1, '{"error":{"code":"agent_blocked"}}'
+    if key == "agent read":
+        rc, out = 0, "Please sign in to continue"
     path.write_bytes(pickle.dumps(h))
     print(out)
     sys.exit(rc)
