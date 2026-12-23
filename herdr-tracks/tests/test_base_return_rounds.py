@@ -297,6 +297,24 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 self.assertEqual(sorted(reviews[:3]), sorted(f"{name}-r2" for name in FIRST_STAGE), reviews)
                 self.assertEqual((reviews[3:], runner.fix_rounds(), result["review"]), ([f"{FINAL}-r2"], 1, "pass"))
 
+    def test_recorded_suite_return_without_first_stage_source_repeats_first_stage(self):
+        s = two_stage(final=(FINAL_PASS,))
+        feedback = f"最後把關退回（修正後從第一段審查重跑）：\n1. {FAILURE}"
+        old = dict(restarted=True, pr=12, head=HEAD_A, patch_id="same", review_items=[["final", FAILURE]],
+                   stages=dict(code_review="pass", final="fixes", full_suite="failure", return_reasons=["full_suite"]),
+                   verdict=dict(review="return", feedback=feedback, suggestions=[], pre_existing=[]),
+                   fix=dict(feedback=feedback, done=True))
+        round_restart.update_state(s.box, 7, fix_rounds=1, rounds={"1": old})
+        runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEAD_B, head_ref=runner.branch)
+        s.io.snap = dict(s.io.snap, head_sha=HEAD_B)
+        s.io.gh = lambda *args: "[]"
+        runner.ctx.update(pr=12, built=True, round=1)
+        result = runner.verify(7)
+        reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
+        self.assertEqual((sorted(reviews[:-1]), reviews[-1:], runner.fix_rounds(), result["review"]),
+                         (sorted(f"{name}-r2" for name in FIRST_STAGE), [f"{FINAL}-r2"], 1, "pass"))
+
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE))
 
