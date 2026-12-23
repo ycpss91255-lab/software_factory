@@ -2914,7 +2914,7 @@ class Runner:
             return
         if vr:
             cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
-            check_sync = (not sync and not gk and not rec.get("fix") and self.two_stage()
+            check_sync = (not gk and not rec.get("fix") and self.two_stage()
                           and rec.get("head") and rec.get("patch_id") and rec["verdict"]["review"] == "return"
                           and self._repeat_final_only(rec))
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False, writer_cycle=cycle, check_sync=check_sync)
