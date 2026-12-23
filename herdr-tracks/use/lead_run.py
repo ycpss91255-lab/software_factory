@@ -1537,15 +1537,19 @@ class Runner:
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
-        found = self.dispatch_decisions(self.owner_decisions())
+        all_decisions = self.owner_decisions()
+        found = self.dispatch_decisions(all_decisions)
         key = round_restart.decision_key(found)
         if cap and cap["pr"] == pr["number"] and state.get("tests_wrong_hold") and key == cap["decision"]:
             self._hold("測試退回已達上限，須有新的決定並明列類型：return 或 approve", "coordinator_decision")
             return
         if not cap or cap["pr"] != pr["number"]:
             _, last = round_restart.last_round(state)
-            dispatched = last.get("dispatch_decision", last.get("decision"))
-            if not key or (last.get("pr") == pr["number"] and dispatched == key):
+            if "dispatch_decision" in last:
+                handled = last["dispatch_decision"] == key
+            else:
+                handled = last.get("decision") in (key, round_restart.decision_key(all_decisions))
+            if not key or (last.get("pr") == pr["number"] and handled):
                 return
             cap = None
         if key and (not cap or key != cap["decision"]):
