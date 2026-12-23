@@ -2213,13 +2213,20 @@ class Runner:
                 path = Path(name)
                 if not is_test_path(name, cfg, refactor=True):
                     continue
-                if runner:
-                    yield "related", file_command(runner, self.wt_path, name)
+                if not any(path.match(pattern) for pattern in ("test_*.py", "*_test.py", "*.bats")):
+                    yield "unavailable", (name, "檔名不在逐檔測試範圍")
+                elif runner:
+                    try:
+                        command = file_command(runner, self.wt_path, name)
+                    except ValueError:
+                        yield "unavailable", (name, "執行器不接受此測試檔路徑")
+                    else:
+                        yield "related", command
                 elif path.suffix == ".py":
                     yield "related", ["python3", "-I", "-m", "unittest", "discover",
                                       "-s", str(Path(self.wt_path) / path.parent), "-p", path.name]
                 else:
-                    yield "unavailable", name
+                    yield "unavailable", (name, "未設定 test.command 執行器")
         except (OSError, ValueError) as exc:
             raise DriveFailed(f"無法準備相關測試執行器：{exc}") from exc
 
@@ -2244,7 +2251,8 @@ class Runner:
         for index, (kind, cmd) in enumerate(commands):
             reuse = cached or index < len(checks)
             if kind == "unavailable":
-                record = dict(kind=kind, path=cmd, output="未執行：未設定 test.command 執行器")
+                name, reason = cmd
+                record = dict(kind=kind, path=name, output=f"未執行：{reason}")
                 if not reuse:
                     checks.append(record)
                 elif index >= len(checks) or checks[index] != record:
