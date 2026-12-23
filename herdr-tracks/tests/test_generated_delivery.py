@@ -23,6 +23,20 @@ ESCALATIONS = {
 
 
 class GeneratedDelivery(unittest.TestCase):
+    def test_closing_keeps_valid_known_issues(self):
+        io = FakeIO([])
+        entries = ["test_a 逾時", "可能是網路中斷", "test_b 回傳 1"]
+        with contextlib.redirect_stderr(streams.StringIO()) as log:
+            result = lead.close_team(7, io, "merged", 12, "ab" * 20, False, pre_existing=entries)
+        self.assert_delivered(io, result)
+        body = io.comments[0]
+        self.assertIn(entries[0], body)
+        self.assertIn(entries[2], body)
+        self.assertNotIn(entries[1], body)
+        self.assertIn(entries[1], log.getvalue())
+        between = body.split(entries[0], 1)[1].split(entries[2], 1)[0]
+        self.assertIn(io.issue_url(7), between)
+
     def test_closing_replaces_only_invalid_decisions(self):
         io = FakeIO([])
         entries = ["保留驗收項目", "可能需要延期", "維持審查順序", "謝謝協助"]
