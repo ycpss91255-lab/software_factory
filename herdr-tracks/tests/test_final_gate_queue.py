@@ -120,7 +120,7 @@ class GitForge(Forge):
 
 
 def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None,
-            real_patch_id=False, repo_ws=None):
+            real_patch_id=False, repo_ws=None, run_issue=lead.run_issue):
     n = forge.issue
     io, _ = mk(forge)
     io.repo = forge.repo = f"org/repo-{Path(repo_ws or ws).name}"
@@ -174,11 +174,29 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
                              add="worktree-add.sh", prune="worktree-prune.sh",
                              patch_id_fn=None if real_patch_id else patch_id_fn or (lambda: forge.head))
     runner.bind(io)
-    result = lead.run_issue(n, io, max_failures=1)
+    result = run_issue(n, io, max_failures=1)
     return lead_run.exit_code(result["status"]), result
 
 
 class SyncTest(unittest.TestCase):
+    def test_compare_502_waits_before_final_without_escalation(self):
+        class Unavailable(Forge):
+            def reply(self, cmd, env=None):
+                if any("/compare/" in arg for arg in cmd):
+                    self.events.append("compare")
+                    return 1, "gh: Bad Gateway (HTTP 502)"
+                if "compare" in self.events and cmd[1:3] in (["issue", "comment"], ["issue", "edit"]):
+                    self.events.append("report")
+                return super().reply(cmd, env)
+
+        forge = Unavailable(7, 12, 0)
+        code, result = execute(_paths.tmpdir(), forge, run_issue=lead.run_issue_safe)
+        self.assertEqual(code, 4, result)
+        self.assertEqual((result["status"], result["reason"]), ("waiting", "running"))
+        self.assertIn("HTTP 502", result["detail"])
+        self.assertIn("compare", forge.events)
+        self.assertEqual(set(forge.events), {"compare"})
+
     def test_unreachable_synced_head_stops_dispatch(self):
         ws = _paths.tmpdir()
         forge = GitForge(ws)
