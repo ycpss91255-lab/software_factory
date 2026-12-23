@@ -210,6 +210,15 @@ class CommitBypassTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertRegex(result.stderr, form)
 
+    def test_unparseable_ordinary_command_is_audited_as_rejected(self):
+        command = "ls 'tests"
+        result = self.guard("builder", command)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        audit = self.box / "approvals-7.jsonl"
+        self.assertTrue(audit.is_file(), "missing approvals-7.jsonl")
+        entries = [json.loads(line) for line in audit.read_text().splitlines()]
+        self.assertEqual([(entry["action"], entry["target"]) for entry in entries], [("rejected", command)])
+
     def test_unclosed_quote_records_one_rejection(self):
         command = "git add 'tests/test_demo.py"
         result = self.guard("builder", command)
