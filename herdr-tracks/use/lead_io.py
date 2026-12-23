@@ -50,12 +50,25 @@ def recorded_comments(io, issue, *, bodies=False):
     return records + ([r["body"] for r in pending] if bodies else pending)
 
 
+def _diagnostic(text):
+    text = re.sub(r"https?://[^\s\"'<>]+", "", text, flags=re.I)
+    text = re.sub(r"(?m)^\s*gh\s+(?:api|pr|issue|repo|auth)\b.*?(?:失敗：|$)", "", text)
+    return re.sub(r"(?<!\S)--?[\w-]+(?:[= ](?:\"[^\"]*\"|'[^']*'|\S+))?", "", text)
+
+
+def _temporary(detail):
+    if re.search(r"遭限流|rate limit|rate_limit", detail, re.I):
+        return True
+    status = re.search(r"\bHTTP\s+(\d{3})\b", detail, re.I)
+    if status:
+        return status[1] == "429" or status[1].startswith("5")
+    return bool(re.search(r"error connecting to |connection|network|timed? ?out|timeout|resolve host|"
+                          r"temporary failure|dial tcp|\bEOF[ \t]*\r?$|unavailable", detail, re.I | re.M))
+
+
 class GhError(RuntimeError):
     def __new__(cls, *args):
-        if cls is GhError and re.search(
-                r"\brate[ _]limit\b|error connecting to |connection (?:reset|refused|aborted|closed|failed)|"
-                r"network is unreachable|\btimed? ?out\b|resolve host|temporary failure in name resolution|"
-                r"dial tcp|HTTP (?:429|5\d\d)\b|\bEOF[ \t]*\r?$", str(args[0]) if args else "", re.I | re.M):
+        if cls is GhError and args and _temporary(_diagnostic(str(args[0]))):
             cls = TemporaryGhError
         return super().__new__(cls, *args)
 
@@ -240,7 +253,7 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._request(["gh", "api", "user", "--jq", ".login"], env, check=False)
+            rc, login, _ = self._request(["gh", "api", "user", "--jq", ".login"], env=env, check=False)
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
@@ -264,28 +277,29 @@ class LeadIO:
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             rc, out = self._run(cmd, env, **kw)
             if rc == 0:
-                return rc, out
+                return rc, out, True
             if cmd[1:3] == ["pr", "checks"] and "--json" in cmd:
                 if rc == 1 and _NO_CHECKS.fullmatch(out.strip()):
-                    return 0, "[]"
+                    return rc, "[]", True
                 try:
                     checks = json.loads(out)
                 except ValueError:
                     checks = None
                 if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
-                    return 0, out
-            if re.search(r"\bHTTP\s+401\b", out, re.I):
+                    return rc, out, True
+            diagnostic = _diagnostic(out)
+            if re.search(r"\bHTTP\s+401\b", diagnostic, re.I):
                 self._env = None
                 raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
-            retry = re.search(r"\bRetry-After:\s*(\d+)\b", out, re.I)
-            if not (re.search(r"\brate limit\b", out, re.I)
-                    or (retry and re.search(r"\bHTTP (403|429)\b", out, re.I))):
-                temporary = transient(GhError(out))
+            retry = re.search(r"\bRetry-After:\s*(\d+)\b", diagnostic, re.I)
+            if not (re.search(r"\brate limit\b", diagnostic, re.I)
+                    or (retry and re.search(r"\bHTTP (403|429)\b", diagnostic, re.I))):
+                temporary = _temporary(diagnostic)
                 if check or (temporary and (self.wait_for_github or self._defer_retry or cmd[1:3] == ["api", "user"])):
                     detail = self._brief(out.replace(env["GH_TOKEN"], "<REDACTED>"))
                     error = TemporaryGhError if temporary else RequestError
                     raise error(f"gh {' '.join(cmd[1:3])} 失敗：{detail}")
-                return rc, out
+                return rc, out, False
             if self._defer_retry:
                 raise TemporaryGhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
@@ -319,11 +333,11 @@ class LeadIO:
     def _gh(self, *args, check=True, stdin=None, author=None):
         operation = (author, args)
         try:
-            rc, out = self._authenticated(*args, check=check, stdin=stdin, author=author)
+            rc, out, valid = self._authenticated(*args, check=check, stdin=stdin, author=author)
         except TemporaryGhError:
             self.failed_operation = operation
             raise
-        if not rc:
+        if valid:
             self.github_waits.pop(operation, None)
         return rc, out
 
