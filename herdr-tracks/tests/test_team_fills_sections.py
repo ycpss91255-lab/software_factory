@@ -138,6 +138,30 @@ class TeamSectionsTest(unittest.TestCase):
             lead_io.send_generated(io, 7, body, source=(source, ["驗收標準"]))
         self.assertFalse(io.records)
 
+    def github_client(self):
+        requests = []
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "fake-token"
+            if cmd[1:3] == ["api", "user"]:
+                return 0, "lead-acct"
+            requests.append((cmd[1:3], stdin))
+            return 0, "https://github.com/o/r/issues/7"
+
+        return lead_io.LeadIO("o/r", "lead-acct", run=forge, sleep=lambda _: None), requests
+
+    def test_only_matching_quote_reaches_github(self):
+        source = GOOD_ISSUE.replace("- [ ] demo 可用", "- demo 可用")
+        opening = "結論：補充驗收標準。依據：https://github.com/o/r/issues/7\n\n"
+        matching = opening + "## 驗收標準\n- [ ] demo 可用\n\n"
+        client, requests = self.github_client()
+        with self.assertRaisesRegex(ValueError, "引用|原文|來源|不符|不一致"):
+            lead_io.send_generated(client, 7, matching.replace("可用", "停用"), source=(source, ["驗收標準"]))
+        self.assertEqual(requests, [])
+        lead_io.send_generated(client, 7, matching, source=(source, ["驗收標準"]))
+        self.assertEqual(requests, [(["issue", "comment"], matching)])
+
     def verify_replies(self, body, *summaries):
         io = Issue(body, [])
         drive = chain_drive()
