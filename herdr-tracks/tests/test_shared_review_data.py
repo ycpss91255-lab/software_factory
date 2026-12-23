@@ -182,6 +182,17 @@ class SharedReviewTest(unittest.TestCase):
         checks = json.loads(self.packet().read_text())["checks"]
         self.assertCountEqual([c["command"][-1] for c in checks if c["kind"] == "related"], [first, last])
 
+    def test_directory_file_without_runner_is_reported(self):
+        name = "tests/widget.spec.js"
+        self.related_files([name], configured=False)
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        checks = json.loads(self.packet().read_text())["checks"]
+        skipped = [c for c in checks if c["kind"] == "unavailable" and c["path"] == name]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("未執行", skipped[0]["output"])
+        self.assertRegex(skipped[0]["output"], r"執行器|test\.command|runner")
+
     def test_configured_runner_replaces_local_discovery(self):
         names = ["tests/test_a.py", "tests/test_b.py"]
         calls = self.related_files(names)
