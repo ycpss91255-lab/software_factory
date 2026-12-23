@@ -145,6 +145,26 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
 
+    def test_minor_finding_requires_first_stage_on_new_head(self):
+        minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
+        first = returned(FAILURE, reasons=["full_suite"])
+        s = two_stage(final=(first, FINAL_PASS))
+        s.drive.on("review-spec", ok(finding("spec", [minor])), ok(finding("spec")))
+        runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
+        row = dict(context="full-suite", creator={"login": "fin-acct"}, state="failure",
+                   description="test --all (exit 1) tests=1")
+        s.io.gh = lambda *args: json.dumps([[row]]) if any(f"commits/{HEAD_A}/statuses" in a for a in args) else "[]"
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=s.io.snap["head_sha"],
+                                         head_ref=runner.branch)
+        s.io.snap = dict(s.io.snap, head_sha=HEAD_A)
+        self.assertEqual(runner.verify(7)["review"], "return")
+        before = len(called(s))
+        s.io.snap = dict(s.io.snap, head_sha=HEAD_B)
+        self.assertEqual(runner.verify(7)["review"], "pass")
+        reviews = [n for n in called(s)[before:] if n.startswith(FIRST_STAGE + (FINAL,))]
+        self.assertEqual(sorted(reviews[:3]), sorted(f"{name}-r2" for name in FIRST_STAGE))
+        self.assertEqual(reviews[3:], [f"{FINAL}-r2"])
+
     def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
         checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
                   *finding("spec")["checks"][1:]]
