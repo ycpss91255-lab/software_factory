@@ -262,6 +262,9 @@ class ResumeTest(unittest.TestCase):
         s = two_stage(final=(RUNNING, FINAL_PASS))
         drive = CachingDrive(s.drive)
         s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": HEAD, "head_ref": "feat/7-demo"}
+        handoff = {k: v for k, v in g.TESTER.items() if k != "id"}
+        handoff.update(phase="review", role="reviewer", head_sha=HEAD, task_hash="final-r1")
+        s.io.snap = dict(s.io.snap, comments=[g.cmt(handoff, author="fin-acct", prose="## final-r1 最後把關")])
 
         def runner():
             r, _, _ = make(s.tmp, drive=drive, io=s.io, herdr_run=s.fh, clock=lambda: 100.0, patch_id_fn=lambda: "p1",

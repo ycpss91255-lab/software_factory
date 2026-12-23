@@ -102,7 +102,7 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("related OK", result["feedback"])
 
     def test_missing_snapshot_head_stops_dispatch(self):
-        del self.s.io.snap["head_sha"]
+        self.s.r.snapshot = lambda pr: {k: v for k, v in self.s.io.snap.items() if k != "head_sha"}
         try:
             result = self.s.r.verify(7)
         except (lead_run.DriveFailed, lead_run.Waiting):
