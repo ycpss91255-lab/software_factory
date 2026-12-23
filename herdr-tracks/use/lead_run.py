@@ -1152,13 +1152,14 @@ class Runner:
                    and herdr_drive.policy_network(self.ws, self.approval_role(role), self.config))
         return _COMMIT_APPROVAL.format(gh="" if network else "、gh")
 
-    def build_task(self, feedback=None):
-        found = self.owner_decisions()
+    def build_task(self, feedback=None, *, new_sync=False, found=None):
+        if found is None:
+            found = self.owner_decisions()
         self.ctx["decision_ids"] = [d for _, d, _ in found]
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds() + int(new_sync)} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -1549,7 +1550,7 @@ class Runner:
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
         self._builder(f"核對依據 PR HEAD {head}。" + feedback)
 
-    def _builder(self, feedback=None):
+    def _builder(self, feedback=None, *, task=None, sync=None):
         self.ensure_worktree()
         state = round_restart.read_state(self.box, self.n)
         saved = state.get("writer_backup")
@@ -1562,10 +1563,22 @@ class Runner:
             if probe.returncode == 1:
                 round_restart.update_state(self.box, self.n, remove=("pending_red",))
                 pending = None
+
+        def dispatch(request, saved_task=None):
+            if saved_task is None:
+                found = self.owner_decisions()
+                saved_task = self.build_task(request, found=found)
+                if sync is not None:
+                    sync.update(task=saved_task, feedback=request,
+                                decision=round_restart.decision_key(self.dispatch_decisions(found)),
+                                writer_cycle=self.ctx.get("writer_cycle", 1), blocked=False)
+                    round_restart.update_state(self.box, self.n, pending_sync=sync)
+            return self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                              saved_task, BUILD_SCHEMA)
+
         files = pending["files"] if pending else None
         if files is None:
-            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                           self.build_task(feedback), BUILD_SCHEMA)
+            r = dispatch(feedback, task)
             if r["status"] == "red_conflict" and self.writes_red():
                 files = r["blockers"]
         if files is not None:
@@ -1573,10 +1586,9 @@ class Runner:
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
-            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                           self.build_task(resume), BUILD_SCHEMA)
+            r = dispatch(resume)
         if r["status"] == "tests_wrong" and self.writes_red():
-            self._tests_wrong(r, feedback)
+            self._tests_wrong(r, sync["feedback"] if sync else feedback, sync)
             return
         if r["status"] != "done":
             ids = self.ctx.get("decision_ids") or []
@@ -1620,7 +1632,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
-    def _tests_wrong(self, r, feedback):
+    def _tests_wrong(self, r, feedback, sync=None):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
         state = round_restart.read_state(self.box, self.n)
@@ -1628,7 +1640,7 @@ class Runner:
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
         if strikes == 2 and state.get("strengthened_cycle") != cycle and self._verified_strengthening():
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
-            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
+            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
         if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
@@ -1643,7 +1655,7 @@ class Runner:
         round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
-            self._builder(feedback)
+            self._builder(feedback, sync=sync)
 
     def lint_applies(self):
         return not self.exempt() and not self.skip_issue_lint
@@ -1931,7 +1943,7 @@ class Runner:
             except lead_io.StaleBaseError as stale:
                 self.io.update_branch(stale, self.ctx["head"])
 
-    def _align_review_head(self, head):
+    def _align_review_head(self, head, *, syncing=False):
         if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
             return None
         git = ["git", "-C", self.wt_path, "--git-dir=.git"]
@@ -1945,6 +1957,8 @@ class Runner:
             return "無法取得工作樹 HEAD"
         if current.strip() == head:
             return None
+        if syncing:
+            return f"同步後工作樹 HEAD 與 PR head {head} 不符"
         rc, branch = self.sh(git + ["branch", "--show-current"])
         if rc or branch.strip() != self.branch:
             return f"工作樹未切到 {self.branch}，無法快轉"
@@ -1967,6 +1981,14 @@ class Runner:
         try:
             if self.ctx["blocker"]:
                 return self._held()
+            sync = round_restart.read_state(self.box, self.n).get("pending_sync")
+            if sync:
+                if sync["pr"] != self.ctx["pr"]:
+                    return self._stop("未完成的同步與目前 PR 不符", "coordinator_decision")
+                if not sync.get("reported"):
+                    self._run_sync(sync)
+                    if self.ctx["blocker"]:
+                        return self._held()
             research = self.research()
             if not self.no_behavior and not self.exempt():
                 text = self.issue_text(issue)
@@ -2039,9 +2061,15 @@ class Runner:
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
                 head = (binding or {}).get("head_sha")
-                problem = self._align_review_head(head)
+                if sync and (not head or head == sync["head"] or self.ctx["pr"] != sync["pr"]):
+                    return self._stop(f"builder 已回報同步完成，但 PR #{sync['pr']} 的 head 未變或無法確認",
+                                      "coordinator_decision")
+                problem = self._align_review_head(head, syncing=bool(sync))
                 if problem:
                     return self._stop(problem, "coordinator_decision")
+                if sync:
+                    round_restart.update_state(self.box, self.n, remove=("pending_sync",))
+                    sync = None
                 try:
                     snap = self.snapshot(self.ctx["pr"])
                 except (RuntimeError, ValueError) as e:
@@ -2979,6 +3007,7 @@ class Runner:
             return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
         rounds = state.get("rounds")
+        built = built or (state.get("pending_sync") or {}).get("pr") == n
         built = built or any(isinstance(rec, dict) and rec.get("pr") == n
                              for rec in (rounds.values() if isinstance(rounds, dict) else ()))
         if pr.get("state") == "MERGED":
@@ -2990,9 +3019,55 @@ class Runner:
         return {"stage": "verify"}
 
     def sync_base(self, issue, feedback):
-        self.fix(issue, feedback, sync=True)
+        if not self.ctx["pr"]:
+            self._builder(feedback)
+            return
+        self.ctx.pop("verdict_round", None)
+        sync = round_restart.read_state(self.box, self.n).get("pending_sync")
+        if not sync:
+            found = self.owner_decisions()
+            sync = dict(pr=self.ctx["pr"], head=self.ctx.get("head"), feedback=feedback,
+                        writer_cycle=self.ctx.get("writer_cycle", 1),
+                        decision=round_restart.decision_key(self.dispatch_decisions(found)),
+                        task=self.build_task(feedback, new_sync=True, found=found))
+            round_restart.update_state(self.box, self.n, pending_sync=sync, sync_rounds=self.sync_rounds() + 1)
+        if not sync.get("reported"):
+            try:
+                self._run_sync(sync)
+            except DriveFailed as e:
+                self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
 
-    def fix(self, issue, feedback, sync=False):
+    def _run_sync(self, sync):
+        task = sync["task"]
+        if self.writes_red():
+            self.reopen_writers()
+            self.restore_writers()
+            cycle = self.ctx["writer_cycle"]
+            if cycle > sync.get("writer_cycle", 1):
+                if not self.ctx.get("tests_written"):
+                    self.ensure_worktree()
+                    self._writers(cycle, self.writer_feedback())
+                    if self.ctx["blocker"]:
+                        return
+                task = None
+        if task and sync.get("blocked"):
+            found = self.owner_decisions()
+            key = round_restart.decision_key(self.dispatch_decisions(found))
+            if key and key != sync.get("decision"):
+                task = self.build_task(sync["feedback"], found=found)
+                sync.update(task=task, decision=key, blocked=False)
+                round_restart.update_state(self.box, self.n, pending_sync=sync)
+        self._builder(sync["feedback"], task=task, sync=sync)
+        blocked = bool(self.ctx["blocker"])
+        changes = {"pending_sync": dict(sync, blocked=blocked, reported=not blocked)}
+        cap = self.ctx.get("cap")
+        if (not blocked and cap and not cap["done"] and cap["pr"] == sync["pr"]
+                and cap["decision"] == sync.get("decision")):
+            cap["done"] = True
+            changes["cap"] = cap
+        round_restart.update_state(self.box, self.n, **changes)
+
+    def fix(self, issue, feedback):
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
@@ -3003,10 +3078,7 @@ class Runner:
                 round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
                 self._save_rounds(self.fix_rounds() + 1)
         elif not isinstance(rec.get("fix"), dict):
-            if sync:
-                round_restart.update_state(self.box, self.n, sync_rounds=self.sync_rounds() + 1)
-            else:
-                self._save_rounds(self.fix_rounds() + 1)
+            self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
         if redo:
             try:
