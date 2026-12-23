@@ -173,6 +173,8 @@ class DriveFailed(RuntimeError):
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
+MAX_CONSECUTIVE_APPROVALS = 3
+APPROVAL_RECHECKS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
 
@@ -605,14 +607,39 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         previous = None
+        pending_screen = None
+        consecutive = 0
+        unknown_wait = 0
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
-            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+            if prompt is None:
+                if previous is None or (data.get("reason") or "unknown") != "unknown":
+                    break
+                pending_screen = None
+                since = self._screen_seen(name, scr)
+                remaining = UNRECOGNISED_GRACE_S - max(since, unknown_wait)
+                if remaining > 0:
+                    delay = min(1, remaining)
+                    time.sleep(delay)
+                    unknown_wait += delay
+                if max(since, unknown_wait) >= UNRECOGNISED_GRACE_S:
+                    raise WorkerNeedsHuman(f"{name} 核准後畫面無法辨識（unknown，已等待 {int(max(since, unknown_wait))} 秒）"
+                                           f"。補法：{data.get('hint', '')}\n{scr[-800:]}")
+                continue
+            if kind not in approvals.APPROVE_KEY:
                 break
+            self._screen_seen(name, None)
+            if screen_key(scr) == pending_screen:
+                if not self._approval_screen_changed(name, pending_screen):
+                    raise Waiting("blocked", f"{name} 核准按鍵未生效，提示持續未變\n{scr}")
+                pending_screen = None
+                continue
+            if prompt == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
+                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{scr}")
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
             try:
                 result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
@@ -621,7 +648,10 @@ class Runner:
                 break
             if result["action"] != "approved":
                 break
+            unknown_wait = 0
+            consecutive = consecutive + 1 if prompt == previous else 1
             previous = prompt
+            pending_screen = screen_key(scr)
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
@@ -668,6 +698,19 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def _approval_screen_changed(self, name, pending_screen):
+        try:
+            pane = approvals._pane_of(self._approval_herdr, name, self.box, self.n, self.ws)
+            if pane:
+                for _ in range(APPROVAL_RECHECKS):
+                    time.sleep(1)
+                    screen = approvals._read_screen(self._approval_herdr, pane)
+                    if screen.strip() and screen_key(herdr_drive.redact(screen)) != pending_screen:
+                        return True
+        except (OSError, ValueError, RuntimeError):
+            return False
+        return False
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -929,7 +972,7 @@ class Runner:
         if identity and identity.startswith("final-"):
             stage = "final"
         scope = [self.repo, self.branch, self.n, sorted(self.trusted_authors())]
-        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds()]
+        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_rounds()]
         folder = Path(self.box) / "task-context" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         path = folder / hashlib.sha256(json.dumps(key).encode()).hexdigest()
         if path.exists():
@@ -979,7 +1022,7 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -1426,12 +1469,12 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
-    def record_cap(self, feedback):
+    def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
             cap = self.ctx.get("cap")
             if not cap or cap["pr"] != self.ctx["pr"]:
                 cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
-            round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback})
+            round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback, "sync": sync})
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
@@ -1445,7 +1488,8 @@ class Runner:
             kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
-                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None,
+                changes = {"sync_rounds": 0} if cap.get("sync") else {}
+                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None, **changes,
                                            writer_feedback=None, writers_done=None)
                 return
             if kinds != ["return"]:
@@ -1456,7 +1500,7 @@ class Runner:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
                 return
             cap.update(decision=key, head=head, done=False)
-            changes = {}
+            changes = {"sync_rounds": 1} if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
@@ -2051,10 +2095,16 @@ class Runner:
     def _state_path(self):
         return os.path.join(self.box, f"lead-{self.n}.state.json")
 
+    def sync_rounds(self, issue=None):
+        return self._round_count("sync_rounds")
+
     def fix_rounds(self, issue=None):
+        return self._round_count("fix_rounds")
+
+    def _round_count(self, key):
         try:
             with open(self._state_path(), encoding="utf-8") as f:
-                return max(0, int(json.load(f).get("fix_rounds", 0)))
+                return max(0, int(json.load(f).get(key, 0)))
         except (OSError, ValueError, AttributeError, TypeError):
             return 0
 
@@ -2158,10 +2208,13 @@ class Runner:
         self.resume_cap(state, pr)
         if not built and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
-        self.ctx.update(pr=n, built=True, round=self.fix_rounds())
+        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
         return {"stage": "verify"}
 
-    def fix(self, issue, feedback):
+    def sync_base(self, issue, feedback):
+        self.fix(issue, feedback, sync=True)
+
+    def fix(self, issue, feedback, sync=False):
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
@@ -2172,7 +2225,10 @@ class Runner:
                 round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
                 self._save_rounds(self.fix_rounds() + 1)
         elif not isinstance(rec.get("fix"), dict):
-            self._save_rounds(self.fix_rounds() + 1)
+            if sync:
+                round_restart.update_state(self.box, self.n, sync_rounds=self.sync_rounds() + 1)
+            else:
+                self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
         if redo:
             try:
@@ -2251,6 +2307,7 @@ class Runner:
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
         io.record_cap = self.record_cap
+        io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
