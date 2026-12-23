@@ -127,6 +127,13 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(result["review"], "pass")
         self.assertIn("remote OK", self.packet().read_text())
 
+    def test_configured_runner_executes_bats(self):
+        calls = self.related_files(["tests/demo.bats"], response=(0, "1..1\nok 1 sample\n"))
+        result = self.s.r.verify(7)
+        self.assertEqual(calls, [["remote-test", "--single", "tests/demo.bats"]])
+        self.assertEqual(result["review"], "pass")
+        self.assertIn("ok 1 sample", self.packet().read_text())
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
