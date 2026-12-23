@@ -5,6 +5,9 @@ from unittest.mock import patch
 import _paths
 import lead
 import lead_run
+import test_lead_local_decisions as local
+import test_lead_local_premise as premise
+from test_red_by_tester_gates import G, R, green, red, snap
 from test_cap_decision import BUILDER
 from test_lead_run import GOOD_BUILD, PASS_CHECKS, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
@@ -25,7 +28,7 @@ def failed_check(reason, findings=(), **fields):
 
 
 class NeedsDecisionTest(unittest.TestCase):
-    def run_lead(self, *reviews, resolved=CHAIN, builds=(GOOD_BUILD,), finals=(), writers=(WROTE,)):
+    def run_lead(self, *reviews, resolved=CHAIN, builds=(GOOD_BUILD,), finals=(), writers=(WROTE,), acceptance=()):
         self.io = BehindIO()
         self.io.conflicts = 0
         self.io.snap = dict(SNAP, comments=[], commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
@@ -35,6 +38,7 @@ class NeedsDecisionTest(unittest.TestCase):
         self.drive.on("test-writer", *[ok(w) for w in writers])
         self.drive.on("review-spec", *[ok(r) for r in reviews], ok(finding("spec")))
         self.drive.on("review-final", *[ok(f) for f in finals], ok(FINAL_PASS))
+        self.drive.on("tester", *[ok(r) for r in acceptance], ok(finding("tester")))
         self.schemas = {}
         heads = iter("bcdef0123456789")
 
@@ -126,7 +130,7 @@ class NeedsDecisionTest(unittest.TestCase):
         self.assertEqual(self.fixes(reason), 1)
         self.assertEqual(self.io.held, set())
 
-    def run_with_failed_suite(self, resolved, bad_heads):
+    def run_with_failed_suite(self, resolved, bad_heads, checks=None):
         def statuses(io, *args):
             bad = any(f"commits/{head * 40}/statuses" in str(arg) for arg in args for head in bad_heads)
             return json.dumps([[dict(context="full-suite", state="failure" if bad else "success",
@@ -138,8 +142,24 @@ class NeedsDecisionTest(unittest.TestCase):
         def connect(tmp, **kw):
             runner, drive, cmds = original(tmp, **kw)
             shell = runner.sh
+            if checks and "replay" in checks.values():
+                self.io.snap = dict(snap([red(), green("bld")]),
+                                    body=SNAP["body"].replace("無行為變更", f"| {R} | {G} |"))
 
             def run(argv, **options):
+                if checks:
+                    head = self.io.head[0]
+                    failure = checks.get(head)
+                    if "--replay" in argv and failure == "replay":
+                        return 1, f"紅綠重跑失敗 test_{head}"
+                    if "--name-only" in argv and failure == "related":
+                        return 0, "tests/test_demo.py\0"
+                    if "unittest" in argv and failure == "related":
+                        return 1, f"FAIL: test_{head}"
+                    if any(str(arg).endswith("full_suite.py") for arg in argv):
+                        if failure == "assert":
+                            return 1, f"FAILED tests/test_demo.py::test_value[one] - assert {ord(head)} == 0"
+                        return 1, f"FAILED tests/test_demo.py::test_{head} - assert {ord(head)} == 0"
                 if any(str(arg).endswith("full_suite.py") for arg in argv):
                     return 1, f"FAIL: test_demo (test_x.DemoTest)\nRan 3 tests in {next(seconds)}.120s\nFAILED (failures=1)"
                 return shell(argv, **options)
@@ -149,6 +169,65 @@ class NeedsDecisionTest(unittest.TestCase):
 
         with patch.object(BehindIO, "gh", statuses), patch(f"{__name__}.make", connect):
             return self.run_lead(FIRST, resolved=resolved)
+
+    def test_dispatch_limits_by_source(self):
+        rows = (("permission", 0), ("missing", 0), ("review", 1), ("tester", 1), ("final", 1),
+                ("assert/assert", 1), ("suite/suite", 1), ("related/suite", 1), ("replay/related", 1),
+                ("suite/replay", 1), ("tests_wrong", 2), ("sync", 1), ("handoff", 1))
+        reasons = ("輸出少一欄", "標題錯字", "輸入順序錯誤")
+        for source, limit in rows:
+            for count in range(max(1, limit), limit + 2):
+                with self.subTest(source=source, count=count):
+                    expected = 2 if count > limit else 0
+                    if source in ("sync", "handoff"):
+                        case = local.LocalDecisionTest()
+                        if source == "sync":
+                            merge = BehindIO.merge
+
+                            def varying_conflict(io, issue, binding):
+                                with patch("test_lead_run_sync_limit.CONFLICT", f"{local.CONFLICT}，第 {io.conflicts} 批"):
+                                    return merge(io, issue, binding)
+
+                            with patch.object(BehindIO, "merge", varying_conflict):
+                                result, attempts = case.run_sync(count + 1)
+                            self.assertEqual(attempts, 2)
+                        else:
+                            redo = dict(local.BAD, next=reasons[1]) if count == 2 else None
+                            result, attempts = case.run_format(redone=redo)
+                            self.assertEqual(attempts, [True])
+                        code, io = lead_run.exit_code(result["status"]), case.io
+                    elif source == "tests_wrong":
+                        case = premise.LocalPremiseTest()
+                        self.addCleanup(case.doCleanups)
+                        builds = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[r],
+                                          needs_decision="none")) for r in reasons[:count]]
+                        result = case.start([*builds, ok(GOOD_BUILD)])
+                        code, io = lead_run.exit_code(result["status"]), case.io
+                        self.assertEqual(names(case.drive).count(BUILDER), 3)
+                        self.assertEqual(sum("test-writer" in n for n in names(case.drive)), 6)
+                    else:
+                        if not limit:
+                            fields = {} if source == "missing" else {"needs_decision": source}
+                            code = self.run_lead(FIRST, failed_check(PLAIN, **fields))
+                            self.assert_escalated(code, "needs_decision" if not fields else source)
+                        elif source == "review":
+                            items = [failed_check(r, needs_decision="none") for r in reasons[:count]]
+                            code = self.run_lead(FIRST, *items)
+                        elif source == "tester":
+                            items = [finding("tester", [problem(r, needs_decision="none")]) for r in reasons[:count]]
+                            code = self.run_lead(FIRST, acceptance=[finding("tester"), *items])
+                        elif source == "final":
+                            fixes = [dict(FINAL_PASS, verdict="fixes", fixes=[dict(issue=r, needs_decision="none")])
+                                     for r in reasons[:count]]
+                            code = self.run_lead(FIRST, resolved=TWO, finals=fixes)
+                        else:
+                            checks = dict(zip("cd"[:count], source.split("/")))
+                            bad = [h for h, kind in checks.items() if kind in ("assert", "suite")]
+                            code = self.run_with_failed_suite(CHAIN, bad, checks)
+                        io = self.io
+                        self.assertEqual(names(self.drive).count(BUILDER), 2 + limit, io.issue_comments(7)[-1][:250])
+                    self.assertEqual(code, expected)
+                    self.assertEqual("needs-coordinator" in io.held, bool(expected))
 
     def test_suite_failure_found_before_dispatch_continues_once(self):
         reason = "full-suite 失敗 (exit 1)"
