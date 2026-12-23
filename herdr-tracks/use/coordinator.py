@@ -77,7 +77,7 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
                                  settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
                                                                          close=bool(got.get("created"))),
-                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
+                                 inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
     sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
