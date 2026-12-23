@@ -11,13 +11,41 @@ from test_two_stage_review import FINAL_PASS, TWO, called, two_stage
 BEHIND = "分支落後，缺少 base 的修正，請合併 origin/agent"
 
 
+def install_suite(runner, io, exits, rows):
+    shell = runner.sh
+
+    def command(argv, **kw):
+        if any(str(arg).endswith("full_suite.py") for arg in argv):
+            head = argv[argv.index("--head") + 1]
+            code = exits.get(head, 0)
+            rows[head] = suite_row(code)
+            return code, rows[head]["description"]
+        return shell(argv, **kw)
+
+    def statuses(*args):
+        for sha, row in rows.items():
+            if row and any(f"commits/{sha}/statuses" in arg for arg in args):
+                return json.dumps([[row]])
+        return "[]"
+
+    runner.sh = command
+    io.gh = statuses
+
+
+def suite_row(code):
+    return dict(context="full-suite", creator={"login": "fin-acct"},
+                state="failure" if code else "success",
+                description=f"test --all (exit {code}) tests=1")
+
+
 class BaseReturnTest(unittest.TestCase):
     def retry(self, fixes, head=HEAD_B, patch="same"):
         reasons = [code for item, code in ((BEHIND, "behind_base"), (FAILURE, "full_suite")) if item in fixes]
         if any(item not in (BEHIND, FAILURE) for item in fixes):
             reasons.append("defect")
         first = dict(verdict="fixes", summary="需修正", fixes=fixes, return_reasons=reasons)
-        s = two_stage(final=(first, dict(FINAL_PASS, return_reasons=[])))
+        passed = dict(FINAL_PASS, return_reasons=[])
+        s = two_stage(final=(passed if fixes == [FAILURE] else first, passed))
         current, pid = HEAD_A, "same"
 
         def dispatch(argv):
@@ -44,26 +72,23 @@ class BaseReturnTest(unittest.TestCase):
         rows = {}
 
         def start(name):
-            if "review-final" in name:
-                failed = current == HEAD_A and FAILURE in fixes
-                rows[current] = dict(context="full-suite", creator={"login": "fin-acct"},
-                                     state="failure" if failed else "success",
-                                     description=f"test --all (exit {int(failed)}) tests=1")
-
-        def statuses(*args):
-            for sha, row in rows.items():
-                if any(f"commits/{sha}/statuses" in arg for arg in args):
-                    return json.dumps([[row]])
-            return "[]"
+            if "review-final" in name and current == HEAD_A and FAILURE in fixes:
+                rows[current] = suite_row(1)
 
         s.drive.after_start = start
-        s.io.gh = statuses
+        install_suite(runner, s.io, {HEAD_A: int(fixes == [FAILURE])}, rows)
         result = runner.verify(7)
         self.assertEqual(result["review"], "return", result)
-        self.assertIn(fixes[0], result["feedback"])
+        if fixes == [FAILURE]:
+            self.assertFalse(any("review-final" in name for name in called(s)))
+            self.assertIn(FAILURE, result["feedback"])
+        else:
+            self.assertIn(fixes[0], result["feedback"])
         runner.fix(7, result["feedback"])
         before = len(called(s))
         result = runner.verify(7)
+        if head != HEAD_A:
+            self.assertIn(head, rows)
         for name in called(s)[before:]:
             if "review-final" in name and head != HEAD_A:
                 self.assertTrue(any("full_suite.py" in line and f"--head {head}" in line

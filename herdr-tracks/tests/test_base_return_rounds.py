@@ -6,6 +6,7 @@ import herdr_drive
 import lead
 import lead_run
 import round_restart
+from test_base_return import install_suite, suite_row
 from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_reuse_suite import BUG, FAILURE
 from test_stale_verdict import HEAD_A, HEAD_B, RUNNING
@@ -32,14 +33,15 @@ def returned(*fixes, reasons=("defect",)):
 
 class BaseReturnRoundsTest(unittest.TestCase):
     def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
-                 behind=(2, 0, 0), rewrite=None, suite_exits=None, remote=None, advance_after_pass=False):
+                 behind=(2, 0, 0), rewrite=None, suite_exits=None, final_status=None, remote=None, advance_after_pass=False):
         local = list(behind)
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
         if interrupted:
             s.drive.on("builder", ok(GOOD_BUILD), RUNNING, ok(GOOD_BUILD))
-        step, builds, finals_started, rows = 0, 0, 0, {}
+        step, builds, rows = 0, 0, {}
+        exits = dict(zip(HEADS, suite_exits or ()))
 
         def dispatch(argv):
             nonlocal step, builds
@@ -76,6 +78,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 return shell(argv, timeout)
 
             instance.sh = git
+            install_suite(instance, s.io, exits, rows)
             return instance
 
         runner = new_runner()
@@ -83,26 +86,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
         s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
 
         def start(name):
-            nonlocal finals_started
-            if name.startswith(FINAL):
-                failed = FAILURE in finals[min(finals_started, len(finals) - 1)]["fixes"]
-                if suite_exits is not None:
-                    failed = suite_exits[finals_started] != 0
-                finals_started += 1
-                if suite_exits is not None and suite_exits[finals_started - 1] is None:
-                    return
-                rows[HEADS[step]] = dict(context="full-suite", creator={"login": "fin-acct"},
-                                         state="failure" if failed else "success",
-                                         description=f"test --all (exit {int(failed)}) tests=1")
-
-        def statuses(*args):
-            for sha, row in rows.items():
-                if any(f"commits/{sha}/statuses" in arg for arg in args):
-                    return json.dumps([[row]])
-            return "[]"
+            if name.startswith(FINAL) and step == 0 and final_status is not None:
+                rows[HEAD_A] = suite_row(1) if final_status == "failure" else {}
 
         s.drive.after_start = start
-        s.io.gh = statuses
 
         def run():
             io = LeadIO([])
@@ -151,13 +138,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
     def test_minor_finding_requires_first_stage_on_new_head(self):
         minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
-        first = returned(FAILURE, reasons=["full_suite"])
-        s = two_stage(final=(first, FINAL_PASS))
+        s = two_stage(final=(FINAL_PASS,))
         s.drive.on("review-spec", ok(finding("spec", [minor])), ok(finding("spec")))
         runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
-        row = dict(context="full-suite", creator={"login": "fin-acct"}, state="failure",
-                   description="test --all (exit 1) tests=1")
-        s.io.gh = lambda *args: json.dumps([[row]]) if any(f"commits/{HEAD_A}/statuses" in a for a in args) else "[]"
+        install_suite(runner, s.io, {HEAD_A: 1}, {})
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=s.io.snap["head_sha"],
                                          head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=HEAD_A)
@@ -172,16 +156,16 @@ class BaseReturnRoundsTest(unittest.TestCase):
     def test_minor_survives_final_only_retry_before_suite_return(self):
         minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
         reviews, count, merged = self.run_lead(
-            (FINAL_PASS, returned(FAILURE, reasons=["full_suite"]), FINAL_PASS),
+            (FINAL_PASS, FINAL_PASS), suite_exits=(0, 1, 0),
             spec=(finding("spec", [minor]), finding("spec")), advance_after_pass=True, behind=(0, 0, 0))
         self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
-        self.assertEqual(reviews[3:5], [FINAL, f"{FINAL}-r2"])
-        self.assertEqual((sorted(reviews[5:-1]), reviews[-1], count, merged),
+        self.assertEqual(reviews[3:4], [FINAL])
+        self.assertEqual((sorted(reviews[4:-1]), reviews[-1], count, merged),
                          (sorted(f"{name}-r3" for name in FIRST_STAGE), f"{FINAL}-r3", 1, True))
 
     def test_minor_finding_counts_full_suite_return_as_failure(self):
         minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
-        _, count, merged = self.run_lead((returned(FAILURE, reasons=["full_suite"]), FINAL_PASS),
+        _, count, merged = self.run_lead((FINAL_PASS,), suite_exits=(1, 0),
                                          spec=(finding("spec", [minor]), finding("spec")))
         self.assertEqual((count, merged), (1, True))
 
@@ -204,8 +188,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
                                                    patches=("same", "same", "fixed"), limit=1)
             self.assertEqual((reviews[4:5], reviews[-1], count, merged), ([f"{FINAL}-r2"], f"{FINAL}-r3", 1, True))
         with self.subTest("修改內容改變的完整測試失敗仍計次"):
-            reviews, count, merged = self.run_lead((returned(FAILURE, reasons=["full_suite"]),), patches=("first", "second", "third"), limit=1)
-            self.assertEqual((reviews[-1], count, merged), (f"{FINAL}-r2", 1, False))
+            reviews, count, merged = self.run_lead((FINAL_PASS,), patches=("first", "second", "third"),
+                                                   suite_exits=(1, 1, 1), limit=1)
+            self.assertEqual((sorted(reviews[3:]), count, merged),
+                             (sorted(f"{name}-r2" for name in FIRST_STAGE), 1, False))
 
     def test_invalid_final_reasons_require_rewrite_before_next_fix(self):
         missing = returned("原因不明")
@@ -270,12 +256,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
     def test_reason_that_cannot_be_checked_counts_as_defect(self):
         both = ["behind_base", "full_suite"]
-        for name, fixes, reasons, behind, exits in (
+        for name, fixes, reasons, behind, status in (
                 ("無法計算落後筆數", [ISSUE_825], ["behind_base"], (None, 0), None),
-                ("只有完整測試失敗屬實", [ISSUE_825, FAILURE], both, (0, 0), (1, 0)),
-                ("沒有完整測試紀錄", [FAILURE], ["full_suite"], (2, 0), (None, 0))):
+                ("只有完整測試失敗屬實", [ISSUE_825, FAILURE], both, (0, 0), "failure"),
+                ("沒有完整測試紀錄", [FAILURE], ["full_suite"], (2, 0), "missing")):
             with self.subTest(name):
-                self.assert_full_retry(returned(*fixes, reasons=reasons), behind=behind, suite_exits=exits)
+                self.assert_full_retry(returned(*fixes, reasons=reasons), behind=behind, final_status=status)
 
     def test_recorded_return_without_reasons_repeats_first_stage(self):
         for reason, code in ((ISSUE_825, [ISSUE_825]), (FAILURE, [])):
@@ -290,7 +276,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
                 s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEAD_B, head_ref=runner.branch)
                 s.io.snap = dict(s.io.snap, head_sha=HEAD_B)
-                s.io.gh = lambda *args: "[]"
+                install_suite(runner, s.io, {}, {})
                 runner.ctx.update(pr=12, built=True, round=1)
                 result = runner.verify(7)
                 reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
@@ -308,7 +294,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
         runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEAD_B, head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=HEAD_B)
-        s.io.gh = lambda *args: "[]"
+        install_suite(runner, s.io, {}, {})
         runner.ctx.update(pr=12, built=True, round=1)
         result = runner.verify(7)
         reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
@@ -316,20 +302,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
                          (sorted(f"{name}-r2" for name in FIRST_STAGE), [f"{FINAL}-r2"], 1, "pass"))
 
     def failed_suite_after_reused_pass(self, *findings):
-        s = two_stage(final=(FINAL_PASS, returned(FAILURE, reasons=["full_suite"]), FINAL_PASS))
+        s = two_stage(final=(FINAL_PASS, FINAL_PASS))
         s.drive.on("review-spec", ok(finding("spec", findings)), ok(finding("spec")))
         runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
-        exits = {HEAD_A: 0, HEAD_B: 0, HEADS[2]: 1}
-
-        def statuses(*args):
-            for sha, code in exits.items():
-                if any(f"commits/{sha}/statuses" in arg for arg in args):
-                    return json.dumps([[dict(context="full-suite", creator={"login": "fin-acct"},
-                                             state="failure" if code else "success",
-                                             description=f"test --all (exit {code}) tests=1")]])
-            return "[]"
-
-        s.io.gh = statuses
+        install_suite(runner, s.io, {HEADS[2]: 1}, {HEAD_B: suite_row(0)})
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=s.io.snap["head_sha"],
                                          head_ref=runner.branch)
         rounds = []
@@ -339,7 +315,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
             review = runner.verify(7)["review"]
             rounds.append((sorted(n for n in called(s)[before:] if n.startswith(FIRST_STAGE + (FINAL,))), review))
         self.assertEqual(rounds[:3], [(sorted(FIRST_STAGE + (FINAL,)), "pass"), ([], "pass"),
-                                      ([f"{FINAL}-r3"], "return")])
+                                      ([], "return")])
         return rounds[3]
 
     def test_minor_survives_reused_pass_before_suite_return(self):
@@ -355,11 +331,13 @@ class BaseReturnRoundsTest(unittest.TestCase):
         proof = dict(command="python3 a.py", output="exit 1", sha="9" * 40, reproduces=True)
         for name, item in (("建議", major), ("既有問題", dict(major, base=proof))):
             with self.subTest(name):
-                self.assert_full_retry(returned(FAILURE, reasons=["full_suite"]),
-                                       spec=(finding("spec", [item]), finding("spec")))
+                reviews, count, merged = self.run_lead((FINAL_PASS,), suite_exits=(1, 0),
+                                                       spec=(finding("spec", [item]), finding("spec")))
+                self.assertEqual(sorted(reviews[3:6]), sorted(f"{name}-r2" for name in FIRST_STAGE))
+                self.assertEqual((reviews[6:], count, merged), ([f"{FINAL}-r2"], 1, True))
 
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
-        self.assert_full_retry(returned(FAILURE))
+        self.assert_full_retry(returned(FAILURE), final_status="failure")
 
     def test_consecutive_behind_base_reaches_third_final_without_failure(self):
         behind = returned(ISSUE_825, reasons=["behind_base"])
