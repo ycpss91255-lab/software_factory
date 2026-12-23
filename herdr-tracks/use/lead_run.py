@@ -1541,7 +1541,8 @@ class Runner:
                 found = self.owner_decisions()
                 saved_task = self.build_task(request, found=found)
                 if sync is not None:
-                    sync.update(task=saved_task, feedback=request, decision=round_restart.decision_key(found),
+                    sync.update(task=saved_task, feedback=request,
+                                decision=round_restart.decision_key(self.dispatch_decisions(found)),
                                 writer_cycle=self.ctx.get("writer_cycle", 1), blocked=False)
                     round_restart.update_state(self.box, self.n, pending_sync=sync)
             return self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
@@ -2802,7 +2803,7 @@ class Runner:
             found = self.owner_decisions()
             sync = dict(pr=self.ctx["pr"], head=self.ctx.get("head"), feedback=feedback,
                         writer_cycle=self.ctx.get("writer_cycle", 1),
-                        decision=round_restart.decision_key(found),
+                        decision=round_restart.decision_key(self.dispatch_decisions(found)),
                         task=self.build_task(feedback, new_sync=True, found=found))
             round_restart.update_state(self.box, self.n, pending_sync=sync, sync_rounds=self.sync_rounds() + 1)
         if not sync.get("reported"):
@@ -2826,7 +2827,7 @@ class Runner:
                 task = None
         if task and sync.get("blocked"):
             found = self.owner_decisions()
-            key = round_restart.decision_key(found)
+            key = round_restart.decision_key(self.dispatch_decisions(found))
             if key and key != sync.get("decision"):
                 task = self.build_task(sync["feedback"], found=found)
                 sync.update(task=task, decision=key, blocked=False)
