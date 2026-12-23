@@ -72,6 +72,15 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertFalse(io.records)
                 self.assertEqual(result.get("reason"), "coordinator_decision")
 
+    def test_fixed_parent_keeps_sibling_items(self):
+        for before, after in (("", "\n- 參考：#11"), ("- 參考：#11\n", ""), ("- 參考：#11\n", "\n- 備註：#12")):
+            with self.subTest(before=before, after=after):
+                listed = before + "- 上層 #42｜關聯 #9" + after
+                result, drive, io = verify(GOOD_ISSUE.replace("- 上層：#1", listed), "", branch="feat")
+                expected = before + "- 上層：#42｜關聯 #9" + after
+                self.assertTrue(any(expected in row["body"] for row in io.records), result)
+                self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_research_task_forbids_nested_headings(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
         task = next(items[0] for name, items in drive.tasks.items() if "research" in name)
