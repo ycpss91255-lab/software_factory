@@ -315,6 +315,38 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual((sorted(reviews[:-1]), reviews[-1:], runner.fix_rounds(), result["review"]),
                          (sorted(f"{name}-r2" for name in FIRST_STAGE), [f"{FINAL}-r2"], 1, "pass"))
 
+    def failed_suite_after_reused_pass(self, *findings):
+        s = two_stage(final=(FINAL_PASS, returned(FAILURE, reasons=["full_suite"]), FINAL_PASS))
+        s.drive.on("review-spec", ok(finding("spec", findings)), ok(finding("spec")))
+        runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
+        exits = {HEAD_A: 0, HEAD_B: 0, HEADS[2]: 1}
+
+        def statuses(*args):
+            for sha, code in exits.items():
+                if any(f"commits/{sha}/statuses" in arg for arg in args):
+                    return json.dumps([[dict(context="full-suite", creator={"login": "fin-acct"},
+                                             state="failure" if code else "success",
+                                             description=f"test --all (exit {code}) tests=1")]])
+            return "[]"
+
+        s.io.gh = statuses
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=s.io.snap["head_sha"],
+                                         head_ref=runner.branch)
+        rounds = []
+        for head in (*HEADS, "d" * 40):
+            before = len(called(s))
+            s.io.snap = dict(s.io.snap, head_sha=head)
+            review = runner.verify(7)["review"]
+            rounds.append((sorted(n for n in called(s)[before:] if n.startswith(FIRST_STAGE + (FINAL,))), review))
+        self.assertEqual(rounds[:3], [(sorted(FIRST_STAGE + (FINAL,)), "pass"), ([], "pass"),
+                                      ([f"{FINAL}-r3"], "return")])
+        return rounds[3]
+
+    def test_minor_survives_reused_pass_before_suite_return(self):
+        minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
+        self.assertEqual(self.failed_suite_after_reused_pass(minor),
+                         (sorted(f"{name}-r4" for name in FIRST_STAGE + (FINAL,)), "pass"))
+
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE))
 
