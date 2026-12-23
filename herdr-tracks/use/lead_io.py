@@ -183,13 +183,13 @@ class LeadIO:
         return self._env
 
     def _quota_reset(self, env):
-        def fetch(cmd):
+        def fetch(cmd, *, env):
             try:
-                return self._run(cmd, {"GH_TOKEN": env["GH_TOKEN"]})[1]
+                return self._run(cmd, env)[1]
             except GhError:
                 return None
 
-        quota = resources.read_quota(fetch)
+        quota = resources.read_quota(fetch, env={"GH_TOKEN": env["GH_TOKEN"]})
         if quota["remaining"] == 0:
             return datetime.fromisoformat(quota["reset_at"].replace("Z", "+00:00")).timestamp()
         return None

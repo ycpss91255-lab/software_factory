@@ -184,11 +184,11 @@ def probe_host(host, per_job, run=_run, timeout=DEFAULT_SSH_TIMEOUT):
     return out
 
 
-def read_quota(fetch):
+def read_quota(fetch, *, env):
     buckets = {}
     for _ in range(6):
         try:
-            raw = fetch(["gh", "api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"])
+            raw = fetch(["gh", "api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"], env=env)
             rate = json.loads(raw)["data"]["rateLimit"]
             remaining, reset = rate["remaining"], rate["resetAt"]
             if type(remaining) is not int or remaining < 0 or not isinstance(reset, str):
@@ -218,11 +218,11 @@ def _api_quota(lead):
     except (OSError, subprocess.TimeoutExpired):
         return unavailable
 
-    def fetch(cmd):
+    def fetch(cmd, *, env):
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
         return result.stdout
 
-    return read_quota(fetch)
+    return read_quota(fetch, env=env)
 
 
 def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=None, local_only=False):
