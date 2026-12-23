@@ -75,7 +75,7 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertTrue(stopped.get("blocker") or stopped.get("decision"), stopped)
 
     def test_mixed_parent_candidates_are_ambiguous(self):
-        body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#41）").replace("上層：#1", "上層 #42")
+        body = GOOD_ISSUE.replace("上層：#1", "上層 #41\n- 上層 #42")
         result, drive, io = verify(body, "", branch="feat")
         self.assertFalse(io.records)
         self.assertFalse(drive.calls)
@@ -117,7 +117,7 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertTrue(stopped.get("blocker") or stopped.get("decision"), stopped)
 
     def test_lead_supplies_known_parent(self):
-        body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#42）").replace("上層：#1", "關聯：#9")
+        body = GOOD_ISSUE.replace("上層：#1", "上層#42｜關聯:#9")
         result, drive, io = verify(body, "", branch="feat")
         self.assertNotIn("decision", result)
         self.assertTrue(any("## 相關" in row["body"] and "上層：#42" in row["body"] for row in io.records))
