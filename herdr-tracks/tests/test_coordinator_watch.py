@@ -131,3 +131,11 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(100, *args), "")
         self.assertEqual(self.poll(335, *args), "")
         self.assertIn("#7 疑似卡住", self.poll(361, *args))
+
+    def test_builder_approval_during_lead_quota_wait(self):
+        self.quota_wait(5000)
+        self.herdr.screens["i7-claude-lead"] += "lead 等待 GitHub 額度恢復，預計重試時間 5000\n"
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
