@@ -208,17 +208,18 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
 
     def test_unverified_full_suite_counts_as_defect(self):
-        for reasons in (["full_suite"], ["behind_base", "full_suite"]):
+        for fixes, reasons in (([FAILURE], ["full_suite"]), ([ISSUE_825, FAILURE], ["behind_base", "full_suite"])):
             with self.subTest(reasons=reasons):
-                self.assert_full_retry(returned(FAILURE, reasons=reasons), suite_exits=(0, 0))
+                self.assert_full_retry(returned(*fixes, reasons=reasons), suite_exits=(0, 0))
 
     def test_reason_that_cannot_be_checked_counts_as_defect(self):
         both = ["behind_base", "full_suite"]
-        for name, reasons, behind, exits in (("無法計算落後筆數", ["behind_base"], (None, 0), None),
-                                             ("只有完整測試失敗屬實", both, (0, 0), (1, 0)),
-                                             ("沒有完整測試紀錄", ["full_suite"], (2, 0), (None, 0))):
+        for name, fixes, reasons, behind, exits in (
+                ("無法計算落後筆數", [ISSUE_825], ["behind_base"], (None, 0), None),
+                ("只有完整測試失敗屬實", [ISSUE_825, FAILURE], both, (0, 0), (1, 0)),
+                ("沒有完整測試紀錄", [FAILURE], ["full_suite"], (2, 0), (None, 0))):
             with self.subTest(name):
-                self.assert_full_retry(returned(FAILURE, reasons=reasons), behind=behind, suite_exits=exits)
+                self.assert_full_retry(returned(*fixes, reasons=reasons), behind=behind, suite_exits=exits)
 
     def test_recorded_return_without_reasons_repeats_first_stage(self):
         for reason, code in ((ISSUE_825, [ISSUE_825]), (FAILURE, [])):
