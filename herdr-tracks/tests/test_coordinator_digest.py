@@ -1,9 +1,12 @@
 import io
 import json
+import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import coordinator
@@ -18,6 +21,35 @@ MARK = "[decision:coordinator-1234567890]"
 PRIOR = URL + "#issuecomment-17"
 QUESTION = "是否退回補測試？"
 ROOT = "案例少了空輸入"
+GH = r'''
+import json, os, sys
+
+args = sys.argv[1:]
+cmd = " ".join(args)
+if args[:2] == ["auth", "token"]:
+    print("fixture")
+    sys.exit()
+if args[:2] == ["api", "user"]:
+    print("lead-acct")
+    sys.exit()
+with open(os.environ["DIGEST_GH"], encoding="utf-8") as f:
+    data = json.load(f)
+pull = dict(data["pr"], state="open", html_url=data["pr"]["url"],
+            head={"ref": data["pr"]["headRefName"], "sha": data["pr"]["headRefOid"]})
+if args[:2] == ["issue", "view"] and args[2] == "7":
+    print(json.dumps(data["issue"]))
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps(data["pr"]))
+elif args[:2] == ["pr", "list"]:
+    print(json.dumps([data["pr"]]))
+elif args[0] == "api" and "/pulls/12" in cmd:
+    print(json.dumps(pull))
+elif args[0] == "api" and "/pulls" in cmd:
+    print(json.dumps([[pull]] if "--slurp" in args else [pull]))
+else:
+    print("unsupported: " + cmd, file=sys.stderr)
+    sys.exit(1)
+'''
 
 
 def setUpModule():
@@ -121,6 +153,34 @@ class Digest(unittest.TestCase):
             f"問題：{QUESTION}" + '補"充' * 4000 + f"\n根因：{ROOT}\n依據：{RELATED}\n相關決定：{MARK}")
         data = self.brief(True)
         self.assertIn(PRIOR, str(data["decisions"]))
+
+    def test_brief_reads_issue_from_forge(self):
+        block = {"phase": "report", "role": "supervisor", "issue": 7, "pr": None, "head_sha": "",
+                 "status": "blocked", "decisions": [], "blockers": [f"{ROOT}（{RELATED}）"],
+                 "next": "等待 coordinator 依 contract 決定", "task_hash": "esc-123456789abc"}
+        body = (f"結論：等待 coordinator 依 contract 決定（{URL}）\n\n決策請求（2026-12-23）\n\n問題：{QUESTION}\n\n"
+                f"## Root cause\n本輪回報的原因與依據：\n- {ROOT}（{RELATED}）\n\n"
+                f"```json\n{json.dumps(block, ensure_ascii=False)}\n```\n")
+        remote = self.root / "remote.json"
+        remote.write_text(json.dumps({
+            "issue": {"number": 7, "title": "補測", "state": "OPEN", "url": URL, "body": "需求",
+                      "labels": [{"name": "needs-coordinator"}],
+                      "comments": [{"author": {"login": "lead-acct"}, "body": body, "url": REPORT,
+                                    "createdAt": "2026-12-23T00:00:00Z"}]},
+            "pr": {"number": 12, "state": "OPEN", "url": PR, "title": "補測", "headRefName": "fix/7-missing-case",
+                   "headRefOid": "a" * 40}}), encoding="utf-8")
+        gh = self.root / "gh"
+        gh.write_text(f"#!{sys.executable}\n{GH}", encoding="utf-8")
+        gh.chmod(0o755)
+        env = patch.dict(os.environ, DIGEST_GH=str(remote), PATH=f"{self.root}{os.pathsep}{os.environ['PATH']}")
+        env.start()
+        self.addCleanup(env.stop)
+        self.invoke = lambda cmd: coordinator.main([cmd, "--issue", "7", "--state", self.state], run=self.run_command)
+        data = self.brief(False)
+        for field, expected in (("issue", 7), ("title", "補測"), ("pr", 12), ("head_sha", "a" * 40)):
+            self.assertEqual(data[field], expected)
+        self.assertIn(ROOT, str(data["evidence"]))
+        self.assertIn(RELATED, str(data["evidence"]))
 
     def test_brief_requires_pending_report(self):
         self.report.update(kind=None, state="running")
