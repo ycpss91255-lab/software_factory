@@ -77,3 +77,12 @@ class EscalationFindings(unittest.TestCase):
         self.check_items("spec", "spec")
         for item in self.items:
             self.assertRegex(item, "客套|贅字|開場白|禮貌|寒暄")
+
+    def test_local_record_preserves_original_findings_before_masking(self):
+        issues = ("缺少入口", f"推測找不到 {HOME_PATH}/cfg", "謝謝")
+        self.report(*issues)
+        self.assertTrue(self.record.is_file())
+        records = [json.loads(line)["escalation"] for line in self.record.read_text(encoding="utf-8").splitlines()]
+        original = json.dumps(records, ensure_ascii=False)
+        for issue in issues:
+            self.assertIn(issue, original)
