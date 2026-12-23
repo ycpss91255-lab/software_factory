@@ -28,6 +28,14 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_checklist_preserves_continuation_and_code(self):
+        detail = "\n  保留欄名\n  ```text\n  - 原始資料\n  ```"
+        body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出" + detail + "\n- 匯入")
+        result, drive, io = verify(body, "", branch="feat")
+        posted = "\n".join(r["body"] for r in io.records)
+        self.assertIn("- [ ] 匯出" + detail + "\n- [ ] 匯入", posted)
+        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_parent_without_colon_requires_valid_posted_parent(self):
         body = GOOD_ISSUE.replace("上層：#1", "上層 #42")
         result, drive, io = verify(body, "", branch="feat")
