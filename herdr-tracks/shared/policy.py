@@ -844,6 +844,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             for _, raw in _git_words(body):
                 if not re.match(r"^[A-Za-z_]\w*=", raw):
                     break
+                has_token = has_token or raw.startswith("GH_TOKEN=")
                 remaining = remaining[len(raw):].lstrip(" \t")
         except ValueError:
             remaining = ""
