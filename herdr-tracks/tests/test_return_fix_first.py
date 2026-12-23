@@ -252,6 +252,12 @@ class DecideReturnTest(unittest.TestCase):
         del row["headRefOid"]
         self.record(self.newer() + [row], reject=True)
 
+    def test_reject_missing_number_or_branch(self):
+        for field in ("number", "headRefName"):
+            with self.subTest(field=field):
+                self.setUp()
+                self.record([self.pr(**{field: None})], reject=True)
+
     def test_ignore_merged_and_closed_matches(self):
         body = self.record([self.pr(14, state="MERGED"), self.pr(13, state="CLOSED"), self.pr()])
         with self.assertRaises(Interrupted):
