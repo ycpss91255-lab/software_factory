@@ -57,6 +57,17 @@ class GeneratedDelivery(unittest.TestCase):
         self.assertEqual(len(io.comments), 1, f"交接留言沒有送出：{result}")
         self.assertEqual(body_lint.check_comment(io.comments[0], "handoff"), [])
 
+    def test_minimal_closing_handoff_when_text_outside_the_items_is_invalid(self):
+        io = FakeIO([])
+        io.usage_section = lambda issue: "用量可能不完整"
+        with contextlib.redirect_stderr(streams.StringIO()) as log:
+            result = lead.close_team(7, io, "merged", 12, "ab" * 20, False, decisions=["可能需要延期"])
+        self.assert_delivered(io, result)
+        self.assertIn(io.issue_url(7), io.comments[0].partition("```json")[0])
+        for text in ("用量可能不完整", "可能需要延期"):
+            self.assertNotIn(text, io.comments[0])
+            self.assertIn(text, log.getvalue())
+
     def test_escalation_keeps_valid_blocker_when_an_option_is_invalid(self):
         io = FakeIO([ESCALATIONS["guess_option"]])
         with contextlib.redirect_stderr(streams.StringIO()) as log:
