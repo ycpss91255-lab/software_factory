@@ -51,6 +51,8 @@ class Forge(FakeRun):
             if self.conflict and self.behind:
                 return 1, "HTTP 409: Merge conflict"
             self.events.append("sync")
+            if getattr(self, "pause_sync", False):
+                self.observe("sync")
             self.advance()
             return 0, json.dumps(dict(sha=self.head, message="accepted"))
         if any("/statuses" in a for a in cmd):
@@ -127,10 +129,11 @@ class SyncTest(unittest.TestCase):
 
 
 def worker(ws, n, channel, mode, merged):
-    forge = Forge(n, n + 5, 0)
+    forge = Forge(n, n + 5, int(mode == "sync"))
+    forge.pause_sync = mode == "sync"
 
     def observe(event):
-        if event in ("spec", "final", "builder", "merging"):
+        if event in ("spec", "final", "builder", "merging", "sync"):
             channel.send(event)
             if event != "spec":
                 channel.recv()
@@ -226,3 +229,15 @@ class QueueTest(unittest.TestCase):
         state = Path(self.ws, ".box/lead-7.state.json").read_text()
         self.assertRegex(state, r"(?i)wait|等待|queue|排隊")
         self.assertRegex(state, r"\b13\b")
+
+    def test_sync_already_holds_lock(self):
+        _, first = self.start(8, "sync")
+        self.assertEqual(self.receive(first), "sync")
+        _, second = self.start(7)
+        self.assertFalse(second.poll(1), "同步中不應派第二個 PR 把關")
+        first.send("continue")
+        event = self.receive(first)
+        while event == "spec":
+            event = self.receive(first)
+        self.assertEqual(event, "final")
+        self.assertFalse(second.poll(1), "同步到把關之間不應釋放")
