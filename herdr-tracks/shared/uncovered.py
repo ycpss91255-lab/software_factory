@@ -454,8 +454,7 @@ def _segment(pol, role, seg, ctx, cwd):
     if v == "deny":
         return _res("deny", "policy", why)
     plain = policy._TOKEN_SUBST.sub("<tok>", seg)
-    m = policy._ASSIGN.match(plain)
-    body = plain[m.end():] if m else plain
+    names, body = policy._assignments(plain)
     cd = re.match(r"^cd\s+(\S+)$", body)
     if cd:
         paths = _resolve(cd.group(1).strip("'\""), cwd)
@@ -485,4 +484,4 @@ def _segment(pol, role, seg, ctx, cwd):
     r, _prog = _program(pol, role, body, ctx)
     if r:
         return r
-    return _local(pol, role, body, ctx, cwd, False, assigned=bool(m))
+    return _local(pol, role, body, ctx, cwd, False, assigned=bool(names))
