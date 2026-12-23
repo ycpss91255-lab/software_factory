@@ -59,10 +59,19 @@ class QueryScreens(MergeScreens):
         self.failures = {"compare": 62}
         self.failed = []
         self.error = "HTTP 503"
+        self.tasks = {}
+        self.final_calls = 0
 
     def drive(self, argv):
-        if self.failed:
-            self.repeated.append(argv[argv.index("--name") + 1])
+        name = argv[argv.index("--name") + 1]
+        task = Path(argv[argv.index("--task-file") + 1]).read_bytes()
+        if name.endswith("-review-final"):
+            self.final_calls += 1
+        if not self.failed:
+            self.tasks[name] = task
+        elif self.failed[0] != "compare" or (
+                not name.endswith("-review-final") and self.tasks.get(name) != task):
+            self.repeated.append(name)
         return super().drive(argv)
 
     def run(self, argv, **kw):
@@ -124,6 +133,7 @@ class QueryRetryTest(ApprovalCase):
         self.assertEqual(self.screen.waits, [60] * len(expected))
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.repeated, [])
+        self.assertEqual(self.screen.final_calls, 1)
         self.assertEqual(self.screen.attempts, 1)
         self.assertTrue(self.screen.cleanup)
 
@@ -146,6 +156,7 @@ class QueryRetryTest(ApprovalCase):
         rc, result = self.cli(self.tmp)
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.repeated, [])
+        self.assertEqual(self.screen.final_calls, 0)
         self.assertIn("needs-coordinator", result["report"])
         self.assertEqual(rc, 3, result)
         self.assertEqual(self.screen.waits, [60] * 61)

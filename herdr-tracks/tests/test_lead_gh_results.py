@@ -61,6 +61,7 @@ class GithubResultTest(ApprovalCase):
         self.assertEqual(self.screen.attempts, 1)
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.repeated, [])
+        self.assertEqual(self.screen.final_calls, 1)
 
     def test_confirmed_merge_resets_budget_before_issue_lookup(self):
         self.screen.accept_first = True
