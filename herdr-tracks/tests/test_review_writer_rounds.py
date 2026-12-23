@@ -84,6 +84,31 @@ class ReviewWriterRoundsTest(unittest.TestCase):
         order = [n for n in names(flow.drive)[begin:] if n == BUILD or "test-writer" in n]
         self.assertEqual(order, [BUILD, BUILD, *writers(5), BUILD])
 
+    def assert_writers_get_findings(self, reviews=(), finals=()):
+        flow = Flow([WRONG, DONE, DONE], reviews, finals)
+        order = flow.fix(self.returned(flow), "b")
+        self.assertEqual(order, [*writers(5), BUILD])
+        self.assertIn("漏報", flow.drive.tasks[writers(5)[0]][0])
+        self.assertIn("漏報", flow.drive.tasks[BUILD][-1])
+        self.assert_passed(flow)
+
+    def test_assigned_review_sends_findings_to_new_writers(self):
+        self.assert_writers_get_findings([[problem("漏報", role="test_writer")]])
+
+    def test_assigned_final_sends_fixes_to_new_writers(self):
+        self.assert_writers_get_findings(finals=[dict(verdict="fixes", summary="缺案例", fixes=["漏報"], role="test_writer")])
+
+    def test_one_assigned_finding_among_others_goes_to_writers_first(self):
+        self.assert_writers_get_findings([[problem("誤報"), problem("漏報", role="test_writer")]])
+
+    def test_non_blocking_finding_does_not_assign_writers(self):
+        for change in (dict(severity="minor"), dict(repro={})):
+            with self.subTest(**change):
+                extra = dict(problem("命名", role="test_writer"), **change)
+                flow = Flow([DONE], [[problem("漏報"), extra]])
+                self.assertEqual(flow.fix(self.returned(flow), "b"), [BUILD])
+                self.assert_passed(flow)
+
 
 if __name__ == "__main__":
     unittest.main()
