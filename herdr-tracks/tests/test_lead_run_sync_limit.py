@@ -1,15 +1,17 @@
 import unittest
 
 import _paths  # noqa: F401
+import decisions
 import lead
 import lead_io
 import lead_run
 from test_cap_decision import BUILDER, CapIO
 from test_lead_run import finding, make, ok
-from test_red_by_tester_chain import CHAIN, chain_drive, val
+from test_red_by_tester_chain import CHAIN, chain_drive, names, val
 from test_stale_verdict import SPEC_FAIL
 
 CONFLICT = "PR #12 與 agent 落後 26 筆"
+DECISION = "請再同步一次目標分支，更新提交後重新驗收。"
 
 
 class BehindIO(CapIO):
@@ -62,6 +64,17 @@ class SyncLimitTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(self.syncs(again), [])
         self.assertRegex(self.io.records[-1]["body"], r"3\s*次")
+
+    def test_return_after_sync_limit_sends_the_conflict_to_builder(self):
+        first, code = self.run_lead()
+        self.assertEqual(code, 2)
+        self.assertEqual(len(self.syncs(first)), 3, self.io.records[-1]["body"])
+        self.io.comment(7, decisions.coordinator_comment("return", "#823", DECISION, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, DECISION))
+        self.io.conflicts = 0
+        resumed, _ = self.run_lead()
+        self.assertEqual(len(self.syncs(resumed)), 1, names(resumed))
+        self.assertIn(DECISION, self.syncs(resumed)[0])
 
 
 if __name__ == "__main__":
