@@ -1556,7 +1556,10 @@ class Runner:
         sections = []
         if any(e.startswith("驗收標準需要至少一個核取方塊") for e in problems):
             criteria = body_lint._section(text, "驗收標準")
-            checklist = re.sub(r"^([ \t]*)(?:[-*+][ \t]+)?(?=\S)", r"\1- [ ] ", criteria, flags=re.M)
+            checklist = criteria
+            for start, _, line, code in reversed(list(body_lint.markdown_blocks(criteria))):
+                if not code and (marker := re.match(r"[-*+][ \t]+(?=\S)", line)):
+                    checklist = checklist[:start] + "- [ ] " + checklist[start + marker.end():]
             sections.append(f"## 驗收標準\n{checklist}")
         if any("相關" in e for e in problems):
             parent_label = re.compile(r"上層[ \t]*[：:]?[ \t]*(#\d+(?:[ \t、,，/或和與及]+#\d+)*)")
