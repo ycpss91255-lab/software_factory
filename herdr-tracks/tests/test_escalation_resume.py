@@ -357,6 +357,9 @@ class RecordDecisionTest(unittest.TestCase):
         class Ok:
             gh_user = "lead-acct"
 
+            def issue_url(self, issue):
+                return f"https://example.test/issues/{issue}"
+
             def issue_comment_records(self, issue):
                 return []
 

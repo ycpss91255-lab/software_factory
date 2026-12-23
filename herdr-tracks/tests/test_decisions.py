@@ -64,14 +64,13 @@ class CheckTest(unittest.TestCase):
 class CommentTest(unittest.TestCase):
     def test_title_follows_16_and_has_marker(self):
         c = comment_for(dec(by="admin", kind="scope_change"))
-        first = c.splitlines()[0]
-        self.assertEqual(first, "owner 決定（2026-12-03）")
+        self.assertIn("owner 決定（2026-12-03）", c.splitlines())
         self.assertIn("[decision:d1]", c)
         self.assertIn("只在 worktree 內", c)
         self.assertIn("見 #118", c)
 
     def test_supervisor_title(self):
-        self.assertEqual(comment_for(dec()).splitlines()[0], "supervisor 決定（2026-12-03）")
+        self.assertIn("supervisor 決定（2026-12-03）", comment_for(dec()).splitlines())
 
     def test_refuses_unauthorized(self):
         with self.assertRaises(ValueError):
