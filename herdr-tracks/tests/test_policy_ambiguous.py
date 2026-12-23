@@ -111,3 +111,9 @@ class AmbiguousCommandTest(unittest.TestCase):
             "cat <<'A'B\nx\nAB\nPAYLOAD\nA",
             "cat <<A <<'B'\n$(PAYLOAD)\nA\nB",
         )
+
+    def test_commented_message_heredoc(self):
+        self.check_payloads(
+            "git status # $(cat <<'A'\nPAYLOAD\nA\n)",
+            "git status # \"$(cat <<'A'\nPAYLOAD\nA\n)\"",
+        )
