@@ -1,0 +1,38 @@
+import unittest
+
+import _paths
+from test_issue_supplement import CommentIO
+from test_lead_run import GOOD_ISSUE, make, ok
+from test_red_by_tester_chain import CHAIN, chain_drive, names
+
+ROOT = "## Root cause\n`demo.py:17` 忽略空值。\n"
+EXAMPLE = "## 最小範例\n```\n$ python3 demo.py\n空值錯誤\n```\n"
+SEAM = "## Test seams\n- 介面：介面X.py｜抓得到：A｜抓不到：B\n"
+TEAM = dict(CHAIN, accounts=dict(CHAIN["accounts"], researcher="res-acct"))
+
+
+class Issue(CommentIO):
+    def comment(self, issue, body):
+        self.records.append({"author": "lead-acct", "body": body})
+        return super().comment(issue, body)
+
+
+def verify(body, summary, status="done", branch="fix"):
+    io = Issue(body, [])
+    drive = chain_drive()
+    drive.on("research", ok(dict(status=status, summary=summary, blockers=[] if status == "done" else [summary],
+                                 approvals=[])))
+    runner, _, _ = make(_paths.tmpdir(), resolved=TEAM, branch_type=branch, io=io, drive=drive)
+    return runner.verify(7), drive, io
+
+
+class TeamSectionsTest(unittest.TestCase):
+    def test_research_before_writing(self):
+        for missing in (ROOT, EXAMPLE, SEAM):
+            with self.subTest(section=missing.splitlines()[0]):
+                body = (GOOD_ISSUE + ROOT + EXAMPLE).replace(missing, "")
+                result, drive, io = verify(body, missing)
+                self.assertNotIn("decision", result)
+                self.assertRegex(names(drive)[0], "research")
+                self.assertIn("test-writer", names(drive)[1])
+                self.assertTrue(any(missing.strip() in record["body"] for record in io.records))
