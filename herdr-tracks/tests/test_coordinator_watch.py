@@ -123,3 +123,11 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(100), "")
         self.assertEqual(self.poll(3700), "")
         self.assertEqual(json.loads(Path(self.state).read_text())["rows"]["7"]["state"], "等待額度")
+
+    def test_stale_quota_deadline_starts_idle_clock_at_expiry(self):
+        del self.herdr.screens["i7-codex-builder"]
+        self.quota_wait(300)
+        args = ("--stuck-after", "lead=60")
+        self.assertEqual(self.poll(100, *args), "")
+        self.assertEqual(self.poll(335, *args), "")
+        self.assertIn("#7 疑似卡住", self.poll(361, *args))
