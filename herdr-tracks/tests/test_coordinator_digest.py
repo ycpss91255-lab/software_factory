@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import _paths  # noqa: F401
 import coordinator
+from fake_herdr import FakeHerdr
 from init_helpers import complete_marker, fake_gh_login
 from test_coordinator_cli import CFG
 from test_coordinator_decide import FakeIO, URL
@@ -91,20 +93,26 @@ class Digest(unittest.TestCase):
         ws = self.root / "p_ws"
         ws.mkdir()
         complete_marker(str(ws))
-        launched = []
+        self.herdr = FakeHerdr()
+        self.herdr.add_tab("i8")
+        real_run = subprocess.run
 
-        def launcher(*args, **kw):
-            launched.append(kw["cmd"])
-            return "i7-claude-lead"
+        def run(argv, **kw):
+            if argv[0] == "herdr":
+                code, output = self.herdr(argv[1:])
+                return subprocess.CompletedProcess(argv, code, output, "")
+            return real_run(argv, **kw)
 
+        self.enterContext(patch("subprocess.run", run))
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             rc = coordinator.main(
                 ["dispatch", "--config", str(config), "--issue", "7", "--slug", "missing-case", "--ws", str(ws),
                  "--cwd", str(self.root), "--base", "agent", "--branch-type", "fix", "--state", self.state],
-                launcher=launcher, now=100)
+                now=100)
         self.assertEqual(rc, 0, out.getvalue())
-        self.original, = launched
+        launched, = [c for c in self.herdr.calls if c[:2] == ["pane", "run"] and "lead_run.py" in c[-1]]
+        self.pane, self.original = launched[2], launched[-1]
 
     def run_command(self, argv):
         self.commands.append(list(argv))
@@ -214,6 +222,8 @@ class Digest(unittest.TestCase):
             if not self.is_model(args):
                 if "lead_run.py" in " ".join(args):
                     self.leads.append((args, len(self.decisions())))
+                if args[:1] == ["herdr"]:
+                    return self.herdr(args[1:])
                 return 0, ""
             self.models.append(args)
             answer = answers[min(len(self.models), len(answers)) - 1]
