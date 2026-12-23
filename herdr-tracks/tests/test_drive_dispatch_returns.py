@@ -144,6 +144,13 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
         self.assertEqual(code, 5, result)
 
+    def test_inline_hook_list_quote_allows_dispatch(self):
+        for keys in ("space/enter toggle · esc back", "t trust · esc back", "t trust all · enter review · esc close"):
+            with self.subTest(keys=keys):
+                code, result, sent = self.dispatch(f"文件寫著 1 hook needs review before it can run.，按鍵為 {keys}。\n› ")
+                self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                self.assertEqual(code, 5, result)
+
     def test_trust_shortcuts_stop_input_at_startup_dispatch_and_wait(self):
         screens = (
             HOOK_REVIEW.replace("space/enter toggle", "t trust"),
