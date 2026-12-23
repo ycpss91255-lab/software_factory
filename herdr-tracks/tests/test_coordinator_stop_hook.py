@@ -236,6 +236,16 @@ echo probe_ok=1
             with self.subTest(recorded=label):
                 self.assertEqual(self.discuss(ask, *ran(command))[0], "")
 
+    def test_discussion_reminder_does_not_call_a_model(self):
+        self.empty_queue()
+        models = ("claude", "codex", "agy")
+        for name in models:
+            self.program(name, f'echo "{name}" >> "$CALLS"\n')
+        out, calls = self.discuss(("user", "請把匯出功能排到第一優先"))
+        self.assertTrue(out, "缺少討論記錄提醒")
+        self.assertEqual(json.loads(out)["decision"], "block")
+        self.assertEqual([call for call in calls if call in models], [])
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
