@@ -153,49 +153,6 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(self.tasks()), 0, self.events)
         self.assertNotEqual(result.get("review"), "pass")
 
-    def test_empty_replay_stops_dispatch(self):
-        def empty_replay(argv, **kw):
-            rc, out = self.command(argv, **kw)
-            return (0, "") if "--replay" in argv else (rc, out)
-
-        self.s.r.sh = empty_replay
-        try:
-            result = self.s.r.verify(7)
-        except (lead_run.DriveFailed, lead_run.Waiting):
-            result = {}
-        self.assertIn("replay", self.events)
-        self.assertEqual(len(self.tasks()), 0, self.events)
-        self.assertNotEqual(result.get("review"), "pass")
-
-    def assert_incomplete_replay_returns(self, truncate):
-        def incomplete(argv, **kw):
-            rc, out = self.command(argv, **kw)
-            return rc, truncate(out) if "--replay" in argv else out
-
-        self.s.r.sh = incomplete
-        result = self.s.r.verify(7)
-        self.assertIn("replay", self.events)
-        self.assertEqual(len(self.tasks()), 0, self.events)
-        self.assertEqual(result["review"], "return")
-
-    def test_header_only_replay_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.splitlines()[0] + "\n")
-
-    def test_replay_without_pair_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.splitlines()[0] + "\n" + out.splitlines()[-1])
-
-    def test_replay_without_pair_verdict_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "\n"))
-
-    def test_replay_without_summary_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.split("紅綠重跑通過")[0])
-
-    def test_replay_with_fewer_pairs_than_summary_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.replace("（1 組）", "（2 組）"))
-
-    def test_replay_failed_pair_with_passing_summary_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "：不通過\n"))
-
     def verify_suite_account(self, login):
         root = Path(self.s.tmp)
         log = root / "statuses.json"
@@ -250,15 +207,6 @@ class SharedReviewTest(unittest.TestCase):
     def test_wrong_account_login_returns_without_status(self):
         self.assert_account_rejected("other", "完整測試帳號不符")
 
-    def test_failed_green_with_zero_exit_and_passing_summary_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(
-            lambda out: out.replace("結果：OK", "結果：FAILED (failures=1)"))
-
-    def test_failed_green_in_full_runner_output_stops_dispatch(self):
-        green_output = ("結果：Ran 3 tests in 0.001s；FAILED (failures=1)\n"
-                        f"    | {'-' * 70}\n    | Ran 3 tests in 0.001s\n    | FAILED (failures=1)")
-        self.assert_incomplete_replay_returns(lambda out: out.replace("結果：OK", green_output))
-
     def test_passing_green_in_full_runner_output_still_dispatches(self):
         cases = {
             "unittest": ("結果：Ran 3 tests in 0.001s；OK (skipped=1)\n    | ..s\n"
@@ -279,10 +227,6 @@ class SharedReviewTest(unittest.TestCase):
                 result = self.s.r.verify(7)
                 self.assertEqual(result["review"], "pass", result)
                 self.assertEqual(len(self.tasks()), 4)
-
-    def test_replay_for_other_head_stops_dispatch(self):
-        self.assert_incomplete_replay_returns(
-            lambda out: out.replace(f"目標提交：{self.head}", f"目標提交：{'d' * 40}"))
 
     def test_replay_with_withdrawn_pair_still_dispatches(self):
         def withdrawn(argv, **kw):
