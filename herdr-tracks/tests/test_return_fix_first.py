@@ -304,3 +304,17 @@ class DecideReturnTest(unittest.TestCase):
             self.resume(push=True)
         self.assertEqual(self.order[:-1], FIX, self.order)
         self.assertRegex(self.order[-1], "review-|tester")
+
+    def test_untyped_followup_resumes_interrupted_fix_at_builder(self):
+        self.record([self.pr()])
+        with self.assertRaises(Interrupted):
+            self.resume(interrupt=True)
+        self.assertEqual(self.order, FIX)
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        try:
+            result = self.resume(push=True)
+        except Interrupted:
+            self.assertEqual(self.order[:-1], [BUILDER])
+            self.assertRegex(self.order[-1], "review-|tester")
+        else:
+            self.fail(f"續跑未接續 builder，派工 {self.order}，狀態 {result['status']}，{self.io.records[-1]['body']}")
