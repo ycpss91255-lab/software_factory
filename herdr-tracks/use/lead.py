@@ -241,7 +241,7 @@ def _run_issue(issue, io, max_failures):
             feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback})
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
             syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
@@ -288,9 +288,9 @@ def _run_issue(issue, io, max_failures):
             feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
             if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
-                act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
-                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，達上限 {max_failures}，未合併：{e}"}}
-                break
+                question = (f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，"
+                            f"達上限 {max_failures}，未合併：{e}")
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
             syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
@@ -308,7 +308,9 @@ def _run_issue(issue, io, max_failures):
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
-    return _escalate(issue, io, act["escalation"], review_items=res.get("review_items"))
+    review_items = res.get("review_items")
+    cause = "review_cap" if "cap_feedback" in act and review_items else "other"
+    return _escalate(issue, io, act["escalation"], review_items=review_items, cause=cause)
 
 
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
@@ -477,7 +479,7 @@ def _review_blockers(items, escalation):
     return blockers
 
 
-def _escalate(issue, io, escalation, *, url=None, review_items=None):
+def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="other"):
     incomplete = []
     url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
@@ -502,6 +504,7 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None):
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
     prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
+    block["cause"] = cause
     if not _already(io, "has_comment", False, issue, thash):
         curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
     else:
