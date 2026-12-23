@@ -219,6 +219,12 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(runner.fix_rounds(), 0)
 
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
+        self.check_push()
+
+    def test_partial_confirmation_requires_a_second_push(self):
+        self.check_push(partial=True)
+
+    def check_push(self, partial=False):
         self.merged = self.h.merge("a = 5\n")
         pushed, reviewed = [self.merged], []
         local, reply_to = self.snapshot, self.dispatch
@@ -229,6 +235,11 @@ class LeadMergeProofTest(unittest.TestCase):
             return dict(snap, head_sha=pushed[-1], commits=snap["commits"][:shas.index(pushed[-1]) + 1])
 
         def dispatch(argv):
+            if partial and "test-writer" in val(argv, "--name") and not self.writers():
+                reply = self.drive(argv)
+                path = self.paths.pop(0)
+                self.h.confirm((self.merged, self.h.blob(self.merged, path), path))
+                return reply
             reply = reply_to(argv)
             if "builder" in val(argv, "--name"):
                 pushed.append(self.h.git("rev-parse", "HEAD"))
@@ -237,6 +248,8 @@ class LeadMergeProofTest(unittest.TestCase):
             return reply
 
         self.snapshot, self.dispatch = remote, dispatch
+        if partial:
+            self.cache_results()
         runner = self.resumed()
         run = runner.sh
 
@@ -248,7 +261,12 @@ class LeadMergeProofTest(unittest.TestCase):
         runner.sh = sh
         result = self.settle(runner)
         self.assertIn("test-writer", names(self.drive)[0])
-        self.assertEqual(len(self.writers()), 1, result)
+        if partial:
+            self.assertEqual(len(self.writers()), 2, result)
+            self.assertEqual(len(set(pushed)), 3, result)
+            self.assertEqual(runner.fix_rounds(), 0)
+        else:
+            self.assertEqual(len(self.writers()), 1, result)
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(set(reviewed), {self.h.git("rev-parse", "HEAD")})
         self.assertNotEqual(reviewed[0], self.merged)
