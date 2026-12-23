@@ -93,6 +93,13 @@ class EscalationFindings(unittest.TestCase):
             self.assertEqual("檢查結果" in item, "a.py:5" in item)
             self.assertEqual("轉述，未驗證" in item, "a.py:6" in item)
 
+    def test_fence_in_plain_finding_keeps_reason(self):
+        self.report("缺少入口\n~~~\n檢查結果\n~~~", "缺少出口")
+        self.check_items("缺少入口", "缺少出口")
+        for item in self.items:
+            self.assertEqual("檢查結果" in item, "a.py:5" in item)
+            self.assertNotIn("轉述，未驗證", item)
+
     def test_invalid_final_fix_keeps_location(self):
         final = dict(verdict="fixes", summary="需修正", fixes=["a.py:5：謝謝"])
         self.capture(two_stage(final=(final,)).r)
