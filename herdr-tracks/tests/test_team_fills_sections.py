@@ -41,6 +41,22 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertEqual(result.get("reason"), "coordinator_decision", result)
                 self.assertRegex(result.get("blocker", ""), hint)
 
+    def test_unsupported_lists_with_repairable_problem_stop_without_researcher(self):
+        repairable = (("feat", GOOD_ISSUE.replace("｜抓不到：B", "")),
+                      ("fix", GOOD_ISSUE + "## Root cause\n忽略空值。\n" + EXAMPLE))
+        for branch, body in repairable:
+            for original, invalid, hint in (("- [ ] demo 可用", "* demo 可用", r"- (?!\[)"),
+                                            ("- 上層：#1", "- 上層 #1 或 #2", r"- 上層 #")):
+                with self.subTest(branch=branch, invalid=invalid):
+                    io = Issue(body.replace(original, invalid), [])
+                    runner, drive, _ = make(_paths.tmpdir(), resolved=CHAIN, branch_type=branch, io=io,
+                                            drive=chain_drive())
+                    result = runner.verify(7)
+                    self.assertFalse(drive.calls)
+                    self.assertFalse(io.records)
+                    self.assertEqual(result.get("reason"), "coordinator_decision", result)
+                    self.assertRegex(result.get("blocker", ""), hint)
+
     def test_fullwidth_issue_numbers_stop_before_research(self):
         for related in ("上層 #４２", "上層 #42｜關聯：#９", "上層 #42｜關聯：#9、#１0"):
             with self.subTest(related=related):
