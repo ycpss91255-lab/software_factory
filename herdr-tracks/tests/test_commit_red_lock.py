@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import unittest
 
 import _paths  # noqa: F401
@@ -24,7 +25,10 @@ class LogRun(StagedRun):
     def __call__(self, argv, cwd=None, env=None, input=None):
         if "log" in argv:
             self.calls.append({"argv": list(argv), "env": dict(env) if env is not None else None, "input": input})
-            return (0, self.log, "") if self.log_rc == 0 else (self.log_rc, "", "fatal: bad revision")
+            log = self.log
+            if "-z" in argv:
+                log = re.sub(r"\x1f\n([^\x1e]*)", lambda m: "\x1f\0\n" + m[1].replace("\n", "\0"), log)
+            return (0, log, "") if self.log_rc == 0 else (self.log_rc, "", "fatal: bad revision")
         return super().__call__(argv, cwd=cwd, env=env, input=input)
 
     def log_calls(self):
