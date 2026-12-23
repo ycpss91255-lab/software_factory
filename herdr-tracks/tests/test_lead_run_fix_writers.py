@@ -107,7 +107,7 @@ class PilotBRerunTest(unittest.TestCase):
         st = rr.read_state(self.box, 7)
         self.assertEqual((st.get("writer_cycle"), st.get("writer_base"), st.get("writers_done")), (3, 3, 3))
         self.assertIsNone(st.get("tests_wrong_hold"))
-        self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", d.tasks["i7-codex-builder"][0])
+        self.assertIn("第三次一律上報", d.tasks["i7-codex-builder"][0])
 
 
     def test_reopen_without_a_pending_fix_still_sends_the_builder_after_the_writers(self):

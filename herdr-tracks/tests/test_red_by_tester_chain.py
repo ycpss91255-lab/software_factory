@@ -250,17 +250,19 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertIn("補經 verify CLI 的正向案例", d.tasks["i7-codex-test-writer-r5"][0])
         self.assertIn("缺 CLI 正向案例", d.tasks["i7-codex-test-writer-r5"][0])
 
-    def test_builder_task_after_the_reopen_says_the_next_tests_wrong_goes_back_once(self):
+    def test_builder_task_after_reopen_states_tests_wrong_limit(self):
         self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
         _, d = self.run_once([ok(GOOD_BUILD)])
         task = d.tasks["i7-codex-builder"][0]
-        self.assertIn("lead 會先退回寫測試的 tester 一次，第二次才上報", task)
+        self.assertIn("第三次一律上報", task)
         self.assertNotIn("仍認為有誤就再回報 tests_wrong，lead 會上報", task)
 
-    def test_builder_task_in_the_second_cycle_still_says_it_escalates(self):
+    def test_second_cycle_builder_task_includes_decision_field_and_limit(self):
         _, d = self.run_once([self.wrong(), ok(GOOD_BUILD)])
-        self.assertIn("仍認為有誤就再回報 tests_wrong，lead 會上報", d.tasks["i7-codex-builder"][1])
+        task = d.tasks["i7-codex-builder"][1]
+        self.assertIn("needs_decision", task)
+        self.assertIn("第三次一律上報", task)
 
     def test_strike_count_restarts_after_the_decision(self):
         self.run_once([self.wrong(), self.wrong("permission")])
