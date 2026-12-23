@@ -203,11 +203,9 @@ class RealGhWatch(unittest.TestCase):
         self.track(7)
         self.poll()
         self.remote.update(fail=".", error="gh: API rate limit exceeded for user ID 1. (HTTP 403)")
-        waits = []
-        with patch("time.sleep", waits.append):
-            out = self.poll(3700)
+        out = self.poll(3700)
         self.assertIn("#7 疑似卡住", out)
-        self.assertLessEqual(sum(waits), 30)
+        self.assertEqual(len(self.calls), 1, self.calls)
         self.assertRegex(out, STALE)
 
     def test_equal_timestamp_across_rounds_is_reported(self):
