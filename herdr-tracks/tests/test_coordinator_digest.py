@@ -361,3 +361,10 @@ class Digest(unittest.TestCase):
         self.assertIn(0, codes)
         self.check_decision("approve")
         self.assertEqual(len(self.models), 1)
+
+    def test_brief_evidence_before_question(self):
+        self.forge_io.records[-1]["body"] = f"根因：{ROOT}\n依據：{RELATED}\n問題：{QUESTION}"
+        evidence = str(self.brief(False)["evidence"])
+        self.assertIn(ROOT, evidence)
+        self.assertIn(RELATED, evidence)
+        self.assertNotIn(QUESTION, evidence)
