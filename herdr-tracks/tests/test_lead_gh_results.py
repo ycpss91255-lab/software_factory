@@ -24,6 +24,16 @@ class ResultScreens(QueryScreens):
 
 
 class GithubResultTest(ApprovalCase):
+    def test_no_checks_resets_budget_before_merge(self):
+        self.screen.checks = ("", "no checks reported on the 'feat/7-demo' branch")
+        self.screen.failures = {"pr checks": 40, "pr merge": 40}
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.failed, ["pr checks"] * 40 + ["pr merge"] * 40)
+        self.assertEqual(self.screen.waits, [60] * 80)
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+
     def test_failed_network_tests_escalates_immediately(self):
         self.screen.checks = ('[{"name":"network-tests","bucket":"fail"}]', "")
         rc, result = self.cli(self.tmp)
