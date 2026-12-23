@@ -170,3 +170,15 @@ class RealGhWatch(unittest.TestCase):
             self.assertRegex(self.calls[0], r"repos/o/r/issues\b")
             self.assertRegex(self.calls[0], r'(?i)if-none-match:\s*(W/)?"first"')
             self.assertEqual(out, "")
+
+    def test_next_link_alone_does_not_force_full_refresh(self):
+        self.track(7, 8)
+        self.track(9, stamp=OLDER)
+        self.poll()
+        self.remote_issue(99, NEW)
+        url = self.comment(8, NEW)
+        self.change(8, NEW, '"second"', labels=LABEL)
+        out = self.poll(130)
+        self.assertIn("#8 需要決定 " + url, out)
+        self.assert_not_read(7, 9, 99)
+        self.assert_incremental()
