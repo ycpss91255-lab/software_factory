@@ -175,3 +175,38 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("test-writer", "".join(order[2:]), result)
         self.assertNotIn("blocker", result)
         self.h.check(("pass",))
+
+    def test_confirmation_is_pushed_to_the_pr_before_review(self):
+        self.merged = self.h.merge("a = 5\n")
+        pushed, reviewed = [self.merged], []
+        local, reply_to = self.snapshot, self.dispatch
+
+        def remote(pr):
+            snap = local(pr)
+            shas = [c["sha"] for c in snap["commits"]]
+            return dict(snap, head_sha=pushed[-1], commits=snap["commits"][:shas.index(pushed[-1]) + 1])
+
+        def dispatch(argv):
+            reply = reply_to(argv)
+            if "builder" in val(argv, "--name"):
+                pushed.append(self.h.git("rev-parse", "HEAD"))
+            elif "review" in val(argv, "--name"):
+                reviewed.append(pushed[-1])
+            return reply
+
+        self.snapshot, self.dispatch = remote, dispatch
+        runner = self.resumed()
+        run = runner.sh
+
+        def sh(argv, timeout=None):
+            if any(str(a).endswith("push_branch.py") for a in argv):
+                pushed.append(self.h.git("rev-parse", "HEAD"))
+            return run(argv, timeout=timeout)
+
+        runner.sh = sh
+        result = self.settle(runner)
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(len(self.writers()), 1, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(set(reviewed), {self.h.git("rev-parse", "HEAD")})
+        self.assertNotEqual(reviewed[0], self.merged)
