@@ -2160,7 +2160,7 @@ class Runner:
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
             self._acquire_final()
-            self.io.require_current_base(self.ctx["pr"], self.base, head)
+            self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
     def _final_review(self, step, rnd, results, o, head):
         self._enter_final(head)

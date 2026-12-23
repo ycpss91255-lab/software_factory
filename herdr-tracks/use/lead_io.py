@@ -934,13 +934,13 @@ class LeadIO:
                                                f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
         return None
 
-    def require_current_base(self, n, base, sha, queue=False):
+    def require_current_base(self, n, base, sha, queue=False, *, retry_transient=False):
         reason = "merge queue 未宣告會執行測試，須先同步並重新驗收" if queue else "須先同步並重新驗收"
         path = f"repos/{self.repo}/compare/{quote(base, safe='')}...{sha}"
         try:
             comparison = json.loads(self.gh("api", path))
         except (GhError, ValueError) as exc:
-            if isinstance(exc, GhError) and transient(exc):
+            if retry_transient and isinstance(exc, GhError) and transient(exc):
                 raise
             raise MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}") from exc
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
