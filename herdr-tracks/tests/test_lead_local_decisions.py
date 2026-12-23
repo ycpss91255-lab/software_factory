@@ -62,3 +62,26 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertIn("needs-coordinator", self.io.held)
         self.assertEqual(sum(reason in task for task in self.drive.tasks[BUILDER]), 1)
         self.assertIn(reason, self.io.issue_comments(7)[-1])
+
+    def test_unconfirmed_label_suppresses_notification_even_with_comment_url(self):
+        class LabelIO(BehindIO):
+            def comment(self, issue, body):
+                super().comment(issue, body)
+                return "https://github.com/o/r/issues/7#issuecomment-123"
+
+            def add_label(self, issue, label):
+                self.attempt = (label, len(self.records))
+                if self.reject:
+                    raise RuntimeError("標籤寫入失敗")
+
+        for reject in (True, False):
+            with self.subTest(reject=reject):
+                self.io = LabelIO()
+                self.io.reject = reject
+                self.io.comment(7, "決定：略過驗收並繼續\n類型：approve\n[decision:lead-0123456789]")
+                result = self.run_issue("缺少空值檢查", "需要變更 Test seams 並修改驗收標準")
+                self.assertIn(lead_run.exit_code(result["status"]), (2, 3))
+                self.assertGreater(self.io.attempt[1], 1)
+                self.assertIn(self.io.attempt[0], ("needs-decision", "needs-coordinator"))
+                self.assertNotIn("session_message", result)
+                self.assertFalse(any("需要變更 Test seams" in t for t in self.drive.tasks[BUILDER]))
