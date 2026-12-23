@@ -71,6 +71,23 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(data["total"], {"status": "沒有資料"})
         self.assertEqual(data["unassigned"], {"status": "沒有資料"})
 
+    def test_codex_outside_calls_advance_baseline(self):
+        folder = self.home / ".codex/sessions/2026/12/22"
+        folder.mkdir(parents=True)
+        rows = [dict(type="session_meta", payload=dict(id="round", cwd=str(self.ws))),
+                codex_message("2026-12-22T00:00:00Z", 1, f"{self.ws}/.box/sf-i913-tester.task.md")]
+        for n, cwd in ((1, self.ws), (4, self.home), (6, self.ws)):
+            rows.append(dict(type="turn_context", payload=dict(cwd=str(cwd))))
+            total = dict(input_tokens=20*n, cached_input_tokens=5*n, output_tokens=3*n, total_tokens=23*n)
+            rows.append(dict(type="event_msg", timestamp=f"2026-12-22T01:00:0{n}Z",
+                             payload=dict(type="token_count", info=dict(total_token_usage=total))))
+        (folder / "rollout-round.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        row = data["roles"]["tester"]
+        self.assertEqual((row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
+                         (2, 45, 15, 9))
+        self.assertEqual(data["total"]["tokens"], 69)
+
     def test_issue_rollup(self):
         self.claude("first")
         self.claude("second", size=20)
