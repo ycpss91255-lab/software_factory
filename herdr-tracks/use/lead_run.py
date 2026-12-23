@@ -15,6 +15,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
+import fcntl
 import functools
 import hashlib
 import json
@@ -1512,6 +1513,13 @@ class Runner:
             self.ctx["cap"] = cap
 
     def verify(self, issue):
+        while True:
+            try:
+                return self._verify(issue)
+            except lead_io.StaleBaseError as stale:
+                self.io.update_branch(stale, self.ctx["head"])
+
+    def _verify(self, issue):
         try:
             if self.ctx["blocker"]:
                 return self._held()
@@ -1712,7 +1720,40 @@ class Runner:
             raise DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）") from e
         return full_suite.latest(rows, head, account) or {}
 
+    def release_final(self):
+        lock = self.ctx.pop("final_lock", None)
+        if lock:
+            lock.close()
+
+    def _acquire_final(self):
+        if "final_lock" in self.ctx:
+            return
+        key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
+        lock = open(Path(self.box, f"final-{key}.lock"), "a+")
+        self.ctx["final_lock"] = lock
+        waiting = None
+        try:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    lock.seek(0)
+                    owner = lock.read().strip()
+                    if owner and owner != waiting:
+                        waiting = owner
+                        round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner))
+                    time.sleep(0.2)
+            lock.truncate(0)
+            lock.write(str(self.ctx["pr"]))
+            lock.flush()
+        finally:
+            round_restart.update_state(self.box, self.n, waiting_for_pr=None)
+
     def _final_review(self, step, rnd, results, o, head):
+        if head and hasattr(self.io, "require_current_base"):
+            self._acquire_final()
+            self.io.require_current_base(self.ctx["pr"], self.base, head)
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
@@ -2312,6 +2353,7 @@ class Runner:
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
+        io.release_final = self.release_final
         return io
 
 

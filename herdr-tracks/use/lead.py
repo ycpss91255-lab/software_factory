@@ -214,6 +214,13 @@ def merge_base_feedback(err, command=None):
 
 
 def run_issue(issue, io, max_failures=MAX_FAILURES):
+    try:
+        return _run_issue(issue, io, max_failures)
+    finally:
+        _hook(io, "release_final", None)
+
+
+def _run_issue(issue, io, max_failures):
     rs = _hook(io, "resume_state", {"stage": "start"}, issue) or {"stage": "start"}
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
@@ -226,8 +233,20 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     recorded = False
     stale_head = None
     while True:
-        res = io.verify(issue)
+        try:
+            res = io.verify(issue)
+        except lead_io.MergeConflictError as exc:
+            _hook(io, "release_final", None)
+            feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
+            if syncs >= max_failures:
+                _hook(io, "record_cap", None, feedback, True)
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback})
+            getattr(io, "sync_base", io.fix)(issue, feedback)
+            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            continue
         act = judge(res, failures, max_failures)
+        if act["action"] != "merge":
+            _hook(io, "release_final", None)
         if "cap_feedback" in act:
             _hook(io, "record_cap", None, act["cap_feedback"])
         if act["action"] == "return":
@@ -251,6 +270,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 recorded = True
             m = io.merge(issue, act["binding"]) if act.get("binding") else io.merge(issue)
         except lead_io.StaleVerificationError as e:
+            _hook(io, "release_final", None)
             failures += 1
             if failures >= max_failures:
                 act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
@@ -258,6 +278,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 break
             continue
         except lead_io.MergeConflictError as e:
+            _hook(io, "release_final", None)
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
             feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
@@ -279,6 +300,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 raise
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
             break
+        _hook(io, "release_final", None)
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))

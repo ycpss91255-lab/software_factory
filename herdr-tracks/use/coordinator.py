@@ -731,6 +731,7 @@ def run_decide(a, io=None):
 
 
 def watch_all(a, run, now, git, forge, readers):
+    import round_restart
     import stuck
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
@@ -757,6 +758,8 @@ def watch_all(a, run, now, git, forge, readers):
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
+            elif box and round_restart.read_state(box, n).get("waiting_for_pr"):
+                row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                 table.check_stuck(n, obs, ts, limits)
