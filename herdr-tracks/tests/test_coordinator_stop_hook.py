@@ -292,6 +292,17 @@ echo probe_ok=1
             with self.subTest(text=text):
                 self.assertEqual(self.discuss(("user", text))[0], "")
 
+    def test_message_during_tool_use_keeps_the_earlier_request(self):
+        self.empty_queue()
+        out, _ = self.discuss(
+            ("user", "請把匯出功能排到第一優先"),
+            ("assistant", [{"type": "text", "text": "我先看目前的排序"},
+                           {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]),
+            ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "ok"}]),
+            ("user", "檔案在 docs 目錄"))
+        self.assertTrue(out, "缺少討論記錄提醒")
+        self.assertRegex(json.loads(out)["reason"], "要求|優先")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
