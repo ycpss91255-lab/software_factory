@@ -421,7 +421,7 @@ def _review_blockers(items, escalation):
     blockers = []
     for source, text in _redacted(items):
         if evidence.GUESS.search(text):
-            text = "（轉述，未驗證）" + text
+            text = "（轉述，未驗證）" + text.replace("\n", "\n  ")
         item = f"{text}（{url}）"
         errors = problems(text)
         if errors:
