@@ -74,8 +74,7 @@ def _tw_inplace(prog, args):
 
 def _tw_segment(pol, seg, ctx, cwd):
     plain = policy._TOKEN_SUBST.sub("<tok>", seg)
-    m = policy._ASSIGN.match(plain)
-    body = plain[m.end():] if m else plain
+    _, body = policy._assignments(plain)
     cd = re.match(r"^cd\s+(\S+)$", body)
     if cd:
         paths = uncovered._resolve(cd.group(1).strip("'\""), cwd)
