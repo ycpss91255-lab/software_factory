@@ -82,6 +82,20 @@ class QueryScreens(MergeScreens):
 
 
 class QueryRetryTest(ApprovalCase):
+    def recovered(self, failures):
+        self.screen.failures = failures.copy()
+        self.completed(self.tmp)
+        expected = [op for op, count in failures.items() for _ in range(count)]
+        self.assertEqual(self.screen.failed, expected)
+        self.assertEqual(self.screen.waits, [60] * len(expected))
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertTrue(self.screen.cleanup)
+
+    def test_compare_recovers(self):
+        self.recovered({"compare": 1})
+
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.screen = QueryScreens()
