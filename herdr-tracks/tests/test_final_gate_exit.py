@@ -1,5 +1,8 @@
 import multiprocessing
+from pathlib import Path
+import re
 import sys
+import time
 import unittest
 
 import _paths
@@ -64,3 +67,26 @@ class ExitTest(unittest.TestCase):
         self.finish(first)
         self.assertEqual(self.receive(second), "final")
         self.finish(second)
+
+    def test_watch_detects_stall_after_waiter_is_killed(self):
+        _, first = self.start(8)
+        self.assertEqual(self.receive(first), "final")
+        waiter, second = self.start(7)
+        state = Path(self.ws, ".box/lead-7.state.json")
+        deadline = time.monotonic() + 30
+        while not re.search(r"\b13\b", state.read_text()):
+            self.assertLess(time.monotonic(), deadline, "狀態沒有顯示等待的 PR")
+            time.sleep(0.05)
+        self.assertFalse(second.poll(), "前一個 PR 把關中就已派工")
+        monitor = queue.watch.WatchTest()
+        monitor.ws, monitor.report = self.ws, None
+        monitor.state = str(Path(self.ws, "state.json"))
+        queue.watch.running().save(monitor.state)
+        monitor.herdr = queue.watch.FakeHerdr({"i7-claude-lead": queue.watch.WORK})
+        monitor.poll(100)
+        self.assertNotIn("#7 疑似卡住", monitor.poll(3700))
+        waiter.kill()
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive())
+        monitor.poll(3701)
+        self.assertIn("#7 疑似卡住", monitor.poll(7400))
