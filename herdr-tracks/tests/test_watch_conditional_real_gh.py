@@ -209,6 +209,24 @@ class RealGhWatch(unittest.TestCase):
         self.assertNotRegex(out, STALE)
         self.assert_not_read(8, 9)
 
+    def test_failed_issue_read_does_not_block_other_reports(self):
+        self.track(7, 8)
+        self.track(9, stamp=OLDER)
+        self.poll()
+        blocked = self.comment(7, NEW)
+        self.change(7, NEW, '"second"', labels=LABEL)
+        reported = self.comment(8, NEW)
+        self.change(8, NEW, '"second"', labels=LABEL)
+        self.remote.update(fail=r"(issue view |issues/)7\b", error="gh: Not Found (HTTP 404)")
+        out = self.poll(130)
+        self.assertIn("#8 需要決定 " + reported, out)
+        self.assertNotIn("#7 需要決定", out)
+        self.assertRegex(out, STALE)
+        del self.remote["fail"]
+        out = self.poll(160)
+        self.assertIn("#7 需要決定 " + blocked, out)
+        self.assert_not_read(8, 9)
+
     def test_rate_limit_does_not_delay_stuck_detection(self):
         self.track(7)
         self.poll()
