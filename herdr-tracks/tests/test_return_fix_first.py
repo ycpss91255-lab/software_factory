@@ -63,6 +63,17 @@ class ReturnFixFirstTest(unittest.TestCase):
             self.assertRegex(self.order[-1], "review-|tester")
         self.assertEqual(self.roles, ["test_writer", "test_writer", "builder"])
 
+    def test_head_changed_after_return_before_resume_skips_fix(self):
+        self.decide("return")
+        self.io.head = "c" * 40
+        try:
+            result = self.resume()
+        except Interrupted:
+            self.assertEqual(self.order[:-1], [])
+            self.assertRegex(self.order[-1], "review-|tester")
+        else:
+            self.fail(f"續跑未直接審查，派工 {self.order}，狀態 {result['status']}")
+
     def test_interrupted_fix_resumes_at_builder_once(self):
         self.decide("return")
         with self.assertRaises(Interrupted):
