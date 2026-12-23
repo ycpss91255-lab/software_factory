@@ -64,6 +64,14 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertTrue(any("上層：#42" in row["body"] for row in io.records), result)
         self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
 
+    def test_nonstandard_parent_stops_before_research(self):
+        for listed in ("- 上層 #41\n  或 #42", "- 上層 #41\n\t或 #42", "- 上層 #41｜或改為：#42"):
+            with self.subTest(listed=listed):
+                result, drive, io = verify(GOOD_ISSUE.replace("- 上層：#1", listed), ROOT + EXAMPLE)
+                self.assertEqual(names(drive), [])
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+
     def test_research_task_forbids_nested_headings(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
         task = next(items[0] for name, items in drive.tasks.items() if "research" in name)
