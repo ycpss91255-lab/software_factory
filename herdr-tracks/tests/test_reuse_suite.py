@@ -14,6 +14,49 @@ FAILURE = "full-suite 失敗 (exit 1)"
 BUG = "parse() 未檢查空字串"
 
 
+class ReturnedPatchTest(unittest.TestCase):
+    def second_review(self, final=False, changed=False):
+        from test_review_writer_rounds import BUILD, DONE, Flow, problem
+
+        fixes = dict(verdict="fixes", summary=BUG, fixes=[dict(issue=BUG, needs_decision="none")])
+        flow = Flow([DONE], reviews=[] if final else [[problem(BUG, needs_decision="none")]] * 2,
+                    finals=[fixes, fixes] if final else [])
+        runner, _, _ = make(flow.tmp, drive=flow.drive, resolved=TWO, io=flow.io,
+                            patch_id_fn=lambda: flow.head if changed else "72d530d0613f")
+        runner.bind(flow.io)
+        flow.runner = runner
+        first = runner.verify(7)
+        self.assertEqual(first.get("review"), "return", first)
+        self.assertIn(BUG, first["feedback"])
+        self.assertEqual(flow.fix(first, "b"), [BUILD])
+        before = len(called(flow))
+        io = LeadIO([])
+        io.verify = runner.verify
+        io.local_fix = runner.local_fix
+        code = lead_run.exit_code(lead.run_issue(7, io, max_failures=0)["status"])
+        return called(flow)[before:], code, io.log, "\n".join(io.comments)
+
+    def assert_reused(self, final):
+        names, _, log, feedback = self.second_review(final)
+        self.assertEqual(names, [])
+        self.assertEqual(len([x for x in log if x[0] == "fix" and BUG in x[1]]), 1, feedback)
+        self.assertNotIn("merge", log)
+
+    def test_reused_finding_is_not_a_second_return(self):
+        self.assert_reused(False)
+
+    def test_reused_final_fix_is_not_a_second_return(self):
+        self.assert_reused(True)
+
+    def test_fresh_review_repeating_finding_still_escalates(self):
+        names, code, log, feedback = self.second_review(changed=True)
+        self.assertTrue(any("review-spec" in name for name in names))
+        self.assertEqual(code, 2)
+        self.assertFalse(any(x[0] == "fix" for x in log))
+        self.assertIn("同一問題第二次審查退回", feedback)
+
+
+
 class ReuseSuiteTest(unittest.TestCase):
     def sync(self, fixes):
         first = dict(verdict="fixes", summary="需修正", fixes=fixes) if fixes else FINAL_PASS
