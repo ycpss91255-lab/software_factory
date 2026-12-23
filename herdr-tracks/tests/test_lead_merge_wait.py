@@ -25,7 +25,7 @@ class MergeScreens(JudgmentScreens):
         return super().drive(argv)
 
     def gh(self, args, env):
-        if args[:2] == ["api", "graphql"]:
+        if args[:2] == ["api", "graphql"] and "mergeable" in args[3]:
             pr = dict(state="MERGED" if self.merged else "OPEN", mergeable="MERGEABLE")
             return json.dumps(dict(data=dict(repository=dict(pullRequest=pr))))
         if args[0] == "api" and "/compare/" in args[1]:
