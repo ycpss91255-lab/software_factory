@@ -20,8 +20,7 @@ class DirectoryConfig(WsCase):
         paths = ["script/test/", "tools/tests/"]
         rc, result = self.check_config(paths)
         self.assertEqual(rc, 0, result)
-        for path in paths:
-            self.assertIn(path, json.dumps(result))
+        self.assertEqual(result["not_tests"], paths)
 
     def test_rejects_invalid_directories(self):
         for value in ("script/test/", [1], [""], ["."], ["./"], ["/test/"], ["script/test"],

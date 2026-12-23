@@ -1,6 +1,9 @@
+import json
+import unittest
 from pathlib import Path
 
 import _paths  # noqa: F401
+import test_commit_tdd as tdd
 from test_commit_red_lock import LogRun, RED_MSG, log_entry
 from test_commit_roles import BLD, BLD_EMAIL, NOENV, TW, TW_EMAIL, RoleBase
 from test_commit_tdd import GREEN
@@ -20,9 +23,6 @@ class DeclaredDirectory(RoleBase):
         super().setUp()
         with open(self.cfg, "a", encoding="utf-8") as stream:
             stream.write('[test]\nnot_tests = ["script/test/"]\n')
-        script = Path(self.wt, SCRIPT)
-        script.parent.mkdir(parents=True)
-        script.touch()
 
     def test_writer_cannot_include_runner_in_red(self):
         self.role_record("test_writer", TW, TW_EMAIL)
@@ -33,14 +33,8 @@ class DeclaredDirectory(RoleBase):
     def test_builder_exception_is_limited_to_unlocked_scripts(self):
         self.role_record("builder", BLD, BLD_EMAIL)
         self.write(self.msg, GREEN)
-        link = Path(self.wt, "script/test/link.sh")
-        target = Path(self.wt, "tests/unit.sh")
-        target.parent.mkdir(exist_ok=True)
-        target.touch()
-        link.symlink_to(target)
         for names, locked in (
             ((SCRIPT,), True),
-            (("script/test/link.sh",), False),
             (("Script/test/test.sh",), False),
             (("tests/unit.sh", SCRIPT), False),
             *((("script/test/" + name,), False) for name in ("test_a.py", "a_test.py", "a.bats")),
@@ -53,3 +47,36 @@ class DeclaredDirectory(RoleBase):
         run = ExistingFiles(self.ws, (SCRIPT,))
         rc, out, err = self.run_main(run, environ=NOENV)
         self.assertEqual(rc, 0, out + err)
+
+
+class BuilderGit(unittest.TestCase):
+    git = tdd.RealGitTest.git
+    commit = tdd.RealGitTest.commit
+
+    def setUp(self):
+        tdd.RealGitTest.setUp(self)
+        self.cfg = Path(self.ws, "cfg.toml")
+        self.cfg.write_text(f'[forge.accounts]\nbuilder = "{BLD}"\n[test]\nnot_tests = ["script/test/"]\n',
+                            encoding="utf-8")
+        RoleBase.role_record(self, "builder", BLD, BLD_EMAIL, str(self.cfg))
+        Path(self.wt, "script/test").mkdir(parents=True)
+
+    def baseline(self):
+        self.git(self.wt, "add", ".")
+        self.git(self.wt, "commit", "-qm", "baseline")
+        self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
+
+    def test_rejects_test_modified_through_link(self):
+        target = Path(self.wt, "test/a.py")
+        target.parent.mkdir()
+        target.touch()
+        link = Path(self.wt, "script/test/link")
+        link.symlink_to("../../test/a.py")
+        self.baseline()
+        link.write_text("assert False\n", encoding="utf-8")
+        self.git(self.wt, "add", ".")
+        rc, out = self.commit(GREEN, "green.txt")
+        self.assertEqual(rc, 2, out)
+        result = json.loads(out)
+        self.assertEqual(result["status"], "refused")
+        self.assertIn("test/a.py", result["reason"])

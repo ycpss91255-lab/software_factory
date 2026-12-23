@@ -28,7 +28,7 @@ class PathChecks(unittest.TestCase):
         cfg = {"test_writer_accounts": ["writer"], "test": {"not_tests": ["script/test/"]}}
         red = {"sha": "a" * 40, "subject": "test(x): red — 加法（#1）",
                "files": [{"path": "tests/test_calc.py"}]}
-        file = {"path": SCRIPT, "status": "modified", "mode": "100755"}
+        file = {"path": SCRIPT, "status": "modified"}
         green = {"sha": "b" * 40, "subject": "fix(x): 加法（#1）", "files": [file]}
         pr = {"commits": [red, green], "files": [file]}
         with self.subTest(role="builder"):
