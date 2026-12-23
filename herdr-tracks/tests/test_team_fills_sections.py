@@ -80,6 +80,65 @@ class TeamSectionsTest(unittest.TestCase):
             self.assertEqual(result.get("reason"), "coordinator_decision", result)
             self.assertRegex(result["blocker"], "引用|原文|來源|不符|不一致")
 
+    def verify_replies(self, body, *summaries):
+        io = Issue(body, [])
+        drive = chain_drive()
+        drive.on("research", *(ok(dict(status="done", summary=summary, blockers=[], approvals=[]))
+                               for summary in summaries))
+        runner, _, _ = make(_paths.tmpdir(), resolved=TEAM, branch_type="fix", io=io, drive=drive)
+        result = runner.verify(7)
+        researchers = [name for name in names(drive) if "research" in name]
+        return result, drive, io, researchers
+
+    def test_corrected_research_wording_is_posted(self):
+        full = GOOD_ISSUE + ROOT + EXAMPLE
+        output = "```\n$ python3 demo.py\n可能，謝謝\n```\n"
+        cases = (("Root cause", ROOT, ROOT.replace("忽略", "可能忽略"), ROOT + output),
+                 ("最小範例", EXAMPLE, EXAMPLE + "謝謝協助。\n", EXAMPLE),
+                 ("Test seams", SEAM, SEAM.replace("抓得到：A", "抓得到：可能A"), SEAM))
+        for title, section, rejected, corrected in cases:
+            with self.subTest(title=title):
+                word = "謝謝" if title == "最小範例" else "可能"
+                result, drive, io, researchers = self.verify_replies(full.replace(section, ""), rejected, corrected)
+                self.assertEqual(len(researchers), 2, result)
+                self.assertEqual(len(set(researchers)), 1)
+                first, retry = drive.tasks[researchers[0]]
+                feedback = "\n".join(line for line in retry.splitlines() if line not in first.splitlines())
+                self.assertIn(word, feedback)
+                self.assertIn(title, feedback)
+                posted = [row["body"] for row in io.records if f"## {title}" in row["body"]]
+                self.assertEqual(len(posted), 1)
+                self.assertIn(corrected.strip(), posted[0])
+                self.assertNotIn(rejected.strip(), posted[0])
+                self.assertIn("test-writer", names(drive)[2])
+
+    def test_quoted_wording_does_not_exempt_research(self):
+        quotes = (("- [ ] demo 可用", "- 顯示可能", "## 驗收標準\n- [ ] 顯示可能\n\n"),
+                  ("- 上層：#1\n", "- 上層 #1\n- 備註可能，謝謝\n", "## 相關\n- 上層：#1\n- 備註可能，謝謝\n"))
+        for original, quoted, expected in quotes:
+            body = GOOD_ISSUE.replace(original, quoted) + EXAMPLE
+            with self.subTest(quoted=quoted, research="合格"):
+                result, drive, io, researchers = self.verify_replies(body, ROOT)
+                self.assertEqual(len(researchers), 1, result)
+                self.assertTrue(any(expected.strip() in row["body"] and ROOT.strip() in row["body"]
+                                    for row in io.records), result)
+                self.assertIn("test-writer", names(drive)[1])
+            with self.subTest(quoted=quoted, research="不合格"):
+                result, drive, io, researchers = self.verify_replies(body, ROOT.replace("忽略", "可能忽略"))
+                self.assertEqual(len(researchers), 2, result)
+                self.assertEqual(names(drive), researchers)
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision", result)
+                self.assertIn("Root cause", result.get("blocker", ""))
+
+    def test_rejected_comment_stops_with_reason(self):
+        result, drive, io, researchers = self.verify_replies(GOOD_ISSUE + EXAMPLE, ROOT + "- 依據：見上\n")
+        self.assertTrue(researchers)
+        self.assertEqual(names(drive), researchers)
+        self.assertFalse(io.records)
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertIn("根據", result.get("blocker", ""))
+
     def assert_section_bytes(self, io, expected):
         sections = [section.encode() for row in io.records
                     for section in re.split(r"(?m)(?=^#{2,3} )", row["body"])]
