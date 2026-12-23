@@ -57,6 +57,16 @@ class GeneratedDelivery(unittest.TestCase):
         self.assertEqual(len(io.comments), 1, f"交接留言沒有送出：{result}")
         self.assertEqual(body_lint.check_comment(io.comments[0], "handoff"), [])
 
+    def test_escalation_keeps_valid_blocker_when_an_option_is_invalid(self):
+        io = FakeIO([ESCALATIONS["guess_option"]])
+        with contextlib.redirect_stderr(streams.StringIO()) as log:
+            self.assert_delivered(io, lead.run_issue(7, io))
+        blockers = handoff.parse(io.comments[0])["blockers"]
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("要放寬範圍嗎？", blockers[0])
+        self.assertNotIn("可能延後", io.comments[0])
+        self.assertIn("可能延後", log.getvalue())
+
     def test_escalation_handoff_is_posted_whatever_the_reported_text(self):
         for name, reported in ESCALATIONS.items():
             with self.subTest(case=name):
