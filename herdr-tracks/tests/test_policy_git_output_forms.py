@@ -41,6 +41,11 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check(command, DENY, role="reviewer")
         self.check(command, ALLOW, role="builder")
 
+    def test_raw_git_subcommand(self):
+        for verb in ("diff${e}", "log${e}", 'diff"tool"', "-C /w/ws diff${e}"):
+            self.check(f"git {verb} --output=/w/ws/other HEAD", DENY)
+        self.check("git stash show${e} --output=/w/ws/other", DENY, role="builder")
+
     def test_unlisted_writers_are_not_read_only(self):
         for verb in ("annotate", "whatchanged", "reflog", "shortlog", "range-diff",
                      "format-patch", "archive"):
