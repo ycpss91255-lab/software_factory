@@ -22,14 +22,6 @@ def failed_check(reason, findings=(), **fields):
     return finding("spec", findings, checks=[{**first, "pass": False, "reason": reason, **fields}, *rest])
 
 
-def owners(node):
-    if isinstance(node, dict):
-        if "needs_decision" in (node.get("properties") or {}):
-            yield node
-        for child in node.values():
-            yield from owners(child)
-
-
 class NeedsDecisionTest(unittest.TestCase):
     def run_lead(self, *reviews, resolved=CHAIN, builds=(GOOD_BUILD,), finals=(), writers=(WROTE,)):
         self.io = BehindIO()
@@ -133,18 +125,17 @@ class NeedsDecisionTest(unittest.TestCase):
         for key in ("review-spec", "review-standards", "review-final", "test-writer", "builder"):
             yield key, next(n for n in names(self.drive) if key in n)
 
+    def assert_decision_required(self, schema, fields):
+        for node in [schema["properties"][field]["items"] for field in fields] or [schema]:
+            self.assertIn("needs_decision", node["required"])
+            self.assertEqual(set(node["properties"]["needs_decision"]["enum"]), VALUES)
+
     def test_result_format_limits_decision_values(self):
         for key, name in self.dispatched():
             with self.subTest(role=key):
-                schema = self.schemas[name]
-                found = list(owners(schema))
-                self.assertTrue(found)
-                for owner in found:
-                    self.assertEqual(set(owner["properties"]["needs_decision"]["enum"]), VALUES)
-                if key == "review-final":
-                    self.assertTrue(any("needs_decision" in owner["required"] for owner in found))
-                elif key.startswith("review-"):
-                    self.assertIn("needs_decision", schema["properties"]["findings"]["items"]["required"])
+                fields = {"review-spec": ("findings", "checks"), "review-standards": ("findings", "checks"),
+                          "review-final": ("fixes",)}.get(key, ())
+                self.assert_decision_required(self.schemas[name], fields)
 
     def test_task_explains_each_decision_value(self):
         for key, name in self.dispatched():
@@ -163,9 +154,7 @@ class NeedsDecisionTest(unittest.TestCase):
         task = self.drive.tasks[name][0]
         for value in ("needs_decision", *VALUES):
             self.assertRegex(task, rf"(?a:\b{value}\b)")
-        item = self.schemas[name]["properties"]["findings"]["items"]
-        self.assertIn("needs_decision", item["required"])
-        self.assertEqual(set(item["properties"]["needs_decision"]["enum"]), VALUES)
+        self.assert_decision_required(self.schemas[name], ("findings", "checks"))
 
 
 if __name__ == "__main__":
