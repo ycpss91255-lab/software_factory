@@ -69,3 +69,19 @@ class AmbiguousCommandTest(unittest.TestCase):
         for command in COMMANDS[1:]:
             self.check(command, "deny")
             self.check(f"{command} ; git status \\", "deny")
+
+    def check_payloads(self, *templates):
+        for template in templates:
+            for command in COMMANDS:
+                expected = ("uncovered",) if command == COMMANDS[0] else ("uncovered", "deny")
+                self.check(template.replace("PAYLOAD", command), *expected)
+
+    def test_assignment_positions(self):
+        self.check(r"X='$a`b\c' git status", "allow")
+        self.check("X='a'b git status", "uncovered")
+        self.check_payloads(
+            'X=" git log " Y=b PAYLOAD',
+            'git status; X=" git log " PAYLOAD',
+            """sh -c 'X=" git log " PAYLOAD'""",
+            'set -o pipefail; X=" pytest " PAYLOAD | tail -n 1',
+        )
