@@ -160,3 +160,26 @@ class Digest(unittest.TestCase):
         self.assertRegex(" ".join(self.models[0]), r"資料|不可信|untrusted")
         self.assertNotIn("injected", self.leads[0][0])
         self.check_decision("return")
+
+    def test_resolve_retry_recovers(self):
+        self.prepare("not json", self.answer())
+        rc, out, err = self.call("resolve")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.models), 2)
+        self.check_decision("approve")
+
+    def test_resolve_invalid_twice_hands_back(self):
+        self.prepare({"kind": "approve", "text": "少依據"}, self.answer("reject"), self.answer())
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertFalse(self.decisions() or self.leads)
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+
+    def test_resolve_missing_information(self):
+        self.prepare({"kind": "insufficient", "missing": "缺少重現步驟"})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 1)
+        self.assertFalse(self.decisions() or self.leads)
+        notice = out + err + str(self.forge_io.posted)
+        self.assertIn("缺少重現步驟", notice)
+        self.assertIn("coordinator", notice)
