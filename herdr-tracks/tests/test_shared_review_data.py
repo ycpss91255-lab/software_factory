@@ -110,6 +110,20 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(self.tasks()), 0, self.events)
         self.assertNotEqual(result.get("review"), "pass")
 
+    def test_empty_replay_stops_dispatch(self):
+        def empty_replay(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            return (0, "") if "--replay" in argv else (rc, out)
+
+        self.s.r.sh = empty_replay
+        try:
+            result = self.s.r.verify(7)
+        except (lead_run.DriveFailed, lead_run.Waiting):
+            result = {}
+        self.assertIn("replay", self.events)
+        self.assertEqual(len(self.tasks()), 0, self.events)
+        self.assertNotEqual(result.get("review"), "pass")
+
     def test_check_failure_stops_dispatch(self):
         self.failed = "replay"
         result = self.s.r.verify(7)
