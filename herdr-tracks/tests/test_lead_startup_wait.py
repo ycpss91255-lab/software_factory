@@ -69,6 +69,25 @@ class StartupWaitTest(ApprovalCase):
         label = actions.index(("add", "needs-coordinator"))
         self.assertTrue(any(kind == "issue" and "HTTP 503" in body for kind, body in actions[:label]), actions)
 
+    def test_other_recovery_keeps_failing_operation_budget(self):
+        self.prepare({"compare": 1000})
+        run = self.screen.run
+
+        def interrupted(argv, **kw):
+            if argv[:3] == ["gh", "pr", "checks"] and 30 <= len(self.screen.waits) < 35:
+                self.screen.failed.append("pr checks")
+                return subprocess.CompletedProcess(argv, 1, "", "HTTP 503")
+            return run(argv, **kw)
+
+        self.screen.run = interrupted
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 3, result)
+        self.assertEqual(self.screen.failed.count("pr checks"), 5)
+        self.assertGreaterEqual(self.screen.failed.count("compare"), 57)
+        self.assertLessEqual(self.screen.failed.count("compare"), 62)
+        self.assertEqual(self.screen.attempts, 0)
+        self.assertEqual(self.screen.events, [])
+
     def test_first_comment_steps_recover(self):
         steps = [("pr view", "ignore-pr:3", ["--ignore-pr", "3"]),
                  ("issue view", "same-vendor:", []),
