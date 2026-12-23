@@ -94,6 +94,32 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("保留雙向查詢", data)
         self.assertNotIn("移除雙向查詢", data)
 
+    def verify_with_fixture(self, include_case):
+        def changed(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            if "diff" in argv and "--name-only" in argv:
+                return 0, "tests/test_fixture.py\0" + ("tests/test_a.py\0" if include_case else "")
+            if "unittest" in argv:
+                count = 0 if "test_fixture.py" in argv else 1
+                return 0, f"Ran {count} test{'s' if not count else ''} in 0.001s\n\nOK\n"
+            return rc, out
+
+        self.s.r.sh = changed
+        return self.s.r.verify(7)
+
+    def test_zero_case_fixture_does_not_block_other_related_tests(self):
+        result = self.verify_with_fixture(True)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        data = self.packet().read_text()
+        self.assertIn("test_fixture.py", data)
+        self.assertIn("Ran 1 test", data)
+
+    def test_only_zero_case_related_files_stop_dispatch(self):
+        result = self.verify_with_fixture(False)
+        self.assertEqual(self.tasks(), [])
+        self.assertEqual(result["review"], "return")
+
     def test_success_text_cannot_override_failed_related_exit(self):
         def misleading(argv, **kw):
             rc, out = self.command(argv, **kw)
