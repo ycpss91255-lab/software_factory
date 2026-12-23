@@ -35,3 +35,15 @@ class DiscussionRulesTest(unittest.TestCase):
         ):
             with self.subTest(topic=topic):
                 self.assertRegex(rules, topic)
+
+    def test_discussion_rules_cover_reminder_basis_and_once_per_message(self):
+        doc = Path(__file__).resolve().parents[2] / "skills/tdd-workflow/references/decisions.md"
+        sections = re.split(r"(?m)^## ", doc.read_text(encoding="utf-8"))
+        rules = "\n".join(section for section in sections if "討論" in section)
+        for topic in (
+            r"(?:同一則|同則|每則|相同)[^。\n]*(?:一次|不再|不重複|不會再|不會重複)",
+            r"(?:結果|輸出)[^。\n]*(?:網址|URL|連結)|(?:網址|URL|連結)[^。\n]*(?:結果|輸出)",
+            r"origin",
+        ):
+            with self.subTest(topic=topic):
+                self.assertRegex(rules, topic)
