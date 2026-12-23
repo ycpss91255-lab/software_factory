@@ -27,6 +27,12 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_invalid_supplement_stops_before_writer(self):
+        _, drive, _ = verify(GOOD_ISSUE + ROOT, "## 最小範例\n只描述現象，沒有執行證據。")
+        self.assertTrue(drive.calls, "未派研究員")
+        self.assertTrue(all("research" in name for name in names(drive)), names(drive))
+
+
     def test_unreproduced_escalates_after_research(self):
         result, drive, _ = verify(GOOD_ISSUE + ROOT, "無法重現空值錯誤", "blocked_real")
         self.assertEqual(len(drive.calls), 1)
