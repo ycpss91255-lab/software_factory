@@ -2855,9 +2855,13 @@ class Runner:
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             try:
-                folder = issue_dir(self.ws, issue)
-                if folder.exists():
-                    shutil.rmtree(folder)
+                ws = getattr(self, "ws", None)
+                if ws is None and Path(self.box).name == ".box":
+                    ws = Path(self.box).parent
+                if ws is not None:
+                    folder = issue_dir(ws, issue)
+                    if folder.exists():
+                        shutil.rmtree(folder)
             except (OSError, RuntimeError, ValueError) as error:
                 raise lead_io.GhError(f"暫存目錄清理失敗：{error}") from error
             if os.path.exists(self._agents_result()):
