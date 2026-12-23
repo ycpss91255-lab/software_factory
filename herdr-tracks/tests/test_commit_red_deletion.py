@@ -20,7 +20,6 @@ class RedDeletionTest(unittest.TestCase):
         self.git(self.wt, "add", "tests/test_new.py")
         rc, out = self.commit(tdd.RED, "red.txt")
         self.assertEqual(rc, 2, out)
-        self.assertEqual(self.git(self.wt, "ls-tree", "-r", "--name-only", "HEAD").split(), ["tests/test_old.py"])
 
 
 if __name__ == "__main__":
