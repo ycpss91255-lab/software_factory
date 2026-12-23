@@ -165,6 +165,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[:3]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual(reviews[3:], [f"{FINAL}-r2"])
 
+    def test_minor_finding_counts_full_suite_return_as_failure(self):
+        minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
+        _, count, merged = self.run_lead((returned(FAILURE, reasons=["full_suite"]), FINAL_PASS),
+                                         spec=(finding("spec", [minor]), finding("spec")))
+        self.assertEqual((count, merged), (1, True))
+
     def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
         checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
                   *finding("spec")["checks"][1:]]
