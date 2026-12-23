@@ -2,6 +2,10 @@
 
 ## 達上限時比對原因（#852）
 
+提出發現的角色在結果檔逐項填寫 `needs_decision`。審查者與驗收 tester 填在 `findings`、`checks` 各項，最後把關的 `fixes` 每項填 `issue` 與 `needs_decision`。builder 和 test_writer 在結果檔最外層填寫。交接留言的 JSON 欄位維持原格式。
+
+達上限後，程式依輪次保存的分類判定。所有阻擋項目都填 `none` 才能續派，建議不列入。最後把關若只回報完整測試失敗，仍保留這項退回原因。續派後須重新驗收，完整測試仍須通過。
+
 lead 依輪次、失敗閘門及提交內容判定，先把類別與依據留在 issue，再以狀態檔記錄處理過的原因。合併前核對作者和留言。自行貼上 lead 標記不能重置上限。不同的回歸可逐項退修，同一原因再次失敗就上報。不得變更政策、跳過審查、驗收或完整測試。
 
 同步須有新 head 且 patch-id 相同。只有 handoff_schema 失敗時交原角色補件。測試前提交原 test_writer，續派 builder 前須通過 strengthen_tests 的範圍、斷言與重播檢查。重大事項、變更範圍、驗收標準或 Test seams、規則矛盾與跨 issue 衝突依 [停止點表](escalation.md) 上報。
