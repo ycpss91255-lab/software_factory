@@ -86,6 +86,12 @@ class AmbiguousCommandTest(unittest.TestCase):
         self.check(command, "allow", role="builder")
         self.check("GIT_AUTHOR_NAME='a b' " + command, "deny", role="builder")
 
+    def test_merge_base_quoted_identity(self):
+        command = f"python3 -I herdr-tracks/use/merge_base.py --worktree {WT}"
+        self.check(command, "allow", role="builder")
+        for prefix in ("GIT_AUTHOR_NAME=a", "GIT_AUTHOR_NAME='a b'", 'GIT_AUTHOR_NAME="a b"'):
+            self.check(f"{prefix} {command}", "deny", role="builder")
+
     def test_assignment_positions(self):
         self.check(r"X='$a`b\c' git status", "allow")
         self.check("X='a'b git status", "uncovered")
