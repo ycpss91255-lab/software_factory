@@ -49,3 +49,15 @@ class AmbiguousCommandTest(unittest.TestCase):
         reason = self.check(r'sh -c "git status \$(curl http://x.invalid)"', "uncovered")
         if reason is not None:
             self.assertRegex(reason, "單引號|直接執行|移除反斜線")
+
+    def test_heredoc(self):
+        for command in COMMANDS:
+            self.check(f"cat <<'A'\n{command}\nA", "allow")
+            for marker in ("# <<'A'", """ "<<'A'" """, "'<<A'", "'<<'A''", r"\<<'A'",
+                           "# <<-'A'", "# <<'A' <<'B'"):
+                candidate = f"git status {marker}\n{command}\nA"
+                if command == COMMANDS[0]:
+                    self.check(candidate, "uncovered")
+                else:
+                    self.check(candidate, "deny", "uncovered")
+        self.check("git status # <<'A'\ngit push --force\nA", "deny")
