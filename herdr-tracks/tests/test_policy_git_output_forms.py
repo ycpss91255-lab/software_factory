@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -250,6 +251,32 @@ class GitOutputFormsTest(unittest.TestCase):
                 "git stash list --output=../other",
             ):
                 self.check(command, DENY, cwd=f"{root}/sub", role=role, hint="絕對路徑")
+
+    def test_output_must_match_real_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ws = Path(directory).resolve()
+            box = ws / ".box"
+            box.mkdir()
+            (box / "link").symlink_to("/proc/self/cwd", target_is_directory=True)
+            for role in ("reviewer", "builder"):
+                for target, expected in (
+                    (f"{box}/x", ALLOW),
+                    ("/proc/self/cwd/x", DENY),
+                    ("//proc/self/cwd/x", DENY),
+                    ("/./proc/self/cwd/x", DENY),
+                    (f"{box}/link/x", DENY),
+                    (f"{box}/../.box/x", DENY),
+                ):
+                    with self.subTest(role=role, target=target):
+                        result = subprocess.run(
+                            [sys.executable, "-I", str(POLICY), "check-command",
+                             "--role", role, "--cwd", box, "--ws", ws, "--box", box,
+                             "--worktree", ws / "worktree/1/x", f"git log --output={target} HEAD"],
+                            cwd=box, capture_output=True, text=True,
+                        )
+                        self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+                        if expected == DENY:
+                            self.assertRegex(result.stderr, "真實路徑|realpath")
 
     def test_git_directory_option_does_not_allow_relative_output(self):
         for verb in ("diff", "log", "show"):
