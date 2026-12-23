@@ -1559,10 +1559,19 @@ class Runner:
             checklist = re.sub(r"^([ \t]*)(?:[-*+][ \t]+)?(?=\S)", r"\1- [ ] ", criteria, flags=re.M)
             sections.append(f"## 驗收標準\n{checklist}")
         if any("相關" in e for e in problems):
-            parents = set(re.findall(r"上層[：:]\s*#(\d+)", text))
+            parent_label = re.compile(r"上層[ \t]*[：:]?[ \t]*(#\d+(?:[ \t、,，/或和與及]+#\d+)*)")
+            parents = {number for _, _, line, code in body_lint.markdown_blocks(text) if not code
+                       for group in parent_label.findall(line) for number in re.findall(r"#\d+", group)}
             if len(parents) == 1:
                 related = body_lint._section(text, "相關") or ""
-                sections.append(f"## 相關\n- 上層：#{parents.pop()}\n{related}".strip())
+                label = "上層：" + parents.pop()
+                match = next((m for start, end, _, code in body_lint.markdown_blocks(related)
+                              if not code and (m := parent_label.search(related, start, end))), None)
+                if match:
+                    related = related[:match.start()] + label + related[match.end():]
+                else:
+                    related = f"- {label}\n{related}".strip()
+                sections.append(f"## 相關\n{related}")
         titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
         if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
             titles.append("Test seams")
