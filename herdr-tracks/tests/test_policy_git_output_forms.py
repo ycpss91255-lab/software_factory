@@ -73,6 +73,20 @@ class GitOutputFormsTest(unittest.TestCase):
                            role=role, hint="特殊字元|真實路徑")
             self.check("git log --output='/w/ws/.box/ab' HEAD", ALLOW, role=role)
 
+    def test_backslash_in_other_wrapper_forms(self):
+        for role in ("reviewer", "builder"):
+            for command in (
+                r'x=1 sh -c "git log \$x HEAD"',
+                r'/bin/sh -c "git log \$x HEAD"',
+                r'bash -lc "git log \$x HEAD"',
+                r'sh -c "git status && git log \$x HEAD"',
+                r'sh -c "git blame \$x"',
+                r"""sh -c 'sh -c "git log \$x HEAD"'""",
+            ):
+                self.check(command, DENY, role=role, hint="單引號|直接執行")
+            self.check(r"sh -c 'git log --grep=a\.b HEAD'", ALLOW, role=role)
+        self.check(r'sh -c "git stash show \$x"', DENY, role="builder", hint="單引號|直接執行")
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
