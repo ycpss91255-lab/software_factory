@@ -183,3 +183,28 @@ class Digest(unittest.TestCase):
         notice = out + err + str(self.forge_io.posted)
         self.assertIn("缺少重現步驟", notice)
         self.assertIn("coordinator", notice)
+
+    def require_user(self, question, answer):
+        self.forge_io.records[-1]["body"] = f"問題：{question}\n根因：{ROOT}\n依據：{RELATED}"
+        self.prepare(answer)
+        _, out, err = self.call("resolve")
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_called_once_with(7, "needs-decision")
+        notice = out + err + str(self.forge_io.posted)
+        self.assertIn(REPORT, notice)
+        self.assertIn("needs-decision", notice)
+
+    def test_resolve_model_requests_user(self):
+        self.require_user(QUESTION, {"kind": "user", "reason": "需確認需求範圍"})
+
+    def test_resolve_owner_only(self):
+        self.require_user("使用者決定的事項，是否更改驗收範圍？", self.answer())
+
+    def test_resolve_gate_relaxation(self):
+        self.require_user("是否放寬 CI 閘門規則，略過必要測試？", self.answer())
+
+    def test_resolve_security_change(self):
+        self.require_user("是否修改安全設定與憑證權限？", self.answer())
+
+    def test_resolve_major_action(self):
+        self.require_user("是否刪除遠端資源？", self.answer())
