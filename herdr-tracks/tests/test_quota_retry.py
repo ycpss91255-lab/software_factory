@@ -2,6 +2,7 @@ import io
 import json
 import time
 import unittest
+from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 
@@ -12,12 +13,14 @@ from test_lead_run import RESOLVED
 
 
 class QuotaRetryTest(unittest.TestCase):
-    def read_issue(self, reset_in=37):
+    def read_issue(self, reset_in=37, states=None):
         output = io.StringIO()
         attempts, samples, waits, notices = [], [], [], []
         now = int(time.time())
 
         def sleep(seconds):
+            if states is not None:
+                states.append(json.loads(state.read_text()) if state.exists() else {})
             notices.append(output.getvalue())
             waits.append(seconds)
 
@@ -40,6 +43,8 @@ class QuotaRetryTest(unittest.TestCase):
             return 0, json.dumps({"body": "ready", "labels": [], "comments": []})
 
         tmp = _paths.tmpdir()
+        state = Path(tmp, "lead-7.state.json")
+        state.write_text(json.dumps({"issue": 7}))
         client = lead_io.LeadIO("o/r", "lead-acct", run=run, sleep=sleep, clock=lambda: sum(waits))
         runner = lead_run.Runner(client, None, None, None, RESOLVED, 7, "demo", "o/r",
                                  tmp, tmp, tmp, "driver", "workspace")
@@ -47,6 +52,8 @@ class QuotaRetryTest(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(output):
             self.assertEqual(runner.issue_text(7), "ready")
         self.assertEqual(len(attempts), 2)
+        if states is not None:
+            states.append(json.loads(state.read_text()))
         return attempts[1], samples, "".join(notices), now
 
     def test_retry_at_reset(self):
@@ -114,3 +121,10 @@ class QuotaRetryTest(unittest.TestCase):
         for failures in (2, 3):
             with self.subTest(failures=failures):
                 self.assertEqual(self.delay_with_quotas((0, -10), failures=failures), 60 * (failures - 1))
+
+    def test_quota_until_only_during_wait(self):
+        states = []
+        _, _, _, now = self.read_issue(states=states)
+        waiting, resumed = states
+        self.assertEqual(waiting.get("quota_until"), now + 37)
+        self.assertNotIn("quota_until", resumed)
