@@ -53,6 +53,15 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"""{shell} -c 'git log --grep="$x" HEAD'""", ALLOW)
             self.check(f"""{shell} -c "git log --grep='\\$x' HEAD\"""", ALLOW)
 
+
+    def test_additional_output_writers(self):
+        for verb in ("diff-tree", "diff-index", "diff-files", "rev-list", "blame", "stash show"):
+            role = "builder" if verb == "stash show" else "reviewer"
+            self.check(f"git {verb}", ALLOW, role=role)
+            for separator in ("=", " "):
+                self.check(f"git {verb} --output{separator}/w/ws/.herdr-tracks/x", DENY, role=role)
+                self.check(f"git {verb} --output{separator}/w/ws/.box/x", ALLOW, role=role)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
