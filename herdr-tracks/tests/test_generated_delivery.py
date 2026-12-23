@@ -1,0 +1,35 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
+import _paths  # noqa: F401
+import body_lint  # noqa: E402
+import lead  # noqa: E402
+from test_generated_escalations import QUESTION  # noqa: E402
+from test_lead import OK, FakeIO  # noqa: E402
+
+ESCALATIONS = {
+    "plain": {"blocker": "權限不足"},
+    "guess_blocker": {"blocker": "CI 失敗，可能是網路中斷"},
+    "guess_question": {**OK, "decision": {**QUESTION, "question": "測試可能不足，要放寬嗎？"}},
+    "guess_option": {**OK, "decision": {**QUESTION, "options": [{"name": "維持", "impact": "可能延後"}]}},
+    "filler": {"blocker": "權限不足，請隨時補上"},
+    "heading": {"blocker": "權限不足\n## 阻擋\n說明"},
+}
+
+
+class GeneratedDelivery(unittest.TestCase):
+    def assert_delivered(self, io, result):
+        self.assertEqual(len(io.comments), 1, f"交接留言沒有送出：{result}")
+        self.assertEqual(body_lint.check_comment(io.comments[0], "handoff"), [])
+
+    def test_escalation_handoff_is_posted_whatever_the_reported_text(self):
+        for name, reported in ESCALATIONS.items():
+            with self.subTest(case=name):
+                io = FakeIO([reported])
+                self.assert_delivered(io, lead.run_issue(7, io))
+
+
+if __name__ == "__main__":
+    unittest.main()
