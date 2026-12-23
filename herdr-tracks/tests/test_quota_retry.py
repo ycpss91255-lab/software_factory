@@ -109,6 +109,9 @@ class QuotaRetryTest(unittest.TestCase):
         delay = self.delay_with_quotas((0, -10), failures=3, unavailable_rounds=2)
         self.assertEqual(delay, 60 + 120)
 
+    def test_exhausted_buckets_wait_for_future_reset(self):
+        self.assertAlmostEqual(self.delay_with_quotas((0, -10), (0, 37)), 37, delta=2)
+
     def test_past_reset_without_header_retries_immediately(self):
         self.assertAlmostEqual(self.delay_with_quotas((0, -10)), 0, delta=2)
 
