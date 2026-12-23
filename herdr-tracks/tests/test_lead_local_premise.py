@@ -89,7 +89,8 @@ class LocalPremiseTest(unittest.TestCase):
 
     def by_builder(self, weaken=False):
         reasons = ["測試前提缺少暫存目錄", "測試前提未使用實際加法，保留原斷言"]
-        wrong = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[r])) for r in reasons]
+        wrong = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[r], needs_decision="none"))
+                 for r in reasons]
         return self.start([*wrong, ok(GOOD_BUILD)], weaken=weaken), reasons[1]
 
     def test_new_premise_problem_returns_to_test_writer_before_builder(self):
@@ -99,8 +100,8 @@ class LocalPremiseTest(unittest.TestCase):
     def by_reviewer(self, weaken=False):
         reason = "只調整測試前提，改用實際加法，斷言不變"
         first, *rest = SPEC_FAIL["checks"]
-        reviews = (ok(finding("spec", checks=[dict(first, reason="缺少空值檢查"), *rest])),
-                   ok(finding("spec", [problem(reason, role="test_writer")])))
+        reviews = (ok(finding("spec", checks=[dict(first, reason="缺少空值檢查", needs_decision="none"), *rest])),
+                   ok(finding("spec", [problem(reason, role="test_writer", needs_decision="none")])))
         return self.start([ok(GOOD_BUILD)], reviews, weaken), reason
 
     def test_premise_adjustment_at_limit_continues_only_with_unchanged_assertions(self):

@@ -12,7 +12,8 @@ from test_stale_verdict import SPEC_FAIL, SPEC_FAIL2
 
 DECISION = "允許再一輪修正，請寫測試的 tester 先補紅燈，再由 builder 修正邊界。保留原來的驗收條件。"
 BUILDER = "i7-codex-builder"
-CAP_FAIL = finding("spec", checks=[dict(SPEC_FAIL2["checks"][0], reason="新程式碼還有問題，需要變更 Test seams 並修改驗收標準"),
+CAP_FAIL = finding("spec", checks=[dict(SPEC_FAIL2["checks"][0], needs_decision="acceptance",
+                                        reason="新程式碼還有問題，需要變更 Test seams 並修改驗收標準"),
                                    *SPEC_FAIL2["checks"][1:]])
 
 
