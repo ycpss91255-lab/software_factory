@@ -381,6 +381,29 @@ class Digest(unittest.TestCase):
         lead.run_issue(7, source, max_failures=2)
         self.check_routine_return(source.comments[-1])
 
+    def delivered_retry_report(self):
+        import lead
+        import lead_io
+        from test_lead import BAD, FakeIO as LeadIO
+
+        source = LeadIO([dict(BAD, feedback=f"{ROOT}（{RELATED}）")] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        sender = lead_io.LeadIO("o/r", "lead-acct", box=self.root)
+        with patch.object(sender, "issue_comments", return_value=[]), patch.object(
+                sender, "_gh", return_value=(0, REPORT)) as send:
+            sender.comment(7, source.comments[-1])
+        return send.call_args.kwargs["stdin"]
+
+    def test_brief_excludes_outbox_marker(self):
+        self.forge_io.records[-1]["body"] = self.delivered_retry_report()
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(ROOT, str(json.loads(raw)["evidence"]))
+        self.assertNotIn("<!-- outbox:", str(json.loads(raw)))
+
+    def test_resolve_delivered_retry_report(self):
+        self.check_routine_return(self.delivered_retry_report())
+
     def test_resolve_lead_retry_limit(self):
         import lead
         from test_lead import BAD, FakeIO as LeadIO
