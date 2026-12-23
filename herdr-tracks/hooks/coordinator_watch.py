@@ -13,6 +13,12 @@ ANSI_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'", re.S)
 ANSI_ESCAPE = re.compile(r"""\\(?:[abfnrtv\\'"]|[0-7]{1,3}|x[\da-fA-F]{1,2}|u[\da-fA-F]{4}|U[\da-fA-F]{8})""")
 
 
+def next_is_command(head, token):
+    raw = token[0]
+    return (raw in SEPARATORS or (raw == "(" and token[2] == [[]])
+            or (head and raw in ("!", "{", "if", "while", "until", "then", "else", "elif", "do")))
+
+
 class Shell:
     def __init__(self, text):
         self.text = text
@@ -65,6 +71,7 @@ class Shell:
         items = []
         documents = []
         cases = []
+        head = True
         while self.pos < len(self.text):
             ch = self.text[self.pos]
             pattern = cases and cases[-1] == "pattern"
@@ -82,7 +89,6 @@ class Shell:
             match = OPERATORS.match(self.text, self.pos)
             if not match:
                 token = self.word()
-                head = not items or items[-1][0] in SEPARATORS
                 if token[0] == "case" and head and not pattern:
                     cases.append("subject")
                 elif cases and cases[-1] == "subject":
@@ -97,6 +103,7 @@ class Shell:
                     continue
                 if token[0] != "\\\n":
                     items.append(token)
+                    head = next_is_command(head, token)
                 continue
             op = match.group()
             self.pos = match.end()
@@ -105,6 +112,7 @@ class Shell:
             if pattern and op == ")":
                 cases[-1] = "body"
                 items.append((";", ";", []))
+                head = True
                 continue
             if cases and op == ";" and items and items[-1][0] == ";":
                 cases[-1] = "pattern"
@@ -122,6 +130,7 @@ class Shell:
                 items.append((op, "", []))
             else:
                 items.append((op, op, []))
+            head = next_is_command(head, items[-1])
             if op == "\n":
                 for index, delimiter, tabs in documents:
                     pattern = (r"^\t*" if tabs else "^") + re.escape(delimiter) + "$"
@@ -142,26 +151,25 @@ def jobs(tokens):
     head = True
     for token in tokens:
         raw = token[0]
+        at_start = head
+        head = next_is_command(at_start, token)
         if raw == "\n" and job and job[-1][0] in ("|", "|&", "&&", "||"):
             continue
-        if head and raw in ("for", "while", "until", "{", "if", "case"):
+        if at_start and raw in ("for", "while", "until", "{", "if", "case"):
             stack.append((job, raw, {"{": "}", "if": "fi", "case": "esac"}.get(raw, "done")))
             job = []
-            head = raw not in ("for", "case")
             continue
-        if head and stack and raw == stack[-1][2]:
+        if at_start and stack and raw == stack[-1][2]:
             body = job
             job, opener, _ = stack.pop()
             token = ("compound", opener, [body])
-        elif head and stack and raw in ("do", "then", "else", "elif"):
+        elif at_start and stack and raw in ("do", "then", "else", "elif"):
             continue
         elif not stack and raw in (";", "&", "\n"):
             if job:
                 yield job, raw == "&"
             job = []
-            head = True
             continue
-        head = raw in SEPARATORS or (head and raw == "!") or (raw == "(" and token[2] == [[]])
         job.append(token)
     if stack:
         raise ValueError(stack[-1][1])
