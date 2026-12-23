@@ -191,3 +191,13 @@ class QueueTest(unittest.TestCase):
             event = self.receive(second)
         self.assertEqual(event, "final")
         self.assertIn("sync", self.finish(second))
+
+    def test_killed_owner_releases_waiter(self):
+        owner, _, second = self.pair("pass")
+        premature = second.poll(1)
+        owner.kill()
+        owner.join(5)
+        self.assertFalse(owner.is_alive())
+        self.assertEqual(self.receive(second), "final")
+        self.finish(second)
+        self.assertFalse(premature, "持有者被強制結束前已派工")
