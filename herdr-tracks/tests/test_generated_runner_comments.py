@@ -20,7 +20,8 @@ HEAD = "ab" * 20
 
 class GeneratedRunnerComments(unittest.TestCase):
     def test_strengthening_decision_comment(self):
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["要求加強測試"])
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["要求加強測試"],
+                     needs_decision="none")
         drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
         runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=self.io)
         shell = runner.sh

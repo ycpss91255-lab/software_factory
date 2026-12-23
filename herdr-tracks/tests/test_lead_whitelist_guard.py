@@ -23,7 +23,7 @@ class LeadWhitelistGuard(unittest.TestCase):
             Path(extra["policy_file"]).write_text(policy_text, encoding="utf-8")
         io = RecordsIO()
         io.comment = comment or (lambda issue, body: "https://example.test/c/1")
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="",
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none",
                      blockers=["standards-r1 要求以真實路徑取代內部 mock"])
         drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
         runner, drive, _ = make(str(root), drive=drive, resolved=CHAIN, io=io, **extra)

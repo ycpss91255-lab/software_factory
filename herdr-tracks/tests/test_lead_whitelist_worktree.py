@@ -22,7 +22,8 @@ class WorktreeBypass(unittest.TestCase):
         io = RecordsIO()
         comments = []
         io.comment = lambda issue, body: comments.append(body) or "https://example.test/c/1"
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["內部 mock"])
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["內部 mock"],
+                     needs_decision="none")
         drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
         runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=io)
         reports = real_change(self, runner, "valid")
