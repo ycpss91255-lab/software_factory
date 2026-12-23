@@ -105,6 +105,16 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+RESEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "summary": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "approvals": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "summary", "blockers", "approvals"],
+}
 TESTW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -656,6 +666,8 @@ class Runner:
             role_slot = "tester"
         if role_slot:
             argv += ["--role", role_slot]
+        if role == "research":
+            argv.append("--research")
         if instance:
             argv += ["--instance", str(instance)]
         argv += ["--audit-role", self.approval_role(role)]
@@ -987,15 +999,17 @@ class Runner:
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
     def issue_text(self, issue):
-        lead_io.invalidate_issue_if_cached(self.io, issue)
-        body = self.io.issue_body(issue)
         fn = getattr(self.io, "issue_comment_records", None)
+        if not fn:
+            lead_io.invalidate_issue_if_cached(self.io, issue)
+            return self.io.issue_body(issue)
         try:
-            records = list(fn(issue)) if fn else []
+            records = lead_io.recorded_comments(self.io, issue)
         except lead_io.GhError:
             raise
         except Exception:  # noqa: BLE001
             records = []
+        body = self.io.issue_body(issue)
         trusted = self.trusted_authors()
         extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
         supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
@@ -1421,20 +1435,52 @@ class Runner:
     def _resolve_red(self, files):
         cycle = self.ctx.get("writer_cycle", 1)
         st = self.writer_steps(cycle)[0]
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.wt_path, stderr=subprocess.PIPE)
+
+        pending = round_restart.read_state(self.box, self.n).get("pending_red")
+        parents = ""
+        if (Path(self.wt_path) / ".git").exists():
+            try:
+                head, target = git("rev-parse", "HEAD", "MERGE_HEAD").decode().split()
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                self._hold("無法核對紅燈衝突的合併雙親。", "unrecoverable")
+                return False
+            parents = f"HEAD {head}，MERGE_HEAD {target}。"
+            if not pending or pending["parents"] != parents:
+                pending = dict(parents=parents, files=files, retry=False)
+                round_restart.update_state(self.box, self.n, pending_red=pending)
         task = (self._rules() + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
+                f"{parents}"
                 "只解開下列紅燈測試檔，保留雙方測試，不刪除或放寬斷言。用 CLI 內建編輯功能修改後只 git add 這些檔案。"
                 "不執行合併、提交或推送。完成回報 done，red_commits 填空陣列，派工程式會驗證暫存內容。"
                 "無法完成回報 blocked_real 並列原因。\n" + "\n".join(files))
-        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                       self._with_handoff(task, "test", "tester", self.ctx.get("pr")),
-                       TESTW_SCHEMA, instance=st["instance"])
-        if r["status"] != "done":
-            self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
-            return False
+        while True:
+            retry = pending and pending["retry"]
+            request = task + ("\n仍有未解衝突，請重新處理一次。" if retry else "")
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           self._with_handoff(request, "test", "tester", self.ctx.get("pr")),
+                           TESTW_SCHEMA, instance=st["instance"])
+            if r["status"] != "done":
+                self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+                return False
+            try:
+                if not pending or not git("--literal-pathspecs", "ls-files", "-u", "-z", "--", *files):
+                    break
+            except (OSError, subprocess.CalledProcessError):
+                self._hold("無法查詢紅燈測試檔的衝突狀態。", "unrecoverable")
+                return False
+            if retry:
+                self._hold("重派 tester 後紅燈測試檔仍有未解衝突。", "unrecoverable")
+                return False
+            pending["retry"] = True
+            round_restart.update_state(self.box, self.n, pending_red=pending)
         rc, out = self.sh(shlex.split(self.merge_base_command()))
         if rc:
             self._hold("紅燈衝突交接失敗：" + out, "unrecoverable")
             return False
+        round_restart.update_state(self.box, self.n, remove=("pending_red",))
         self.retire_writers(cycle)
         return True
 
@@ -1469,13 +1515,25 @@ class Runner:
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
-        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        state = round_restart.read_state(self.box, self.n)
+        saved = state.get("writer_backup")
         if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
             return
-        r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                       self.build_task(feedback), BUILD_SCHEMA)
-        if r["status"] == "red_conflict" and self.writes_red():
-            if not self._resolve_red(r["blockers"]):
+        pending = state.get("pending_red") if self.writes_red() else None
+        if pending:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "-q", "MERGE_HEAD"],
+                                   cwd=self.wt_path, capture_output=True)
+            if probe.returncode == 1:
+                round_restart.update_state(self.box, self.n, remove=("pending_red",))
+                pending = None
+        files = pending["files"] if pending else None
+        if files is None:
+            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                           self.build_task(feedback), BUILD_SCHEMA)
+            if r["status"] == "red_conflict" and self.writes_red():
+                files = r["blockers"]
+        if files is not None:
+            if not self._resolve_red(files):
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
@@ -1706,6 +1764,118 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
+    def _research_sections(self, text, titles, feedback=""):
+        kind = self.roles["research"]
+        name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
+        task = self._rules() + f"""
+你是 {self.repo} #{self.n} 的 researcher。依 rules.md 先調查 Root cause，附上檔案:行號，
+再實際執行最小範例，以程式碼區塊列出 $ 指令及下一行的實際輸出。提出 Test seams。
+{SEAM_FORMAT_HINT}
+只在結果 summary 提供以下 Markdown 段落（各用 ## 標題）：{'、'.join(titles)}。由 lead 補留言，不自行發布或改檔。
+段落內不得使用 ## 或 ### 子標題，以免複查時把段落拆開。
+無法重現、根因屬於別的 issue 或需要改變範圍時，回報 blocked_real，在 blockers 附原因與證據。
+
+【issue 內文】
+{text}"""
+        if feedback:
+            task += f"\n請修正以下用語後重新提供全部指定段落：{feedback}"
+        return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
+
+    def _complete_sections(self, issue, text, research):
+        kind = "bug" if self.branch.startswith("fix/") else "feature"
+        labels = ["research"] if research else []
+        has_label = getattr(self.io, "has_label", None)
+        if self.lint_applies() and has_label and has_label(issue, "bug"):
+            labels.append("bug")
+
+        def errors(body):
+            problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
+            if self.lint_applies():
+                problems = problems + body_lint.check_issue_submission(body, kind, labels)
+            return problems
+
+        problems = errors(text)
+        if not problems:
+            return None
+        sections = []
+        quoted = []
+        unsupported_list = False
+        for title in ("驗收標準", "相關"):
+            if any(e.startswith((f"{title}需要", f"「{title}」段落是空的")) for e in problems):
+                supplement = lead_io.list_supplement(text, title)
+                if supplement:
+                    quoted.append(title)
+                    sections.append(supplement)
+                else:
+                    unsupported_list = True
+        pending = errors(body_lint.with_supplements(text, sections)) if sections else problems
+        titles = []
+        other = []
+        for problem in pending:
+            for title in body_lint.REPAIR_SECTIONS:
+                if problem == f"缺少「## {title}」段落" or problem.startswith(f"「{title}」須附指令輸出區塊"):
+                    titles.append(title)
+                    break
+            else:
+                if not research and (problem.startswith("Test seams：") or
+                                     problem in ("缺少「## Test seams」段落", "「Test seams」段落是空的")):
+                    if "Test seams" not in titles:
+                        titles.append("Test seams")
+                else:
+                    other.append(problem)
+        missing_section = any(problem.startswith("缺少「## ") for problem in other)
+        if not self.acct.get("researcher") and (missing_section or (not unsupported_list and (titles or not sections))):
+            seam_error = not research and seams.parse_seams(text)[1]
+            hint = SEAM_FORMAT_HINT if seam_error else "請依 issue.md 補段落，以 body_lint.py 檢查。"
+            return {"decision": {"kind": "seam_change" if seam_error else "scope_change",
+                                 "question": f"#{issue} 未設定 researcher，請追加留言補充，或關閉本 issue 後另開。{'；'.join(problems)}。{hint}",
+                                 "options": None, "recommendation": None}}
+        if other:
+            hint = ("請以 ## 段落標題提供非空白內容。驗收標準使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格。"
+                    "相關使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，編號用半形數字。兩段均不可含註解或程式碼圍欄。")
+            return self._stop("；".join(other) + "。" + hint, "coordinator_decision")
+        key = hashlib.sha256(json.dumps([text, titles], ensure_ascii=False).encode()).hexdigest()
+        retry = round_restart.read_state(self.box, self.n).get("research_retry") or {}
+        if retry.get("key") != key:
+            retry = {}
+        while titles:
+            result = self._research_sections(text, titles, retry.get("feedback", ""))
+            if result["status"] != "done":
+                reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
+                return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
+            privacy = body_lint._privacy(result["summary"])
+            if privacy:
+                return self._stop("；".join(privacy), "coordinator_decision")
+            answers = []
+            wording = []
+            for title in titles:
+                body = body_lint._section(result["summary"], title)
+                if body:
+                    wording.extend(lead_io.research_wording(title, body))
+                    answers.append(f"## {title}\n{body}")
+            if not wording:
+                sections.extend(answers)
+                break
+            if retry.get("attempts"):
+                return self._stop("；".join(wording), "coordinator_decision")
+            retry = {"key": key, "feedback": "；".join(wording), "attempts": 1}
+            round_restart.update_state(self.box, self.n, research_retry=retry)
+        supplement = "\n\n".join(sections)
+        remaining = errors(body_lint.with_supplements(text, [supplement]))
+        if remaining:
+            return self._stop("補件仍缺資料：" + "；".join(remaining), "coordinator_decision")
+        opening = f"結論：補充 #{issue} 缺漏段落，待重新檢查。依據：https://github.com/{self.repo}/issues/{issue}"
+        try:
+            lead_io.send_generated(self.io, issue, f"{opening}\n\n{supplement}", source=(text, quoted))
+        except ValueError as exc:
+            return self._stop(str(exc), "coordinator_decision")
+        if retry:
+            round_restart.update_state(self.box, self.n, remove=("research_retry",))
+        remaining = errors(self.issue_text(issue))
+        if remaining:
+            return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
+        return None
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
@@ -1715,25 +1885,9 @@ class Runner:
                 text = self.issue_text(issue)
                 if not text and getattr(self.io, "stale", False):
                     raise Waiting("running", "等待 GitHub 恢復以取得 issue 內文")
-                _, errs = ([], []) if research else seams.parse_seams(text)
-                if errs:
-                    return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
-                                         "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
-                                         "options": None, "recommendation": None}}
-                if self.lint_applies():
-                    kind = "bug" if self.branch.startswith("fix/") else "feature"
-                    labels = ["research"] if research else []
-                    has_label = getattr(self.io, "has_label", None)
-                    if has_label and has_label(issue, "bug"):
-                        labels.append("bug")
-                    errs = body_lint.check_issue_submission(text, kind, labels)
-                if errs:
-                    return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
-                                         "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
-                                         f"或關閉本 issue 後另開（另開前用 python3 -I {_tool('gates/body_lint.py')} issue <內文檔> 檢查）。",
-                                         "options": None, "recommendation": None}}
+                blocked = self._complete_sections(issue, text, research)
+                if blocked:
+                    return blocked
             cap = self.ctx.get("cap")
             if self.writes_red():
                 self.reopen_writers()
