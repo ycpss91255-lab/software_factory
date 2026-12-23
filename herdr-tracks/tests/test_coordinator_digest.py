@@ -116,6 +116,12 @@ class Digest(unittest.TestCase):
         self.assertLess(len(str(data["evidence"])), 6000)
         self.assertIn(PRIOR, str(data["decisions"]))
 
+    def test_brief_limits_long_question(self):
+        self.forge_io.records[-1]["body"] = (
+            f"問題：{QUESTION}" + '補"充' * 4000 + f"\n根因：{ROOT}\n依據：{RELATED}\n相關決定：{MARK}")
+        data = self.brief(True)
+        self.assertIn(PRIOR, str(data["decisions"]))
+
     def test_brief_requires_pending_report(self):
         self.report.update(kind=None, state="running")
         rc, out, err = self.call("brief")
