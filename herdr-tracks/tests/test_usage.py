@@ -53,6 +53,24 @@ class UsageTest(unittest.TestCase):
             self.assertNotIn(value, proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
 
+    def test_coordinator_counts_only_calls_inside_workspace(self):
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        rows = [dict(type="custom-title", customTitle="sf-coordinator", sessionId="moving")]
+        for i, cwd in enumerate((self.home, self.ws, None, self.home, None)):
+            row = dict(type="assistant", sessionId="moving", timestamp=f"2026-12-22T01:00:0{i}Z",
+                       message=dict(id=f"m{i}", usage=dict(input_tokens=10*i, output_tokens=1)))
+            if cwd is not None:
+                row["cwd"] = str(cwd)
+            rows.append(row)
+        rows.insert(3, rows[2])
+        (folder / "moving.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        coordinator = data["coordinator"]
+        self.assertEqual((coordinator.get("calls"), coordinator.get("tokens")), (2, 32))
+        self.assertEqual(data["total"], {"status": "沒有資料"})
+        self.assertEqual(data["unassigned"], {"status": "沒有資料"})
+
     def test_issue_rollup(self):
         self.claude("first")
         self.claude("second", size=20)
