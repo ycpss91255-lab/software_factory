@@ -2,10 +2,8 @@ import json
 import multiprocessing
 from pathlib import Path
 import unittest
-from unittest import mock
 
 import _paths
-import lead_run
 import test_final_gate_queue as queue
 
 
@@ -26,12 +24,7 @@ def worker(ws, n, channel, target, behind, conflict):
         if event in ("final", "builder"):
             channel.recv()
 
-    class TargetRunner(lead_run.Runner):
-        def __init__(self, *args, **kw):
-            super().__init__(*args, **dict(kw, base=target))
-
-    with mock.patch.object(lead_run, "Runner", TargetRunner):
-        code, result = queue.execute(ws, forge, observe)
+    code, result = queue.execute(ws, forge, observe, base=target)
     channel.send((code, result, forge.events))
 
 
@@ -97,12 +90,7 @@ class ReleaseTest(unittest.TestCase):
             if event == "final" and forge.head == "a" * 40:
                 forge.behind = 2
 
-        class SamePatchRunner(lead_run.Runner):
-            def __init__(self, *args, **kw):
-                super().__init__(*args, **dict(kw, patch_id_fn=lambda: "same"))
-
-        with mock.patch.object(lead_run, "Runner", SamePatchRunner):
-            code, result = queue.execute(self.ws, forge, observe)
+        code, result = queue.execute(self.ws, forge, observe, patch_id_fn=lambda: "same")
         self.assertEqual([e for e in forge.events if e.startswith(("suite-", "final-")) or e == "merge"],
                          ["suite-a", "final-a", "suite-c", "final-c", "merge"], result)
         self.assertIn("sync", forge.events)

@@ -76,7 +76,7 @@ class Forge(FakeRun):
         return super().reply(cmd, env)
 
 
-def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS):
+def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None):
     n = forge.issue
     io, _ = mk(forge)
     drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
@@ -102,8 +102,9 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS):
     runner = lead_run.Runner(io, dispatch, lambda *a, **kw: (0, ""),
                              lambda pr: lead_run.fetch_snapshot(io, REPO, pr),
                              TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
-                             "herdr_drive.py", "w1", base="agent", herdr_run=FakeHerdr(),
-                             add="worktree-add.sh", prune="worktree-prune.sh", patch_id_fn=lambda: forge.head)
+                             "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
+                             add="worktree-add.sh", prune="worktree-prune.sh",
+                             patch_id_fn=patch_id_fn or (lambda: forge.head))
     runner.bind(io)
     result = lead.run_issue(n, io, max_failures=1)
     return lead_run.exit_code(result["status"]), result
