@@ -64,6 +64,18 @@ class EscalationFindings(unittest.TestCase):
         self.check_items("final")
         self.assertRegex(self.items[0], "客套|贅字|開場白|禮貌|寒暄")
 
+    def test_invalid_check_keeps_axis_and_id(self):
+        from test_two_stage_review import SPEC_FAIL
+
+        checks = [c if c["pass"] else dict(c, reason="謝謝") for c in SPEC_FAIL]
+        self.capture(two_stage(spec=checks).r)
+        self.assertNotIn("謝謝", self.body)
+        self.assertEqual(len(self.items), 1)
+        for part in (self.items[0], self.prose):
+            self.assertIn("spec", part)
+            self.assertIn("requirements_met", part)
+            self.assertRegex(part, "客套|贅字|開場白|禮貌|寒暄")
+
     def test_quoted_finding_keeps_both_neighbors(self):
         issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
         self.report(*issues)
