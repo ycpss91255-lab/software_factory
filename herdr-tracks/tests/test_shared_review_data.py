@@ -75,3 +75,12 @@ class SharedReviewTest(unittest.TestCase):
         self.assertRegex(data, "提交檢查|commit_lint")
         for task in self.tasks():
             self.assertRegex(task, r"(懷疑|質疑|有疑)[^。\n]*重跑[^。\n]*(原因|理由)")
+
+    def test_check_failure_stops_dispatch(self):
+        self.failed = "replay"
+        result = self.s.r.verify(7)
+        self.assertEqual(len(self.tasks()), 0, self.events)
+        self.assertEqual(result["review"], "return")
+        self.assertIn("unique_check_error", result["feedback"])
+        self.assertTrue(any(b"unique_check_error" in p.read_bytes()
+                            for p in Path(self.s.box).rglob("*") if p.is_file()))
