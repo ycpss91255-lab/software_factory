@@ -195,6 +195,21 @@ class CommitBypassTest(unittest.TestCase):
                 if code == 0:
                     self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
 
+    def test_rejection_shows_a_usable_form_of_each_commit_command(self):
+        scripts = f"python3 -I {self.ws}/.herdr-tracks/app/use"
+        message = self.box / "i7-commit-msg.txt"
+        cases = {
+            f"git -C {self.other} add tests/test_demo.py": r"git add\s+[!-~]",
+            f'{scripts}/commit_tdd.py --worktree "$dir" --message-file {message}':
+                r"commit_tdd\.py\s+(?=.*--worktree[ =][!-~])(?=.*--message-file[ =][!-~])",
+            f'{scripts}/merge_base.py --worktree "$dir"': r"merge_base\.py\s+--worktree[ =][!-~]",
+        }
+        for command, form in cases.items():
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertRegex(result.stderr, form)
+
     def test_unclosed_quote_records_one_rejection(self):
         command = "git add 'tests/test_demo.py"
         result = self.guard("builder", command)
