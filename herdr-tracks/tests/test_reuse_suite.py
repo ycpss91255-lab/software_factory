@@ -56,6 +56,7 @@ class ReuseSuiteTest(unittest.TestCase):
         io = LeadIO([])
         io.verify = runner.verify
         io.merge_guard = runner.merge_guard
+        io.local_fix = runner.local_fix
 
         def merge(issue, binding):
             self.assertEqual(binding["head_sha"], HEAD_B)
@@ -87,6 +88,17 @@ class ReuseSuiteTest(unittest.TestCase):
                 self.assertNotIn("merge", log)
                 self.assertIn(BUG, feedback)
                 self.assertNotIn(FAILURE, feedback)
+
+    def assert_dispatched_once(self, fixes):
+        _, _, log, feedback = self.sync(fixes)
+        sent = [entry[1] for entry in log if entry[0] == "fix"]
+        self.assertEqual(len(sent), 1, feedback)
+        self.assertIn(BUG, sent[0])
+        self.assertNotIn(FAILURE, sent[0])
+        self.assertNotIn("merge", log)
+
+    def test_sync_dispatches_code_finding_marked_none(self):
+        self.assert_dispatched_once([dict(issue=BUG, needs_decision="none")])
 
     def test_sync_preserves_scope_after_suite_failure(self):
         _, code, log, feedback = self.sync([
