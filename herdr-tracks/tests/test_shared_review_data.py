@@ -1,11 +1,14 @@
 import json
+import os
 from pathlib import Path
+import subprocess
 import unittest
 
 import _paths
 import lead_run
 from test_lead_run import GOOD_BODY, make
 from test_red_by_tester_gates import G, R, green, red, snap
+from test_suite_integration import GH
 from test_two_stage_review import TWO, two_stage
 
 
@@ -191,6 +194,60 @@ class SharedReviewTest(unittest.TestCase):
 
     def test_replay_failed_pair_with_passing_summary_stops_dispatch(self):
         self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "：不通過\n"))
+
+    def verify_suite_account(self, login):
+        root = Path(self.s.tmp)
+        log = root / "statuses.json"
+        log.write_text("[]")
+        (root / "account.json").write_text(json.dumps([G, login]))
+        git = f'#!/bin/sh\nif [ "$*" = "rev-parse HEAD" ]; then echo {G}; fi\n'
+        for name, source in (("gh", GH), ("git", git)):
+            tool = root / name
+            tool.write_text(source)
+            tool.chmod(0o755)
+        env = dict(PATH=str(root) + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture-other")
+        config = root / "suite.toml"
+        config.write_text('[forge]\nfull_suite_command = "echo tests=1"\n')
+        env["HERDR_TRACKS_CONFIG"] = str(config)
+        runs = []
+
+        def run(argv, **kw):
+            if not any(str(arg).endswith("full_suite.py") for arg in argv):
+                return self.command(argv, **kw)
+            self.assertIn("--account", argv)
+            self.assertEqual(argv[argv.index("--account") + 1], "fin-acct")
+            Path(self.s.r.wt_path).mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(argv, env=env, capture_output=True, text=True)
+            runs.append(proc)
+            return proc.returncode, proc.stdout + proc.stderr
+
+        self.s.r.sh = run
+        self.s.io.gh = lambda *args: json.dumps([json.loads(log.read_text())]) if any(
+            f"{G}/statuses" in arg for arg in args) else self.forge(*args)
+        result = self.s.r.verify(7)
+        self.assertEqual(len(runs), 1, result)
+        return result, runs[0], json.loads(log.read_text())
+
+    def test_final_account_publishes_suite_before_final_review(self):
+        result, proc, rows = self.verify_suite_account("fin-acct")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([row["state"] for row in rows], ["success", "pending"])
+        self.assertEqual(result["review"], "pass", result)
+        self.assertIn("i7-claude-review-final", self.events)
+
+    def assert_account_rejected(self, login, reason):
+        result, proc, rows = self.verify_suite_account(login)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(reason, proc.stderr)
+        self.assertEqual(rows, [])
+        self.assertEqual(result["review"], "return", result)
+        self.assertNotIn("i7-claude-review-final", self.events)
+
+    def test_missing_account_token_returns_without_status(self):
+        self.assert_account_rejected("", "取不到完整測試帳號的 token")
+
+    def test_wrong_account_login_returns_without_status(self):
+        self.assert_account_rejected("other", "完整測試帳號不符")
 
     def test_failed_green_with_zero_exit_and_passing_summary_stops_dispatch(self):
         self.assert_incomplete_replay_returns(
