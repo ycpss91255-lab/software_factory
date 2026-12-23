@@ -1,4 +1,6 @@
+import hashlib
 import json
+from pathlib import Path
 import os
 import unittest
 
@@ -6,7 +8,7 @@ import _paths  # noqa: F401
 import round_restart as rr  # noqa: E402
 import team_layout as tl  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
-from test_lead_run import GOOD_BUILD, FakeDrive, finding, make, ok  # noqa: E402
+from test_lead_run import GOOD_BUILD, FakeDrive, FakeIO, finding, make, ok  # noqa: E402
 from test_red_by_tester_chain import CHAIN, WROTE  # noqa: E402
 
 WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 的預期值與 issue 不符"]))
@@ -270,6 +272,91 @@ class ReviewPanesTest(Base):
         for key in keys:
             started = self.drive.finished_at_start[r.reviewer_name(AXIS_OF[key], 2)]
             self.assertNotIn(key, started, started)
+
+
+class RetryIO(FakeIO):
+    def issue_comments(self, issue):
+        return []
+
+    def pr_state(self, issue):
+        return None
+
+    def ignored_on_branch(self, issue):
+        return self.ignore_prs if self.branch == "feat/7-demo" else set()
+
+
+class RejectedResultDrive(SlotDrive):
+    def __call__(self, argv):
+        response = super().__call__(argv)
+        name = val(argv, "--name")
+        if not name.endswith("-tester-r2"):
+            return response
+        task = Path(val(argv, "--task-file")).read_text(encoding="utf-8")
+        schema = json.loads(Path(val(argv, "--schema-file")).read_text(encoding="utf-8"))
+        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        path = Path(self.box) / f"{name}.{digest}.result.json"
+        path.write_text("{", encoding="utf-8")
+        old = Path(self.box) / f"{name.removesuffix('-r2')}.0123456789abcdef.result.json"
+        old.write_text(json.dumps(finding("tester")), encoding="utf-8")
+        return 4, json.dumps({"error": "結果檔不是合法 JSON"})
+
+
+class FinishedResultsTest(Base):
+    def retry(self, ignore=False, final=False, drive=SlotDrive):
+        resolved = dict(CHAIN, accounts=dict(CHAIN["accounts"], final_reviewer="fin")) if final else CHAIN
+        self.drive = drive(self.fh, self.box)
+        self.drive.on("review-final", ok(dict(verdict="pass", summary="通過", fixes=[])))
+        r, _, _ = make(self.tmp, drive=self.drive, resolved=resolved, herdr_run=self.fh, io=RetryIO(),
+                       ignore_prs=[12] if ignore else [], clock=lambda: 100.0)
+        self.assertEqual(r.resume_state(7), {"stage": "start"})
+        self.assertEqual(r.branch, "feat/7-demo-r2" if ignore else "feat/7-demo")
+        return r
+
+    def complete(self, final=False):
+        result = self.retry(final=final).verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertTrue(set(REVIEW if final else REVIEW[:3]) <= self.table()["slots"].keys())
+
+    def test_ignore_pr_makes_room_for_second_writer(self):
+        self.complete()
+        before = self.table()["slots"]
+        r = self.retry(ignore=True)
+        self.drive.on("builder", (4, {"error": "停止在下一輪審查前"}))
+        result = r.verify(7)
+        self.assertIn("i7-claude-test-writer-r2", self.drive.finished_at_start, result)
+        slots = self.table()["slots"]
+        self.assertNotIn("tester", slots)
+        for role in ("builder", "lead"):
+            self.assertEqual(slots[role], before[role])
+
+    def test_same_branch_saved_results_marked_once_before_more_writers(self):
+        self.complete(final=True)
+        rr.update_state(self.box, 7, writer_cycle=2)
+        r = self.retry(final=True)
+        self.assertCountEqual(self.table().get("finished", []), REVIEW)
+        self.drive.on("builder", (4, {"error": "停止在下一輪審查前"}))
+        result = r.verify(7)
+        self.assertIn("i7-codex-test-writer-r3", self.drive.finished_at_start, result)
+        self.assertIn("i7-claude-test-writer-r4", self.drive.finished_at_start, result)
+
+    def test_invalid_current_result_and_old_result_leave_tester_unfinished(self):
+        runner = self.retry(drive=RejectedResultDrive)
+        runner.ctx.update(round=1)
+        result = runner.verify(7)
+        self.assertIn("不是合法 JSON", result.get("blocker", ""))
+        self.retry()
+        self.assertIn("tester", self.table()["slots"])
+        self.assertCountEqual(self.table().get("finished", []), ["reviewer-spec", "reviewer-standards"])
+
+    def test_blocked_tester_survives_ignore_pr(self):
+        self.complete()
+        pane = self.table()["slots"]["tester"]
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "blocked"
+        r = self.retry(ignore=True)
+        result = r.verify(7)
+        self.assertIn("tester#3 未建立", result.get("blocker", ""))
+        self.assertEqual(self.table()["slots"]["tester"], pane)
+        self.assertIn("reviewer-spec", self.table().get("finished", []))
 
 
 if __name__ == "__main__":
