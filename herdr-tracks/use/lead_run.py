@@ -2120,8 +2120,9 @@ class Runner:
                                need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
-                if o.get("minor"):
-                    round_restart.record_stage(self.box, self.n, rnd, "minor_findings", True)
+                clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
+                             and not any(r.get("findings") for r in results if r))
+                round_restart.record_stage(self.box, self.n, rnd, "first_stage", {"round": rnd, "clean": clean})
             if o["ok"] and final:
                 suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
                 o = self._final_review(final, rnd, results, o, suite_head)
@@ -2333,13 +2334,21 @@ class Runner:
         return [reason if reason in verified else "defect" for reason in reasons]
 
     @staticmethod
-    def _repeat_final_only(rec):
+    def _first_stage(rec):
+        info = rec.get("stages", {}).get("first_stage")
+        if (isinstance(info, dict) and isinstance(info.get("round"), int)
+                and not isinstance(info.get("round"), bool) and info["round"] >= 1
+                and isinstance(info.get("clean"), bool)):
+            return dict(info)
+        return None
+
+    @classmethod
+    def _repeat_final_only(cls, rec):
         stages = rec.get("stages", {})
         reasons = stages.get("return_reasons")
-        verdict = rec.get("verdict") or {}
+        first = cls._first_stage(rec)
         return (stages.get("code_review") == "pass" and stages.get("final") == "fixes"
-                and not stages.get("minor_findings")
-                and not verdict.get("suggestions") and not verdict.get("pre_existing")
+                and first is not None and first["clean"]
                 and not rec.get("problems") and isinstance(reasons, list) and bool(reasons)
                 and all(reason in ("behind_base", "full_suite") for reason in reasons))
 
@@ -2592,12 +2601,13 @@ class Runner:
             return None
         prev, v = found
         source = round_restart.round_record(state, prev)
+        first_stage = self._first_stage(source)
         review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
         if head and head != source.get("head"):
             if v["review"] == "return":
                 if self.two_stage() and self._repeat_final_only(source):
-                    return self._repeat_final(rnd, prev, v, binding)
+                    return self._repeat_final(rnd, prev, v, binding, first_stage)
                 return None
             while source.get("reused_from") is not None:
                 source = round_restart.round_record(state, source["reused_from"])
@@ -2608,7 +2618,9 @@ class Runner:
                     account = self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT
                 if (cur.get("restarted") or (handoff and handoff.get("head_sha") != head)
                         or not full_suite.passed(self._suite_result(head, account))):
-                    return self._repeat_final(rnd, prev, v, binding)
+                    return self._repeat_final(rnd, prev, v, binding, first_stage)
+        if first_stage is not None:
+            round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
                                      review_items=review_items,
@@ -2623,12 +2635,14 @@ class Runner:
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding, review_items)
 
-    def _repeat_final(self, rnd, prev, v, binding):
+    def _repeat_final(self, rnd, prev, v, binding, first_stage=None):
         vendor = self.final_vendor_problem()
         if vendor:
             return self._stop(vendor, "coordinator_decision")
         rnd, steps = self.start_round(rnd, final_only=True)
         round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
+        if first_stage is not None:
+            round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
         head = self.ctx["head"]
         o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
                  pre_existing=v.get("pre_existing") or [], problems=[])
