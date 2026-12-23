@@ -97,8 +97,15 @@ def _discussion(event, repo):
                 if kind != "text":
                     continue
                 text = block["text"].strip()
-                if (not text or text.startswith(("<system-reminder", "<task-notification", "<teammate-message"))
-                        or report.parse_session_message(text)):
+                if not text:
+                    continue
+                if "origin" in row:
+                    origin = row["origin"]
+                    if not isinstance(origin, dict) or origin.get("kind") != "human":
+                        continue
+                elif (row.get("isCompactSummary") or report.parse_session_message(text)
+                      or text.startswith(("<system-reminder", "<task-notification", "<teammate-message",
+                                          "[Request interrupted by user"))):
                     continue
                 if answered:
                     missing.clear()
