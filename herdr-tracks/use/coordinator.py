@@ -954,9 +954,12 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": str(e)[:300]})
             return 1
         return 0
-    if a.cmd == "pauses":
-        return run_pause(a)
-    if a.cmd in ("pause", "resume"):
+    if a.cmd in ("pause", "resume", "pauses"):
+        if not Path(a.state).parent.is_dir():
+            _emit({"error": "找不到狀態檔所在目錄"})
+            return 1
+        if a.cmd == "pauses":
+            return run_pause(a)
         with queue_lock(a.state):
             return run_pause(a)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
