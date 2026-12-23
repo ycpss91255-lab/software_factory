@@ -721,8 +721,15 @@ class Runner:
         pending_screen = None
         consecutive = 0
         unknown_wait = 0
+        retries = 0
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
+            error = data.get("error") or ""
+            if rc == 4 and retries < 2 and (data.get("code") == "agent_pane_busy"
+                                           or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
+                retries += 1
+                time.sleep(retries)
+                continue
             if rc != 3:
                 break
             scr = data.get("screen", "")
@@ -1048,6 +1055,9 @@ class Runner:
     def resume_decision(self):
         if not decisions.resume_due(self._comment_records(), self.trusted_authors()):
             return []
+        return self.clear_escalation()
+
+    def clear_escalation(self):
         removed = []
         try:
             held = list(self.io.labels(self.n))
@@ -1485,6 +1495,8 @@ class Runner:
             pending["retry"] = True
             round_restart.update_state(self.box, self.n, pending_red=pending)
         rc, out = self.sh(shlex.split(self.merge_base_command()))
+        if rc and pending and self._stale_merge(out):
+            return "stale"
         if rc:
             self._hold("紅燈衝突交接失敗：" + out, "unrecoverable")
             return False
@@ -1521,9 +1533,17 @@ class Runner:
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
         self._builder(f"核對依據 PR HEAD {head}。" + feedback)
 
-    def _builder(self, feedback=None):
+    def _stale_merge(self, error):
+        return f"進行中的 merge（MERGE_HEAD）不是 origin/{self.base} 的目前版本" in error
+
+    def _builder(self, feedback=None, retried=False):
         self.ensure_worktree()
         state = round_restart.read_state(self.box, self.n)
+        if state.get("premise_pending"):
+            if not self._verified_strengthening():
+                self._hold("測試前提變更未通過斷言、範圍與重播檢查", "coordinator_decision")
+                return
+            round_restart.update_state(self.box, self.n, remove=("premise_pending",))
         saved = state.get("writer_backup")
         if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
             return
@@ -1541,12 +1561,21 @@ class Runner:
             if r["status"] == "red_conflict" and self.writes_red():
                 files = r["blockers"]
         if files is not None:
-            if not self._resolve_red(files):
+            resolved = self._resolve_red(files)
+            if resolved == "stale":
+                if not retried and self.sh(["git", "-C", self.wt_path, "merge", "--abort"])[0] == 0:
+                    round_restart.update_state(self.box, self.n, remove=("pending_red",))
+                    return self._builder("目標已更新，重新執行 " + self.merge_base_command(), retried=True)
+                self._hold("合併目標再次更新或無法還原過期合併", "coordinator_decision")
+                return
+            if not resolved:
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
             r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                            self.build_task(resume), BUILD_SCHEMA)
+            if not retried and r["status"] == "blocked_real" and self._stale_merge("；".join(r["blockers"])):
+                return self._builder("目標已更新，還原過期的合併後重新執行 " + self.merge_base_command(), retried=True)
         if r["status"] == "tests_wrong" and self.writes_red():
             self._tests_wrong(r, feedback)
             return
@@ -1602,7 +1631,8 @@ class Runner:
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
             return
-        if strikes >= 2:
+        if strikes >= 2 and not (why != state.get("writer_feedback") and "測試前提" in why
+                                 and self._local_decision("測試前提", why, [why])):
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
             previous = state.get("writer_feedback")
@@ -1657,6 +1687,51 @@ class Runner:
 
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
+
+    def _local_decision(self, category, feedback, reasons):
+        if not reasons or re.search(
+            r"範圍|需求變更|變更需求|驗收標準|驗收條件|test\s*seams?|規則|政策|權限|跨\s*issue|"
+            r"不可逆|無法還原|預設分支|刪除遠端|repo 設定|其他 repo|花費|憑證|工作區外|弱化|放寬斷言",
+            feedback, re.I
+        ):
+            return False
+        state = round_restart.read_state(self.box, self.n)
+        used = state.get("local_causes", [])
+        keys = sorted({"".join(reason.split()).casefold() for reason in reasons})
+        if not all(keys) or set(keys).intersection(used):
+            return False
+        body = (f"結論：由 lead 退回處理，完成後重新驗收。\n\n類別：{category}\n"
+                f"依據：{self.issue_link()}\n{feedback}")
+        digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+        try:
+            record = f"{body}\n\n[decision:lead-{digest}]"
+            if not lead_io.send_generated(self.io, self.n, record):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        round_restart.update_state(self.box, self.n, local_causes=used + keys,
+                                   local_records=state.get("local_records", []) + [record],
+                                   premise_pending=category == "測試前提")
+        return True
+
+    def local_fix(self, feedback, sync=False):
+        state = round_restart.read_state(self.box, self.n)
+        if sync:
+            pid = self.ctx.get("patch_id")
+            if not pid or state.get("sync_patch") != pid or state.get("sync_head") == self.ctx.get("head"):
+                return False
+            return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", ["分支落後"])
+        if self.ctx.get("gate_redo"):
+            return self._local_decision("交接格式", feedback, ["handoff_schema"])
+        rnd = self.ctx.get("verdict_round")
+        if not rnd:
+            return False
+        rec = round_restart.round_record(state, rnd)
+        writer = rec.get("verdict", {}).get("role") == "test_writer"
+        if writer and ("測試前提" not in feedback or not self.writes_red()):
+            return False
+        return self._local_decision("測試前提" if writer else "審查退回", feedback,
+                                    [item[-1] for item in rec.get("problems", [])])
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
@@ -2273,6 +2348,16 @@ class Runner:
         return "最後把關退回（修正後從第一段審查重跑）：\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1))
 
     def merge_guard(self, issue, binding=None):
+        state = round_restart.read_state(self.box, self.n)
+        if state.get("premise_pending"):
+            return "測試前提尚未完成驗證"
+        if state.get("local_records"):
+            records = {re.sub(r"\s*<!-- outbox:[0-9a-f]+ -->\s*$", "", r["body"])
+                       for r in self._comment_records() if r.get("author") == self.io.gh_user}
+            if not set(state["local_records"]) <= records:
+                return "無法核對 lead 在 issue 留下的決定與依據"
+        if hasattr(self.io, "labels"):
+            self.clear_escalation()
         if self.two_stage():
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
@@ -2765,6 +2850,8 @@ class Runner:
         return {"stage": "verify"}
 
     def sync_base(self, issue, feedback):
+        round_restart.update_state(self.box, self.n, sync_patch=self.ctx.get("patch_id"),
+                                   sync_head=self.ctx.get("head"))
         self.fix(issue, feedback, sync=True)
 
     def fix(self, issue, feedback, sync=False):
@@ -2869,6 +2956,7 @@ class Runner:
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
         io.record_cap = self.record_cap
+        io.local_fix = self.local_fix
         io.remember_return = self.remember_return
         io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
