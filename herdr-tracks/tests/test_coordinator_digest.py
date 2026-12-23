@@ -309,6 +309,25 @@ class Digest(unittest.TestCase):
         _, out, err = self.call("resolve")
         self.assertEqual(len(self.models), 2)
         self.assertFalse(self.decisions() or self.leads)
+
+    def test_gate_only_cap(self):
+        import lead
+        from test_lead import BAD, FakeIO as Source
+
+        source = Source([dict(BAD, review="pass")] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        self.deliver(source)
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        self.prepare({"kind": "return", "items": [1]})
+        rc, out, err = self.call("resolve")
+        with self.subTest(command="brief"):
+            self.assertEqual(json.loads(raw)["cause"], "other")
+        self.assertEqual(len(self.models), 2)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("coordinator", out + err)
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
         self.assertIn("coordinator", out + err + str(self.forge_io.posted))
 
     def test_resolve_report_result_is_not_an_answer(self):
