@@ -339,9 +339,11 @@ def _problem_key(problem):
 def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
-    if not problems:
+    if not problems or current.get("reused_from") is not None:
         return []
     for number, previous in _previous(state, rnd):
+        if previous.get("reused_from") is not None:
+            continue
         if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
             continue
         if (previous.get("fix") or {}).get("done"):
