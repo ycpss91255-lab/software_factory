@@ -323,6 +323,11 @@ class DecideReturnTest(unittest.TestCase):
         for head in ("a" * 40, "c" * 40):
             self.assertIn(f"PR #12 @ {head}", text)
 
+    def test_missing_pr_reports_recorded_target_before_restarting(self):
+        status, text = self.run_after_target_change(None)
+        self.assertEqual((status, self.order), ("dispatched", [BUILDER]))
+        self.assertIn("PR #12 @ " + "a" * 40, text)
+
     def test_changed_head_reports_both_targets(self):
         self.check_mismatch([self.pr()], "PR #12 @ " + self.io.head)
 
