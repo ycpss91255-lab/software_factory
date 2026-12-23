@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,29 @@ class UsageTest(unittest.TestCase):
             data = self.report("--issue", "913", timeout=3)
         except subprocess.TimeoutExpired:
             self.fail("加入一百萬行工作區外紀錄後，CLI 未在 3 秒內回傳彙整表")
+        self.assertEqual(data, expected)
+
+    def test_since_skips_large_session_last_modified_earlier(self):
+        self.claude("inside", issue=913)
+        window = ("--issue", "913", "--since", "2026-12-21T00:00:00Z")
+        expected = self.report(*window, timeout=3)
+        self.assertEqual(expected["roles"]["builder"]["calls"], 1)
+        self.assertEqual(expected["total"]["tokens"], 24)
+        folder = self.home / ".claude/projects/old"
+        folder.mkdir(parents=True)
+        row = dict(type="assistant", sessionId="old", cwd=str(self.ws), timestamp="2026-12-19T01:00:00Z",
+                   message=dict(id="old", usage=dict(input_tokens=10, output_tokens=1)))
+        block = (json.dumps(row) + "\n").encode() * 1000
+        path = folder / "old.jsonl"
+        with path.open("wb") as stream:
+            for _ in range(1000):
+                stream.write(block)
+        modified = datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp()
+        os.utime(path, (modified, modified))
+        try:
+            data = self.report(*window, timeout=3)
+        except subprocess.TimeoutExpired:
+            self.fail("加入最後修改時間早於 --since 的一百萬行紀錄後，CLI 未在 3 秒內回傳彙整表")
         self.assertEqual(data, expected)
 
     def test_escaped_workspace_path_is_counted(self):
