@@ -217,6 +217,10 @@ echo probe_ok=1
         self.assertTrue(out)
         self.assertEqual(json.loads(out)["decision"], "block")
 
+    def test_unlisted_origin_is_not_a_request(self):
+        self.empty_queue()
+        self.assertEqual(self.discuss(("user", "請調整優先順序", {"origin": {"kind": "other"}}))[0], "")
+
     def test_non_user_rows_do_not_hide_a_request(self):
         self.empty_queue()
         for uuid, text, fields in (
