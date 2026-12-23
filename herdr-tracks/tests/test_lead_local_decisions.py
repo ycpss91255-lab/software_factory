@@ -244,6 +244,23 @@ class LocalDecisionTest(unittest.TestCase):
                 self.assert_completed(self.run_issue("缺少空值檢查", reason))
                 self.assertTrue(any(reason in task for task in self.drive.tasks[BUILDER]))
 
+    def test_required_changes_escalate_while_mentions_continue(self):
+        required = ("需要變更範圍", "需要新權限", "規則彼此矛盾", "需要變更驗收標準",
+                    "需要變更 Test seams", "與其他工作有跨 issue 衝突")
+        mentioned = ("迴圈範圍少算最後一筆", "權限不足時沒有顯示錯誤訊息", "排序規則漏掉空字串",
+                     "未符合驗收標準第 2 項，輸出少一欄")
+        for reason in required + mentioned:
+            with self.subTest(reason=reason):
+                self.setUp()
+                result = self.run_issue("缺少空值檢查", reason)
+                fixes = sum(reason in task for task in self.drive.tasks[BUILDER])
+                if reason in required:
+                    self.assert_escalated(result)
+                    self.assertEqual(fixes, 0)
+                else:
+                    self.assert_completed(result)
+                    self.assertEqual(fixes, 1)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
