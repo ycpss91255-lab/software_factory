@@ -1183,9 +1183,11 @@ class Runner:
         if self.writes_red() and cycle > 1:
             body += (f"\n\n寫測試的 tester 已處理第 {cycle} 輪測試，結論見 issue 的交接留言。"
                      "重新讀取分支上的紅燈 commit 後繼續；"
-                     + ("仍認為有誤就再回報 tests_wrong，lead 會先退回寫測試的 tester 一次，第二次才上報。"
+                     "仍有問題請回報 tests_wrong 並依實際情況填 needs_decision。只有新原因且不需決策（none）時，"
+                     "才可交回原 test_writer，通過前提檢查後續派。"
+                     + ("若同一問題持續發生，lead 會先退回寫測試的 tester 一次，第二次才上報。"
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
-                        "仍認為有誤就再回報 tests_wrong，lead 會上報。"))
+                        "若同一原因已處理或需要決策，仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         approval = self.commit_approval("coding", self.roles["coding"])
         task = "\n\n".join(x for x in (self._rules(), approval, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
