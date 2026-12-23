@@ -196,6 +196,7 @@ class LeadIO:
 
     def _run_gh(self, cmd, env, role="lead", **kw):
         deadline = self._clock() + RATE_LIMIT_TIMEOUT
+        retried_expired = False
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             rc, out = self._run(cmd, env, **kw)
             if rc == 0:
@@ -219,10 +220,13 @@ class LeadIO:
             now = time.time()
             if retry:
                 delay = max(1, int(retry[1]))
-            elif reset is not None:
-                delay = reset - now if reset > now else (60 if attempt else 0)
-            else:
+            elif reset is None:
                 delay = 60 * 2 ** attempt
+            elif reset > now:
+                delay = reset - now
+            else:
+                delay = 60 if retried_expired else 0
+                retried_expired = True
             if self._clock() + delay > deadline:
                 break
             if not delay:

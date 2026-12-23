@@ -201,7 +201,9 @@ def read_quota(fetch):
             continue
     if not buckets:
         return {"remaining": None, "reset_at": None, "error": "quota_unavailable"}
-    remaining, reset = min(buckets.values())
+    now = time.time()
+    chosen = min(buckets, key=lambda t: (buckets[t][0], t.timestamp() <= now, t))
+    remaining, reset = buckets[chosen]
     return {"remaining": remaining, "reset_at": reset, "error": None}
 
 
