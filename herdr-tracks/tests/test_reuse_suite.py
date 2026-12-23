@@ -48,6 +48,34 @@ class ReturnedPatchTest(unittest.TestCase):
     def test_reused_final_fix_is_not_a_second_return(self):
         self.assert_reused(True)
 
+    def test_fresh_review_repeats_finding_fixed_in_reused_round(self):
+        from test_review_writer_rounds import BUILD, DONE, Flow, problem
+
+        flow = Flow([DONE], reviews=[[problem(BUG, needs_decision="none")]] * 2)
+        runner, _, _ = make(flow.tmp, drive=flow.drive, resolved=TWO, io=flow.io,
+                            patch_id_fn=lambda: flow.head if flow.head.startswith("c") else "72d530d0613f")
+        runner.bind(flow.io)
+        flow.runner = runner
+        first = runner.verify(7)
+        self.assertEqual(first.get("review"), "return", first)
+        self.assertIn(BUG, first["feedback"])
+        flow.head = "b" * 40
+        before = len(called(flow))
+        reused = runner.verify(7)
+        self.assertEqual(called(flow)[before:], [])
+        self.assertEqual(reused.get("review"), "return", reused)
+        self.assertIn(BUG, reused["feedback"])
+        self.assertEqual(flow.fix(reused, "c"), [BUILD])
+        before = len(called(flow))
+        io = LeadIO([])
+        io.verify = runner.verify
+        io.local_fix = runner.local_fix
+        result = lead.run_issue(7, io, max_failures=0)
+        self.assertTrue(any("review-spec" in name for name in called(flow)[before:]))
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        self.assertFalse(any(entry[0] == "fix" for entry in io.log), io.log)
+        self.assertIn("同一問題第二次審查退回", "\n".join(io.comments))
+
     def test_fresh_review_repeating_finding_still_escalates(self):
         names, code, log, feedback = self.second_review(changed=True)
         self.assertTrue(any("review-spec" in name for name in names))
