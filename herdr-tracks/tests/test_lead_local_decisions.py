@@ -45,3 +45,20 @@ class LocalDecisionTest(unittest.TestCase):
         for role in ("review-spec", "review-standards", "tester"):
             self.assertTrue(any(role in n and self.io.head[:12] in self.drive.tasks[n][-1]
                                 for n in names(self.drive)), role)
+
+    def test_distinct_regressions_receive_separate_documented_fixes(self):
+        reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
+        result = self.run_issue(*reasons)
+        self.assert_completed(result)
+        for reason in reasons[1:]:
+            self.assertTrue(any(reason in task for task in self.drive.tasks[BUILDER]))
+            self.assertTrue(any(reason in body and "依據" in body and "類別" in body
+                                for body in self.io.issue_comments(7)), self.io.records)
+
+    def test_repeated_regression_escalates_only_after_one_local_fix(self):
+        reason = "錯誤訊息漏掉欄位名稱"
+        result = self.run_issue("缺少空值檢查", reason, reason)
+        self.assertEqual(lead_run.exit_code(result["status"]), 2)
+        self.assertIn("needs-coordinator", self.io.held)
+        self.assertEqual(sum(reason in task for task in self.drive.tasks[BUILDER]), 1)
+        self.assertIn(reason, self.io.issue_comments(7)[-1])
