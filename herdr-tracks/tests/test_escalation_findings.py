@@ -9,6 +9,7 @@ import lead_io
 from test_lead_io import FakeRun
 from test_lead_run import GOOD_BUILD, SNAP, FakeDrive, FakeIO, finding, make, ok
 from test_lead_resilience import HOME_PATH
+from test_two_stage_review import two_stage
 
 
 class EscalationFindings(unittest.TestCase):
@@ -27,6 +28,9 @@ class EscalationFindings(unittest.TestCase):
         snap = dict(SNAP, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
                                     "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}])
         runner, _, _ = make(tmp, drive=drive, io=FakeIO(snap=snap))
+        self.capture(runner)
+
+    def capture(self, runner):
         fake = FakeRun()
         fake.on("gh", "issue", "view", out="[]")
         sent = []
@@ -37,7 +41,7 @@ class EscalationFindings(unittest.TestCase):
                 return 0, "https://github.com/o/r/issues/7#issuecomment-1"
             return fake(cmd, env, stdin)
 
-        client = lead_io.LeadIO("o/r", fake.user, run=gh, verifier=runner.verify, box=str(self.record.parent))
+        client = lead_io.LeadIO("o/r", fake.user, run=gh, verifier=runner.verify, box=runner.box)
         lead.run_issue(7, client, max_failures=0)
         self.assertEqual(len(sent), 1)
         self.body = sent[0]
@@ -52,6 +56,13 @@ class EscalationFindings(unittest.TestCase):
             item = matches[0]
             self.assertIn(reason, item)
             self.assertIn(item.removesuffix("（https://github.com/o/r/issues/7）"), self.prose)
+
+    def test_invalid_final_fix_keeps_location(self):
+        final = dict(verdict="fixes", summary="需修正", fixes=["a.py:5：謝謝"])
+        self.capture(two_stage(final=(final,)).r)
+        self.assertNotIn("謝謝", self.body)
+        self.check_items("final")
+        self.assertRegex(self.items[0], "客套|贅字|開場白|禮貌|寒暄")
 
     def test_quoted_finding_keeps_both_neighbors(self):
         issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
