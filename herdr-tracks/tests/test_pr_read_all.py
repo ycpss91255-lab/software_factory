@@ -95,7 +95,9 @@ class CompletePull(unittest.TestCase):
     def test_late_invalid_commit(self):
         pr = Pull()
         pr.messages[pr.ids[102]] = "Merge invalid"
-        self.assertIn(pr.ids[102][:7], pr.gate("commit_messages")["detail"])
+        result = pr.gate("commit_messages")
+        self.assertEqual(result["status"], "fail", result)
+        self.assertIn(pr.ids[102][:7], result["detail"])
 
     def test_late_code_without_red(self):
         pr = Pull()

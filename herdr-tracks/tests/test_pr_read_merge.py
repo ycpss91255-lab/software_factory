@@ -17,4 +17,6 @@ class MergeRecheck(unittest.TestCase):
             with self.subTest(collection=key):
                 pr = base.Pull(3)
                 pr.totals[key] += 8
-                self.assertRegex(self.guard(pr) or "", r"(?<!\d)8(?!\d)")
+                report = self.guard(pr) or ""
+                self.assertIn(key, report)
+                self.assertRegex(report, r"(?<!\d)8(?!\d)")
