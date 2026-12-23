@@ -92,6 +92,16 @@ class StandaloneConflictCheck(DispatchCase):
         self.assertIn(f"{label} @ w7 (p4)", report)
         self.assertNotIn("(p3)", report)
 
+    def test_review_round_labels_match_only_their_own_axis(self):
+        slots = {"reviewer-spec": "p3", "reviewer-final": "p4"}
+        spec, final = "sf-i708-review-spec-r11", "sf-i708-review-final-r11"
+        rc, report = self.check_slots(slots, {"p3": spec, "p4": final})
+        self.assertEqual(rc, 0, report)
+        rc, report = self.check_slots(slots, {"p3": final, "p4": spec})
+        self.assertEqual(rc, 8, report)
+        self.assertIn(f"{final} @ w7 (p3)", report)
+        self.assertIn(f"{spec} @ w7 (p4)", report)
+
     def test_recorded_coordinator_in_another_workspace_is_allowed(self):
         box = str(Path(self.ws, ".box"))
         table, _ = team_layout.load_table(box, 7)
