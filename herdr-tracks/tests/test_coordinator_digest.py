@@ -362,6 +362,12 @@ class Digest(unittest.TestCase):
         self.check_decision("approve")
         self.assertEqual(len(self.models), 1)
 
+    def test_resolve_remove_required_ci_report(self):
+        self.require_user("是否移除合併前必跑的 CI 檢查？", self.answer())
+
+    def test_resolve_remove_required_ci_answer(self):
+        self.require_user(QUESTION, dict(self.answer(), text="移除合併前必跑的 CI 檢查"))
+
     def test_brief_evidence_before_question(self):
         self.forge_io.records[-1]["body"] = f"根因：{ROOT}\n依據：{RELATED}\n問題：{QUESTION}"
         evidence = str(self.brief(False)["evidence"])
