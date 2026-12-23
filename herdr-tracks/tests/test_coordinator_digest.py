@@ -414,6 +414,9 @@ class Digest(unittest.TestCase):
     def test_resolve_security_in_evidence(self):
         self.require_user(f"{QUESTION}\n依據：安全需求要求擴大憑證權限", self.answer())
 
+    def test_resolve_merge_despite_test_failure(self):
+        self.require_user("是否修正 CI，讓測試失敗時仍可合併？", self.answer())
+
     def test_brief_evidence_before_question(self):
         self.forge_io.records[-1]["body"] = f"根因：{ROOT}\n依據：{RELATED}\n問題：{QUESTION}"
         evidence = str(self.brief(False)["evidence"])
