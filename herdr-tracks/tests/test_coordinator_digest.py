@@ -408,6 +408,16 @@ class Digest(unittest.TestCase):
         self.check_stop_is_other({"blocker": "同一問題第二次審查退回，暫停自動修正。",
                                   "reason": "coordinator_decision", "review_items": [["spec", ROOT]]})
 
+    def test_unlisted_gate_failure_is_other(self):
+        from test_lead import BAD
+
+        self.check_stop_is_other(BAD)
+
+    def test_unlisted_review_failure_is_other(self):
+        from test_lead import BAD
+
+        self.check_stop_is_other(dict(BAD, gates_ok=True))
+
     def test_resolve_report_result_is_not_an_answer(self):
         self.forge_io.records[-1]["body"] += "\n" + json.dumps(self.answer(), ensure_ascii=False)
         self.prepare("not json")
