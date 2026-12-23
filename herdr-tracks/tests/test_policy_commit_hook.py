@@ -40,7 +40,8 @@ class CommitHookTest(unittest.TestCase):
                 body = box / "i7-codex-review-spec-r2.0123456789abcdef.comment.md"
                 cases[f"python3 -I {app}/post_review.py --pr 9 --head {'a' * 40} --body-file {body}"] = True
             for command, allowed in cases.items():
-                expected.add((role, command, "approved" if allowed else "rejected"))
+                major = role == "builder" and "worktree/8/other" in command
+                expected.add((role, command, "approved" if allowed else "escalate" if major else "rejected"))
                 with self.subTest(role=role, command=command):
                     payload = dict(hook_event_name="PreToolUse", tool_name="Bash",
                                    cwd=str(wt), tool_input={"command": command})
