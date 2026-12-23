@@ -152,13 +152,13 @@ def _send(herdr, pane, key):
     herdr("pane", "send-keys", pane, key)
 
 
-def _mask(text):
+def _mask(text, *, truncate=True):
     t = herdr_drive.redact(text or "")
     t = _HOME.sub("~", t)
     if report._scan({"x": t}):
         t = "<已遮蔽>"
     t = " ".join(t.split())
-    return t if len(t) <= TARGET_MAX else t[:TARGET_MAX] + "..."
+    return t if not truncate or len(t) <= TARGET_MAX else t[:TARGET_MAX] + "..."
 
 
 def _now():

@@ -257,13 +257,110 @@ def space_denial(command):
     return None
 
 
-def command_policy(command, cwd):
+COMMIT_USAGE = ("請在自己的工作樹使用固定文字指令，只以 && 連接：git add <paths>、"
+                "python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <file>、"
+                "python3 -I <ws>/.herdr-tracks/app/use/merge_base.py --worktree <worktree>")
+COMMIT_SCRIPTS = {"commit_tdd.py", "merge_base.py"}
+
+
+def commit_denial(command, cwd, ctx):
+    segments, separators, _ = policy._scan_seps(_mask_data(command))
+    try:
+        parts = [shlex.split(segment) for segment in segments]
+    except ValueError:
+        return "指令無法解析。提交時" + COMMIT_USAGE
+
+    for segment in segments:
+        tokens = _unwrap(_canon_tokens(segment))
+        while tokens and tokens[0] in SHELL_PREFIXES:
+            tokens = _unwrap(_canon_tokens(shlex.join(tokens[1:])))
+        if not tokens:
+            continue
+        prog = os.path.basename(tokens[0])
+        if prog == "git" and _git_args(tokens[1:])[:1] == ["add"]:
+            break
+        if prog in COMMIT_SCRIPTS:
+            break
+        if re.fullmatch(r"python[\d.]*", prog):
+            script = next((t for t in tokens[1:] if not t.startswith("-")), "")
+            if os.path.basename(script) in COMMIT_SCRIPTS:
+                break
+        if (shell_command(tokens) or prog == "eval" or "$(" in segment or "`" in segment) and re.search(
+                r"\bgit\s+(?:-C\s+\S+\s+)?add\b|\b(?:commit_tdd|merge_base)\.py\b", segment):
+            break
+    else:
+        return None
+
+    if (not ctx.get("worktree") or any(sep != "&&" for sep in separators)
+            or not re.fullmatch(r"""[\w./:=+@,% '"\t&-]+""", command)
+            or any("&" in segment for segment in segments)):
+        return COMMIT_USAGE
+    wt = Path(ctx["worktree"]).resolve()
+    base = Path(cwd)
+    if parts[0][:1] == ["cd"]:
+        cd = parts.pop(0)
+        if len(cd) != 2 or not cd[1] or cd[1].startswith("-") or (base / cd[1]).resolve() != wt:
+            return COMMIT_USAGE
+        base = wt
+    for words in parts:
+        if words[:1] == ["git"]:
+            directory = base
+            args = words[1:]
+            if len(args) >= 2 and args[0] == "-C":
+                directory = base / args[1]
+                args = args[2:]
+            if len(args) < 2 or args[0] != "add" or directory.resolve() != wt:
+                return COMMIT_USAGE
+            continue
+        if len(words) < 4 or words[:2] != ["python3", "-I"] or not ctx.get("ws"):
+            return COMMIT_USAGE
+        name = os.path.basename(words[2])
+        installed = Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use" / name
+        if name not in COMMIT_SCRIPTS or (base / words[2]).resolve() != installed:
+            return COMMIT_USAGE
+        required = {"--worktree"}
+        if name == "commit_tdd.py":
+            required.add("--message-file")
+        args = iter(words[3:])
+        for arg in args:
+            flag, equals, value = arg.partition("=")
+            if flag not in required:
+                return COMMIT_USAGE
+            required.remove(flag)
+            if not equals:
+                value = next(args, "")
+            if not value or value.startswith("-") or (flag == "--worktree" and (base / value).resolve() != wt):
+                return COMMIT_USAGE
+        if required:
+            return COMMIT_USAGE
+    return None
+
+
+def command_policy(command, cwd, denial):
     from command_approval import classify_command
     role = os.environ["HERDR_TRACKS_ROLE"]
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
-    return classify_command(rules, role, command, ctx, cwd)[:2]
+    denial = commit_denial(command, cwd, ctx) or denial
+    if denial:
+        result = "reject", denial, "contract", "guard"
+    else:
+        result = classify_command(rules, role, command, ctx, cwd)
+    verdict, reason, category, rule = result
+    if ctx.get("box") and ctx.get("issue", "").isdigit():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
+        import approvals
+        action, label = {"approve": ("approved", "auto" if category == "auto" else "allow"),
+                         "reject": ("rejected", "deny"), "escalate": ("escalate", "uncovered")}[verdict]
+        entry = {"ts": approvals._now(), "role": role, "type": "command", "action": action,
+                 "verdict": label, "class": category, "rule": rule,
+                 "target": approvals._mask(command, truncate=action != "escalate"),
+                 "basis": approvals._mask(reason, truncate=action != "escalate")}
+        if action == "escalate":
+            entry["options"] = ["退回改寫指令", "上報權限需求"]
+        approvals._log(Path(ctx["box"]) / f"approvals-{ctx['issue']}.jsonl", entry)
+    return verdict, reason
 
 
 def main():
@@ -278,12 +375,13 @@ def main():
     if not isinstance(command, str):
         return 0
     reason = space_denial(command)
-    if not reason and os.environ.get("HERDR_TRACKS_AGENT") == "1":
-        _, reason = decide(command)
-        if not reason and data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
+    if os.environ.get("HERDR_TRACKS_AGENT") == "1":
+        if not reason:
+            _, reason = decide(command)
+        if data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
             try:
-                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd())
-            except (ImportError, OSError, ValueError, TypeError, KeyError):
+                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd(), reason)
+            except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
                 verdict, reason = "deny", "無法載入或判定指令政策"
             if verdict == "approve":
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

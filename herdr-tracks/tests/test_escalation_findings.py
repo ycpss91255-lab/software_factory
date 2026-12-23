@@ -12,6 +12,10 @@ from test_lead_resilience import HOME_PATH
 from test_two_stage_review import two_stage
 
 
+SUITE_PASSED = dict(context="full-suite", state="success", creator={"login": "fin-acct"},
+                    description="test --all (exit 0) tests=1")
+
+
 class EscalationFindings(unittest.TestCase):
     def report(self, *issues):
         tmp = _paths.tmpdir()
@@ -138,7 +142,7 @@ class EscalationFindings(unittest.TestCase):
         head = HEAD_A
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=head)
-        s.io.gh = lambda *args: "[]"
+        s.io.gh = lambda *args: json.dumps([[SUITE_PASSED]])
         runner.verify(7)
         head = HEAD_B
         s.io.snap = dict(s.io.snap, head_sha=head)
@@ -162,7 +166,7 @@ class EscalationFindings(unittest.TestCase):
         head = HEAD_A
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=head)
-        s.io.gh = lambda *args: "[]"
+        s.io.gh = lambda *args: json.dumps([[SUITE_PASSED]])
         runner.verify(7)
         head = HEAD_B
         s.io.snap = dict(s.io.snap, head_sha=head)
