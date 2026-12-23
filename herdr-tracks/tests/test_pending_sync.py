@@ -30,6 +30,7 @@ class PendingSyncTest(unittest.TestCase):
         self.forge.messages = []
         self.tasks = []
         self.events = []
+        self.waiting_writer = None
         self.initial = self.forge.head
 
     def execute(self, *actions):
@@ -67,7 +68,7 @@ class PendingSyncTest(unittest.TestCase):
                     forge.behind = 0
             else:
                 self.events.append(name)
-                if "test-writer" in name and actions == ("red_conflict",):
+                if "test-writer" in name and (actions == ("red_conflict",) or name == self.waiting_writer):
                     return 5, json.dumps(dict(status="running", agent_status="working"))
                 if "review-final" in name:
                     forge.reviewed = forge.head
@@ -136,6 +137,18 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events, ["sync"])
         self.assertEqual(self.tasks[-1], latest)
+
+    def test_resume_interrupted_writer_before_sync(self):
+        self.prepare()
+        self.waiting_writer = "i7-claude-test-writer-r4"
+        code, result = self.execute("tests_wrong")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events[-3:], ["sync", "i7-codex-test-writer-r3", "i7-claude-test-writer-r4"])
+        self.events.clear()
+        self.waiting_writer = None
+        code, result = self.execute("wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "sync"])
 
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
