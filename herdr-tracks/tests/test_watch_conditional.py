@@ -173,3 +173,11 @@ class ConditionalWatch(unittest.TestCase):
             self.assertRegex("\n".join(calls), r"api .*repos/o/r/issues\?")
             self.assertRegex("\n".join(calls), r"issue view 7 .*comments|issues/7/comments")
             self.assertNotRegex("\n".join(calls), r"issues/7/comments.*since=")
+
+    def test_failed_request_marks_stale_and_still_detects_stuck(self):
+        self.poll()
+        self.remote["error"] = "HTTP 403 rate limit exceeded Retry-After: 99999"
+        out = self.poll(3700)
+        self.assertTrue(self.calls)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertRegex(out, r"(?i)stale|舊|過期|未更新|非最新")
