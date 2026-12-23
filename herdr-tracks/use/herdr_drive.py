@@ -1009,14 +1009,18 @@ def run():
         if schema.get("x-equal-length") == ["fixes", "return_reasons"]:
             format_schema = {k: v for k, v in schema.items() if k not in ("x-equal-length", "if", "then")}
             if not validate(data, format_schema) and data.get("verdict") == "fixes" and state.get("hash") == h:
-                if length_mismatch(data, schema) or not data["fixes"]:
+                items = [x for x in data["fixes"] if x.strip()]
+                if length_mismatch(data, schema) or not items:
                     if state.get("rewrite_lengths"):
-                        if not [x for x in data["fixes"] if x.strip()]:
+                        if not items:
                             summary = data["summary"].strip()
                             data["fixes"] = [summary or "最後把關未通過"]
                         data["return_reasons"] = ["defect"] * len(data["fixes"])
-                    elif submitting_retry:
-                        state["rewrite_lengths"] = True
+                    else:
+                        if submitting_retry:
+                            state["rewrite_lengths"] = True
+                        if not validate(data, schema):
+                            return None, "$: fixes 至少需要 1 個非空白項目"
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
