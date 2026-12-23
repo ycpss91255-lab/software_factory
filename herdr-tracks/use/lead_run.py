@@ -1129,8 +1129,9 @@ class Runner:
                    and herdr_drive.policy_network(self.ws, self.approval_role(role), self.config))
         return _COMMIT_APPROVAL.format(gh="" if network else "、gh")
 
-    def build_task(self, feedback=None, *, new_sync=False):
-        found = self.owner_decisions()
+    def build_task(self, feedback=None, *, new_sync=False, found=None):
+        if found is None:
+            found = self.owner_decisions()
         self.ctx["decision_ids"] = [d for _, d, _ in found]
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
@@ -2788,8 +2789,10 @@ class Runner:
         self.ctx.pop("verdict_round", None)
         sync = round_restart.read_state(self.box, self.n).get("pending_sync")
         if not sync:
+            found = self.owner_decisions()
             sync = dict(pr=self.ctx["pr"], head=self.ctx.get("head"), feedback=feedback,
-                        task=self.build_task(feedback, new_sync=True))
+                        decision=round_restart.decision_key(found),
+                        task=self.build_task(feedback, new_sync=True, found=found))
             round_restart.update_state(self.box, self.n, pending_sync=sync, sync_rounds=self.sync_rounds() + 1)
         if not sync.get("reported"):
             try:
@@ -2798,9 +2801,15 @@ class Runner:
                 self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
 
     def _run_sync(self, sync):
+        if sync.get("blocked"):
+            found = self.owner_decisions()
+            key = round_restart.decision_key(found)
+            if key and key != sync.get("decision"):
+                sync.update(task=self.build_task(sync["feedback"], found=found), decision=key, blocked=False)
+                round_restart.update_state(self.box, self.n, pending_sync=sync)
         self._builder(sync["feedback"], task=sync["task"])
-        if not self.ctx["blocker"]:
-            round_restart.update_state(self.box, self.n, pending_sync=dict(sync, reported=True))
+        blocked = bool(self.ctx["blocker"])
+        round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=blocked, reported=not blocked))
 
     def fix(self, issue, feedback):
         vr = self.ctx.pop("verdict_round", None)
