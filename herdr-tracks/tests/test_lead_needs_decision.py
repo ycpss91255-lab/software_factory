@@ -233,8 +233,9 @@ class NeedsDecisionTest(unittest.TestCase):
         reviews = (FIRST, failed_check(PLAIN, needs_decision="none"))
         code = self.run_with_failed_suite(CHAIN, "", {"d": "related"}, reviews)
         self.assertEqual(names(self.drive).count(BUILDER), 4, self.io.issue_comments(7)[-1][:250])
-        self.assertEqual(self.fixes(PLAIN), 1)
-        self.assertEqual(self.fixes("FAIL: test_d"), 1)
+        tasks = [task.split("【本機附錄")[0] for task in self.drive.tasks[BUILDER]]
+        self.assertIn(PLAIN, tasks[2])
+        self.assertIn("test_d", tasks[3])
         self.assertEqual(code, 0)
         self.assertNotIn("needs-coordinator", self.io.held)
 
