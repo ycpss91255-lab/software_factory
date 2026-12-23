@@ -125,3 +125,26 @@ class SharedReviewTest(unittest.TestCase):
         self.assertLess(self.events.index("replay"), self.events.index("i7-codex-review-spec"))
         self.assertLess(self.events.index("suite"), self.events.index("i7-claude-review-final"))
         self.assertIn("socket_ok", self.packet().read_text())
+
+    def test_truncated_packet_cannot_reach_next_role(self):
+        self.interrupt_round()
+        packet = self.packet()
+        packet.write_bytes(packet.read_bytes()[:12])
+        drive = self.s.r.drive
+        seen = []
+
+        def observe(argv):
+            task = Path(argv[argv.index("--task-file") + 1]).read_text()
+            seen.append(task)
+            valid = [p for p in packet.parent.rglob("*") if p.is_file() and str(p) in task
+                     and all(x in p.read_bytes() for x in (G.encode(), b"related OK", b"new_value"))]
+            self.assertTrue(valid, "資料未補齊就繼續派工")
+            return drive(argv)
+
+        self.s.r.drive = observe
+        try:
+            result = self.s.r.verify(7)
+        except lead_run.Waiting:
+            return
+        if result.get("review") == "pass":
+            self.assertTrue(seen)
