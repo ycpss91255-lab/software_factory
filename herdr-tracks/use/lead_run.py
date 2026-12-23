@@ -1588,7 +1588,7 @@ class Runner:
             labels.append("bug")
 
         def errors(body):
-            problems = [] if research else seams.parse_seams(body)[1]
+            problems = [] if research else [f"Test seams：{error}" for error in seams.parse_seams(body)[1]]
             if self.lint_applies():
                 problems = problems + body_lint.check_issue_submission(body, kind, labels)
             return problems
@@ -1597,28 +1597,36 @@ class Runner:
         if not problems:
             return None
         sections = []
-        if any(e.startswith(("驗收標準需要至少一個核取方塊", "「驗收標準」段落是空的")) for e in problems):
-            checklist = self._list_supplement(text, "驗收標準")
-            if checklist is None:
-                return self._stop("驗收標準請使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格，不含註解或程式碼圍欄。",
-                                  "coordinator_decision")
-            sections.append(checklist)
-        if any(e.startswith(("相關需要", "缺少「## 相關」", "「相關」")) for e in problems):
-            supplement = self._list_supplement(text, "相關")
-            if supplement:
-                sections.append(supplement)
-            elif self.acct.get("researcher") or body_lint._section(text, "相關") is not None:
-                return self._stop("相關段落只接受「- 項目」與空行，不含註解或程式碼圍欄。請只列一次「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」。",
-                                  "coordinator_decision")
-        titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
-        if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
-            titles.append("Test seams")
+        for title in ("驗收標準", "相關"):
+            if any(e.startswith((f"{title}需要", f"「{title}」段落是空的")) for e in problems):
+                supplement = self._list_supplement(text, title)
+                if supplement:
+                    sections.append(supplement)
+        pending = errors(body_lint.with_supplements(text, sections)) if sections else problems
+        titles = []
+        other = []
+        for problem in pending:
+            for title in body_lint.REPAIR_SECTIONS:
+                if problem == f"缺少「## {title}」段落" or problem.startswith(f"「{title}」須附指令輸出區塊"):
+                    titles.append(title)
+                    break
+            else:
+                if not research and (problem.startswith("Test seams：") or
+                                     problem in ("缺少「## Test seams」段落", "「Test seams」段落是空的")):
+                    if "Test seams" not in titles:
+                        titles.append("Test seams")
+                else:
+                    other.append(problem)
         if not self.acct.get("researcher") and (titles or not sections):
             seam_error = not research and seams.parse_seams(text)[1]
             hint = SEAM_FORMAT_HINT if seam_error else "請依 issue.md 補段落，以 body_lint.py 檢查。"
             return {"decision": {"kind": "seam_change" if seam_error else "scope_change",
                                  "question": f"#{issue} 未設定 researcher，請追加留言補充：{'；'.join(problems)}。{hint}",
                                  "options": None, "recommendation": None}}
+        if other:
+            hint = ("請以 ## 段落標題提供非空白內容。驗收標準使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格。"
+                    "相關使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，編號用半形數字。兩段均不可含註解或程式碼圍欄。")
+            return self._stop("；".join(other) + "。" + hint, "coordinator_decision")
         if titles:
             result = self._research_sections(text, titles)
             if result["status"] != "done":
