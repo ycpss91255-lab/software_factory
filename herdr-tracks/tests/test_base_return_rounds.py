@@ -59,7 +59,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
         def fix(issue, feedback):
             nonlocal step
             runner.fix(issue, feedback)
-            step += 1
+            step = min(step + 1, len(HEADS) - 1)
             s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
 
         io.fix = fix
@@ -72,3 +72,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
             with self.subTest(reason=reason[:50]):
                 reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS), limit=1)
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
+    def test_ci_or_unclear_return_repeats_first_stage_before_final(self):
+        for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
+            with self.subTest(reason=reason):
+                reviews, _, merged = self.run_lead((returned(reason), FINAL_PASS))
+                self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
+                self.assertEqual((reviews[7:], merged), ([f"{FINAL}-r2"], True))
