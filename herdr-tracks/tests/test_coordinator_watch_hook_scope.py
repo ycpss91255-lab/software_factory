@@ -87,6 +87,12 @@ class WatchScopeTest(unittest.TestCase):
                 result = self.run_hook(command)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_unparseable_background_input_without_polling_is_allowed(self):
+        for command in ("echo 'report", "echo 'for readers"):
+            with self.subTest(command=command):
+                result = self.run_hook(command, run_in_background=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejection_identifies_polling_or_unparseable_fragment_and_alternative(self):
         for command, fragment in (
             (f"date & {POLL} &", "while"),
