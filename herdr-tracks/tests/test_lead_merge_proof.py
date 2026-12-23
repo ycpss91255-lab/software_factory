@@ -324,6 +324,21 @@ class LeadMergeProofTest(unittest.TestCase):
         self.h.start_merge()
         self.complete_reported_conflict(2)
 
+    def check_reported_hold(self, runner):
+        self.assertEqual(len(self.writers()), 2)
+        self.assertFalse(self.continued)
+        self.assertIn("衝突", runner.verify(7)["blocker"])
+        self.assertIn(history.OTHER, self.h.git("ls-files", "-u"))
+
+    def test_reported_conflict_left_unresolved_is_retried_once(self):
+        self.restore_one_conflict()
+        self.complete_reported_conflict(2)
+
+    def test_reported_conflict_still_unresolved_after_retry_holds(self):
+        self.restore_one_conflict()
+        self.resolve = False
+        self.check_reported_hold(self.rerun_reporting_conflict())
+
     def test_restore_then_confirm_does_not_reuse_cached_red(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
