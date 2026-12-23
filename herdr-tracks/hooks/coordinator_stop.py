@@ -65,6 +65,25 @@ def _first_reminder(state, session, uuid):
     return True
 
 
+def _valid_block(block):
+    if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+        return False
+    if block["type"] == "text":
+        return isinstance(block.get("text"), str)
+    if block["type"] == "tool_use":
+        data = block.get("input", {})
+        return (isinstance(block.get("id", ""), str) and isinstance(data, dict)
+                and isinstance(data.get("command", ""), str))
+    if block["type"] == "tool_result":
+        content = block.get("content")
+        if isinstance(content, list) and any(
+                isinstance(item, dict) and not isinstance(item.get("text", ""), str)
+                for item in content):
+            return False
+        return isinstance(block.get("tool_use_id"), str)
+    return True
+
+
 def _discussion(event, repo, state):
     import report
     if not event.get("session_id") or not event.get("transcript_path"):
@@ -79,6 +98,7 @@ def _discussion(event, repo, state):
             try:
                 row = json.loads(line)
             except ValueError:
+                print("coordinator_stop：略過無效的 JSON 列", file=sys.stderr)
                 continue
             if not isinstance(row, dict) or row.get("sessionId") != event["session_id"]:
                 continue
@@ -87,15 +107,17 @@ def _discussion(event, repo, state):
             role = row.get("type")
             if role not in ("assistant", "user"):
                 continue
-            content = row.get("message", {}).get("content", [])
+            message = row.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+            if not isinstance(blocks, list) or not all(map(_valid_block, blocks)):
+                print("coordinator_stop：略過格式不符的訊息列", file=sys.stderr)
+                continue
             if role == "assistant":
-                kinds = {b.get("type") for b in blocks or [] if isinstance(b, dict)}
+                kinds = {b["type"] for b in blocks}
                 if "tool_use" in kinds or "text" in kinds:
                     answered = "tool_use" not in kinds
-            for block in blocks or []:
-                if not isinstance(block, dict):
-                    continue
+            for block in blocks:
                 kind = block.get("type")
                 if role == "assistant":
                     if kind == "text":
