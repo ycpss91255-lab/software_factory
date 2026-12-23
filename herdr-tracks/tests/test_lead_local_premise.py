@@ -131,7 +131,21 @@ class LocalPremiseTest(unittest.TestCase):
             result = runner.verify(7)
         except lead_run.Waiting:
             result = {}
-        return result, sum("test-writer" in name for name in names(drive))
+        self.order = names(drive)
+        return result, sum("test-writer" in name for name in self.order)
+
+    def test_failed_premise_reopens_writers_and_resets_limit_after_decision(self):
+        tmp, io = _paths.tmpdir(), CapIO()
+        reasons = ["測試前提缺少暫存目錄", "測試前提缺少輸入資料"]
+        result, writers = self.report_wrong(tmp, io, reasons, checks=(False, False))
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertEqual(writers, 6)
+        self.assertEqual(self.order.count(BUILDER), 2)
+        io.comment(7, DECISION)
+        result, writers = self.report_wrong(tmp, io, ["測試前提缺少輸出目錄"])
+        self.assertEqual(sum("test-writer" in name for name in self.order[:2]), 2, self.order)
+        self.assertEqual(self.order[2], BUILDER)
+        self.assertEqual((result, writers), ({}, 4))
 
     def test_tests_wrong_limit_survives_rerun_until_new_decision(self):
         tmp, io = _paths.tmpdir(), CapIO()
