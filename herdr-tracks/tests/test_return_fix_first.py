@@ -290,3 +290,11 @@ class DecideReturnTest(unittest.TestCase):
 
     def test_only_merged_pr_reports_new_target(self):
         self.check_mismatch([self.pr(state="MERGED")], "尚無開啟的 PR")
+
+    def test_untyped_followup_keeps_latest_typed_return(self):
+        self.record([self.pr()])
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], FIX, self.order)
+        self.assertRegex(self.order[-1], "review-|tester")
