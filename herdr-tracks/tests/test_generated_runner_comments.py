@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths
 import body_lint
 import cleanup
+import handoff
 import lead_io
 import round_restart
 from test_lead_run import GOOD_BUILD, make, ok
@@ -79,6 +80,24 @@ class GeneratedRunnerComments(unittest.TestCase):
         prose = body.split("```json")[0]
         sources = (self.io.issue_url(7), "https://github.com/o/r/pull/12", head)
         self.assertTrue(any(source in prose for source in sources), prose)
+
+    def send_cleanup(self, **result):
+        def run(argv, timeout=None):
+            body = cleanup.render_comment(7, 12, HEAD[:12], result, self.runner.ws)
+            Path(argv[argv.index("--comment-out") + 1]).write_text(body, encoding="utf-8")
+            return int(bool(result["results"])), "{}"
+
+        self.runner.sh = run
+        self.runner.cleanup(7)
+
+    def test_failed_cleanup_comment_has_evidence_for_each_blocker(self):
+        failed = [dict(kind="worktree", id=f"feat/7-{name}", name=f"worktree/7/{name}", status="failed", output="boom")
+                  for name in ("demo", "docs")]
+        with self.assertRaises(lead_io.GhError):
+            self.send_cleanup(results=failed, skipped=[])
+        self.assert_message("cleanup-i7-pr12")
+        block = handoff.parse(self.sent[0])
+        self.assertEqual((block["status"], len(block["blockers"])), ("failed", 2))
 
     def test_new_round_comment(self):
         self.runner.start_round(1)
