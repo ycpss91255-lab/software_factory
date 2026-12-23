@@ -61,3 +61,11 @@ class AmbiguousCommandTest(unittest.TestCase):
                 else:
                     self.check(candidate, "deny", "uncovered")
         self.check("git status # <<'A'\ngit push --force\nA", "deny")
+
+    def test_incomplete_words(self):
+        for command in ("git status \\", "X=a git status \\", "sh -c 'git status \\'",
+                        "cat <<'A'\ndata\nA\ngit status \\"):
+            self.check(command, "uncovered")
+        for command in COMMANDS[1:]:
+            self.check(command, "deny")
+            self.check(f"{command} ; git status \\", "deny")
