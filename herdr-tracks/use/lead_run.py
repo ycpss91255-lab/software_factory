@@ -1548,10 +1548,13 @@ class Runner:
             return None
         parent = re.compile(r"- 上層 ?(#[0-9]+)(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?")
         for start, end, line, code in body_lint.markdown_blocks(related):
-            if code or related.startswith((" ", "\t"), end):
+            if code:
                 continue
             match = parent.fullmatch(line.rstrip("\r\n"))
             if match:
+                following = next((row for row in related[end:].splitlines() if row.strip()), "")
+                if following and not re.match(r"(?:[-*+]|\d+[.)])[ \t]+\S", following):
+                    return None
                 return "## 相關\n" + related[:start] + "- 上層：" + related[start + match.start(1):]
         return None
 
@@ -1584,7 +1587,7 @@ class Runner:
             if supplement:
                 sections.append(supplement)
             elif self.acct.get("researcher") or body_lint._section(text, "相關") is not None:
-                return self._stop("相關段落請只列一次上層，使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，不可縮排續行。",
+                return self._stop("相關段落請只列一次上層，使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，後面只能接頂層清單項目或結束段落。",
                                   "coordinator_decision")
         titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
         if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
