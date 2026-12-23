@@ -362,6 +362,26 @@ class Digest(unittest.TestCase):
         self.check_decision("approve")
         self.assertEqual(len(self.models), 1)
 
+    def check_routine_return(self, body):
+        self.forge_io.records[-1]["body"] = body
+        self.prepare(self.answer("return"))
+        rc, out, err = self.call("resolve")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.models), 1, out + err)
+        self.forge_io.add_label.assert_not_called()
+        self.check_decision("return")
+
+    def test_resolve_lead_retry_limit(self):
+        import lead
+        from test_lead import BAD, FakeIO as LeadIO
+
+        source = LeadIO([dict(BAD, feedback=f"{ROOT}（{RELATED}）")] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        self.check_routine_return(source.comments[-1])
+
+    def test_resolve_reserved_word_in_evidence_path(self):
+        self.check_routine_return(f"問題：{QUESTION}\n根因：{ROOT}\n依據：herdr-tracks/gates/body_lint.py:1")
+
     def test_resolve_remove_required_ci_report(self):
         self.require_user("是否移除合併前必跑的 CI 檢查？", self.answer())
 
