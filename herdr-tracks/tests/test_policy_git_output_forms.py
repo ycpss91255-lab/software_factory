@@ -64,6 +64,15 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check("git log -5 HEAD\r | head -5", DENY, role=role)
             self.check("git log --output=/w/ws/.box/x \t\n", ALLOW, role=role)
 
+    def test_output_path_quoting_forms(self):
+        for role in ("reviewer", "builder"):
+            for target in (r"/w/ws/.box/a\ b", r"/w/ws/.box/a\b", "/w/ws/.box/a~b",
+                           r"'/w/ws/.box/a\b'", "'/w/ws/.box/a\tb'",
+                           '/w/ws/.box/a"b"c', '"/w/ws/.box/a"b'):
+                self.check(f"git log --output={target} HEAD", DENY,
+                           role=role, hint="特殊字元|真實路徑")
+            self.check("git log --output='/w/ws/.box/ab' HEAD", ALLOW, role=role)
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
