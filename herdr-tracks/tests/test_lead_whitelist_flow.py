@@ -59,8 +59,10 @@ class LeadWhitelistFlow(unittest.TestCase):
         calls = []
         io.comment = lambda issue, body: comments.append((issue, body)) or "https://example.test/c/1"
         reason = "standards-r1 要求以真實路徑取代內部 mock" if category == "strengthen_tests" else "變更需求"
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason])
-        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason],
+                     needs_decision="none" if category == "strengthen_tests" else "scope")
+        first = dict(wrong, blockers=["測試前提缺少暫存目錄"])
+        drive = chain_drive(builder=[ok(first), ok(wrong), ok(dict(GOOD_BUILD, needs_decision="none"))])
         runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=io)
         shell = runner.sh
         checks = CHECKS
@@ -99,6 +101,7 @@ class LeadWhitelistFlow(unittest.TestCase):
 
     def test_failed_or_unlisted_decision_still_escalates(self):
         for category, passed in (("strengthen_tests", False), ("unknown", True)):
-            result, records, _, _ = self.exercise(category, passed)
+            result, records, calls, _ = self.exercise(category, passed)
             self.assertEqual(result.get("reason"), "coordinator_decision")
-            self.assertEqual(records, [])
+            self.assertEqual(bool(calls), category == "strengthen_tests")
+            self.assertEqual([body for body in records if "strengthen_tests" in body], [])

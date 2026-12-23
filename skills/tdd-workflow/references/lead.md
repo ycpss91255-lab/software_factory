@@ -1,5 +1,15 @@
 # issue lead（#143）
 
+## 達上限時比對原因（#852）
+
+提出發現的角色在結果檔逐項填寫 `needs_decision`。審查者與驗收 tester 填在 `findings`、`checks` 各項，最後把關的 `fixes` 每項填 `issue` 與 `needs_decision`。builder 和 test_writer 在結果檔最外層填寫。交接留言的 JSON 欄位維持原格式。
+
+達上限後，程式依輪次保存的分類判定。所有阻擋項目都填 `none` 才能續派，建議不列入。最後把關若只回報完整測試失敗，仍保留這項退回原因。續派後須重新驗收，完整測試仍須通過。
+
+lead 依輪次、失敗閘門及提交內容判定，先把類別與依據留在 issue，再以狀態檔記錄處理過的原因。合併前核對作者和留言。自行貼上 lead 標記不能重置上限。不同的回歸可逐項退修，同一原因再次失敗就上報。不得變更政策、跳過審查、驗收或完整測試。
+
+同步須有新 head 且 patch-id 相同。只有 handoff_schema 失敗時交原角色補件。測試前提交原 test_writer，續派 builder 前須通過 strengthen_tests 的範圍、斷言與重播檢查。重大事項、變更範圍、驗收標準或 Test seams、規則矛盾與跨 issue 衝突依 [停止點表](escalation.md) 上報。
+
 每個 issue 一個 lead：herdr 裡的長駐 agent `i<n>-claude-lead`，在 `i<n>` tab 內全權負責該 issue 到完成。coordinator（與使用者互動的 main session）只派工與追蹤狀態，不審核內容（#141）。
 
 ## 每輪共用的審查資料（#855）
@@ -16,7 +26,7 @@
 
 ## 修復派工（#712）
 
-派工前依 [修復順序](rules.md#每次修復的順序712) 核對 Root cause 與最小範例。確認寫測試者用該範例重現失敗，實作者再做最小修正。第二次 `tests_wrong` 未通過白名單檢查、同一審查問題第二次退回或審查達上限時，暫停自動修正，在 `## Root cause` 列出回報依據，重新核對根因與指令輸出。
+派工前依 [修復順序](rules.md#每次修復的順序712) 核對 Root cause 與最小範例。確認寫測試者用該範例重現失敗，實作者再做最小修正。同一審查問題第二次退回或達上限且無法依 #852 處理時，暫停自動修正，在 `## Root cause` 列出回報依據，重新核對根因與指令輸出。
 
 同一 PR、同一外部決定下，已完成修正的阻擋項目若在新審查中再次出現，就立即上報。一般審查比對檔案與問題文字，最後把關比對修正項目，文字比對會合併連續空白。沿用舊結果不算新發現。
 
@@ -63,7 +73,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 - **先紅：** builder 之前依 `[roles] test_writers`（#414，依序，預設 codex → claude）逐位派出寫測試的 tester。名稱 `i<n>-<cli>-test-writer`，第二位起加 `-r<序號>`；每位都是全新 agent，版面在 tester 欄的 `tester#<序號>`。第一位依 Test seams 寫測試，之後每位確認前一位的測試、必要時補寫，確認結果寫在交接留言。每位都以 `commit_tdd.py` 提交紅燈 commit，作者是 `test_writer` 帳號的 noreply 身分（身分記錄比照 #408，記錄標 `role=test_writer`）。任一位回報受阻就停下上報，不派 builder。
 - **後綠：** builder 的任務改為不得修改紅燈 commit 的測試檔、寫最小實作提交綠燈（`Red:` 指向對應紅燈；一個實作讓多個紅燈通過時，一個綠燈可帶多行 `Red:`，#555），之後可做（REFACTOR）整理。派 builder 前身分記錄改標 `role=builder`。
 - **收掉已完成的寫測試 tester（#566）：** 寫測試的 tester 完成後不會再被沿用，`Runner.retire_writers` 以 `team_layout.retire_finished` 收掉它們的位置（`tester#2` 起）與同名 agent：一輪寫測試全部完成、寫入 `writers_done` 後、派 builder 前；新一輪寫測試開始前（收前幾輪）；每次 `verify` 依狀態檔的 `writers_done` 先收第 1..`writers_done` 輪（不論 builder 是否已完成，例如 PR 已建立、review 退回後又回到寫測試的重跑；進行中的那一輪不動），再派 builder、寫測試或 review。builder（修正輪沿用）、本輪 reviewer（補交接留言沿用）與 lead 不收；舊輪 reviewer／tester 仍由每輪重啟收。**新一輪寫測試開始前（#588）**，`Runner.finish_reviewers` 以 `team_layout.mark_finished` 把最後一輪 review 記錄的 reviewer-spec、reviewer-standards、reviewer-final 與驗收 tester（`tester` 位）標為已完成，只標記不關閉：空間足夠時留著（修正輪 builder 旁保留，#570），寫測試 tester 建立時右欄滿載才由 `ensure_slot` 先收再建立（Pilot C，#396：184 寬的 tab 累積上一輪四個 review 位置與 tester#6 後放不下 tester#7）。修正輪 builder 回報 `tests_wrong` 與重跑接續寫測試輪次都一樣；下一輪 review 仍由 `start_round` 重新啟動。agent 停在 `blocked` 的不收、寫入 layout log；herdr 呼叫失敗只印警告，交給 `ensure_slot` 的容量檢查（右欄滿載時它也會先收已標為完成的位置，見 `team-layout.md`）。狀態檔與結果檔保留。
-- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一行程內第二次 `tests_wrong` 先查工作區政策的白名單，未通過就以 `coordinator_decision` 上報，不再自動往返。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
+- **測試有誤：** builder 不自行修改測試，結果檔回報 `tests_wrong` 並說明；lead 以全新的寫測試 tester 重跑一輪（序號接續），第一位的任務附 builder 的說明，再重新派 builder。同一修正週期內，lead 最多自行處理兩次 `tests_wrong`。第二次若是新原因且 `needs_decision` 為 `none`，可交回原 test_writer，驗證前提後再派 builder。同一原因再次失敗或需要決策時上報。經白名單驗證加強測試後直接續派也算一次。第三次無論原因一律上報。狀態檔保留次數，重跑不重置，新的 coordinator 決定生效後歸零。缺少分類或分類不合法也須上報。builder 的說明與輪次記在 box 狀態檔（`writer_feedback`、`writer_cycle`）；寫測試的一輪中斷（例如等候核准）後重跑，接續同一輪、同名同任務的 tester，不退回第 1 輪（#514）。
   - 每輪派寫測試的 tester 前，lead_run 都走同一套檢查，包括首輪、退回測試、達上限後以 `return` 重開及中斷續跑。新一輪若有未提交的實作，程式先把暫存區與工作樹的差異（含未忽略的新增檔）分別存為 `<box>/i<編號>-builder-*/index.patch` 與 `work.patch`，確認工作樹回到 HEAD 才派 tester。全部 tester 完成後，程式依序還原兩份變更再派 builder，同一檔的暫存與未暫存內容也會分開保留（#682）。
   - 每輪只檢查一次是否需要存檔。起初乾淨也會記錄輪次，同輪重跑保留 tester 尚未提交的修改。若有 `MERGE_HEAD`，程式保留現場並上報，先依合併流程處理完再重跑。
   - 存檔或還原失敗時停止派工並上報。保留現場及兩份 patch，核對 `git status --porcelain -uall`、`git diff --cached`、`git diff` 與上報的存檔目錄。由獲授權的人員依 `writer_backup.phase` 處理，勿手改狀態檔。
@@ -75,7 +85,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
   - `stash_builder` 用 `--before` 與 `--after` 比對原檔和套回 patch 的快照。從 stdin 讀取範圍、可還原性、對外操作、issue 與 worktree 編號和推送狀態。檔案清單與內容須逐位元組一致，限同一 issue 且不得推送未提交內容。腳本只驗證，暫存操作由 #682 處理。
   - 程式檢查修改種類、既有敘述與兩版實跑結果。既有測試方法內可在任何位置新增敘述，只有賦值、import 與 pass 可修改或刪除。其餘敘述須保留原內容、順序與所在區塊，包含 with、for、if 各分支及 try 各區塊。兩版各自以獨立子程序執行 unittest，逐項核對探索與成功識別碼，無法驗證就上報。
   - 決定前在 issue 留類別、各項檢查的指令與結果，結尾加 `[decision:lead-<雜湊>]`。最後把關時 reviewer 須逐項核對 lead 紀錄及對應測試差異，檢視斷言是否變弱、賦值語意（含別名改指向與右側呼叫替換）、既有 import 來源變更，以及測試是否改寫 unittest 或偽造結果。
-- **tests_wrong 上報後的決定（#514）：** 上報時記下 `tests_wrong_hold`（輪次與當時的決定雜湊）。之後以 `--decision` 記下新的可信決定（lead／admin 留言、`[decision:owner-…]` 或 `[decision:coordinator-…]`，雜湊與上報時不同）再重跑：先開新一輪寫測試（序號接續），寫測試 tester 的任務附決定全文與最新的 builder 說明，寫完再派 builder；兩次 `tests_wrong` 的上限從這一輪重新計算（`writer_base`），這一輪的 builder 任務也寫明再回報 `tests_wrong` 會先退回寫測試的 tester 一次、第二次才上報。沒有新決定、作者不可信，或決定不是接在 `tests_wrong` 上報之後（例如 builder 回報 `blocked_real`）時不開寫測試輪次，決定只進 builder 任務。寫測試 tester 的任務一律附已記錄的決定。
+- **tests_wrong 上報後的決定（#514）：** 上報時記下 `tests_wrong_hold`（輪次與當時的決定雜湊）。之後以 `--decision` 記下新的可信決定（lead／admin 留言、`[decision:owner-…]` 或 `[decision:coordinator-…]`，雜湊與上報時不同）再重跑：先開新一輪寫測試（序號接續），寫測試 tester 的任務附決定全文與最新的 builder 說明，寫完再派 builder。從這一輪重新計算退回次數（`writer_base`）。再次回報 `tests_wrong` 時，依原因與 `needs_decision` 判定。新原因可依前述規則續派，同一原因處理後仍失敗或需要決策才上報。沒有新決定、作者不可信，或決定不是接在 `tests_wrong` 上報之後（例如 builder 回報 `blocked_real`）時不開寫測試輪次，決定只進 builder 任務。寫測試 tester 的任務一律附已記錄的決定。
 - **修正輪也一樣（#570）：** 寫測試階段依狀態檔判斷，不看 PR 是否已建立。修正輪（review 退回、PR 已存在）上報後重跑，`resume_state` 會把 builder 視為已完成，但只要有 `tests_wrong_hold` 且帶新決定就照上條重開；`writers_done` 小於 `writer_cycle`（例如寫測試 tester 因 `TeamLayoutError` 沒建立就中斷）時，先執行該輪寫測試，再由待修正的那一輪派修正 builder；沒有待修正輪次（最後一輪的 fix 已完成或沒有紀錄）時直接派 builder 接手新紅燈，再進 review。沒有 `writers_done` 紀錄的已建立 PR 不補派寫測試。
 - **文件與研究 issue（#447）：** `--no-behavior` 或掛 research 標籤（派工前一律以 forge 標籤判定，不受既有 issue 豁免影響）的 issue 不派寫測試的 tester，dry-run 計畫的 `red_by_test_writer` 為 false；builder 任務不要求紅燈，PR 閘門以 `require_red=false` 略過 `commit_chain`、`red_by_test_writer`、`builder_no_red_test_change`、`red_tests_only`，spec 也不要求紅綠重跑；但 PR 改到程式檔（.py、.sh 等，測試檔除外）時 `commit_chain` 失敗，須拆出行為 issue（#455）。驗收 tester 與兩段審查（含最後把關）照常。
 - **驗收 tester：** 綠燈之後沿用現行事後驗證（重跑紅綠、以錯誤輸入打程式；重跑紅綠只經任務帶入字面值的 `accept.py --replay`，spec、standards、最後把關同樣用它，#572），agent 取 `[roles] acceptance`、帳號取 `[forge.accounts] acceptance`（沒設定時沿用 tester）。審查見「兩段審查（#429）」。
@@ -86,7 +96,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 - **第一段：** spec、standards 改用 `[roles] code_review`（預設 codex）、reviewer 帳號，與驗收 tester 同時派出（#317 不變），照現行 `review_outcome` 判讀；不通過照舊退回 builder，不派最後把關。
 - **第二段（最後把關）：** 第一段通過後才派 `[roles] final_review`（預設 claude）、`final_reviewer` 帳號的全新 agent，名稱 `i<n>-<agent>-review-final`（第 2 輪起加 `-r<輪次>`），識別 `final-r<輪次>`，版面槽位 `reviewer-final`。任務附第一段與驗收 tester 的結構化結果，看整個 PR（diff、紅綠鏈、驗收結果、第一段結論），結果檔 `verdict` 為 `pass` 或 `fixes`。
-- **退回：** 最後把關給 `fixes` 時本輪記為退回，回饋逐條交給 builder；下一輪以全新 agent 從第一段重跑。次數上限沿用 `--max-failures`，超過以 `coordinator_decision` 上報。
+- **退回：** 最後把關給 `fixes` 時本輪記為退回，回饋逐條交給 builder；下一輪以全新 agent 從第一段重跑。次數上限沿用 `--max-failures`，超過時依 #852 判定是否上報。
 - **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
 - **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
 - #308 的 `coding≠review` 已退場：第一段可與 builder 同廠牌，廠牌分離由 `final_review≠coding` 負責（`config.md`）。
@@ -98,7 +108,7 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **名稱與識別：** 第 1 輪沿用 `i<n>-<agent>-review-spec`、`-review-standards`、`-tester`；第 2 輪起加 `-r<輪次>`（例如 `i7-claude-review-spec-r2`）。識別是 `spec-r2`、`standards-r2`、`tester-r2`（不含 agent 或模型名稱，#24），寫入審查任務、狀態檔與 issue 留言。**派工後** `confirm_fresh` 再確認新 agent 的 session 不同於先前任何一輪，且（herdr 有提供啟動時間時）不早於本輪開始；不符就不採用這一輪的結果並上報（herdr 目前沒有啟動時間欄位，所以主要靠 session 與本輪開始時間記錄）。
 - **狀態檔：** `<box>/lead-<n>.state.json` 的 `rounds` 記每輪的開始時間、各面向的識別、名稱、pane、session，以及被取代的上一輪 agent 與關閉結果；與 `fix_rounds` 合併寫入，互不覆蓋。重跑（結束碼 4 處理後以相同指令重跑）時輪次不變：本輪已重啟過就**不再動任何 agent**，不會關掉正在工作的 reviewer。
 - **交接留言：** 每輪開始時 lead 在 issue 留一則留言（交接區塊 `phase=review`、`role=supervisor`（交接協定保留的舊別名），內文列出新 agent 的識別與名稱、被取代的舊 agent 與關閉結果，結尾機器標記 `<!-- herdr-tracks:review-round:<輪次> pr=<PR> spec=spec-r<輪次> … -->`，綁定 PR；同一輪不重貼）。輪次以 GitHub 為準（#210）：狀態檔遺失時，同一個 PR 的標記已到第 N 輪，這一輪就不低於 N（不會因為狀態檔不見而倒退被擋）；換 PR 重做（`--ignore-pr`）時舊 PR 的標記不算。驗證（輪次與 agent 識別不得與上一輪相同）：標記的識別必須與輪次相符、輪次不得倒退或重複，狀態檔相鄰兩輪同一面向的名稱、識別、session 不得相同（`round_restart.marker_problems`、`sequence_problems`）；違反就不派工並上報。
-- **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`，閘門或審查連續失敗超過上限仍照上方「上報」以 `coordinator_decision`（`needs-coordinator`，#367）上報。
+- **輪次上限不變：** 沿用既有的 `--max-failures`（`lead.MAX_FAILURES`，預設 3）；重啟不重置 `fix_rounds`。連續失敗超過上限時先依 #852 核對原因。
 - **整組關閉的關係：** 每輪取代關閉是 `cleanup.md`「完成即關閉、整組一次關閉」（#233）唯一的例外；PR 關閉後的整組關閉仍關閉最後一輪的 agent 與 builder，並一起刪位置表。
 
 ## 審查結果綁定 patch-id（#307）
@@ -146,7 +156,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 ## 流程（`run_issue`）
 1. 驗收（`io.verify`）：閘門（#126）與 reviewer 的 Spec／Standards 結論；blocker／major 缺重現證據或證據 SHA 不屬本 PR 的降為建議、不擋，base 已重現的記為既有問題，合併後列在最終交接留言待開後續 issue（#306，規則見 `gates.md`）
 2. 通過 → 記錄 lead 能做的決定（批准、拒絕、退回、合併）→ `--merge` 走 merge queue → 清理（#114）→ 留最終交接留言（#122）→ 回報 `done #<n> <交接留言連結>`。**合併不等使用者（#305）：** `lead.judge` 在閘門通過且審查 `pass` 時直接回傳 merge，`run_issue` 呼叫 `LeadIO.merge`（`gh pr merge <PR> --merge`）；`lead_run.py` 沒有另外的合併旗標，也沒有等待人核准的步驟。人只核准 milestone → main（#46），閘門（CI、hook、測試設定）歸人所有。
-3. 未通過 → 把回饋交給 builder 修正再驗；連續失敗超過上限（預設 3 次）就上報，不無限重試
+3. 未通過 → 把回饋交給 builder 修正再驗；達上限（預設 3 次）依 #852 處理，不無限重試
 
 ## 上報（只有四種，見 `escalation.md`）
 非重大的事不上報（#305）：核准提示中政策未涵蓋的指令由程式分類，本機可還原者自動放行並記錄、違反 contract 或非重大者拒絕（送 `esc`，agent 自行改做法），只有固定的重大清單（推送到預設分支、刪除遠端資源、repo 設定、對其他 repo 留言、花費或憑證、系統權限、寫入工作區外）才上報；清單見 `boundaries.md`「未涵蓋指令的程式分類」。
@@ -156,7 +166,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 | 需要使用者決定：範圍、seam、跳過、不可逆操作（lead 無權，#124） | `needs_decision` |
 | 真正需要人處理的阻礙：重大清單、權限不足、登入、人工測試 | `unrecoverable` |
 | 與其他 issue 的改動衝突 | `cross_issue_conflict` |
-| lead_run 內建停止點：閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
+| lead_run 內建停止點：達上限且無法依 #852 續派、head 未變、驅動 agent 失敗、換輪重啟失敗（#367） | `coordinator_decision` |
 
 上報動作：在 issue 留決策請求留言（結尾有交接區塊）、依原因加標籤（`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`，對應表見 `escalation.md`，程式用同一張表 `report.REASON_LABELS`）；決策請求留言寫好後，`lead_run.py` 在結果 JSON 之後多印一行 `<標籤> #<n> <留言連結>`，lead 以 Claude Code 的 SendMessage 把這一行原樣送給 coordinator session（設定檔 `[coordinator] name`，派工時必填），不加其他內容；done 不送（session message 固定格式（#380，程式強制），見下方「session message」）。套用時 `LeadIO.add_label` 一併移除同一 issue 的其他狀態標籤（含 `needs-triage`），同一 issue 只留一個狀態標籤。使用者決定後由 lead 以同一個指令加 `--decision "<決定>"` 重跑（見下方「上報後接續」），記錄決策、移除 label 與重新派工都由程式完成。
 
@@ -180,7 +190,7 @@ lead 帳號是專屬帳號（設定鍵 `lead`，至少 WRITE，不與 builder、
 `verify、fix、record_decision、merge、cleanup、comment、add_label、issue_url`（#371 起沒有 `notify`：lead 不回傳 coordinator）。io 的真實實作是 `use/lead_io.py` 的 `LeadIO`（#151）：
 - 帳號：`gh auth token --user <lead 帳號>` 取得 token，只放進子行程環境的 `GH_TOKEN`；不用 `gh auth switch`，token 不進 argv、不寫檔、不出現在錯誤訊息。登入帳號與設定不符時丟 `AccountError`，拒絕執行。
 - 合併：只用 `gh pr merge <PR> --merge`（走 merge queue），輪詢到 `MERGED`；被拒、PR 關閉未合併（被移出 queue）、等待逾時（預設 900 秒）都丟 `MergeError`，由 lead 當作「無法恢復的阻礙」上報。PR 以內文的 `Closes／Refs #<n>` 找，必須唯一。
-- 合併前檢查與確認排入（#579）：比對驗收對象後、等必要 CI 前，以一次 `gh api graphql` 讀 PR 的 `mergeable`、`mergeStateStatus`、`mergeQueueEntry` 與 base 的 `mergeQueue`。`CONFLICTING`、`DIRTY`、`BEHIND` 不下 `gh pr merge`、不等待，丟 `MergeConflictError`；`lead.run_issue` 據此派 builder 修正輪（`git fetch origin` 後以固定入口 `merge_base.py --worktree <worktree>` 合併 `origin/<base>`（#582，等同 `git merge --no-edit origin/<base>` 並以 merge commit 提交；修正輪文字帶入 `Runner.merge_base_command` 的實際指令），跑測試後 push；不 rebase、不 force push。結束碼 3 且狀態為 `red_conflict` 時，builder 保留 merge，將 `files` 填入 `blockers` 並回報 `red_conflict`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，驗證交接成功才回派 builder 重跑固定入口（#755）。一般衝突由 builder 解開、`git add` 後重跑，提交時核對交接版本。固定入口拒絕時（例如無衝突刪改紅燈檔）才 `git merge --abort` 後回報 `blocked_real`，由 lead 上報），計入失敗上限，達上限以 `coordinator_decision` 上報；head 改變後依 patch-id 與每輪重啟規則重審，builder 沒改 head 時由既有檢查停下。`mergeable` 是 GitHub 延遲計算的值，第一次常讀到 `UNKNOWN`：此時每隔一輪輪詢間隔重讀，最多 3 次；仍為 `UNKNOWN`，或為 `BLOCKED`、`UNSTABLE`、`CLEAN`、讀不到狀態時照舊合併，由合併後的狀態確認接手。`gh pr merge` 之後（含結束碼非 0 但印出「merge strategy … is set by the merge queue」）再讀狀態：已合併或已有 queue 項目就等待；PR 仍 OPEN、base 有 merge queue 而沒有項目時以 GraphQL `enqueuePullRequest`（帶 `expectedHeadOid` 綁定驗收的 head）排入，排入失敗帶 GraphQL 錯誤上報。等待中曾排入而項目消失、或項目為 `UNMERGEABLE`（PR 仍 OPEN）時立即上報「已被移出 merge queue」（衝突時改走上述修正輪），不等到逾時；剛排入時給一次輪詢的寬限。合併方式由 queue 設定決定，預檢 `check_merge_policy` 確認為 MERGE（#75）；合併後確認 `Closes` 的 issue 已關閉沿用 #500。
+- 合併前檢查與確認排入（#579）：比對驗收對象後、等必要 CI 前，以一次 `gh api graphql` 讀 PR 的 `mergeable`、`mergeStateStatus`、`mergeQueueEntry` 與 base 的 `mergeQueue`。`CONFLICTING`、`DIRTY`、`BEHIND` 不下 `gh pr merge`、不等待，丟 `MergeConflictError`；`lead.run_issue` 據此派 builder 修正輪（`git fetch origin` 後以固定入口 `merge_base.py --worktree <worktree>` 合併 `origin/<base>`（#582，等同 `git merge --no-edit origin/<base>` 並以 merge commit 提交；修正輪文字帶入 `Runner.merge_base_command` 的實際指令），跑測試後 push；不 rebase、不 force push。結束碼 3 且狀態為 `red_conflict` 時，builder 保留 merge，將 `files` 填入 `blockers` 並回報 `red_conflict`。lead 派寫測試的 tester 只解開並暫存指定紅燈檔，驗證交接成功才回派 builder 重跑固定入口（#755）。一般衝突由 builder 解開、`git add` 後重跑，提交時核對交接版本。固定入口拒絕時（例如無衝突刪改紅燈檔）才 `git merge --abort` 後回報 `blocked_real`，由 lead 上報），計入失敗上限，達上限依 #852 比對同步前後的 patch-id；head 改變後依 patch-id 與每輪重啟規則重審，builder 沒改 head 時由既有檢查停下。`mergeable` 是 GitHub 延遲計算的值，第一次常讀到 `UNKNOWN`：此時每隔一輪輪詢間隔重讀，最多 3 次；仍為 `UNKNOWN`，或為 `BLOCKED`、`UNSTABLE`、`CLEAN`、讀不到狀態時照舊合併，由合併後的狀態確認接手。`gh pr merge` 之後（含結束碼非 0 但印出「merge strategy … is set by the merge queue」）再讀狀態：已合併或已有 queue 項目就等待；PR 仍 OPEN、base 有 merge queue 而沒有項目時以 GraphQL `enqueuePullRequest`（帶 `expectedHeadOid` 綁定驗收的 head）排入，排入失敗帶 GraphQL 錯誤上報。等待中曾排入而項目消失、或項目為 `UNMERGEABLE`（PR 仍 OPEN）時立即上報「已被移出 merge queue」（衝突時改走上述修正輪），不等到逾時；剛排入時給一次輪詢的寬限。合併方式由 queue 設定決定，預檢 `check_merge_policy` 確認為 MERGE（#75）；合併後確認 `Closes` 的 issue 已關閉沿用 #500。
 - 合併綁定驗收對象（#313）：`verify` 在閘門與審查前記下 repo、PR 編號、base、完整 head SHA（base 須為設定的 base、head 分支須為本 issue 的分支），合併時全部比對並帶 `--match-head-commit <sha>`；缺綁定一律拒絕。任一不符（驗收後新 commit、改 base、同分支名的另一個 PR、排隊中被 push）丟 `StaleVerificationError`，lead 回到驗收（計入失敗上限）；合併後的 head 不是驗收版本則上報。milestone → `main` 須人類核准，不由 agent 合併。預檢 `check_merge_policy` 另檢查目標分支 ruleset 要求 merge queue（MERGE）且 pull_request 只允許 merge。
 - label：缺少的 label 先建立再重試，已存在不算錯；其他失敗丟 `GhError`。狀態標籤（`needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`）只留一個：`add_label` 先讀現有標籤，在同一個 edit 移除其他狀態標籤並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上、舊標籤不得再套用（`ValueError`）。
 - 留言一律用 `--body-file` 暫存檔，用完即刪。決策記錄只接受 lead 能決定的類別（批准、拒絕、退回、合併），其餘拒絕。

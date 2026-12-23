@@ -226,7 +226,7 @@ def _run_issue(issue, io, max_failures):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
-        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
+        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
@@ -239,7 +239,7 @@ def _run_issue(issue, io, max_failures):
         except lead_io.MergeConflictError as exc:
             _hook(io, "release_final", None)
             feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
-            if syncs >= max_failures:
+            if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
                 return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback}, cause="sync_cap")
             getattr(io, "sync_base", io.fix)(issue, feedback)
@@ -249,7 +249,10 @@ def _run_issue(issue, io, max_failures):
         if act["action"] != "merge":
             _hook(io, "release_final", None)
         if "cap_feedback" in act:
-            _hook(io, "record_cap", None, act["cap_feedback"])
+            if _hook(io, "local_fix", False, act["cap_feedback"]):
+                act = judge(res, 0, 1)
+            else:
+                _hook(io, "record_cap", None, act["cap_feedback"])
         if act["action"] == "return":
             before = _hook(io, "fix_rounds", None, issue)
             io.fix(issue, act["feedback"])
@@ -283,7 +286,7 @@ def _run_issue(issue, io, max_failures):
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
             feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
-            if syncs >= max_failures:
+            if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
                 _hook(io, "record_cap", None, feedback, True)
                 question = (f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，"
                             f"達上限 {max_failures}，未合併：{e}")
@@ -313,13 +316,22 @@ def _run_issue(issue, io, max_failures):
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=()):
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
     _hook(io, "begin_close", None, outcome, pr)
     stop = outcome != "merged"
     incomplete = []
     steps = [("close_agents", lambda: _hook(io, "close_agents", None, issue))]
     steps += [(f"hook:{name}", (lambda f=fn: f(issue, io))) for name, fn in CLEANUP_HOOKS]
-    steps.append(("cleanup", lambda: io.cleanup(issue)))
+    def cleanup():
+        for attempt in range(3):
+            try:
+                return io.cleanup(issue)
+            except lead_io.GhError as exc:
+                if "PR 狀態為 UNKNOWN" not in str(exc) or attempt == 2:
+                    raise
+                time.sleep(1 + attempt)
+
+    steps.append(("cleanup", cleanup))
     details = []
     for name, fn in steps:
         try:
@@ -336,6 +348,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if details:
         return _escalate(issue, io, {"kind": "unrecoverable", "question":
             f"PR #{pr} 已合併，但收尾未完成（{'；'.join(details)}），未回報完成；排除後重跑同一個指令，只補做收尾，不會再合併"})
+    if resumed and not incomplete:
+        _hook(io, "clear_escalation", None, "ready-for-human")
     url = None
     if not reported:
         if outcome == "merged":
@@ -507,7 +521,9 @@ def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="othe
     except ValueError:
         line = f"{label} #{issue} {url}".strip()
     res = {"status": status, "report": line}
-    msg = session_message(label, issue, curl)
+    lead_io.invalidate_issue_if_cached(io, issue)
+    confirmed = "label" not in incomplete and _already(io, "has_label", False, issue, label)
+    msg = session_message(label, issue, curl) if confirmed else None
     if msg:
         res["session_message"] = msg
     if incomplete:

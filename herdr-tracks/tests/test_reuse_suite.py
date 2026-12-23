@@ -14,6 +14,77 @@ FAILURE = "full-suite 失敗 (exit 1)"
 BUG = "parse() 未檢查空字串"
 
 
+class ReturnedPatchTest(unittest.TestCase):
+    def second_review(self, final=False, changed=False):
+        from test_review_writer_rounds import BUILD, DONE, Flow, problem
+
+        fixes = dict(verdict="fixes", summary=BUG, fixes=[dict(issue=BUG, needs_decision="none")])
+        flow = Flow([DONE], reviews=[] if final else [[problem(BUG, needs_decision="none")]] * 2,
+                    finals=[fixes, fixes] if final else [])
+        runner, _, _ = make(flow.tmp, drive=flow.drive, resolved=TWO, io=flow.io,
+                            patch_id_fn=lambda: flow.head if changed else "72d530d0613f")
+        runner.bind(flow.io)
+        flow.runner = runner
+        first = runner.verify(7)
+        self.assertEqual(first.get("review"), "return", first)
+        self.assertIn(BUG, first["feedback"])
+        self.assertEqual(flow.fix(first, "b"), [BUILD])
+        before = len(called(flow))
+        io = LeadIO([])
+        io.verify = runner.verify
+        io.local_fix = runner.local_fix
+        code = lead_run.exit_code(lead.run_issue(7, io, max_failures=0)["status"])
+        return called(flow)[before:], code, io.log, "\n".join(io.comments)
+
+    def assert_reused(self, final):
+        names, _, log, feedback = self.second_review(final)
+        self.assertEqual(names, [])
+        self.assertEqual(len([x for x in log if x[0] == "fix" and BUG in x[1]]), 1, feedback)
+        self.assertNotIn("merge", log)
+
+    def test_reused_finding_is_not_a_second_return(self):
+        self.assert_reused(False)
+
+    def test_reused_final_fix_is_not_a_second_return(self):
+        self.assert_reused(True)
+
+    def test_fresh_review_repeats_finding_fixed_in_reused_round(self):
+        from test_review_writer_rounds import BUILD, DONE, Flow, problem
+
+        flow = Flow([DONE], reviews=[[problem(BUG, needs_decision="none")]] * 2)
+        runner, _, _ = make(flow.tmp, drive=flow.drive, resolved=TWO, io=flow.io,
+                            patch_id_fn=lambda: flow.head if flow.head.startswith("c") else "72d530d0613f")
+        runner.bind(flow.io)
+        flow.runner = runner
+        first = runner.verify(7)
+        self.assertEqual(first.get("review"), "return", first)
+        self.assertIn(BUG, first["feedback"])
+        flow.head = "b" * 40
+        before = len(called(flow))
+        reused = runner.verify(7)
+        self.assertEqual(called(flow)[before:], [])
+        self.assertEqual(reused.get("review"), "return", reused)
+        self.assertIn(BUG, reused["feedback"])
+        self.assertEqual(flow.fix(reused, "c"), [BUILD])
+        before = len(called(flow))
+        io = LeadIO([])
+        io.verify = runner.verify
+        io.local_fix = runner.local_fix
+        result = lead.run_issue(7, io, max_failures=0)
+        self.assertTrue(any("review-spec" in name for name in called(flow)[before:]))
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        self.assertFalse(any(entry[0] == "fix" for entry in io.log), io.log)
+        self.assertIn("同一問題第二次審查退回", "\n".join(io.comments))
+
+    def test_fresh_review_repeating_finding_still_escalates(self):
+        names, code, log, feedback = self.second_review(changed=True)
+        self.assertTrue(any("review-spec" in name for name in names))
+        self.assertEqual(code, 2)
+        self.assertFalse(any(x[0] == "fix" for x in log))
+        self.assertIn("同一問題第二次審查退回", feedback)
+
+
+
 class ReuseSuiteTest(unittest.TestCase):
     def sync(self, fixes):
         first = dict(verdict="fixes", summary="需修正", fixes=fixes) if fixes else FINAL_PASS
@@ -42,7 +113,8 @@ class ReuseSuiteTest(unittest.TestCase):
                 record()
 
         def record():
-            failed = head == HEAD_A and fixes == [FAILURE]
+            issues = [item["issue"] if isinstance(item, dict) else item for item in fixes]
+            failed = head == HEAD_A and issues == [FAILURE]
             rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
                               state="failure" if failed else "success",
                               description=f"test --all (exit {int(failed)}) tests=1")
@@ -66,6 +138,7 @@ class ReuseSuiteTest(unittest.TestCase):
         io = LeadIO([])
         io.verify = runner.verify
         io.merge_guard = runner.merge_guard
+        io.local_fix = runner.local_fix
 
         def merge(issue, binding):
             self.assertEqual(binding["head_sha"], HEAD_B)
@@ -97,3 +170,31 @@ class ReuseSuiteTest(unittest.TestCase):
                 self.assertNotIn("merge", log)
                 self.assertIn(BUG, feedback)
                 self.assertNotIn(FAILURE, feedback)
+
+    def assert_dispatched_once(self, fixes):
+        _, _, log, feedback = self.sync(fixes)
+        sent = [entry[1] for entry in log if entry[0] == "fix"]
+        self.assertEqual(len(sent), 1, feedback)
+        self.assertIn(BUG, sent[0])
+        self.assertNotIn(FAILURE, sent[0])
+        self.assertNotIn("merge", log)
+
+    def test_sync_dispatches_code_finding_marked_none(self):
+        self.assert_dispatched_once([dict(issue=BUG, needs_decision="none")])
+
+    def test_sync_ignores_scope_of_cleared_suite_failure(self):
+        self.assert_dispatched_once([
+            dict(issue=FAILURE, needs_decision="scope"),
+            dict(issue=BUG, needs_decision="none"),
+        ])
+
+    def test_sync_preserves_scope_after_suite_failure(self):
+        _, code, log, feedback = self.sync([
+            dict(issue=FAILURE, needs_decision="none"),
+            dict(issue=BUG, needs_decision="scope"),
+        ])
+        self.assertEqual(code, 2, log)
+        self.assertFalse(any(entry[0] == "fix" for entry in log), log)
+        self.assertNotIn("merge", log)
+        self.assertNotIn(FAILURE, feedback)
+        self.assertIn(f"{BUG}（needs_decision=scope）", feedback)

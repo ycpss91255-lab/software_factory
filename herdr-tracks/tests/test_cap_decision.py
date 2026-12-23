@@ -5,13 +5,16 @@ import decisions
 import lead
 import lead_io
 import lead_run
-from test_lead_run import GOOD_BODY, make, ok
+from test_lead_run import GOOD_BODY, finding, make, ok
 from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive, names, val
 from test_stale_verdict import SPEC_FAIL, SPEC_FAIL2
 
 
 DECISION = "允許再一輪修正，請寫測試的 tester 先補紅燈，再由 builder 修正邊界。保留原來的驗收條件。"
 BUILDER = "i7-codex-builder"
+CAP_FAIL = finding("spec", checks=[dict(SPEC_FAIL2["checks"][0], needs_decision="acceptance",
+                                        reason="新程式碼還有問題，需要變更 Test seams 並修改驗收標準"),
+                                   *SPEC_FAIL2["checks"][1:]])
 
 
 class CapIO(RecordsIO):
@@ -43,6 +46,9 @@ class CapIO(RecordsIO):
     def labels(self, issue):
         return list(self.held)
 
+    def has_label(self, issue, label):
+        return label in self.held
+
     def add_label(self, issue, label):
         self.held.add(label)
 
@@ -54,7 +60,7 @@ class CapScenario(unittest.TestCase):
     def run_lead(self, push=None, gate=False):
         io = self.io
         drive = chain_drive()
-        drive.on("review-spec", ok(SPEC_FAIL), ok(SPEC_FAIL2))
+        drive.on("review-spec", ok(CAP_FAIL if io.records else SPEC_FAIL), ok(CAP_FAIL))
 
         def dispatch(argv):
             response = drive(argv)
