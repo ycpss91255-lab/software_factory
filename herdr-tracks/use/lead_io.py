@@ -157,6 +157,7 @@ class LeadIO:
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
         self._sleep = sleep or time.sleep
+        self.set_quota_until = None
         self._clock = clock or time.monotonic
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
@@ -214,21 +215,27 @@ class LeadIO:
                 raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
-            header = re.search(r"\bX-RateLimit-Reset:\s*(\d{1,12})\b", out, re.I)
-            reset = int(header[1]) if header else None
-            if not header and not retry:
-                reset = self._quota_reset(env)
-            if reset is not None:
-                delay = max(0, reset - time.time())
-            elif retry:
+            reset = None if retry else self._quota_reset(env)
+            now = time.time()
+            if retry:
                 delay = max(1, int(retry[1]))
+            elif reset is not None:
+                delay = reset - now if reset > now else (60 if attempt else 0)
             else:
                 delay = 60 * 2 ** attempt
             if self._clock() + delay > deadline:
                 break
-            until = reset if reset is not None else time.time() + delay
+            if not delay:
+                continue
+            until = now + delay
             print(f"{role} 等待 GitHub 額度恢復，預計重試時間 {int(until)}", file=sys.stderr, flush=True)
-            self._sleep(delay)
+            if self.set_quota_until:
+                self.set_quota_until(until)
+            try:
+                self._sleep(delay)
+            finally:
+                if self.set_quota_until:
+                    self.set_quota_until(None)
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
     def _gh(self, *args, check=True, stdin=None, author=None):
