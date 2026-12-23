@@ -36,6 +36,14 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"{shell} -c 'git log -5'", ALLOW, role=role)
                 self.check(f'{shell} -c "git log -5"', ALLOW, role=role)
 
+    def test_git_control_characters(self):
+        for role in ("reviewer", "builder"):
+            for command in ("git log --output=/w/ws/.box\r",
+                            "git log -5\r HEAD", "git diff --stat\r",
+                            "git show --grep='a\x01b' HEAD"):
+                self.check(command, DENY, role=role)
+            self.check("git log\t-5 HEAD\n", ALLOW, role=role)
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
