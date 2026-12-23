@@ -363,6 +363,7 @@ def gate_builder_tests(pr, cfg):
                     "python3 -I .herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <訊息檔> 提交：\n"
                     + "\n".join(missing))
         result["merge_proofs"] = [line for line in missing if line.startswith("Merge-Proof: ")]
+        result["missing_merge_files"] = [line for line in missing if not line.startswith("Merge-Proof: ")]
         return result
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("builder 修改了紅燈或既有測試檔：" + "、".join(sorted(bad))) if bad else "builder 未修改紅燈或既有測試檔")

@@ -1344,7 +1344,7 @@ class Runner:
         self.retire_writers(cycle)
         return True
 
-    def _confirm_merge(self, proofs):
+    def _confirm_merge(self, proofs, missing):
         self.ensure_worktree()
         cycle = self.ctx.get("writer_cycle", 1)
         st = self.writer_steps(cycle)[0]
@@ -1358,6 +1358,9 @@ class Runner:
                 f"（#{self.n}）提交本文，本文另列「原因：」說明核對結果，red_commits 填空陣列。"
                 f"只 git add 本次測試檔，訊息寫入 {msg}，執行 {commit}。不推送。\n"
                 + "\n".join(proofs))
+        if missing:
+            task += ("\n下列原路徑缺檔或無快照，請先核對並補回遺漏測試，無法補回或核對時回報 blocked_real 與原因。"
+                     "不得自行產生確認記錄。\n" + "\n".join(missing))
         r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                        self._with_handoff(task, "test", "tester", self.ctx["pr"]),
                        TESTW_SCHEMA, instance=st["instance"])
@@ -1628,14 +1631,16 @@ class Runner:
                         raise Waiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
                 gates = pr_gates.evaluate(snap, self.gate_config())
-                proofs = next((g["merge_proofs"] for g in gates if g.get("merge_proofs")), None)
-                if not proofs:
+                pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
+                if not pending:
                     break
-                key = (self._snap_head(snap, binding), tuple(proofs))
+                proofs = pending["merge_proofs"]
+                missing = pending["missing_merge_files"]
+                key = (self._snap_head(snap, binding), tuple(proofs), tuple(missing))
                 if key in attempted:
                     return self._stop("推送後同一個 PR head 仍缺少 tester 合併確認", "unrecoverable")
                 attempted.add(key)
-                self._confirm_merge(proofs)
+                self._confirm_merge(proofs, missing)
                 if self.ctx["blocker"]:
                     return self._held()
                 if self.ctx["pending_feedback"]:
