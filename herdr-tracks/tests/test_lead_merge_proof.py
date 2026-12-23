@@ -1,0 +1,73 @@
+from pathlib import Path
+import unittest
+
+import _paths
+import lead_run
+import test_merge_proof_snapshot as history
+from test_lead_run import FakeIO, GOOD_BODY, GOOD_BUILD, make, ok
+from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+
+
+class LeadMergeProofTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.h = history.MergeProofSnapshotTest()
+        self.addCleanup(self.h.doCleanups)
+        self.h.setUp()
+        self.paths = [history.PATH, history.OTHER]
+        self.drive = chain_drive()
+        self.drive.on("test-writer", ok(dict(WROTE, red_commits=[])))
+        self.merged = None
+
+    def snapshot(self, pr):
+        snap = lead_run.fetch_snapshot(self.h, "o/r", pr, str(self.h.repo))
+        return dict(snap, body=GOOD_BODY)
+
+    def runner(self, io=None):
+        io = io or FakeIO()
+        io.pr_snapshot = self.snapshot
+        runner, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=io)
+        wt = Path(runner.wt_path)
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        wt.symlink_to(self.h.repo, target_is_directory=True)
+        self.h.git("update-ref", "refs/remotes/origin/agent", "agent")
+        return runner
+
+    def dispatch(self, argv):
+        reply = self.drive(argv)
+        name = val(argv, "--name")
+        task = self.drive.tasks[name][-1]
+        if "test-writer" in name and self.merged:
+            self.assertEqual(val(argv, "--gh-user"), "tw-acct")
+            self.assertIn("premise", task)
+            lines = [line.strip() for line in task.splitlines() if line.strip().startswith("Merge-Proof: ")]
+            expected = [f"Merge-Proof: {self.merged} {self.h.blob(self.merged, p)} {p}" for p in self.paths]
+            self.assertCountEqual(lines, expected)
+            self.h.put("\n".join(lines), "tests/proof.txt")
+            self.h.commit("tw-acct", "test(x): premise — 確認合併（#7）", "原因：核對雙方測試", "\n".join(lines))
+        return reply
+
+    def test_builder_merge_returns_to_same_writer_before_review(self):
+        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=self.paths)
+        self.drive.on("builder", ok(conflict), ok(GOOD_BUILD))
+        normal = self.dispatch
+
+        def resolve(argv):
+            reply = normal(argv)
+            if len(self.drive.calls) == 1:
+                self.h.start_merge()
+            elif len(self.drive.calls) == 2:
+                self.h.put("a = 5\n", *self.paths)
+            elif len(self.drive.calls) == 3:
+                self.merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+            return reply
+
+        self.dispatch = resolve
+        runner = self.runner()
+        runner.sync_base(7, "合併 origin/agent")
+        result = runner.verify(7)
+        order = names(self.drive)
+        self.assertIn("test-writer", order[1])
+        self.assertEqual(order[:4], ["i7-codex-builder", order[1], "i7-codex-builder", order[1]], result)
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
