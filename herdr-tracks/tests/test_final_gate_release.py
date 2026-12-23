@@ -82,3 +82,10 @@ class ReleaseTest(unittest.TestCase):
         other = self.start(7, target="milestone/v1.2.0", behind=1)
         self.assertEqual(self.next_stage(other), "final")
         self.assertEqual(self.finish(other), ["sync", "suite-b", "final-b", "merge"])
+
+    def test_clean_sync_leaves_return_counts_at_zero(self):
+        forge = queue.Forge(7, 12, 1)
+        code, result = queue.execute(self.ws, forge)
+        self.assertEqual(code, 0, result)
+        state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual((state.get("fix_rounds", 0), state.get("sync_rounds", 0)), (0, 0))
