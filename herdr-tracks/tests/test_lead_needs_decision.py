@@ -86,6 +86,10 @@ class NeedsDecisionTest(unittest.TestCase):
             with self.subTest(listed=listed):
                 self.assert_escalated(self.run_lead(FIRST, failed_check(PLAIN, **fields)), listed)
 
+    def test_final_fix_without_decision_escalates(self):
+        fixes = dict(FINAL_PASS, verdict="fixes", fixes=[PLAIN])
+        self.assert_escalated(self.run_lead(FIRST, resolved=TWO, finals=[fixes]), "needs_decision")
+
 
 if __name__ == "__main__":
     unittest.main()
