@@ -174,6 +174,9 @@ class BaseReturnRoundsTest(unittest.TestCase):
             with self.subTest(reasons=reasons):
                 self.assert_full_retry(returned(FAILURE, reasons=reasons), suite_exits=(0, 0))
 
+    def test_failed_suite_reported_as_defect_repeats_first_stage(self):
+        self.assert_full_retry(returned(FAILURE))
+
     def test_consecutive_behind_base_reaches_third_final_without_failure(self):
         behind = returned(ISSUE_825, reasons=["behind_base"])
         reviews, count, merged = self.run_lead((behind, behind, FINAL_PASS), behind=(2, 1, 0), limit=1)
