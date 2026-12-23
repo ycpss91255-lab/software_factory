@@ -17,9 +17,10 @@ def install_suite(runner, io, exits, rows):
     def command(argv, **kw):
         if any(str(arg).endswith("full_suite.py") for arg in argv):
             head = argv[argv.index("--head") + 1]
-            code = exits.get(head, 0)
-            rows[head] = suite_row(code)
-            return code, rows[head]["description"]
+            outcome = exits.get(head, 0)
+            code, row = outcome if isinstance(outcome, tuple) else (outcome, suite_row(outcome))
+            rows[head] = row
+            return code, row.get("description", "")
         return shell(argv, **kw)
 
     def statuses(*args):
@@ -108,10 +109,11 @@ class BaseReturnTest(unittest.TestCase):
                 self.assertIn("i7-codex-review-standards-r2", names)
                 self.assertEqual(names[-1], "i7-claude-review-final-r2")
                 self.assertEqual(review["review"], "pass")
-        with self.subTest(head=HEAD_A):
-            names, count, review = self.retry([BEHIND], head=HEAD_A)
-            self.assertEqual((names, count), ([], 1))
-            self.assertTrue(review.get("blocker"), review)
+        for fixes in ([BEHIND], [FAILURE]):
+            with self.subTest(head=HEAD_A, fixes=fixes):
+                names, count, review = self.retry(fixes, head=HEAD_A)
+                self.assertEqual((names, count), ([], 1))
+                self.assertTrue(review.get("blocker"), review)
         with self.subTest(other=BUG):
             names, count, result = self.retry([BEHIND, BUG])
             self.assertIn("i7-codex-review-spec-r2", names)
