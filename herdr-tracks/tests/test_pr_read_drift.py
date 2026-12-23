@@ -15,6 +15,22 @@ def stopped(case, pr):
     return base.IncompletePull.stopped(case, pr)
 
 
+class MovingPull(unittest.TestCase):
+    def test_head_moves_before_diff(self):
+        pr = small()
+        read = pr.gh
+
+        def gh(*args):
+            if args[:2] == ("pr", "diff") and pr.head == pr.ids[-1]:
+                pr.head = "c" * 40
+                pr.messages[pr.head] = pr.messages[pr.ids[-1]]
+                pr.rows["commits"][-1] = {"oid": pr.head}
+            return read(*args)
+
+        pr.gh = gh
+        self.assertRegex(stopped(self, pr), r"(?i)head|末筆|最後|版本")
+
+
 class SmallPull(unittest.TestCase):
     def test_small_missing_rows(self):
         for key in ("commits", "files", "comments", "reviews"):
