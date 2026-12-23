@@ -160,6 +160,18 @@ class NeedsDecisionTest(unittest.TestCase):
                     self.assertEqual(code, expected)
                     self.assertEqual(self.io.held, {"needs-coordinator"} if expected else set())
 
+    def test_first_wrong_requires_explicit_none(self):
+        for value in ("permission", None):
+            with self.subTest(value=value):
+                wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[PLAIN])
+                if value:
+                    wrong["needs_decision"] = value
+                code = self.run_lead(builds=[wrong, GOOD_BUILD])
+                order = names(self.drive)
+                self.assertEqual(order[order.index(BUILDER):], [BUILDER])
+                self.assert_escalated(code, value or "needs_decision")
+                self.assertIn("needs-coordinator", self.io.held)
+
     def test_second_wrong_test_report_needing_decision_escalates(self):
         reason = "測試前提未使用實際加法，保留原斷言"
         for fields, listed in (({}, "needs_decision"), ({"needs_decision": "scope"}, "scope")):
