@@ -5,6 +5,16 @@ import _paths
 import test_final_gate_queue as queue
 
 
+class CrashingForge(queue.GitForge):
+    crashed = False
+
+    def reply(self, cmd, env=None):
+        if cmd[1:3] == ["pr", "merge"] and not self.crashed:
+            self.crashed = True
+            raise KeyboardInterrupt
+        return super().reply(cmd, env)
+
+
 class ResumeTest(unittest.TestCase):
     def test_resume_fast_forwards_before_dispatch(self):
         ws = _paths.tmpdir()
@@ -26,6 +36,19 @@ class ResumeTest(unittest.TestCase):
             code, result = 5, wait.reason
         self.assertFalse([e for e in forge.events if e != "compare"])
         self.assertNotEqual(code, 0, result)
+
+    def test_repeated_final_fast_forwards_before_dispatch(self):
+        ws = _paths.tmpdir()
+        forge = CrashingForge(ws)
+        forge.behind = 0
+        reviewed = forge.head
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(ws, forge, patch_id_fn=lambda: "same")
+        self.assertEqual(forge.dispatched, [(reviewed, reviewed)])
+        forge.advance()
+        code, result = queue.execute(ws, forge, patch_id_fn=lambda: "same")
+        self.assertEqual(forge.dispatched, [(reviewed, reviewed), (forge.head, forge.head)], result)
+        self.assertEqual(code, 0, result)
 
 
 class InterruptedForge(queue.Forge):
