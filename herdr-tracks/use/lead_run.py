@@ -1578,7 +1578,7 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         if state.get("premise_pending"):
             if not self._verified_strengthening():
-                self._hold("測試前提變更未通過斷言、範圍與重播檢查", "coordinator_decision")
+                self._hold_tests_wrong("測試前提變更未通過斷言、範圍與重播檢查")
                 return
             round_restart.update_state(self.box, self.n, remove=("premise_pending",))
         saved = state.get("writer_backup")
@@ -1669,6 +1669,16 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
+    def _hold_tests_wrong(self, text, *, cycle=None, **changes):
+        if cycle is None:
+            cycle = self.ctx.get("writer_cycle", 1)
+        round_restart.update_state(
+            self.box, self.n,
+            tests_wrong_hold={"cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())},
+            **changes,
+        )
+        self._hold(text, "coordinator_decision")
+
     def _tests_wrong(self, r, feedback, sync=None):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
@@ -1686,12 +1696,12 @@ class Runner:
             decision_value(r) == "none" and round_restart.cause_key(why) != round_restart.cause_key(previous)
             and self._local_decision("測試前提", why, [why])
         )):
-            round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
-                "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
-            self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
-                       + lead.root_cause_report(blocked_reason(r)) + context,
-                       "coordinator_decision")
+            self._hold_tests_wrong(
+                f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
+                + lead.root_cause_report(blocked_reason(r)) + context,
+                cycle=cycle, writer_feedback=why,
+            )
             return
         self.ctx["writer_cycle"] = cycle + 1
         round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
