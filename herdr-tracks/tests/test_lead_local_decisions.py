@@ -144,6 +144,14 @@ class LocalDecisionTest(unittest.TestCase):
         self.assert_escalated(result)
         self.assertEqual(redone, [True])
 
+    def test_persistent_busy_pane_escalates_after_bounded_retries_with_its_state(self):
+        self.drive.on("review-standards", BUSY)
+        result = self.run_issue()
+        self.assert_escalated(result)
+        calls = [a for a in self.drive.calls if "review-standards" in val(a, "--name")]
+        self.assertIn(len(calls), range(2, 11))
+        self.assertIn("前景程序：bash", self.io.issue_comments(7)[-1])
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
