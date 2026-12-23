@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import unittest
 
 import _paths  # noqa: F401
@@ -18,12 +19,14 @@ class ReviewsGh:
 
     def gh(self, *a):
         self.calls.append(a)
-        if a[:2] == ("pr", "view"):
-            return json.dumps({
-                "title": "T", "body": "B", "files": [], "commits": [],
+        if a[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(a, {
+                "title": "T", "body": "B", "files": [], "commits": [{"oid": HEAD}],
                 "comments": [{"body": "較早的留言", "author": {"login": "rev"}, "createdAt": "2026-12-08T01:00:00Z"}],
                 "reviews": [{"body": "## final-r1 最後把關", "author": {"login": "fin-acct"},
                              "submittedAt": "2026-12-08T02:00:00Z", "state": "COMMENTED"}]})
+        if a == ("api", f"repos/o/r/commits/{HEAD}"):
+            return json.dumps({"commit": {"message": "docs(x): 說明（#7）"}, "files": []})
         return ""
 
 
