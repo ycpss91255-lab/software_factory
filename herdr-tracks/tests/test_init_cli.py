@@ -136,6 +136,22 @@ class CodexHookTrustHintTest(WsCase):
                 else:
                     self.assert_last_line_asks_for_trust(result.stdout)
 
+    def test_dry_run_of_another_item_ends_with_the_trust_step_only_while_installed_hooks_are_untrusted(self):
+        for stage in ("not_installed", "untrusted", "trusted"):
+            with self.subTest(stage=stage):
+                if stage == "untrusted":
+                    self.apply()
+                if stage == "trusted":
+                    trust_codex_hooks(self.home, self.ws)
+                self.assertEqual(os.path.isfile(self.hooks), stage != "not_installed")
+                p = subprocess.run([sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home,
+                                    "--only", "trust"], env=self.env, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+                if stage == "untrusted":
+                    self.assert_last_line_asks_for_trust(p.stdout)
+                else:
+                    self.assertNotIn(self.command, p.stdout)
+
     def install_previous_hooks_trusted_by_the_user(self):
         self.apply()
         with open(self.hooks, encoding="utf-8") as f:
