@@ -134,9 +134,11 @@ def herdr_code(text):
 
 
 HOOK_REVIEW = re.compile(
-    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue$"
+    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue"
+    r"(?:\n›? ?3\. Continue without trusting \(hooks\s+won't run\))?"
+    r"(?:\nenter confirm · esc skip)?\Z"
     r"|^(?:⚠️? ?)?\d+ hooks? needs? review before (?:it|they) can run\.?\n.*?"
-    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)$",
+    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)\Z",
     re.I | re.M | re.S)
 
 
@@ -1027,7 +1029,7 @@ def run():
                 if activity == "blocked" or parse_prompt(strip_input_box(scr)):
                     if pending:
                         unsent()
-                    emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
+                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
                 if poll and activity == "working":
                     return
                 if not poll:
@@ -1046,7 +1048,8 @@ def run():
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
-            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
+            c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
+                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd))
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
