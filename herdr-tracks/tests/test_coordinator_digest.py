@@ -403,7 +403,7 @@ class Digest(unittest.TestCase):
         self.require_user("是否移除合併前必跑的 CI 檢查？", self.answer())
 
     def test_resolve_gate_request_outside_question(self):
-        self.require_user("是否依建議處理？\n建議：移除合併前必跑的 CI 檢查", dict(self.answer(), text="依建議處理"))
+        self.require_user(f"{QUESTION}\n建議：移除合併前必跑的 CI 檢查", self.answer())
 
     def test_resolve_remove_required_ci_answer(self):
         self.require_user(QUESTION, dict(self.answer(), text="移除合併前必跑的 CI 檢查"))
