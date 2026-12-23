@@ -272,3 +272,8 @@ class GitOutputFormsTest(unittest.TestCase):
         for verb in ("diff", "log", "show"):
             command = f"git {verb} --format=$fmt HEAD"
             self.check(command, DENY, hint=r'="\$(?:\w+|\{\w+\})"')
+
+    def test_token_substitution_argument(self):
+        token = "$(gh auth token --user name)"
+        for arg in (token, f"--grep={token}", f'--grep="{token}"', f"--output={token}"):
+            self.check(f"git log {arg} HEAD", DENY, cwd="/w/ws/.box")
