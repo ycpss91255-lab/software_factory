@@ -345,16 +345,23 @@ def _base_files(io, repo, parents):
     return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
 
 
-def _remerge_paths(worktree, sha):
+def _remerge_snapshot(worktree, sha):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("合併提交 SHA 不合法")
     try:
-        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--name-only",
+        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--raw", "--no-abbrev",
                                  "--no-renames", "--no-ext-diff", "-z", sha, "--"],
                                 capture_output=True, check=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"無法比對 {sha[:7]} 與自動合併結果") from exc
-    return [p.decode("utf-8") for p in result.stdout.split(b"\0") if p]
+    fields = result.stdout.decode("utf-8").split("\0")[:-1]
+    paths, blobs = [], {}
+    for header, path in zip(fields[::2], fields[1::2], strict=True):
+        _, mode, _, blob, _ = header.split()
+        paths.append(path)
+        if mode in ("100644", "100755"):
+            blobs[path] = blob
+    return {"remerge_paths": paths, "remerge_blobs": blobs}
 
 
 def fetch_snapshot(io, repo, pr, worktree=None):
@@ -374,7 +381,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
             if worktree and len(parents) == 2:
-                commits[-1]["remerge_paths"] = _remerge_paths(worktree, c["oid"])
+                commits[-1].update(_remerge_snapshot(worktree, c["oid"]))
             base = _base_files(io, repo, parents)
             if base is not None:
                 commits[-1]["base_files"] = base
@@ -1589,7 +1596,7 @@ class Runner:
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
             results = self._collect_round(steps, tasks, rnd)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                               need_rerun=pr_gates.is_behavior_change(snap) and not self.no_red())
+                               need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
             if o["ok"] and final:

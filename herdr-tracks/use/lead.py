@@ -115,7 +115,7 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
                                  settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
-                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
+                                 inspect_pane=lambda: herdr_drive.process_info(_soft(herdr), pane))
     brief = prompt(issue, config_path, cmd, coordinator)
     if test_host:
         brief = f"測試用主機代稱：{test_host}。\n{brief}"
