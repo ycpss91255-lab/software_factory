@@ -156,6 +156,18 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
 
 
 class SyncTest(unittest.TestCase):
+    def test_unreachable_synced_head_stops_dispatch(self):
+        ws = _paths.tmpdir()
+        forge = GitForge(ws)
+        git(forge.wt, "remote", "set-url", "origin", str(Path(ws, "missing")))
+        try:
+            code, result = execute(ws, forge)
+        except lead_run.Waiting as wait:
+            code, result = 5, wait.reason
+        self.assertIn("sync", forge.events)
+        self.assertFalse([e for e in forge.events if e.startswith(("suite-", "final-", "merge"))])
+        self.assertNotEqual(code, 0, result)
+
     def test_worktree_matches_synced_head_at_dispatch(self):
         ws = _paths.tmpdir()
         forge = GitForge(ws)
