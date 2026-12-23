@@ -244,6 +244,23 @@ class LocalDecisionTest(unittest.TestCase):
                 self.assert_completed(self.run_issue("缺少空值檢查", reason))
                 self.assertTrue(any(reason in task for task in self.drive.tasks[BUILDER]))
 
+    def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
+        class MergedIO(CleanupIO):
+            unknown = 3
+
+            def pr_state(self, issue):
+                return dict(super().pr_state(issue), state="MERGED" if self.merges else "OPEN")
+
+        self.io = MergedIO()
+        result = self.run_issue()
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        self.assertEqual(self.io.held, {"ready-for-human"})
+        self.io.unknown = self.io.attempts
+        result = self.run_issue()
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        self.assertEqual(self.io.merges, 1)
+        self.assertEqual(self.io.held, set())
+
     def test_unconfirmed_label_suppresses_notification_even_with_comment_url(self):
         class LabelIO(BehindIO):
             def comment(self, issue, body):
