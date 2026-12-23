@@ -7,6 +7,9 @@ from contextlib import redirect_stderr, redirect_stdout
 
 import _paths  # noqa: F401
 import coordinator
+import forge_state
+import handoff
+import session_message
 import team_layout
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
@@ -111,6 +114,11 @@ class WatchTest(unittest.TestCase):
         self.assertIn("#7 需 coordinator 決定", alert)
         self.assertIn(url, alert)
         self.assertEqual(self.poll(102), "")
+        self.assertEqual(self.poll(3701), "")
+        newer = "https://example.invalid/o/r/issues/7#issuecomment-11"
+        self.report = {"kind": "needs-coordinator", "handoff_url": newer}
+        self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
+        self.assertEqual(self.poll(3703), "")
 
     def quota_wait(self, until):
         path = Path(self.ws, ".box", "lead-7.state.json")
@@ -143,3 +151,279 @@ class WatchTest(unittest.TestCase):
         self.herdr.screens["i7-claude-lead"] += "lead 等待 GitHub 額度恢復，預計重試時間 5000\n"
         self.assertEqual(self.poll(100), "")
         self.assertIn("#7 疑似卡住", self.poll(3700))
+
+    def test_switch_watch_modes_reports_each_link_once(self):
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def single(now):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                      run=self.herdr, now=now, git=FakeGit(), forge=lambda n: self.report)
+            self.assertEqual(rc, 0, out.getvalue())
+            return "\n".join(line for line in out.getvalue().splitlines() if line.startswith("#"))
+
+        for first, second in ((self.poll, single), (single, self.poll)):
+            with self.subTest(first=first.__name__):
+                running().save(self.state)
+                self.report = {"kind": "needs-coordinator", "handoff_url": base + "13"}
+                self.assertEqual(first(100), f"#7 需 coordinator 決定 {base}13")
+                self.report["handoff_url"] = base + "14"
+                self.assertEqual(second(101), f"#7 需 coordinator 決定 {base}14")
+                self.assertEqual(first(102), "")
+                self.assertEqual(second(103), "")
+
+    def test_single_issue_watch_reports_each_new_escalation_once(self):
+        def watch(now, url):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                      run=self.herdr, now=now, git=FakeGit(),
+                                      forge=lambda n: {"kind": "needs-coordinator", "handoff_url": url})
+            self.assertEqual(rc, 0, out.getvalue())
+            return [line for line in out.getvalue().splitlines() if line.startswith("#")]
+
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        self.assertEqual(watch(100, base + "13"), [f"#7 需 coordinator 決定 {base}13"])
+        self.assertEqual(watch(101, base + "13"), [])
+        self.assertEqual(watch(102, base + "14"), [f"#7 需 coordinator 決定 {base}14"])
+        self.assertEqual(watch(103, base + "14"), [])
+
+    def test_new_lead_session_message_reported_once(self):
+        snapshot = {"state": "OPEN", "labels": [], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        url = "https://example.invalid/o/r/issues/7#issuecomment-51"
+
+        class LeadIO:
+            def comment(self, issue, body):
+                snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+                return url
+
+            def add_label(self, issue, kind):
+                snapshot["labels"].append({"name": kind})
+
+        self.assertEqual(self.poll(100, forge=forge), "")
+        session_message.compose("needs-coordinator", 7, "sf-coordinator", "sf-coordinator",
+                                LeadIO(), text="請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
+
+    def test_old_label_does_not_turn_review_into_escalation(self):
+        snapshot = {"state": "OPEN", "labels": [{"name": "needs-coordinator"}], "comments": []}
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+        def post(number, phase, status):
+            url = f"https://example.invalid/o/r/issues/7#issuecomment-{number}"
+            block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": 8,
+                     "head_sha": "abcdef1", "status": status, "decisions": [],
+                     "blockers": ["等待決定"] if status == "blocked" else [],
+                     "next": "等待決定" if status == "blocked" else "開始審查", "task_hash": str(number)}
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url,
+                                         "body": handoff.render(block["next"], block)})
+            return url
+
+        first = post(10, "report", "blocked")
+        self.assertIn(first, self.poll(100, forge=forge))
+        post(11, "review", "ok")
+        self.assertEqual(self.poll(101, forge=forge), "")
+        newer = post(12, "report", "blocked")
+        self.assertIn(newer, self.poll(102, forge=forge))
+
+    def test_issue_pause_preserves_new_report_until_resume(self):
+        queue = os.path.join(self.ws, "state.queue.json")
+        issue = {"status": "running", "slug": "demo"}
+
+        def save():
+            with open(queue, "w", encoding="utf-8") as stream:
+                json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+        issue["pause"] = {"reason": "先核對用量", "basis": "#863"}
+        save()
+        url = "https://example.invalid/o/r/issues/7#issuecomment-20"
+        self.report = {"kind": "needs-coordinator", "handoff_url": url}
+        self.assertEqual(self.poll(100), "")
+        del issue["pause"]
+        save()
+        self.assertIn(url, self.poll(101))
+        self.assertEqual(self.poll(102), "")
+
+    def save_pause(self, pause):
+        issue = {"status": "running", "slug": "demo"}
+        if pause:
+            issue["pause"] = pause
+        with open(os.path.join(self.ws, "state.queue.json"), "w", encoding="utf-8") as stream:
+            json.dump({"issues": {"7": issue}, "options": {}}, stream)
+
+    def test_only_reasoned_pause_silences_stall_until_resume(self):
+        self.save_pause({"reason": "  ", "basis": "#863"})
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+        self.save_pause({"reason": "先核對用量", "basis": "#863"})
+        self.assertEqual(self.poll(7300), "")
+        self.assertEqual(self.poll(10900), "")
+        self.save_pause(None)
+        resumed = self.poll(10901) + self.poll(14501)
+        self.assertIn("#7 疑似卡住", resumed)
+
+    def test_issue_pause_keeps_other_issue_reports(self):
+        table = running()
+        table.dispatched(8, 0)
+        table.save(self.state)
+        self.herdr.screens["i8-claude-lead"] = WORK
+        self.save_pause({"reason": "先核對用量", "basis": "#863"})
+        base = "https://example.invalid/o/r/issues/"
+        reports = {n: {"kind": "needs-coordinator", "handoff_url": f"{base}{n}#issuecomment-30"} for n in (7, 8)}
+        self.assertEqual(self.poll(100, forge=reports.get),
+                         "#8 需 coordinator 決定 https://example.invalid/o/r/issues/8#issuecomment-30")
+
+    def test_stale_label_is_silent_on_first_sight(self):
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        for label, state in (("needs-coordinator", "需 coordinator 決定"), ("needs-decision", "需要決定"),
+                             ("ready-for-human", "需要人處理")):
+            with self.subTest(label=label):
+                running().save(self.state)
+                comments = []
+                snapshot = {"state": "OPEN", "labels": [{"name": label}], "comments": comments}
+                forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+
+                def post(number, phase, status, pr, following):
+                    block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": pr, "head_sha": "",
+                             "status": status, "decisions": [], "next": following, "task_hash": f"h{number}",
+                             "blockers": [following] if status == "blocked" else []}
+                    comments.append({"author": {"login": "lead"}, "url": f"{base}{number}",
+                                     "body": handoff.render(following, block)})
+
+                post(40, "report", "blocked", None, "等待決定")
+                post(41, "review", "ok", 8, "開始審查")
+                self.assertEqual(self.poll(100, forge=forge), "")
+                post(42, "report", "blocked", None, "等待決定")
+                self.assertEqual(self.poll(101, forge=forge), f"#7 {state} {base}42")
+
+    def test_human_escalations_are_reported_once(self):
+        url = "https://example.invalid/o/r/issues/7#issuecomment-50"
+        for kind, state in (("needs-decision", "需要決定"), ("needs-info", "需要決定"),
+                            ("ready-for-human", "需要人處理")):
+            with self.subTest(kind=kind):
+                running().save(self.state)
+                self.report = {"kind": kind, "handoff_url": url}
+                self.assertEqual(self.poll(100), f"#7 {state} {url}")
+                self.assertEqual(self.poll(5000), "")
+
+    def lead_thread(self, *labels):
+        snapshot = {"state": "OPEN", "labels": [{"name": x} for x in labels], "comments": []}
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def add(number, body):
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": f"{base}{number}", "body": body})
+            return f"{base}{number}"
+
+        def handoff_comment(number, phase, status):
+            blocked = status == "blocked"
+            block = {"phase": phase, "role": "supervisor", "issue": 7, "pr": None if blocked else 8,
+                     "head_sha": "", "status": status, "decisions": [], "task_hash": f"h{number}",
+                     "blockers": ["等待決定"] if blocked else [], "next": "等待決定" if blocked else "開始審查"}
+            return add(number, handoff.render(block["next"], block))
+
+        def message(number, kind, to, text):
+            class LeadIO:
+                def comment(self, issue, body):
+                    return add(number, body)
+
+                def add_label(self, issue, label):
+                    if {"name": label} not in snapshot["labels"]:
+                        snapshot["labels"].append({"name": label})
+
+            session_message.compose(kind, 7, to, "sf-coordinator", LeadIO(), text=text)
+            return f"{base}{number}"
+
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        return forge, handoff_comment, message
+
+    def test_same_escalation_after_retry_without_decision(self):
+        forge, handoff_comment, message = self.lead_thread()
+        for number in (80, 82):
+            url = message(number, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+            self.assertEqual(self.poll(number, forge=forge), f"#7 需 coordinator 決定 {url}")
+            if number == 80:
+                handoff_comment(81, "review", "ok")
+            self.assertEqual(self.poll(number + 1, forge=forge), "")
+
+    def test_lead_rerun_with_same_blocker_after_review_reported_again(self):
+        import lead
+        import lead_io
+        from test_lead_io import issue_views
+
+        snapshot = {"state": "OPEN", "labels": [], "comments": []}
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def post(body):
+            url = f"{base}{90 + len(snapshot['comments'])}"
+            snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
+            return url
+
+        def gh(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "token"
+            if cmd[1:3] == ["api", "user"]:
+                return 0, "lead"
+            if cmd[1:3] == ["issue", "comment"]:
+                return 0, post(stdin)
+            if cmd[1:3] == ["issue", "edit"]:
+                for flag, name in zip(cmd, cmd[1:]):
+                    if flag == "--add-label":
+                        snapshot["labels"].append({"name": name})
+                    elif flag == "--remove-label":
+                        snapshot["labels"].remove({"name": name})
+                return 0, ""
+            if cmd[1:3] == ["issue", "view"]:
+                fields = cmd[cmd.index("--json") + 1].split(",")
+                if len(fields) > 1:
+                    return issue_views(gh)(cmd)
+                if fields == ["labels"]:
+                    return 0, json.dumps([x["name"] for x in snapshot["labels"]])
+                if fields == ["comments"]:
+                    return 0, json.dumps([dict(x, author=x["author"]["login"]) for x in snapshot["comments"]])
+                return 0, ""
+            if cmd[1:3] == ["pr", "list"]:
+                return 0, "[]"
+            raise AssertionError(cmd)
+
+        def rerun():
+            verdict = {"gates_ok": False, "review": "return", "feedback": "缺紅燈證據"}
+            io_ = lead_io.LeadIO("o/r", "lead", run=gh, sleep=lambda s: None, verifier=lambda *args: verdict)
+            io_.decision_authors = {"lead"}
+            lead.run_issue(7, io_, max_failures=0)
+
+        forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
+        rerun()
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {base}90")
+        self.assertEqual(self.poll(101, forge=forge), "")
+        block = {"phase": "review", "role": "supervisor", "issue": 7, "pr": 8, "head_sha": "", "status": "ok",
+                 "decisions": [], "blockers": [], "next": "開始審查", "task_hash": "h91"}
+        post(handoff.render("開始審查", block))
+        self.assertEqual(self.poll(102, forge=forge), "")
+        rerun()
+        self.assertEqual(self.poll(103, forge=forge), f"#7 需 coordinator 決定 {base}92")
+        self.assertEqual(self.poll(104, forge=forge), "")
+
+    def test_session_message_after_review_opening_reported_once(self):
+        forge, handoff_comment, message = self.lead_thread("needs-coordinator")
+        handoff_comment(60, "review", "ok")
+        self.assertEqual(self.poll(100, forge=forge), "")
+        url = message(61, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
+        handoff_comment(62, "review", "ok")
+        self.assertEqual(self.poll(103, forge=forge), "")
+        running().save(self.state)
+        self.assertEqual(self.poll(104, forge=forge), "")
+
+    def test_session_message_after_reported_handoff_reported_once(self):
+        forge, handoff_comment, message = self.lead_thread("needs-coordinator")
+        first = handoff_comment(70, "report", "blocked")
+        self.assertEqual(self.poll(100, forge=forge), f"#7 需 coordinator 決定 {first}")
+        url = message(71, "needs-coordinator", "sf-coordinator", "請確認是否解除暫停")
+        self.assertEqual(self.poll(101, forge=forge), f"#7 需 coordinator 決定 {url}")
+        self.assertEqual(self.poll(102, forge=forge), "")
+        message(72, "cross-issue", "sf-i8-lead", "共用檔案已改完")
+        self.assertEqual(self.poll(103, forge=forge), "")

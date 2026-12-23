@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -122,6 +123,18 @@ def parse_escalation(line):
     return label, int(parts[1][1:]), parts[2]
 
 
+def _notification(n, row):
+    return f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+
+
+def _new_watch_report(row, message):
+    key = row.get("handoff_url") or message
+    if row.get("watch_report") == key:
+        return False
+    row["watch_report"] = key
+    return True
+
+
 class StatusTable:
     def __init__(self):
         self.rows = {}
@@ -132,9 +145,11 @@ class StatusTable:
         changed = row["state"] != state
         row["state"], row["updated"] = state, now
         if url:
+            if state in ESCALATED_STATES and url != row.get("handoff_url"):
+                changed = True
             row["handoff_url"] = url
         if changed and state in NOTIFY_STATES:
-            self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
+            self._pending.append(_notification(n, row))
 
     def dispatched(self, n, now, config=None, box=None):
         prev = self.rows.get(n) or {}
@@ -651,10 +666,58 @@ def _default_gh(cfg):
     return io.gh
 
 
+@contextmanager
+def queue_lock(state):
+    import fcntl
+    directory = os.open(Path(state).parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
+def run_pause(a):
+    import expand
+    queue = expand.load_queue(a.state)
+    issues = queue["issues"]
+    if a.cmd == "pauses":
+        rows = []
+        if expand.paused(queue, queue=True):
+            rows.append({"queue": True, **queue["pause"]})
+        rows.extend({"issue": n, **entry["pause"]} for n, entry in sorted(issues.items()) if expand.paused(entry))
+        _emit(rows)
+        return 0
+    if a.queue:
+        target = queue
+        scope = {"queue": True}
+    else:
+        if a.issue not in issues and a.issue not in StatusTable.load(a.state).rows:
+            _emit({"error": f"狀態表與佇列都沒有 #{a.issue}"})
+            return 1
+        target = issues.setdefault(a.issue, {})
+        scope = {"issue": a.issue}
+    if a.cmd == "pause":
+        pause = {"reason": a.reason.strip()}
+        if a.basis.strip():
+            pause["basis"] = a.basis.strip()
+        target["pause"] = pause
+        if not expand.paused(target, queue=a.queue):
+            _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
+            return 1
+    else:
+        target.pop("pause", None)
+        if not a.queue and not target:
+            del issues[a.issue]
+    expand.save_queue(a.state, queue)
+    _emit({**scope, "pause": target.get("pause")})
+    return 0
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
-    if not any(e.get("status") == "queued" for e in q["issues"].values()):
+    if expand.paused(q, queue=True) or not any(e.get("status") == "queued" for e in q["issues"].values()):
         return {"ready": [], "deferred": [], "skipped": [], "capacity": None}, q
     import tomllib
     with open(q["options"]["config"], "rb") as f:
@@ -737,6 +800,7 @@ def run_decide(a, io=None):
 
 
 def watch_all(a, run, now, git, forge, readers):
+    import expand
     import stuck
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
@@ -749,8 +813,9 @@ def watch_all(a, run, now, git, forge, readers):
         table = StatusTable.load(a.state)
         original = {n: dict(row) for n, row in table.rows.items()}
         alerts = {}
+        issues = expand.load_queue(a.state)["issues"]
         for n, row in sorted(table.rows.items()):
-            if row.get("closed") or row["state"] == "完成":
+            if row.get("closed") or row["state"] == "完成" or expand.paused(issues.get(n, {})):
                 continue
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
@@ -769,13 +834,15 @@ def watch_all(a, run, now, git, forge, readers):
             if row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = f"#{n} {row['state']}"
-            if row.get("handoff_url"):
-                message += " " + row["handoff_url"]
+            message = _notification(n, row)
             last = row.get("watch_alert", {})
-            if last.get("message") != message or ts - last["at"] >= 300:
-                alerts[n] = message
-                row["watch_alert"] = {"message": message, "at": ts}
+            if row["state"] in ESCALATED_STATES:
+                if not _new_watch_report(row, message):
+                    continue
+            elif last.get("message") == message and ts - last["at"] < 300:
+                continue
+            alerts[n] = message
+            row["watch_alert"] = {"message": message, "at": ts}
         current = StatusTable.load(a.state)
         finished = False
         for n, row in table.rows.items():
@@ -797,6 +864,16 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
          test_host=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for action in ("pause", "resume", "pauses"):
+        parser = sub.add_parser(action)
+        parser.add_argument("--state", required=True)
+        if action != "pauses":
+            scope = parser.add_mutually_exclusive_group(required=True)
+            scope.add_argument("--issue", type=int)
+            scope.add_argument("--queue", action="store_true")
+        if action == "pause":
+            parser.add_argument("--reason", default="")
+            parser.add_argument("--basis", default="")
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
     d.add_argument("--config", required=True)
     one = d.add_mutually_exclusive_group(required=True)
@@ -883,13 +960,22 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": str(e)[:300]})
             return 1
         return 0
+    if a.cmd in ("pause", "resume", "pauses"):
+        if not Path(a.state).parent.is_dir():
+            _emit({"error": "找不到狀態檔所在目錄"})
+            return 1
+        if a.cmd == "pauses":
+            return run_pause(a)
+        with queue_lock(a.state):
+            return run_pause(a)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
         ap.error("--no-behavior、--skip-issue-lint 只適用單一 --issue（各 issue 不同，批次不轉傳）")
     ts = now if now is not None else time.time()
     if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):
-        return run_expand(a, run, launcher, ts, gh, resources)
+        with queue_lock(a.state):
+            return run_expand(a, run, launcher, ts, gh, resources)
     if a.cmd == "report":
         _emit({"error": "report 已移除（#371）：lead 不回傳 coordinator，狀態以 forge 為準；請用 status --refresh "
                         "（從 forge 讀交接留言與狀態標籤，done 時整組關閉）"})
@@ -899,6 +985,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if not a.stuck:
             ap.error("watch --all 需要 --stuck")
         return watch_all(a, run or _herdr_run, now, git, forge, readers)
+    if a.cmd == "watch":
+        import expand
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
         warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
@@ -1030,6 +1120,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
             return 1
         rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
@@ -1039,6 +1131,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
+        row = t.rows.get(a.issue)
+        if row and row["state"] in ESCALATED_STATES:
+            message = _notification(a.issue, row)
+            if message in notes and not _new_watch_report(row, message):
+                notes.remove(message)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
         for m in notes:
