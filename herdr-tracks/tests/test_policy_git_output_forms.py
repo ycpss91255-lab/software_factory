@@ -285,6 +285,12 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check("git log --output 2>/dev/null /w/ws/other HEAD", DENY,
                    hint=r"(?<![=/])--output=")
 
+    def test_full_match_keeps_output_boundaries(self):
+        for arg in ('"--output=$x"', '"--output=/w/ws/.box/$x"', '--output="$x"',
+                    '--output "$x"', "HEAD@{1..3}"):
+            self.check(f"git log {arg}", DENY, cwd="/w/ws/.box")
+        self.check("git log --output /w/ws/.box/x 2>/dev/null HEAD", ALLOW)
+
     def test_token_substitution_argument(self):
         token = "$(gh auth token --user name)"
         for arg in (token, f"--grep={token}", f'--grep="{token}"', f"--output={token}"):
