@@ -68,6 +68,8 @@ class QueryScreens(MergeScreens):
     def run(self, argv, **kw):
         if argv[0] == "gh":
             op = " ".join(argv[1:3])
+            if self.merged and op == "issue view" and argv[-1] == "state":
+                op = "issue state"
             if argv[1] == "api" and "/compare/" in argv[2]:
                 op = "compare"
             if self.failures.get(op, 0):
@@ -82,6 +84,9 @@ class QueryScreens(MergeScreens):
 
 
 class QueryRetryTest(ApprovalCase):
+    def test_issue_state_recovers_after_merge(self):
+        self.recovered({"issue state": 1})
+
     def recovered(self, failures):
         self.screen.failures = failures.copy()
         self.completed(self.tmp)
