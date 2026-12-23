@@ -91,3 +91,13 @@ class AmbiguousCommandTest(unittest.TestCase):
         self.check("gh issue view 1", "deny")
         for prefix in ('X=" GH_TOKEN=x"', 'X="GH_TOKEN=x"', "X='GH_TOKEN=x'"):
             self.check(prefix + " gh issue view 1", "deny")
+
+    def test_shell_wrapper_forms(self):
+        self.check(r"""sh -c 'git log --format="a\b"'""", "allow")
+        self.check_payloads(
+            r'/bin/sh -c "git status \$(PAYLOAD)"',
+            r'bash -lc "git status \$(PAYLOAD)"',
+            r'X=a sh -c "git status \$(PAYLOAD)"',
+            r"""sh -c 'sh -c "git status \$(PAYLOAD)"'""",
+            r"""sh -c 'git status '"\$(PAYLOAD)" """,
+        )
