@@ -86,3 +86,11 @@ class EscalationFindings(unittest.TestCase):
         original = json.dumps(records, ensure_ascii=False)
         for issue in issues:
             self.assertIn(issue, original)
+
+    def test_residual_private_finding_keeps_both_neighbors(self):
+        lan = "10" + ".0.0.7"
+        self.report(f"讀不到 {HOME_PATH}/cfg", f"連不到 {lan}", "缺少出口")
+        self.assertNotIn(HOME_PATH, self.body)
+        self.assertNotIn(lan, self.body)
+        self.check_items("讀不到 ~/cfg", "a.py:6", "缺少出口")
+        self.assertRegex(next(i for i in self.items if "a.py:6" in i), "連不到|內網 IP")
