@@ -235,6 +235,19 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} HEAD -- --output=/w/ws/.herdr-tracks/x", DENY)
         self.check("git log --grep=--output=/w/ws/.herdr-tracks/x", ALLOW)
 
+    def test_output_requires_absolute_path(self):
+        for role, root in (("reviewer", "/w/ws/.box"), ("builder", "/w/ws/worktree/1/x")):
+            compound = f"cd {root} && git log --output=../other HEAD"
+            for command in (
+                compound,
+                f"sh -c '{compound}'",
+                "git log --output=x HEAD",
+                "git log --output x HEAD",
+                f"git -C {root} log --output=x HEAD",
+                "git stash list --output=../other",
+            ):
+                self.check(command, DENY, cwd=f"{root}/sub", role=role, hint="絕對路徑")
+
     def test_relative_output_resolves_from_git_directory(self):
         for verb in ("diff", "log", "show"):
             for command in (
