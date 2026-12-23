@@ -160,3 +160,7 @@ class QuotaRetryTest(unittest.TestCase):
     def test_retry_after_precedes_reset_times(self):
         error = f"HTTP 403: API rate limit exceeded\nRetry-After: 7\nX-RateLimit-Reset: {int(time.time()) + 300}"
         self.assertEqual(self.delay_after_error(error, 37), 7)
+
+    def test_queried_reset_replaces_error_header(self):
+        error = f"GraphQL: API rate limit already exceeded\nX-RateLimit-Reset: {int(time.time()) + 300}"
+        self.assertAlmostEqual(self.delay_after_error(error, 37), 37, delta=2)
