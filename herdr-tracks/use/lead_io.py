@@ -491,7 +491,12 @@ class LeadIO:
             if any(marker in c for c in existing):
                 return ""
         if self.box:
-            body = marker + "\n" + body
+            if body.startswith("結論："):
+                prose, fence, block = body.rpartition("```json")
+                body = (prose + marker + "\n\n" + fence + block if fence
+                        else body.rstrip() + "\n\n" + marker + "\n")
+            else:
+                body = marker + "\n" + body
         if kind == "review":
             if self._pr_view(n).get("headRefOid") != row["head"]:
                 raise StaleVerificationError(f"PR #{n} 審查對象已變更")
@@ -619,10 +624,10 @@ class LeadIO:
     def issue_comments(self, issue, fresh=False):
         return [str(c.get("body") or "") for c in self._issue(issue, fresh)["comments"]]
 
-    def issue_comment_records(self, issue):
+    def issue_comment_records(self, issue, fresh=False):
         return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
-                for c in self._issue(issue)["comments"]]
+                for c in self._issue(issue, fresh)["comments"]]
 
     def _issue_prs(self, issue):
         return [p for p in self._branch_prs(issue) if p.get("number") not in self.ignore_prs]
@@ -750,8 +755,15 @@ class LeadIO:
         if st == "CLOSED":
             return
         if st == "OPEN":
-            self._gh("issue", "close", str(issue), "-R", self.repo, "--comment",
-                     f"PR #{pr} 已以 merge commit 合併，lead 依規則明確關閉本 issue（#75）。", check=False)
+            marker = f"<!-- herdr-tracks:merged-pr:{pr} -->"
+            self.flush()
+            records = self.issue_comment_records(issue, fresh=True)
+            if not any(r["author"] == self.gh_user and marker in r["body"] for r in records):
+                body = (f"結論：PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。\n\n"
+                        f"依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n")
+                if not send_generated(self, issue, body) and self.box:
+                    raise GhError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
+            self._gh("issue", "close", str(issue), "-R", self.repo, check=False)
             st = self._issue_state(issue)
             if st == "CLOSED":
                 return
