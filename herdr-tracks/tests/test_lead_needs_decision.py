@@ -94,6 +94,14 @@ class NeedsDecisionTest(unittest.TestCase):
                 else:
                     self.assert_escalated(code, "scope")
 
+    def test_blank_final_fix_does_not_shift_decision(self):
+        items = [dict(issue="  ", needs_decision="scope"), dict(issue=PLAIN, needs_decision="none")]
+        fixes = dict(FINAL_PASS, verdict="fixes", fixes=items)
+        code = self.run_lead(FIRST, resolved=TWO, finals=[fixes])
+        self.assertEqual(code, 0, self.io.issue_comments(7)[-1])
+        self.assertEqual(self.fixes(PLAIN), 1)
+
+
     def test_final_suite_failure_marked_none_continues(self):
         reason = "full-suite 失敗 (exit 1)"
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[dict(issue=reason, needs_decision="none")])
