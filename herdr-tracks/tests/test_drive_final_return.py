@@ -13,7 +13,7 @@ import lead_run
 
 
 class FinalReturnTest(unittest.TestCase):
-    def drive(self, fixes, reasons):
+    def drive(self, fixes, reasons, rewritten_reasons=None):
         box = Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
         task.write_text("最後把關", encoding="utf-8")
@@ -28,6 +28,8 @@ class FinalReturnTest(unittest.TestCase):
                 prompts.append(message)
                 path = Path(re.search(r"\S+\.result\.json", message)[0])
                 result = dict(verdict="fixes", summary="缺少驗收證據", fixes=fixes, return_reasons=reasons)
+                if len(prompts) > 1 and rewritten_reasons is not None:
+                    result["return_reasons"] = rewritten_reasons
                 path.write_text(json.dumps(result), encoding="utf-8")
             return {"result": {"agent": {"agent_status": "idle"}}}
 
@@ -39,6 +41,13 @@ class FinalReturnTest(unittest.TestCase):
             herdr_drive.main()
         self.assertEqual(exit_info.exception.code, 0, out.getvalue())
         return json.loads(out.getvalue())["result"], prompts
+
+    def test_object_reason_requires_one_rewrite(self):
+        result, prompts = self.drive(["缺少案例"], [{}], rewritten_reasons=["defect"])
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("重寫", prompts[1])
+        self.assertEqual(result["fixes"], ["缺少案例"])
+        self.assertEqual(result["return_reasons"], ["defect"])
 
     def test_empty_fixes_keeps_summary_as_one_defect(self):
         for reasons in ([], ["behind_base"]):
