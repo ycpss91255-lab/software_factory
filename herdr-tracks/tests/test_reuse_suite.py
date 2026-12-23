@@ -100,6 +100,12 @@ class ReuseSuiteTest(unittest.TestCase):
     def test_sync_dispatches_code_finding_marked_none(self):
         self.assert_dispatched_once([dict(issue=BUG, needs_decision="none")])
 
+    def test_sync_ignores_scope_of_cleared_suite_failure(self):
+        self.assert_dispatched_once([
+            dict(issue=FAILURE, needs_decision="scope"),
+            dict(issue=BUG, needs_decision="none"),
+        ])
+
     def test_sync_preserves_scope_after_suite_failure(self):
         _, code, log, feedback = self.sync([
             dict(issue=FAILURE, needs_decision="none"),
