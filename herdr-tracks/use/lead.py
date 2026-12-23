@@ -418,10 +418,16 @@ def _review_blockers(items, escalation):
         return (lead_io.item_errors(f"{text}（{url}）", "blockers", url)
                 + report.validate_escalation(dict(escalation, question=text)))
 
+    def public_line(value):
+        line = " ".join(herdr_drive.redact(value).splitlines())
+        for name, pattern in report.PRIVACY.items():
+            line = pattern.sub(f"〈已遮蔽{name}〉", line)
+        return line
+
     blockers = []
-    for source, text in _redacted(items):
+    for source, text in _redacted(items, public_line):
         if evidence.GUESS.search(text):
-            text = "（轉述，未驗證）" + text.replace("\n", "\n  ")
+            text = "（轉述，未驗證）" + text
         item = f"{text}（{url}）"
         errors = problems(text)
         if errors:
