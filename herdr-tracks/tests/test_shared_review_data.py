@@ -94,14 +94,15 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("保留雙向查詢", data)
         self.assertNotIn("移除雙向查詢", data)
 
-    def verify_with_fixture(self, include_case):
+    def verify_with_fixture(self, include_case, zero=(5, "NO TESTS RAN")):
         def changed(argv, **kw):
             rc, out = self.command(argv, **kw)
             if "diff" in argv and "--name-only" in argv:
                 return 0, "tests/test_fixture.py\0" + ("tests/test_a.py\0" if include_case else "")
+            if "unittest" in argv and "test_fixture.py" in argv:
+                return zero[0], f"{'-' * 70}\nRan 0 tests in 0.000s\n\n{zero[1]}"
             if "unittest" in argv:
-                count = 0 if "test_fixture.py" in argv else 1
-                return 0, f"Ran {count} test{'s' if not count else ''} in 0.001s\n\nOK\n"
+                return 0, f"{'-' * 70}\nRan 1 test in 0.001s\n\nOK"
             return rc, out
 
         self.s.r.sh = changed
@@ -119,6 +120,12 @@ class SharedReviewTest(unittest.TestCase):
         result = self.verify_with_fixture(False)
         self.assertEqual(self.tasks(), [])
         self.assertEqual(result["review"], "return")
+
+    def test_zero_case_setup_error_stops_dispatch(self):
+        result = self.verify_with_fixture(True, (1, "FAILED (errors=1)"))
+        self.assertEqual(self.tasks(), [])
+        self.assertEqual(result["review"], "return")
+        self.assertIn("FAILED (errors=1)", result["feedback"])
 
     def test_success_text_cannot_override_failed_related_exit(self):
         def misleading(argv, **kw):
