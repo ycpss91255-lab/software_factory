@@ -46,6 +46,27 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertEqual(decision.get("kind"), "scope_change", result)
         self.assertIn("內容", decision.get("question", ""))
 
+    def test_absent_section_is_scope_change_whatever_other_lists_need(self):
+        content = GOOD_ISSUE.replace("## 內容\n新增 demo\n\n", "")
+        criteria = GOOD_ISSUE.replace("## 驗收標準\n- [ ] demo 可用\n\n", "")
+        related = GOOD_ISSUE.replace("## 相關\n- 上層：#1\n", "")
+        cases = (("內容", content.replace("上層：#1", "上層 #1")),
+                 ("驗收標準", criteria.replace("上層：#1", "上層 #1")),
+                 ("相關", related.replace("- [ ] demo 可用", "- demo 可用")),
+                 ("內容", content.replace("- [ ] demo 可用", "* demo 可用")),
+                 ("內容", content.replace("上層：#1", "上層 #1 或 #2")))
+        for title, body in cases:
+            with self.subTest(title=title, body=body):
+                io = Issue(body, [])
+                runner, drive, _ = make(_paths.tmpdir(), resolved=CHAIN, branch_type="feat", io=io,
+                                        drive=chain_drive())
+                result = runner.verify(7)
+                self.assertFalse(drive.calls)
+                self.assertFalse(io.records)
+                decision = result.get("decision", {})
+                self.assertEqual(decision.get("kind"), "scope_change", result)
+                self.assertIn(f"「## {title}」", decision.get("question", ""))
+
     def test_unsupported_lists_stop_without_researcher(self):
         for original, invalid, hint in (("- [ ] demo 可用", "* demo 可用", r"- (?!\[)"),
                                         ("- 上層：#1", "- 上層 #1 或 #2", r"- 上層 #")):
