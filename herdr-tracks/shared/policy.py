@@ -40,10 +40,10 @@ _ASSIGN = re.compile(
 
 
 def _assignments(seg):
-    names = set()
+    names = []
     pos = 0
     while match := _ASSIGN.match(seg, pos):
-        names.add(match[1])
+        names.append(match[1])
         pos = match.end()
     return names, seg[pos:]
 
@@ -828,8 +828,11 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     names, body = _assignments(plain)
     has_token = env_has_token or "GH_TOKEN" in names
     canon = _canon(plain)
+    normalized = "".join(f"{name}= " for name in names) + body
     for r in pol["commands"]["deny"]:
-        if (r["roles"] is None or role in r["roles"]) and _deny_hit(r, plain, canon, ctx, cwd):
+        if r["roles"] is not None and role not in r["roles"]:
+            continue
+        if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
