@@ -89,7 +89,11 @@ def validate(block):
     if not isinstance(block, dict):
         return ["區塊必須是 JSON 物件"]
     errs = [f"缺少欄位 {k}" for k in KEYS if k not in block]
-    errs += [f"未知欄位 {k}" for k in block if k not in KEYS]
+    escalation = (block.get("phase"), block.get("role"), block.get("status")) == ("report", "supervisor", "blocked")
+    allowed = KEYS + ("cause",) if escalation else KEYS
+    errs += [f"未知欄位 {k}" for k in block if k not in allowed]
+    if escalation and block.get("cause", "other") not in ("review_cap", "sync_cap", "other"):
+        errs.append("cause 不合法")
     if errs:
         return errs
     if block["phase"] not in PHASES:
