@@ -216,6 +216,27 @@ echo probe_ok=1
         self.assertTrue(out)
         self.assertEqual(json.loads(out)["decision"], "block")
 
+    def test_remind_once_per_uuid(self):
+        self.empty_queue()
+        request = "請調整優先順序"
+        ask = ("user", request, {"uuid": "u1", "origin": {"kind": "human"}})
+        lead = ("user", "needs-decision #858 https://github.com/o/r/issues/858#issuecomment-1",
+                {"uuid": "p1", "origin": {"kind": "peer"}, "isMeta": True})
+        again = ("user", request, {"uuid": "u2", "origin": {"kind": "human"}})
+        rows = [ask, ("assistant", "完成"), lead]
+        for step, history, remind in (
+            ("首次", [ask], True),
+            ("上報", rows, False),
+            ("新要求", [*rows, again], True),
+        ):
+            with self.subTest(step=step):
+                out, _ = self.discuss(*history)
+                if remind:
+                    self.assertTrue(out)
+                    self.assertEqual(json.loads(out)["decision"], "block")
+                else:
+                    self.assertEqual(out, "")
+
     def test_ready_issue_and_unrecorded_request_are_reported_together(self):
         ask = ("user", "請把匯出功能排到第一優先")
         out, _ = self.discuss(ask)
