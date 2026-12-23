@@ -123,6 +123,14 @@ class CodexHookReviewTest(unittest.TestCase):
     def test_hook_menu_blocks_dispatch_without_input(self):
         self.assert_review(self.MENU)
 
+    def test_hook_menu_with_cursor_and_any_hook_count_blocks_without_input(self):
+        for count in ("1 hook is new or changed", "2 hooks are new or changed"):
+            menu = (f"  Hooks need review\n  {count}.\n\n› 1. Review hooks\n  2. Trust all and continue\n"
+                    "  3. Continue without trusting (hooks won't run)")
+            for startup in (True, False):
+                with self.subTest(count=count, startup=startup):
+                    self.assert_review(menu, startup=startup)
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
