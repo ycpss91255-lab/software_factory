@@ -683,6 +683,11 @@ def _git_words(body):
         start = end
 
 
+def _git_plain_path(target, raw):
+    return (re.fullmatch(r"[\w./@%+,:=-]+", target)
+            and raw in (target, f"'{target}'", f'"{target}"'))
+
+
 def _git_output(pol, role, toks, ctx, body, outer_error):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
@@ -713,21 +718,24 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
     args = list(words)
     for i, (arg, raw) in enumerate(args):
         error = _git_expansion_error(raw, arg)
-        if error:
+        if error and not arg.startswith("--output="):
             return "deny", error
         if arg == "--output":
             target, target_raw = args[i + 1] if i + 1 < len(args) else ("", "")
             if re.match(r"^\d*(?:>|<|&>)", target_raw):
                 return "deny", "輸出選項後不可緊接重新導向，請改用 --output=<路徑>"
-            error = _git_expansion_error(target_raw)
-            if error:
-                return "deny", error
         elif arg.startswith("--output="):
             target = arg.partition("=")[2]
+            if raw in (f"'{arg}'", f'"{arg}"'):
+                target_raw = target
+            else:
+                target_raw = raw.removeprefix("--output=")
         else:
             continue
         if not target:
             return "deny", f"git --output：{hint}"
+        if not _git_plain_path(target, target_raw):
+            return "deny", "git --output 請改用不含特殊字元的真實路徑"
         if target != os.path.realpath(target):
             return "deny", "git --output 只接受絕對路徑，請改用解析後的真實路徑"
         verdict, why = decide_path(pol, target, "write", ctx)
