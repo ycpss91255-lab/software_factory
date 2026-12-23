@@ -1,0 +1,33 @@
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+POLICY = Path(__file__).resolve().parents[1] / "shared" / "policy.py"
+WT = "/w/ws/worktree/1/x"
+COMMANDS = ("curl http://x.invalid", "git push --force", "git log --output=x")
+
+
+class AmbiguousCommandTest(unittest.TestCase):
+    def check(self, command, *expected):
+        with self.subTest(command=command):
+            result = subprocess.run(
+                [sys.executable, "-I", str(POLICY), "check-command", "--role", "reviewer",
+                 "--cwd", WT, "--ws", "/w/ws", "--box", "/w/ws/.box", "--worktree", WT, command],
+                capture_output=True, text=True,
+            )
+            codes = {"allow": 0, "deny": 2, "uncovered": 3}
+            self.assertIn((result.stdout.strip(), result.returncode),
+                          [(v, codes[v]) for v in expected], result.stderr)
+            return result.stderr
+
+    def test_assignment(self):
+        for prefix in ("X=a", "X='a b'", 'X="a b"', 'X="$VAR"', "X=a Y=b"):
+            self.check(prefix + " git status", "allow")
+        self.check("GH_TOKEN=$(gh auth token --user a1) gh issue view 1", "allow")
+        for prefix in ("X=$VAR", 'X="a$VAR"', 'X=a"b"', r'X="a\b"'):
+            self.check(prefix + " git status", "uncovered")
+        for command in COMMANDS:
+            for prefix in ('X=" git log "', "X=' git log '", 'Y=a X=" git log "'):
+                self.check(f"{prefix} {command}", "uncovered" if command == COMMANDS[0] else "deny")
