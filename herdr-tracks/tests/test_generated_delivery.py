@@ -1,3 +1,5 @@
+import contextlib
+import io as streams
 import os
 import sys
 import unittest
@@ -5,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths  # noqa: F401
 import body_lint  # noqa: E402
+import handoff  # noqa: E402
 import lead  # noqa: E402
 from test_generated_escalations import QUESTION  # noqa: E402
 from test_lead import OK, FakeIO  # noqa: E402
@@ -20,6 +23,22 @@ ESCALATIONS = {
 
 
 class GeneratedDelivery(unittest.TestCase):
+    def test_closing_replaces_only_invalid_decisions(self):
+        io = FakeIO([])
+        entries = ["保留驗收項目", "可能需要延期", "維持審查順序", "謝謝協助"]
+        with contextlib.redirect_stderr(streams.StringIO()) as log:
+            result = lead.close_team(7, io, "merged", 12, "ab" * 20, False, decisions=entries)
+        self.assert_delivered(io, result)
+        sent = handoff.parse(io.comments[0])["decisions"]
+        self.assertEqual(len(sent), len(entries))
+        for index, entry in enumerate(entries):
+            self.assertIn(entry, log.getvalue())
+            if index in (1, 3):
+                self.assertNotIn(entry, io.comments[0])
+                self.assertIn(io.issue_url(7), sent[index])
+            else:
+                self.assertIn(entry, sent[index])
+
     def assert_delivered(self, io, result):
         self.assertEqual(len(io.comments), 1, f"交接留言沒有送出：{result}")
         self.assertEqual(body_lint.check_comment(io.comments[0], "handoff"), [])
