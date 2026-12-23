@@ -656,6 +656,9 @@ class Runner:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
+            if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
+                                    or (prompt and prompt["type"] == "trust")):
+                raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
             if self.autonomous and approved and prompt == previous:
                 cause = f"{name} 核准後提示未變：{herdr_drive.redact(scr)}"
                 if self._judgment(name, cause, category="approval_stuck"):
@@ -672,8 +675,6 @@ class Runner:
                 break
             if result["action"] == "escalate":
                 detail = f"{name}：$ {result['target']}（{result['basis']}）"
-                if prompt["type"] == "trust":
-                    raise WorkerNeedsHuman(detail)
                 raise PolicyEscalation(detail)
             if result["action"] == "rejected":
                 approved = False
