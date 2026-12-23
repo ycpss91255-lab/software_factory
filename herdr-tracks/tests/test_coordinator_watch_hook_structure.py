@@ -50,6 +50,18 @@ class WatchStructureTest(unittest.TestCase):
         result = self.run_hook("bash report.sh -c")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_script_arguments_are_not_shell_options(self):
+        for command in (
+            "bash build.sh -force",
+            "bash -x build.sh -c",
+            "bash -o pipefail build.sh -c",
+            "sh ./run.sh --config a -c",
+            'bash build.sh -c "it\'s"',
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_background_bash_c_after_option_terminator_blocks_poll(self):
         result = self.run_hook(f"bash -c -- '{POLL}' &")
         self.assertEqual(result.returncode, 2, result.stderr)
