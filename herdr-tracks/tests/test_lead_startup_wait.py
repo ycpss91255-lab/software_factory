@@ -49,6 +49,26 @@ class StartupWaitTest(ApprovalCase):
             self.assertLessEqual(len(self.screen.waits), 100)
         super().wait(seconds)
 
+    def exempt(self):
+        settings = Path(self.tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "issue_lint_since.json").write_text(json.dumps({"key": "issue_lint_since", "value": "9"}))
+
+    def test_first_comment_failure_escalates_at_limit(self):
+        self.prepare({"issue view": 1000})
+        self.exempt()
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 3, result)
+        self.assertEqual(self.screen.waits, [60] * 61)
+        self.assertEqual(self.screen.events, [])
+        self.assertFalse(self.screen.built)
+        self.assertIn("HTTP 503", json.dumps(result, ensure_ascii=False))
+        folder = Path(self.tmp, "box", "outbox")
+        rows = [json.loads(path.read_text()) for path in sorted(folder.rglob("*.json"))]
+        actions = [(row["action"], row["body"]) for row in rows if row["issue"] == 7]
+        label = actions.index(("add", "needs-coordinator"))
+        self.assertTrue(any(kind == "issue" and "HTTP 503" in body for kind, body in actions[:label]), actions)
+
     def test_first_comment_steps_recover(self):
         steps = [("pr view", "ignore-pr:3", ["--ignore-pr", "3"]),
                  ("issue view", "same-vendor:", []),
