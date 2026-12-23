@@ -1,6 +1,5 @@
 import json
 import re
-import shlex
 import subprocess
 import tempfile
 import tomllib
@@ -12,6 +11,7 @@ import forge_state
 import handoff
 import lead_io
 import roles
+import team_layout
 
 MARK = re.compile(r"^\[decision:[\w-]+\]$", re.M)
 OUTBOX = re.compile(r"^<!-- outbox:[0-9a-f]{32} -->\r?(?:\n|$)", re.M)
@@ -202,6 +202,12 @@ def execute(a, row, forge, io, run, decide):
     command = row.get("lead_command")
     if not command:
         raise ValueError("缺少原派工指令")
+    box = row.get("box")
+    table, err = team_layout.load_table(box, n) if box else (None, None)
+    pane = (table or {}).get("slots", {}).get(team_layout.LEAD)
+    if not pane:
+        raise ValueError(err or "找不到原 issue 的 lead pane")
+    machine = (table or {}).get("machine")
     try:
         with marker.open("x", encoding="utf-8") as stream:
             stream.write(encode({"status": "processing"}))
@@ -233,5 +239,5 @@ def execute(a, row, forge, io, run, decide):
         print(encode({"needs-decision": url, "reason": result["reason"]}))
         return 0
     print(encode({"decided": n, "url": link}))
-    argv = ["env", *shlex.split(command)]
+    argv = ["herdr"] + (["--machine", machine] if machine else []) + ["pane", "run", pane, command]
     return run(argv)[0] if run else subprocess.run(argv, check=False).returncode
