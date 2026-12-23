@@ -1,5 +1,23 @@
 # lead 與 coordinator 的回報與上報（#145）
 
+## coordinator_decision 停止點（#852）
+
+預設由 lead 處理。重大清單、不可還原或需要新權限的操作、範圍或驗收標準與 Test seams 變更、規則矛盾、跨 issue 衝突及同因處理後再失敗才上報。先在 issue 留言，再加標籤，讀回確認後才能傳訊。恢復後移除上報標籤。
+
+| 停止點 | 處理與原因 |
+|---|---|
+| 審查或閘門達上限 | 新回歸退修，單一交接格式失敗由原角色補交。多閘門失敗不可當成格式補件，同因再失敗上報 |
+| 合併前或驗收時同步達上限 | 新 head 的 patch-id 不變可續派一次，夾帶修改或無法證明相同則上報 |
+| 紅燈衝突交接期間目標更新 | 還原舊合併，由 builder 重跑固定入口，再衝突交原 tester |
+| tests_wrong、審查要求調整前提 | 新前提問題交原 tester，斷言或重播驗證失敗停止上報 |
+| cap 類型不明、缺新決定、缺 head、修後 head 未變、無法辨認 PR | 無法確認授權或修正對象，上報 |
+| 補件缺資料、隱私或措辭仍違規、補件寫入或檢查失敗、角色不明、同一交接仍失敗 | 補交未解決或找不到原作者，上報 |
+| 驅動審查者、補件者或 builder | pane 忙碌或任務未送達以原參數最多再試兩次，仍失敗附錯誤上報 |
+| 換輪重啟失敗、最後把關廠商不符、合併閘門拒絕 | 無法保證獨立審查或必要驗收，上報 |
+| 驗收後 PR 持續變動、必要 CI 逾時 | 已重驗或等待仍無有效結果，上報 |
+| 未預期例外、啟動檢查拒絕 | 無法確認流程狀態，上報 |
+| 已合併 PR 清理讀到 UNKNOWN | 等待後只重跑清理，最多再試兩次，仍失敗上報，不重複合併 |
+
 兩層架構（#141）：coordinator 對使用者，issue lead 負責單一 issue。內容全在 issue／PR 留言，不重貼（#123）。實作在 `use/report.py`。
 **lead 不回傳 coordinator（#371）：** 完成只寫到 forge（最終交接留言），不通知 coordinator；上報寫到 forge（決策請求留言、狀態標籤）後，只以 session message 送一行固定格式提醒（#380，見 `lead.md`「session message」）；不以 herdr 傳訊給 coordinator。coordinator 以 `status --refresh` 從 forge 讀取狀態（`coordinator.md`「狀態來源：forge」）。
 
@@ -47,10 +65,10 @@ lead 完成、受阻或需要決定時，在自己的輸出（stdout 結果 JSON
 | `cross_issue_conflict` | `needs-decision` | 需要決定：與其他 issue 的順序或範圍 |
 | `seam_change` | `needs-info` | 規格或資訊不足，例如 Test seams 缺漏（`needs_decision` 且 `decision_kind=seam_change`） |
 | `unrecoverable` | `ready-for-human` | 需要人處理：重大清單（`uncovered.MAJOR`）、登入、外部權限、人工測試、合併失敗、builder 回報的阻礙 |
-| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：閘門或審查達上限、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗、lead 未預期的例外 |
+| `coordinator_decision` | `needs-coordinator` | 需要 coordinator 依 contract 決定：達上限且無法依 #852 續派、builder 回報完成但 head 未變、驅動 agent 失敗、換輪重啟失敗、lead 未預期的例外 |
 
 規則：
-- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（閘門或審查達上限、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，轉述寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
+- **`ready-for-human` 只留給真正需要人的事（#367）。** lead_run 的內建停止點（達上限且無法依 #852 續派、head 未變、驅動 agent 失敗、換輪重啟失敗等工具或流程缺陷）一律以 `coordinator_decision` 上報、標 `needs-coordinator`，轉述寫「需要 coordinator 依 contract 決定」，不寫「需要人處理」。lead_run 每個停止點都要指定原因（`Runner._stop`／`_hold`，`report.STOP_REASONS`），由 `test_needs_coordinator` 掃描強制。coordinator 收到後依目標 repo 的 `AGENTS.md` 決定，以 `--decision` 轉給 lead（見 `coordinator.md`）；只有 contract 決定不了的才轉給使用者。
 - **同一 issue 只留一個狀態標籤。** 狀態標籤為 `needs-triage`、`needs-decision`、`needs-info`、`ready-for-human`、`needs-coordinator`。套用上報標籤時，`LeadIO.add_label` 在同一個 `gh issue edit` 一併移除其他狀態標籤（含 `needs-triage`）並回傳原因；`needs-triage` 不得套在已有決定狀態的 issue 上。這是程式強制，不靠文字約定（測試：`test_lead_io` 的 `StatusLabelTest`）。
 - 已移除 `needs-owner`（常數 `report.LEGACY_LABELS`）：程式與文件不再使用，也不得再套用。舊 issue 上殘留的 `needs-owner` 讀取時視為 `needs-decision`（去重、coordinator 轉述都如此），套用新的狀態標籤時會一併移除。全 repo 不得出現這個舊標籤，只有本檔的這段說明與 `report.py` 的相容常數例外，由 `test_label_vocab_docs` 強制。repo 上舊標籤定義本身的移除是獨立步驟，由使用者決定時機。
 
