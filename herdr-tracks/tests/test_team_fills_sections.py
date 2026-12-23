@@ -67,18 +67,13 @@ class TeamSectionsTest(unittest.TestCase):
             self.assertEqual(result.get("reason"), "coordinator_decision", result)
             self.assertRegex(result["blocker"], "個資|隱私|信箱")
 
-        send = lead_io.send_generated
-
-        def altered(io, issue, body, *args, **kwargs):
-            return send(io, issue, body.replace("- [ ] demo 可用", "- [ ] demo 停用"), *args, **kwargs)
-
-        with self.subTest(source="引用遭改動"), patch.object(lead_io, "send_generated", altered):
-            body = GOOD_ISSUE.replace("- [ ] demo 可用", "- demo 可用")
-            result, drive, io = verify(body, "", branch="feat")
-            self.assertFalse(io.records)
-            self.assertFalse(drive.calls)
-            self.assertEqual(result.get("reason"), "coordinator_decision", result)
-            self.assertRegex(result["blocker"], "引用|原文|來源|不符|不一致")
+    def test_reject_altered_quote_before_comment(self):
+        source = GOOD_ISSUE.replace("- [ ] demo 可用", "- demo 可用")
+        io = Issue(source, [])
+        body = "結論：補充驗收標準。依據：https://github.com/o/r/issues/7\n\n## 驗收標準\n- [ ] demo 停用\n\n"
+        with self.assertRaisesRegex(ValueError, "引用|原文|來源|不符|不一致"):
+            lead_io.send_generated(io, 7, body, source=(source, ["驗收標準"]))
+        self.assertFalse(io.records)
 
     def verify_replies(self, body, *summaries):
         io = Issue(body, [])
@@ -92,7 +87,7 @@ class TeamSectionsTest(unittest.TestCase):
 
     def test_corrected_research_wording_is_posted(self):
         full = GOOD_ISSUE + ROOT + EXAMPLE
-        output = "```\n$ python3 demo.py\n可能，謝謝\n```\n"
+        output = "```\n$ python3 demo.py\n空值錯誤\n```\n"
         cases = (("Root cause", ROOT, ROOT.replace("忽略", "可能忽略"), ROOT + output),
                  ("最小範例", EXAMPLE, EXAMPLE + "謝謝協助。\n", EXAMPLE),
                  ("Test seams", SEAM, SEAM.replace("抓得到：A", "抓得到：可能A"), SEAM))
