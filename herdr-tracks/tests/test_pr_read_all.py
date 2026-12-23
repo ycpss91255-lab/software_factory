@@ -172,8 +172,13 @@ class IncompletePull(unittest.TestCase):
         check_report(self, report, "commits", 106, 106, pr.head)
 
     def test_page_failure(self):
-        for key in ("commits", "files"):
+        for key in ("commits", "files", "comments", "reviews"):
             with self.subTest(collection=key):
                 pr = Pull()
+                if key in ("comments", "reviews"):
+                    pr.rows[key] = [dict(body="紀錄", author=dict(login="rev")) for _ in range(107)]
+                    pr.totals[key] = 107
                 pr.broken = key
-                self.assertRegex(self.stopped(pr), "422|page 2|分頁")
+                report = self.stopped(pr)
+                self.assertRegex(report, "422|page 2|分頁")
+                check_report(self, report, key, 100, pr.totals[key], pr.head)
