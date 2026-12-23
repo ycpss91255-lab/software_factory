@@ -339,7 +339,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
         source = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
         prose = f"結論：{prose}\n\n依據：{source}"
         block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
-        url = _step("comment", lambda: _post_handoff(io, issue, prose, block), incomplete)
+        summary = {"merged": "已合併", "closed": "已關閉未合併", "abandoned": "已放棄"}[outcome]
+        url = _step("comment", lambda: _post_handoff(io, issue, prose, block, source, summary), incomplete)
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
@@ -349,8 +350,16 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     return res
 
 
-def _post_handoff(io, issue, prose, block):
-    body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
+def _post_handoff(io, issue, prose, block, source, summary):
+    try:
+        body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
+    except ValueError as error:
+        _keep_original(issue, io, {"prose": prose, "block": block}, str(error))
+        notice = "交接內容未通過格式檢查，詳情見 lead 的本機紀錄"
+        prose = f"結論：issue #{issue} {summary}。{notice}。\n\n依據：{source}"
+        if block["blockers"]:
+            block = {**block, "blockers": [f"{notice}（{source}）"]}
+        body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
     return io.comment(issue, body)
 
 
@@ -408,7 +417,7 @@ def _escalate(issue, io, escalation, *, url=None):
     prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], [f"{question}（{url}）"], nxt, thash)
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: _post_handoff(io, issue, prose, block), incomplete)
+        curl = _step("comment", lambda: _post_handoff(io, issue, prose, block, url, nxt), incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
