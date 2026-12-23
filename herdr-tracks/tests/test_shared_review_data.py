@@ -101,6 +101,15 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(result["review"], "return")
         self.assertIn("related OK", result["feedback"])
 
+    def test_missing_snapshot_head_stops_dispatch(self):
+        del self.s.io.snap["head_sha"]
+        try:
+            result = self.s.r.verify(7)
+        except (lead_run.DriveFailed, lead_run.Waiting):
+            result = {}
+        self.assertEqual(len(self.tasks()), 0, self.events)
+        self.assertNotEqual(result.get("review"), "pass")
+
     def test_check_failure_stops_dispatch(self):
         self.failed = "replay"
         result = self.s.r.verify(7)
