@@ -82,6 +82,28 @@ class EscalationFindings(unittest.TestCase):
         self.assertIn("第一行", self.items[0])
         self.assertIn("轉述，未驗證", self.items[0])
 
+    def test_repeat_final_reports_separate_fixes(self):
+        from test_stale_verdict import HEAD_A, HEAD_B
+        from test_two_stage_review import FINAL_PASS, TWO, called
+
+        fixes = ["a.py:5 缺少入口", "a.py:6 圍欄內寫推測時整塊跳過"]
+        s = two_stage(final=(FINAL_PASS, dict(verdict="fixes", summary="需修正", fixes=fixes)))
+        runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
+                            patch_id_fn=lambda: "72d530d0613f")
+        head = HEAD_A
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=runner.branch)
+        s.io.snap = dict(s.io.snap, head_sha=head)
+        s.io.gh = lambda *args: "[]"
+        self.assertEqual(runner.verify(7)["review"], "pass")
+        before = len(called(s))
+        head = HEAD_B
+        s.io.snap = dict(s.io.snap, head_sha=head)
+        self.capture(runner)
+        self.assertEqual(called(s)[before:], ["i7-claude-review-final-r2"])
+        self.check_items(*fixes)
+        for item in self.items:
+            self.assertEqual("轉述，未驗證" in item, fixes[1] in item)
+
     def test_quoted_finding_keeps_both_neighbors(self):
         issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
         self.report(*issues)
