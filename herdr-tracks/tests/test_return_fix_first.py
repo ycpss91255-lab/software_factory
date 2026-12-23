@@ -377,3 +377,16 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         repeated = list(self.finish_round())
         self.assertEqual([name for name in reopened + repeated if "test-writer" in name], [])
         self.assertNotIn("i7-claude-review-spec-r4", repeated)
+
+    def test_second_untyped_followup_reopens_review_without_redispatching_return(self):
+        self.io.comment(7, decisions.coordinator_comment("return", "#898", SYNC, "2026-12-23"))
+        self.assertIn("i7-claude-review-spec-r2", list(self.finish_round(push=True)))
+        self.follow_up()
+        first = list(self.finish_round())
+        self.assertIn("i7-claude-review-spec-r3", first)
+        text = "只補 PR 留言，程式碼不變。"
+        self.io.comment(7, decisions.forwarded_comment("coordinator", text, "2026-12-23", "https://example.org/issues/7"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, text))
+        second = list(self.finish_round())
+        self.assertEqual([name for name in first + second if "test-writer" in name], [])
+        self.assertIn("i7-claude-review-spec-r4", second)
