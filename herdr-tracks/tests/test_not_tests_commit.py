@@ -66,6 +66,17 @@ class BuilderGit(unittest.TestCase):
         self.git(self.wt, "commit", "-qm", "baseline")
         self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
 
+    def test_builder_can_commit_existing_chinese_runner(self):
+        runner = Path(self.wt, "script/test/執行.sh")
+        runner.touch()
+        self.git(self.wt, "config", "core.quotePath", "true")
+        self.baseline()
+        runner.write_text("exit 0\n", encoding="utf-8")
+        self.git(self.wt, "add", ".")
+        rc, out = self.commit(GREEN, "green.txt")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "committed")
+
     def test_rejects_test_modified_through_link(self):
         target = Path(self.wt, "test/a.py")
         target.parent.mkdir()
