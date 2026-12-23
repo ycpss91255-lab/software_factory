@@ -370,6 +370,12 @@ class FinishedResultsTest(Base):
         self.assertIn("tester#4", self.table()["slots"])
         self.assertIn("tester#5 未建立", result.get("blocker", ""))
 
+    def test_saved_results_are_finished_without_another_run(self):
+        result = self.retry(ignore=True, final=True).verify(7)
+        self.assertNotIn("blocker", result, result)
+        self.assertCountEqual(self.drive.finished_at_start["i7-claude-review-final"], REVIEW[:3])
+        self.assertCountEqual(self.table().get("finished", []), REVIEW)
+
     def test_blocked_tester_survives_ignore_pr(self):
         self.complete()
         pane = self.table()["slots"]["tester"]
