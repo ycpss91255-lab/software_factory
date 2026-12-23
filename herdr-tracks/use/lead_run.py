@@ -1558,6 +1558,47 @@ class Runner:
                 return "## 相關\n" + related[:start] + "- 上層：" + related[start + match.start(1):]
         return None
 
+    @staticmethod
+    def _checklist_supplement(text):
+        begin, content, end = body_lint._sections(text, ("驗收標準",))["驗收標準"]
+        original = text[begin:end]
+        positions = []
+        errors = []
+        in_comment = False
+        for start, _, line, code in body_lint.markdown_blocks(text[content:end], errors):
+            if code:
+                continue
+            visible = line
+            if in_comment:
+                _, close, visible = line.partition("-->")
+                if not close:
+                    continue
+                in_comment = False
+            visible = re.sub(r"<!--.*?-->", "", visible)
+            visible, opening, _ = visible.partition("<!--")
+            in_comment = bool(opening)
+            if not visible.strip():
+                continue
+            if line.startswith((" ", "\t")) and positions:
+                continue
+            if not line.startswith("- ") or re.match(r"^-\s+\[[ xX]\]", line):
+                return None
+            if not line[2:].strip():
+                return None
+            positions.append(content - begin + start + 2)
+        if errors or in_comment or not positions:
+            return None
+        marker = "[ ] "
+        result = original
+        for offset in reversed(positions):
+            result = result[:offset] + marker + result[offset:]
+        restored = result
+        for offset in positions:
+            if not restored.startswith(marker, offset):
+                return None
+            restored = restored[:offset] + restored[offset + len(marker):]
+        return result if restored.encode() == original.encode() else None
+
     def _complete_sections(self, issue, text, research):
         kind = "bug" if self.branch.startswith("fix/") else "feature"
         labels = ["research"] if research else []
@@ -1575,13 +1616,12 @@ class Runner:
         if not problems:
             return None
         sections = []
-        if any(e.startswith("驗收標準需要至少一個核取方塊") for e in problems):
-            criteria = body_lint._section(text, "驗收標準")
-            checklist = criteria
-            for start, _, line, code in reversed(list(body_lint.markdown_blocks(criteria))):
-                if not code and (marker := re.match(r"[-*+][ \t]+(?=\S)", line)):
-                    checklist = checklist[:start] + "- [ ] " + checklist[start + marker.end():]
-            sections.append(f"## 驗收標準\n{checklist}")
+        if any(e.startswith(("驗收標準需要至少一個核取方塊", "「驗收標準」段落是空的")) for e in problems):
+            checklist = self._checklist_supplement(text)
+            if checklist is None:
+                return self._stop("驗收標準僅能自動補「- 項目」格式的頂層清單，請確認程式碼區塊已閉合。",
+                                  "coordinator_decision")
+            sections.append(checklist)
         if any(e.startswith(("相關需要", "缺少「## 相關」", "「相關」")) for e in problems):
             supplement = self._parent_supplement(text)
             if supplement:
