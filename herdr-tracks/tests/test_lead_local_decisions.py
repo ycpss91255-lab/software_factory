@@ -94,3 +94,36 @@ class LocalDecisionTest(unittest.TestCase):
         calls = [a for a in self.drive.calls if "review-standards" in val(a, "--name")]
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(calls[0], calls[1])
+
+    def test_format_only_failure_at_limit_returns_to_original_reviewer(self):
+        from test_gate_fail_count import cmt
+        from test_review_handoff_gate import BAD, GOOD
+
+        class FormatIO(BehindIO):
+            conflicts = 0
+
+            def pr_snapshot(self, pr):
+                snap = super().pr_snapshot(pr)
+                if self.head != "c" * 40:
+                    return snap
+                block = dict(GOOD, task_hash="spec-r1") if self.corrected else BAD
+                return dict(snap, comments=[cmt(dict(block, head_sha=self.head), "rev", "spec-r1")])
+
+        self.io = FormatIO()
+        self.io.corrected = False
+        dispatch = self.dispatch
+
+        def submit(argv):
+            response = dispatch(argv)
+            if self.io.head == "c" * 40 and "review-spec" in val(argv, "--name"):
+                self.io.corrected = True
+            return response
+
+        self.dispatch = submit
+        result = self.run_issue("缺少空值檢查")
+        original = next(n for n in names(self.drive) if "review-spec" in n)
+        self.assertTrue(any("handoff_schema" in task and "spec-r1" in task
+                            for task in self.drive.tasks[original][1:]), result)
+        self.assert_completed(result)
+        self.assertTrue(self.io.corrected)
+        self.assertEqual(len(self.drive.tasks[BUILDER]), 2)
