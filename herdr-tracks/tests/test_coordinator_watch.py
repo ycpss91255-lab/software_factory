@@ -349,7 +349,7 @@ class WatchTest(unittest.TestCase):
         post(handoff.render("開始審查", block))
         self.assertEqual(self.poll(102, forge=forge), "")
         rerun()
-        self.assertRegex(self.poll(103, forge=forge), r"\A#7 需 coordinator 決定 https://\S+#issuecomment-\d+\Z")
+        self.assertEqual(self.poll(103, forge=forge), f"#7 需 coordinator 決定 {base}92")
         self.assertEqual(self.poll(104, forge=forge), "")
 
     def test_session_message_after_review_opening_reported_once(self):
