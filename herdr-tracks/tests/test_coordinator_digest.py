@@ -471,3 +471,15 @@ class Digest(unittest.TestCase):
         question = json.loads(raw)["question"]
         self.assertIn(ROOT, question)
         self.assertIn("請補測空清單", question)
+
+    def test_brief_lead_message(self):
+        import session_message
+
+        self.forge_io.records[-1]["body"] = session_message.record_body(
+            "needs-coordinator", "coordinator", QUESTION, "2026-12-23")
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        question = json.loads(raw)["question"]
+        self.assertIn(QUESTION, question)
+        self.assertNotIn("lead 訊息", question)
+        self.assertNotIn("收件者", question)
