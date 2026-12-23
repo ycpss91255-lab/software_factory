@@ -15,12 +15,16 @@ SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
 
 class ReviewWriterDispatchTest(unittest.TestCase):
-    def returned(self, builds, resume=False, **fields):
+    def returned(self, builds, resume=False, final=False, refresh=False, **fields):
         drive = chain_drive(builder=builds)
         item = dict(file="x.py", issue="漏報", fix="由寫測試的 tester 先處理", severity="major",
                     repro=dict(command="python3 -I x.py", output="AssertionError", sha=SHA[:7]), **fields)
         drive.on("review-spec", ok(finding("spec", [item])), ok(finding("spec")))
         drive.on("review-final", ok(dict(verdict="pass", summary="通過", fixes=[])))
+        if final:
+            drive.on("review-spec", ok(finding("spec")))
+            drive.on("review-final", ok(dict(verdict="fixes", summary="漏報", fixes=["補漏報案例"], **fields)),
+                     ok(dict(verdict="pass", summary="通過", fixes=[])))
         snap = dict(SNAP, commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
                                         author_email="bld@users.noreply.github.com",
                                         files=[dict(path="docs/a.md", additions=1, deletions=0)])])
@@ -30,6 +34,12 @@ class ReviewWriterDispatchTest(unittest.TestCase):
         review = runner.verify(7)
         self.assertEqual(review.get("review"), "return", review)
         self.assertIn("漏報", review["feedback"])
+        if refresh:
+            drive.on("review-spec", ok(finding("spec", [dict(item, role="builder", issue="新問題")])),
+                     ok(finding("spec")))
+            review = runner.verify(7)
+            self.assertEqual(review.get("review"), "return", review)
+            self.assertIn("新問題", review["feedback"])
         start = len(names(drive))
         if resume:
             with self.assertRaises(lead_run.Waiting):
@@ -43,6 +53,21 @@ class ReviewWriterDispatchTest(unittest.TestCase):
             return names(drive)[start:], result
         runner.fix(7, review["feedback"])
         return names(drive)[start:], runner.verify(7)
+
+    def test_stale_headless_review_cannot_assign_next_fix(self):
+        order, result = self.returned([WRONG, DONE, WRONG, DONE], role="test_writer", refresh=True)
+        self.assertEqual(order, [BUILD, "i7-codex-test-writer-r5", "i7-claude-test-writer-r6", BUILD])
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_review_role_routes_to_writers_first(self):
+        order, result = self.returned([DONE, DONE], role="test_writer")
+        self.assertEqual(order, ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", BUILD])
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_final_role_routes_to_writers_first(self):
+        order, result = self.returned([DONE, DONE], final=True, role="test_writer")
+        self.assertEqual(order, ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", BUILD])
+        self.assertEqual(result.get("review"), "pass", result)
 
     def test_resume_same_fix_keeps_first_report(self):
         order, result = self.returned([DONE, WRONG, RUNNING, WRONG, DONE], resume=True)
