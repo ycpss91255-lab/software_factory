@@ -90,6 +90,17 @@ class NeedsDecisionTest(unittest.TestCase):
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[PLAIN])
         self.assert_escalated(self.run_lead(FIRST, resolved=TWO, finals=[fixes]), "needs_decision")
 
+    def test_second_wrong_test_report_needing_decision_escalates(self):
+        reason = "測試前提未使用實際加法，保留原斷言"
+        for fields, listed in (({}, "needs_decision"), ({"needs_decision": "scope"}, "scope")):
+            with self.subTest(listed=listed):
+                wrong = dict(GOOD_BUILD, status="tests_wrong", pr="")
+                first = dict(wrong, blockers=["測試前提缺少暫存目錄"], needs_decision="none")
+                second = dict(wrong, blockers=[reason], **fields)
+                code = self.run_lead(builds=[first, second, GOOD_BUILD])
+                self.assertEqual(names(self.drive)[-1], BUILDER)
+                self.assert_escalated(code, listed, reason)
+
 
 if __name__ == "__main__":
     unittest.main()
