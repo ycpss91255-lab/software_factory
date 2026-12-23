@@ -563,10 +563,14 @@ def _complete_replay(output, head, commits):
             return False
         if withdrawn:
             continue
-        if match[3] != "通過" or not re.fullmatch(
+        evidence = re.fullmatch(
                 r"  指令：\S.*\n(?:  實跑：\S.*\n)?"
                 r"  紅 退出碼 -?[1-9]\d*\n    結果：\S.*\n(?:    .*\n)*"
-                r"  紅燈原因：\S.*\n  綠 退出碼 0\n    結果：\S.*(?:\n    .*)*\n?", details):
+                r"  紅燈原因：\S.*\n  綠 退出碼 0\n    結果：(?P<green>\S.*(?:\n    .*)*)\n?", details)
+        if match[3] != "通過" or not evidence:
+            return False
+        if re.search(r"(?:^|；|\n    \| )\s*(?:FAILED\b|FAIL:|ERROR\b|NO TESTS RAN\b|Ran 0 tests\b)"
+                     r"|\b[1-9]\d* (?:failed|errors?)\b", evidence["green"]):
             return False
         active += 1
     return not expected and active > 0 and lines[-1] == f"紅綠重跑通過（{active} 組）"
@@ -2337,7 +2341,13 @@ class Runner:
             self._save_packet(data, "suite_digest")
         result = data["suite"]
         if result["exit_code"] or not full_suite.passed(row) or not full_suite.passed(result["status"]):
-            return f"full-suite 失敗 (exit {result['exit_code'] or 1})\n{result['output'][-3000:]}"
+            output = result["output"]
+            names = re.findall(r"^(?:(?:FAIL|ERROR): .+|(?:FAILED|ERROR) \S+::.+)$", output, re.M)
+            tail = output[-3000:]
+            summary = "\n".join([name for name in names if name not in tail] + [tail])
+            failure = f"full-suite 失敗 (exit {result['exit_code'] or 1})\n{summary}"
+            round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
+            return failure
         return ""
 
     def _suite_running(self, head):
