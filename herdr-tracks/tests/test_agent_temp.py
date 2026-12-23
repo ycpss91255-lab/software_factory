@@ -69,3 +69,26 @@ class AgentTempTest(unittest.TestCase):
         ]:
             with self.subTest(command=command):
                 self.check_hook(command, decision)
+
+    def test_move_untracked_only(self):
+        cli = APP / "use/move_temp.py"
+        target = self.temp / self.probe.name
+
+        def move(path):
+            return subprocess.run([sys.executable, "-I", cli, path.name], cwd=self.tree,
+                                  env=self.agent, capture_output=True, text=True)
+
+        result = move(self.probe)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.probe.exists())
+        self.assertEqual(target.read_bytes(), b"probe")
+        self.probe.write_bytes(b"new")
+        self.assertNotEqual(move(self.probe).returncode, 0)
+        self.assertEqual(target.read_bytes(), b"probe")
+        self.assertEqual(self.probe.read_bytes(), b"new")
+        tracked = self.tree / "tracked"
+        tracked.write_bytes(b"keep")
+        subprocess.run(["git", "add", tracked.name], cwd=self.tree, check=True)
+        self.assertNotEqual(move(tracked).returncode, 0)
+        self.assertEqual(tracked.read_bytes(), b"keep")
+        self.assertFalse((self.temp / tracked.name).exists())
