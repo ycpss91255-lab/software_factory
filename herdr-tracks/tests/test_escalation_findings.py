@@ -57,6 +57,14 @@ class EscalationFindings(unittest.TestCase):
             self.assertIn(reason, item)
             self.assertIn(item.removesuffix("（https://github.com/o/r/issues/7）"), self.prose)
 
+    def test_private_address_keeps_timeout_and_fix(self):
+        address = "10" + ".0.0.7"
+        self.report(f"連線至 {address} 逾時，請重試")
+        self.assertNotIn(address, self.body)
+        self.check_items("逾時，請重試")
+        self.assertIn("連線至", self.items[0])
+        self.assertIn("補檢查", self.items[0])
+
     def test_invalid_final_fix_keeps_location(self):
         final = dict(verdict="fixes", summary="需修正", fixes=["a.py:5：謝謝"])
         self.capture(two_stage(final=(final,)).r)
