@@ -911,6 +911,10 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
          test_host=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for action in ("brief", "resolve"):
+        parser = sub.add_parser(action)
+        parser.add_argument("--issue", type=int, required=True)
+        parser.add_argument("--state", default=".box/coord/state.json")
     for action in ("pause", "resume", "pauses"):
         parser = sub.add_parser(action)
         parser.add_argument("--state", required=True)
@@ -992,6 +996,14 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
+    if a.cmd in ("brief", "resolve"):
+        import escalation_digest
+        try:
+            row = StatusTable.load(a.state).rows.get(a.issue, {})
+            return escalation_digest.execute(a, row, forge, decide_io, run, decide)
+        except Exception as exc:  # noqa: BLE001
+            _emit({"coordinator": str(exc)[:300]})
+            return 1
     if a.cmd == "dashboard":
         return dashboard.main(a, run=run, now=now, git=git, forge=forge)
     if a.cmd == "decide":
@@ -1149,6 +1161,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 print(m)
             return BLOCKED_EXIT
         t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
+        t.rows[a.issue]["lead_command"] = cmd
         if test_host:
             t.rows[a.issue]["test_host"] = test_host
         else:
