@@ -227,6 +227,28 @@ class SharedReviewTest(unittest.TestCase):
                 self.assertTrue(result.get("blocker"), result)
                 self.assertEqual(self.tasks(), [])
 
+    def test_configured_runner_reads_pytest_file_in_worktree(self):
+        self.related_files(["tests/test_a.py"])
+        (Path(self.s.r.wt_path) / "tests/test_a.py").write_text("unique_worktree_content\n")
+        runner = Path(self.s.tmp) / "runner.sh"
+        runner.write_text('#!/bin/sh\ncat "$1" && echo "2 passed in 0.10s"\n')
+        runner.chmod(0o755)
+        Path(self.s.r.config).write_text(f'[test]\ncommand = ["{runner}"]\n')
+        connected = self.s.r.sh
+
+        def run(argv, **kw):
+            if argv[0] == str(runner):
+                proc = subprocess.run(argv, cwd=kw.get("cwd"), capture_output=True, text=True)
+                return proc.returncode, proc.stdout + proc.stderr
+            return connected(argv, **kw)
+
+        self.s.r.sh = run
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        data = self.packet().read_text()
+        self.assertTrue("unique_worktree_content" in data, "執行器沒有讀到工作樹的測試檔")
+        self.assertIn("2 passed in 0.10s", data)
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
