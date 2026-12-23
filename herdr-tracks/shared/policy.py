@@ -664,6 +664,8 @@ def _git_expansion_error(raw, word=""):
             return None
     if "\\\n" in raw:
         return "git 指令不可使用續行，請寫成一行"
+    if raw.endswith("$"):
+        return '請用雙引號保留行尾錨點，例如 --grep="fix$"'
     if re.search(r"[*?\[]", raw):
         return '請替萬用字元樣式加上引號，例如 "*.py"'
     return 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
