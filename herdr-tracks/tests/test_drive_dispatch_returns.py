@@ -139,6 +139,11 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
         self.assertEqual((code, result.get("reason")), (3, "codex_hook_review"), result)
 
+    def test_inline_hook_menu_quote_allows_dispatch(self):
+        code, result, sent = self.dispatch("文件寫著 Hooks need review，選項為 1. Review hooks 2. Trust all and continue。\n› ")
+        self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+        self.assertEqual(code, 5, result)
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
