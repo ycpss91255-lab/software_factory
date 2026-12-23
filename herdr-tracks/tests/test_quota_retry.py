@@ -101,3 +101,6 @@ class QuotaRetryTest(unittest.TestCase):
 
     def test_past_reset_without_header_retries_immediately(self):
         self.assertAlmostEqual(self.delay_with_quotas((0, -10)), 0, delta=2)
+
+    def test_failed_first_sample_still_waits_until_reset(self):
+        self.assertAlmostEqual(self.delay_with_quotas(None, (0, 37)), 37, delta=2)
