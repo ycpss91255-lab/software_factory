@@ -302,9 +302,11 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                sources[len(lines)] = f"{axis}:{c['id']}"
                 problems.append([axis, c["id"], " ".join(c["reason"].split())])
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
+                sources[len(lines)] = "spec:evidence_verified"
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)

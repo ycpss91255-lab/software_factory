@@ -425,6 +425,9 @@ def _review_blockers(items, escalation):
         item = f"{text}（{url}）"
         errors = problems(text)
         if errors:
+            location = evidence.FILE_LINE.search(text)
+            if location and location[0] not in source and not problems(location[0]):
+                source += " " + location[0]
             if problems(source):
                 source = "審查來源已遮蔽"
             item = f"{source} 未通過格式檢查：{'；'.join(dict.fromkeys(errors))}（{url}）"
