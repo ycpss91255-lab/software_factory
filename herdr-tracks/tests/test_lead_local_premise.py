@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -7,8 +8,8 @@ import lead_run
 from test_accept_replay import ReplayRepo
 from test_cap_decision import BUILDER, CapIO
 from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
-from test_lead_whitelist_flow import real_change
-from test_red_by_tester_chain import CHAIN, chain_drive, names, val
+from test_lead_whitelist_flow import CHECKS, real_change
+from test_red_by_tester_chain import CHAIN, DECISION, chain_drive, names, val
 from test_review_writer_rounds import SHA, problem
 from test_stale_verdict import SPEC_FAIL
 
@@ -110,6 +111,37 @@ class LocalPremiseTest(unittest.TestCase):
                 self.assertIn("needs-coordinator", self.io.held)
                 self.assertEqual(order.count(BUILDER), 3)
                 self.assertEqual(sum("test-writer" in name for name in order), 6)
+
+    def report_wrong(self, tmp, io, reasons, checks=()):
+        wrong = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason], needs_decision="none"))
+                 for reason in reasons]
+        drive = chain_drive([*wrong, (5, {"status": "running", "agent_status": "working"})])
+        runner, _, _ = make(tmp, drive=drive, io=io, resolved=CHAIN)
+        shell, answers = runner.sh, iter(checks)
+
+        def run(argv, timeout=None):
+            if "lead_decision.py" not in [Path(str(arg)).name for arg in argv]:
+                return shell(argv, timeout=timeout)
+            passed = next(answers, True)
+            evidence = {key: dict(command=f"verify {key}", result=f"result-{key}", passed=passed) for key in CHECKS}
+            return int(not passed), json.dumps(dict(category="strengthen_tests", allowed=passed, checks=evidence))
+
+        runner.sh = run
+        try:
+            result = runner.verify(7)
+        except lead_run.Waiting:
+            result = {}
+        return result, sum("test-writer" in name for name in names(drive))
+
+    def test_tests_wrong_limit_survives_rerun_until_new_decision(self):
+        tmp, io = _paths.tmpdir(), CapIO()
+        reasons = ["測試前提缺少暫存目錄", "測試前提未使用實際加法"]
+        self.assertEqual(self.report_wrong(tmp, io, reasons, checks=(False, True)), ({}, 6))
+        result, writers = self.report_wrong(tmp, io, ["測試前提缺少輸入資料"])
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertEqual(writers, 0)
+        io.comment(7, DECISION)
+        self.assertEqual(self.report_wrong(tmp, io, ["測試前提缺少輸出目錄"]), ({}, 4))
 
     def by_reviewer(self, weaken=False):
         reason = "只調整測試前提，改用實際加法，斷言不變"
