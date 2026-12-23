@@ -277,6 +277,10 @@ class GitOutputFormsTest(unittest.TestCase):
         for redirect in ("</dev/null", "&>/dev/null", "2>&1", ">>/dev/null", "10>/dev/null"):
             self.check(f"git log --output {redirect} /w/ws/other HEAD", DENY, cwd="/w/ws/.box")
 
+    def test_redirect_attached_to_output_option(self):
+        for redirect in (">/dev/null", "</dev/null", "&>/dev/null"):
+            self.check(f"git log --output{redirect} /w/ws/other HEAD", DENY)
+
     def test_token_substitution_argument(self):
         token = "$(gh auth token --user name)"
         for arg in (token, f"--grep={token}", f'--grep="{token}"', f"--output={token}"):
