@@ -85,3 +85,9 @@ class AmbiguousCommandTest(unittest.TestCase):
             """sh -c 'X=" git log " PAYLOAD'""",
             'set -o pipefail; X=" pytest " PAYLOAD | tail -n 1',
         )
+
+    def test_token_name_inside_value(self):
+        self.check("X=a GH_TOKEN=$(gh auth token --user a1) gh issue view 1", "allow")
+        self.check("gh issue view 1", "deny")
+        for prefix in ('X=" GH_TOKEN=x"', 'X="GH_TOKEN=x"', "X='GH_TOKEN=x'"):
+            self.check(prefix + " gh issue view 1", "deny")
