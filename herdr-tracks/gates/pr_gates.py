@@ -357,11 +357,14 @@ def gate_builder_tests(pr, cfg):
                 if p in locked or (is_test_path(p, cfg) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
     if missing:
-        return _res("builder_no_red_test_change", "gate", "fail",
+        result = _res("builder_no_red_test_change", "gate", "fail",
                     "缺少 tester 確認。請 test_writer 核對後將記錄寫入測試目錄的確認檔，"
                     "git add <確認檔> 並在 premise 本文逐行補上相同記錄，以 "
                     "python3 -I .herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <訊息檔> 提交：\n"
                     + "\n".join(missing))
+        result["merge_proofs"] = [line for line in missing if line.startswith("Merge-Proof: ")]
+        result["missing_merge_files"] = [line for line in missing if not line.startswith("Merge-Proof: ")]
+        return result
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("builder 修改了紅燈或既有測試檔：" + "、".join(sorted(bad))) if bad else "builder 未修改紅燈或既有測試檔")
 

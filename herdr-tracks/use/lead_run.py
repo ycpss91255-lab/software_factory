@@ -1343,6 +1343,35 @@ class Runner:
         self.retire_writers(cycle)
         return True
 
+    def _confirm_merge(self, proofs, missing, head):
+        self.ensure_worktree()
+        cycle = self.ctx.get("writer_cycle", 1)
+        st = self.writer_steps(cycle)[0]
+        msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
+        commit = shlex.join(["python3", "-I", os.path.join(HERE, "commit_tdd.py"),
+                             "--worktree", self.wt_path, "--message-file", msg])
+        task = (self._rules() + "\n" + self.commit_approval("test_writer", st["kind"])
+                + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 逐檔比對下列合併與雙親，確認雙方測試與斷言都保留。"
+                "有遺漏時不要提交確認，先補回測試，依紅燈流程提交並在 red_commits 回報 SHA 交回 builder。"
+                "核對無誤才把以下完整記錄逐行追加到測試目錄的確認檔及 test(merge): premise — 確認合併"
+                f"（#{self.n}）提交本文，本文另列「原因：」說明核對結果，red_commits 填空陣列。"
+                f"只 git add 本次測試檔，訊息寫入 {msg}，執行 {commit}。不推送。\n"
+                + "\n".join(proofs))
+        task += f"\n核對依據 PR HEAD {head}。\n" + self._decision_text(self.owner_decisions())
+        if missing:
+            task += ("\n下列原路徑缺檔或無快照，請先核對並補回遺漏測試，無法補回或核對時回報 blocked_real 與原因。"
+                     "不得自行產生確認記錄。\n" + "\n".join(missing))
+        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                       self._with_handoff(task, "test", "tester", self.ctx["pr"]),
+                       TESTW_SCHEMA, instance=st["instance"])
+        if r["status"] != "done":
+            self._hold("tester 無法確認合併：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+            return
+        self.retire_writers(cycle)
+        feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
+                    if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
+        self._builder(f"核對依據 PR HEAD {head}。" + feedback)
+
     def _builder(self, feedback=None):
         self.ensure_worktree()
         saved = round_restart.read_state(self.box, self.n).get("writer_backup")
@@ -1388,7 +1417,7 @@ class Runner:
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
                 return False
-            lines = [f"決定：{category} 檢查通過，續派 builder。"]
+            lines = [f"結論：{category} 檢查通過，續派 builder。", f"依據：{self.issue_link()}"]
             for key in rule["checks"]:
                 item = checks[key]
                 if item["passed"] is not True or not all(
@@ -1398,7 +1427,7 @@ class Runner:
                 lines.append(f"- {key}：`{item['command']}` → {item['result']}")
             body = "\n".join(lines)
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            return bool(self.io.comment(self.n, f"{body}\n\n[decision:lead-{digest}]"))
+            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
         except Exception:  # noqa: BLE001
             return False
 
@@ -1581,27 +1610,46 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
-            try:
-                binding, bad = self._binding()
-            except lead_io.GhError as e:
-                if not lead_io.transient(e):
-                    return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
-                raise Waiting("running", f"等待重新讀取 PR：{e}") from e
-            if cap:
-                head = (binding or {}).get("head_sha")
-                if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
-                    return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
-                                      f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
-                self.ctx.pop("cap")
-            if bad:
-                return {"gates_ok": False, "review": "return", "feedback": bad}
-            try:
-                snap = self.snapshot(self.ctx["pr"])
-            except (RuntimeError, ValueError) as e:
-                if lead_io.transient(e):
-                    raise Waiting("running", f"等待 PR 快照：{e}") from e
-                return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
-            gates = pr_gates.evaluate(snap, self.gate_config())
+            attempted = set()
+            while True:
+                try:
+                    binding, bad = self._binding()
+                except lead_io.GhError as e:
+                    if not lead_io.transient(e):
+                        return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
+                    raise Waiting("running", f"等待重新讀取 PR：{e}") from e
+                if cap:
+                    head = (binding or {}).get("head_sha")
+                    if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
+                        return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
+                                          f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
+                    self.ctx.pop("cap")
+                if bad:
+                    return {"gates_ok": False, "review": "return", "feedback": bad}
+                try:
+                    snap = self.snapshot(self.ctx["pr"])
+                except (RuntimeError, ValueError) as e:
+                    if lead_io.transient(e):
+                        raise Waiting("running", f"等待 PR 快照：{e}") from e
+                    return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
+                gates = pr_gates.evaluate(snap, self.gate_config())
+                pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
+                if not pending:
+                    break
+                proofs = pending["merge_proofs"]
+                missing = pending["missing_merge_files"]
+                head = snap.get("head_sha") or self._snap_head(snap, binding)
+                key = (head, tuple(proofs), tuple(missing))
+                if key in attempted:
+                    return self._stop("推送後同一個 PR head 仍缺少 tester 合併確認", "unrecoverable")
+                attempted.add(key)
+                self._confirm_merge(proofs, missing, head)
+                if self.ctx["blocker"]:
+                    return self._held()
+                if self.ctx["pending_feedback"]:
+                    fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
+                    return {"gates_ok": False, "review": "return", "feedback": fb}
+                cap = None
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
@@ -1959,6 +2007,23 @@ class Runner:
             round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
             self.ctx.setdefault("refixed", set()).add(rnd)
 
+    def issue_link(self):
+        return f"https://github.com/{self.repo}/issues/{self.n}"
+
+    def send_handoff(self, body, summary):
+        source = self.issue_link()
+        cited = re.compile(re.escape(source) + r"(?!\d)")
+        block = handoff.parse(body)
+        prose = body.rpartition("```json")[0].rstrip() if block else body
+        if not cited.search(prose):
+            prose = f"{prose}\n\n依據：{source}"
+        if not block:
+            if not prose.startswith("結論："):
+                prose = f"結論：{prose}"
+            return lead_io.send_generated(self.io, self.n, prose, "handoff")
+        block["blockers"] = [item if cited.search(item) else f"{item}（{source}）" for item in block["blockers"]]
+        return lead.post_handoff(self.io, self.n, prose, block, source, summary)
+
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
@@ -1996,8 +2061,8 @@ class Runner:
                                      decision=self.ctx.get("decision"))
         self.ctx["verdict_round"] = rnd
         try:
-            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"],
-                                                                head=self.ctx.get("head") or ""))
+            body = round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"], head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"第 {rnd} 輪沿用第 {prev} 輪的審查結果")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding)
@@ -2088,7 +2153,8 @@ class Runner:
         if info["resumed"] or floor >= rnd:
             return rnd, steps
         try:
-            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or ""))
+            body = round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"已啟動第 {rnd} 輪審查")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
         return rnd, steps
@@ -2294,7 +2360,7 @@ class Runner:
             rc, msg = self._run_cleanup("rest" if self.agents_closed else "all", comment_out=out)
             text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
             if text:
-                self.io.comment(issue, herdr_drive.redact(text))
+                self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             if os.path.exists(self._agents_result()):
@@ -2375,7 +2441,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
-        io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
+        body = decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d"), io.issue_url(issue))
+        lead_io.send_generated(io, issue, body)
     except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None
