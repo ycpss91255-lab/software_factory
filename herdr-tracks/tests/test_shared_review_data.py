@@ -51,6 +51,12 @@ class SharedReviewTest(unittest.TestCase):
             return 124, "逾時（300 秒）"
         if self.failed == kind:
             return 1, "FAILED unique_check_error"
+        if kind == "replay":
+            return 0, (f"目標提交：{self.head}\n紅 {R[:12]} 綠 {self.head[:12]}：通過\n"
+                       "  指令：python3 -I -m unittest discover -s tests\n"
+                       "  紅 退出碼 1\n    結果：FAILED (failures=1)\n    FAIL: test_new\n"
+                       "  紅燈原因：符合失敗摘要\n  綠 退出碼 0\n    結果：OK\n"
+                       "紅綠重跑通過（1 組）\n")
         return 0, f"{kind} OK tests=1"
 
     def start(self, name):
@@ -75,7 +81,7 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(self.tasks()), 4)
         data = self.packet().read_text()
         for item in ("做 demo", "demo 可用", R, G, "實作新行為", "src_context_before",
-                     "old_value", "new_value", "src_context_after", "replay OK", "related OK"):
+                     "old_value", "new_value", "src_context_after", "紅綠重跑通過（1 組）", "related OK"):
             self.assertIn(item, data)
 
     def test_effective_decision_is_in_evidence(self):
@@ -161,7 +167,7 @@ class SharedReviewTest(unittest.TestCase):
                 left, right = socket.socketpair()
                 with left, right:
                     left.sendall(b"socket_ok")
-                    out += " " + right.recv(9).decode()
+                    out = out.replace("FAIL: test_new", "FAIL: test_new " + right.recv(9).decode())
             return rc, out
 
         self.s.r.sh = host
