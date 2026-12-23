@@ -31,6 +31,29 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_fenced_research_prose_requires_correction(self):
+        fence = "```\n可能忽略空值\n```\n"
+        cases = (
+            ("Root cause", ROOT, ROOT + EXAMPLE.split("\n", 1)[1].replace("空值錯誤", "可能")),
+            ("Test seams", SEAM, SEAM + fence),
+            ("最小範例", EXAMPLE, EXAMPLE + fence),
+            ("最小範例", EXAMPLE, EXAMPLE.replace("$ python3", "可能忽略空值\n$ python3")),
+        )
+        for title, section, answer in cases:
+            with self.subTest(answer=answer):
+                body = (GOOD_ISSUE + ROOT + EXAMPLE).replace(section, "")
+                result, drive, io, researchers = self.verify_replies(body, answer)
+                self.assertEqual(len(researchers), 2)
+                self.assertEqual(names(drive), [researchers[0]] * 2)
+                first, retry = drive.tasks[researchers[0]]
+                feedback = "\n".join(line for line in retry.splitlines() if line not in first.splitlines())
+                for text in (title, "可能"):
+                    self.assertIn(text, feedback)
+                    self.assertIn(text, result["blocker"])
+                self.assertRegex(feedback, r"第\s*\d+\s*行")
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+                self.assertFalse(io.records)
+
     def test_supplement_source_checks_before_dispatch(self):
         for word in ("可能", "謝謝"):
             with self.subTest(source="驗收標準", word=word):
