@@ -122,7 +122,10 @@ def warnings(home, ws):
     if lacking:
         out.append("Missing folder trust records: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in lacking.items())
                    + "; rerun init (item trust)")
-    if not ws_harness.codex_hook_trusted(home, ws):
-        out.append("codex has not trusted the <ws> hooks yet: in a terminal run "
-                   f"{ws_harness.codex_trust_command(ws)}, then choose Trust all (agents never do this)")
     return out
+
+
+def codex_hook_problem(home, ws):
+    if not ws_harness.codex_hook_trusted(home, ws):
+        return ("codex has not trusted the <ws> hooks yet: in a terminal run "
+                f"{ws_harness.codex_trust_command(ws)}, then choose Trust all (agents never do this)")

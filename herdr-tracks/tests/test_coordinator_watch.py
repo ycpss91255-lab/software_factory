@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -119,6 +120,39 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
         self.assertEqual(self.poll(3703), "")
 
+    def quota_wait(self, until):
+        path = Path(self.ws, ".box", "lead-7.state.json")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"quota_until": until}))
+
+    def test_lead_waiting_for_quota_does_not_stall(self):
+        self.quota_wait(5000)
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(3700), "")
+        state = json.loads(Path(self.state).read_text())
+        self.assertEqual(state["rows"]["7"]["state"], "等待額度")
+
+    def test_stale_quota_deadline_starts_idle_clock_at_expiry(self):
+        del self.herdr.screens["i7-codex-builder"]
+        self.quota_wait(300)
+        args = ("--stuck-after", "lead=60")
+        self.assertEqual(self.poll(100, *args), "")
+        self.assertEqual(self.poll(335, *args), "")
+        self.assertIn("#7 疑似卡住", self.poll(361, *args))
+
+    def test_builder_approval_during_lead_quota_wait(self):
+        self.quota_wait(5000)
+        self.herdr.screens["i7-claude-lead"] += "lead 等待 GitHub 額度恢復，預計重試時間 5000\n"
+        self.herdr.screens["i7-codex-builder"] = APPROVAL
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
+    def test_quota_text_on_screen_without_deadline_still_stalls(self):
+        self.herdr.screens["i7-claude-lead"] += "lead 等待 GitHub 額度恢復，預計重試時間 5000\n"
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
+
     def test_switch_watch_modes_reports_each_link_once(self):
         base = "https://example.invalid/o/r/issues/7#issuecomment-"
 
@@ -162,6 +196,9 @@ class WatchTest(unittest.TestCase):
         url = "https://example.invalid/o/r/issues/7#issuecomment-51"
 
         class LeadIO:
+            def issue_url(self, issue):
+                return f"https://example.invalid/o/r/issues/{issue}"
+
             def comment(self, issue, body):
                 snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
                 return url
@@ -293,6 +330,9 @@ class WatchTest(unittest.TestCase):
 
         def message(number, kind, to, text):
             class LeadIO:
+                def issue_url(self, issue):
+                    return f"https://example.invalid/o/r/issues/{issue}"
+
                 def comment(self, issue, body):
                     return add(number, body)
 

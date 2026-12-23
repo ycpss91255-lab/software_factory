@@ -2,6 +2,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shlex
 import stat
 import tomllib
@@ -244,9 +245,17 @@ def drift(ws):
     return out + extra_app_files(ws, ents)
 
 
-def codex_hook_keys(ws):
-    path = os.path.join(ws, CODEX_HOOKS)
-    return [f"{path}:pre_tool_use:0:{j}" for j in range(len(BASH_HOOKS))]
+def codex_hook_hashes(ws):
+    path = os.path.join(os.path.realpath(ws), CODEX_HOOKS)
+    with open(path, encoding="utf-8") as f:
+        events = json.load(f)["hooks"]
+    for name, groups in events.items():
+        event = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        for i, group in enumerate(groups):
+            for j, hook in enumerate(group["hooks"]):
+                identity = {"event_name": event, "matcher": group.get("matcher"), "hooks": [{"async": False, **hook}]}
+                raw = json.dumps(identity, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                yield f"{path}:{event}:{i}:{j}", "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 def codex_hook_trusted(home, ws):
@@ -254,9 +263,10 @@ def codex_hook_trusted(home, ws):
     try:
         with open(p, "rb") as f:
             state = ((tomllib.load(f).get("hooks") or {}).get("state")) or {}
-    except (OSError, ValueError):
+        hashes = dict(codex_hook_hashes(ws))
+        return bool(hashes) and all(state.get(k, {}).get("trusted_hash") == v for k, v in hashes.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-    return all(isinstance(state.get(k), dict) and state[k].get("trusted_hash") for k in codex_hook_keys(ws))
 
 
 def codex_trust_command(ws):
