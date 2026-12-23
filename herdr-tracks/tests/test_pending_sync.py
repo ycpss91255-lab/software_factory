@@ -294,3 +294,36 @@ class PendingSyncTest(unittest.TestCase):
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual(state["sync_rounds"], 1)
+
+    def test_interrupted_return_sync_resumes_without_second_dispatch(self):
+        for at_merge in (True, False):
+            with self.subTest(at_merge=at_merge):
+                self.prepare()
+                self.forge.behind = 0 if at_merge else 1
+                self.check_interrupted_return()
+
+    def check_interrupted_return(self):
+        forge = self.forge
+        code, result = self.execute("blocked")
+        self.assertEqual(code, 2, result)
+        text = "保留雙方的紅燈測試檔，再重新合併目標分支"
+        forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：return\n\n"
+                          "[decision:coordinator-0123456789]\n")
+        self.events.clear()
+        code, result = self.execute("wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual([e for e in self.events if e == "sync" or "builder" in e], ["sync"])
+        latest = self.tasks[-1]
+        self.assertIn(text, latest)
+        git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-edit", "origin/agent")
+        local = git(forge.wt, "rev-parse", "HEAD")
+        self.events.clear()
+        code, result = self.execute("push")
+        self.assertEqual([e for e in self.events if e == "sync" or "builder" in e], ["sync"])
+        self.assertEqual(self.tasks[-1], latest)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(forge.reviewed, local)
+        self.assertTrue(forge.merged)
+        state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual(state["sync_rounds"], 1)
