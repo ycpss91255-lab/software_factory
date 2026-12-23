@@ -99,6 +99,12 @@ class GeneratedRunnerComments(unittest.TestCase):
         block = handoff.parse(self.sent[0])
         self.assertEqual((block["status"], len(block["blockers"])), ("failed", 2))
 
+    def test_cleanup_comment_with_invalid_text_is_still_delivered(self):
+        reason = "程序可能仍在執行"
+        self.send_cleanup(results=[], skipped=[dict(what="tab w1:t8", reason=reason)])
+        self.assert_message("cleanup-i7-pr12")
+        self.assertNotIn(reason, self.sent[0])
+
     def test_new_round_comment(self):
         self.runner.start_round(1)
         self.assert_message("review-round-1")
