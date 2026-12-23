@@ -81,6 +81,11 @@ class NeedsDecisionTest(unittest.TestCase):
         self.assertEqual(self.fixes(reason), 1)
         self.assertEqual(self.io.held, set())
 
+    def test_failed_check_needing_decision_escalates(self):
+        for fields, listed in (({}, "needs_decision"), ({"needs_decision": "scope"}, "scope")):
+            with self.subTest(listed=listed):
+                self.assert_escalated(self.run_lead(FIRST, failed_check(PLAIN, **fields)), listed)
+
 
 if __name__ == "__main__":
     unittest.main()
