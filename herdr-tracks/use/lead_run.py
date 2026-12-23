@@ -309,7 +309,7 @@ def classify_finding(f, pr_shas):
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
     writer_first = False
-    lines, sugg, pre, problems = [], [], [], []
+    lines, sugg, pre, minor, problems = [], [], [], [], []
     sources = {}
     for axis in ("spec", "standards"):
         if axis not in by:
@@ -338,11 +338,13 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
             elif kind == "pre_existing":
                 pre.append(f"[{axis}] {f['file']}: {f['issue']}（{why}）")
+            elif kind == "minor":
+                minor.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}")
     fb = "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
-    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems,
-            "writer_first": writer_first,
+    return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "minor": minor,
+            "problems": problems, "writer_first": writer_first,
             "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
 
@@ -2118,6 +2120,8 @@ class Runner:
                                need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
+                if o.get("minor"):
+                    round_restart.record_stage(self.box, self.n, rnd, "minor_findings", True)
             if o["ok"] and final:
                 suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
                 o = self._final_review(final, rnd, results, o, suite_head)
@@ -2334,6 +2338,7 @@ class Runner:
         reasons = stages.get("return_reasons")
         verdict = rec.get("verdict") or {}
         return (stages.get("code_review") == "pass" and stages.get("final") == "fixes"
+                and not stages.get("minor_findings")
                 and not verdict.get("suggestions") and not verdict.get("pre_existing")
                 and not rec.get("problems") and isinstance(reasons, list) and bool(reasons)
                 and all(reason in ("behind_base", "full_suite") for reason in reasons))
