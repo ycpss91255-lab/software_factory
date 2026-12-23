@@ -28,6 +28,28 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_nonstandard_parent_stops_with_accepted_forms(self):
+        cases = (
+            "- 上層 #41\n  或 #42", "- 上層 #41\n  說明",
+            "- 上層 #41\n- 上層 #41", "- 上層 #41\n- 上層待定",
+            "- 上層 #41 或 #42", "- 上層 #41 & #42",
+            "- 上層 #42（關聯：#9）", "- 上層 #42，關聯：#9",
+            "- 上層 #41｜或改為：#42", "- 上層 #41｜關聯：#9 或 #42",
+            "上層 #41", "- 原上層 #41", "- 上層 #41 待確認", "- 關聯：#9",
+        )
+        for listed in cases:
+            with self.subTest(listed=listed):
+                body = GOOD_ISSUE.replace("- 上層：#1", listed)
+                if listed == "- 關聯：#9":
+                    body = body.replace("做 demo", "做 demo（上層：#42）")
+                result, drive, io = verify(body, "", branch="feat")
+                self.assertFalse(io.records)
+                self.assertFalse(drive.calls)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+                message = result.get("blocker", "")
+                self.assertRegex(message, r"- 上層\s*#\w+\b(?!｜)")
+                self.assertRegex(message, r"- 上層\s*#\w+｜關聯[：:]?\s*#\w+、#\w+")
+
     def test_fixed_parent_forms_only_use_related_section(self):
         for parent in ("上層 #42", "上層#42"):
             for suffix in ("", "｜關聯：#9、#10", "｜關聯:#9、#10", "｜關聯 #9", "｜關聯#9、#10"):
