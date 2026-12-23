@@ -2262,7 +2262,7 @@ class Runner:
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
-        reasons = self._verified_reasons(r.get("return_reasons"), head, row)
+        reasons = self._verified_reasons(r.get("return_reasons"), head, row, rnd)
         round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
         code = [item for item, reason in zip(items, reasons) if reason == "defect"]
         if len(items) != len(reasons) and "defect" in reasons:
@@ -2271,15 +2271,20 @@ class Runner:
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
-    def _verified_reasons(self, reasons, head, row):
+    def _verified_reasons(self, reasons, head, row, rnd):
         if not head or not isinstance(reasons, list) or not reasons:
             return ["defect"]
         verified = {"defect"}
         if "behind_base" in reasons:
-            rc, count = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "rev-list", "--count",
-                                 f"{head}..origin/{self.base}"])
-            if not rc and count.strip().isdecimal() and int(count) > 0:
-                verified.add("behind_base")
+            git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+            ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+            rc, _ = self.sh(git + ["fetch", "--no-tags", "origin", ref])
+            if rc:
+                round_restart.record_stage(self.box, self.n, rnd, "base_fetch", f"更新 origin/{self.base} 失敗")
+            else:
+                rc, count = self.sh(git + ["rev-list", "--count", f"{head}..origin/{self.base}"])
+                if not rc and count.strip().isdecimal() and int(count) > 0:
+                    verified.add("behind_base")
         if "full_suite" in reasons:
             if self.R.get("full_suite_ci_check"):
                 row = self._suite_result(head, self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT)
