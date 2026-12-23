@@ -5,7 +5,10 @@ import subprocess
 import sys
 import unittest
 
+from unittest.mock import patch
+
 import _paths
+import test_lead_run as tasks
 
 GUARD = Path(__file__).resolve().parents[1] / "hooks/policy_guard.py"
 
@@ -65,6 +68,45 @@ class CommitBypassTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected:
                     self.assertTrue(result.stderr.strip())
+
+    def test_only_fixed_commit_commands_are_accepted(self):
+        runner, _, _ = tasks.make(str(self.ws), ws=str(self.ws), box=str(self.box))
+        with patch.object(tasks.lead_run, "HERE", str(self.ws / ".herdr-tracks/app/use")):
+            lines = runner.build_task().splitlines()
+        commit, merge = (
+            next(line.rsplit("：", 1)[1] for line in lines if f"/{script}.py --worktree " in line)
+            for script in ("commit_tdd", "merge_base")
+        )
+        add = next(line for line in lines if "git add <paths>" in line)
+        add = add.split("先 ", 1)[1].split("，", 1)[0].replace("<paths>", "tests/test_demo.py")
+        cases = {
+            add: 0, commit: 0, merge: 0,
+            f"git -C {self.wt} add tests/test_demo.py": 0,
+            f"{add} && {commit} && {merge}": 0,
+            'git add "$file"': 2,
+            f"{merge} $'--worktree' {self.other}": 2,
+            f'{commit} ""{{--worktree,{self.other}}}': 2,
+            "git add tests/*.py": 2,
+            "git add $(pwd)": 2,
+            f"{merge} \\\n--worktree {self.other}": 2,
+            f"LANG=C {add}": 2,
+            f"{add} > log": 2,
+            f"bash -c '{commit}'": 2,
+            f"sh -c '{merge}'": 2,
+            f"true && {add}": 2,
+            f"{add} ; {commit}": 2,
+            f"{merge} --worktree {self.wt}": 2,
+        }
+        for command, code in cases.items():
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code:
+                    self.assertRegex(result.stderr, r"git add\s+\S|--worktree\s+\S")
+                else:
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+        entries = (self.box / "approvals-7.jsonl").read_text().splitlines()
+        self.assertNotIn("escalate", [json.loads(line)["action"] for line in entries])
 
     def test_commits_outside_the_checked_script_are_denied(self):
         script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
