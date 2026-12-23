@@ -128,3 +128,35 @@ class QuotaRetryTest(unittest.TestCase):
         waiting, resumed = states
         self.assertEqual(waiting.get("quota_until"), now + 37)
         self.assertNotIn("quota_until", resumed)
+
+    def delay_after_error(self, error, reset_in):
+        attempts, waits = [], []
+
+        def run(args, env, stdin=None):
+            if args[1] == "auth":
+                return 0, "fake-token"
+            if args[1:3] == ["api", "user"]:
+                return 0, "lead-acct"
+            if args[1:3] == ["api", "graphql"]:
+                reset = datetime.fromtimestamp(int(time.time()) + reset_in, timezone.utc)
+                quota = {"remaining": 0, "resetAt": reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+                return 0, json.dumps({"data": {"rateLimit": quota}})
+            self.assertEqual(args[1:3], ["issue", "view"])
+            attempts.append(sum(waits))
+            if len(attempts) == 1:
+                return 1, error
+            return 0, json.dumps({"body": "ready", "labels": [], "comments": []})
+
+        tmp = _paths.tmpdir()
+        client = lead_io.LeadIO("o/r", "lead-acct", run=run, sleep=waits.append, clock=lambda: sum(waits))
+        runner = lead_run.Runner(client, None, None, None, RESOLVED, 7, "demo", "o/r",
+                                 tmp, tmp, tmp, "driver", "workspace")
+        runner.bind(client)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.issue_text(7), "ready")
+        self.assertEqual(len(attempts), 2)
+        return attempts[1]
+
+    def test_retry_after_precedes_reset_times(self):
+        error = f"HTTP 403: API rate limit exceeded\nRetry-After: 7\nX-RateLimit-Reset: {int(time.time()) + 300}"
+        self.assertEqual(self.delay_after_error(error, 37), 7)
