@@ -9,6 +9,7 @@ from pathlib import Path
 
 import _paths
 from test_cap_decision import BUILDER, CHAIN, CapIO, decisions, lead, lead_run, make
+from test_stale_verdict import SPEC_FAIL
 from test_lead_run import ok
 from test_red_by_tester_chain import WROTE, chain_drive, val
 
@@ -35,16 +36,18 @@ class ReturnFixFirstTest(unittest.TestCase):
         self.io.comment(7, decisions.coordinator_comment(kind, "#898", text, "2026-12-23"))
         self.assertIsNone(lead_run.apply_decision(self.io, 7, text))
 
-    def resume(self, push=False, interrupt=False):
+    def resume(self, push=False, interrupt=False, complete_review=False):
         self.order = []
         self.roles = []
         drive = chain_drive()
+        if complete_review:
+            drive.on("review-spec", ok(SPEC_FAIL))
         drive.on("test-writer", ok(dict(WROTE, red_commits=[], summary="同步分支不需新測試")))
 
         def dispatch(argv):
             name = val(argv, "--name")
             self.order.append(name)
-            if "review-" in name or "tester" in name or (interrupt and name == BUILDER):
+            if (not complete_review and ("review-" in name or "tester" in name)) or (interrupt and name == BUILDER):
                 raise Interrupted(name)
             if name == BUILDER or "test-writer" in name:
                 self.roles.append(json.loads(self.identity.read_text())["role"])
@@ -56,7 +59,7 @@ class ReturnFixFirstTest(unittest.TestCase):
                             patch_id_fn=lambda: self.io.head)
         runner.config = str(Path(self.tmp, "cfg.toml"))
         runner.bind(self.io)
-        return lead.run_issue(7, self.io, max_failures=1)
+        return lead.run_issue(7, self.io, max_failures=3 if complete_review else 1)
 
     def test_return_fixes_before_review_but_approve_goes_directly_to_review(self):
         for kind in ("approve", "return"):
@@ -304,6 +307,16 @@ class DecideReturnTest(unittest.TestCase):
             self.resume(push=True)
         self.assertEqual(self.order[:-1], FIX, self.order)
         self.assertRegex(self.order[-1], "review-|tester")
+
+    def test_untyped_followup_after_completed_review_reopens_same_head(self):
+        self.record([self.pr()])
+        self.assertEqual(self.resume(push=True, complete_review=True)["status"], "blocked")
+        self.assertIn("i7-claude-review-spec-r2", self.order)
+        self.assertEqual(self.io.head, "b" * 40)
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, AGAIN))
+        self.resume(complete_review=True)
+        self.assertIn("i7-claude-review-spec-r3", self.order)
 
     def test_untyped_followup_resumes_interrupted_fix_at_builder(self):
         self.record([self.pr()])
