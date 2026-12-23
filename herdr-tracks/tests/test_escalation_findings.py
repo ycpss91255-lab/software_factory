@@ -104,6 +104,30 @@ class EscalationFindings(unittest.TestCase):
         for item in self.items:
             self.assertEqual("轉述，未驗證" in item, fixes[1] in item)
 
+    def test_reused_final_reports_only_remaining_fixes(self):
+        from test_stale_verdict import HEAD_A, HEAD_B
+        from test_two_stage_review import TWO, called
+
+        fixes = ["a.py:5 缺少入口", "a.py:6 圍欄內寫推測時整塊跳過"]
+        suite = "full-suite 失敗 (exit 1)"
+        s = two_stage(final=(dict(verdict="fixes", summary="需修正", fixes=[*fixes, suite]),))
+        runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
+                            patch_id_fn=lambda: "72d530d0613f")
+        head = HEAD_A
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=head, head_ref=runner.branch)
+        s.io.snap = dict(s.io.snap, head_sha=head)
+        s.io.gh = lambda *args: "[]"
+        self.assertEqual(runner.verify(7)["review"], "return")
+        before = len(called(s))
+        head = HEAD_B
+        s.io.snap = dict(s.io.snap, head_sha=head)
+        self.capture(runner)
+        self.assertEqual(called(s)[before:], [])
+        self.assertNotIn(suite, self.body)
+        self.check_items(*fixes)
+        for item in self.items:
+            self.assertEqual("轉述，未驗證" in item, fixes[1] in item)
+
     def test_quoted_finding_keeps_both_neighbors(self):
         issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
         self.report(*issues)
