@@ -56,6 +56,10 @@ class FinalReturnTest(unittest.TestCase):
                 self.assertEqual(result["fixes"], ["缺少驗收證據"])
                 self.assertEqual(result["return_reasons"], ["defect"])
 
+    def test_blank_fixes_keep_summary_as_one_defect(self):
+        result, _ = self.drive([" \t "], ["behind_base"])
+        self.assertEqual((result["fixes"], result["return_reasons"]), (["缺少驗收證據"], ["defect"]))
+
     def test_repeated_mismatch_keeps_all_fixes_as_defects(self):
         fixes = ["落後主線", "測試失敗", "缺少案例"]
         result, prompts = self.drive(fixes, ["behind_base", "full_suite"])
