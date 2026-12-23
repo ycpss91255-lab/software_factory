@@ -1,7 +1,10 @@
 import json
+import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _paths
 import test_final_gate_queue as queue
@@ -17,6 +20,11 @@ class SyncForge(queue.GitForge):
         return super().__call__(cmd, env, stdin)
 
     def reply(self, cmd, env=None):
+        if cmd[1:3] == ["pr", "merge"]:
+            git(self.remote, "merge", "--no-ff", "--no-edit", "feat/7-demo")
+            pr = dict(state="MERGED", headRefOid=self.head, baseRefName="agent",
+                      mergeCommit=dict(oid=git(self.remote, "rev-parse", "HEAD")))
+            (self.remote.parent / "pr.json").write_text(json.dumps(pr))
         if self.decision and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
             return 0, json.dumps([dict(author="lead-acct", body=self.decision)])
         return super().reply(cmd, env)
@@ -26,12 +34,41 @@ class PendingSyncTest(unittest.TestCase):
     def prepare(self):
         self.ws = _paths.tmpdir()
         self.forge = SyncForge(self.ws)
+        self.config = None
+        listing = json.dumps(dict(result=dict(agents=[], tabs=[])))
+        for name, body in (("herdr", f"echo '{listing}'"), ("gh", """case "$1" in
+auth) echo fake ;;
+pr) cat "$(dirname "$0")/pr.json" ;;
+issue) echo '{"state":"CLOSED"}' ;;
+*) exit 1 ;;
+esac""")):
+            script = Path(self.ws, name)
+            script.write_text("#!/bin/sh\n" + body + "\n")
+            script.chmod(0o755)
         self.forge.conflict = True
         self.forge.messages = []
         self.tasks = []
         self.events = []
         self.waiting_writer = None
         self.initial = self.forge.head
+
+    def prepare_conflict(self):
+        forge = self.forge
+        self.config = str(Path(self.ws, "config.toml"))
+        Path(self.config).write_text("[forge.accounts]\n" + "".join(
+            f'{role} = "{queue.TWO["accounts"][role]}"\n' for role in ("builder", "test_writer")))
+        self.file = "tests/test_sync.py"
+        for repo, side in ((forge.remote, "base"), (forge.wt, "feature")):
+            path = repo / self.file
+            path.parent.mkdir()
+            path.write_text(f"def test_{side}(tmp_path):\n    assert not (tmp_path / '{side}').exists()\n")
+            git(repo, "add", self.file)
+            git(repo, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                "commit", "-m", "test(sync): red — 同步（#7）")
+        git(forge.wt, "fetch", "origin")
+        git(forge.wt, "push", "origin", "HEAD:feat/7-demo")
+        self.initial = forge.head = git(forge.wt, "rev-parse", "HEAD")
+        self.start_sync()
 
     def execute(self, *actions):
         replies = iter(actions)
@@ -49,7 +86,12 @@ class PendingSyncTest(unittest.TestCase):
                 self.tasks.append(task)
                 action = next(replies)
                 if action in ("tests_wrong", "red_conflict"):
-                    reason = "test_sync.py" if action == "red_conflict" else "缺少同步案例"
+                    if action == "red_conflict":
+                        proc = subprocess.run([sys.executable, "-I", Path(lead_run.__file__).with_name("merge_base.py"),
+                                               "--worktree", forge.wt], capture_output=True, text=True)
+                        self.assertEqual(proc.returncode, 3, (proc.stdout, proc.stderr))
+                        self.assertEqual(json.loads(proc.stdout)["status"], action)
+                    reason = self.file if action == "red_conflict" else "缺少同步案例"
                     wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=[reason])
                     return 0, json.dumps(queue.ok(wrong)[1])
                 if action == "approval":
@@ -70,27 +112,28 @@ class PendingSyncTest(unittest.TestCase):
                 self.events.append(name)
                 if "test-writer" in name and (actions == ("red_conflict",) or name == self.waiting_writer):
                     return 5, json.dumps(dict(status="running", agent_status="working"))
+                if "test-writer" in name and "red_conflict" in actions:
+                    (forge.wt / self.file).write_text("\n".join(
+                        git(forge.wt, "show", f":{stage}:{self.file}") for stage in (2, 3)) + "\n")
+                    git(forge.wt, "add", self.file)
                 if "review-final" in name:
                     forge.reviewed = forge.head
                     if forge.head == self.initial:
                         forge.behind = 1
             return drive(argv)
 
-        def shell(argv, **kw):
-            if argv[0] != "git":
-                return 0, ""
-            proc = subprocess.run(argv, cwd=forge.wt, text=True, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, **kw)
-            return proc.returncode, proc.stdout
-
-        runner = lead_run.Runner(io, dispatch, shell,
+        runner = lead_run.Runner(io, dispatch, lead_run._default_sh,
                                  lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
                                  queue.TWO, 7, "demo", io.repo, self.ws, self.ws, str(Path(self.ws, ".box")),
                                  "herdr_drive.py", "w1", base="agent", herdr_run=queue.FakeHerdr(),
-                                 add="worktree-add.sh", prune="worktree-prune.sh")
+                                 config=self.config,
+                                 prune=str(Path(lead_run.tool_paths.worktree_scripts(), "worktree-prune.sh")))
         runner.bind(io)
         try:
-            result = lead.run_issue(7, io, max_failures=1)
+            with patch.dict(os.environ, PATH=self.ws + os.pathsep + os.environ["PATH"]):
+                for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+                    os.environ.pop(key, None)
+                result = lead.run_issue(7, io, max_failures=1)
         except lead_run.Waiting as wait:
             return lead_run.exit_code("waiting"), wait
         return lead_run.exit_code(result["status"]), result
@@ -101,9 +144,12 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(self.events[-1], "sync", self.events)
         self.events.clear()
 
-    def start_third_cycle_sync(self):
+    def start_third_cycle_sync(self, conflict=False):
         self.prepare()
-        self.start_sync()
+        if conflict:
+            self.prepare_conflict()
+        else:
+            self.start_sync()
         path = Path(self.ws, ".box/lead-7.state.json")
         state = json.loads(path.read_text())
         state.update(writer_cycle=3, writer_base=3, writers_done=3)
@@ -118,9 +164,7 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r7", "i7-claude-test-writer-r8", "sync"])
 
     def test_resumed_sync_red_conflict_uses_third_cycle_writer(self):
-        self.start_third_cycle_sync()
-        git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-            "merge", "--no-commit", "origin/agent")
+        self.start_third_cycle_sync(conflict=True)
         code, result = self.execute("red_conflict")
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r5"])
@@ -152,9 +196,7 @@ class PendingSyncTest(unittest.TestCase):
 
     def test_resume_sync_task_after_red_conflict_handoff(self):
         self.prepare()
-        self.start_sync()
-        git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-            "merge", "--no-commit", "origin/agent")
+        self.prepare_conflict()
         code, result = self.execute("red_conflict", "wait")
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events, ["sync", "i7-codex-test-writer", "sync"])
