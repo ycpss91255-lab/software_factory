@@ -1006,9 +1006,17 @@ def run():
             data = json.load(open(result_path, encoding="utf-8"))
         except json.JSONDecodeError as e:
             return None, f"不是合法 JSON：{e}"
-        if (schema.get("x-equal-length") == ["fixes", "return_reasons"] and length_mismatch(data, schema)
-                and data.get("verdict") == "fixes" and state.get("hash") == h):
+        valid_reasons = set(((schema.get("properties") or {}).get("return_reasons") or {}).get("items", {}).get("enum") or ())
+        if (schema.get("x-equal-length") == ["fixes", "return_reasons"] and isinstance(data, dict)
+                and data.get("verdict") == "fixes" and state.get("hash") == h
+                and isinstance(data.get("fixes"), list) and isinstance(data.get("return_reasons"), list)
+                and all(isinstance(x, str) for x in data["fixes"])
+                and (not valid_reasons or all(x in valid_reasons for x in data["return_reasons"]))
+                and (length_mismatch(data, schema) or not data["fixes"])):
             if state.get("rewrite_lengths"):
+                if not [x for x in data["fixes"] if x.strip()]:
+                    summary = data.get("summary")
+                    data["fixes"] = [summary if isinstance(summary, str) and summary.strip() else "最後把關未通過"]
                 data["return_reasons"] = ["defect"] * len(data["fixes"])
             elif submitting_retry:
                 state["rewrite_lengths"] = True
