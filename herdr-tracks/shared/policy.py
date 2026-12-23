@@ -648,34 +648,43 @@ def _interactive_git(toks):
 _GIT_SCALAR = re.compile(r"\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*\})", re.ASCII)
 
 
-def _git_unsafe_expansion(word, raw):
+def _git_expansion_error(raw, word=""):
     prefix = word.partition("$")[0]
     safe_prefix = not ("--output=".startswith(prefix) or prefix.startswith("--output="))
+    unsafe = 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
     braces = []
     quote = None
     chars = enumerate(raw)
     for i, ch in chars:
         if ch == "\\" and quote != "'":
-            next(chars, None)
+            if next(chars, (None, None))[1] == "\n":
+                return "git 指令不可使用續行，請寫成一行"
         elif ch == quote:
             quote = None
         elif not quote and ch in "'\"":
             quote = ch
         elif quote != "'" and ch == "`":
-            return True
-        elif quote != "'" and ch == "$" and re.match(r"""[\w@*#?$!({['"-]""", raw[i+1:i+2]):
+            return unsafe
+        elif quote != "'" and ch == "$":
+            following = raw[i+1:i+2]
+            if not quote and following in ("'", '"'):
+                return unsafe
+            if not re.match(r"[\w@*#?$!({\[-]", following):
+                continue
             if quote != '"' or not safe_prefix or not _GIT_SCALAR.match(raw, i):
-                return True
-        elif not quote and (ch in "*?[" or (i == 0 and ch == "~")):
-            return True
+                return unsafe
+        elif not quote and ch in "*?[":
+            return '請替萬用字元樣式加上引號，例如 "*.py"'
+        elif not quote and i == 0 and ch == "~":
+            return unsafe
         elif not quote and ch == "{":
             braces.append(False)
         elif not quote and braces:
             if ch == "," or raw.startswith("..", i):
                 braces[-1] = True
             elif ch == "}" and braces.pop():
-                return True
-    return False
+                return unsafe
+    return None
 
 
 def _git_words(body):
@@ -685,42 +694,52 @@ def _git_words(body):
     start = 0
     for word in lexer:
         end = lexer.instream.tell()
-        yield word, _git_unsafe_expansion(word, body[start:end])
+        yield word, body[start:end]
         start = end
 
 
-def _git_output(pol, role, toks, ctx, cwd, body):
+def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
     words = _git_words(body)
     for word, _ in words:
         if word == toks[0]:
             break
-    verb, _ = next(words, ("", False))
+    verb, verb_raw = next(words, ("", ""))
     while verb == "-C":
-        directory, _ = next(words, ("", False))
+        directory, directory_raw = next(words, ("", ""))
+        outer_error = outer_error or _git_expansion_error(directory_raw)
         if directory:
-            if re.search(r"[$`*?\[{]|^~", directory):
-                cwd = None
-            elif os.path.isabs(directory):
+            if os.path.isabs(directory):
                 cwd = directory
             elif cwd:
                 cwd = os.path.join(cwd, directory)
-        verb, _ = next(words, ("", False))
-    if verb not in ("diff", "log", "show"):
+        verb, verb_raw = next(words, ("", ""))
+    if verb == "stash":
+        action, verb_raw = next(words, ("", ""))
+        if action != "show":
+            return None
+    elif not re.match(r"^(?:diff|log|show|rev-list|blame)(?:-|$)", verb):
         return None
+    error = outer_error or _git_expansion_error(verb_raw)
+    if error:
+        return "deny", error
     hint = "請指定可寫的明確路徑；搜尋樣式可用 --grep=--output=…，檔名可用 ./--output=…"
     args = list(words)
-    for i, (arg, unsafe) in enumerate(args):
-        if unsafe:
-            return "deny", 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
+    for i, (arg, raw) in enumerate(args):
+        error = _git_expansion_error(raw, arg)
+        if error:
+            return "deny", error
         if arg == "--output":
-            target = args[i + 1][0] if i + 1 < len(args) else ""
+            target, target_raw = args[i + 1] if i + 1 < len(args) else ("", "")
+            error = _git_expansion_error(target_raw)
+            if error:
+                return "deny", error
         elif arg.startswith("--output="):
             target = arg.partition("=")[2]
         else:
             continue
-        if not target or re.search(r"[$`*?\[{]|^~", target):
+        if not target:
             return "deny", f"git --output：{hint}"
         if not os.path.isabs(target):
             if not cwd:
@@ -737,7 +756,7 @@ def _git_output(pol, role, toks, ctx, cwd, body):
     return None
 
 
-def _segment(pol, role, seg, ctx, cwd, env_has_token):
+def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
     body = plain[m.end():] if m else plain
@@ -758,7 +777,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
         if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
-    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body)
+    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body, re.S)
     if wrapped:
         try:
             toks = shlex.split(wrapped.group(1))
@@ -766,7 +785,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
-        return decide_command(pol, role, toks[0], ctx, cwd, has_token)
+        error = outer_error or _git_expansion_error(wrapped.group(1))
+        return decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
     if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
         return "deny", "git reset --hard 與 git clean 只允許在該 issue 的 worktree 內執行（不得動 src 或其他位置）"
@@ -782,7 +802,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
-    output = _git_output(pol, role, htoks, ctx, cwd, body)
+    output = _git_output(pol, role, htoks, ctx, cwd, body, outer_error)
     if output:
         return output
     if creates_space(htoks):
@@ -814,7 +834,7 @@ def _compound_deny(pol, role, segs):
     return None
 
 
-def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
+def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     cmd = strip_pipefail(cmd)
@@ -827,7 +847,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
     if compound:
         return "deny", compound
     for seg in segs:
-        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
         if v == "deny":
