@@ -139,3 +139,8 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(100), "")
         self.assertEqual(self.poll(219), "")
         self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
+    def test_quota_text_on_screen_without_deadline_still_stalls(self):
+        self.herdr.screens["i7-claude-lead"] += "lead 等待 GitHub 額度恢復，預計重試時間 5000\n"
+        self.assertEqual(self.poll(100), "")
+        self.assertIn("#7 疑似卡住", self.poll(3700))
