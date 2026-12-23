@@ -97,6 +97,20 @@ class LocalPremiseTest(unittest.TestCase):
         result, reason = self.by_builder()
         self.assert_adjusted_by_writer(result, reason, 3)
 
+    def test_third_tests_wrong_stops_before_another_writer_or_builder(self):
+        first = "測試前提缺少暫存目錄"
+        second = "測試前提未使用實際加法，保留原斷言"
+        for third in (first, "測試前提缺少輸入資料"):
+            with self.subTest(third=third):
+                wrong = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason],
+                                 needs_decision="none")) for reason in (first, second, third)]
+                result = self.start([*wrong, ok(GOOD_BUILD)])
+                order = names(self.drive)
+                self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+                self.assertIn("needs-coordinator", self.io.held)
+                self.assertEqual(order.count(BUILDER), 3)
+                self.assertEqual(sum("test-writer" in name for name in order), 6)
+
     def by_reviewer(self, weaken=False):
         reason = "只調整測試前提，改用實際加法，斷言不變"
         first, *rest = SPEC_FAIL["checks"]
