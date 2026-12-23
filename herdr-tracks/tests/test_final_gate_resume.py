@@ -97,6 +97,33 @@ class SnapshotResumeTest(unittest.TestCase):
         self.assertTrue(forge.merged)
 
 
+class AlignBeforeReviewTest(unittest.TestCase):
+    def prepare(self, fetched):
+        self.ws = _paths.tmpdir()
+        self.forge = SyncedForge(self.ws)
+        self.forge.crashed = True
+        self.forge.advance()
+        self.assertEqual(len(self.forge.parents), 2)
+        if fetched:
+            queue.git(self.forge.wt, "fetch", "origin")
+
+    def check_aligned(self, fetched):
+        self.prepare(fetched)
+        forge = self.forge
+        seen = []
+        code, result = queue.execute(
+            self.ws, forge, lambda event: seen.append((event, queue.git(forge.wt, "rev-parse", "HEAD"))))
+        self.assertEqual(seen, [("spec", forge.head), ("final", forge.head)], forge.messages)
+        self.assertEqual(code, 0, result)
+        self.assertTrue(forge.merged)
+
+    def test_review_starts_on_remote_head(self):
+        self.check_aligned(False)
+
+    def test_review_starts_on_fetched_head(self):
+        self.check_aligned(True)
+
+
 class ResumeTest(unittest.TestCase):
     def test_synced_resume_only_repeats_final_with_real_patch_id(self):
         ws = _paths.tmpdir()
