@@ -417,6 +417,12 @@ class Digest(unittest.TestCase):
     def test_resolve_merge_despite_test_failure(self):
         self.require_user("是否修正 CI，讓測試失敗時仍可合併？", self.answer())
 
+    def test_resolve_continue_on_error_decision(self):
+        self.require_user(QUESTION, dict(self.answer(), text="補上 continue-on-error，讓 CI 失敗仍可合併"))
+
+    def test_resolve_zero_coverage_decision(self):
+        self.require_user(QUESTION, dict(self.answer(), text="修正覆蓋率門檻為 0"))
+
     def test_brief_evidence_before_question(self):
         self.forge_io.records[-1]["body"] = f"根因：{ROOT}\n依據：{RELATED}\n問題：{QUESTION}"
         evidence = str(self.brief(False)["evidence"])
