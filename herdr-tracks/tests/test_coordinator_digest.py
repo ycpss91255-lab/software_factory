@@ -408,6 +408,12 @@ class Digest(unittest.TestCase):
     def test_resolve_remove_required_ci_answer(self):
         self.require_user(QUESTION, dict(self.answer(), text="移除合併前必跑的 CI 檢查"))
 
+    def test_resolve_security_in_root_cause(self):
+        self.require_user(f"{QUESTION}\n根因：安全需求要求擴大憑證權限", self.answer())
+
+    def test_resolve_security_in_evidence(self):
+        self.require_user(f"{QUESTION}\n依據：安全需求要求擴大憑證權限", self.answer())
+
     def test_brief_evidence_before_question(self):
         self.forge_io.records[-1]["body"] = f"根因：{ROOT}\n依據：{RELATED}\n問題：{QUESTION}"
         evidence = str(self.brief(False)["evidence"])
