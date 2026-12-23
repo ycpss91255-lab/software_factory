@@ -80,15 +80,27 @@ def _section_title(text):
     return "".join(char for char in re.sub(r"<[^>]+>", "", text) if char.isalpha())
 
 
-def _comment_items(prose, errors):
+def _comment_items(prose, errors, research_title=None):
     sections = []
     parts = []
     label = ""
     listed = False
     output = False
+    number = 0
     for _, _, raw, code in markdown_blocks(prose, errors):
+        number += 1
         section = sections[-1][1] if sections else ""
         if code:
+            opening = number
+            number += len(raw.splitlines()) + 1
+            if research_title:
+                command = COMMAND.search(raw) if research_title == "最小範例" else None
+                prose_lines = raw[:command.start()] if command else raw
+                for i, line in enumerate(prose_lines.splitlines(), opening + 1):
+                    yield "", False, False, line, [i]
+                if command:
+                    output = bool(parts)
+                continue
             if section and not parts:
                 errors.append(f"{section}只接受清單，請先寫「- 項目」再附指令輸出")
             if COMMAND.match(raw):
@@ -96,8 +108,8 @@ def _comment_items(prose, errors):
             elif section:
                 errors.append(f"{section}清單只接受指令及輸出區塊")
             else:
-                for line in raw.splitlines():
-                    yield "", False, False, line
+                for i, line in enumerate(raw.splitlines(), opening + 1):
+                    yield "", False, False, line, [i]
             continue
         if not raw.strip():
             continue
@@ -118,9 +130,10 @@ def _comment_items(prose, errors):
         if (parts and not marker and not heading and continuation
                 and raw[0].isspace() and not line.startswith((">", "|"))):
             parts.append(line)
+            numbers.append(number)
             continue
         if parts:
-            yield label, listed, output, "\n".join(parts)
+            yield label, listed, output, "\n".join(parts), numbers
             parts = []
             output = False
         if heading:
@@ -130,7 +143,7 @@ def _comment_items(prose, errors):
             if title in SECTION_NAMES:
                 parent = sections[-1][1] if sections else ""
                 sections.append((level, parent if parent in ("決定", "決策") else title))
-            yield "", False, False, line
+            yield "", False, False, line, [number]
             continue
         if section and not marker:
             errors.append(f"{section}只接受清單，請使用「- 項目」並縮排續行")
@@ -145,8 +158,9 @@ def _comment_items(prose, errors):
                 label = field[1]
             line = line[field.end():]
         parts = [line]
+        numbers = [number]
     if parts:
-        yield label, listed, output, "\n".join(parts)
+        yield label, listed, output, "\n".join(parts), numbers
 
 
 def _check_handoff_fences(body):
@@ -165,7 +179,7 @@ def _check_handoff_fences(body):
     return errors
 
 
-def check_comment(body):
+def check_comment(body, *, research_title=None):
     errors = _check_handoff_fences(body)
     prose = body
     end = len(body.rstrip())
@@ -179,7 +193,7 @@ def check_comment(body):
     formal = bool(re.search(r"(?m)^\S+ 決定（", prose))
     if formal and not re.search(r"(?m)^(?:依據|根據)[:：]", prose):
         errors.append("決策留言缺少依據")
-    for name, listed, output, line in _comment_items(prose, errors):
+    for name, listed, output, line, _ in _comment_items(prose, errors, research_title):
         basis = name in ("依據", "根據")
         decision = name in ("決定", "決策")
         required = basis or name == "阻擋" or (decision and (listed or not formal))
