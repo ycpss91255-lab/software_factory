@@ -122,6 +122,13 @@ class BaseReturnRoundsTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assert_full_retry(returned(reason))
 
+    def test_verified_behind_base_repeats_only_final_regardless_of_wording(self):
+        for reason in ("CI 檢查失敗，原因待查", "summary_names() 漏掉#834的修正", "parse() 漏掉主線的修正",
+                       "summary_names() 漏掉主線的修正", "summary_names() 未處理 origin/agent的變更", BUG):
+            with self.subTest(reason=reason):
+                reviews, count, merged = self.run_lead((returned(reason, reasons=["behind_base"]), FINAL_PASS), limit=1)
+                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def assert_full_retry(self, first, **kwargs):
         reviews, count, merged = self.run_lead((first, FINAL_PASS), **kwargs)
         self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
