@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 import _paths
 import lead
@@ -124,6 +125,40 @@ class NeedsDecisionTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.fixes(reason), 1)
         self.assertEqual(self.io.held, set())
+
+    def run_with_failed_suite(self, resolved, bad_heads):
+        def statuses(io, *args):
+            bad = any(f"commits/{head * 40}/statuses" in str(arg) for arg in args for head in bad_heads)
+            return json.dumps([[dict(context="full-suite", state="failure" if bad else "success",
+                                     creator={"login": login}, description=f"test --all (exit {int(bad)}) tests=1")
+                                for login in ("tst", "acc-acct", "fin-acct")]])
+
+        seconds, original = iter(range(1, 9)), make
+
+        def connect(tmp, **kw):
+            runner, drive, cmds = original(tmp, **kw)
+            shell = runner.sh
+
+            def run(argv, **options):
+                if any(str(arg).endswith("full_suite.py") for arg in argv):
+                    return 1, f"FAIL: test_demo (test_x.DemoTest)\nRan 3 tests in {next(seconds)}.120s\nFAILED (failures=1)"
+                return shell(argv, **options)
+
+            runner.sh = run
+            return runner, drive, cmds
+
+        with patch.object(BehindIO, "gh", statuses), patch(f"{__name__}.make", connect):
+            return self.run_lead(FIRST, resolved=resolved)
+
+    def test_suite_failure_found_before_dispatch_continues_once(self):
+        reason = "full-suite 失敗 (exit 1)"
+        for resolved in (CHAIN, TWO):
+            for bad_heads, expected in (("c", 0), ("cd", 2)):
+                with self.subTest(two_stage=resolved is TWO, bad_heads=bad_heads):
+                    code = self.run_with_failed_suite(resolved, bad_heads)
+                    self.assertEqual(self.fixes(reason), 1, self.io.issue_comments(7)[-1])
+                    self.assertEqual(code, expected)
+                    self.assertEqual(self.io.held, {"needs-coordinator"} if expected else set())
 
     def test_second_wrong_test_report_needing_decision_escalates(self):
         reason = "測試前提未使用實際加法，保留原斷言"
