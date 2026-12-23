@@ -3221,7 +3221,15 @@ class Runner:
                 task = self.build_task(sync["feedback"], found=found)
                 sync.update(task=task, decision=key, blocked=False)
                 round_restart.update_state(self.box, self.n, pending_sync=sync)
-        self._builder(sync["feedback"], task=task, sync=sync)
+        try:
+            self._builder(sync["feedback"], task=task, sync=sync)
+        except (PolicyEscalation, name_conflicts.Conflict, DriveFailed, WorkerNeedsHuman):
+            round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
+            raise
+        except Waiting as wait:
+            if wait.reason != "running":
+                round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
+            raise
         blocked = bool(self.ctx["blocker"])
         changes = {"pending_sync": dict(sync, blocked=blocked, reported=not blocked)}
         cap = self.ctx.get("cap")
