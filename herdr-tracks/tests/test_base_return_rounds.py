@@ -140,6 +140,13 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
 
+    def test_return_citing_fix_from_another_issue_requires_fresh_review(self):
+        for reason in ("summary_names() 漏掉#834的修正", "summary_names() 漏掉 #834 的修正"):
+            with self.subTest(reason=reason):
+                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
+                self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
+                self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
+
     def test_merge_base_for_function_fix_repeats_only_final_regardless_of_spacing(self):
         for reason in ("請合併 base 以取得 foo() 的修正", "請合併base以取得 foo() 的修正"):
             with self.subTest(reason=reason):
