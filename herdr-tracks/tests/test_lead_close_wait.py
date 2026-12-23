@@ -23,7 +23,44 @@ class OpenIssueScreens(test_merge_stale_base.QueryScreens):
         return out
 
 
+class NoticeScreens(OpenIssueScreens):
+    def __init__(self):
+        super().__init__({})
+        self.sequence = []
+        self.notices = []
+
+    def gh(self, args, env):
+        out = super().gh(args, env)
+        if args[:2] == ["issue", "view"]:
+            return json.dumps(dict(json.loads(out), comments=self.notices))
+        return out
+
+    def run(self, argv, **kw):
+        if argv[:3] == ["gh", "issue", "comment"] and "herdr-tracks:merged-pr:" in kw["input"]:
+            if not self.sequence:
+                self.failures["issue comment"] = 1
+            self.sequence.append(("notice", len(self.waits)))
+        if argv[:3] == ["gh", "issue", "close"]:
+            self.sequence.append(("close", len(self.waits)))
+        result = super().run(argv, **kw)
+        if argv[:3] == ["gh", "issue", "comment"] and result.returncode == 0:
+            if "herdr-tracks:merged-pr:" in kw["input"]:
+                self.notices.append(dict(author=dict(login=kw["env"]["GH_TOKEN"]), body=kw["input"]))
+        return result
+
+
 class CloseWaitTest(ApprovalCase):
+    def test_merge_notice_retries_before_close(self):
+        self.screen = NoticeScreens()
+        self.completed(_paths.tmpdir())
+        self.assertEqual(self.screen.failed, ["issue comment"])
+        self.assertEqual(self.screen.waits, [60])
+        self.assertEqual(self.screen.sequence, [("notice", 0), ("notice", 1), ("close", 1)])
+        self.assertEqual(sum("herdr-tracks:merged-pr:" in c for c in self.screen.comments), 1)
+        self.assertTrue(self.screen.closed)
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertEqual(self.screen.events, [])
+
     def wait(self, seconds):
         if self.screen.failed:
             self.screen.waits.append(seconds)
