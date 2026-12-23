@@ -278,6 +278,23 @@ echo probe_ok=1
         self.assertEqual(json.loads(out)["decision"], "block")
         self.assertIn("要求", json.loads(out)["reason"])
 
+    def test_malformed_row_does_not_hide_request(self):
+        self.empty_queue()
+        ask = ("user", "請更新優先順序")
+        for label, bad in (
+            ("message 為 null", ("user", "", {"message": None})),
+            ("message 為字串", ("user", "", {"message": "x"})),
+            ("文字區塊缺少 text", ("user", [{"type": "text"}])),
+            ("工具輸入為 null", ("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash", "input": None}])),
+        ):
+            for order, rows in (("要求在前", (ask, bad)), ("要求在後", (bad, ask))):
+                with self.subTest(row=label, order=order):
+                    out, _ = self.discuss(*rows)
+                    self.assertTrue(self.hook_stderr.strip())
+                    self.assertTrue(out, "缺少討論記錄提醒")
+                    self.assertEqual(json.loads(out)["decision"], "block")
+                    self.assertIn("要求", json.loads(out)["reason"])
+
     def test_reminder_directory_failure_still_warns(self):
         self.empty_queue()
         (self.root / "state.reminders").touch()
