@@ -261,6 +261,29 @@ class CodexHookReviewTest(unittest.TestCase):
 
   enter confirm · esc skip"""
 
+    WIDE_STARTUP_MENU = """
+  Hooks need review
+  2 hooks are new or changed.
+  Hooks can run outside the sandbox after you trust them.
+
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+  enter confirm · esc skip"""
+
+    def test_full_startup_menu_with_key_hints_and_blank_rows_stops_input(self):
+        for name, menu in (("narrow", self.NARROW_STARTUP_MENU), ("wide", self.WIDE_STARTUP_MENU)):
+            screen = menu + "\n" + "   \n" * 5
+            for startup in (True, False):
+                with self.subTest(menu=name, startup=startup):
+                    self.assert_review(screen, startup=startup)
+            with self.subTest(menu=name, waiting=True), mock.patch.object(hd.time, "sleep"):
+                code, result, sent = self.dispatch("› ", poll_s=60, after_wait=screen)
+                self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "codex_hook_review"))
+
     def test_review_screen_followed_by_other_content_allows_one_task(self):
         quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
                   "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
