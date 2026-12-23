@@ -31,6 +31,11 @@ class GitOutputFormsTest(unittest.TestCase):
                      "format-patch", "archive"):
             self.check(f"git {verb} --output=/w/ws/other HEAD", None)
 
+    def test_git_line_continuation(self):
+        for arg in ("--out\\\nput=/w/ws/other", '"--out\\\nput=/w/ws/other"', "--stat\\\n"):
+            self.check(f"git log {arg} HEAD", DENY, hint="一行|單行")
+        self.check("git log --grep='a\\\nb' HEAD", ALLOW)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
