@@ -289,7 +289,8 @@ def _mask_heredoc(cmd):
     if not header:
         return cmd
     prefix, message, quote, dash, marker, suffix = header.groups()
-    if "$(" in prefix or (message and suffix):
+    _, balanced = _scan(_TOKEN_SUBST.sub("<tok>", prefix))
+    if not balanced or (message and suffix):
         return cmd
     indent = r"\t*" if dash else ""
     end = re.compile(rf"^{indent}{marker}$", re.M).search(cmd, header.end())
