@@ -270,6 +270,14 @@ class Digest(unittest.TestCase):
         self.assertFalse(self.decisions() or self.leads)
         self.assertIn("coordinator", out + err + str(self.forge_io.posted))
 
+    def test_resolve_report_result_is_not_an_answer(self):
+        self.forge_io.records[-1]["body"] += "\n" + json.dumps(self.answer(), ensure_ascii=False)
+        self.prepare("not json")
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertFalse(self.decisions() or self.leads)
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+
     def test_resolve_missing_information(self):
         self.prepare({"kind": "insufficient", "missing": "缺少重現步驟"})
         _, out, err = self.call("resolve")
