@@ -222,3 +222,9 @@ class SharedReviewTest(unittest.TestCase):
         data = self.packet().read_text()
         for item in (G, self.head, "IndexError", "fixed_parse", "new_value"):
             self.assertIn(item, data)
+
+    def test_format_and_commit_checks_are_in_evidence(self):
+        self.assertEqual(self.s.r.verify(7)["review"], "pass")
+        data = self.packet().read_text()
+        self.assertRegex(data, "格式檢查|no_comment_lint|no_functional_comments")
+        self.assertRegex(data, "提交檢查|commit_lint|commit_messages")
