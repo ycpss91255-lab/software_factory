@@ -217,12 +217,16 @@ def validate(v, s, path="$"):
     if "enum" in s and v not in s["enum"]:
         errs.append(f"{path}: 值 {v!r} 不在 {s['enum']}")
     if t == "object":
+        if "if" in s and "then" in s and not validate(v, s["if"], path):
+            errs += validate(v, s["then"], path)
         for k in s.get("required", []):
             if k not in v:
                 errs.append(f"{path}: 缺少欄位 {k}")
         for k, sub in s.get("properties", {}).items():
             if k in v:
                 errs += validate(v[k], sub, f"{path}.{k}")
+    if t == "array" and len(v) < s.get("minItems", 0):
+        errs.append(f"{path}: 至少需要 {s['minItems']} 個項目")
     if t == "array" and "items" in s:
         for i, item in enumerate(v):
             errs += validate(item, s["items"], f"{path}[{i}]")

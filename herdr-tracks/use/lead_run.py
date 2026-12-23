@@ -157,10 +157,13 @@ FINAL_SCHEMA = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["pass", "fixes"]},
+        "return_reasons": {"type": "array", "items": {"type": "string", "enum": ["behind_base", "full_suite", "defect"]}},
         "summary": {"type": "string"},
         "role": FIX_ROLE, "fixes": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["verdict", "summary", "fixes"],
+    "required": ["verdict", "summary", "fixes", "return_reasons"],
+    "if": {"type": "object", "properties": {"verdict": {"enum": ["fixes"]}}},
+    "then": {"type": "object", "properties": {"return_reasons": {"type": "array", "minItems": 1}}},
 }
 REQUIRED_CHECKS = {
     "spec": ("requirements_met", "evidence_verified", "single_event"),
@@ -2216,6 +2219,7 @@ class Runner:
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
     def _final_review(self, step, rnd, results, o, head):
+        row = {}
         self._enter_final(head)
         problem = self._align_review_head(head)
         if problem:
@@ -2258,72 +2262,41 @@ class Runner:
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
-        code = self._code_fixes(items)
-        round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
+        reasons = self._verified_reasons(r.get("return_reasons"), head, row)
+        round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
+        code = [item for item, reason in zip(items, reasons) if reason == "defect"]
+        if len(items) != len(reasons) and "defect" in reasons:
+            code = items if "behind_base" not in reasons else []
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
-    @staticmethod
-    def _code_fixes(items):
-        return [x for x in items if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", x.strip())]
+    def _verified_reasons(self, reasons, head, row):
+        if not head or not isinstance(reasons, list) or not reasons:
+            return ["defect"]
+        verified = {"defect"}
+        if "behind_base" in reasons:
+            rc, count = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "rev-list", "--count",
+                                 f"{head}..origin/{self.base}"])
+            if not rc and count.strip().isdecimal() and int(count) > 0:
+                verified.add("behind_base")
+        if "full_suite" in reasons:
+            if self.R.get("full_suite_ci_check"):
+                row = self._suite_result(head, self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT)
+            match = re.fullmatch(r"test --all \(exit (-?\d+)\) tests=\d+", row.get("description") or "")
+            if row.get("state") == "failure" and match and int(match[1]) != 0:
+                verified.add("full_suite")
+        return [reason if reason in verified else "defect" for reason in reasons]
 
     @staticmethod
-    def _sync_only(item):
-        reason = re.sub(r"^\[major\] \([^)]+\) 未通過：", "", item)
-        reason = re.sub(r"^[\w./-]+:\d+[：\s]+", "", reason)
-        branch = r"(?:origin/[a-zA-Z0-9_./-]+|主線|base)"
-        target = r"(?:#\d+|[\w.]+\(\))"
-        merge = (rf"(?:請\s*)?(?:builder\s*)?(?:先\s*)?(?:以(?:固定入口)?\s*merge_base\.py\s*)?"
-                 rf"合併\s*{branch}(?:\s*以取得\s*{target}\s*的修正)?(?:\s*並推送)?")
-        causes = (
-            rf"分支落後(?:\s*{branch})?(?:\s*\d+\s*(?:筆|個提交))?",
-            rf"缺少\s*base\s*(?:對\s*{target}\s*)?的修正",
-            merge,
-            r"(?:這是|測試失敗是)?主線既有缺陷(?:\s*#\d+)?",
-        )
-        context = (
-            r"(?:仍)?呼叫\s*[a-zA-Z0-9_.]+\s*(?:已不提供|沒有提供)的\s*[a-zA-Z0-9_.]+",
-            r"(?:造成\s*)?(?:test_[a-zA-Z0-9_*]+(?:\s*\d+\s*項)?\s*與\s*)*"
-            r"test_[a-zA-Z0-9_*]+\s*共?\s*\d+\s*項(?:因此)?失敗",
-            r"不是本\s*PR\s*造成",
-            r"修正\s*PR\s*#\d+\s*已合併到\s*[a-zA-Z0-9_./-]+",
-            r"缺少\s*#\d+\s*的修正",
-            r"(?:無需|不需)修改本\s*PR(?:\s*的程式或測試)?",
-            r"不要在本\s*PR\s*另改該檔或測試",
-            r"(?:再對新\s*head\s*)?重跑完整測試",
-        )
-        found = False
-        reason = re.sub(r"（[a-f0-9]+，含\s*#\d+\s*的修正）", "", reason)
-        for clause in re.split(r"[，。；\n]+", reason.strip(" \n。")):
-            if any(re.fullmatch(pattern, clause.strip()) for pattern in causes):
-                found = True
-            elif not any(re.fullmatch(pattern, clause.strip()) for pattern in context):
-                return False
-        return found
-
-    @classmethod
-    def _return_fixes(cls, rec):
+    def _repeat_final_only(rec):
         stages = rec.get("stages", {})
-        items = [text for _, text in rec.get("review_items") or []]
-        if not items:
-            items = stages.get("code_fixes")
-            if items is None and stages.get("final") == "fixes" and rec.get("problems"):
-                items = [p[1] for p in rec["problems"]]
-        if items is None:
-            return None
-        fixes = []
-        for item in cls._code_fixes(items):
-            if re.search(r"(?<![a-z])CI(?![a-z])|原因不明|待查|不確定", item, re.I):
-                return None
-            if cls._sync_only(item):
-                continue
-            if re.search(r"分支落後|主線既有缺陷|合併|base|full-suite|完整測試|#\d+", item, re.I):
-                return None
-            if not re.fullmatch(r"(?:\S+:\d+\s+)?[\w.]+\(\)\s*(?:未檢查|漏掉|未處理|未驗證)\s*\S+", item.strip()):
-                return None
-            fixes.append(item)
-        return fixes
+        reasons = stages.get("return_reasons")
+        verdict = rec.get("verdict") or {}
+        return (stages.get("code_review") == "pass" and stages.get("final") == "fixes"
+                and not verdict.get("suggestions") and not verdict.get("pre_existing")
+                and not rec.get("problems") and isinstance(reasons, list) and bool(reasons)
+                and all(reason in ("behind_base", "full_suite") for reason in reasons))
 
     @staticmethod
     def _final_feedback(items):
@@ -2407,7 +2380,8 @@ class Runner:
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
                 "需由寫測試的 tester 先處理時，在結果最外層填 role=test_writer，其他填 builder。"
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
-                "需要同步 base 時，fixes 獨立一條只寫「分支落後」，合併指示與依據放在 summary，"
+                "必填 return_reasons 陣列，通過填 []，退回至少一項。依 fixes 順序逐項填原因，"
+                "分支落後填 behind_base，完整測試失敗填 full_suite，任何其他問題或不明原因填 defect。"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
@@ -2460,7 +2434,7 @@ class Runner:
         tester = axis == "tester"
         ident = round_restart.identity(axis, rnd)
         acct = self.account_of(axis)
-        fill = ("結果檔 verdict、fixes、summary 沿用原本的結論（pass 或 fixes）。" if axis == round_restart.FINAL
+        fill = ("結果檔 verdict、fixes、summary、return_reasons 沿用原本的結論（pass 或 fixes）。" if axis == round_restart.FINAL
                 else "結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
         task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
@@ -2575,24 +2549,19 @@ class Runner:
         source = round_restart.round_record(state, prev)
         review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
-        if self.two_stage() and head and head != source.get("head"):
+        if head and head != source.get("head"):
+            if v["review"] == "return":
+                if self.two_stage() and self._repeat_final_only(source):
+                    return self._repeat_final(rnd, prev, v, binding)
+                return None
             while source.get("reused_from") is not None:
                 source = round_restart.round_record(state, source["reused_from"])
-            stages = source.get("stages", {})
-            fixes = self._return_fixes(source) if v["review"] == "return" else None
-            if v["review"] == "return" and fixes is None:
-                return None
-            if stages.get("code_review") != "pass" and fixes == []:
-                return None
-            if fixes and stages.get("code_review") == "pass":
-                v = dict(v, feedback=self._final_feedback(fixes))
-                review_items = [["final", item] for item in fixes]
-            elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
+            if self.two_stage() and source.get("stages", {}).get("code_review") == "pass":
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
                 if self.R.get("full_suite_ci_check"):
                     account = self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT
-                if (cur.get("restarted") or fixes == [] or (handoff and handoff.get("head_sha") != head)
+                if (cur.get("restarted") or (handoff and handoff.get("head_sha") != head)
                         or not full_suite.passed(self._suite_result(head, account))):
                     return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
@@ -2863,7 +2832,7 @@ class Runner:
             cycle = self.ctx.get("writer_cycle", 1) if self.writes_red() and not rec.get("fix") else None
             check_sync = (not sync and not gk and not rec.get("fix") and self.two_stage()
                           and rec.get("head") and rec.get("patch_id") and rec["verdict"]["review"] == "return"
-                          and self._return_fixes(rec) == [])
+                          and self._repeat_final_only(rec))
             round_restart.mark_fix(self.box, self.n, vr, feedback, done=False, writer_cycle=cycle, check_sync=check_sync)
         try:
             self._fix_builder(vr, feedback)
