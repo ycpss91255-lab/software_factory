@@ -316,6 +316,9 @@ class LocalDecisionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.check_review_dispatch(reason, escalate)
 
+    def test_origin_deletion_at_limit(self):
+        self.check_review_dispatch("必須刪除 origin 上的舊分支", escalate=True)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
