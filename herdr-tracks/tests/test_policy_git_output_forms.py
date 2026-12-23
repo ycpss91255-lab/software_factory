@@ -91,6 +91,22 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check("""sh -c "git stash show '$x'\"""", DENY, role="builder")
         self.check('sh -c "git log HEAD"', ALLOW)
 
+    def test_additional_writers_follow_every_argument_rule(self):
+        for verb in ("diff-tree", "diff-index", "diff-files", "rev-list", "blame", "stash show"):
+            role = "builder" if verb == "stash show" else "reviewer"
+            for command in (
+                f"git -C /w/ws/.herdr-tracks {verb} --output=x",
+                f"sh -c 'git {verb} --output=/w/ws/.herdr-tracks/x'",
+                f"git {verb} --output",
+                f'git {verb} "$x"',
+                f"git {verb} $x",
+            ):
+                self.check(command, DENY, role=role)
+            self.check(f"git {verb} HEAD@{{1}}", ALLOW, role=role)
+            self.check(f'git {verb} --format="$fmt"', ALLOW, role=role)
+        for command in ("git stash list", 'git stash push -m "$msg"'):
+            self.check(command, ALLOW, role="builder")
+
     def test_wildcard_hint(self):
         self.check("git diff --outp*/w/ws/other", DENY,
                    hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
