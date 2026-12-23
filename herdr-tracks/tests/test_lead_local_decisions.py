@@ -187,8 +187,8 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertEqual(held, [set()])
         self.assertEqual(self.io.held, set())
 
-    def test_distinct_regressions_receive_separate_documented_fixes(self):
-        reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
+    def test_first_regression_at_limit_receives_documented_fix(self):
+        reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱")
         result = self.run_issue(*reasons)
         self.assert_completed(result)
         for reason in reasons[1:]:

@@ -116,8 +116,8 @@ class TestsWrongTest(unittest.TestCase):
     def setUp(self):
         self.tmp = _paths.tmpdir()
 
-    def wrong(self):
-        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 的預期值與 issue 不符"]))
+    def wrong(self, decision="none"):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision=decision, blockers=["test_a 的預期值與 issue 不符"]))
 
     def test_builder_reporting_tests_wrong_goes_back_to_fresh_writers(self):
         d = chain_drive(builder=[self.wrong(), ok(GOOD_BUILD)])
@@ -143,14 +143,14 @@ class TestsWrongTest(unittest.TestCase):
         self.assertRegex(instructions, r"或.{0,25}不.{0,10}驗收標準")
 
     def test_second_tests_wrong_reports_root_cause(self):
-        drive = chain_drive(builder=[self.wrong(), self.wrong()])
+        drive = chain_drive(builder=[self.wrong(), self.wrong("permission")])
         runner, _, _ = make(self.tmp, drive=drive, resolved=CHAIN)
         result = runner.verify(7)
         self.assertEqual(result["reason"], "coordinator_decision")
         self.assertRegex(result["blocker"], r"(?im)^#{2,3}[ \t]+root cause[ \t]*\n\s*(?!#)\S")
 
     def test_second_tests_wrong_stops_for_the_coordinator(self):
-        d = chain_drive(builder=[self.wrong(), self.wrong()])
+        d = chain_drive(builder=[self.wrong(), self.wrong("permission")])
         r, d, _ = make(self.tmp, drive=d, resolved=CHAIN)
         res = r.verify(7)
         self.assertEqual(res["reason"], "coordinator_decision")
@@ -229,8 +229,8 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.tmp = _paths.tmpdir()
         self.io = RecordsIO()
 
-    def wrong(self):
-        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+    def wrong(self, decision="none"):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision=decision, blockers=["缺 CLI 正向案例"]))
 
     def run_once(self, builder):
         r, d, _ = make(self.tmp, drive=chain_drive(builder=builder), resolved=CHAIN, io=self.io)
@@ -240,7 +240,7 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         return [n for n in names(d) if "test-writer" in n]
 
     def test_new_decision_after_the_tests_wrong_escalation_reopens_the_writers_with_the_decision(self):
-        res, _ = self.run_once([self.wrong(), self.wrong()])
+        res, _ = self.run_once([self.wrong(), self.wrong("permission")])
         self.assertEqual(res["reason"], "coordinator_decision")
         self.io.records.append({"author": "lead-acct", "body": DECISION})
         res, d = self.run_once([ok(GOOD_BUILD)])
@@ -251,7 +251,7 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertIn("缺 CLI 正向案例", d.tasks["i7-codex-test-writer-r5"][0])
 
     def test_builder_task_after_the_reopen_says_the_next_tests_wrong_goes_back_once(self):
-        self.run_once([self.wrong(), self.wrong()])
+        self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
         _, d = self.run_once([ok(GOOD_BUILD)])
         task = d.tasks["i7-codex-builder"][0]
@@ -263,7 +263,7 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertIn("仍認為有誤就再回報 tests_wrong，lead 會上報", d.tasks["i7-codex-builder"][1])
 
     def test_strike_count_restarts_after_the_decision(self):
-        self.run_once([self.wrong(), self.wrong()])
+        self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
         res, d = self.run_once([self.wrong(), ok(GOOD_BUILD)])
         self.assertEqual(res.get("review"), "pass", res)
@@ -271,20 +271,20 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
                                            "i7-codex-test-writer-r7", "i7-claude-test-writer-r8"])
 
     def test_second_tests_wrong_after_the_decision_escalates_again(self):
-        self.run_once([self.wrong(), self.wrong()])
+        self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
-        res, d = self.run_once([self.wrong(), self.wrong()])
+        res, d = self.run_once([self.wrong(), self.wrong("permission")])
         self.assertEqual(res.get("reason"), "coordinator_decision", res)
         self.assertEqual(len(self.writers(d)), 4)
 
     def test_bypass_rerun_without_a_new_decision_still_escalates(self):
-        self.run_once([self.wrong(), self.wrong()])
+        self.run_once([self.wrong(), self.wrong("permission")])
         res, d = self.run_once([self.wrong()])
         self.assertEqual(res["reason"], "coordinator_decision")
         self.assertEqual(self.writers(d), [])
 
     def test_bypass_untrusted_decision_does_not_reopen_the_writers(self):
-        self.run_once([self.wrong(), self.wrong()])
+        self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "bld", "body": DECISION})
         res, d = self.run_once([self.wrong()])
         self.assertEqual(res["reason"], "coordinator_decision")
@@ -337,7 +337,7 @@ class RerunTest(unittest.TestCase):
 
     def test_rerun_after_tests_wrong_resumes_the_second_cycle_builder_task(self):
         running = (5, {"status": "running", "agent_status": "working"})
-        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 預期值錯"]))
+        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["test_a 預期值錯"]))
         r1, d1 = self.runner(chain_drive(builder=[wrong, running]))
         self.verify_with_spy(r1)
         r2, d2 = self.runner(chain_drive(builder=[running]))
@@ -347,7 +347,7 @@ class RerunTest(unittest.TestCase):
 
     def test_rerun_after_an_interrupted_second_writer_cycle_resumes_that_cycle(self):
         running = (5, {"status": "running", "agent_status": "working"})
-        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺 CLI 正向案例"]))
+        wrong = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["缺 CLI 正向案例"]))
         d1 = FakeDrive()
         d1.on("test-writer-r3", running)
         d1.on("test-writer", ok(WROTE))

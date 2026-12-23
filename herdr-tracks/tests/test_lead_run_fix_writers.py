@@ -121,8 +121,8 @@ class PilotBRerunTest(unittest.TestCase):
         self.assertIn("i7-codex-builder", order)
         self.assertLess(order.index("i7-claude-test-writer-r6"), order.index("i7-codex-builder"))
 
-    def wrong(self):
-        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["仍漏報 Path 斜線運算"]))
+    def wrong(self, decision="none"):
+        return ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision=decision, blockers=["仍漏報 Path 斜線運算"]))
 
     def test_pilot_b_tests_wrong_after_the_reopen_goes_back_to_the_writers_once(self):
         self.seed(hold_on_first=True)
@@ -143,7 +143,7 @@ class PilotBRerunTest(unittest.TestCase):
     def test_bypass_rerun_without_a_new_decision_does_not_reopen_and_escalates(self):
         self.seed(hold_on_first=True)
         rr.update_state(self.box, 7, writers_done=2)
-        _, d, res = self.rerun([self.wrong()])
+        _, d, res = self.rerun([self.wrong("permission")])
         self.assertEqual(self.writers(d), [])
         self.assertEqual(res.get("reason"), "coordinator_decision", res)
         self.assertEqual(rr.read_state(self.box, 7).get("writer_cycle"), 2)
