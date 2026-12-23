@@ -699,6 +699,31 @@ class LeadIO:
             hits = [p for p in hits if p.get("headRefName") == self.branch]
         return hits
 
+    def open_return_pr(self, issue):
+        endpoint = f"repos/{self.repo}/pulls?state=open&per_page=100"
+        out = self._gh("api", endpoint, "--paginate", "--slurp")[1]
+        pages = json.loads(out)
+        if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
+            raise GhError("無法確認開啟中的 PR 分頁")
+        match = None
+        for page in pages:
+            for row in page:
+                if row["state"] in ("closed", "merged"):
+                    continue
+                number = row["number"]
+                branch = row["head"]["ref"]
+                sha = row["head"]["sha"]
+                if (row["state"] != "open" or type(number) is not int or number <= 0
+                        or not isinstance(branch, str) or not branch.strip()
+                        or not isinstance(sha, str) or not _FULL_SHA.fullmatch(sha)):
+                    raise GhError("無法確認開啟中的 PR 編號、分支或 head")
+                if not re.fullmatch(rf"[^/]+/{issue}-.+", branch):
+                    continue
+                if match:
+                    raise MergeError(f"issue #{issue} 有多個開啟中的 PR，無法確認退回對象")
+                match = {"number": number, "state": "OPEN", "headRefOid": sha}
+        return match
+
     def pr_state(self, issue):
         hits = [p for p in self._branch_prs(issue, cached=True) if p.get("number") not in self.ignore_prs]
         if not hits:
