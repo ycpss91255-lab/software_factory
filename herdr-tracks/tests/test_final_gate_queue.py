@@ -154,7 +154,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
 
     def shell(argv, **kw):
         if isinstance(forge, GitForge) and argv[0] == "git":
-            proc = subprocess.run(argv, cwd=forge.wt, text=True, stdout=subprocess.PIPE,
+            proc = subprocess.run(argv, cwd=forge.wt if forge.wt.exists() else ws, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, **kw)
             return proc.returncode, proc.stdout
         return 0, ""

@@ -54,19 +54,53 @@ class SnapshotResumeTest(unittest.TestCase):
         self.assertEqual(len(self.forge.parents), 2)
         self.assertNotIn(self.forge.head, queue.git(self.forge.wt, "rev-list", "--all").split())
 
-    def check_stopped(self):
+    def check_stopped(self, reason=None):
         forge = self.forge
-        local = queue.git(forge.wt, "rev-parse", "HEAD")
+        local = queue.git(forge.wt, "rev-parse", "HEAD") if forge.wt.exists() else None
         observed = []
         code, result = queue.execute(self.ws, forge, observed.append, patch_id_fn=lambda: "same")
         self.assertNotEqual(code, 0, result)
         self.assertEqual(observed, [])
         self.assertEqual(forge.dispatched, [])
         self.assertFalse(forge.merged)
-        self.assertEqual(queue.git(forge.wt, "rev-parse", "HEAD"), local)
+        if local is None:
+            self.assertFalse(forge.wt.exists())
+        else:
+            self.assertEqual(queue.git(forge.wt, "rev-parse", "HEAD"), local)
         message = "\n".join(forge.messages)
         self.assertNotIn("RuntimeError", message)
         self.assertRegex(message, "工作樹|快轉|分歧|未提交|取得|抓取|fetch|對齊")
+        if reason:
+            self.assertRegex(message, reason)
+
+    def align_local(self):
+        queue.git(self.forge.wt, "fetch", "origin")
+        queue.git(self.forge.wt, "merge", "--ff-only", self.forge.head)
+        self.assertEqual(queue.git(self.forge.wt, "rev-parse", "HEAD"), self.forge.head)
+
+    def test_stop_untracked_on_current_head(self):
+        self.align_local()
+        pending = self.forge.wt / "pending.txt"
+        pending.write_text("local")
+        self.check_stopped("未提交|未追蹤")
+        self.assertEqual(pending.read_text(), "local")
+
+    def test_stop_ahead(self):
+        self.align_local()
+        saved = self.forge.wt / "saved.txt"
+        saved.write_text("local")
+        queue.git(self.forge.wt, "add", saved.name)
+        queue.git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                  "commit", "-m", "local")
+        self.check_stopped("超前|無法快轉")
+        self.assertEqual(saved.read_text(), "local")
+
+    def test_stop_missing_worktree(self):
+        saved = self.forge.wt.parent / "saved.txt"
+        saved.write_text("local")
+        queue.git(Path(self.ws, "src"), "worktree", "remove", self.forge.wt)
+        self.check_stopped("無法讀取工作樹|工作樹.*不存在")
+        self.assertEqual(saved.read_text(), "local")
 
     def test_stop_unreachable(self):
         queue.git(self.forge.wt, "remote", "set-url", "origin", str(Path(self.ws, "missing")))
