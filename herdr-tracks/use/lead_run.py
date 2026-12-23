@@ -682,13 +682,12 @@ class Runner:
             if rc != 3:
                 break
             if self.autonomous:
-                current = self._prompt_agent(name)
-                if current and agent and current != agent:
-                    previous, previous_action, waited = None, None, 0
+                prior_agent = agent
+                agent = self._prompt_agent(name) or prior_agent
+                if prior_agent and agent != prior_agent:
+                    previous, previous_action = None, None
                     pending_screen, consecutive = None, 0
-                    pending.pop(name, None)
-                    round_restart.update_state(self.box, self.n, prompt_waits=pending)
-                agent = current or agent
+                    save_wait(previous, previous_action, waited, pending_screen, consecutive)
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
