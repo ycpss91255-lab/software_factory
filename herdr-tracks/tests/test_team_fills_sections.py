@@ -27,6 +27,15 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_research_task_requires_evidence(self):
+        _, drive, _ = verify(GOOD_ISSUE.replace(SEAM, ""), ROOT + EXAMPLE + SEAM)
+        tasks = [tasks[0] for name, tasks in drive.tasks.items() if "research" in name]
+        self.assertTrue(tasks, "缺少研究任務")
+        for term in ("Root cause", "最小範例", "檔案:行號", "指令", "輸出", "介面：", "抓得到：", "抓不到："):
+            self.assertIn(term, tasks[0])
+        self.assertRegex(tasks[0], r"實際執行|實跑|實際跑")
+
+
     def test_research_before_writing(self):
         for missing in (ROOT, EXAMPLE, SEAM):
             with self.subTest(section=missing.splitlines()[0]):
