@@ -250,6 +250,13 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertIn("needs_decision", self.io.issue_comments(7)[-1])
         self.assertFalse(any(item["issue"] in task for task in self.drive.tasks[BUILDER]))
 
+    def test_invalid_decision(self):
+        item = problem("輸出少一欄", needs_decision="unknown")
+        result = self.run_issue("缺少空值檢查", [item])
+        self.assert_escalated(result)
+        self.assertIn("unknown", self.io.issue_comments(7)[-1])
+        self.assertFalse(any(item["issue"] in task for task in self.drive.tasks[BUILDER]))
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
