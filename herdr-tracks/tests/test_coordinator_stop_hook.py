@@ -270,6 +270,14 @@ echo probe_ok=1
                 self.assert_blocked(out)
                 self.assertNotRegex(json.loads(out)["reason"], "要求|優先")
 
+    def test_null_message_does_not_hide_request(self):
+        self.empty_queue()
+        out, _ = self.discuss(("user", "", {"message": None}), ("user", "請更新優先順序"))
+        self.assertTrue(self.hook_stderr.strip())
+        self.assertTrue(out, "缺少討論記錄提醒")
+        self.assertEqual(json.loads(out)["decision"], "block")
+        self.assertIn("要求", json.loads(out)["reason"])
+
     def test_null_message_preserves_expand(self):
         out, _ = self.discuss(("user", "", {"message": None}))
         self.assertTrue(self.hook_stderr.strip())
