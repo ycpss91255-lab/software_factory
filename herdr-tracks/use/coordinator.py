@@ -132,6 +132,8 @@ class StatusTable:
         changed = row["state"] != state
         row["state"], row["updated"] = state, now
         if url:
+            if state in ESCALATED_STATES and url != row.get("handoff_url"):
+                changed = True
             row["handoff_url"] = url
         if changed and state in NOTIFY_STATES:
             self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
