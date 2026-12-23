@@ -354,7 +354,7 @@ class ReviewAfterFollowupTest(unittest.TestCase):
     pr = DecideReturnTest.pr
     record = DecideReturnTest.record
 
-    def finish_round(self, push=False):
+    def finish_round(self, push=False, patch_id=None):
         drive = chain_drive()
         drive.on("test-writer", ok(dict(WROTE, red_commits=[], summary="同步分支不需新測試")))
         drive.on("review-spec", ok(SPEC_FAIL))
@@ -364,7 +364,8 @@ class ReviewAfterFollowupTest(unittest.TestCase):
                 self.io.head = "b" * 40
             return drive(argv)
 
-        runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN, patch_id_fn=lambda: self.io.head)
+        runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN,
+                            patch_id_fn=lambda: patch_id or self.io.head)
         runner.config = str(Path(self.tmp, "cfg.toml"))
         runner.bind(self.io)
         self.assertEqual(lead.run_issue(7, self.io, max_failures=3)["status"], "blocked")
@@ -399,6 +400,18 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         self.follow_up()
         self.assertIn("i7-claude-review-spec-r3", self.finish_round())
         return Path(self.tmp, "box", "lead-7.state.json")
+
+    def test_reused_round_keeps_dispatch_decision_after_head_change(self):
+        path = self.reopened_state()
+        patch_id = self.io.head
+        self.io.head = "c" * 40
+        self.finish_round(patch_id=patch_id)
+        rounds = json.loads(path.read_text())["rounds"]
+        self.assertEqual(rounds["4"]["reused_from"], 3)
+        self.assertEqual(rounds["4"]["dispatch_decision"], rounds["3"]["dispatch_decision"])
+        self.assertNotEqual(rounds["4"]["dispatch_decision"], rounds["4"]["decision"])
+        tasks = self.finish_round(patch_id=patch_id)
+        self.assertEqual([name for name in tasks if "test-writer" in name], [])
 
     def test_legacy_round_accepts_full_or_dispatch_decision(self):
         path = self.reopened_state()
