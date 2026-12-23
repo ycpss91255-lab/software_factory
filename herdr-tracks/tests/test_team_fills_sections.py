@@ -28,6 +28,24 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_parent_without_colon_requires_valid_posted_parent(self):
+        body = GOOD_ISSUE.replace("上層：#1", "上層 #42")
+        result, drive, io = verify(body, "", branch="feat")
+        self.assertTrue(any("## 相關" in r["body"] and "上層：#42" in r["body"] for r in io.records), result)
+        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+        with patch.object(Issue, "issue_comment_records", return_value=[]):
+            stopped, drive, io = verify(body, "", branch="feat")
+        self.assertTrue(io.records)
+        self.assertFalse(drive.calls)
+        self.assertTrue(stopped.get("blocker") or stopped.get("decision"), stopped)
+
+    def test_mixed_parent_candidates_are_ambiguous(self):
+        body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#41）").replace("上層：#1", "上層 #42")
+        result, drive, io = verify(body, "", branch="feat")
+        self.assertFalse(io.records)
+        self.assertFalse(drive.calls)
+        self.assertTrue(result.get("blocker") or result.get("decision"), result)
+
     def test_lead_repairs_checklist_and_rechecks_posted_text(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出後保留欄名") + ROOT + EXAMPLE
         result, drive, io = verify(body, "")
