@@ -134,7 +134,17 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             observe("builder")
             forge.advance()
         elif "review-spec" in name:
-            observe("spec")
+            if getattr(forge, "slow_spec", False) and "sync" in forge.events:
+                if forge.exhausted:
+                    observe("retry")
+                    forge.slow_spec = False
+                else:
+                    if int(val(argv, "--poll-s")):
+                        forge.exhausted = True
+                        observe("budget")
+                    return 5, json.dumps({"status": "running", "agent_status": "working"})
+            else:
+                observe("spec")
         return drive(argv)
 
     def shell(argv, **kw):
@@ -195,13 +205,17 @@ class SyncTest(unittest.TestCase):
 
 
 def worker(ws, n, channel, mode, merged):
-    forge = Forge(n, n + 5, int(mode == "sync"))
+    forge = Forge(n, n + 5, int(mode in ("sync", "slow-spec")))
+    forge.slow_spec = mode == "slow-spec"
+    forge.exhausted = False
     forge.pause_sync = mode == "sync"
     forge.running = mode == "running"
 
     def observe(event):
-        if event == "running":
+        if event in ("running", "budget"):
             channel.send(event)
+        if event == "retry":
+            channel.recv()
         if event in ("spec", "final", "builder", "merging", "sync"):
             channel.send(event)
             if event != "spec":
@@ -213,6 +227,9 @@ def worker(ws, n, channel, mode, merged):
     try:
         code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS)
     except lead_run.Waiting as wait:
+        if forge.exhausted and wait.reason == "running":
+            channel.recv()
+            raise
         if not forge.running or wait.reason != "running":
             raise
         channel.recv()
@@ -293,6 +310,25 @@ class QueueTest(unittest.TestCase):
         owner.join(5)
         self.assertFalse(owner.is_alive())
         self.assertEqual(self.receive(second), "final")
+        self.finish(second)
+
+    def test_synced_spec_poll_budget_keeps_lock_until_merge(self):
+        owner, first = self.start(8, "slow-spec")
+        self.assertEqual(self.receive(first), "budget")
+        _, second = self.start(7)
+        self.assertTrue(owner.is_alive())
+        if second.poll(2):
+            self.fail(f"同步後第一段審查仍在執行，第二個 PR 已派工 {second.recv()}")
+        first.send("continue")
+        self.assertEqual(self.receive(first), "final")
+        first.send("continue")
+        self.assertEqual(self.receive(first), "merging")
+        self.assertFalse(second.poll(1))
+        self.assertIn("sync", self.finish(first))
+        event = self.receive(second)
+        while event == "spec":
+            event = self.receive(second)
+        self.assertEqual(event, "final")
         self.finish(second)
 
     def test_running_final_keeps_lock_until_killed(self):
