@@ -28,6 +28,18 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_unfillable_sections_require_coordinator(self):
+        cases = ((GOOD_ISSUE.replace("## 內容\n新增 demo", "") + ROOT + EXAMPLE, "", 0),
+                 (GOOD_ISSUE + ROOT, "## 最小範例\n只有描述", 1))
+        for body, summary, count in cases:
+            with self.subTest(research=count):
+                result, drive, io = verify(body, summary)
+                self.assertEqual(len(drive.calls), count)
+                if count:
+                    self.assertIn("research", names(drive)[0])
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+
     def test_checklist_preserves_continuation_and_code(self):
         detail = "\n  保留欄名\n  ```text\n  - 原始資料\n  ```"
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出" + detail + "\n- 匯入")
