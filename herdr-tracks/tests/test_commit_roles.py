@@ -1,9 +1,11 @@
 import json
 import os
 import unittest
+from pathlib import Path
 
 import _paths  # noqa: F401
 import commit_tdd  # noqa: E402
+import test_commit_tdd as tdd
 from test_commit_tdd import GREEN, RED, Base, FakeRun  # noqa: E402
 
 TW = "tw-acct"
@@ -43,6 +45,46 @@ class RoleBase(Base):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(rec, f)
         return path
+
+
+class ExistingTestPermissions(unittest.TestCase):
+    git = tdd.RealGitTest.git
+    commit = tdd.RealGitTest.commit
+
+    def setUp(self):
+        tdd.RealGitTest.setUp(self)
+        self.cfg = os.path.join(self.ws, "cfg.toml")
+        Path(self.cfg).write_text(f'[forge.accounts]\nbuilder = "{BLD}"\ntest_writer = "{TW}"\n', encoding="utf-8")
+        self.case = Path(self.wt, "tests/test_old.py")
+        self.case.parent.mkdir()
+        self.case.write_text("def test_old(): assert number() == 1\n", encoding="utf-8")
+        self.git(self.wt, "add", ".")
+        self.git(self.wt, "commit", "-qm", "baseline")
+        self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
+
+    def stage_writer_deletion(self):
+        RoleBase.role_record(self, "test_writer", TW, TW_EMAIL)
+        for key in tdd.IDENT.keys() - {"PATH"}:
+            self.env[key] = TW_EMAIL if key.endswith("EMAIL") else TW
+        self.case.unlink()
+        self.git(self.wt, "add", "-u")
+
+    def test_writer_deletion_requires_premise_reason(self):
+        self.stage_writer_deletion()
+        subject = "test(x): premise — 移除舊編號案例（#303）"
+        rc, out = self.commit(subject, "delete.txt")
+        self.assertEqual(rc, 2, out)
+        rc, out = self.commit(subject + "\n\n原因：舊編號已不屬於驗收標準。", "delete.txt")
+        self.assertEqual(rc, 0, out)
+
+    def test_non_writers_cannot_change_existing_expectation_in_green(self):
+        self.case.write_text("def test_old(): assert number() == 2\n", encoding="utf-8")
+        self.git(self.wt, "add", "-u")
+        for role in ("builder", "reviewer"):
+            with self.subTest(role=role):
+                RoleBase.role_record(self, role, BLD, BLD_EMAIL)
+                rc, out = self.commit(GREEN, "green.txt")
+                self.assertEqual(rc, 2, out)
 
 
 class TestWriterIdentityTest(RoleBase):
