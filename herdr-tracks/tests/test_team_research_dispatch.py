@@ -45,6 +45,14 @@ class ResearchDispatchTest(unittest.TestCase):
         for section in (ROOT, EXAMPLE, SEAM):
             self.assertIn(section.strip(), posted)
 
+    def test_foreign_cause_or_scope_change_escalates_after_research(self):
+        for reason in ("根因屬於 #999", "介面需要改變本 issue 的範圍"):
+            with self.subTest(reason=reason):
+                result, drive, _ = verify(GOOD_ISSUE + EXAMPLE, reason, "blocked_real")
+                self.assertTrue(drive.calls, "未派研究員")
+                self.assertTrue(all("research" in name for name in names(drive)), names(drive))
+                self.assertIn(reason, result.get("blocker") or result.get("decision", {}).get("question", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
