@@ -127,3 +127,27 @@ class LocalDecisionTest(unittest.TestCase):
         self.assert_completed(result)
         self.assertTrue(self.io.corrected)
         self.assertEqual(len(self.drive.tasks[BUILDER]), 2)
+
+    def test_unknown_cleanup_state_is_rechecked_without_remerging(self):
+        import lead_io
+
+        class CleanupIO(BehindIO):
+            conflicts = 0
+            merges = 0
+            attempts = 0
+
+            def merge(self, issue, binding):
+                self.merges += 1
+                return super().merge(issue, binding)
+
+            def cleanup(self, issue):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise lead_io.GhError("清理有失敗項目（結束碼 1）：PR 狀態為 UNKNOWN，尚未合併，不清理")
+                return super().cleanup(issue)
+
+        self.io = CleanupIO()
+        result = self.run_issue()
+        self.assertEqual(self.io.merges, 1)
+        self.assertGreaterEqual(self.io.attempts, 2, result)
+        self.assert_completed(result)
