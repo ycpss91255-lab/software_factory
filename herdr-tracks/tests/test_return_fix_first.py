@@ -75,3 +75,18 @@ class ReturnFixFirstTest(unittest.TestCase):
             self.resume()
         self.assertEqual(self.order[:-1], [])
         self.assertRegex(self.order[-1], "review-|tester")
+
+    def test_unchanged_head_reports_and_never_repeats_fix(self):
+        self.decide("return")
+        before = len(self.io.records)
+        try:
+            result = self.resume()
+        except Interrupted:
+            self.fail(f"head 未變卻派出 {self.order}")
+        self.assertEqual(self.order, FIX)
+        self.assertEqual(result["status"], "blocked")
+        reports = [r["body"] for r in self.io.records[before:]]
+        self.assertTrue(any("head" in body and "未變" in body for body in reports), reports)
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, SYNC))
+        self.assertEqual(self.resume()["status"], "blocked")
+        self.assertEqual(self.order, [])
