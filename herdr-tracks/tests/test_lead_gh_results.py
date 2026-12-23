@@ -40,6 +40,16 @@ class GithubResultTest(ApprovalCase):
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.events, [])
 
+    def test_closed_network_connection_waits_then_merges(self):
+        self.screen.failures = {"compare": 1}
+        self.screen.error = "read tcp: use of closed network connection"
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.failed, ["compare"])
+        self.assertEqual(self.screen.waits, [60])
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+
     def test_confirmed_merge_resets_budget_before_issue_lookup(self):
         self.screen.accept_first = True
         self.screen.failures = {"issue state": 61}
