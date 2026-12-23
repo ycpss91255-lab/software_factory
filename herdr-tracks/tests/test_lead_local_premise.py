@@ -1,0 +1,101 @@
+import unittest
+from pathlib import Path
+
+import _paths
+import lead
+import lead_run
+from test_accept_replay import ReplayRepo
+from test_cap_decision import BUILDER, CapIO
+from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
+from test_lead_whitelist_flow import real_change
+from test_red_by_tester_chain import CHAIN, chain_drive, names, val
+from test_review_writer_rounds import SHA, problem
+from test_stale_verdict import SPEC_FAIL
+
+ASSERTION = "        self.assertEqual(value, 3)\n"
+PREMISE = "test(calc): premise — 調整前提（#1）\n\n原因：調整前提。"
+
+
+class PremiseIO(CapIO):
+    def merge(self, issue, binding):
+        return {"pr": 12, "head_sha": binding["head_sha"][:12]}
+
+    def cleanup(self, issue):
+        return None
+
+
+class LocalPremiseTest(unittest.TestCase):
+    def start(self, builds, reviews=(), weaken=False):
+        self.io = PremiseIO()
+        self.io.snap = dict(SNAP, commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
+                                                author_email="bld@users.noreply.github.com",
+                                                files=[dict(path="docs/a.md", additions=1, deletions=0)])])
+        self.drive = chain_drive(builds)
+        self.drive.on("review-spec", *reviews, ok(finding("spec")))
+        runner, _, _ = make(_paths.tmpdir(), drive=self.dispatch, io=self.io, resolved=CHAIN,
+                            patch_id_fn=lambda: self.io.head)
+        real_change(self, runner, "valid")
+        self.root = Path(runner.wt_path)
+        self.weaken = weaken
+        self.premise = self.git("rev-parse", "HEAD")
+        self.git("reset", "-q", "--hard", "HEAD^")
+        self.io.head = self.git("rev-parse", "HEAD")
+        self.adjusted = False
+        runner.bind(self.io)
+        return lead.run_issue(7, self.io, max_failures=1)
+
+    def git(self, *args):
+        return ReplayRepo.git(self, *args, cwd=self.root)
+
+    def push(self):
+        note = self.root / "NOTE.md"
+        note.write_text(f"{len(self.drive.tasks[BUILDER])}\n", encoding="utf-8")
+        self.git("add", "NOTE.md")
+        self.git("commit", "-q", "-m", "docs(calc): 說明（#1）")
+        self.io.head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/feat/7-demo", self.io.head)
+
+    def dispatch(self, argv):
+        code, out = self.drive(argv)
+        name = val(argv, "--name")
+        if name == BUILDER and '"status": "done"' in out:
+            self.push()
+        if "test-writer" in name and self.due() and not self.adjusted:
+            self.adjusted = True
+            self.git("cherry-pick", self.premise)
+            if self.weaken:
+                path = self.root / "tests/test_calc.py"
+                source = path.read_text(encoding="utf-8")
+                self.assertIn(ASSERTION, source)
+                path.write_text(source.replace(ASSERTION, "        self.assertTrue(value)\n"), encoding="utf-8")
+                self.git("commit", "-q", "-am", PREMISE)
+        return code, out
+
+    def due(self):
+        return len(self.drive.tasks.get(BUILDER, [])) == 2
+
+    def assert_adjusted_by_writer(self, result, reason, builds):
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        order = names(self.drive)
+        self.assertEqual(order.count(BUILDER), builds)
+        last = len(order) - 1 - order[::-1].index(BUILDER)
+        writer = order[last - 2]
+        self.assertIn("test-writer", writer)
+        self.assertIn(reason, self.drive.tasks[writer][-1])
+        self.assertTrue(self.adjusted)
+        self.assertTrue(any(reason in body and "類別" in body and "依據" in body
+                            for body in self.io.issue_comments(7)), self.io.records)
+        self.assertNotIn("needs-coordinator", self.io.held)
+
+    def by_builder(self, weaken=False):
+        reasons = ["測試前提缺少暫存目錄", "測試前提未使用實際加法，保留原斷言"]
+        wrong = [ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[r])) for r in reasons]
+        return self.start([*wrong, ok(GOOD_BUILD)], weaken=weaken), reasons[1]
+
+    def test_new_premise_problem_returns_to_test_writer_before_builder(self):
+        result, reason = self.by_builder()
+        self.assert_adjusted_by_writer(result, reason, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
