@@ -238,6 +238,21 @@ echo probe_ok=1
                 else:
                     self.assertEqual(out, "")
 
+    def test_reminded_request_stays_silent_when_queue_changes(self):
+        ask = ("user", "請調整優先順序", {"uuid": "u1", "origin": {"kind": "human"}})
+        out, _ = self.discuss(ask)
+        self.assert_blocked(out)
+        self.assertRegex(json.loads(out)["reason"], "要求|優先")
+        queue = self.root / "state.queue.json"
+        data = json.loads(queue.read_text())
+        data["issues"]["771"]["slug"] = "renamed"
+        queue.write_text(json.dumps(data))
+        for step in ("佇列變更", "沿用計畫"):
+            with self.subTest(step=step):
+                out, _ = self.discuss(ask)
+                self.assert_blocked(out)
+                self.assertNotRegex(json.loads(out)["reason"], "要求|優先")
+
     def test_null_message_preserves_expand(self):
         out, _ = self.discuss(("user", "", {"message": None}))
         self.assertTrue(self.hook_stderr.strip())
