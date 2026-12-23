@@ -85,3 +85,12 @@ class LocalDecisionTest(unittest.TestCase):
                 self.assertIn(self.io.attempt[0], ("needs-decision", "needs-coordinator"))
                 self.assertNotIn("session_message", result)
                 self.assertFalse(any("需要變更 Test seams" in t for t in self.drive.tasks[BUILDER]))
+
+    def test_busy_pane_retries_same_reviewer_before_escalation(self):
+        self.drive.on("review-standards", (1, {"status": "error", "error": "agent_pane_busy pane=p5"}),
+                      ok(finding("standards")))
+        result = self.run_issue()
+        self.assert_completed(result)
+        calls = [a for a in self.drive.calls if "review-standards" in val(a, "--name")]
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
