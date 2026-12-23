@@ -133,11 +133,14 @@ class CleanupCommentTempTest(unittest.TestCase):
 
         r = lead_run.Runner.__new__(lead_run.Runner)
         r.box, r.io, r.agents_closed = box, IO(), False
+        r.repo, r.n = "o/r", 7
+        body = cleanup.render_comment(7, 12, "a" * 40, {"results": [], "skipped": []}, tmp)
+        text = body.replace("```json", "依據：https://github.com/o/r/issues/7\n\n```json", 1)
 
         def run_cleanup(phase, comment_out=None):
             seen.append(comment_out)
             with open(comment_out, "w", encoding="utf-8") as f:
-                f.write("清理留言")
+                f.write(text)
             return 0, ""
         r._run_cleanup = run_cleanup
         r._agents_result = lambda: os.path.join(box, "none.json")
@@ -145,7 +148,7 @@ class CleanupCommentTempTest(unittest.TestCase):
         out = seen[0]
         self.assertEqual(os.path.dirname(out), os.path.join(box, "tmp"))
         self.assertTrue(os.path.basename(out).startswith("i7-"))
-        self.assertEqual(seen[1], "清理留言")
+        self.assertEqual(seen[1], text)
         self.assertFalse(os.path.exists(out))
 
     def test_cleanup_script_removes_issue_temp_leftovers_but_not_the_live_comment_file(self):

@@ -1393,7 +1393,7 @@ class Runner:
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
                 return False
-            lines = [f"決定：{category} 檢查通過，續派 builder。"]
+            lines = [f"結論：{category} 檢查通過，續派 builder。", f"依據：{self.issue_link()}"]
             for key in rule["checks"]:
                 item = checks[key]
                 if item["passed"] is not True or not all(
@@ -1403,7 +1403,7 @@ class Runner:
                 lines.append(f"- {key}：`{item['command']}` → {item['result']}")
             body = "\n".join(lines)
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            return bool(self.io.comment(self.n, f"{body}\n\n[decision:lead-{digest}]"))
+            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
         except Exception:  # noqa: BLE001
             return False
 
@@ -1972,6 +1972,23 @@ class Runner:
             round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
             self.ctx.setdefault("refixed", set()).add(rnd)
 
+    def issue_link(self):
+        return f"https://github.com/{self.repo}/issues/{self.n}"
+
+    def send_handoff(self, body, summary):
+        source = self.issue_link()
+        cited = re.compile(re.escape(source) + r"(?!\d)")
+        block = handoff.parse(body)
+        prose = body.rpartition("```json")[0].rstrip() if block else body
+        if not cited.search(prose):
+            prose = f"{prose}\n\n依據：{source}"
+        if not block:
+            if not prose.startswith("結論："):
+                prose = f"結論：{prose}"
+            return lead_io.send_generated(self.io, self.n, prose, "handoff")
+        block["blockers"] = [item if cited.search(item) else f"{item}（{source}）" for item in block["blockers"]]
+        return lead.post_handoff(self.io, self.n, prose, block, source, summary)
+
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
@@ -2010,8 +2027,8 @@ class Runner:
                                      decision=self.ctx.get("decision"))
         self.ctx["verdict_round"] = rnd
         try:
-            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"],
-                                                                head=self.ctx.get("head") or ""))
+            body = round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"], head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"第 {rnd} 輪沿用第 {prev} 輪的審查結果")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding)
@@ -2102,7 +2119,8 @@ class Runner:
         if info["resumed"] or floor >= rnd:
             return rnd, steps
         try:
-            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or ""))
+            body = round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"已啟動第 {rnd} 輪審查")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
         return rnd, steps
@@ -2309,7 +2327,7 @@ class Runner:
             rc, msg = self._run_cleanup("rest" if self.agents_closed else "all", comment_out=out)
             text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
             if text:
-                self.io.comment(issue, herdr_drive.redact(text))
+                self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             if os.path.exists(self._agents_result()):
@@ -2390,7 +2408,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
-        io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
+        body = decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d"), io.issue_url(issue))
+        lead_io.send_generated(io, issue, body)
     except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None
