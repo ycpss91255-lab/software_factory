@@ -65,6 +65,15 @@ class TeamSectionsTest(unittest.TestCase):
                 body = GOOD_ISSUE.replace("- [ ] demo 可用", criteria)
                 self.assert_supplement_stopped(body, r"- (?!\[)")
 
+    def test_related_keeps_heading_and_line_endings(self):
+        for related in ("### 相關\n- 上層 #42\n", "## 相關\r\n- 上層 #42\r\n- 參考：#11\r\n"):
+            with self.subTest(related=related):
+                body = GOOD_ISSUE.replace("## 相關\n- 上層：#1\n", related)
+                result, drive, io = verify(body, "", branch="feat")
+                expected = related.replace("上層 #", "上層：#")
+                self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+                self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_checklist_keeps_spacing_after_marker(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
         result, drive, io = verify(body, "", branch="feat")
