@@ -10,7 +10,7 @@ from test_two_stage_review import FINAL_PASS, LeadIO, TWO, called, two_stage
 
 
 FAILURE = "full-suite 失敗 (exit 1)"
-AGAIN = dict(verdict="fixes", summary="新 head 完整測試仍失敗", fixes=[FAILURE])
+AGAIN = dict(verdict="fixes", summary="新 head 完整測試仍失敗", fixes=[FAILURE], return_reasons=["full_suite"])
 
 
 class ReuseSuiteFailAgainTest(unittest.TestCase):
@@ -49,7 +49,7 @@ class ReuseSuiteFailAgainTest(unittest.TestCase):
         return called(s)[before:], code, io.log
 
     def test_suite_failing_again_on_new_head_blocks_merge(self):
-        failing_first = dict(verdict="fixes", summary="需修正", fixes=[FAILURE])
+        failing_first = dict(verdict="fixes", summary="需修正", fixes=[FAILURE], return_reasons=["full_suite"])
         for first in (FINAL_PASS, failing_first):
             with self.subTest(first=first["verdict"]):
                 names, code, log = self.sync(first)

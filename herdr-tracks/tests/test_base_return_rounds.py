@@ -61,6 +61,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
             def git(argv, timeout=None):
                 if "rev-list" in argv and "--count" in argv:
+                    if any(arg.startswith(("agent..", "origin/agent..")) for arg in argv):
+                        return 0, "3"
                     return 0, str(behind[step])
                 return shell(argv, timeout)
 

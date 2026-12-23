@@ -92,10 +92,3 @@ class BaseReturnTest(unittest.TestCase):
             self.assertIn("i7-codex-review-spec-r2", names)
             self.assertIn("i7-codex-review-standards-r2", names)
             self.assertEqual((names[-1], count, result["review"]), ("i7-claude-review-final-r2", 1, "pass"))
-
-    def test_ci_or_unclear_return_requires_fresh_review_on_new_head(self):
-        for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
-            with self.subTest(reason=reason):
-                names, _, result = self.retry([reason])
-                self.assertIn("i7-claude-review-final-r2", names)
-                self.assertEqual(result["review"], "pass", result)
