@@ -127,6 +127,7 @@ class Digest(unittest.TestCase):
         from unittest.mock import Mock
 
         self.forge_io.add_label = Mock()
+        self.forge_io.open_return_pr = lambda n: {"number": 12, "state": "OPEN", "headRefOid": "a" * 40}
         self.models = []
         self.leads = []
 
