@@ -273,6 +273,15 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertEqual(res.get("review"), "pass", res)
         self.assertEqual(names(d)[:3], ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "i7-codex-builder"])
 
+    def test_builder_tasks_do_not_condition_limit_on_cause(self):
+        _, second = self.run_once([self.wrong(), self.wrong("permission")])
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        _, reopened = self.run_once([ok(GOOD_BUILD)])
+        for task in (second.tasks["i7-codex-builder"][1], reopened.tasks["i7-codex-builder"][0]):
+            for outdated in ("新原因", "若同一原因", "若同一問題持續發生", "第二次才上報"):
+                with self.subTest(outdated=outdated):
+                    self.assertNotIn(outdated, task.split("【本機附錄")[0])
+
     def test_strike_count_restarts_after_the_decision(self):
         self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
