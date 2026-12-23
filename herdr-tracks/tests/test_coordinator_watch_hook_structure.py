@@ -73,6 +73,23 @@ class WatchStructureTest(unittest.TestCase):
         result = self.run_hook("if true; then case a in a) echo 1;; esac; fi")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_case_at_any_command_position_is_parsed(self):
+        for command in (
+            "for f in a b; do case $f in a) echo 1;; esac; done",
+            'while read -r x; do case "$x" in a) echo 1;; *) echo 2;; esac; done < list',
+            "echo a | while read -r x; do case $x in a) echo 1;; esac; done",
+            "if false; then echo 1; else case a in a) echo 2;; esac; fi",
+            "if case a in a) true;; esac; then echo 1; fi",
+            "{ case a in a) echo 1;; esac; }",
+            "pick() { case a in a) echo 1;; esac; }; pick",
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_hook(f"if true; then case a in a) {POLL};; esac; fi &")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("while", result.stderr)
+
     def test_case_patterns_are_parsed_without_hiding_polls(self):
         for command in (
             "case a in a) echo 1;; esac",
