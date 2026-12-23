@@ -162,6 +162,7 @@ FINAL_SCHEMA = {
         "role": FIX_ROLE, "fixes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["verdict", "summary", "fixes", "return_reasons"],
+    "x-equal-length": ["fixes", "return_reasons"],
     "if": {"type": "object", "properties": {"verdict": {"enum": ["fixes"]}}},
     "then": {"type": "object", "properties": {"return_reasons": {"type": "array", "minItems": 1}}},
 }
@@ -2262,18 +2263,20 @@ class Runner:
         if r["verdict"] == "pass":
             return o
         items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
-        reasons = self._verified_reasons(r.get("return_reasons"), head, row, rnd)
+        reasons = r.get("return_reasons") or []
+        if len(items) != len(reasons) or len(items) != len(r.get("fixes") or []):
+            reasons = ["defect"] * len(items)
+        else:
+            reasons = self._verified_reasons(reasons, head, row, rnd)
         round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
         code = [item for item, reason in zip(items, reasons) if reason == "defect"]
-        if len(items) != len(reasons) and "defect" in reasons:
-            code = items if "behind_base" not in reasons else []
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
     def _verified_reasons(self, reasons, head, row, rnd):
         if not head or not isinstance(reasons, list) or not reasons:
-            return ["defect"]
+            return ["defect"] * len(reasons)
         verified = {"defect"}
         if "behind_base" in reasons:
             git = ["git", "-C", self.wt_path, "--git-dir=.git"]

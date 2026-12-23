@@ -206,6 +206,14 @@ def ssh_run(cmd, stdin=None, timeout=None):
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
+def length_mismatch(data, schema):
+    fields = schema.get("x-equal-length")
+    if not fields or not isinstance(data, dict):
+        return False
+    left, right = (data.get(key) for key in fields)
+    return isinstance(left, list) and isinstance(right, list) and len(left) != len(right)
+
+
 def validate(v, s, path="$"):
     errs = []
     t = s.get("type")
@@ -217,6 +225,9 @@ def validate(v, s, path="$"):
     if "enum" in s and v not in s["enum"]:
         errs.append(f"{path}: 值 {v!r} 不在 {s['enum']}")
     if t == "object":
+        if length_mismatch(v, s):
+            left, right = s["x-equal-length"]
+            errs.append(f"{path}: {left} 與 {right} 筆數必須相同")
         if "if" in s and "then" in s and not validate(v, s["if"], path):
             errs += validate(v, s["then"], path)
         for k in s.get("required", []):
@@ -979,7 +990,7 @@ def run():
                   "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
                            f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
 
-    def check_result():
+    def check_result(*, submitting_retry=False):
         if MACHINE:
             if scp_get(os.path.basename(result_path), result_path):
                 comment = result_path.removesuffix(".result.json") + ".comment.md"
@@ -990,6 +1001,12 @@ def run():
             data = json.load(open(result_path, encoding="utf-8"))
         except json.JSONDecodeError as e:
             return None, f"不是合法 JSON：{e}"
+        if (schema.get("x-equal-length") == ["fixes", "return_reasons"] and length_mismatch(data, schema)
+                and data.get("verdict") == "fixes" and state.get("hash") == h):
+            if state.get("rewrite_lengths"):
+                data["return_reasons"] = ["defect"] * len(data["fixes"])
+            elif submitting_retry:
+                state["rewrite_lengths"] = True
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
@@ -1090,7 +1107,7 @@ def run():
             scr = redact(screen(a.name))
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
         if status in ("idle", "done"):
-            data, err = check_result()
+            data, err = check_result(submitting_retry=True)
             if data is not None:
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
