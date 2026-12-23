@@ -1564,7 +1564,7 @@ class Runner:
                     return None
                 edits.append((start + 2, "", "[ ] "))
             elif "上層" in line:
-                match = re.fullmatch(r"- 上層( ?)#\d+(?:｜關聯(?:[：:]| )?#\d+(?:、#\d+)*)?", line)
+                match = re.fullmatch(r"- 上層( ?)#[0-9]+(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?", line)
                 if edits or not match:
                     return None
                 edits.append((start + match.start(1), match[1], "："))
