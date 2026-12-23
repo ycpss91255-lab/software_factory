@@ -125,6 +125,9 @@ class AmbiguousCommandTest(unittest.TestCase):
             r"""sh -c 'git status '"\$(PAYLOAD)" """,
         )
 
+    def test_literal_dollar_paren_assignment_before_heredoc(self):
+        self.check("X='$(' cat <<'A'\ndata\nA", "allow")
+
     def test_quoted_option_before_heredoc(self):
         for option in ("'-n'", '"-n"'):
             self.check(f"cat {option} <<'A'\ndata\nA", "allow")
