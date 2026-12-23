@@ -40,6 +40,13 @@ class FinalReturnTest(unittest.TestCase):
         self.assertEqual(exit_info.exception.code, 0, out.getvalue())
         return json.loads(out.getvalue())["result"], prompts
 
+    def test_empty_fixes_keeps_summary_as_one_defect(self):
+        for reasons in ([], ["behind_base"]):
+            with self.subTest(reasons=reasons):
+                result, _ = self.drive([], reasons)
+                self.assertEqual(result["fixes"], ["缺少驗收證據"])
+                self.assertEqual(result["return_reasons"], ["defect"])
+
     def test_repeated_mismatch_keeps_all_fixes_as_defects(self):
         fixes = ["落後主線", "測試失敗", "缺少案例"]
         result, prompts = self.drive(fixes, ["behind_base", "full_suite"])
