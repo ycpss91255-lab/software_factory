@@ -49,6 +49,9 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
 
+    def test_heredoc_output_argument(self):
+        self.check("git log $(cat <<'EOF'\n--output=/w/ws/other\nEOF\n) HEAD", DENY)
+
     def test_unlisted_writers_are_not_read_only(self):
         for verb in ("annotate", "whatchanged", "reflog", "shortlog", "range-diff",
                      "format-patch", "archive"):
