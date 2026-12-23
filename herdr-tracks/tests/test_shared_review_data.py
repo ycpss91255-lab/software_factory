@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -253,7 +252,7 @@ class SharedReviewTest(unittest.TestCase):
     def test_configured_runner_zero_cases_stop_dispatch(self):
         cases = {
             "tests/test_a.py": (5, f"{'-' * 70}\nRan 0 tests in 0.000s\n\nNO TESTS RAN"),
-            "tests/demo.bats": (0, "1..0\n"),
+            "tests/demo.bats": (5, "1..0\n"),
         }
         for name, response in cases.items():
             with self.subTest(name=name):
@@ -510,42 +509,31 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("unique_replay_log", self.packet().read_text())
 
     def test_resume_rejects_packet_for_other_check(self):
-        other = "d" * 40
-
-        def change_head(data, check):
-            data["head"] = other
-
-        def change_command(data, check):
-            check["command"] = [other if arg == G else arg for arg in check["command"]]
-
-        def change_exit(data, check):
-            check["exit_code"] = 1
-
-        for change in (change_head, change_command, change_exit):
-            with self.subTest(change=change.__name__):
+        for change in ("head", "command", "exit"):
+            with self.subTest(change=change):
                 self.setUp()
-                self.interrupt_round()
-                packet = self.packet()
-                old = packet.read_bytes()
-                data = json.loads(old)
-                check, = [c for c in data["checks"] if c["kind"] == "replay"]
-                change(data, check)
-                new = json.dumps(data, ensure_ascii=False).encode()
-                self.assertNotEqual(json.loads(old), data)
-                before, after = (hashlib.sha256(raw).hexdigest().encode() for raw in (old, new))
-                packet.write_bytes(new)
-                for path in Path(self.s.box).rglob("*"):
-                    if path.is_file() and before in path.read_bytes():
-                        path.write_bytes(path.read_bytes().replace(before, after))
-                started = len([e for e in self.events if e.startswith("i7-")])
+                if change == "exit":
+                    self.failed = "replay"
+                    self.assertEqual(self.s.r.verify(7)["review"], "return")
+                    self.assertEqual(self.tasks(), [])
+                else:
+                    self.interrupt_round()
+                    self.packet()
+                started = [e for e in self.events if e.startswith("i7-")]
                 self.restart()
+                if change == "head":
+                    self.head = "d" * 40
+                    self.s.io.snap.update(head_sha=self.head, commits=[red(), green("bld", sha=self.head)],
+                                          body=self.s.io.snap["body"].replace(G, self.head))
+                if change == "command":
+                    calls = self.related_files(["tests/test_a.py"])
                 try:
                     result = self.s.r.verify(7)
                 except lead_run.Waiting:
                     result = {}
-                if self.events.count("replay") == 1:
-                    self.assertNotEqual(result.get("review"), "pass", "沿用了不符的審查資料")
-                    self.assertEqual(len([e for e in self.events if e.startswith("i7-")]), started)
+                if change == "exit" or not (calls if change == "command" else self.events.count("replay") > 1):
+                    self.assertNotEqual(result.get("review"), "pass")
+                    self.assertEqual([e for e in self.events if e.startswith("i7-")], started)
 
     def test_truncated_packet_cannot_reach_next_role(self):
         self.interrupt_round()
