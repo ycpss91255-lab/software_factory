@@ -47,6 +47,8 @@ class PendingSyncTest(unittest.TestCase):
                     git(forge.wt, "push", "origin", "HEAD:feat/7-demo")
                     forge.head = git(forge.remote, "rev-parse", "feat/7-demo")
                     forge.behind = 0
+                if action == "unchanged":
+                    forge.behind = 0
             else:
                 self.events.append(name)
                 if "review-final" in name:
@@ -107,3 +109,12 @@ class PendingSyncTest(unittest.TestCase):
         self.assertTrue(forge.merged)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual(state["sync_rounds"], 1)
+
+    def test_done_without_new_head_stops_before_review(self):
+        self.prepare()
+        code, result = self.execute("unchanged")
+        self.assertEqual(len(self.tasks), 1)
+        self.assertEqual(self.events[self.events.index("sync"):], ["sync"], result)
+        self.assertEqual(code, 2, result)
+        self.assertFalse(self.forge.merged)
+        self.assertRegex(self.forge.messages[-1], r"(?i)head.*(未|沒|相同|不變)")
