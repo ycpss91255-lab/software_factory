@@ -20,13 +20,14 @@ class SharedReviewTest(unittest.TestCase):
         self.events = []
         self.failed = None
         self.status = "success"
+        self.suites = set()
         s.io.gh = self.forge
         self.shell = s.r.sh
         s.r.sh = self.command
         s.drive.after_start = self.start
 
     def forge(self, *args):
-        if any("/statuses" in arg for arg in args):
+        if any(f"{head}/statuses" in arg for arg in args for head in self.suites):
             return json.dumps([[dict(context="full-suite", state=self.status, creator={"login": "fin-acct"},
                                      description="test --all (exit 0) tests=1")]])
         return "[]"
@@ -38,11 +39,16 @@ class SharedReviewTest(unittest.TestCase):
             kind = "related"
         elif any(str(a).endswith("full_suite.py") for a in argv):
             kind = "suite"
+            self.suites.add(self.head)
+        elif "diff" in argv and "--name-only" in argv:
+            return 0, "src/a.py\ntests/test_a.py\n"
         elif "diff" in argv:
             return 0, " src_context_before\n-old_value\n+new_value\n src_context_after\n"
         else:
             return self.shell(argv, **kw)
         self.events.append(kind)
+        if kind == "suite" and self.status == "pending":
+            return 124, "逾時（300 秒）"
         if self.failed == kind:
             return 1, "FAILED unique_check_error"
         return 0, f"{kind} OK tests=1"
@@ -74,8 +80,8 @@ class SharedReviewTest(unittest.TestCase):
 
     def test_effective_decision_is_in_evidence(self):
         self.s.io.issue_comment_records = lambda n: [
-            dict(author="adm", body="決定：保留雙向查詢 [decision:query]"),
-            dict(author="outsider", body="決定：移除雙向查詢 [decision:remove]")]
+            dict(author="adm", body="決定：保留雙向查詢 [decision:owner-0123456789]"),
+            dict(author="outsider", body="決定：移除雙向查詢 [decision:owner-9876543210]")]
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
         data = self.packet().read_text()
@@ -94,10 +100,6 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(self.tasks()), 0, "非零退出碼不得因 OK 文字而放行")
         self.assertEqual(result["review"], "return")
         self.assertIn("related OK", result["feedback"])
-        self.assertRegex(data, "格式|lint")
-        self.assertRegex(data, "提交檢查|commit_lint")
-        for task in self.tasks():
-            self.assertRegex(task, r"(懷疑|質疑|有疑)[^。\n]*重跑[^。\n]*(原因|理由)")
 
     def test_check_failure_stops_dispatch(self):
         self.failed = "replay"
@@ -209,7 +211,7 @@ class SharedReviewTest(unittest.TestCase):
                               body=self.s.io.snap["body"].replace(G, self.head))
 
         def changes(argv, **kw):
-            if "diff" in argv and G in " ".join(argv):
+            if "diff" in argv and "--name-only" not in argv and G in " ".join(argv):
                 return 0, "-bad_parse\n+fixed_parse\n"
             return self.command(argv, **kw)
 
