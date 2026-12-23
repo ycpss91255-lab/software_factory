@@ -28,6 +28,20 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_fixed_parent_forms_only_use_related_section(self):
+        for parent in ("上層 #42", "上層#42"):
+            for suffix in ("", "｜關聯：#9、#10", "｜關聯:#9、#10", "｜關聯 #9", "｜關聯#9、#10"):
+                with self.subTest(parent=parent, suffix=suffix):
+                    body = GOOD_ISSUE.replace("上層：#1", parent + suffix)
+                    result, drive, io = verify(body, "", branch="feat")
+                    self.assertTrue(any("## 相關" in row["body"] and "上層：#42" + suffix in row["body"]
+                                        for row in io.records), result)
+                    self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+        body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#41）").replace("上層：#1", "上層 #42")
+        result, drive, io = verify(body, "", branch="feat")
+        self.assertTrue(any("上層：#42" in row["body"] for row in io.records), result)
+        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_research_task_forbids_nested_headings(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
         task = next(items[0] for name, items in drive.tasks.items() if "research" in name)
