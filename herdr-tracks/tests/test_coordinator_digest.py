@@ -483,3 +483,15 @@ class Digest(unittest.TestCase):
         self.assertIn(QUESTION, question)
         self.assertNotIn("lead 訊息", question)
         self.assertNotIn("收件者", question)
+
+    def test_missing_dispatch(self):
+        table = coordinator.StatusTable.load(self.state)
+        del table.rows[7]
+        table.save(self.state)
+        for cmd in ("brief", "resolve"):
+            with self.subTest(cmd=cmd):
+                rc, out, err = self.call(cmd)
+                self.assertNotEqual(rc, 0)
+                self.assertIn("派工", out + err)
+                self.assertIn("--state", out + err)
+                self.assertFalse(self.commands)
