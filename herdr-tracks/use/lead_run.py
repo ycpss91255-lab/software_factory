@@ -2268,6 +2268,36 @@ class Runner:
     def _code_fixes(items):
         return [x for x in items if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", x.strip())]
 
+    @staticmethod
+    def _sync_only(item):
+        reason = re.sub(r"^\[major\] \([^)]+\) 未通過：", "", item)
+        reason = re.sub(r"^[\w./-]+:\d+[：\s]+", "", reason)
+        branch = r"(?:origin/[a-zA-Z0-9_./-]+|主線|base)"
+        causes = (
+            rf"分支落後(?:\s*{branch})?",
+            r"缺少\s*base\s*(?:對\s*[\w.]+\(\)\s*)?的修正",
+            r"(?:這是|測試失敗是)?主線既有缺陷(?:\s*#\d+)?",
+        )
+        context = (
+            r"(?:仍)?呼叫\s*[a-zA-Z0-9_.]+\s*(?:已不提供|沒有提供)的\s*[a-zA-Z0-9_.]+",
+            r"(?:造成\s*)?(?:test_[a-zA-Z0-9_*]+(?:\s*\d+\s*項)?\s*與\s*)*"
+            r"test_[a-zA-Z0-9_*]+\s*共?\s*\d+\s*項(?:因此)?失敗",
+            r"不是本\s*PR\s*造成",
+            r"修正\s*PR\s*#\d+\s*已合併到\s*[a-zA-Z0-9_./-]+",
+            rf"(?:請\s*)?(?:builder\s*)?(?:以(?:固定入口)?\s*merge_base\.py\s*)?合併\s*{branch}(?:\s*並推送)?",
+            r"(?:無需|不需)修改本\s*PR(?:\s*的程式或測試)?",
+            r"不要在本\s*PR\s*另改該檔或測試",
+            r"(?:再對新\s*head\s*)?重跑完整測試",
+        )
+        found = False
+        reason = re.sub(r"（[a-f0-9]+，含\s*#\d+\s*的修正）", "", reason)
+        for clause in re.split(r"[，。；\n]+", reason.strip(" \n。")):
+            if any(re.fullmatch(pattern, clause.strip()) for pattern in causes):
+                found = True
+            elif not any(re.fullmatch(pattern, clause.strip()) for pattern in context):
+                return False
+        return found
+
     @classmethod
     def _return_fixes(cls, rec):
         stages = rec.get("stages", {})
@@ -2283,7 +2313,7 @@ class Runner:
             if re.search(r"(?<![a-z])CI(?![a-z])|原因不明|待查|不確定", item, re.I):
                 return None
             if re.search(r"分支落後|缺少\s*base|主線既有缺陷", item):
-                if re.search(r"另外|同時|還需|並修正|也需|並修改|\w+\(\)", item):
+                if not cls._sync_only(item):
                     return None
                 continue
             if re.search(r"\bbase\b|full-suite|完整測試|merge_base", item, re.I):
