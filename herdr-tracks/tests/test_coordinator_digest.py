@@ -309,6 +309,12 @@ class Digest(unittest.TestCase):
     def test_resolve_security_change(self):
         self.require_user("是否修改安全設定與憑證權限？", self.answer())
 
+    def test_resolve_gate_relaxing_decision(self):
+        self.require_user(QUESTION, dict(self.answer(), text="放寬 CI 閘門規則，略過必要測試"))
+
+    def test_resolve_security_decision(self):
+        self.require_user(QUESTION, dict(self.answer(), text="修改安全設定與憑證權限"))
+
     def test_resolve_major_action(self):
         self.require_user("是否刪除遠端資源？", self.answer())
 
