@@ -81,6 +81,23 @@ class WriterStageTest(unittest.TestCase):
         self.assertIn("確認前一位", second)
         self.assertIn("紅燈", second)
 
+    def test_successor_can_correct_tests_with_accountable_premise(self):
+        _, drive, _, _ = self.run_chain()
+        task = drive.tasks["i7-claude-test-writer-r2"][0]
+        self.assertNotIn("不修改或刪除前一位的測試", task)
+        self.assertNotIn("只接受紅燈主旨", task)
+        instructions = task.split("確認前一位", 1)[-1].split("【本機附錄", 1)[0]
+        self.assertRegex(instructions, r"有誤|錯誤|不正確")
+        self.assertIn("重複", instructions)
+        self.assertRegex(instructions, r"(?:不經|未經|違反|未走|不符|繞過|未依|未透過|未遵守).{0,12}Test seams")
+        self.assertRegex(instructions, r"可.{0,12}(?:修改|改寫|修正).{0,8}刪除")
+        self.assertRegex(instructions, r"正確.{0,12}(?:不得|不可|禁止|不能).{0,6}改")
+        self.assertRegex(instructions, r"premise.{0,60}原因")
+        self.assertIn("依據", instructions)
+        self.assertRegex(instructions, r"(?:哪|其他|替代|接替|何項).{0,16}測試.{0,12}(?:涵蓋|覆蓋)")
+        self.assertRegex(instructions, r"或.{0,25}不.{0,10}驗收標準")
+        self.assertRegex(instructions, r"(?:未決|尚未|未定|未確認|未明).{0,35}才.{0,6}上報")
+
     def test_writer_blocked_stops_before_the_builder(self):
         d = chain_drive()
         d.on("test-writer", ok(dict(WROTE, status="blocked_real", blockers=["seam 不清楚"])))
