@@ -13,6 +13,7 @@ from test_final_gate_queue import git, lead, lead_run, val
 
 class SyncForge(queue.GitForge):
     decision = None
+    relay = None
 
     def __call__(self, cmd, env=None, stdin=None):
         if cmd[1:3] == ["issue", "comment"]:
@@ -26,7 +27,8 @@ class SyncForge(queue.GitForge):
                       mergeCommit=dict(oid=git(self.remote, "rev-parse", "HEAD")))
             (self.remote.parent / "pr.json").write_text(json.dumps(pr))
         if self.decision and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
-            return 0, json.dumps([dict(author="lead-acct", body=self.decision)])
+            return 0, json.dumps([dict(author="lead-acct", body=body)
+                                  for body in (self.decision, self.relay) if body])
         return super().reply(cmd, env)
 
 
@@ -280,6 +282,25 @@ esac""")):
         self.assertRegex(forge.messages[-1], r"(?i)head.*(未|沒|相同|不變)")
         self.assertEqual(git(forge.wt, "rev-parse", "HEAD"), local)
         self.assertFalse(forge.merged)
+
+    def test_return_with_untyped_relay_after_blocked_sync_dispatches_builder_once(self):
+        self.prepare()
+        code, result = self.execute("blocked")
+        self.assertEqual(code, 2, result)
+        self.assertIn("固定入口拒絕合併", self.forge.messages[-1])
+        text = "保留雙方的紅燈測試檔，再重新合併目標分支"
+        self.forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：return\n\n"
+                               "[decision:coordinator-0123456789]\n")
+        self.forge.relay = (f"coordinator 決定（2026-12-23）\n\n決定：轉述前一則決定，{text}\n\n"
+                            "[decision:coordinator-abcdef0123]\n")
+        git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-edit", "origin/agent")
+        self.events.clear()
+        code, result = self.execute("push")
+        self.assertIn(text, self.tasks[-1])
+        self.assertEqual([e for e in self.events if e == "sync" or "builder" in e], ["sync"])
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.forge.merged)
 
     def test_return_after_blocked_sync_dispatches_builder_once(self):
         for at_merge in (True, False):
