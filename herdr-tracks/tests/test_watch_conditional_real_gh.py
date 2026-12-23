@@ -79,10 +79,20 @@ if sent and sent[1] == data["etag"]:
     print("gh: HTTP 304", file=sys.stderr)
     sys.exit(1)
 page = sorted(issues.values(), key=lambda x: x["updated_at"], reverse=True)
+link = 'Link: <https://api.github.com/repositories/1/issues?state=all&page=2>; rel="next"'
+if data.get("paginate"):
+    requested = re.search(r"per_page=(\d+)", cmd)
+    size = int(requested[1]) if requested else 30
+    index = re.search(r"\bpage=(\d+)", cmd)
+    number = int(index[1]) if index else 1
+    start = (number - 1) * size
+    link = (f'Link: <https://api.github.com/repos/o/r/issues?state=all&sort=updated'
+            f'&direction=desc&per_page={size}&page={number + 1}>; rel="next"'
+            if start + size < len(page) else None)
+    page = page[start:start + size]
 for item in page:
     item.pop("history")
-emit(page, ["Etag: W/" + data["etag"],
-            'Link: <https://api.github.com/repositories/1/issues?state=all&page=2>; rel="next"'])
+emit(page, ["Etag: W/" + data["etag"]] + ([link] if link else []))
 '''
 
 OLDER = "2026-01-01T00:00:00Z"
@@ -207,6 +217,19 @@ class RealGhWatch(unittest.TestCase):
         self.assertIn("#7 疑似卡住", out)
         self.assertEqual(len(self.calls), 1, self.calls)
         self.assertRegex(out, STALE)
+
+    def test_same_second_update_beyond_unchanged_page_entry(self):
+        self.remote["paginate"] = True
+        self.remote_issue(99, NEW)
+        for n in range(100, 199):
+            self.remote_issue(n, OLDER)
+        self.track(7)
+        self.poll()
+        for n in range(100, 199):
+            self.remote_issue(n, NEW)
+        url = self.comment(7, NEW)
+        self.change(7, NEW, '"second"', labels=LABEL)
+        self.assertIn("#7 需要決定 " + url, self.poll(130))
 
     def test_equal_timestamp_across_rounds_is_reported(self):
         self.track(7, 8, 10)
