@@ -280,10 +280,11 @@ def commit_denial(command, cwd, ctx, depth=0):
         script = tokens[0]
         if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
             script = next((word for word in tokens[1:] if not word.startswith("-")), "")
-        if os.path.basename(script) == "commit_tdd.py":
+        name = os.path.basename(script)
+        if name in {"commit_tdd.py", "merge_base.py"}:
             if (not ctx.get("ws") or (Path(cwd) / script).resolve()
-                    != Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use/commit_tdd.py"):
-                return "提交只能使用工作區安裝的 commit_tdd.py"
+                    != Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use" / name):
+                return f"提交只能使用工作區安裝的 {name}"
             targets = []
             for i, word in enumerate(tokens):
                 if word == "--worktree":
@@ -292,7 +293,7 @@ def commit_denial(command, cwd, ctx, depth=0):
                     targets.append(word.split("=", 1)[1])
             if (len(targets) != 1 or not ctx.get("worktree")
                     or (Path(cwd) / targets[0]).resolve() != Path(ctx["worktree"]).resolve()):
-                return "commit_tdd.py 必須指定本次工作樹且只能指定一次"
+                return f"{name} 必須指定本次工作樹且只能指定一次"
     return None
 
 
