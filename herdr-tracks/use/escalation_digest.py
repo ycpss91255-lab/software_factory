@@ -15,6 +15,12 @@ import lead_io
 import roles
 
 MARK = re.compile(r"^\[decision:[\w-]+\]$", re.M)
+OUTBOX = re.compile(r"^<!-- outbox:[0-9a-f]{32} -->\r?(?:\n|$)", re.M)
+RESERVED = re.compile(
+    r"使用者|用戶|owner|重大事項|安全|資安|憑證|權限|密碼|金鑰|授權|認證|"
+    r"刪除遠端|預設分支|花費|付費|不可還原|變更範圍|驗收範圍|seam|"
+    r"放寬|繞過|移除|跳過|略過|豁免|停用|取消|弱化|降低|門檻|失敗.{0,12}合併|"
+    r"continue-on-error|bypass|disable|skip|security|credential|permission|secret|password", re.I)
 RELATED = re.compile(r"https://[\w.-]+/[\w.-]+/[\w.-]+/issues/\d+(?:#issuecomment-\d+)?")
 CITATION = re.compile(r"https://[\w./#?&=%+-]+|(?:[\w.-]+/)+[\w.-]+:\d+", re.ASCII)
 CASE = r"(?:空輸入|空值|邊界|錯誤|例外|失敗|回歸|正常|異常)"
@@ -60,26 +66,34 @@ def embedded_decision(line):
 
 def permitted_decisions(question, context):
     question = unicodedata.normalize("NFKC", question).strip()
-    if not (routine(question.removeprefix("是否").removesuffix("?"))
-            or LEAD_FAILURE.fullmatch(without_citations(question))):
+    known = routine(question.removeprefix("是否").removesuffix("?")) or LEAD_FAILURE.fullmatch(
+        without_citations(question))
+    if not known and RESERVED.search(without_citations(question)):
         return set()
     allowed = {"approve", "return"}
+    in_root = False
     for raw in context.splitlines():
         line = without_citations(unicodedata.normalize("NFKC", raw))
+        if line.startswith("## "):
+            in_root = line == "## Root cause"
+        if in_root:
+            line = line.removeprefix("- ").strip()
         if not line or HEADER.fullmatch(line):
             continue
+        if RESERVED.search(line):
+            return set()
         field, sep, value = line.partition(":")
         if field in ("根因", "依據", "本輪回報的原因與依據") and sep:
             if value.strip() and not FACT.fullmatch(value.strip().removesuffix("。")):
-                return set()
+                known = False
         elif field in ("建議", "方案", "請求") and sep:
             if not routine(value):
-                return set()
+                known = False
         elif OVERRIDE.fullmatch(line) or embedded_decision(raw.strip()):
             allowed.discard("approve")
         elif not FACT.fullmatch(line) and not routine(line):
-            return set()
-    return allowed
+            known = False
+    return allowed if known else None
 
 
 RULES = (
@@ -98,7 +112,8 @@ def remote(io, n):
             or any(label["name"] == "needs-decision" for label in snapshot["labels"])):
         raise ValueError("沒有待決定的上報")
     pr = io.open_return_pr(n) or {}
-    comments = [c for c in snapshot["comments"] if (c.get("author") or {}).get("login") == io.gh_user]
+    comments = [dict(c, author=io.gh_user) for c in snapshot["comments"]
+                if (c.get("author") or {}).get("login") == io.gh_user]
     return dict(data, title=snapshot["title"], comments=comments, state=data["kind"],
                 pr=pr.get("number"), head_sha=pr.get("headRefOid"),
                 pr_url=f"https://github.com/{io.repo}/pull/{pr['number']}" if pr else None)
@@ -134,7 +149,11 @@ def digest(n, source):
     current = next((i for i, c in enumerate(comments) if c.get("url") == url), None)
     if not url or current is None or source.get("kind") != "needs-coordinator":
         raise ValueError("沒有待決定的上報")
-    body = comments[current]["body"]
+    author = comments[current].get("author")
+    later = decisions.trusted_decisions(comments[current + 1:], {author}) if author else []
+    if any(MARK.search(body) and re.search(r"^決定：", body, re.M) for _, _, body in later):
+        raise ValueError("上報後已有決定")
+    body = OUTBOX.sub("", comments[current]["body"])
     prior = [{"marker": m, "url": c["url"]} for c in comments[:current] if c.get("url")
              for m in MARK.findall(c["body"]) if m in body]
     text = body.strip()
@@ -208,7 +227,9 @@ def execute(a, row, forge, io, run, decide):
     except FileExistsError:
         print(encode({"processed": url}))
         return 0
-    if not allowed:
+    if allowed is None:
+        result = {"kind": "insufficient", "missing": "上報內容超出自動處置範圍，請核對原文"}
+    elif not allowed:
         result = {"kind": "user", "reason": "涉及使用者保留事項"}
     else:
         result = answer(summary, run or invoke)
