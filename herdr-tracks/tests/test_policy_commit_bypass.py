@@ -38,6 +38,15 @@ class CommitBypassTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stdout)
                     self.assertTrue(result.stderr.strip())
 
+    def test_shell_wrapped_commits_targeting_another_worktree_are_denied(self):
+        script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
+        message = self.box / "i7-commit-msg.txt"
+        for shell in ("bash", "sh"):
+            self.assert_denied(
+                f"{shell} -c 'python3 -I {script} --worktree {self.other} --message-file {message}'",
+                f"{shell} -c 'true && GIT_DIR={self.common}/worktrees/other git add README.md'",
+            )
+
     def test_commits_outside_the_checked_script_are_denied(self):
         script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
         message = self.box / "i7-commit-msg.txt"
