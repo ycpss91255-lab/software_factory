@@ -46,6 +46,19 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertEqual(decision.get("kind"), "scope_change", result)
         self.assertIn("內容", decision.get("question", ""))
 
+    def test_posted_supplement_opens_with_conclusion_and_issue_link(self):
+        cases = (("清單", GOOD_ISSUE.replace("- [ ] demo 可用", "- demo 可用"), "", "feat", "## 驗收標準"),
+                 ("研究", GOOD_ISSUE + ROOT, EXAMPLE, "fix", "## 最小範例"))
+        for name, body, summary, branch, heading in cases:
+            with self.subTest(name=name):
+                result, drive, io = verify(body, summary, branch=branch)
+                self.assertTrue(io.records, result)
+                opening, found, _ = io.records[0]["body"].partition(heading)
+                self.assertTrue(found)
+                self.assertTrue(any("test-writer" in agent for agent in names(drive)), result)
+                self.assertRegex(opening, r"\A結論：\S")
+                self.assertRegex(opening, r"https://github\.com/o/r/issues/7(?!\d)")
+
     def test_absent_section_is_scope_change_whatever_other_lists_need(self):
         content = GOOD_ISSUE.replace("## 內容\n新增 demo\n\n", "")
         criteria = GOOD_ISSUE.replace("## 驗收標準\n- [ ] demo 可用\n\n", "")
