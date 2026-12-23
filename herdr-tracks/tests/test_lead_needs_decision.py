@@ -101,6 +101,13 @@ class NeedsDecisionTest(unittest.TestCase):
                 self.assertEqual(names(self.drive)[-1], BUILDER)
                 self.assert_escalated(code, listed, reason)
 
+    def test_unable_to_finish_report_lists_its_decision(self):
+        blocked = dict(status="blocked_real", blockers=[PLAIN], needs_decision="permission")
+        for role, script in (("builder", {"builds": [{**GOOD_BUILD, "pr": "", **blocked}]}),
+                             ("test_writer", {"writers": [{**WROTE, "red_commits": [], **blocked}]})):
+            with self.subTest(role=role):
+                self.assert_escalated(self.run_lead(**script), "permission")
+
 
 if __name__ == "__main__":
     unittest.main()
