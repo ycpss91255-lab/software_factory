@@ -58,3 +58,11 @@ class QuotaRetryTest(unittest.TestCase):
                 self.assertAlmostEqual(delay, expected, delta=2)
                 if header is not None:
                     self.assertFalse(samples)
+
+    def test_notice_before_quota_wait(self):
+        _, _, notice, now = self.read_issue(19)
+        self.assertRegex(notice.replace("lead-acct", ""), r"(?i)lead|領隊|組長")
+        self.assertRegex(notice, r"(?i)額度|限流|quota|rate.limit")
+        reset = datetime.fromtimestamp(now + 19, timezone.utc)
+        times = {str(now + 19), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
+        self.assertTrue(any(t in notice for t in times), notice)
