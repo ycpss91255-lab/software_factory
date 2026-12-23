@@ -25,7 +25,9 @@
 
 ## 白名單與上報（#685）
 
-第二次 `tests_wrong` 預設上報 `coordinator_decision`。工作區政策明列 `strengthen_tests` 時，只有本 PR 範圍內的測試加強可例外。檢查測試數、斷言、skip、失敗名稱與紅綠重播，通過後續派一次。另一類 `stash_builder` 檢查同一 issue 工作樹、逐位元組還原及未推送，不作為測試退回的例外。
+同一修正週期內，lead 最多自行處理兩次 `tests_wrong`。第二次若是新原因且 `needs_decision` 為 `none`，可交回原 test_writer，驗證前提後再派 builder。同一原因再次失敗或需要決策時上報。經白名單驗證加強測試後直接續派也算一次。第三次無論原因一律上報。狀態檔保留次數，重跑不重置，新的 coordinator 決定生效後歸零。
+
+工作區政策明列 `strengthen_tests` 時，只有本 PR 範圍內的測試加強可例外。檢查測試數、斷言、skip、失敗名稱與紅綠重播，通過後續派一次。另一類 `stash_builder` 檢查同一 issue 工作樹、逐位元組還原及未推送，不作為測試退回的例外。
 
 兩類都須可還原、在範圍內、不碰閘門且無推送與留言以外的對外寫入。issue 留言列出類別與逐項指令、結果，末行為 `[decision:lead-<雜湊>]`，由 final review 核對。政策缺漏、腳本失敗、證據不全、留言失敗或再次退回都上報。詳見 [lead 的操作規則](lead.md)。
 
