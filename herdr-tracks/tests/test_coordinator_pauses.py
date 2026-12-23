@@ -19,6 +19,24 @@ class PauseTest(Env):
 
     resources = None
 
+    def test_missing_state_directory_returns_json_error(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        import coordinator
+
+        directory = Path(self.tmp) / "missing"
+        for args in (("pause", "--queue", "--reason", "等待", "--basis", "#863"),
+                     ("resume", "--queue"), ("pauses",)):
+            with self.subTest(command=args[0]):
+                result = subprocess.run(
+                    [sys.executable, "-I", coordinator.__file__, *args, "--state", str(directory / "state.json")],
+                    capture_output=True, text=True)
+                self.assertFalse(directory.exists())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+                self.assertTrue(json.loads(result.stdout)["error"])
+
     def concurrent_pause(self, batch):
         import subprocess
         import sys
