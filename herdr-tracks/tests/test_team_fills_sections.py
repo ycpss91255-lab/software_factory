@@ -27,6 +27,13 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_unreproduced_escalates_after_research(self):
+        result, drive, _ = verify(GOOD_ISSUE + ROOT, "無法重現空值錯誤", "blocked_real")
+        self.assertEqual(len(drive.calls), 1)
+        self.assertIn("research", names(drive)[0])
+        self.assertIn("無法重現空值錯誤", result.get("blocker") or result.get("decision", {}).get("question", ""))
+
+
     def test_research_task_requires_evidence(self):
         _, drive, _ = verify(GOOD_ISSUE.replace(SEAM, ""), ROOT + EXAMPLE + SEAM)
         tasks = [tasks[0] for name, tasks in drive.tasks.items() if "research" in name]
