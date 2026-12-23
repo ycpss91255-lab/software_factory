@@ -2364,16 +2364,21 @@ class Runner:
             return o
         fixes = r.get("fixes") or [r.get("summary") or "最後把關未通過"]
         items = [x["issue"] if isinstance(x, dict) else x for x in fixes]
-        code = self._code_fixes(items)
+        code = self._code_fixes(fixes)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
                     needs_decision=[decision_value(x) for x in fixes],
                     review_items=[["final", item] for item in items],
-                    problems=[["最後把關", " ".join(x.split())] for x in code])
+                    problems=[["最後把關", " ".join(x["issue"].split())] for x in code])
 
     @staticmethod
-    def _code_fixes(items):
-        return [x for x in items if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", x.strip())]
+    def _code_fixes(fixes):
+        result = []
+        for fix in fixes:
+            issue = fix["issue"] if isinstance(fix, dict) else fix
+            if not re.fullmatch(r"full-suite 失敗 \(exit -?\d+\)", issue.strip()):
+                result.append(dict(issue=issue, needs_decision=decision_value(fix)))
+        return result
 
     @staticmethod
     def _final_feedback(items):
@@ -2634,8 +2639,15 @@ class Runner:
             if fixes is None and stages.get("final") == "fixes" and source.get("problems"):
                 fixes = self._code_fixes([p[1] for p in source["problems"]])
             if fixes:
-                v = dict(v, feedback=self._final_feedback(fixes))
-                review_items = [["final", item] for item in fixes]
+                if isinstance(fixes[0], str):
+                    original = source.get("review_items") or []
+                    values = source["verdict"].get("needs_decision") or []
+                    paired = self._code_fixes([dict(issue=item, needs_decision=value)
+                                               for (_, item), value in zip(original, values)])
+                    fixes = paired if [x["issue"] for x in paired] == fixes else self._code_fixes(fixes)
+                items = [x["issue"] for x in fixes]
+                v = dict(v, feedback=self._final_feedback(items), needs_decision=[decision_value(x) for x in fixes])
+                review_items = [["final", item] for item in items]
             elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
