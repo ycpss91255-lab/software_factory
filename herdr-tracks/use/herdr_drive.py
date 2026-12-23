@@ -1006,20 +1006,17 @@ def run():
             data = json.load(open(result_path, encoding="utf-8"))
         except json.JSONDecodeError as e:
             return None, f"不是合法 JSON：{e}"
-        valid_reasons = set(((schema.get("properties") or {}).get("return_reasons") or {}).get("items", {}).get("enum") or ())
-        if (schema.get("x-equal-length") == ["fixes", "return_reasons"] and isinstance(data, dict)
-                and data.get("verdict") == "fixes" and state.get("hash") == h
-                and isinstance(data.get("fixes"), list) and isinstance(data.get("return_reasons"), list)
-                and all(isinstance(x, str) for x in data["fixes"])
-                and (not valid_reasons or all(x in valid_reasons for x in data["return_reasons"]))
-                and (length_mismatch(data, schema) or not data["fixes"])):
-            if state.get("rewrite_lengths"):
-                if not [x for x in data["fixes"] if x.strip()]:
-                    summary = data.get("summary")
-                    data["fixes"] = [summary if isinstance(summary, str) and summary.strip() else "最後把關未通過"]
-                data["return_reasons"] = ["defect"] * len(data["fixes"])
-            elif submitting_retry:
-                state["rewrite_lengths"] = True
+        if schema.get("x-equal-length") == ["fixes", "return_reasons"]:
+            format_schema = {k: v for k, v in schema.items() if k not in ("x-equal-length", "if", "then")}
+            if not validate(data, format_schema) and data.get("verdict") == "fixes" and state.get("hash") == h:
+                if length_mismatch(data, schema) or not data["fixes"]:
+                    if state.get("rewrite_lengths"):
+                        if not [x for x in data["fixes"] if x.strip()]:
+                            summary = data["summary"].strip()
+                            data["fixes"] = [summary or "最後把關未通過"]
+                        data["return_reasons"] = ["defect"] * len(data["fixes"])
+                    elif submitting_retry:
+                        state["rewrite_lengths"] = True
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
