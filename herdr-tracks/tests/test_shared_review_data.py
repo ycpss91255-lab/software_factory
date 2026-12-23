@@ -266,6 +266,22 @@ class SharedReviewTest(unittest.TestCase):
                 self.assertNotEqual(result.get("review"), "pass")
                 self.assertEqual(self.tasks(), [])
 
+    def test_configured_runner_zero_case_fixture_does_not_block(self):
+        calls = self.related_files(["tests/test_fixture.py", "tests/test_a.py"])
+        connected = self.s.r.sh
+
+        def run(argv, **kw):
+            result = connected(argv, **kw)
+            if argv[0] == "remote-test" and argv[-1] == "tests/test_fixture.py":
+                return 5, f"{'-' * 70}\nRan 0 tests in 0.000s\n\nNO TESTS RAN"
+            return result
+
+        self.s.r.sh = run
+        result = self.s.r.verify(7)
+        self.assertCountEqual([call[-1] for call in calls], ["tests/test_fixture.py", "tests/test_a.py"])
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
