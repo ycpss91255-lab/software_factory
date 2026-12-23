@@ -54,13 +54,13 @@ class ClassifyTest(unittest.TestCase):
 
 
 class StartBlockedTest(unittest.TestCase):
-    def run_main(self, pane_text, start_error="herdr agent start n 失敗：agent_not_ready: blocked during startup", extra=()):
+    def run_main(self, pane_text, start_error="herdr agent start n 失敗：agent_not_ready: blocked during startup"):
         d = _paths.tmpdir()
         task, schema = os.path.join(d, "t.md"), os.path.join(d, "s.json")
         open(task, "w").write("x")
         json.dump({"type": "object"}, open(schema, "w"))
         argv = ["x", "--name", "n", "--task-file", task, "--schema-file", schema,
-                "--use-pane", "p", "--gh-user", "u", "--cwd", d, "--box", os.path.join(d, "box"), *extra]
+                "--use-pane", "p", "--gh-user", "u", "--cwd", d, "--box", os.path.join(d, "box")]
         calls = []
 
         def fake_herdr(*a, **k):
