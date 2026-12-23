@@ -71,7 +71,7 @@ class QuotaRetryTest(unittest.TestCase):
         times = {str(now + 19), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
         self.assertTrue(any(t in notice for t in times), notice)
 
-    def delay_with_quotas(self, *quotas, failures=1):
+    def delay_with_quotas(self, *quotas, failures=1, unavailable_rounds=0):
         attempts, samples, waits = [], [], []
         now = int(time.time())
 
@@ -81,6 +81,8 @@ class QuotaRetryTest(unittest.TestCase):
             if args[1:3] == ["api", "user"]:
                 return 0, "lead-acct"
             if args[1:3] == ["api", "graphql"]:
+                if len(attempts) <= unavailable_rounds:
+                    return 1, "quota unavailable"
                 quota = quotas[len(samples) % len(quotas)]
                 samples.append(args)
                 if quota is None:
@@ -102,6 +104,10 @@ class QuotaRetryTest(unittest.TestCase):
             self.assertEqual(runner.issue_text(7), "ready")
         self.assertEqual(len(attempts), failures + 1)
         return attempts[-1]
+
+    def test_first_expired_reset_after_unavailable_rounds_retries_immediately(self):
+        delay = self.delay_with_quotas((0, -10), failures=3, unavailable_rounds=2)
+        self.assertEqual(delay, 60 + 120)
 
     def test_past_reset_without_header_retries_immediately(self):
         self.assertAlmostEqual(self.delay_with_quotas((0, -10)), 0, delta=2)
