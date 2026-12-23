@@ -186,6 +186,26 @@ class SharedReviewTest(unittest.TestCase):
     def test_replay_without_summary_stops_dispatch(self):
         self.assert_incomplete_replay_returns(lambda out: out.split("紅綠重跑通過")[0])
 
+    def test_replay_with_fewer_pairs_than_summary_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.replace("（1 組）", "（2 組）"))
+
+    def test_replay_failed_pair_with_passing_summary_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "：不通過\n"))
+
+    def test_replay_with_withdrawn_pair_still_dispatches(self):
+        def withdrawn(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            if "--replay" in argv:
+                target, rest = out.split("\n", 1)
+                out = f"{target}\n紅 {'b' * 12} 綠 {self.head[:12]}：已由 premise 撤回（{'d' * 40}）\n{rest}"
+            return rc, out
+
+        self.s.r.sh = withdrawn
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        self.assertIn("已由 premise 撤回", self.packet().read_text())
+
     def test_check_failure_stops_dispatch(self):
         self.failed = "replay"
         result = self.s.r.verify(7)
