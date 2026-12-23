@@ -134,6 +134,16 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(result["review"], "pass")
         self.assertIn("ok 1 sample", self.packet().read_text())
 
+    def test_bats_without_runner_records_reason(self):
+        self.related_files(["tests/demo.bats"], configured=False)
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass")
+        self.assertEqual(self.events.count("suite"), 1)
+        data = self.packet().read_text()
+        self.assertTrue("未執行" in data, "缺少未執行標記")
+        self.assertIn("tests/demo.bats", data)
+        self.assertRegex(data, r"執行器|test\.command|runner")
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
