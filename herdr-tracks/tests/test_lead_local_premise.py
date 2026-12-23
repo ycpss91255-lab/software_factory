@@ -143,6 +143,13 @@ class LocalPremiseTest(unittest.TestCase):
         io.comment(7, DECISION)
         self.assertEqual(self.report_wrong(tmp, io, ["測試前提缺少輸出目錄"]), ({}, 4))
 
+    def test_verified_strengthening_counts_toward_tests_wrong_limit(self):
+        reasons = ["測試前提缺少暫存目錄", "要求以真實路徑取代內部 mock"]
+        self.assertEqual(self.report_wrong(_paths.tmpdir(), CapIO(), reasons), ({}, 4))
+        result, writers = self.report_wrong(_paths.tmpdir(), CapIO(), [*reasons, "測試前提缺少輸入資料"])
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        self.assertEqual(writers, 4)
+
     def by_reviewer(self, weaken=False):
         reason = "只調整測試前提，改用實際加法，斷言不變"
         first, *rest = SPEC_FAIL["checks"]
