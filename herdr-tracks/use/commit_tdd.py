@@ -231,9 +231,12 @@ def staged_paths(wt, run, env, *options):
 def test_writer_scope(wt, msg, run, env, cfg=None):
     if commit_lint.kind(msg) not in commit_lint.WRITER_KINDS:
         raise Refused("寫測試的 tester 只提交紅燈或測試調整（premise），綠燈與整理由 builder 提交（#720）")
-    bad = [p for p in staged_paths(wt, run, env) if not is_test_path(p, cfg)]
+    paths = staged_paths(wt, run, env)
+    bad = [p for p in paths if not is_test_path(p, cfg)]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
+    if commit_lint.kind(msg) == "red" and set(paths).difference(staged_paths(wt, run, env, "--diff-filter=d")):
+        raise Refused("刪除既有測試檔須另以 premise commit 說明原因與依據（#895）")
 
 
 BASE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
