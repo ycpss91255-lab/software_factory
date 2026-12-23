@@ -908,15 +908,17 @@ class Runner:
 - 結果檔的 evidence 欄位要如實填寫（local_tests、behavior_change、red、green、red_reason、pairs）。"""
 
     def issue_text(self, issue):
-        lead_io.invalidate_issue_if_cached(self.io, issue)
-        body = self.io.issue_body(issue)
         fn = getattr(self.io, "issue_comment_records", None)
+        if not fn:
+            lead_io.invalidate_issue_if_cached(self.io, issue)
+            return self.io.issue_body(issue)
         try:
-            records = lead_io.recorded_comments(self.io, issue) if fn else []
+            records = lead_io.recorded_comments(self.io, issue)
         except lead_io.GhError:
             raise
         except Exception:  # noqa: BLE001
             records = []
+        body = self.io.issue_body(issue)
         trusted = self.trusted_authors()
         extra = [str(r.get("body") or "") for r in records if isinstance(r, dict) and r.get("author") in trusted]
         supplements = [c for c in extra if (handoff.parse(c) or {}).get("phase") != "report"]
