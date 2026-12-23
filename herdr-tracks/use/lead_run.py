@@ -437,6 +437,9 @@ _ANY_PR = object()
 
 
 class Runner:
+    autonomous = False
+    test_host = None
+
     @functools.cached_property
     def code(self):
         return herdr_space.code_for(self.ws)
@@ -453,8 +456,6 @@ class Runner:
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
         self.base, self.prune, self.add, self.no_behavior = base, prune, add, no_behavior
         self.config = config
-        self.test_host = None
-        self.autonomous = False
         self.policy_file = policy_file
         self.branch = self.root_branch = f"{branch_type}/{issue}-{slug}"
         self.issue_lint_since, self.skip_issue_lint = issue_lint_since, skip_issue_lint
