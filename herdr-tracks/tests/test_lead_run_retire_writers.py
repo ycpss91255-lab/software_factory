@@ -348,6 +348,17 @@ class FinishedResultsTest(Base):
         self.assertIn("tester", self.table()["slots"])
         self.assertCountEqual(self.table().get("finished", []), ["reviewer-spec", "reviewer-standards"])
 
+    def test_working_again_tester_keeps_its_slot_under_pressure(self):
+        self.complete()
+        pane = self.table()["slots"]["tester"]
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
+        rr.update_state(self.box, 7, writer_cycle=2)
+        runner = self.retry()
+        self.drive.on("builder", (4, {"error": "停止在下一輪審查前"}))
+        result = runner.verify(7)
+        self.assertEqual(self.table()["slots"].get("tester"), pane)
+        self.assertIn("tester#4 未建立", result.get("blocker", ""))
+
     def test_blocked_tester_survives_ignore_pr(self):
         self.complete()
         pane = self.table()["slots"]["tester"]
