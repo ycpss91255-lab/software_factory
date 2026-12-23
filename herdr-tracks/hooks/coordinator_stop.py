@@ -49,7 +49,23 @@ def _skip_reason(text):
     return re.search(r"(?m)^\s*不需記錄[：:][ \t]*\S", text)
 
 
-def _discussion(event, repo):
+def _first_reminder(state, session, uuid):
+    if not uuid:
+        return True
+    key = hashlib.sha256(json.dumps([session, uuid]).encode()).hexdigest()
+    directory = Path(state).with_suffix(".reminders")
+    try:
+        directory.mkdir(exist_ok=True)
+        try:
+            (directory / key).touch(exist_ok=False)
+        except FileExistsError:
+            return False
+    except OSError as exc:
+        print(f"coordinator_stop：無法保存提醒紀錄（{type(exc).__name__}）", file=sys.stderr)
+    return True
+
+
+def _discussion(event, repo, state):
     import report
     if not event.get("session_id") or not event.get("transcript_path"):
         return ""
@@ -116,10 +132,9 @@ def _discussion(event, repo):
                         r"(?:請(?:問|回報|查詢)?)?(?:目前|現在)?(?:#\d+的?)?(?:目前|現在)?進度(?:如何|到哪了)?)"
                         r"[？?。！!]*", re.sub(r"\s+", "", text), re.IGNORECASE):
                     continue
-                if re.search(r"決定|採用|就用|確定要|改成", text):
-                    missing.append("決定")
-                else:
-                    missing.append("要求")
+                label = "決定" if re.search(r"決定|採用|就用|確定要|改成", text) else "要求"
+                missing.append((row.get("uuid"), label))
+    missing = [label for uuid, label in missing if _first_reminder(state, event["session_id"], uuid)]
     if not missing:
         return ""
     return "本輪尚未寫入 issue 的項目：" + "、".join(missing) + "。請記錄到相關 issue，或註明「不需記錄：理由」。"
@@ -141,7 +156,7 @@ def _default_plan(state, name, event, reasons):
     if name != roles.coordinator_session(settings, options.get("ws")):
         return {}
     try:
-        reminder = _discussion(event, settings.get("forge", {}).get("repo"))
+        reminder = _discussion(event, settings.get("forge", {}).get("repo"), state)
         if reminder:
             reasons.append(reminder)
     except Exception as exc:  # noqa: BLE001
