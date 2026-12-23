@@ -40,6 +40,13 @@ class GithubResultTest(ApprovalCase):
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.events, [])
 
+    def test_forbidden_compare_comment_states_reason(self):
+        self.screen.failures = {"compare": 1}
+        self.screen.error = "HTTP 403: Forbidden"
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 2, result)
+        self.assertRegex("\n".join(self.screen.comments), r"目標分支|基底|比較|compare")
+
     def test_certificate_error_with_timeout_url_escalates_without_waiting(self):
         self.screen.failures = {"compare": 1}
         self.screen.error = ('Get "https://api.github.com/repos/o/r/compare/agent...feat/timeout": '
