@@ -194,6 +194,17 @@ class SharedReviewTest(unittest.TestCase):
                 check, = [c for c in checks if c["kind"] == "related"]
                 self.assertEqual((check["exit_code"], check["output"]), (0, output))
 
+    def test_unlisted_exit_codes_retry_then_escalate(self):
+        for code in (3, 4, 124):
+            with self.subTest(code=code):
+                self.setUp()
+                calls = self.related_files(["tests/test_a.py"], response=(code, "1 failed"))
+                result = self.verify_with_restarts()
+                self.assertIsNone(result.get("review"), result)
+                self.assertTrue(result.get("blocker"), result)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(self.tasks(), [])
+
     def test_directory_file_without_runner_is_reported(self):
         name = "tests/widget.spec.js"
         self.related_files([name], configured=False)
