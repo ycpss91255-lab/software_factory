@@ -31,7 +31,8 @@ class LeadMergeProofTest(unittest.TestCase):
         runner, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=io)
         wt = Path(runner.wt_path)
         wt.parent.mkdir(parents=True, exist_ok=True)
-        wt.symlink_to(self.h.repo, target_is_directory=True)
+        if not wt.exists():
+            wt.symlink_to(self.h.repo, target_is_directory=True)
         self.h.git("update-ref", "refs/remotes/origin/agent", "agent")
         return runner
 
@@ -220,6 +221,30 @@ class LeadMergeProofTest(unittest.TestCase):
 
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
+
+    def test_retry_same_head_after_writer_blocked_before_confirmation(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def interrupted(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                blocked = dict(WROTE, status="blocked_real", blockers=["核對中斷"], red_commits=[])
+                return 0, json.dumps(ok(blocked)[1])
+            return confirm(argv)
+
+        self.dispatch = interrupted
+        self.cache_results()
+        first = self.resumed().verify(7)
+        self.assertIn("核對中斷", first.get("blocker", ""), first)
+        self.assertEqual(self.h.git("rev-parse", "HEAD"), self.merged)
+        self.h.check(("fail",))
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
 
     def test_partial_confirmation_requires_a_second_push(self):
         self.check_push(partial=True)
