@@ -230,3 +230,41 @@ class RealGhWatch(unittest.TestCase):
         self.assertIn("#7 完成 " + url, out)
         self.assert_not_read(8, 9)
         self.assert_incremental()
+
+    def test_watch_lock_covers_only_the_same_state_file(self):
+        import select
+        import subprocess
+        herdr = self.root / "herdr"
+        herdr.write_text(f"#!{sys.executable}\n" + """print('{"result":{"agents":[]}}')\n""")
+        herdr.chmod(0o755)
+        self.track(7)
+        self.comment(7, OLD)
+        self.issues[7]["labels"] = LABEL
+        other_state = str(self.root / "other.json")
+        self.table.save(other_state)
+        (self.root / "sub").mkdir()
+        alias = str(self.root / "sub" / ".." / "state.json")
+        self.publish()
+        base = [sys.executable, "-I", coordinator.__file__]
+
+        def run(*args):
+            return subprocess.run([*base, *args], capture_output=True, text=True, timeout=20)
+
+        with subprocess.Popen([*base, *self.argv()], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as first:
+            try:
+                self.assertTrue(select.select([first.stdout], [], [], 20)[0])
+                self.assertIn("#7 需要決定", first.stdout.readline())
+                self.publish()
+                same = run(*self.argv(alias), "--once")
+                queries = (self.root / "calls").read_text() + (self.root / "auth").read_text()
+                other = run(*self.argv(other_state), "--once")
+                pause = run("pause", "--state", self.state, "--issue", "7", "--reason", "等待決定")
+                self.assertIsNone(first.poll())
+            finally:
+                first.kill()
+                first.wait(timeout=5)
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertIn("#7 需要決定", other.stdout)
+        self.assertEqual(pause.returncode, 0, pause.stderr)
+        self.assertIn(str(first.pid), same.stdout + same.stderr)
+        self.assertEqual(queries, "")
