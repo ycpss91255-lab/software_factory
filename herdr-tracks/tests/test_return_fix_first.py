@@ -393,6 +393,27 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         self.assertEqual([name for name in reopened + repeated if "test-writer" in name], [])
         self.assertNotIn("i7-claude-review-spec-r4", repeated)
 
+    def reopened_state(self):
+        self.io.comment(7, decisions.coordinator_comment("return", "#898", SYNC, "2026-12-23"))
+        self.assertIn("i7-claude-review-spec-r2", self.finish_round(push=True))
+        self.follow_up()
+        self.assertIn("i7-claude-review-spec-r3", self.finish_round())
+        return Path(self.tmp, "box", "lead-7.state.json")
+
+    def test_legacy_round_accepts_full_or_dispatch_decision(self):
+        path = self.reopened_state()
+        original = path.read_text()
+        for field in ("dispatch_decision", "decision"):
+            with self.subTest(field=field):
+                state = json.loads(original)
+                latest = state["rounds"]["3"]
+                self.assertNotEqual(latest["decision"], latest["dispatch_decision"])
+                latest["decision"] = latest[field]
+                del latest["dispatch_decision"]
+                path.write_text(json.dumps(state))
+                tasks = self.finish_round()
+                self.assertEqual([name for name in tasks if "test-writer" in name], [])
+
     def test_second_untyped_followup_reopens_review_without_redispatching_return(self):
         self.io.comment(7, decisions.coordinator_comment("return", "#898", SYNC, "2026-12-23"))
         self.assertIn("i7-claude-review-spec-r2", list(self.finish_round(push=True)))
