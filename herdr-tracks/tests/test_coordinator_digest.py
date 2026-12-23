@@ -42,6 +42,8 @@ if args[:2] == ["issue", "view"] and args[2] == "7":
 elif args[:2] == ["pr", "view"]:
     print(json.dumps(data["pr"]))
 elif args[:3] == ["issue", "comment", "7"]:
+    if data.get("reject"):
+        sys.exit("決定寫入遭拒")
     data.setdefault("posted", []).append(sys.stdin.read())
     with open(os.environ["DIGEST_GH"], "w", encoding="utf-8") as f:
         json.dump(data, f)
@@ -309,6 +311,49 @@ class Digest(unittest.TestCase):
         _, out, err = self.call("resolve")
         self.assertEqual(len(self.models), 2)
         self.assertFalse(self.decisions() or self.leads)
+
+    def check_failed_resolution(self, reason):
+        for attempt in range(2):
+            rc, out, err = self.call("resolve")
+            self.assertEqual(len(self.models), 1)
+            self.assertFalse(self.decisions() or self.leads)
+            self.assertNotEqual(rc, 0, (attempt, out, err))
+            self.assertIn("coordinator", out + err)
+            self.assertIn(reason, out + err)
+
+    def test_model_failure_stays_unresolved(self):
+        self.review_report(ROOT)
+        self.prepare(self.answer())
+        run = self.run_command
+
+        def fail(argv):
+            result = run(argv)
+            return (1, "") if self.is_model(argv) else result
+
+        self.run_command = fail
+        self.check_failed_resolution("模型")
+
+    def test_changed_pr_stays_unresolved(self):
+        self.serve_review(ROOT)
+        run = self.run_command
+
+        def change_head(argv):
+            result = run(argv)
+            if self.is_model(argv):
+                data = json.loads(self.remote.read_text(encoding="utf-8"))
+                data["pr"]["headRefOid"] = "b" * 40
+                self.remote.write_text(json.dumps(data), encoding="utf-8")
+            return result
+
+        self.run_command = change_head
+        self.check_failed_resolution("PR")
+
+    def test_rejected_decision_stays_unresolved(self):
+        self.serve_review(ROOT)
+        data = json.loads(self.remote.read_text(encoding="utf-8"))
+        data["reject"] = True
+        self.remote.write_text(json.dumps(data), encoding="utf-8")
+        self.check_failed_resolution("遭拒")
 
     def test_gate_only_cap(self):
         import lead
