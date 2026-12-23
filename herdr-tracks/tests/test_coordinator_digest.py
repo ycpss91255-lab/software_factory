@@ -41,6 +41,11 @@ if args[:2] == ["issue", "view"] and args[2] == "7":
     print(json.dumps(data["issue"]))
 elif args[:2] == ["pr", "view"]:
     print(json.dumps(data["pr"]))
+elif args[:3] == ["issue", "comment", "7"]:
+    data.setdefault("posted", []).append(sys.stdin.read())
+    with open(os.environ["DIGEST_GH"], "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    print(data["issue"]["url"] + "#issuecomment-20")
 elif args[:2] == ["pr", "list"]:
     print(json.dumps([data["pr"]]))
 elif args[0] == "api" and "/pulls/12" in cmd:
@@ -218,6 +223,8 @@ class Digest(unittest.TestCase):
         return any(flag in args for flag in ("exec", "-p", "--print"))
 
     def decisions(self):
+        if hasattr(self, "remote"):
+            return json.loads(self.remote.read_text(encoding="utf-8")).get("posted", [])
         return [body for _, _, body in self.forge_io.posted if "[decision:" in body]
 
     def answer(self, kind="approve"):
@@ -636,3 +643,31 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.check_decision("return", ROOT)
         self.assertNotIn("直接合併", self.decisions()[0])
+
+    def serve_review(self, finding):
+        self.review_report(finding)
+        self.serve(self.forge_io.records[-1]["body"])
+        self.remote = self.root / "remote.json"
+        self.prepare({"kind": "return", "items": [1]})
+
+    def test_forge_return_before_restart(self):
+        self.serve_review(ROOT)
+        rc, out, err = self.call("resolve")
+        self.assertEqual(rc, 0, out + err)
+        self.check_decision("return", ROOT)
+        self.assertIn("PR #12 @ " + "a" * 40, self.decisions()[0])
+
+    def test_truncated_selection(self):
+        self.review_report("缺少案例" * 2000 + "尾端")
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        data = json.loads(raw)
+        self.assertTrue(data["truncated"])
+        self.assertIn("1. ", data["question"])
+        self.assertNotIn("尾端", data["question"])
+        self.prepare({"kind": "return", "items": [1]})
+        rc, out, err = self.call("resolve")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("coordinator", out + err)
+        self.assertEqual(len(self.models), 2)
+        self.assertFalse(self.decisions() or self.leads)
