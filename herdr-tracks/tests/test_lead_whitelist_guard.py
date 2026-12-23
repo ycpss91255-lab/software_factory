@@ -25,7 +25,8 @@ class LeadWhitelistGuard(unittest.TestCase):
         io.comment = comment or (lambda issue, body: "https://example.test/c/1")
         wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none",
                      blockers=["standards-r1 要求以真實路徑取代內部 mock"])
-        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        first = dict(wrong, blockers=["測試前提缺少暫存目錄"])
+        drive = chain_drive(builder=[ok(first), ok(wrong), ok(GOOD_BUILD)])
         runner, drive, _ = make(str(root), drive=drive, resolved=CHAIN, io=io, **extra)
         shell = runner.sh
 
@@ -39,12 +40,14 @@ class LeadWhitelistGuard(unittest.TestCase):
         else:
             real_change(self, runner, scenario)
         result = runner.verify(7)
+        self.writers = sum("test-writer" in name for name in names(drive))
         return result, names(drive).count("i7-codex-builder")
 
-    def assert_continues(self, **kw):
+    def assert_continues(self, writers=4, **kw):
         result, builds = self.run_lead(**kw)
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(builds, 3)
+        self.assertEqual(self.writers, writers)
 
     def assert_escalates(self, **kw):
         result, builds = self.run_lead(**kw)
@@ -89,7 +92,8 @@ class LeadWhitelistGuard(unittest.TestCase):
 
     def test_replay_must_cover_current_worktree(self):
         self.assert_continues()
-        for scenario in ("branch", "dirty", "unpaired", "failing"):
+        self.assert_continues(writers=6, scenario="dirty")
+        for scenario in ("branch", "unpaired", "failing"):
             with self.subTest(scenario=scenario):
                 self.assert_escalates(scenario=scenario)
 

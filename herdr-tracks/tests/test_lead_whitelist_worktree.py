@@ -24,7 +24,8 @@ class WorktreeBypass(unittest.TestCase):
         io.comment = lambda issue, body: comments.append(body) or "https://example.test/c/1"
         wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["內部 mock"],
                      needs_decision="none")
-        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        first = dict(wrong, blockers=["測試前提缺少暫存目錄"])
+        drive = chain_drive(builder=[ok(first), ok(wrong), ok(GOOD_BUILD)])
         runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=io)
         reports = real_change(self, runner, "valid")
         root = Path(runner.wt_path)
@@ -37,8 +38,10 @@ class WorktreeBypass(unittest.TestCase):
             for argv in (["add", "-A"], ["commit", "-q", "-m", message]):
                 subprocess.run(["git", *IDENT, *argv], cwd=root, check=True, capture_output=True)
         result = runner.verify(7)
-        self.assertEqual(len(reports), 1)
-        return result, [body for body in comments if "[decision:lead-" in body]
+        allowed = [report["allowed"] for report in reports]
+        self.assertTrue(allowed)
+        self.assertEqual(allowed, [False] * len(allowed) if edit else [True])
+        return result, [body for body in comments if "[decision:lead-" in body and "strengthen_tests" in body]
 
     def test_real_worktree_bypasses_escalate_without_record(self):
         result, records = self.run_lead(None)
