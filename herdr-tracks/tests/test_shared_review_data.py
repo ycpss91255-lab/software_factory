@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+import unittest
+
+import _paths
+import lead_run
+from test_lead_run import GOOD_BODY
+from test_red_by_tester_gates import G, R, green, red, snap
+from test_two_stage_review import two_stage
+
+
+class SharedReviewTest(unittest.TestCase):
+    def setUp(self):
+        s = self.s = two_stage()
+        self.head = G
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=self.head,
+                                         head_ref=s.r.branch)
+        s.io.snap = dict(snap([red(), green("bld")]), head_sha=G,
+                         body=GOOD_BODY.replace("無行為變更", f"| {R} | {G} |"))
+        self.events = []
+        self.failed = None
+        self.status = "success"
+        s.io.gh = self.forge
+        self.shell = s.r.sh
+        s.r.sh = self.command
+        s.drive.after_start = self.start
+
+    def forge(self, *args):
+        if any("/statuses" in arg for arg in args):
+            return json.dumps([[dict(context="full-suite", state=self.status, creator={"login": "fin-acct"},
+                                     description="test --all (exit 0) tests=1")]])
+        return "[]"
+
+    def command(self, argv, **kw):
+        if "--replay" in argv:
+            kind = "replay"
+        elif "--changed" in argv or "unittest" in argv:
+            kind = "related"
+        elif any(str(a).endswith("full_suite.py") for a in argv):
+            kind = "suite"
+        elif "diff" in argv:
+            return 0, " src_context_before\n-old_value\n+new_value\n src_context_after\n"
+        else:
+            return self.shell(argv, **kw)
+        self.events.append(kind)
+        if self.failed == kind:
+            return 1, "FAILED unique_check_error"
+        return 0, f"{kind} OK tests=1"
+
+    def start(self, name):
+        if "review-" in name or "tester" in name:
+            self.events.append(name)
+
+    def tasks(self):
+        return [items[0] for name, items in self.s.drive.tasks.items()
+                if "review-" in name or "tester" in name]
+
+    def packet(self):
+        tasks = self.tasks()
+        self.assertTrue(tasks)
+        files = [p for p in Path(self.s.box).rglob("*") if p.is_file()
+                 and all(str(p) in task for task in tasks) and self.head.encode() in p.read_bytes()]
+        self.assertEqual(len(files), 1, "各角色應引用同一份含完整 head 的審查資料")
+        return files[0]
+
+    def test_shared_round_evidence(self):
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        data = self.packet().read_text()
+        for item in ("做 demo", "demo 可用", R, G, "實作新行為", "src_context_before",
+                     "old_value", "new_value", "src_context_after", "replay OK", "related OK"):
+            self.assertIn(item, data)
+        self.assertRegex(data, "格式|lint")
+        self.assertRegex(data, "提交檢查|commit_lint")
+        for task in self.tasks():
+            self.assertRegex(task, r"(懷疑|質疑|有疑)[^。\n]*重跑[^。\n]*(原因|理由)")
