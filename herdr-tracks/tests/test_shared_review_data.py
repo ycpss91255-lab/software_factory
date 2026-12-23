@@ -192,6 +192,10 @@ class SharedReviewTest(unittest.TestCase):
     def test_replay_failed_pair_with_passing_summary_stops_dispatch(self):
         self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "：不通過\n"))
 
+    def test_replay_for_other_head_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(
+            lambda out: out.replace(f"目標提交：{self.head}", f"目標提交：{'d' * 40}"))
+
     def test_replay_with_withdrawn_pair_still_dispatches(self):
         def withdrawn(argv, **kw):
             rc, out = self.command(argv, **kw)
