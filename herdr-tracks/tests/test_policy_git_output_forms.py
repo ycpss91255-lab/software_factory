@@ -41,6 +41,11 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check('git log --grep=$"fix" HEAD', DENY)
         self.check("git log --grep=$'fix' HEAD", DENY)
 
+    def test_single_quoted_output_path(self):
+        for option in ("'--output={}'", "--output '{}'"):
+            self.check("git log " + option.format("/w/ws/.box/a{b}"), ALLOW)
+            self.check("git log " + option.format("/w/ws/other/a{b}"), DENY)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
