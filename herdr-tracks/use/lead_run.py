@@ -650,21 +650,32 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        previous = None
-        previous_action = None
-        waited = 0
+        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
+        saved = pending.get(name, {})
+        if saved.get("task") != digest:
+            saved = {}
+        previous = saved.get("prompt")
+        previous_action = saved.get("action")
+        waited = saved.get("waited", 0)
+
+        def save_wait(identity, action, seconds):
+            pending[name] = dict(task=digest, prompt=identity, action=action, waited=seconds)
+            round_restart.update_state(self.box, self.n, prompt_waits=pending)
+
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
+            prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
                 raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
             if prompt is None:
                 code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
-            elif prompt == previous:
+            elif prompt_id == previous:
                 code = "approval_stuck" if previous_action == "approved" else "denied_stuck"
             elif kind not in approvals.APPROVE_KEY:
                 code = "unsupported_prompt"
@@ -673,14 +684,15 @@ class Runner:
                 try:
                     result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
                                               name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
-                                              resolve=self.autonomous)
+                                              resolve=self.autonomous,
+                                              before_send=lambda action: save_wait(prompt_id, action, 0))
                 except (OSError, ValueError, RuntimeError):
                     code = "approval_error"
                 else:
                     if result["action"] == "escalate":
                         raise PolicyEscalation(f"{name}：$ {result['target']}（{result['basis']}）")
                     if result["action"] in ("approved", "rejected"):
-                        previous, previous_action, waited = prompt, result["action"], 0
+                        previous, previous_action, waited = prompt_id, result["action"], 0
                         continue
                     code = "prompt_changed"
             if not self.autonomous:
@@ -688,12 +700,17 @@ class Runner:
             if code in ("unknown", "approval_stuck", "denied_stuck", "prompt_changed") and waited < UNRECOGNISED_GRACE_S:
                 time.sleep(1)
                 waited += 1
+                save_wait(previous, previous_action, waited)
                 continue
             cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
             if code != "unknown" and self._judgment(name, cause, category=code):
                 continue
             raise Waiting("blocked", cause)
         if rc != 3:
+            released = rc == 0 or (rc == 5 and data.get("agent_status") in ("working", "idle", "done"))
+            if name in pending and released:
+                del pending[name]
+                round_restart.update_state(self.box, self.n, prompt_waits=pending)
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
@@ -709,7 +726,6 @@ class Runner:
                         stream.write(json.dumps(record) + "\n")
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
-            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             if path.is_file() and hasattr(self.io, "worker_record"):
                 pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
