@@ -1639,11 +1639,11 @@ class Runner:
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
             return
-        if strikes >= 2 and not (why != state.get("writer_feedback") and "測試前提" in why
+        previous = state.get("writer_feedback") or ""
+        if strikes >= 2 and not (round_restart.cause_key(why) != round_restart.cause_key(previous) and "測試前提" in why
                                  and self._local_decision("測試前提", why, [why])):
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
-            previous = state.get("writer_feedback")
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
                        + lead.root_cause_report(why) + context,
@@ -1704,8 +1704,8 @@ class Runner:
         ):
             return False
         state = round_restart.read_state(self.box, self.n)
-        used = state.get("local_causes", [])
-        keys = sorted({"".join(reason.split()).casefold() for reason in reasons})
+        used = [round_restart.cause_key(reason) for reason in state.get("local_causes", [])]
+        keys = sorted({round_restart.cause_key(reason) for reason in reasons})
         if not all(keys) or set(keys).intersection(used):
             return False
         body = (f"結論：由 lead 退回處理，完成後重新驗收。\n\n類別：{category}\n"

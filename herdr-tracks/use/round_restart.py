@@ -328,6 +328,14 @@ def round_record(state, rnd):
 _TARGET_KEYS = ("pr", "head", "patch_id", "decision")
 
 
+def cause_key(reason):
+    return "".join(reason.split()).casefold().rstrip("。.!！?？,，;；")
+
+
+def _problem_key(problem):
+    return (*problem[:-1], cause_key(problem[-1]))
+
+
 def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
@@ -337,7 +345,8 @@ def repeated_problems(state, rnd, previous_review=None):
         if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
             continue
         if (previous.get("fix") or {}).get("done"):
-            common = [p for p in problems if p in previous.get("problems", [])
+            earlier = {_problem_key(p) for p in previous.get("problems", [])}
+            common = [p for p in problems if _problem_key(p) in earlier
                       and (len(p) == 2 or number == previous_review)]
             if common:
                 return common
