@@ -32,7 +32,7 @@ def returned(*fixes, reasons=("defect",)):
 
 class BaseReturnRoundsTest(unittest.TestCase):
     def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
-                 behind=(2, 0, 0), rewrite=None, suite_exits=None, remote=None):
+                 behind=(2, 0, 0), rewrite=None, suite_exits=None, remote=None, advance_after_pass=False):
         local = list(behind)
         s = two_stage(final=finals)
         if spec:
@@ -111,6 +111,10 @@ class BaseReturnRoundsTest(unittest.TestCase):
             lead.run_issue(7, io, max_failures=limit)
             return io
 
+        if advance_after_pass:
+            self.assertEqual(runner.verify(7)["review"], "pass")
+            step, builds = 1, 2
+            s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
         if interrupted:
             with self.assertRaises(lead_run.Waiting):
                 run()
@@ -164,6 +168,16 @@ class BaseReturnRoundsTest(unittest.TestCase):
         reviews = [n for n in called(s)[before:] if n.startswith(FIRST_STAGE + (FINAL,))]
         self.assertEqual(sorted(reviews[:3]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual(reviews[3:], [f"{FINAL}-r2"])
+
+    def test_minor_survives_final_only_retry_before_suite_return(self):
+        minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
+        reviews, count, merged = self.run_lead(
+            (FINAL_PASS, returned(FAILURE, reasons=["full_suite"]), FINAL_PASS),
+            spec=(finding("spec", [minor]), finding("spec")), advance_after_pass=True, behind=(0, 0, 0))
+        self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
+        self.assertEqual(reviews[3:5], [FINAL, f"{FINAL}-r2"])
+        self.assertEqual((sorted(reviews[5:-1]), reviews[-1], count, merged),
+                         (sorted(f"{name}-r3" for name in FIRST_STAGE), f"{FINAL}-r3", 1, True))
 
     def test_minor_finding_counts_full_suite_return_as_failure(self):
         minor = dict(file="a.py", issue="名稱不清楚", fix="改名", severity="minor")
