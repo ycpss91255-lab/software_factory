@@ -8,6 +8,9 @@ class DeclaredGates(checks.unittest.TestCase):
 
     def evaluate(self, commits, **extra):
         pr = snap(commits)
+        for commit in commits:
+            for file in commit["files"]:
+                file.setdefault("mode", "100755")
         pr["files"] = [file for commit in commits for file in commit["files"]]
         return pr_gates.evaluate(pr, {**CFG, "test": {"not_tests": ["script/test/"]}, **extra})
 
@@ -57,5 +60,6 @@ class DeclaredGates(checks.unittest.TestCase):
             with self.subTest(path=path):
                 merge = green(sha="d" * 40, subject="Merge branch 'agent'", files=(), body="")
                 merge.update(parents=[G, "f" * 40], remerge_paths=[path], remerge_blobs={path: "b" * 40})
+                merge["remerge_modes"] = {path: "100755"}
                 res = self.evaluate([red(), green(), merge])
                 self.assertEqual(status(res, "builder_no_red_test_change"), expected)
