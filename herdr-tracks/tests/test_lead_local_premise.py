@@ -96,6 +96,24 @@ class LocalPremiseTest(unittest.TestCase):
         result, reason = self.by_builder()
         self.assert_adjusted_by_writer(result, reason, 3)
 
+    def by_reviewer(self, weaken=False):
+        reason = "只調整測試前提，改用實際加法，斷言不變"
+        first, *rest = SPEC_FAIL["checks"]
+        reviews = (ok(finding("spec", checks=[dict(first, reason="缺少空值檢查"), *rest])),
+                   ok(finding("spec", [problem(reason, role="test_writer")])))
+        return self.start([ok(GOOD_BUILD)], reviews, weaken), reason
+
+    def test_premise_adjustment_at_limit_continues_only_with_unchanged_assertions(self):
+        for route in (self.by_reviewer, self.by_builder):
+            with self.subTest(route=route.__name__):
+                result, reason = route()
+                self.assert_adjusted_by_writer(result, reason, 3)
+                result, reason = route(weaken=True)
+                self.assertTrue(self.adjusted)
+                self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+                self.assertIn("needs-coordinator", self.io.held)
+                self.assertEqual(names(self.drive).count(BUILDER), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
