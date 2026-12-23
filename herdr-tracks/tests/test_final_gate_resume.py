@@ -132,6 +132,27 @@ class ResumeQueueTest(unittest.TestCase):
         self.assertEqual(events[-1], "merge", result)
         self.assertEqual(code, 0, result)
 
+    def test_pass_merges_without_new_final_after_predecessor_returns(self):
+        seed, before = self.launch("seed")
+        self.assertEqual(self.receive(before), "before-merge")
+        seed.kill()
+        seed.join(5)
+        _, first = queue.QueueTest.start(self, 8, "return")
+        self.assertEqual(self.receive(first), "final")
+        _, second = self.launch("same")
+        self.assertEqual(self.receive(second), "resume")
+        if second.poll(2):
+            self.fail(f"前一個 PR 尚未退回就收到 {second.recv()}")
+        first.send("continue")
+        self.assertEqual(self.receive(first), "builder")
+        event = self.receive(second)
+        self.assertEqual(event, ("compare", False))
+        while event == ("compare", False):
+            event = self.receive(second)
+        code, result, events = event
+        self.assertEqual([e for e in events if e != "compare"], ["merge"], result)
+        self.assertEqual(code, 0, result)
+
     def test_pass_same_head_waits(self):
         self.check_wait("same")
 
