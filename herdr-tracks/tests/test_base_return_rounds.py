@@ -344,6 +344,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
         self.assertEqual((reviews[3:], count, merged), ([f"{FINAL}-r3"], 0, True))
 
+    def test_suite_failure_during_final_verified_on_current_head(self):
+        first = returned(FAILURE, reasons=["full_suite"])
+        reviews, count, merged = self.run_lead((first, FINAL_PASS), final_status="failure", behind=(0, 0))
+        self.assertEqual(reviews[3], FINAL)
+        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_consecutive_behind_base_reaches_third_final_without_failure(self):
         behind = returned(ISSUE_825, reasons=["behind_base"])
         reviews, count, merged = self.run_lead((behind, behind, FINAL_PASS), behind=(2, 1, 0), limit=1)
