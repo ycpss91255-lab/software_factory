@@ -82,6 +82,19 @@ class AgentTempTest(unittest.TestCase):
         with self.subTest("沒有名稱與工作區變數"):
             self.check_hook("rm probe_tmp.py", "deny")
 
+    def test_other_temp_directories_denied(self):
+        later = self.temp.with_name(NAME + "-r2")
+        foreign = self.box / "tmp/70" / NAME
+        for directory in (later, foreign):
+            directory.mkdir(parents=True)
+            (directory / "data").touch()
+        link = self.temp / "escape"
+        link.symlink_to(later, target_is_directory=True)
+        for command in (f"rm -rf {later}", f"rm {self.temp}/../{later.name}/data", f"rm -rf {link}/",
+                        f"rm -rf {foreign}", f"rm -rf {self.temp.parent}"):
+            with self.subTest(command=command):
+                self.check_hook(command, "deny")
+
     def test_move_untracked_only(self):
         cli = APP / "use/move_temp.py"
         target = self.temp / self.probe.name
