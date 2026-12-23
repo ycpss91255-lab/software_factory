@@ -144,6 +144,13 @@ class LocalDecisionTest(unittest.TestCase):
         self.assert_escalated(result)
         self.assertEqual(redone, [True])
 
+    def test_format_redo_records_its_category_and_basis(self):
+        result, _ = self.run_format()
+        records = [b for b in self.io.issue_comments(7) if "[decision:lead-" in b]
+        self.assertEqual(len(records), 1, result)
+        self.assertRegex(records[0], r"類別：\S")
+        self.assertRegex(records[0], r"依據：\S")
+
     def test_persistent_busy_pane_escalates_after_bounded_retries_with_its_state(self):
         self.drive.on("review-standards", BUSY)
         result = self.run_issue()
