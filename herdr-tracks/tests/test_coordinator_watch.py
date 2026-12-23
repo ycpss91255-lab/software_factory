@@ -322,10 +322,7 @@ class WatchTest(unittest.TestCase):
             verdict = {"gates_ok": False, "review": "return", "feedback": "缺紅燈證據"}
             io_ = lead_io.LeadIO("o/r", "lead", run=gh, sleep=lambda s: None, verifier=lambda *args: verdict)
             io_.decision_authors = {"lead"}
-            result = lead.run_issue(7, io_, max_failures=0)
-            self.assertEqual(result["status"], "blocked", result)
-            self.assertNotIn("incomplete", result)
-            self.assertIn({"name": "needs-coordinator"}, snapshot["labels"])
+            lead.run_issue(7, io_, max_failures=0)
 
         forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
         rerun()

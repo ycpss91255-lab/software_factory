@@ -2,7 +2,7 @@ import json
 
 import _paths  # noqa: F401
 from init_helpers import fake_gh_login
-from test_expand import Env, issue
+from test_expand import Env, host, issue
 
 
 def setUpModule():
@@ -101,9 +101,13 @@ class PauseTest(Env):
         from unittest.mock import patch
         from test_coordinator_stop_hook import coordinator_stop
 
+        sample = host("local", self.CAP, local=True, cpu_busy_pct=10, mem_available_pct=60)
+
         def stop():
             event = json.dumps({"hook_event_name": "Stop", "session_name": "coord-main"})
-            with patch("coordinator._default_gh", return_value=self.gh), patch("expand.capacity", self.resources):
+            with patch("coordinator._default_gh", return_value=self.gh), patch(
+                "resources.collect", return_value={"hosts": [sample]}
+            ):
                 code, out, err = coordinator_stop.decide(event, ["--state", self.state])
             self.assertEqual((code, err), (0, ""))
             return json.loads(out)["reason"] if out else ""
