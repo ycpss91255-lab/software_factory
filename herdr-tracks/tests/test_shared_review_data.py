@@ -144,6 +144,14 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("tests/demo.bats", data)
         self.assertRegex(data, r"執行器|test\.command|runner")
 
+    def test_runner_disconnect_holds_review_without_builder_return(self):
+        calls = self.related_files(["tests/test_a.py"], response=(255, "Connection reset by peer"))
+        with self.assertRaises((lead_run.Waiting, lead_run.DriveFailed)):
+            self.s.r.verify(7)
+        self.assertTrue(calls)
+        self.assertNotIn("related", self.events)
+        self.assertEqual(self.tasks(), [])
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
