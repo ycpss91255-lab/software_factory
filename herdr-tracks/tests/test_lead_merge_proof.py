@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import unittest
 
@@ -149,3 +150,28 @@ class LeadMergeProofTest(unittest.TestCase):
         result = runner.verify(7)
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(len(self.writers()), 1, result)
+
+    def test_writer_restoring_lost_tests_hands_over_to_the_builder_before_confirming(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm, restored = self.dispatch, []
+
+        def restore_first(argv):
+            if "test-writer" in val(argv, "--name") and not restored:
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                restored.append(self.h.commit("tw-acct", "test(x): red — 補回遺漏的測試（#7）"))
+                return 0, json.dumps(ok(dict(WROTE, red_commits=restored))[1])
+            reply = confirm(argv)
+            if "builder" in val(argv, "--name") and len(restored) == 1:
+                self.h.put("a = 8\n", "src/a.py")
+                restored.append(self.h.commit("bld-acct", "fix(x): 補回行為（#7）", f"Red: {restored[0]}"))
+            return reply
+
+        self.dispatch = restore_first
+        result = self.settle(self.resumed())
+        order = names(self.drive)
+        self.assertIn("test-writer", order[0])
+        self.assertEqual(order[1], "i7-codex-builder", result)
+        self.assertIn("test-writer", "".join(order[2:]), result)
+        self.assertNotIn("blocker", result)
+        self.h.check(("pass",))
