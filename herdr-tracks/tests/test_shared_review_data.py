@@ -754,9 +754,9 @@ class SharedReviewTest(unittest.TestCase):
 
     def test_format_and_commit_checks_are_in_evidence(self):
         self.assertEqual(self.s.r.verify(7)["review"], "pass")
-        data = self.packet().read_text()
-        self.assertRegex(data, "格式檢查|no_comment_lint|no_functional_comments")
-        self.assertRegex(data, "提交檢查|commit_lint|commit_messages")
+        gates = json.loads(self.packet().read_text())["gates"]
+        for name, expected in (("no_functional_comments", "skip"), ("commit_messages", "pass")):
+            self.assertEqual([g["status"] for g in gates if g["name"] == name], [expected], name)
 
     def test_tasks_allow_reruns_only_for_doubted_results(self):
         self.assertEqual(self.s.r.verify(7)["review"], "pass")
