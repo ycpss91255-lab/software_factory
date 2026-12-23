@@ -6,6 +6,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_io  # noqa: E402
@@ -304,7 +305,7 @@ def _run_issue(issue, io, max_failures):
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
-    return _escalate(issue, io, act["escalation"])
+    return _escalate(issue, io, act["escalation"], review_items=res.get("review_items"))
 
 
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
@@ -432,11 +433,47 @@ def _keep_original(issue, io, original, error):
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
 
-def _escalate(issue, io, escalation, *, url=None):
+def _review_blockers(items, escalation):
+    url = escalation["url"]
+
+    def problems(text):
+        return (lead_io.item_errors(f"{text}（{url}）", "blockers", url)
+                + report.validate_escalation(dict(escalation, question=text)))
+
+    def public_line(value):
+        line = " ".join(herdr_drive.redact(value).splitlines())
+        for name, pattern in report.PRIVACY.items():
+            line = pattern.sub(f"〈已遮蔽{name}〉", line)
+        return line
+
+    blockers = []
+    for source, text in _redacted(items, public_line):
+        if evidence.GUESS.search(text):
+            text = "（轉述，未驗證）" + text
+        item = f"{text}（{url}）"
+        errors = problems(text)
+        if errors:
+            location = evidence.FILE_LINE.search(text)
+            if location and location[0] not in source and not problems(location[0]):
+                source += " " + location[0]
+            if problems(source):
+                source = "審查來源已遮蔽"
+            item = f"{source} 未通過格式檢查：{'；'.join(dict.fromkeys(errors))}（{url}）"
+        blockers.append(item)
+    return blockers
+
+
+def _escalate(issue, io, escalation, *, url=None, review_items=None):
     incomplete = []
     url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
     e = _redacted(original)
+    blockers = []
+    if review_items:
+        _keep_original(issue, io, dict(original, review_items=review_items), "逐項檢查審查發現")
+        blockers = _review_blockers(review_items, e)
+        e["question"] = e["question"].partition("\n\n")[0] + "\n\n" + root_cause_report(
+            "\n" + "\n".join("- " + item for item in blockers))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
     try:
@@ -450,7 +487,7 @@ def _escalate(issue, io, escalation, *, url=None):
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
     prose = f"結論：{nxt}（{url}）\n\n{prose}"
-    block = _block(issue, "blocked", None, "", [], [f"{question}（{url}）"], nxt, thash)
+    block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
     if not _already(io, "has_comment", False, issue, thash):
         curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
     else:
