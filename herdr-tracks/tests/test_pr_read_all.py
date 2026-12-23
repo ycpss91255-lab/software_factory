@@ -91,6 +91,13 @@ class Pull:
         return next(g for g in lead_run.pr_gates.evaluate(snapshot) if g["name"] == name)
 
 
+def check_report(case, report, key, read, total, head):
+    case.assertIn(key, report)
+    case.assertRegex(report, rf"已讀\s*{read}(?!\d).*?(?:/|總數|共)\s*{total}(?!\d)")
+    case.assertRegex(report, rf"(?:差額?|缺少?)\s*{abs(total - read)}(?!\d)")
+    case.assertIn(head[:7], report)
+
+
 class CompletePull(unittest.TestCase):
     def test_refactor_changes_test_on_second_page(self):
         pr = Pull(1)
@@ -160,7 +167,9 @@ class IncompletePull(unittest.TestCase):
     def test_changed_head_with_equal_counts(self):
         pr = Pull()
         pr.head = "b" * 40
-        self.assertRegex(self.stopped(pr), r"(?i)head|末筆|最後|版本")
+        report = self.stopped(pr)
+        self.assertRegex(report, r"(?i)head|末筆|最後|版本")
+        check_report(self, report, "commits", 106, 106, pr.head)
 
     def test_page_failure(self):
         for key in ("commits", "files"):

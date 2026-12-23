@@ -49,4 +49,6 @@ class SmallPull(unittest.TestCase):
     def test_small_head_mismatch(self):
         pr = small()
         pr.head = "b" * 40
-        self.assertRegex(stopped(self, pr), r"(?i)head|末筆|最後|版本")
+        report = stopped(self, pr)
+        self.assertRegex(report, r"(?i)head|末筆|最後|版本")
+        base.check_report(self, report, "commits", 3, 3, pr.head)
