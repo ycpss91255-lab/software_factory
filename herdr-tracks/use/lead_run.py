@@ -43,6 +43,7 @@ import approvals  # noqa: E402
 from agent_temp import issue_dir
 import usage  # noqa: E402
 from file_runner import configured_command, file_command  # noqa: E402
+from path_rules import configured_paths, is_test_path  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
@@ -535,10 +536,6 @@ _SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_K
 def stderr_tail(err, n=STDERR_TAIL_LINES):
     lines = [ln for ln in (err or "").strip().splitlines() if ln.strip()][-n:]
     return _SECRET_KV.sub(r"\1\2<REDACTED>", herdr_drive.redact("\n".join(lines)))
-
-
-def _zero_cases(output):
-    return bool(re.search(r"^Ran 0 tests? in |^1\.\.0\s*$|\btests=0\b|^no tests ran\b", output, re.M))
 
 
 def _default_sh(argv, timeout=300, *, cwd=None):
@@ -2211,9 +2208,10 @@ class Runner:
     def _related_commands(self, paths):
         try:
             runner = configured_command(self.config)
+            cfg = configured_paths(self.config)
             for name in paths.split("\0") if "\0" in paths else paths.splitlines():
                 path = Path(name)
-                if not (path.match("test_*.py") or path.match("*_test.py") or path.suffix == ".bats"):
+                if not is_test_path(name, cfg, refactor=True):
                     continue
                 if runner:
                     yield "related", file_command(runner, self.wt_path, name)
@@ -2229,9 +2227,9 @@ class Runner:
         for attempt in range(2):
             try:
                 rc, out = self.sh(cmd, timeout=1800, cwd=self.wt_path)
-                if rc not in (124, 126, 127, 255) and rc >= 0:
+                if rc in (0, 1, 2, 5):
                     return rc, out
-                reason = f"exit {rc} {stderr_tail(out)}"
+                reason = f"exit {rc}"
             except (OSError, subprocess.TimeoutExpired) as exc:
                 reason = str(exc)
             if attempt:
@@ -2244,14 +2242,15 @@ class Runner:
         ran_related = False
         checks = data["checks"]
         for index, (kind, cmd) in enumerate(commands):
+            reuse = cached or index < len(checks)
             if kind == "unavailable":
                 record = dict(kind=kind, path=cmd, output="未執行：未設定 test.command 執行器")
-                if not cached:
+                if not reuse:
                     checks.append(record)
                 elif index >= len(checks) or checks[index] != record:
                     raise DriveFailed("既有資料與未執行的測試檔不符")
                 continue
-            if cached:
+            if reuse:
                 if index >= len(checks):
                     raise DriveFailed("既有審查資料缺少檢查結果")
                 check = checks[index]
@@ -2260,10 +2259,18 @@ class Runner:
                         or type(rc) is not int or not isinstance(out, str)):
                     raise DriveFailed("既有審查資料的指令或結果不符")
             else:
-                rc, out = self._run_related(cmd) if kind == "related" else self.sh(cmd, timeout=1800)
+                if kind == "related":
+                    try:
+                        rc, out = self._run_related(cmd)
+                    except DriveFailed:
+                        self._save_packet(data, f"related_prefix_{index}")
+                        raise
+                else:
+                    rc, out = self.sh(cmd, timeout=1800)
                 checks.append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
             if kind == "related":
-                if rc in (0, 5) and _zero_cases(out):
+                if rc == 5:
+                    checks[index]["status"] = "沒有執行案例"
                     empty_files.append(cmd[-1])
                     continue
                 ran_related = True
@@ -2288,6 +2295,11 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         stages = round_restart.round_record(state, rnd).get("stages", {})
         digest = stages.get("suite_digest") or stages.get("review_digest")
+        completed = bool(digest)
+        if not completed:
+            prefixes = [int(key.split("_")[-1]) for key in stages if re.fullmatch(r"related_prefix_\d+", key)]
+            if prefixes:
+                digest = stages[f"related_prefix_{max(prefixes)}"]
         previous = round_restart.round_record(state, rnd - 1)
         prior = previous.get("head")
         if digest:
@@ -2312,11 +2324,11 @@ class Runner:
         if pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red():
             commands.append(("replay", self._replay_command()))
         commands.append(("paths", git + ["--name-only", "--diff-filter=ACMR", "-z", target]))
-        failure = self._review_checks(data, commands, bool(digest))
+        failure = self._review_checks(data, commands, completed)
         if not failure and snap.get("diff") and not data["checks"][0]["output"].strip():
             raise DriveFailed("缺少 PR 差異")
         self._check_review_head(head)
-        if not digest:
+        if not completed:
             if failure:
                 data["failure"] = failure
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", failure)
