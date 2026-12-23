@@ -270,6 +270,33 @@ class SharedReviewTest(unittest.TestCase):
         for kind in ("replay", "related"):
             self.assertEqual(self.events.count(kind), 1, self.events)
 
+    def test_push_during_suite_cannot_start_final_on_old_head(self):
+        updated = "d" * 40
+
+        def push(argv, **kw):
+            result = self.command(argv, **kw)
+            if any(str(a).endswith("full_suite.py") for a in argv) and self.head == G:
+                self.head = updated
+                self.s.io.snap["body"] = self.s.io.snap["body"].replace(G, updated)
+                self.s.io.snap.update(head_sha=updated, commits=[red(), green("bld", sha=updated)])
+            return result
+
+        self.s.r.sh = push
+        for _ in range(3):
+            try:
+                result = self.s.r.verify(7)
+                break
+            except lead_run.Waiting:
+                continue
+        else:
+            self.fail("推送後未能以新 head 完成審查")
+        self.assertEqual(self.head, updated, "啟動最後把關前未執行完整測試")
+        self.assertEqual(result["review"], "pass", result)
+        finals = [t for name, items in self.s.drive.tasks.items() if "review-final" in name for t in items]
+        self.assertEqual(len(finals), 1)
+        self.assertIn(updated, finals[0])
+        self.assertEqual(self.events.count("suite"), 2)
+
     def test_failed_suite_returns_without_final(self):
         self.failed, self.status = "suite", "failure"
         result = self.s.r.verify(7)
