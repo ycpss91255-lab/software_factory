@@ -124,6 +124,7 @@ echo probe_ok=1
         p = subprocess.run([sys.executable, "-I", HOOK, "--state", str(self.root / "state.json")],
                            input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.hook_stderr = p.stderr
         return p.stdout, self.calls.read_text().splitlines()
 
     def assert_blocked(self, out):
@@ -236,6 +237,12 @@ echo probe_ok=1
                     self.assertEqual(json.loads(out)["decision"], "block")
                 else:
                     self.assertEqual(out, "")
+
+    def test_null_message_preserves_expand(self):
+        out, _ = self.discuss(("user", "", {"message": None}))
+        self.assertTrue(self.hook_stderr.strip())
+        self.assert_blocked(out)
+        self.assertIn("expand", json.loads(out)["reason"])
 
     def test_ready_issue_and_unrecorded_request_are_reported_together(self):
         ask = ("user", "請把匯出功能排到第一優先")
