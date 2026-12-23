@@ -293,6 +293,24 @@ class SharedReviewTest(unittest.TestCase):
         for kind in ("replay", "related"):
             self.assertEqual(self.events.count(kind), 1, self.events)
 
+    def test_dead_suite_left_pending_is_rerun_or_escalated(self):
+        self.status = "pending"
+        stopped = False
+        for _ in range(4):
+            try:
+                result = self.s.r.verify(7)
+            except lead_run.Waiting as waiting:
+                stopped = waiting.reason != "running"
+            else:
+                self.assertNotEqual(result.get("review"), "pass")
+                stopped = True
+            if stopped:
+                break
+            self.restart()
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+        self.assertTrue(stopped or self.events.count("suite") > 1,
+                        f"完整測試行程已不在，續跑四次仍只等待：{self.events}")
+
     def test_push_during_suite_cannot_start_final_on_old_head(self):
         updated = "d" * 40
 
