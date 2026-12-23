@@ -16,6 +16,7 @@ import bounded_run  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
 import report  # noqa: E402
+import resources  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
@@ -180,19 +181,19 @@ class LeadIO:
             self._env = env
         return self._env
 
-    def _reset_delay(self, env):
-        try:
-            query = "query={rateLimit{remaining resetAt}}"
-            _, out = self._run(["gh", "api", "graphql", "-f", query], {"GH_TOKEN": env["GH_TOKEN"]})
-            quota = _parse_json(out, "rateLimit")["data"]["rateLimit"]
-            if quota["remaining"] == 0 and isinstance(quota["resetAt"], str):
-                reset = datetime.fromisoformat(quota["resetAt"].replace("Z", "+00:00"))
-                return max(0, reset.timestamp() - time.time() + 1)
-        except (GhError, ValueError, KeyError, TypeError, OverflowError, OSError):
-            pass
-        return 0
+    def _quota_reset(self, env):
+        def fetch(cmd):
+            try:
+                return self._run(cmd, {"GH_TOKEN": env["GH_TOKEN"]})[1]
+            except GhError:
+                return None
 
-    def _run_gh(self, cmd, env, **kw):
+        quota = resources.read_quota(fetch)
+        if quota["remaining"] == 0:
+            return datetime.fromisoformat(quota["reset_at"].replace("Z", "+00:00")).timestamp()
+        return None
+
+    def _run_gh(self, cmd, env, role="lead", **kw):
         deadline = self._clock() + RATE_LIMIT_TIMEOUT
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             rc, out = self._run(cmd, env, **kw)
@@ -213,12 +214,20 @@ class LeadIO:
                 raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
-            if retry:
+            header = re.search(r"\bX-RateLimit-Reset:\s*(\d{1,12})\b", out, re.I)
+            reset = int(header[1]) if header else None
+            if not header and not retry:
+                reset = self._quota_reset(env)
+            if reset is not None:
+                delay = max(0, reset - time.time())
+            elif retry:
                 delay = max(1, int(retry[1]))
             else:
-                delay = self._reset_delay(env) or 60 * 2 ** attempt
+                delay = 60 * 2 ** attempt
             if self._clock() + delay > deadline:
                 break
+            until = reset if reset is not None else time.time() + delay
+            print(f"{role} 等待 GitHub 額度恢復，預計重試時間 {int(until)}", file=sys.stderr, flush=True)
             self._sleep(delay)
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
@@ -233,7 +242,8 @@ class LeadIO:
             token = self._auth_env()["GH_TOKEN"]
         if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
             self.invalidate_issue(args[2])
-        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
+        role = getattr(self, "account_roles", {}).get(author, "交接角色") if author else "lead"
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, role=role, **kw)
         if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
             self._env = None
             raise AccountError("GitHub 帳號憑證失效（HTTP 401）")

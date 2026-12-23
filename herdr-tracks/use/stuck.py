@@ -132,6 +132,10 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
             text = herdr_drive.redact(herdr_drive.strip_input_box(text or ""))
             agents[name] = {"role": role_of(name), "hash": screen_hash(text, lines),
                             "approval": approvals.parse_prompt(text) is not None}
+            if agents[name]["role"] == "lead":
+                waits = re.findall(r"等待 GitHub 額度恢復，預計重試時間 (\d{1,12})\b", text)
+                if waits:
+                    agents[name]["quota_until"] = int(waits[-1])
     return {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}
 
 

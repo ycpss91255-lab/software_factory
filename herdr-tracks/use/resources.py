@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from datetime import datetime
 
 DEFAULT_PER_JOB_CORES = 2
 DEFAULT_PER_JOB_MEM_MB = 4096
@@ -183,6 +184,27 @@ def probe_host(host, per_job, run=_run, timeout=DEFAULT_SSH_TIMEOUT):
     return out
 
 
+def read_quota(fetch):
+    buckets = {}
+    for _ in range(6):
+        try:
+            raw = fetch(["gh", "api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"])
+            rate = json.loads(raw)["data"]["rateLimit"]
+            remaining, reset = rate["remaining"], rate["resetAt"]
+            if type(remaining) is not int or remaining < 0 or not isinstance(reset, str):
+                continue
+            instant = datetime.fromisoformat(reset.replace("Z", "+00:00"))
+            if instant.tzinfo is None:
+                continue
+            buckets[instant] = min((remaining, reset), buckets.get(instant, (remaining, reset)))
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, OverflowError):
+            continue
+    if not buckets:
+        return {"remaining": None, "reset_at": None, "error": "quota_unavailable"}
+    remaining, reset = min(buckets.values())
+    return {"remaining": remaining, "reset_at": reset, "error": None}
+
+
 def _api_quota(lead):
     unavailable = {"remaining": None, "reset_at": None, "error": "quota_unavailable"}
     try:
@@ -191,16 +213,14 @@ def _api_quota(lead):
         if auth.returncode or not auth.stdout.strip():
             return unavailable
         env = {**os.environ, "GH_TOKEN": auth.stdout.strip()}
-        query = "query={rateLimit{remaining resetAt}}"
-        result = subprocess.run(["gh", "api", "graphql", "-f", query], env=env,
-                                capture_output=True, text=True, timeout=10)
-        rate = json.loads(result.stdout)["data"]["rateLimit"]
-        remaining, reset = rate["remaining"], rate["resetAt"]
-        if type(remaining) is not int or remaining < 0 or not isinstance(reset, str) or not reset:
-            return unavailable
-        return {"remaining": remaining, "reset_at": reset, "error": None}
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+    except (OSError, subprocess.TimeoutExpired):
         return unavailable
+
+    def fetch(cmd):
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
+        return result.stdout
+
+    return read_quota(fetch)
 
 
 def collect(cfg, run=_run, per_job_cores=None, per_job_mem_mb=None, ssh_timeout=None, local_only=False):

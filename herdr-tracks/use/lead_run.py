@@ -2289,6 +2289,7 @@ class Runner:
                 os.remove(out)
 
     def bind(self, io):
+        io.account_roles = {user: role for role, user in self.acct.items()}
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
