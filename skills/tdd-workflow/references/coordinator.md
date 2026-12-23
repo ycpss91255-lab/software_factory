@@ -119,7 +119,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws
 - `watch --issue`：`herdr agent wait` 後刷新該 issue：有 forge 讀取器時走「狀態隨 forge 更新」；沒有讀取器時把 agent 狀態更新進表（herdr 的 `working` 才算心跳），wait 失敗（agent 已結束或不存在）時同樣改走刷新（#187）。
 - `report`：已移除（#371）。lead 不回傳 coordinator，任何回報行一律以結束碼 1 拒絕、不動狀態表、不關閉；狀態與整組關閉改由 `status --refresh` 依 forge 判定。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘上報標籤為「需要決定」，三者都整組保留。
 - `status`：印出狀態表；加 `--refresh` 時先對每個尚未完成的 issue 從 forge 刷新（見「狀態隨 forge 更新」），forge 判定完成的整組關閉；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- `status` 與 `watch --issue` 在狀態變更時輸出一次通知。`watch --all --stuck` 則在需要處理時提醒，同一上報只提醒一次，持續卡住時每 5 分鐘重報。通知只印在該指令的輸出，不推送到別處。
+- `status` 與 `watch --issue` 在狀態變更時輸出一次通知。若上報狀態相同但留言連結更新，也會通知一次。`watch --all --stuck` 則在需要處理時提醒，同一上報只提醒一次，持續卡住時每 5 分鐘重報。通知只印在該指令的輸出，不推送到別處。
 - `coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言、PR 狀態與 lookup 用的 issue 清單；`decide` 的決策留言經 `LeadIO` 寫入），測試以掃描確保。
 
 ## 以副作用判斷卡住（#309）
