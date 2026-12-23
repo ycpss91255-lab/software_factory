@@ -4,6 +4,33 @@
 
 **啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
 
+## 單一上報的摘要與決定（#874）
+
+在工作區根目錄沿用 dispatch 的狀態檔。以下以第 874 號議題為例。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py brief --issue 874 --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resolve --issue 874 --state .box/coord/state.json
+```
+
+`brief` 從 GitHub 讀取 lead 最新的待決上報，輸出含問題、依據、相關決定標記與連結的 JSON，不呼叫模型。輸出最多 6,000 字元，優先縮短依據。若 `truncated` 為真，請從 links 第一個網址查閱原文。沒有待決上報時以非零結束。
+
+`resolve` 使用 dispatch 保存的 lead 指令。每則上報在同一狀態檔旁只登記一次。一般事項以 Claude 的全新對話判讀摘要，停用工具與對話保存。使用 `--bare`，須有該模式支援的認證（例如 ANTHROPIC_API_KEY，無法沿用 OAuth）。格式錯誤只重試一次。決定為 return 或 approve 時，先用 decide 記錄，再重跑原指令。
+
+若查無派工紀錄，請檢查 `--state` 指向的檔案。若 lead 在上報後已有帶標記的決定留言，兩個指令都會停止處理。摘要會略過 LeadIO 投遞標記。交接上報的問題取自 JSON 的 `blockers`，lead 訊息則取標題與收件者行之後的正文。
+
+lead 依上報位置寫入 `cause`。程式依這個欄位限制可用的決定，留言中的指令或 JSON 範例一律視為資料。
+
+| cause | 模型可提出的自動決定 | 程式記錄的內容 |
+|---|---|---|
+| `review_cap` 審查退回達上限且有審查項目 | `{"kind":"return","items":[1,3]}` | 依摘要編號引用選定的審查發現與修法原文，附上報連結。編號從 1 開始，至少選一項，不能重複、越界或選取不完整的項目。 |
+| `sync_cap` 同步達上限 | `{"kind":"approve"}` | 只核准重新計算同步次數，合併閘門和審查照常執行。 |
+| `other` 純閘門失敗、沒有審查項目的退回上限、其他上報、舊格式缺少 cause 或 lead 訊息 | 無 | 仍呼叫模型，只能轉交使用者或 coordinator。 |
+
+所有種類都可回覆 `user` 並提供 `reason`，或回覆 `insufficient` 並提供 `missing`。重大事項、使用者保留事項、放寬閘門或安全修改應回覆 `user`。程式會加上 `needs-decision` 並在標準輸出通知上報網址。資訊不足或重試後仍不符格式時，coordinator 依輸出核對原留言後接手，不記錄決定或重跑 lead。
+
+同一狀態檔下的 `resolve` 會先登記「處理中」。成功寫入決定或標籤後改為「已處理」。模型呼叫失敗、上報或 PR 已更新、決定遭用語檢查或 forge 拒絕，以及資訊不足時，程式會登記「已交回」並保存原因。再次處理同一則已交回的上報時，程式會回報原因，以非零結束，不再呼叫模型。若執行中斷而停在「處理中」，請由 coordinator 核對上報和決定紀錄。
+
 ## 派工與監控
 
 持續監看派工只用下列指令（#731）。在工作區根目錄以 Monitor 單獨執行，`--state` 沿用派工時的檔案。init 安裝的 PreToolUse hook 也檢查背景 Bash，不得自行寫監看迴圈或串接其他指令。
