@@ -226,7 +226,7 @@ def _run_issue(issue, io, max_failures):
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
-        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
+        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
@@ -314,7 +314,7 @@ def _run_issue(issue, io, max_failures):
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=()):
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
     _hook(io, "begin_close", None, outcome, pr)
     stop = outcome != "merged"
     incomplete = []
@@ -346,6 +346,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if details:
         return _escalate(issue, io, {"kind": "unrecoverable", "question":
             f"PR #{pr} 已合併，但收尾未完成（{'；'.join(details)}），未回報完成；排除後重跑同一個指令，只補做收尾，不會再合併"})
+    if resumed and not incomplete:
+        _hook(io, "clear_escalation", None, "ready-for-human")
     url = None
     if not reported:
         if outcome == "merged":

@@ -725,8 +725,11 @@ class Runner:
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             error = data.get("error") or ""
-            if rc == 4 and retries < 2 and (data.get("code") == "agent_pane_busy"
-                                           or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
+            if rc == 4 and (data.get("code") == "agent_pane_busy"
+                            or "agent_pane_busy" in error or "交派後 agent 沒有開始動作" in error):
+                if retries == 2:
+                    round_restart.update_state(self.box, self.n, stalled_worker=name)
+                    break
                 retries += 1
                 time.sleep(retries)
                 continue
@@ -772,6 +775,9 @@ class Runner:
             pending_screen = screen_key(scr)
         if rc != 3:
             self._screen_seen(name, None)
+        if rc in (0, 5) and round_restart.read_state(self.box, self.n).get("stalled_worker") == name:
+            if "needs-coordinator" in self.clear_escalation("needs-coordinator"):
+                round_restart.update_state(self.box, self.n, remove=("stalled_worker",))
         if rc == 0:
             result = data["result"]
             session_id = data.get("session_id")
@@ -1057,7 +1063,7 @@ class Runner:
             return []
         return self.clear_escalation()
 
-    def clear_escalation(self):
+    def clear_escalation(self, label=None):
         removed = []
         try:
             held = list(self.io.labels(self.n))
@@ -1065,6 +1071,8 @@ class Runner:
             print(f"警告：讀不到 #{self.n} 的標籤，未移除上報標籤：{type(e).__name__}", file=sys.stderr)
             return removed
         for name in held:
+            if label and name != label:
+                continue
             if name in report.ESCALATION_LABELS or name in report.LEGACY_LABELS:
                 try:
                     self.io.remove_label(self.n, name)
@@ -2356,8 +2364,6 @@ class Runner:
                        for r in self._comment_records() if r.get("author") == self.io.gh_user}
             if not set(state["local_records"]) <= records:
                 return "無法核對 lead 在 issue 留下的決定與依據"
-        if hasattr(self.io, "labels"):
-            self.clear_escalation()
         if self.two_stage():
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
@@ -2960,6 +2966,7 @@ class Runner:
         io.remember_return = self.remember_return
         io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
+        io.clear_escalation = self.clear_escalation
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
