@@ -404,6 +404,34 @@ class Digest(unittest.TestCase):
     def test_resolve_delivered_retry_report(self):
         self.check_routine_return(self.delivered_retry_report())
 
+    def check_coordinator_fallback(self, body):
+        self.forge_io.records[-1]["body"] = body
+        self.prepare({"kind": "insufficient", "missing": "缺少重現步驟"})
+        _, out, err = self.call("resolve")
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
+
+    def test_resolve_free_form_review_limit(self):
+        import lead
+        from test_lead import BAD, FakeIO as LeadIO
+
+        finding = f"1. [blocker] 空清單會讓摘要漏掉上報連結（{RELATED}）"
+        source = LeadIO([dict(BAD, feedback=finding)] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        self.check_coordinator_fallback(source.comments[-1])
+
+    def test_resolve_base_conflict_limit(self):
+        import lead
+        import lead_io
+        from test_lead import OK, FakeIO as LeadIO
+        from unittest.mock import Mock
+
+        source = LeadIO([dict(OK)] * 3)
+        source.merge = Mock(side_effect=lead_io.MergeConflictError(12, "agent", "文件衝突"))
+        lead.run_issue(7, source, max_failures=2)
+        self.check_coordinator_fallback(source.comments[-1])
+
     def test_resolve_lead_retry_limit(self):
         import lead
         from test_lead import BAD, FakeIO as LeadIO
