@@ -9,7 +9,7 @@ class InvalidHoldTest(HoldScenario):
             with self.subTest(kind=kind):
                 self.reach_hold()
                 text = "請再修一次。"
-                body = decisions.forwarded_comment("coordinator", text, "2026-12-20")
+                body = decisions.forwarded_comment("coordinator", text, "2026-12-20", "https://example.org/issues/7")
                 if kind:
                     body = body.replace(text, f"{text}\n類型：{kind}")
                 self.io.comment(7, body)

@@ -1,0 +1,412 @@
+import json
+from pathlib import Path
+import unittest
+
+import _paths
+import lead_run
+import test_merge_proof_snapshot as history
+from test_lead_run import FakeIO, GOOD_BODY, GOOD_BUILD, make, ok
+from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment
+from test_red_by_tester_chain import CHAIN, DECISION, WROTE, chain_drive, names, val
+
+
+class LeadMergeProofTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.h = history.MergeProofSnapshotTest()
+        self.addCleanup(self.h.doCleanups)
+        self.h.setUp()
+        self.paths = [history.PATH, history.OTHER]
+        self.drive = chain_drive()
+        self.drive.on("test-writer", ok(dict(WROTE, red_commits=[])))
+        self.merged = None
+
+    def snapshot(self, pr):
+        snap = lead_run.fetch_snapshot(self.h, "o/r", pr, str(self.h.repo))
+        return dict(snap, body=self.pr_body)
+
+    pr_body = GOOD_BODY
+
+    def runner(self, io=None):
+        io = io or FakeIO()
+        io.pr_snapshot = self.snapshot
+        runner, _, _ = make(self.tmp, drive=self.dispatch, resolved=CHAIN, io=io)
+        wt = Path(runner.wt_path)
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if not wt.exists():
+            wt.symlink_to(self.h.repo, target_is_directory=True)
+        self.h.git("update-ref", "refs/remotes/origin/agent", "agent")
+        return runner
+
+    def dispatch(self, argv):
+        reply = self.drive(argv)
+        name = val(argv, "--name")
+        task = self.drive.tasks[name][-1]
+        if "test-writer" in name and self.merged:
+            self.assertEqual(val(argv, "--gh-user"), "tw-acct")
+            self.assertIn("premise", task)
+            lines = [line.strip() for line in task.splitlines() if line.strip().startswith("Merge-Proof: ")]
+            expected = [f"Merge-Proof: {self.merged} {self.h.blob(self.merged, p)} {p}" for p in self.paths]
+            self.assertCountEqual(lines, expected)
+            self.h.put("\n".join(lines), "tests/proof.txt")
+            self.h.commit("tw-acct", "test(x): premise — 確認合併（#7）", "原因：核對雙方測試", "\n".join(lines))
+        return reply
+
+    def test_builder_merge_returns_to_same_writer_before_review(self):
+        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=self.paths)
+        self.drive.on("builder", ok(conflict), ok(GOOD_BUILD))
+        normal = self.dispatch
+
+        def resolve(argv):
+            reply = normal(argv)
+            if len(self.drive.calls) == 1:
+                self.h.start_merge()
+            elif len(self.drive.calls) == 2:
+                self.h.put("a = 5\n", *self.paths)
+            elif len(self.drive.calls) == 3:
+                self.merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+            return reply
+
+        self.dispatch = resolve
+        runner = self.runner()
+        runner.sync_base(7, "合併 origin/agent")
+        result = runner.verify(7)
+        order = names(self.drive)
+        self.assertIn("test-writer", order[1])
+        self.assertEqual(order[:4], ["i7-codex-builder", order[1], "i7-codex-builder", order[1]], result)
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_resume_routes_missing_proof_to_writer_without_counting_fix(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.h.confirm((self.merged, self.h.blob(self.merged, history.PATH), history.PATH))
+        self.paths = [history.OTHER]
+        head = self.h.git("rev-parse", "HEAD")
+        io = ResumeIOForRunner(dict(OPEN, headRefOid=head),
+                               [_comment(dict(_block("builder", "fix"), head_sha=self.merged))])
+        runner = self.runner(io)
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        result = runner.verify(7)
+        if result.get("review") == "return":
+            runner.fix(7, result["feedback"])
+            result = runner.verify(7)
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.h.check(("pass",))
+        self.assertEqual(sum("test-writer" in n for n in names(self.drive)), 1)
+
+    def resumed(self):
+        head = self.h.git("rev-parse", "HEAD")
+        runner = self.runner(ResumeIOForRunner(dict(OPEN, headRefOid=head),
+                                               [_comment(dict(_block("builder", "fix"), head_sha=head))]))
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        return runner
+
+    def settle(self, runner):
+        result = runner.verify(7)
+        if result.get("review") == "return":
+            runner.fix(7, result["feedback"])
+            result = runner.verify(7)
+        return result
+
+    def writers(self):
+        return [n for n in names(self.drive) if "test-writer" in n]
+
+    def test_later_conflicting_merge_is_confirmed_again_by_the_writer(self):
+        first = self.h.merge("a = 5\n")
+        self.h.confirm(*[(first, self.h.blob(first, p), p) for p in self.paths])
+        self.h.check(("pass",))
+        self.h.advance_base("a = 6\n")
+        self.merged = self.h.merge("a = 7\n")
+        result = self.settle(self.resumed())
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(len(self.writers()), 1, result)
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_builder_confirmation_still_sends_every_file_to_the_writer(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.h.confirm(*[(self.merged, self.h.blob(self.merged, p), p) for p in self.paths], who="bld-acct")
+        self.h.check(("fail",))
+        result = self.settle(self.resumed())
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(len(self.writers()), 1, result)
+        self.h.check(("pass",))
+
+    def merge_cleanly(self, path):
+        self.h.git("checkout", "agent")
+        self.h.put("b = 1\n", path)
+        self.h.commit("base-acct", "base")
+        self.h.git("checkout", "feature")
+        self.h.git("-c", "user.name=bld-acct", "-c", "user.email=1001+bld-acct@users.noreply.github.com",
+                   "merge", "--no-ff", "-m", "Merge branch 'agent' into feature", "agent")
+
+    def test_merges_without_test_conflicts_add_no_writer_work(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.merge_cleanly("tests/test_c.py")
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(result.get("review"), "pass", result)
+        self.merge_cleanly("tests/test_d.py")
+        result = runner.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.writers()), 1, result)
+
+    def test_writer_restoring_lost_tests_hands_over_to_the_builder_before_confirming(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm, restored = self.dispatch, []
+
+        def restore_first(argv):
+            if "test-writer" in val(argv, "--name") and not restored:
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                restored.append(self.h.commit("tw-acct", "test(x): red — 補回遺漏的測試（#7）"))
+                return 0, json.dumps(ok(dict(WROTE, red_commits=restored))[1])
+            reply = confirm(argv)
+            if "builder" in val(argv, "--name") and len(restored) == 1:
+                self.h.put("a = 8\n", "src/a.py")
+                restored.append(self.h.commit("bld-acct", "fix(x): 補回行為（#7）", f"Red: {restored[0]}"))
+            return reply
+
+        self.dispatch = restore_first
+        result = self.settle(self.resumed())
+        order = names(self.drive)
+        self.assertIn("test-writer", order[0])
+        self.assertEqual(order[1], "i7-codex-builder", result)
+        self.assertIn("test-writer", "".join(order[2:]), result)
+        self.assertNotIn("blocker", result)
+        self.h.check(("pass",))
+
+    def cache_results(self):
+        dispatch, done = self.dispatch, {}
+
+        def cached(argv):
+            name = val(argv, "--name")
+            key = (Path(val(argv, "--task-file")).read_text(),
+                   json.loads(Path(val(argv, "--schema-file")).read_text()))
+            if name in done and done[name][0] == key:
+                return 0, json.dumps(dict(done[name][1], cached=True))
+            code, raw = dispatch(argv)
+            if code == 0:
+                done[name] = key, json.loads(raw)
+            return code, raw
+
+        self.dispatch = cached
+
+    def test_restore_then_confirm_does_not_reuse_cached_red(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def restore(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）",
+                                    "指令：\n  python3 -m unittest discover -s tests",
+                                    "失敗輸出摘要：\n  FAIL: test_restored",
+                                    "為何因預期原因失敗：\n  尚未補回行為", "對應 seam：x")
+                return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+            if "builder" in val(argv, "--name") and self.pr_body == GOOD_BODY:
+                red = self.h.git("rev-parse", "HEAD")
+                self.h.put("a = 8\n", "src/a.py")
+                green = self.h.commit(val(argv, "--gh-user"), "fix(x): 補回行為（#7）",
+                                      "指令：\n  python3 -m unittest discover -s tests",
+                                      "通過輸出：\n  OK", f"Red: {red}")
+                self.pr_body = GOOD_BODY.replace("無行為變更", f"| 紅燈 | 綠燈 |\n|---|---|\n| {red} | {green} |")
+            return confirm(argv)
+
+        self.dispatch = restore
+        self.cache_results()
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertIn("builder", names(self.drive)[1])
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+
+    def test_confirmation_is_pushed_to_the_pr_before_review(self):
+        self.check_push()
+
+    def test_reuse_blocked_confirmation_until_head_changes(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def interrupted(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                blocked = dict(WROTE, status="blocked_real", blockers=["核對中斷"], red_commits=[])
+                return 0, json.dumps(ok(blocked)[1])
+            return confirm(argv)
+
+        self.dispatch = interrupted
+        self.cache_results()
+        first = self.resumed().verify(7)
+        self.assertIn("核對中斷", first.get("blocker", ""), first)
+        self.assertEqual(self.h.git("rev-parse", "HEAD"), self.merged)
+        self.h.check(("fail",))
+        same = self.resumed().verify(7)
+        self.assertEqual(len(self.writers()), 1, same)
+        self.assertIn("核對中斷", same.get("blocker", ""), same)
+        self.h.check(("fail",))
+        self.h.put("a = 9\n", "tests/test_added.py")
+        self.h.commit("tw-acct", "test(x): premise — 更新案例（#7）", "原因：調整測試前提")
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
+
+    def test_interruption_without_result_dispatches_the_writer_again(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+        broken = [(5, {"status": "running", "agent_status": "idle"}),
+                  (4, {"status": "failed", "error": "agent 已不存在"})]
+
+        def interrupted(argv):
+            if "test-writer" in val(argv, "--name") and broken:
+                self.drive(argv)
+                code, data = broken.pop(0)
+                return code, json.dumps(data)
+            return confirm(argv)
+
+        self.dispatch = interrupted
+        self.cache_results()
+        with self.assertRaises(lead_run.Waiting):
+            self.resumed().verify(7)
+        stopped = self.resumed().verify(7)
+        self.assertIn("agent 已不存在", stopped.get("blocker", ""), stopped)
+        self.assertEqual(self.h.git("rev-parse", "HEAD"), self.merged)
+        self.assertEqual(names(self.drive), self.writers())
+        self.h.check(("fail",))
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 3, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
+
+    def test_new_decision_after_writer_blocked_reaches_the_writer(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def blocked_first(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                blocked = dict(WROTE, status="blocked_real", blockers=["雙方斷言互斥"], red_commits=[])
+                return 0, json.dumps(ok(blocked)[1])
+            return confirm(argv)
+
+        self.dispatch = blocked_first
+        self.cache_results()
+        first = self.resumed().verify(7)
+        self.assertIn("雙方斷言互斥", first.get("blocker", ""), first)
+        runner = self.resumed()
+        runner.io.issue_comment_records = lambda issue: [{"author": "lead-acct", "body": DECISION}]
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertIn("補經 verify CLI 的正向案例", self.drive.tasks[self.writers()[1]][-1])
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
+
+    def check_missing_path(self, target):
+        self.h.start_merge()
+        self.h.put("a = 5\n", history.OTHER)
+        self.h.git("rm", "-f", history.PATH)
+        if target:
+            self.h.put("a = 2\n", target)
+        merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+        present = [history.OTHER] + ([target] if target else [])
+        self.h.confirm(*[(merged, self.h.blob(merged, p), p) for p in present])
+        self.h.check(("fail",))
+        blocked = dict(WROTE, status="blocked_real", blockers=["原路徑缺檔，無法核對"], red_commits=[])
+        self.drive.on("test-writer", ok(blocked))
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertEqual(runner.fix_rounds(), 0, result)
+        self.assertEqual(len(self.writers()), 1, result)
+        self.assertEqual(names(self.drive), self.writers())
+        task = self.drive.tasks[self.writers()[0]][0]
+        self.assertIn(merged, task)
+        self.assertIn(history.PATH, task, "任務缺少原路徑")
+        self.assertIn("補回", task)
+        self.assertIn("原路徑缺檔", result.get("blocker", ""), result)
+        self.h.check(("fail",))
+
+    def test_missing_path_and_unconfirmed_file_share_the_first_writer_task(self):
+        self.h.start_merge()
+        self.h.put("a = 5\n", history.OTHER)
+        self.h.git("rm", "-f", history.PATH)
+        merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+        blocked = dict(WROTE, status="blocked_real", blockers=["原路徑缺檔，無法核對"], red_commits=[])
+        self.drive.on("test-writer", ok(blocked))
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertEqual(names(self.drive), self.writers())
+        self.assertEqual(len(self.writers()), 1, result)
+        task = self.drive.tasks[self.writers()[0]][0]
+        self.assertIn(f"Merge-Proof: {merged} {self.h.blob(merged, history.OTHER)} {history.OTHER}", task)
+        self.assertIn(history.PATH, task, "任務缺少原路徑")
+        self.assertIn("原路徑缺檔", result.get("blocker", ""), result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("fail",))
+
+    def test_deleted_test_routes_to_writer(self):
+        self.check_missing_path(None)
+
+    def test_renamed_test_routes_to_writer(self):
+        self.check_missing_path("tests/test_moved.py")
+
+    def test_partial_confirmation_requires_a_second_push(self):
+        self.check_push(partial=True)
+
+    def check_push(self, partial=False):
+        self.merged = self.h.merge("a = 5\n")
+        pushed, reviewed = [self.merged], []
+        local, reply_to = self.snapshot, self.dispatch
+
+        def remote(pr):
+            snap = local(pr)
+            shas = [c["sha"] for c in snap["commits"]]
+            return dict(snap, head_sha=pushed[-1], commits=snap["commits"][:shas.index(pushed[-1]) + 1])
+
+        def dispatch(argv):
+            if partial and "test-writer" in val(argv, "--name") and not self.writers():
+                reply = self.drive(argv)
+                path = self.paths.pop(0)
+                self.h.confirm((self.merged, self.h.blob(self.merged, path), path))
+                return reply
+            reply = reply_to(argv)
+            if "builder" in val(argv, "--name"):
+                pushed.append(self.h.git("rev-parse", "HEAD"))
+            elif "review" in val(argv, "--name"):
+                reviewed.append(pushed[-1])
+            return reply
+
+        self.snapshot, self.dispatch = remote, dispatch
+        if partial:
+            self.cache_results()
+        runner = self.resumed()
+        run = runner.sh
+
+        def sh(argv, timeout=None):
+            if any(str(a).endswith("push_branch.py") for a in argv):
+                pushed.append(self.h.git("rev-parse", "HEAD"))
+            return run(argv, timeout=timeout)
+
+        runner.sh = sh
+        result = self.settle(runner)
+        self.assertIn("test-writer", names(self.drive)[0])
+        if partial:
+            self.assertEqual(len(self.writers()), 2, result)
+            self.assertEqual(len(set(pushed)), 3, result)
+            self.assertEqual(runner.fix_rounds(), 0)
+        else:
+            self.assertEqual(len(self.writers()), 1, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(set(reviewed), {self.h.git("rev-parse", "HEAD")})
+        self.assertNotEqual(reviewed[0], self.merged)
