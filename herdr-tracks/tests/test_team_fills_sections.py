@@ -59,6 +59,12 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
         self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
 
+    def test_criteria_rejects_tilde_marker_and_spaced_bracket(self):
+        for criteria in ("- A ~~~", "- A\n  ~~~\n  x\n  ~~~", "-  [標籤] A"):
+            with self.subTest(criteria=criteria):
+                body = GOOD_ISSUE.replace("- [ ] demo 可用", criteria)
+                self.assert_supplement_stopped(body, r"- (?!\[)")
+
     def test_checklist_keeps_spacing_after_marker(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
         result, drive, io = verify(body, "", branch="feat")
