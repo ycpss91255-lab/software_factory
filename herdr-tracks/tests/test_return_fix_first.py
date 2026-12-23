@@ -58,6 +58,7 @@ class ReturnFixFirstTest(unittest.TestCase):
         runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN,
                             patch_id_fn=lambda: self.io.head)
         runner.config = str(Path(self.tmp, "cfg.toml"))
+        Path(runner.config).touch()
         runner.bind(self.io)
         return lead.run_issue(7, self.io, max_failures=3 if complete_review else 1)
 
@@ -392,6 +393,7 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN,
                             patch_id_fn=lambda: patch_id or self.io.head)
         runner.config = str(Path(self.tmp, "cfg.toml"))
+        Path(runner.config).touch()
         runner.bind(self.io)
         self.assertEqual(lead.run_issue(7, self.io, max_failures=3)["status"], "blocked")
         return drive.tasks

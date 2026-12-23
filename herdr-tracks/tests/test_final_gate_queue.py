@@ -28,6 +28,7 @@ class Forge(FakeRun):
         self.merged = False
         self.head = "a" * 40
         self.reviewed = None
+        self.suited = None
 
     def advance(self):
         self.behind = max(0, self.behind - 1)
@@ -70,7 +71,7 @@ class Forge(FakeRun):
         if any("/statuses" in a for a in cmd):
             row = dict(context="full-suite", sha=self.head, state="success",
                        creator=dict(login="fin-acct"), description="test --all (exit 0) tests=42")
-            return 0, json.dumps([[row]] if self.reviewed == self.head else [[]])
+            return 0, json.dumps([[row]] if self.head in (self.reviewed, self.suited) else [[]])
         if op == ["pr", "merge"]:
             if getattr(self, "completed", None):
                 self.observe("merging")
@@ -127,14 +128,19 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
     drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
     drive.on("review-final", ok(verdict))
 
+    def record_suite(args):
+        if forge.suited == forge.head:
+            return
+        forge.suited = forge.head
+        if isinstance(forge, GitForge):
+            forge.dispatched.append((val(args, "--head"), git(val(args, "--worktree"), "rev-parse", "HEAD")))
+        forge.events.append("suite-" + forge.head[0])
+
     def dispatch(argv):
         name = val(argv, "--name")
         task = Path(val(argv, "--task-file")).read_text()
         if "full_suite.py --pr" in task:
-            if isinstance(forge, GitForge):
-                args = shlex.split(task.split("full_suite.py --pr", 1)[1].splitlines()[0])
-                forge.dispatched.append((val(args, "--head"), git(val(args, "--worktree"), "rev-parse", "HEAD")))
-            forge.events.append("suite-" + forge.head[0])
+            record_suite(shlex.split(task.split("full_suite.py --pr", 1)[1].splitlines()[0]))
         if "review-final" in name:
             forge.reviewed = forge.head
             forge.events.append("final-" + forge.head[0])
@@ -161,6 +167,9 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
         return drive(argv)
 
     def shell(argv, **kw):
+        if any(str(arg).endswith("full_suite.py") for arg in argv):
+            record_suite(argv)
+            return 0, "test --all (exit 0) tests=42"
         if isinstance(forge, GitForge) and argv[0] == "git":
             proc = subprocess.run(argv, cwd=forge.wt if forge.wt.exists() else ws, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, **kw)

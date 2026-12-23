@@ -13,12 +13,24 @@ import lead_run
 HEAD = "a" * 40
 GH = """#!/usr/bin/env python3
 import json
+import os
 from pathlib import Path
 import sys
 
 args = sys.argv[1:]
 head = "a" * 40
 log = Path(__file__).with_name("statuses.json")
+fixture = log.with_name("account.json")
+login = "tst"
+if fixture.exists():
+    head, login = json.loads(fixture.read_text())
+    if args == ["auth", "token", "--user", "fin-acct"]:
+        if not login:
+            sys.exit(1)
+        print("fixture-final")
+        sys.exit(0)
+    if os.environ.get("GH_TOKEN") != "fixture-final":
+        sys.exit("unexpected credential")
 rows = json.loads(log.read_text())
 if args[:3] == ["pr", "view", "12"]:
     print(json.dumps(dict(url="https://github.com/o/r/pull/12", state="OPEN", headRefOid=head)))
@@ -30,10 +42,10 @@ elif args[:2] == ["api", "repos/o/r/commits/" + head]:
 elif args[:3] == ["pr", "diff", "12"]:
     pass
 elif args[:2] == ["api", "user"]:
-    print("tst")
+    print(login)
 elif "repos/o/r/statuses/" + head in args and "POST" in args:
     fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
-    rows.insert(0, dict(fields, creator={"login": "tst"}))
+    rows.insert(0, dict(fields, creator={"login": login}))
     log.write_text(json.dumps(rows))
 elif any(arg.split("?")[0] == "repos/o/r/commits/" + head + "/statuses" for arg in args):
     print(json.dumps([rows] if "--slurp" in args else rows))

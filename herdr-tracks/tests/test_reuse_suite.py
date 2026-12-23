@@ -4,7 +4,7 @@ import unittest
 import _paths
 import lead
 import lead_run
-from test_lead_run import make
+from test_lead_run import make, ok
 from test_review_handoff_gate import GOOD, cmt
 from test_stale_verdict import HEAD_A, HEAD_B
 from test_two_stage_review import FINAL_PASS, LeadIO, TWO, called, two_stage
@@ -110,18 +110,29 @@ class ReuseSuiteTest(unittest.TestCase):
                         prose=f"## {round_id} 最後把關"))
                 task = s.drive.tasks[name][-1]
                 self.assertTrue(any("full_suite.py" in line and f"--head {head}" in line for line in task.splitlines()))
-                failed = head == HEAD_A and any(
-                    (item["issue"] if isinstance(item, dict) else item) == FAILURE for item in fixes)
-                rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
-                                  state="failure" if failed else "success",
-                                  description=f"test --all (exit {int(failed)}) tests=1")
+                record()
 
+        def record():
+            failed = head == HEAD_A and any(
+                (item["issue"] if isinstance(item, dict) else item) == FAILURE for item in fixes)
+            rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
+                              state="failure" if failed else "success",
+                              description=f"test --all (exit {int(failed)}) tests=1")
+            return int(failed), rows[head]["description"]
+
+        def command(argv, **kw):
+            if any(str(arg).endswith("full_suite.py") for arg in argv):
+                return record()
+            return shell(argv, **kw)
+
+        shell, runner.sh = runner.sh, command
         s.io.gh = statuses
         s.drive.after_start = start
         result = runner.verify(7)
         self.assertEqual(result["review"], "return" if fixes else "pass", result)
         self.assertIn(HEAD_A, rows)
         head = HEAD_B
+        s.drive.on("review-final", ok(FINAL_PASS))
         s.io.snap = dict(s.io.snap, head_sha=head)
         before = len(called(s))
         io = LeadIO([])

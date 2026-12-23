@@ -6,8 +6,9 @@ import tomllib
 from red_message import bats_failure_names
 
 
-def configured_command():
-    config = os.environ.get("HERDR_TRACKS_CONFIG")
+def configured_command(config=None):
+    if config is None:
+        config = os.environ.get("HERDR_TRACKS_CONFIG")
     if config is None:
         return None
     with open(config, "rb") as stream:

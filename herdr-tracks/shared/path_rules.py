@@ -5,8 +5,9 @@ import tomllib
 TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
 
 
-def configured_paths():
-    config = os.environ.get("HERDR_TRACKS_CONFIG")
+def configured_paths(config=None):
+    if config is None:
+        config = os.environ.get("HERDR_TRACKS_CONFIG")
     if not config:
         return {}
     with open(config, "rb") as stream:

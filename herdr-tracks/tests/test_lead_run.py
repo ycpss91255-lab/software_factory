@@ -79,7 +79,16 @@ class FakeIO:
 
     def pr_snapshot(self, pr):
         self.calls.append(("snapshot", pr))
-        return self.snap
+        if "head_sha" in self.snap or not hasattr(self, "pr_binding"):
+            return self.snap
+        return dict(self.snap, head_sha=self.pr_binding(pr)["head_sha"])
+
+    def gh(self, *args):
+        if not any("/statuses" in str(arg) for arg in args):
+            raise AssertionError(args)
+        return json.dumps([[{"context": "full-suite", "state": "success", "creator": {"login": login},
+                             "description": "test --all (exit 0) tests=1"}
+                            for login in ("tst", "acc-acct", "fin-acct")]])
 
     def comment(self, issue, body):
         self.calls.append(("comment", issue))
@@ -92,6 +101,8 @@ def make(tmp, **kw):
 
     def sh(argv, timeout=None):
         cmds.append(list(argv))
+        if "--replay" in argv:
+            return 0, "紅綠重跑通過（1 組）"
         if argv[:4] == ["git", "-C", r.wt_path, "--git-dir=.git"]:
             if argv[4:] == ["status", "--porcelain"]:
                 return 0, ""

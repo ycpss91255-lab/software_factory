@@ -4,6 +4,7 @@ import _paths  # noqa: F401
 import lead_run  # noqa: E402
 import round_restart as rr  # noqa: E402
 from test_patch_verdict import pr_repo  # noqa: E402
+from test_review_handoff_gate import GOOD, cmt  # noqa: E402
 from test_round_restart_runner import Setup  # noqa: E402
 from test_stale_verdict import RUNNING  # noqa: E402
 from test_two_stage_review import FINAL_PASS, two_stage  # noqa: E402
@@ -66,6 +67,11 @@ class TwoStageMergeGuardTest(unittest.TestCase):
         state = {"head": head_a}
         s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": state["head"],
                                       "head_ref": "feat/7-demo"}
+
+        def hand_off(head):
+            s.io.snap = dict(s.io.snap, comments=[cmt(dict(GOOD, head_sha=head), author="fin-acct",
+                                                      prose="## final-r1 最後把關")])
+        hand_off(head_a)
         self.assertEqual(s.r.verify(7)["review"], "pass")
         self.assertIsNone(s.r.merge_guard(7, {"repo": "o/r", "pr": 12, "base": "agent", "head_sha": head_a}))
         bind_b = {"repo": "o/r", "pr": 12, "base": "agent", "head_sha": head_b}
@@ -73,6 +79,7 @@ class TwoStageMergeGuardTest(unittest.TestCase):
         state["head"] = head_b
         with self.assertRaises(lead_run.Waiting):
             s.r.verify(7)
+        hand_off(head_b)
         self.assertIsNotNone(s.r.merge_guard(7, bind_b))
 
 
