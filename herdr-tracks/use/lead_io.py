@@ -857,6 +857,8 @@ class LeadIO:
         try:
             comparison = json.loads(self.gh("api", path))
         except (GhError, ValueError) as exc:
+            if isinstance(exc, GhError) and transient(exc):
+                raise
             raise MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}") from exc
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
