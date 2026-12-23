@@ -504,3 +504,23 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.check_decision("approve", "同步")
         self.assertRegex(self.decisions()[0], r"重算|重新計算|重設|歸零|重置")
+
+    def test_other_gate_user(self):
+        import lead
+        from test_lead import OK, FakeIO as Source
+
+        source = Source([dict(OK)])
+        source.merge_guard = lambda issue, binding: "是否關閉 CI 必要檢查？"
+        lead.run_issue(7, source)
+        self.deliver(source)
+        self.prepare({"kind": "user", "reason": "放寬閘門"})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 1)
+        prompt = " ".join(self.models[0])
+        self.assertIn("是否關閉 CI 必要檢查？", prompt)
+        self.assertIn("other", prompt)
+        self.forge_io.add_label.assert_called_once_with(7, "needs-decision")
+        notice = out + err + str(self.forge_io.posted)
+        self.assertIn(REPORT, notice)
+        self.assertIn("needs-decision", notice)
+        self.assertFalse(self.decisions() or self.leads)
