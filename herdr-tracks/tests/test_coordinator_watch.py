@@ -129,7 +129,8 @@ class WatchTest(unittest.TestCase):
         self.quota_wait(5000)
         self.assertEqual(self.poll(100), "")
         self.assertEqual(self.poll(3700), "")
-        self.assertEqual(json.loads(Path(self.state).read_text())["rows"]["7"]["state"], "等待額度")
+        state = json.loads(Path(self.state).read_text())
+        self.assertEqual(state["rows"]["7"]["state"], "等待額度")
 
     def test_stale_quota_deadline_starts_idle_clock_at_expiry(self):
         del self.herdr.screens["i7-codex-builder"]
