@@ -83,13 +83,16 @@ def _discussion(event, repo, config):
                 continue
             content = row.get("message", {}).get("content", [])
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+            if role == "assistant":
+                kinds = {b.get("type") for b in blocks or [] if isinstance(b, dict)}
+                if "tool_use" in kinds or "text" in kinds:
+                    answered = "tool_use" not in kinds
             for block in blocks or []:
                 if not isinstance(block, dict):
                     continue
                 kind = block.get("type")
                 if role == "assistant":
                     if kind == "text":
-                        answered = True
                         if _skip_reason(block["text"]):
                             missing.clear()
                     elif kind == "tool_use" and block.get("name") == "Bash" and block.get("id"):
