@@ -28,6 +28,17 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_criteria_line_whitelist(self):
+        cases = (
+            "- A\n<!--\n- hidden --> extra", "- A `<!--`\n- middle\n- B `-->`",
+            "- <!-- 待補 -->", "- A -->", "- A <!--", "- A ```", "- A\n  ~~~",
+            "- A\n 一格", "- A\n\t續行", "  無前項\n- A", "- A\n-   ", "- [標籤] A",
+        )
+        for criteria in cases:
+            with self.subTest(criteria=criteria):
+                body = GOOD_ISSUE.replace("- [ ] demo 可用", criteria)
+                self.assert_supplement_stopped(body, r"- (?!\[)")
+
     def test_checklist_keeps_spacing_after_marker(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
         result, drive, io = verify(body, "", branch="feat")
