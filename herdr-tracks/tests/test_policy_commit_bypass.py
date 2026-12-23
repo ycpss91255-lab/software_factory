@@ -156,3 +156,16 @@ class CommitBypassTest(unittest.TestCase):
                     self.assertTrue(result.stderr.strip())
                 else:
                     self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+
+    def test_unclosed_quote_records_one_rejection(self):
+        command = "git add 'tests/test_demo.py"
+        result = self.guard("builder", command)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        audit = self.box / "approvals-7.jsonl"
+        self.assertTrue(audit.is_file(), "missing approvals-7.jsonl")
+        entries = [json.loads(line) for line in audit.read_text().splitlines()]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["action"], "rejected")
+        self.assertEqual(entries[0]["target"], command)
+        self.assertTrue(entries[0]["basis"])
+        self.assertRegex(result.stderr, r"git add\s+\S")
