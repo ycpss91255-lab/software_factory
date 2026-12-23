@@ -42,16 +42,33 @@ class UsageTest(unittest.TestCase):
         (folder / f"{sid}.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
         (folder / "empty.jsonl").touch()
 
-    def report(self, *args):
+    def report(self, *args, timeout=15):
         script = Path(__file__).resolve().parents[1] / "use/usage.py"
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
                    CODEX_HOME=str(self.home / ".codex"), CLAUDE_CONFIG_DIR=str(self.home / ".claude"))
         proc = subprocess.run([sys.executable, "-I", str(script), "--ws", str(self.ws), "--json", *args],
-                              env=env, capture_output=True, text=True, timeout=15)
+                              env=env, capture_output=True, text=True, timeout=timeout)
         self.assertEqual(proc.returncode, 0, proc.stderr.replace(str(script), "usage.py"))
         for value in (str(self.home), "private-account", "private-dialog", "fake-secret"):
             self.assertNotIn(value, proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
+
+    def test_large_unrelated_session_skips_per_line_parsing(self):
+        self.claude("inside", issue=913)
+        expected = self.report("--issue", "913", timeout=3)
+        self.assertEqual(expected["roles"]["builder"]["calls"], 1)
+        self.assertEqual(expected["total"]["tokens"], 24)
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        block = b'{"type":"assistant","sessionId":"outside","cwd":"/other","message":{"usage":{}}}\n' * 1000
+        with (folder / "outside.jsonl").open("wb") as stream:
+            for _ in range(1000):
+                stream.write(block)
+        try:
+            data = self.report("--issue", "913", timeout=3)
+        except subprocess.TimeoutExpired:
+            self.fail("加入一百萬行工作區外紀錄後，CLI 未在 3 秒內回傳彙整表")
+        self.assertEqual(data, expected)
 
     def test_coordinator_counts_only_calls_inside_workspace(self):
         folder = self.home / ".claude/projects/other"
