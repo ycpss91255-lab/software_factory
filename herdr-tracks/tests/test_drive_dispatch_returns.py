@@ -241,6 +241,12 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertIn(self.task, sent[0][3])
         self.assertEqual(code, 5, result)
 
+    def test_multiline_list_quote_allows_one_task(self):
+        code, result, sent = self.dispatch(f"文件中的提示如下：\n{HOOK_REVIEW}\n› ")
+        self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+        self.assertIn(self.task, sent[0][3])
+        self.assertEqual(code, 5, result)
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
