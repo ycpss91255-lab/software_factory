@@ -31,6 +31,9 @@ with (root / "calls").open("a") as log:
 data = json.loads((root / "remote").read_text())
 if data.get("error"):
     sys.exit(data["error"])
+if args[:2] == ["pr", "view"]:
+    print(json.dumps({"state": "OPEN"}))
+    sys.exit()
 issues = data["issues"]
 match = re.search(r"issues/(\d+)|issue view (\d+)", cmd)
 headers = "-i" in args or "--include" in args
@@ -150,3 +153,23 @@ class ConditionalWatch(unittest.TestCase):
         self.assertNotRegex(calls, r"(issue view |issues/)(9|10)\b")
         self.assertNotRegex(calls, r"issue view .*comments")
         self.assertRegex(calls, r"issues/7/comments.*since=" + OLD)
+
+    def test_full_refresh_on_missing_validator_and_page_gap(self):
+        import handoff
+        body = handoff.skeleton("report", "supervisor", 7, 12, "abcdef0", "1234567890abcdef")
+        url = self.comment(7, OLD, body)
+        del self.remote["etag"]
+        self.assertNotIn("#7 完成", self.poll())
+        first = self.calls
+        self.remote["etag"] = '"baseline"'
+        self.poll(130)
+        second = self.calls
+        self.remote.update(etag='"overflow"', link='<https://api.github.com/repos/o/r/issues?page=2>; rel="next"',
+                           page=[dict(number=n, updated_at="2026-01-03T00:00:00Z", state="open",
+                                      labels=[], comments=0) for n in range(100, 200)])
+        self.issues[7].update(state="closed", updated_at=NEW)
+        self.assertIn("#7 完成 " + url, self.poll(160))
+        for calls in (first, second, self.calls):
+            self.assertRegex("\n".join(calls), r"api .*repos/o/r/issues\?")
+            self.assertRegex("\n".join(calls), r"issue view 7 .*comments|issues/7/comments")
+            self.assertNotRegex("\n".join(calls), r"issues/7/comments.*since=")
