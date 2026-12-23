@@ -228,3 +228,11 @@ class SharedReviewTest(unittest.TestCase):
         data = self.packet().read_text()
         self.assertRegex(data, "格式檢查|no_comment_lint|no_functional_comments")
         self.assertRegex(data, "提交檢查|commit_lint|commit_messages")
+
+    def test_tasks_allow_reruns_only_for_doubted_results(self):
+        self.assertEqual(self.s.r.verify(7)["review"], "pass")
+        self.assertEqual(len(self.tasks()), 4)
+        for task in self.tasks():
+            self.assertRegex(task, r"(懷疑|質疑|有疑)[^。\n]*重跑[^。\n]*(原因|理由)")
+            self.assertNotIn("重跑每組紅綠", task)
+            self.assertNotIn("須等待腳本結束", task)
