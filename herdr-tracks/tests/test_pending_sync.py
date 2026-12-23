@@ -63,7 +63,11 @@ esac""")):
         for repo, side in ((forge.remote, "base"), (forge.wt, "feature")):
             path = repo / self.file
             path.parent.mkdir()
-            path.write_text(f"def test_{side}(tmp_path):\n    assert not (tmp_path / '{side}').exists()\n")
+            path.write_text("import unittest\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\n"
+                            f"class Sync_{side}(unittest.TestCase):\n"
+                            f"    def test_{side}(self):\n"
+                            "        with TemporaryDirectory() as tmp:\n"
+                            f"            self.assertFalse((Path(tmp) / '{side}').exists())\n")
             git(repo, "add", self.file)
             git(repo, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
                 "commit", "-m", "test(sync): red — 同步（#7）")
@@ -124,7 +128,13 @@ esac""")):
                         forge.behind = 1
             return drive(argv)
 
-        runner = lead_run.Runner(io, dispatch, lead_run._default_sh,
+        def shell(argv, **kw):
+            if any(str(arg).endswith("full_suite.py") for arg in argv):
+                forge.suited = forge.head
+                return 0, "test --all (exit 0) tests=1"
+            return lead_run._default_sh(argv, **kw)
+
+        runner = lead_run.Runner(io, dispatch, shell,
                                  lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
                                  queue.TWO, 7, "demo", io.repo, self.ws, self.ws, str(Path(self.ws, ".box")),
                                  "herdr_drive.py", "w1", base="agent", herdr_run=queue.FakeHerdr(),
