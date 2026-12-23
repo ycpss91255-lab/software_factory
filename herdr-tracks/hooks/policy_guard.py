@@ -257,12 +257,46 @@ def space_denial(command):
     return None
 
 
+def commit_denial(command, cwd, ctx):
+    for segment in _split(command):
+        words = shlex.split(segment)
+        if any(re.match(r"GIT_\w+=", word) for word in words):
+            return "禁止以環境變數改寫 Git 執行環境"
+        tokens = _canon_tokens(segment)
+        if not tokens:
+            continue
+        if os.path.basename(tokens[0]) == "git" and _git_args(tokens[1:])[:1] == ["add"]:
+            if (tokens[1] != "add" or not ctx.get("worktree")
+                    or not Path(cwd).resolve().is_relative_to(Path(ctx["worktree"]).resolve())):
+                return "git add 只能在本次工作樹執行"
+        script = tokens[0]
+        if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
+            script = next((word for word in tokens[1:] if not word.startswith("-")), "")
+        if os.path.basename(script) == "commit_tdd.py":
+            if (not ctx.get("ws") or (Path(cwd) / script).resolve()
+                    != Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use/commit_tdd.py"):
+                return "提交只能使用工作區安裝的 commit_tdd.py"
+            targets = []
+            for i, word in enumerate(tokens):
+                if word == "--worktree":
+                    targets.extend(tokens[i + 1:i + 2])
+                elif word.startswith("--worktree="):
+                    targets.append(word.split("=", 1)[1])
+            if (len(targets) != 1 or not ctx.get("worktree")
+                    or (Path(cwd) / targets[0]).resolve() != Path(ctx["worktree"]).resolve()):
+                return "commit_tdd.py 必須指定本次工作樹且只能指定一次"
+    return None
+
+
 def command_policy(command, cwd):
     from command_approval import classify_command
     role = os.environ["HERDR_TRACKS_ROLE"]
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
+    denial = commit_denial(command, cwd, ctx)
+    if denial:
+        return "reject", denial
     return classify_command(rules, role, command, ctx, cwd)[:2]
 
 
