@@ -1131,6 +1131,11 @@ def run():
             fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
+            if os.path.exists(result_path):
+                os.remove(result_path)
+            if MACHINE:
+                rb = a.remote_box.replace("/", "\\")
+                ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
             state["fixes"] += 1
             json.dump(state, open(state_path, "w"))
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")
