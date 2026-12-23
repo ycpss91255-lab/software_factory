@@ -148,3 +148,27 @@ class SharedReviewTest(unittest.TestCase):
             return
         if result.get("review") == "pass":
             self.assertTrue(seen)
+
+    def test_push_during_replay_invalidates_head(self):
+        updated = "d" * 40
+
+        def push(argv, **kw):
+            result = self.command(argv, **kw)
+            if "--replay" in argv and self.head == G:
+                self.head = updated
+                self.s.io.snap["body"] = self.s.io.snap["body"].replace(G, updated)
+                self.s.io.snap.update(head_sha=updated, commits=[red(), green("bld", sha=updated)])
+            return result
+
+        self.s.r.sh = push
+        try:
+            self.s.r.verify(7)
+        except lead_run.Waiting:
+            pass
+        self.assertEqual(self.head, updated, "派工前未進入重播")
+        if not self.tasks():
+            self.s.r.verify(7)
+        for task in self.tasks():
+            self.assertIn(updated, task)
+        self.assertIn(updated, self.packet().read_text())
+        self.assertEqual(self.events.count("replay"), 2)
