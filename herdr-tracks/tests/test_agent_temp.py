@@ -70,6 +70,18 @@ class AgentTempTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.check_hook(command, decision)
 
+    def test_agent_never_asked(self):
+        peer = self.temp.with_name("i7-claude-tester")
+        subprocess.run(["git", "init", "-q", peer / "scratch"], check=True)
+        link = self.temp / "tree"
+        link.symlink_to(self.tree, target_is_directory=True)
+        for command in (f"rm -rf {peer}/scratch", f"rm -rf {peer}", f"rm {link}/probe_tmp.py"):
+            with self.subTest(command=command):
+                self.check_hook(command, "deny")
+        del self.agent["HERDR_TRACKS_AGENT_NAME"], self.agent["HERDR_TRACKS_WS"]
+        with self.subTest("沒有名稱與工作區變數"):
+            self.check_hook("rm probe_tmp.py", "deny")
+
     def test_move_untracked_only(self):
         cli = APP / "use/move_temp.py"
         target = self.temp / self.probe.name
