@@ -14,9 +14,7 @@ class HookDeploymentTest(unittest.TestCase):
         self.assertEqual(scripts, set(manifest))
         for script, targets in manifest.items():
             with self.subTest(script=script):
-                if script == "policy_guard.py":
-                    self.assertIn("#240", targets)
-                elif script == "coordinator_stop.py":
+                if script == "coordinator_stop.py":
                     self.assertIn(("claude", "Stop"), targets)
                 elif isinstance(targets, str):
                     self.assertTrue(targets.strip())

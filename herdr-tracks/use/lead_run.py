@@ -219,6 +219,35 @@ def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
 
 
+def with_escalations(result, audit_file):
+    audit = Path(audit_file)
+    if not audit.is_file():
+        return result
+    cursor = audit.with_name(f"lead-{audit.stem}.offset")
+    saved = int(cursor.read_text()) if cursor.is_file() else 0
+    offset = saved if saved <= audit.stat().st_size else 0
+    pending = []
+    with audit.open("rb") as stream:
+        stream.seek(offset)
+        for line in stream:
+            if not line.endswith(b"\n"):
+                break
+            offset = stream.tell()
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("action") == "escalate" and entry.get("options"):
+                pending.append({key: entry.get(key) for key in ("role", "target", "basis", "options")})
+    if offset != saved:
+        with tempfile.NamedTemporaryFile("w", dir=audit.parent, delete=False) as tmp:
+            tmp.write(str(offset))
+        os.replace(tmp.name, cursor)
+    if pending:
+        return {**result, "escalations": pending}
+    return result
+
+
 def emit_result(res):
     print(json.dumps(res, ensure_ascii=False))
     line = session_line(res)
@@ -761,7 +790,13 @@ class Runner:
                 raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{scr}")
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
             try:
-                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                rules = policy.load(self.policy_file)
+                if prompt.get("command"):
+                    verdict, why, _, _ = approvals.classify_prompt(rules, self.approval_role(role), prompt, ctx, cwd)
+                    if verdict == "escalate":
+                        detail = f"{prompt['command']}：{why}。可退回改寫指令或上報權限需求。"
+                        raise Waiting("blocked", detail, self.approve_cmd(name, kind, role))
+                result = approvals.handle(rules, self.approval_role(role), kind,
                                           name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
             except (OSError, ValueError, RuntimeError):
                 break
@@ -1136,7 +1171,9 @@ class Runner:
     def commit_approval(self, role, kind):
         network = (kind == "codex" and not self.remote_roles.get(role)
                    and herdr_drive.policy_network(self.ws, self.approval_role(role), self.config))
-        return _COMMIT_APPROVAL.format(gh="" if network else "、gh")
+        if network:
+            return "git add、commit_tdd.py 與 gh 由執行前政策檢查，允許的指令直接執行。"
+        return _COMMIT_APPROVAL.format(gh="、gh")
 
     def build_task(self, feedback=None, *, new_sync=False, found=None):
         if found is None:
@@ -3320,7 +3357,7 @@ def main(argv=None, run=None, home=None):
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
                              url=f"https://github.com/{repo}/issues/{a.issue}")
-        emit_result({**res, "error": str(exc)})
+        emit_result(with_escalations({**res, "error": str(exc)}, runner.audit_file))
         return name_conflicts.EXIT
     except Waiting as w:
         out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
@@ -3328,9 +3365,9 @@ def main(argv=None, run=None, home=None):
             out["approve_cmd"] = w.approve_cmd
         if w.approve_cmds:
             out["approve_cmds"] = w.approve_cmds
-        print(json.dumps(out, ensure_ascii=False))
+        print(json.dumps(with_escalations(out, runner.audit_file), ensure_ascii=False))
         return 4
-    emit_result(res)
+    emit_result(with_escalations(res, runner.audit_file))
     return exit_code(res["status"])
 
 
