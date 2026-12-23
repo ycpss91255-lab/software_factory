@@ -15,6 +15,17 @@ class ResearchDispatchTest(unittest.TestCase):
         self.assertEqual(val(calls[0], "--role"), "researcher")
         self.assertIn("--research", calls[0])
 
+    def test_research_duty_goes_beyond_shared_rules(self):
+        _, control, _ = verify(GOOD_ISSUE + ROOT + EXAMPLE, "")
+        shared = set(control.tasks[names(control)[0]][0].splitlines())
+        _, drive, _ = verify(GOOD_ISSUE.replace(SEAM, ""), ROOT + EXAMPLE + SEAM)
+        tasks = [items[0] for name, items in drive.tasks.items() if "research" in name]
+        self.assertTrue(tasks, "缺少研究任務")
+        duty = "\n".join(line for line in tasks[0].splitlines() if line not in shared)
+        for term in ("Root cause", "最小範例", "Test seams", "檔案:行號", "輸出", "介面：", "抓得到：", "抓不到："):
+            self.assertIn(term, duty)
+        self.assertRegex(duty, r"實際執行|實跑|實際跑")
+
 
 if __name__ == "__main__":
     unittest.main()
