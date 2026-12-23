@@ -62,6 +62,14 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"git {verb} --output{separator}/w/ws/.herdr-tracks/x", DENY, role=role)
                 self.check(f"git {verb} --output{separator}/w/ws/.box/x", ALLOW, role=role)
 
+    def test_literal_special_characters_in_output_path(self):
+        for option in ("'--output={}'", "--output '{}'"):
+            for name in ("a*b", "a?b", "a[b", "a$b", "a`b"):
+                self.check("git log " + option.format(f"/w/ws/.box/{name}"), ALLOW)
+                self.check("git log " + option.format(f"/w/ws/other/{name}"), DENY)
+        self.check("git log --output=/w/ws/.box/a*b", DENY)
+        self.check('git log --output="/w/ws/.box/a$x"', DENY)
+
     def test_wildcard_hint(self):
         self.check("git diff --outp*/w/ws/other", DENY,
                    hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
