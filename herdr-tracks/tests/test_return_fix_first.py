@@ -302,7 +302,7 @@ class DecideReturnTest(unittest.TestCase):
 
     def test_untyped_followup_keeps_latest_typed_return(self):
         self.record([self.pr()])
-        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23", "https://example.org/issues/7"))
         with self.assertRaises(Interrupted):
             self.resume(push=True)
         self.assertEqual(self.order[:-1], FIX, self.order)
@@ -313,7 +313,7 @@ class DecideReturnTest(unittest.TestCase):
         self.assertEqual(self.resume(push=True, complete_review=True)["status"], "blocked")
         self.assertIn("i7-claude-review-spec-r2", self.order)
         self.assertEqual(self.io.head, "b" * 40)
-        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23", "https://example.org/issues/7"))
         self.assertIsNone(lead_run.apply_decision(self.io, 7, AGAIN))
         self.resume(complete_review=True)
         self.assertIn("i7-claude-review-spec-r3", self.order)
@@ -323,7 +323,7 @@ class DecideReturnTest(unittest.TestCase):
         with self.assertRaises(Interrupted):
             self.resume(interrupt=True)
         self.assertEqual(self.order, FIX)
-        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23", "https://example.org/issues/7"))
         try:
             result = self.resume(push=True)
         except Interrupted:
@@ -356,7 +356,7 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         return drive.tasks
 
     def follow_up(self):
-        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23", "https://example.org/issues/7"))
         self.assertIsNone(lead_run.apply_decision(self.io, 7, AGAIN))
 
     def test_reopened_review_task_lists_untyped_followup_as_decision(self):
