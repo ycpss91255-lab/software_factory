@@ -871,7 +871,13 @@ class LeadIO:
             if not any(r["author"] == self.gh_user and marker in r["body"] for r in records):
                 body = (f"結論：PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。\n\n"
                         f"依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n")
-                if not send_generated(self, issue, body) and self.box:
+                previous = self.require_delivery
+                self.require_delivery = True
+                try:
+                    delivered = send_generated(self, issue, body)
+                finally:
+                    self.require_delivery = previous
+                if not delivered and self.box:
                     raise RequestError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
             self._gh("issue", "close", str(issue), "-R", self.repo, check=False)
             st = self._issue_state(issue)
