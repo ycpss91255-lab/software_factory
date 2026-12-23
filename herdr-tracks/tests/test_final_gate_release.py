@@ -90,6 +90,24 @@ class ReleaseTest(unittest.TestCase):
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual((state.get("fix_rounds", 0), state.get("sync_rounds", 0)), (0, 0))
 
+    def test_repeated_final_syncs_before_dispatch(self):
+        forge = queue.Forge(7, 12, 0)
+
+        def observe(event):
+            if event == "final" and forge.head == "a" * 40:
+                forge.behind = 2
+
+        class SamePatchRunner(lead_run.Runner):
+            def __init__(self, *args, **kw):
+                super().__init__(*args, **dict(kw, patch_id_fn=lambda: "same"))
+
+        with mock.patch.object(lead_run, "Runner", SamePatchRunner):
+            code, result = queue.execute(self.ws, forge, observe)
+        self.assertEqual([e for e in forge.events if e.startswith(("suite-", "final-")) or e == "merge"],
+                         ["suite-a", "final-a", "suite-c", "final-c", "merge"], result)
+        self.assertIn("sync", forge.events)
+        self.assertEqual(code, 0, result)
+
     def test_watch_detects_stall_again_after_waiting_ends(self):
         first = self.start(8)
         self.assertEqual(self.next_stage(first), "final")
