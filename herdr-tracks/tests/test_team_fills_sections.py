@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import _paths
 import lead_io
+import lead_run
 from test_issue_supplement import CommentIO
 from test_lead_run import GOOD_ISSUE, make, ok
 from test_red_by_tester_chain import CHAIN, chain_drive, names
@@ -31,6 +32,30 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_resume_wording_retry_after_timeout(self):
+        tmp = _paths.tmpdir()
+        io = Issue(GOOD_ISSUE + EXAMPLE, [])
+        drive = chain_drive()
+        bad = ok(dict(status="done", summary=ROOT.replace("忽略", "可能忽略"), blockers=[], approvals=[]))
+        drive.on("research", bad, (5, {"status": "running"}), bad)
+        options = dict(resolved=TEAM, branch_type="fix", io=io, drive=drive)
+        runner, _, _ = make(tmp, **options)
+        with self.assertRaises(lead_run.Waiting) as wait:
+            runner.verify(7)
+        self.assertEqual(wait.exception.reason, "running")
+        researcher, retry = names(drive)
+        self.assertEqual(researcher, retry)
+        first, correction = drive.tasks[researcher]
+        self.assertNotEqual(first, correction)
+        self.assertIn("可能", correction)
+        resumed, _, _ = make(tmp, **options)
+        result = resumed.verify(7)
+        self.assertEqual(names(drive), [researcher] * 3)
+        self.assertEqual(drive.tasks[researcher][-1], correction)
+        self.assertFalse(io.records)
+        self.assertEqual(result.get("reason"), "coordinator_decision")
+        self.assertIn("可能", result["blocker"])
+
     def test_exception_marker_covers_one_list_item(self):
         for item in ("- 可能忽略空值\n  未驗證", "- 未驗證\n  可能忽略空值"):
             with self.subTest(item=item):
