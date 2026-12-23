@@ -1,0 +1,89 @@
+import unittest
+
+import _paths
+import lead_run
+from test_stale_verdict import RUNNING
+from test_lead_run import GOOD_BUILD, SNAP, FakeIO, finding, make, ok
+from test_red_by_tester_chain import chain_drive, names
+from test_two_stage_review import FINAL_PASS, TWO
+
+
+BUILD = "i7-codex-builder"
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺少回歸案例"]))
+DONE = ok(GOOD_BUILD)
+SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+
+
+def writers(first):
+    return [f"i7-codex-test-writer-r{first}", f"i7-claude-test-writer-r{first + 1}"]
+
+
+def problem(issue, **fields):
+    return dict(file="x.py", issue=issue, fix="補上案例", severity="major",
+                repro=dict(command="python3 -I x.py", output="AssertionError", sha=SHA[:7]), **fields)
+
+
+class Flow:
+    def __init__(self, builds, reviews=(), finals=()):
+        self.drive = chain_drive(builder=builds)
+        self.drive.on("review-spec", *[ok(finding("spec", items)) for items in reviews], ok(finding("spec")))
+        self.drive.on("review-final", *[ok(x) for x in finals], ok(FINAL_PASS))
+        commit = dict(sha=SHA, subject="docs(x): 說明（#7）", body="", author_email="bld@users.noreply.github.com",
+                      files=[dict(path="docs/a.md", additions=1, deletions=0)])
+        self.io = FakeIO(snap=dict(SNAP, commits=[commit]))
+        self.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=self.head, head_ref="feat/7-demo")
+        self.io.pr_state = lambda issue: dict(number=12, state="OPEN", headRefName="feat/7-demo", headRefOid=self.head)
+        self.io.issue_comments = lambda issue: []
+        self.tmp = _paths.tmpdir()
+        self.head = "a" * 40
+        self.start()
+
+    def start(self):
+        self.runner, _, _ = make(self.tmp, drive=self.drive, resolved=TWO, io=self.io,
+                                 patch_id_fn=lambda: "p-" + self.head[:4])
+        self.runner.bind(self.io)
+
+    def rerun(self):
+        self.start()
+        return self.runner.resume_state(7)
+
+    def fix(self, result, head):
+        begin = len(names(self.drive))
+        self.head = head * 40
+        self.runner.fix(7, result["feedback"])
+        return names(self.drive)[begin:]
+
+
+class ReviewWriterRoundsTest(unittest.TestCase):
+    def returned(self, flow, text="漏報"):
+        result = flow.runner.verify(7)
+        self.assertEqual(result.get("review"), "return", result)
+        self.assertIn(text, result["feedback"])
+        return result
+
+    def assert_passed(self, flow):
+        result = flow.runner.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+
+    def test_each_review_return_restarts_the_count(self):
+        flow = Flow([DONE, WRONG, DONE, WRONG, DONE], [[problem("漏報")], [problem("誤報")]])
+        order = flow.fix(self.returned(flow), "b")
+        self.assertEqual(order, [BUILD, *writers(3), BUILD])
+        order = flow.fix(self.returned(flow, "誤報"), "c")
+        self.assertEqual(order, [BUILD, *writers(5), BUILD])
+        self.assert_passed(flow)
+
+    def test_rerun_before_the_first_report_keeps_the_restarted_count(self):
+        flow = Flow([WRONG, DONE, RUNNING, WRONG, DONE], [[problem("漏報")]])
+        result = self.returned(flow)
+        begin = len(names(flow.drive))
+        with self.assertRaises(lead_run.Waiting):
+            flow.fix(result, "b")
+        self.assertEqual(flow.rerun(), {"stage": "verify"})
+        self.assert_passed(flow)
+        order = [n for n in names(flow.drive)[begin:] if n == BUILD or "test-writer" in n]
+        self.assertEqual(order, [BUILD, BUILD, *writers(5), BUILD])
+
+
+if __name__ == "__main__":
+    unittest.main()
