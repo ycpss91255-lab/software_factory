@@ -118,3 +118,26 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(code, 2, result)
         self.assertFalse(self.forge.merged)
         self.assertRegex(self.forge.messages[-1], r"(?i)head.*(未|沒|相同|不變)")
+
+    def test_resumed_done_without_push_reports_unchanged_head(self):
+        for at_merge in (True, False):
+            with self.subTest(at_merge=at_merge):
+                self.prepare()
+                self.forge.behind = 0 if at_merge else 1
+                self.check_unpushed()
+
+    def check_unpushed(self):
+        self.start_sync()
+        forge = self.forge
+        git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-edit", "origin/agent")
+        local = git(forge.wt, "rev-parse", "HEAD")
+        self.assertNotEqual(local, self.initial)
+        code, result = self.execute("unchanged")
+        self.assertEqual(self.events, ["sync"], (result, forge.messages[-1:]))
+        self.assertEqual(self.tasks, [self.tasks[0]] * 2)
+        self.assertEqual(code, 2, result)
+        self.assertNotIn("本機超前", forge.messages[-1])
+        self.assertRegex(forge.messages[-1], r"(?i)head.*(未|沒|相同|不變)")
+        self.assertEqual(git(forge.wt, "rev-parse", "HEAD"), local)
+        self.assertFalse(forge.merged)
