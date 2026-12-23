@@ -12,13 +12,33 @@
 python3 -I .herdr-tracks/app/use/coordinator.py watch --all --stuck --state .box/coord/state.json --ws .
 ```
 
-每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一提醒未解除時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
+每輪刷新 forge、lead 狀態與停滯判定，等待 30 秒再查。正常時保持靜默，需要處理時印出 issue、狀態與可用的交接連結，同一上報連結只通知一次，持續卡住時每 5 分鐘重報。可加 `--stuck-after review=300` 等參數調整角色時限。前景單輪診斷可加 `--once`。
 
 Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `coordinator.py status` 或 `coordinator.py watch` 的命令都會被拒絕。hook 會比對整段命令，包含引號內的文字。若 `while`、`until`、`for` 或 `watch` 後接空白，且前方沒有文字、點、斜線或連字號，就會觸發輪詢限制。含 `lead_run.py` 的命令豁免這項輪詢限制。一般文字中的 `for` 也可能被攔截。hook 不處理以變數組字等刻意規避方式，也不讀取外部腳本內容。
 
 - init 建議以工作區名稱 `<name>_ws` 作為 herdr space。使用者選定後，`coordinator.py dispatch` 和 `lead_run.py` 在預檢時依名稱查出唯一的 workspace ID，優先使用它開啟 `i<n>` 分頁。查詢失敗、名稱不存在或重複時，預檢以結束碼 6 阻擋派工，請使用者檢查 space 並重跑 init。未設定或空白時，`use_check.py` 的 `warnings` 會列出警告，派工沿用 `--workspace` 或 `HERDR_WORKSPACE_ID`，兩者皆無時用 `w1`。
 - `coordinator.dispatch(n, run, cwd, box=…)`：由 `team_layout.ensure_slot` 建立 issue team 的 `i<n>` tab 與 lead 根位置（版面見 `references/team-layout.md`），在該 pane 啟動 `<代號>-i<n>-lead`，prompt 只含 issue 編號；遠端加 `machine`。整組關閉（`close_verified`、`status --refresh` 依 forge 判定完成、`sweep --close`）帶 `--box`（或 `--ws`）時一併刪除位置表 `team-<n>.layout.json`。
 - `coordinator.watch(n, run, box=…)` 以 `herdr agent wait` 監控本區 lead。派工時狀態表會記下該 issue 的暫存目錄。`watch`、`status --refresh` 與 `sweep` 可用 `--ws` 或 `--box` 指定工作區，省略時沿用派工記錄。舊狀態若無記錄，可從 `.box` 內的狀態檔推得位置。若仍無法辨識且查到帶代號的同編號 lead，請明示工作區再重試。無 forge 讀取器的舊版 `watch` 會直接等待舊名，請明示 `--ws`。
+
+## 暫停、查詢與解除（#863）
+
+在工作區根目錄執行，`--state` 沿用派工時的狀態檔。以下指令按需要分別使用。單一議題只要在狀態表或批次佇列中就能暫停。單筆派工的議題不會因暫停或解除而排入待派工清單。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py pause --issue 771 --reason '等待審查' --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py pause --queue --reason '先核對用量' --basis '#863' --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py pauses --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resume --issue 771 --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resume --queue --state .box/coord/state.json
+```
+
+`pause` 必須提供非空白原因。單一議題可選填 `--basis`，整個佇列必填。未知議題、空白原因或缺少必要依據時回傳非零結束碼，保留原紀錄。`pauses` 列出有效暫停的 JSON 陣列，包含範圍、原因及已填寫的依據，沒有暫停時輸出 `[]`。批次派工與展開期間，暫停及解除會等候同一狀態目錄的寫入鎖。
+
+單一議題暫停時，批次展開、Stop 提醒、單筆與持續監看都略過該議題。整體暫停只阻止展開和 Stop 提醒，已派工議題仍受監看。兩種暫停分別解除。解除後下一輪監看會檢查最新上報，下一次 expand 會重新判斷派工條件。暫停期間可在前景查詢最新上報，以下指令也會處理已完成隊伍的關閉。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py status --refresh --state .box/coord/state.json --ws .
+```
 
 ## 以 token 換時間：無相依就全部展開（#317）
 能並行的工作立即全部派出，不以用量為由排隊；只有真正相依才依序。這由程式判斷與強制，不靠 agent 記憶或提示：
@@ -51,7 +71,7 @@ Monitor 與背景 Bash 允許單獨執行上方產品監看指令，其他含 `c
   - **完成：** lead 帳號留下的最終交接留言（交接區塊 `phase: report`、`status: ok`、`issue` 相符），且 issue 已關閉、或區塊的 PR 已合併或關閉、或 `pr` 為 null（放棄且尚無 PR）。別的帳號貼的同樣區塊不算（不能讓 coordinator 關閉 issue team）。
   - **只認本輪的完成回報（#517）：** `<box>/lead-<n>.state.json` 記有本輪分支（#504 換到 `-r<k>` 開新一輪時寫入）時，完成回報帶的 PR 須以 `pr view --json headRefName` 確認 head 分支等於本輪分支才算完成；上一輪 PR 的回報不算，避免進行中的新一輪被關閉。回報沒有 PR、issue 已關閉、或沒有本輪分支（例如第一輪）時照舊。
   - **只認派工之後的完成回報（#517）：** 完成回報留言的時間（`createdAt`）早於狀態表該列的 `dispatched_at` 時不算完成，與本輪分支比對並用，補上 lead_run 寫入本輪分支之前的空窗。重新派工已完成（或已有關閉紀錄）的列時，`dispatched_at` 改記本次時間並清掉舊的關閉紀錄，新一輪完成後照常整組關閉。
-  - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；交接連結取 lead 帳號最後一則交接留言。
+  - **上報：** 狀態標籤 `needs-coordinator`（需 coordinator 決定）、`ready-for-human`（需要人處理）、`needs-decision`／`needs-info`（需要決定；舊標籤視為 `needs-decision`）；最新可信交接須為受阻上報，或有更新的 lead 純文字上報與對應標籤。審查交接不沿用舊標籤上報。
   - 其餘（沒有標籤、沒有最終交接留言）為沒有結論，交給 herdr 判斷進行中或異常。
 - **設定檔：** `dispatch` 把 `--config` 記在狀態表該列（`config`），`status --refresh`、`watch`、看板以它建立讀取器；`status`／`watch` 可用 `--config` 覆寫。沒有設定檔（例如 #371 之前派工的舊狀態檔）時，`status --refresh`、`watch`、看板在標準錯誤列出這些 issue 並提示加 `--config`；建立失敗也只警告；兩者都不讀 forge、不判完成。最終交接留言的判斷與 lead_run 的續跑共用 `handoff.is_final`。
 - **遠端 lead：** forge 讀取在 coordinator 本機進行，lead 在別台電腦（`--machine`）也看得到結論（不再依賴共用路徑上的事件檔或回報檔）。
@@ -99,7 +119,7 @@ python3 -I .herdr-tracks/app/use/coordinator.py dashboard --state <檔> --ws <ws
 - `watch --issue`：`herdr agent wait` 後刷新該 issue：有 forge 讀取器時走「狀態隨 forge 更新」；沒有讀取器時把 agent 狀態更新進表（herdr 的 `working` 才算心跳），wait 失敗（agent 已結束或不存在）時同樣改走刷新（#187）。
 - `report`：已移除（#371）。lead 不回傳 coordinator，任何回報行一律以結束碼 1 拒絕、不動狀態表、不關閉；狀態與整組關閉改由 `status --refresh` 依 forge 判定。狀態表（看板照原樣顯示）分開記錄：`ready-for-human` 為「需要人處理」、`needs-coordinator` 為「需 coordinator 決定」、其餘上報標籤為「需要決定」，三者都整組保留。
 - `status`：印出狀態表；加 `--refresh` 時先對每個尚未完成的 issue 從 forge 刷新（見「狀態隨 forge 更新」），forge 判定完成的整組關閉；加 `--stale-timeout` 時，進行中超過該秒數沒有更新的標成「疑似卡住」並通知一次。
-- `status` 與 `watch --issue` 在狀態變更時輸出一次通知。`watch --all --stuck` 則在需要處理時提醒，未解除時每 5 分鐘重報。通知只印在該指令的輸出，不推送到別處。
+- `status` 與 `watch --issue` 在狀態變更時輸出一次通知。若上報狀態相同但留言連結更新，也會通知一次。`watch --all --stuck` 則在需要處理時提醒，同一上報只提醒一次，持續卡住時每 5 分鐘重報。通知只印在該指令的輸出，不推送到別處。
 - `coordinator.py` 原始碼不含 `issue view`、`pr view`、`pr diff`（forge 讀取只在 `forge_state.py`，且只讀狀態、標籤、留言、PR 狀態與 lookup 用的 issue 清單；`decide` 的決策留言經 `LeadIO` 寫入），測試以掃描確保。
 
 ## 以副作用判斷卡住（#309）
