@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import evidence  # noqa: E402
-from path_rules import TEST_RX  # noqa: E402
+from path_rules import TEST_RX, merge_test_paths  # noqa: E402
 from decisions import DECIDERS  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
@@ -70,7 +70,7 @@ def _paths(files):
     return (p for f in files for p in (f["path"], f.get("previous_filename")) if p)
 
 
-def is_behavior_change(pr):
+def is_behavior_change(pr, cfg=None):
     paths = list(_paths(pr.get("files", [])))
     if all(DOC_RX.search(p) for p in paths):
         return False
@@ -81,7 +81,8 @@ def is_behavior_change(pr):
         return True
     if any(not TEST_RX.search(p) for c in own for p in _paths(c.get("files", []))):
         return True
-    return any(len(c["parents"]) != 2 or _merge_extras(pr, c) for c in pr.get("commits", []) if is_merge(c))
+    return any(len(c["parents"]) != 2 or _unconfirmed_extras(pr, c, cfg or {})
+               for c in pr.get("commits", []) if is_merge(c))
 
 
 def _section(body, title):
@@ -139,6 +140,26 @@ def _merge_extras(pr, c):
     return (touched - inherited) | (touched & unexplained)
 
 
+def _unconfirmed_extras(pr, merge, cfg):
+    extras = _merge_extras(pr, merge)
+    blobs = merge.get("remerge_blobs") or {}
+    if not blobs or len(merge["parents"]) != 2:
+        return extras
+    writers = {a.lower() for a in cfg.get("test_writer_accounts") or () if a}
+    writers.discard(str(cfg.get("builder_account") or "").lower())
+    commits = pr["commits"]
+    for c in commits[commits.index(merge) + 1:]:
+        if is_merge(c) or commit_author(c) not in writers or _commit_lint().kind(_full(c)) != "premise":
+            continue
+        for line in c.get("body", "").splitlines():
+            match = re.fullmatch(r"Merge-Proof: ([0-9a-f]{40}) ([0-9a-f]{40}) (.+)", line)
+            if match:
+                sha, blob, path = match.groups()
+                if sha == merge["sha"] and TEST_RX.search(path) and blobs.get(path) == blob and blob != "0" * 40:
+                    extras.discard(path)
+    return extras
+
+
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
         code = code_files(pr)
@@ -146,7 +167,7 @@ def gate_chain(pr, cfg=None):
             return _res("commit_chain", "gate", "fail",
                         "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
         return _res("commit_chain", "gate", "skip", NO_RED)
-    if not is_behavior_change(pr):
+    if not is_behavior_change(pr, cfg):
         return _res("commit_chain", "gate", "skip", "只改文件或只有測試調整，不需要紅綠鏈")
     cl = _commit_lint()
     commits, kinds = pr.get("commits", []), _kinds(pr)
@@ -322,11 +343,12 @@ def gate_builder_tests(pr, cfg):
     cl = _commit_lint()
     locked = _red_locked(pr)
     bad = set()
+    missing = []
     for c in pr.get("commits", []):
         if is_merge(c):
-            for p in _merge_extras(pr, c):
-                if p in locked or TEST_RX.search(p):
-                    bad.add(f"{c.get('sha', '')[:7]}:{p}")
+            for p in sorted(merge_test_paths(_unconfirmed_extras(pr, c, cfg), locked)):
+                blob = c.get("remerge_blobs", {}).get(p)
+                missing.append(f"Merge-Proof: {c['sha']} {blob} {p}" if blob else f"{c['sha']}:{p} 缺少合併後檔案或快照")
             continue
         if cl.kind(_full(c)) in cl.WRITER_KINDS:
             continue
@@ -334,6 +356,12 @@ def gate_builder_tests(pr, cfg):
             for p in _paths([f]):
                 if p in locked or (TEST_RX.search(p) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
+    if missing:
+        return _res("builder_no_red_test_change", "gate", "fail",
+                    "缺少 tester 確認。請 test_writer 核對後將記錄寫入測試目錄的確認檔，"
+                    "git add <確認檔> 並在 premise 本文逐行補上相同記錄，以 "
+                    "python3 -I .herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <訊息檔> 提交：\n"
+                    + "\n".join(missing))
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("builder 修改了紅燈或既有測試檔：" + "、".join(sorted(bad))) if bad else "builder 未修改紅燈或既有測試檔")
 
