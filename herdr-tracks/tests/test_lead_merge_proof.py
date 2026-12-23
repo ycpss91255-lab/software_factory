@@ -129,3 +129,23 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("test-writer", names(self.drive)[0])
         self.assertEqual(len(self.writers()), 1, result)
         self.h.check(("pass",))
+
+    def merge_cleanly(self, path):
+        self.h.git("checkout", "agent")
+        self.h.put("b = 1\n", path)
+        self.h.commit("base-acct", "base")
+        self.h.git("checkout", "feature")
+        self.h.git("-c", "user.name=bld-acct", "-c", "user.email=1001+bld-acct@users.noreply.github.com",
+                   "merge", "--no-ff", "-m", "Merge branch 'agent' into feature", "agent")
+
+    def test_merges_without_test_conflicts_add_no_writer_work(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.merge_cleanly("tests/test_c.py")
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(result.get("review"), "pass", result)
+        self.merge_cleanly("tests/test_d.py")
+        result = runner.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.writers()), 1, result)
