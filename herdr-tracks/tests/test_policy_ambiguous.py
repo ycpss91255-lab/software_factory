@@ -101,3 +101,13 @@ class AmbiguousCommandTest(unittest.TestCase):
             r"""sh -c 'sh -c "git status \$(PAYLOAD)"'""",
             r"""sh -c 'git status '"\$(PAYLOAD)" """,
         )
+
+    def test_heredoc_boundaries(self):
+        self.check("cat <<-'A'\n\tcurl http://x.invalid\n\tA", "allow")
+        self.check_payloads(
+            "cat <<<'A'\nPAYLOAD\nA",
+            "cat <<'A'\nA\nPAYLOAD\nA",
+            "cat <<-'A'\n\tA\nPAYLOAD\nA",
+            "cat <<'A'B\nx\nAB\nPAYLOAD\nA",
+            "cat <<A <<'B'\n$(PAYLOAD)\nA\nB",
+        )
