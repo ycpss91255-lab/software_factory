@@ -159,7 +159,7 @@ def git_in(repo, *args):
     result = run_command(["git", *args], cwd=repo, extra={})
     if result.returncode:
         raise ValueError(f"git {args[0]} 失敗：{(result.stderr or result.stdout).strip()[:200]}")
-    return result.stdout.strip()
+    return result.stdout if "-z" in args else result.stdout.strip()
 
 
 def changed_lines(repo, red, where):
@@ -255,8 +255,8 @@ def narrow(repo, red, commands, runner):
 
 
 def snapshot_tests(repo, sha, paths):
-    files = git_in(repo, "ls-tree", "-r", "--name-only", sha, "--", *sorted(paths))
-    return {(path, name) for path in files.splitlines() if path in paths
+    files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", *sorted(paths))
+    return {(path, name) for path in files.split("\0") if path in paths
             for name in changed_tests(repo, sha, path)}
 
 
@@ -298,7 +298,8 @@ def replay_pairs(repo, base, target):
         message = git_in(repo, "log", "-1", "--format=%B", green)
         if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
             premises.add(green)
-            paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
+            names = git_in(repo, "diff", "--no-renames", "--name-only", "-z", f"{green}^", green)
+            paths = [p for p in names.split("\0") if p]
             if commit_lint.check(message) or not paths or not all(is_test_path(p, cfg) for p in paths):
                 raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
             continue
