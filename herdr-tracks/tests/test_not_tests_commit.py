@@ -24,6 +24,15 @@ class DeclaredDirectory(RoleBase):
         with open(self.cfg, "a", encoding="utf-8") as stream:
             stream.write('[test]\nnot_tests = ["script/test/"]\n')
 
+    def test_invalid_declaration_returns_refused_json(self):
+        self.write(self.cfg, f'[forge.accounts]\nbuilder = "{BLD}"\n[test]\nnot_tests = ["../tests/"]\n')
+        self.role_record("builder", BLD, BLD_EMAIL)
+        self.write(self.msg, GREEN)
+        run = ExistingFiles(self.ws, (SCRIPT,))
+        rc, out, err = self.run_main(run, environ=NOENV)
+        self.refused(run, rc, out, "not_tests")
+        self.assertNotIn("Traceback", out + err)
+
     def test_writer_cannot_include_runner_in_red(self):
         self.role_record("test_writer", TW, TW_EMAIL)
         run = ExistingFiles(self.ws, ("tests/test_x.py", SCRIPT))
