@@ -272,6 +272,19 @@ echo probe_ok=1
         self.assertTrue(self.discuss(ask, skip, ("user", "請改做匯入功能"))[0], "新要求缺少提醒")
         self.assertEqual(self.discuss(ask, skip, relayed)[0], "", "已註明理由仍提醒")
 
+    def test_comment_command_without_content_does_not_count_as_recorded(self):
+        self.empty_queue()
+        for flags in ("--delete-last --yes", "--web"):
+            with self.subTest(flags=flags):
+                out, _ = self.discuss(
+                    ("user", "請把匯出功能排到第一優先"),
+                    ("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                    "input": {"command": f"gh issue comment 858 -R o/r {flags}"}}]),
+                    ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": False,
+                               "content": "ok"}]))
+                self.assertTrue(out, "缺少討論記錄提醒")
+                self.assertEqual(json.loads(out)["decision"], "block")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
