@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import sys
 import time
 import tomllib
@@ -36,38 +35,21 @@ def _session_name(event):
     return name
 
 
-def _writes_issue(command, repo, config, cwd):
-    command = re.sub(r"^GH_TOKEN=\$\(gh auth token --user [\w.-]+\)\s+", "", command.strip())
-    if any(c in command for c in ";&|\n`$"):
+def _recorded(block, repo):
+    if not repo or block.get("is_error"):
         return False
-    try:
-        args = shlex.split(command)
-    except ValueError:
-        return False
-    if any(a.split("=", 1)[0] in ("--help", "-h", "--version", "--dry-run") for a in args):
-        return False
-    if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
-        if any(a.split("=", 1)[0] in ("--web", "-w", "--delete-last", "--edit-last") for a in args):
-            return False
-        if not any(a in ("--body-file", "--body", "-F", "-b") and args[i + 1].strip()
-                   for i, a in enumerate(args[:-1])) and not any(
-                       re.fullmatch(r"--body(?:-file)?=.+", a) for a in args):
-            return False
-        targets = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-R", "--repo")]
-        targets.extend(a[7:] for a in args if a.startswith("--repo="))
-        return bool(repo) and targets == [repo] and not any("://" in a for a in args)
-    if (len(args) < 4 or args[:2] != ["python3", "-I"] or Path(args[2]).name != "coordinator.py"
-            or args[3] != "decide" or "--issue" not in args or "--pr" in args
-            or "--config" not in args[:-1]):
-        return False
-    return (Path(cwd) / args[args.index("--config") + 1]).resolve() == Path(config).resolve()
+    content = block.get("content", "")
+    if isinstance(content, list):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+    url = rf"https://github\.com/{re.escape(repo)}/(?:issues|pull)/[0-9]+(?:#issuecomment-[0-9]+)?(?![\w/#-])"
+    return isinstance(content, str) and re.search(url, content, re.IGNORECASE) is not None
 
 
 def _skip_reason(text):
     return re.search(r"(?m)^\s*不需記錄[：:][ \t]*\S", text)
 
 
-def _discussion(event, repo, config):
+def _discussion(event, repo):
     import report
     if not event.get("session_id") or not event.get("transcript_path"):
         return ""
@@ -105,12 +87,12 @@ def _discussion(event, repo, config):
                             missing.clear()
                     elif kind == "tool_use" and block.get("name") == "Bash" and block.get("id"):
                         command = block.get("input", {}).get("command", "")
-                        if _writes_issue(command, repo, config, event.get("cwd") or "."):
+                        if any(s in command for s in ("gh issue comment", "gh issue create", "coordinator.py decide")):
                             pending.add(block["id"])
                     continue
                 if kind == "tool_result" and block.get("tool_use_id") in pending:
                     pending.remove(block["tool_use_id"])
-                    if not block.get("is_error"):
+                    if _recorded(block, repo):
                         missing.clear()
                 if kind != "text":
                     continue
@@ -151,7 +133,7 @@ def _default_plan(state, name, event, reasons):
     settings = tomllib.loads(config)
     if name != roles.coordinator_session(settings, options.get("ws")):
         return {}
-    reminder = _discussion(event, settings.get("forge", {}).get("repo"), options["config"])
+    reminder = _discussion(event, settings.get("forge", {}).get("repo"))
     if reminder:
         reasons.append(reminder)
     key = hashlib.sha256(json.dumps([queue, config], sort_keys=True).encode()).hexdigest()
