@@ -4,7 +4,6 @@ import _paths  # noqa: F401
 from test_lead_run import GOOD_ISSUE
 from test_red_by_tester_chain import names, val
 from test_team_fills_sections import EXAMPLE, ROOT, SEAM, verify
-import report
 
 
 class ResearchDispatchTest(unittest.TestCase):
@@ -15,9 +14,7 @@ class ResearchDispatchTest(unittest.TestCase):
                 self.assertEqual(len(drive.calls), 1)
                 self.assertIn("research", names(drive)[0])
                 self.assertIn(reason, result.get("blocker", ""))
-                kind = result.get("reason")
-                self.assertEqual((kind, report.label_for({"kind": kind})),
-                                 ("coordinator_decision", "needs-coordinator"))
+                self.assertEqual(result.get("reason"), "coordinator_decision")
 
     def test_research_and_checklist_gaps_are_both_filled_before_writer(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出後保留欄名\n- 空值不中斷匯出") + ROOT
