@@ -1477,14 +1477,21 @@ class Runner:
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
-        if not cap or cap["pr"] != pr["number"]:
-            return
         found = self.owner_decisions()
         key = round_restart.decision_key(found)
-        if key and key != cap["decision"]:
+        if not cap or cap["pr"] != pr["number"]:
+            _, last = round_restart.last_round(state)
+            if not key or (last.get("pr") == pr["number"] and last.get("decision") == key):
+                return
+            cap = None
+        if key and (not cap or key != cap["decision"]):
             latest = next(body for _, did, body in reversed(found)
                           if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
             kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
+            if not cap:
+                if kinds != ["return"]:
+                    return
+                cap = {"pr": pr["number"], "feedback": latest}
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
@@ -1561,7 +1568,12 @@ class Runner:
                 if self.ctx["blocker"]:
                     return self._held()
             if cap and not cap["done"]:
-                self._builder(cap["feedback"])
+                pending = self._fix_pending()
+                if pending:
+                    rnd, feedback = pending
+                    self._fix_builder(rnd, feedback + "\n" + cap["feedback"])
+                else:
+                    self._builder(cap["feedback"])
                 if self.ctx["blocker"]:
                     return self._held()
                 cap.update(done=True)
@@ -2205,7 +2217,7 @@ class Runner:
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         self.resume_cap(state, pr)
-        if not built and (state.get("cap") or {}).get("pr") != n:
+        if not built and not self.ctx.get("cap") and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
         self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
         return {"stage": "verify"}
