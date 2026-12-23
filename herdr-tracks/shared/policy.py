@@ -645,46 +645,28 @@ def _interactive_git(toks):
     return None
 
 
-_GIT_SCALAR = re.compile(r"\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*\})", re.ASCII)
+_GIT_SINGLE = r"'[^']*'"
+_GIT_DOUBLE = r'"(?:[^"$`\\]|\\[^\n]|\$(?="))*"'
+_GIT_BARE = r"[\w./:@%+=,^-]|\\[^\n]|(?<=[\w^~}])~|[@^]\{(?![^}]*\.\.)[\w./:+-]*\}"
+_GIT_FIXED = re.compile(rf"(?:\d*(?:>>?|<)(?:&\d)?)?(?:{_GIT_BARE}|{_GIT_SINGLE}|{_GIT_DOUBLE})*")
+_GIT_VAR = r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"
+_GIT_VALUE = rf'(?:[^"$`\\\n]|{_GIT_VAR}|\$(?="))*'
+_GIT_OPTION = r"--?[A-Za-z][\w-]*="
+_GIT_SCALAR = re.compile(rf'(?:{_GIT_OPTION}"|"{_GIT_OPTION}){_GIT_VALUE}"')
 
 
 def _git_expansion_error(raw, word=""):
-    prefix = word.partition("$")[0]
-    safe_prefix = not ("--output=".startswith(prefix) or prefix.startswith("--output="))
-    unsafe = 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
-    braces = []
-    quote = None
-    chars = enumerate(raw)
-    for i, ch in chars:
-        if ch == "\\" and quote != "'":
-            if next(chars, (None, None))[1] == "\n":
-                return "git 指令不可使用續行，請寫成一行"
-        elif ch == quote:
-            quote = None
-        elif not quote and ch in "'\"":
-            quote = ch
-        elif quote != "'" and ch == "`":
-            return unsafe
-        elif quote != "'" and ch == "$":
-            following = raw[i+1:i+2]
-            if not quote and following in ("'", '"'):
-                return unsafe
-            if not re.match(r"[\w@*#?$!({\[-]", following):
-                continue
-            if quote != '"' or not safe_prefix or not _GIT_SCALAR.match(raw, i):
-                return unsafe
-        elif not quote and ch in "*?[":
-            return '請替萬用字元樣式加上引號，例如 "*.py"'
-        elif not quote and i == 0 and ch == "~":
-            return unsafe
-        elif not quote and ch == "{":
-            braces.append(False)
-        elif not quote and braces:
-            if ch == "," or raw.startswith("..", i):
-                braces[-1] = True
-            elif ch == "}" and braces.pop():
-                return unsafe
-    return None
+    raw = raw.strip(" \t\r")
+    if "<msg>" not in raw and "<tok>" not in raw:
+        if _GIT_FIXED.fullmatch(raw):
+            return None
+        if word and not word.startswith("--output=") and _GIT_SCALAR.fullmatch(raw):
+            return None
+    if "\\\n" in raw:
+        return "git 指令不可使用續行，請寫成一行"
+    if re.search(r"[*?\[]", raw):
+        return '請替萬用字元樣式加上引號，例如 "*.py"'
+    return 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
 
 
 def _git_words(body):
@@ -694,7 +676,7 @@ def _git_words(body):
     start = 0
     for word in lexer:
         end = lexer.instream.tell()
-        yield word, body[start:end]
+        yield word, body[start:end].strip(" \t\r")
         start = end
 
 
@@ -715,15 +697,20 @@ def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
             elif cwd:
                 cwd = os.path.join(cwd, directory)
         verb, verb_raw = next(words, ("", ""))
+    if not re.fullmatch(r"[a-z-]+", verb_raw):
+        return "deny", "請直接寫出 Git 子命令，不使用引號、展開或重新導向"
     if verb == "stash":
-        action, verb_raw = next(words, ("", ""))
-        if action != "show":
+        action, action_raw = next(words, (None, None))
+        if action is None:
+            return None
+        if not re.fullmatch(r"[a-z-]+", action_raw):
+            return "deny", "請直接寫出 git stash 動作，不使用引號、展開或重新導向"
+        if action not in ("show", "list"):
             return None
     elif not re.match(r"^(?:diff|log|show|rev-list|blame)(?:-|$)", verb):
         return None
-    error = outer_error or _git_expansion_error(verb_raw)
-    if error:
-        return "deny", error
+    if outer_error:
+        return "deny", outer_error
     hint = "請指定可寫的明確路徑；搜尋樣式可用 --grep=--output=…，檔名可用 ./--output=…"
     args = list(words)
     for i, (arg, raw) in enumerate(args):
@@ -732,6 +719,8 @@ def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
             return "deny", error
         if arg == "--output":
             target, target_raw = args[i + 1] if i + 1 < len(args) else ("", "")
+            if re.match(r"^\d*(?:>|<|&>)", target_raw):
+                return "deny", "輸出選項後不可緊接重新導向，請改用 --output=<路徑>"
             error = _git_expansion_error(target_raw)
             if error:
                 return "deny", error
