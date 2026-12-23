@@ -74,6 +74,15 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS), limit=1)
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
 
+    def test_base_mention_with_independent_defect_requires_full_review_and_counts_once(self):
+        for reason in ("分支落後，請合併主線並修復本 PR 遺漏的權限檢查",
+                       "分支落後，請合併主線。本 PR 的權限檢查條件寫反，請修正。",
+                       "herdr-tracks/use/lead.py:250 的條件寫反，與分支落後無關，請修正"):
+            with self.subTest(reason=reason):
+                reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
+                expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
+                self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
+
     def test_ci_or_unclear_return_repeats_first_stage_before_final(self):
         for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
             with self.subTest(reason=reason):
