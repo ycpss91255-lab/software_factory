@@ -59,8 +59,9 @@ class LeadWhitelistFlow(unittest.TestCase):
         calls = []
         io.comment = lambda issue, body: comments.append((issue, body)) or "https://example.test/c/1"
         reason = "standards-r1 要求以真實路徑取代內部 mock" if category == "strengthen_tests" else "變更需求"
-        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason])
-        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=[reason],
+                     needs_decision="none" if category == "strengthen_tests" else "scope")
+        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(dict(GOOD_BUILD, needs_decision="none"))])
         runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=io)
         shell = runner.sh
         checks = CHECKS
