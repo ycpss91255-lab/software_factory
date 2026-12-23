@@ -119,6 +119,41 @@ class SharedReviewTest(unittest.TestCase):
         self.s.r.sh = run
         return calls
 
+    def test_related_exit_code_decides_dispatch(self):
+        for code in (0, 1, 2, 5, 125, 255, -9):
+            with self.subTest(code=code):
+                self.setUp()
+                output = "tests=0 ERROR:root:x FAILED\nRan 1 test\nOK" if code == 0 else "1 passed"
+                target = "tests/test_a.py"
+                names = [target, "tests/test_b.py"] if code == 5 else [target]
+                calls = self.related_files(names)
+                connected = self.s.r.sh
+
+                def run(argv, **kw):
+                    result = connected(argv, **kw)
+                    if argv[0] == "remote-test" and argv[-1] == target:
+                        return code, output
+                    return result
+
+                self.s.r.sh = run
+                result = self.verify_with_restarts()
+                attempts = 2 if code in (125, 255, -9) else 1
+                self.assertEqual(sum(c[-1] == target for c in calls), attempts)
+                if code in (0, 5):
+                    self.assertEqual(result.get("review"), "pass", result)
+                    self.assertEqual(len(self.tasks()), 4)
+                    checks = json.loads(self.packet().read_text())["checks"]
+                    check, = [c for c in checks if c["kind"] == "related" and c["command"][-1] == target]
+                    self.assertEqual((check["exit_code"], check["output"]), (code, output))
+                elif code in (1, 2):
+                    self.assertEqual(result.get("review"), "return")
+                    self.assertIn(output, result["feedback"])
+                    self.assertEqual(self.tasks(), [])
+                else:
+                    self.assertIsNone(result.get("review"))
+                    self.assertTrue(result.get("blocker"))
+                    self.assertEqual(self.tasks(), [])
+
     def test_configured_runner_replaces_local_discovery(self):
         names = ["tests/test_a.py", "tests/test_b.py"]
         calls = self.related_files(names)
