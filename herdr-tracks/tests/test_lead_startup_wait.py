@@ -69,6 +69,16 @@ class StartupWaitTest(ApprovalCase):
         label = actions.index(("add", "needs-coordinator"))
         self.assertTrue(any(kind == "issue" and "HTTP 503" in body for kind, body in actions[:label]), actions)
 
+    def test_forbidden_first_comment_is_not_retried(self):
+        self.prepare({"issue view": 1000})
+        self.screen.error = "HTTP 403"
+        self.exempt()
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 1, result)
+        self.assertIn("HTTP 403", result["error"])
+        self.assertEqual(self.screen.waits, [])
+        self.assertFalse(self.screen.built)
+
     def test_other_recovery_keeps_failing_operation_budget(self):
         self.prepare({"compare": 1000})
         run = self.screen.run
