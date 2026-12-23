@@ -91,6 +91,9 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             forge.reviewed = forge.head
             forge.events.append("final-" + forge.head[0])
             observe("final")
+            if getattr(forge, "running", False):
+                observe("running")
+                return 5, json.dumps({"status": "running", "agent_status": "working"})
         elif "builder" in name and len(drive.tasks.get(name, [])):
             forge.events.append("builder")
             observe("builder")
@@ -132,8 +135,11 @@ class SyncTest(unittest.TestCase):
 def worker(ws, n, channel, mode, merged):
     forge = Forge(n, n + 5, int(mode == "sync"))
     forge.pause_sync = mode == "sync"
+    forge.running = mode == "running"
 
     def observe(event):
+        if event == "running":
+            channel.send(event)
         if event in ("spec", "final", "builder", "merging", "sync"):
             channel.send(event)
             if event != "spec":
@@ -142,8 +148,16 @@ def worker(ws, n, channel, mode, merged):
     forge.observe = observe
     forge.predecessor = merged if n == 7 else None
     forge.completed = merged if n == 8 else None
-    code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS)
+    try:
+        code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS)
+    except lead_run.Waiting as wait:
+        if not forge.running or wait.reason != "running":
+            raise
+        channel.recv()
+        return
     channel.send((code, result, forge.events))
+    if forge.running:
+        channel.recv()
 
 
 class QueueTest(unittest.TestCase):
@@ -206,6 +220,21 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.receive(second), "final")
         self.finish(second)
         self.assertFalse(premature, "持有者被強制結束前已派工")
+
+    def test_running_final_keeps_lock_until_killed(self):
+        owner, first = self.start(8, "running")
+        self.assertEqual(self.receive(first), "final")
+        first.send("continue")
+        self.assertEqual(self.receive(first), "running")
+        _, second = self.start(7)
+        self.assertTrue(owner.is_alive())
+        if second.poll(1):
+            self.fail(f"最後把關回傳 5 後第二個 PR 已派工 {second.recv()}")
+        owner.kill()
+        owner.join(5)
+        self.assertFalse(owner.is_alive())
+        self.assertEqual(self.receive(second), "final")
+        self.finish(second)
 
     def test_return_releases_before_builder_finishes(self):
         _, first, second = self.pair("return")
