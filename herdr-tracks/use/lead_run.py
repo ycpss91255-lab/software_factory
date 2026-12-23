@@ -479,8 +479,9 @@ def fetch_snapshot(io, repo, pr, worktree=None):
             try:
                 sources[path] = io.gh("api", "-H", "Accept: application/vnd.github.raw",
                                       f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={head}")
-            except lead_io.GhError:
-                continue
+            except lead_io.GhError as exc:
+                if lead_io.transient(exc):
+                    raise
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
         raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
     return {"number": pr, "head_sha": head, "statuses": [],
