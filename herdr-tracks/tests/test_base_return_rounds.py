@@ -204,6 +204,16 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[8:11]), sorted(f"{name}-r3" for name in FIRST_STAGE))
         self.assertEqual((reviews[11:], count, merged), ([f"{FINAL}-r3"], 2, True))
 
+    def test_still_mismatched_verified_reasons_count_as_defect(self):
+        first = returned(ISSUE_825, reasons=["behind_base"])
+        for fixes, reasons in (([ISSUE_774, BUG], ["behind_base"]), ([ISSUE_774], ["behind_base", "behind_base"])):
+            with self.subTest(fixes=len(fixes), reasons=len(reasons)):
+                invalid = returned(*fixes, reasons=reasons)
+                reviews, count, merged = self.run_lead((first, invalid, FINAL_PASS), behind=(2, 1, 0), rewrite=invalid)
+                self.assertEqual(reviews[4:5], [f"{FINAL}-r2"])
+                self.assertEqual(sorted(reviews[5:8]), sorted(f"{name}-r3" for name in FIRST_STAGE))
+                self.assertEqual((reviews[8:], count, merged), ([f"{FINAL}-r3"], 1, True))
+
     def test_unverified_behind_base_counts_as_defect(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
 
