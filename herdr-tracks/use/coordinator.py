@@ -423,12 +423,9 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
         basis = f"{basis} {link}"
     body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
                                       acceptance=acceptance)
-    lead_io.checked_comment(body, "decision")
-    if target == "pr":
-        return io.pr_comment(n, body)
-    if target != "issue":
+    if target not in ("issue", "pr"):
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
-    return io.comment(n, body)
+    return lead_io.send_generated(io, n, body, pr=target == "pr")
 
 
 BLOCKED_EXIT = 5

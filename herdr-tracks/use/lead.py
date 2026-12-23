@@ -321,9 +321,6 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose = (f"issue #{issue} 已放棄（原因：{reason}）；" + (f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR") +
                      f"，lead 已整組關閉 {TEAM_SCOPE}。")
         prose += "清理完成。" if "cleanup" not in incomplete else "清理未完成。"
-        if pre_existing:
-            prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
-                      "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)
         if getattr(io, "usage_section", None):
             try:
@@ -340,7 +337,7 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
         prose = f"結論：{prose}\n\n依據：{source}"
         block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
         summary = {"merged": "已合併", "closed": "已關閉未合併", "abandoned": "已放棄"}[outcome]
-        url = _step("comment", lambda: _post_handoff(io, issue, prose, block, source, summary), incomplete)
+        url = _step("comment", lambda: post_handoff(io, issue, prose, block, source, summary, pre_existing), incomplete)
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
@@ -350,17 +347,33 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     return res
 
 
-def _post_handoff(io, issue, prose, block, source, summary):
-    try:
-        body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
-    except ValueError as error:
-        _keep_original(issue, io, {"prose": prose, "block": block}, str(error))
-        notice = "交接內容未通過格式檢查，詳情見 lead 的本機紀錄"
-        prose = f"結論：issue #{issue} {summary}。{notice}。\n\n依據：{source}"
-        if block["blockers"]:
-            block = {**block, "blockers": [f"{notice}（{source}）"]}
-        body = lead_io.checked_comment(handoff.render(prose, block), "handoff")
-    return io.comment(issue, body)
+def post_handoff(io, issue, prose, block, source, summary, pre_existing=()):
+    original = {"prose": prose, "block": block, "pre_existing": list(pre_existing)}
+    notice = f"此項未通過格式檢查，詳情見 lead 本機紀錄（{source}）"
+    errors = []
+
+    def checked(item, field):
+        problems = lead_io.item_errors(item, field, source)
+        if problems:
+            errors.extend(problems)
+            return notice
+        return item
+
+    block = dict(block)
+    for field in ("decisions", "blockers"):
+        block[field] = [checked(item, field) for item in block[field]]
+    if pre_existing:
+        prose += "\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n"
+        prose += "\n".join("- " + checked(item, "既有問題") for item in pre_existing)
+    if errors:
+        _keep_original(issue, io, original, "；".join(errors))
+
+    def minimal(error):
+        if not errors:
+            _keep_original(issue, io, original, error)
+        return handoff.render(f"結論：issue #{issue} {summary}。\n\n依據：{source}", block)
+
+    return lead_io.send_generated(io, issue, handoff.render(prose, block), "handoff", recover=minimal)
 
 
 def _step(name, fn, incomplete):
@@ -417,7 +430,7 @@ def _escalate(issue, io, escalation, *, url=None):
     prose = f"結論：{nxt}（{url}）\n\n{prose}"
     block = _block(issue, "blocked", None, "", [], [f"{question}（{url}）"], nxt, thash)
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: _post_handoff(io, issue, prose, block, url, nxt), incomplete)
+        curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
