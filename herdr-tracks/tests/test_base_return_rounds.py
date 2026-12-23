@@ -1,0 +1,74 @@
+import json
+import unittest
+
+import _paths  # noqa: F401
+import lead
+from test_lead_run import finding, make, ok
+from test_reuse_suite import BUG, FAILURE
+from test_stale_verdict import HEAD_A, HEAD_B
+from test_two_stage_review import FINAL_PASS, LeadIO, TWO, called, two_stage
+
+
+HEADS = (HEAD_A, HEAD_B, "c" * 40)
+FIRST_STAGE = ("i7-codex-review-spec", "i7-codex-review-standards", "i7-claude-tester")
+FINAL = "i7-claude-review-final"
+ISSUE_825 = ("herdr-tracks/use/lead_decision.py:311：分支落後 origin/agent，仍呼叫 accept.py 沒有提供的 accept.summary_names，"
+             "test_lead_decision* 3 項與 test_lead_whitelist* 6 項因此失敗。請 builder 以固定入口 merge_base.py 合併 "
+             "origin/agent（2391ad7，含 #834 的修正）並推送，不要在本 PR 另改該檔或測試。")
+ISSUE_774 = ("herdr-tracks/use/lead_decision.py:311 呼叫 accept 已不提供的 summary_names，造成 test_lead_whitelist_* 與 "
+             "test_lead_decision_* 共 9 項失敗。這是主線既有缺陷 #834，不是本 PR 造成，修正 PR #837 已合併到 agent。"
+             "請 builder 以 merge_base.py 合併 origin/agent 並推送，不需修改本 PR 的程式或測試，再對新 head 重跑完整測試。")
+
+
+def returned(*fixes):
+    return dict(verdict="fixes", summary="需修正", fixes=list(fixes))
+
+
+class BaseReturnRoundsTest(unittest.TestCase):
+    def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3):
+        s = two_stage(final=finals)
+        if spec:
+            s.drive.on("review-spec", *map(ok, spec))
+        step, finals_started, rows = 0, 0, {}
+        runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
+                            patch_id_fn=lambda: patches[step])
+        s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEADS[step], head_ref=runner.branch)
+        s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
+
+        def start(name):
+            nonlocal finals_started
+            if name.startswith(FINAL):
+                failed = FAILURE in finals[min(finals_started, len(finals) - 1)]["fixes"]
+                finals_started += 1
+                rows[HEADS[step]] = dict(context="full-suite", creator={"login": "fin-acct"},
+                                         state="failure" if failed else "success",
+                                         description=f"test --all (exit {int(failed)}) tests=1")
+
+        def statuses(*args):
+            for sha, row in rows.items():
+                if any(f"commits/{sha}/statuses" in arg for arg in args):
+                    return json.dumps([[row]])
+            return "[]"
+
+        s.drive.after_start = start
+        s.io.gh = statuses
+        io = LeadIO([])
+        io.verify, io.fix_rounds = runner.verify, runner.fix_rounds
+        io.merge = lambda issue, binding: LeadIO.merge(io, issue)
+
+        def fix(issue, feedback):
+            nonlocal step
+            runner.fix(issue, feedback)
+            step += 1
+            s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
+
+        io.fix = fix
+        lead.run_issue(7, io, max_failures=limit)
+        reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
+        return reviews, runner.fix_rounds(), "merge" in io.log
+
+    def test_reported_missing_base_fix_repeats_only_final_and_merges(self):
+        for reason in (ISSUE_825, ISSUE_774):
+            with self.subTest(reason=reason[:50]):
+                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS), limit=1)
+                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
