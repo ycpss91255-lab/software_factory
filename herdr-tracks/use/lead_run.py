@@ -2273,9 +2273,13 @@ class Runner:
         reason = re.sub(r"^\[major\] \([^)]+\) 未通過：", "", item)
         reason = re.sub(r"^[\w./-]+:\d+[：\s]+", "", reason)
         branch = r"(?:origin/[a-zA-Z0-9_./-]+|主線|base)"
+        target = r"(?:#\d+|[\w.]+\(\))"
+        merge = (rf"(?:請\s*)?(?:builder\s*)?(?:先\s*)?(?:以(?:固定入口)?\s*merge_base\.py\s*)?"
+                 rf"合併\s*{branch}(?:\s*以取得\s*{target}\s*的修正)?(?:\s*並推送)?")
         causes = (
-            rf"分支落後(?:\s*{branch})?",
-            r"缺少\s*base\s*(?:對\s*[\w.]+\(\)\s*)?的修正",
+            rf"分支落後(?:\s*{branch})?(?:\s*\d+\s*筆)?",
+            rf"缺少\s*base\s*(?:對\s*{target}\s*)?的修正",
+            merge,
             r"(?:這是|測試失敗是)?主線既有缺陷(?:\s*#\d+)?",
         )
         context = (
@@ -2284,7 +2288,7 @@ class Runner:
             r"test_[a-zA-Z0-9_*]+\s*共?\s*\d+\s*項(?:因此)?失敗",
             r"不是本\s*PR\s*造成",
             r"修正\s*PR\s*#\d+\s*已合併到\s*[a-zA-Z0-9_./-]+",
-            rf"(?:請\s*)?(?:builder\s*)?(?:以(?:固定入口)?\s*merge_base\.py\s*)?合併\s*{branch}(?:\s*並推送)?",
+            r"缺少\s*#\d+\s*的修正",
             r"(?:無需|不需)修改本\s*PR(?:\s*的程式或測試)?",
             r"不要在本\s*PR\s*另改該檔或測試",
             r"(?:再對新\s*head\s*)?重跑完整測試",
@@ -2312,13 +2316,11 @@ class Runner:
         for item in cls._code_fixes(items):
             if re.search(r"(?<![a-z])CI(?![a-z])|原因不明|待查|不確定", item, re.I):
                 return None
-            if re.search(r"分支落後|缺少\s*base|主線既有缺陷", item):
-                if not cls._sync_only(item):
-                    return None
+            if cls._sync_only(item):
                 continue
-            if re.search(r"\bbase\b|full-suite|完整測試|merge_base", item, re.I):
+            if re.search(r"分支落後|主線既有缺陷|合併|base|full-suite|完整測試", item, re.I):
                 return None
-            if not re.search(r"\w+\(\)|\S+\.\w+:\d+|程式碼|程式缺陷| → ", item):
+            if not re.fullmatch(r"(?:\S+:\d+\s+)?[\w.]+\(\)\s*(?:未檢查|漏掉|未處理|未驗證)\s*\S+", item.strip()):
                 return None
             fixes.append(item)
         return fixes
@@ -2405,6 +2407,7 @@ class Runner:
                 "不要改任何檔案、不要操作 builder。結果檔 verdict 填 pass（可合併）或 fixes（要修正），"
                 "需由寫測試的 tester 先處理時，在結果最外層填 role=test_writer，其他填 builder。"
                 "fixes 逐條寫要修正的問題與位置，完整測試失敗獨立一條寫成 full-suite 失敗 (exit N)，N 換成實際結束碼，"
+                "需要同步 base 時，fixes 獨立一條只寫「分支落後」，合併指示與依據放在 summary，"
                 "程式問題另列，summary 一句話總結；" + self._post_review(pr)
                 + "交接留言內文引用上面的識別（不寫進 JSON 區塊），不要寫 agent 或模型名稱。\n"
                 + suite + "需要親自確認紅綠時，" + self._replay())
