@@ -417,7 +417,7 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
     if not re.search(r"https://[\w.-]+", basis):
         cited = evidence.ISSUE.search(basis)
-        repo = re.search(r"([\w.-]+/[\w.-]+)$", basis[:cited.start()]) if cited else None
+        repo = re.search(r"([\w.-]+/[\w.-]+)$", basis[:cited.start()], re.ASCII) if cited else None
         link = (f"https://github.com/{repo[1]}/issues/{cited[0][1:]}" if repo
                 else io.issue_url(int(cited[0][1:]) if cited else n))
         basis = f"{basis} {link}"
