@@ -1,7 +1,6 @@
 import io
 import json
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -99,6 +98,8 @@ class Digest(unittest.TestCase):
 
         def run(argv, **kw):
             if argv[0] == "herdr":
+                if hasattr(self, "leads") and "lead_run.py" in " ".join(argv):
+                    self.leads.append((list(argv), len(self.decisions())))
                 code, output = self.herdr(argv[1:])
                 return subprocess.CompletedProcess(argv, code, output, "")
             return real_run(argv, **kw)
@@ -288,7 +289,7 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.leads), 1)
         command, count = self.leads[0]
         self.assertEqual(count, 1)
-        self.assertEqual(command[command[0] == "env":], shlex.split(self.original))
+        self.assertEqual(command, ["herdr", "pane", "run", self.pane, self.original])
 
     def test_resolve_fresh_decision_then_restart(self):
         self.sync_report()
