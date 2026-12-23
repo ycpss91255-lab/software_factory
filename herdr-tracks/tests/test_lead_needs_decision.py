@@ -108,6 +108,24 @@ class NeedsDecisionTest(unittest.TestCase):
             with self.subTest(role=role):
                 self.assert_escalated(self.run_lead(**script), "permission")
 
+    def dispatched(self):
+        self.assertEqual(self.run_lead(resolved=TWO), 0)
+        for key in ("review-spec", "review-standards", "review-final", "test-writer", "builder"):
+            yield key, next(n for n in names(self.drive) if key in n)
+
+    def test_result_format_limits_decision_values(self):
+        for key, name in self.dispatched():
+            with self.subTest(role=key):
+                schema = self.schemas[name]
+                found = list(owners(schema))
+                self.assertTrue(found)
+                for owner in found:
+                    self.assertEqual(set(owner["properties"]["needs_decision"]["enum"]), VALUES)
+                if key == "review-final":
+                    self.assertTrue(any("needs_decision" in owner["required"] for owner in found))
+                elif key.startswith("review-"):
+                    self.assertIn("needs_decision", schema["properties"]["findings"]["items"]["required"])
+
 
 if __name__ == "__main__":
     unittest.main()
