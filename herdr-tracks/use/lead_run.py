@@ -105,6 +105,16 @@ BUILD_SCHEMA = {
     },
     "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
 }
+RESEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "summary": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "approvals": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "summary", "blockers", "approvals"],
+}
 TESTW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -565,6 +575,8 @@ class Runner:
             role_slot = "tester"
         if role_slot:
             argv += ["--role", role_slot]
+        if role == "research":
+            argv.append("--research")
         if instance:
             argv += ["--instance", str(instance)]
         argv += ["--audit-role", self.approval_role(role)]
@@ -900,7 +912,7 @@ class Runner:
         body = self.io.issue_body(issue)
         fn = getattr(self.io, "issue_comment_records", None)
         try:
-            records = list(fn(issue)) if fn else []
+            records = lead_io.recorded_comments(self.io, issue) if fn else []
         except lead_io.GhError:
             raise
         except Exception:  # noqa: BLE001
@@ -1511,6 +1523,69 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
+    def _research_sections(self, text, titles):
+        kind = self.roles["research"]
+        name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
+        task = self._rules() + f"""
+你是 {self.repo} #{self.n} 的 researcher。依 rules.md 先調查 Root cause，附上檔案:行號，
+再實際執行最小範例，以程式碼區塊列出 $ 指令及下一行的實際輸出。提出 Test seams。
+{SEAM_FORMAT_HINT}
+只在結果 summary 提供以下 Markdown 段落（各用 ## 標題）：{'、'.join(titles)}。由 lead 補留言，不自行發布或改檔。
+無法重現、根因屬於別的 issue 或需要改變範圍時，回報 blocked_real，在 blockers 附原因與證據。
+
+【issue 內文】
+{text}"""
+        return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
+
+    def _complete_sections(self, issue, text, research):
+        kind = "bug" if self.branch.startswith("fix/") else "feature"
+        labels = ["research"] if research else []
+        has_label = getattr(self.io, "has_label", None)
+        if self.lint_applies() and has_label and has_label(issue, "bug"):
+            labels.append("bug")
+
+        def errors(body):
+            problems = [] if research else seams.parse_seams(body)[1]
+            if self.lint_applies():
+                problems = problems + body_lint.check_issue_submission(body, kind, labels)
+            return problems
+
+        problems = errors(text)
+        if not problems:
+            return None
+        sections = []
+        if any("相關" in e for e in problems):
+            parents = set(re.findall(r"上層[：:]\s*#(\d+)", text))
+            if len(parents) == 1:
+                related = body_lint._section(text, "相關") or ""
+                sections.append(f"## 相關\n- 上層：#{parents.pop()}\n{related}".strip())
+        titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
+        if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
+            titles.append("Test seams")
+        if not self.acct.get("researcher") and (titles or not sections):
+            seam_error = not research and seams.parse_seams(text)[1]
+            hint = SEAM_FORMAT_HINT if seam_error else "請依 issue.md 補段落，以 body_lint.py 檢查。"
+            return {"decision": {"kind": "seam_change" if seam_error else "scope_change",
+                                 "question": f"#{issue} 未設定 researcher，請追加留言補充：{'；'.join(problems)}。{hint}",
+                                 "options": None, "recommendation": None}}
+        if titles:
+            result = self._research_sections(text, titles)
+            if result["status"] != "done":
+                return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], "unrecoverable")
+            for title in titles:
+                body = body_lint._section(result["summary"], title)
+                if body:
+                    sections.append(f"## {title}\n{body}")
+        supplement = "\n\n".join(sections)
+        remaining = errors(body_lint.with_supplements(text, [supplement]))
+        if remaining:
+            return self._stop("補件仍缺資料：" + "；".join(remaining), "unrecoverable")
+        self.io.comment(issue, supplement)
+        remaining = errors(self.issue_text(issue))
+        if remaining:
+            return self._stop("補件留言未通過檢查：" + "；".join(remaining), "unrecoverable")
+        return None
+
     def verify(self, issue):
         try:
             if self.ctx["blocker"]:
@@ -1520,25 +1595,9 @@ class Runner:
                 text = self.issue_text(issue)
                 if not text and getattr(self.io, "stale", False):
                     raise Waiting("running", "等待 GitHub 恢復以取得 issue 內文")
-                _, errs = ([], []) if research else seams.parse_seams(text)
-                if errs:
-                    return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言提供「## Test seams」段落（lead 重跑時會讀取），"
-                                         "或關閉本 issue 後另開。" + SEAM_FORMAT_HINT,
-                                         "options": None, "recommendation": None}}
-                if self.lint_applies():
-                    kind = "bug" if self.branch.startswith("fix/") else "feature"
-                    labels = ["research"] if research else []
-                    has_label = getattr(self.io, "has_label", None)
-                    if has_label and has_label(issue, "bug"):
-                        labels.append("bug")
-                    errs = body_lint.check_issue_submission(text, kind, labels)
-                if errs:
-                    return {"decision": {"kind": "scope_change", "question": f"#{issue} 的內文缺必填段落或格式不符：{'；'.join(errs)}。"
-                                         "不能進入 builder 階段。issue 內文建立後不編輯：請 owner 在 issue 追加留言，"
-                                         "以範本 .agents/skills/tdd-workflow/templates/issue.md 的段落標題提供缺漏段落（lead 重跑時會讀取），"
-                                         f"或關閉本 issue 後另開（另開前用 python3 -I {_tool('gates/body_lint.py')} issue <內文檔> 檢查）。",
-                                         "options": None, "recommendation": None}}
+                blocked = self._complete_sections(issue, text, research)
+                if blocked:
+                    return blocked
             cap = self.ctx.get("cap")
             if self.writes_red():
                 self.reopen_writers()
