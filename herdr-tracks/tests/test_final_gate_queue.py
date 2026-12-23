@@ -1,5 +1,7 @@
 import json
 import multiprocessing
+import shlex
+import subprocess
 from pathlib import Path
 import unittest
 
@@ -76,6 +78,36 @@ class Forge(FakeRun):
         return super().reply(cmd, env)
 
 
+def git(path, *args):
+    return subprocess.check_output(["git", "-C", path, *args], text=True, stderr=subprocess.PIPE).strip()
+
+
+class GitForge(Forge):
+    def __init__(self, ws):
+        super().__init__(7, 12, 1)
+        self.remote = Path(ws, "remote")
+        self.wt = Path(ws, "worktree/7/demo")
+        self.dispatched = []
+        git(ws, "init", "-b", "agent", self.remote)
+        git(self.remote, "config", "user.name", "test")
+        git(self.remote, "config", "user.email", "test@example.invalid")
+        git(self.remote, "commit", "--allow-empty", "-m", "initial")
+        git(self.remote, "switch", "-c", "feat/7-demo")
+        git(self.remote, "commit", "--allow-empty", "-m", "feature")
+        self.head = git(self.remote, "rev-parse", "HEAD")
+        git(self.remote, "switch", "agent")
+        git(self.remote, "commit", "--allow-empty", "-m", "base")
+        src = Path(ws, "src")
+        git(ws, "clone", self.remote, src)
+        git(src, "worktree", "add", "-b", "feat/7-demo", self.wt, "origin/feat/7-demo")
+
+    def advance(self):
+        git(self.remote, "switch", "feat/7-demo")
+        git(self.remote, "merge", "--no-ff", "--no-edit", "agent")
+        self.head = git(self.remote, "rev-parse", "HEAD")
+        self.behind = 0
+
+
 def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None):
     n = forge.issue
     io, _ = mk(forge)
@@ -86,6 +118,9 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
         name = val(argv, "--name")
         task = Path(val(argv, "--task-file")).read_text()
         if "full_suite.py --pr" in task:
+            if isinstance(forge, GitForge):
+                args = shlex.split(task.split("full_suite.py --pr", 1)[1].splitlines()[0])
+                forge.dispatched.append((val(args, "--head"), git(val(args, "--worktree"), "rev-parse", "HEAD")))
             forge.events.append("suite-" + forge.head[0])
         if "review-final" in name:
             forge.reviewed = forge.head
@@ -102,7 +137,14 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
             observe("spec")
         return drive(argv)
 
-    runner = lead_run.Runner(io, dispatch, lambda *a, **kw: (0, ""),
+    def shell(argv, **kw):
+        if isinstance(forge, GitForge) and argv[0] == "git":
+            proc = subprocess.run(argv, cwd=forge.wt, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, **kw)
+            return proc.returncode, proc.stdout
+        return 0, ""
+
+    runner = lead_run.Runner(io, dispatch, shell,
                              lambda pr: lead_run.fetch_snapshot(io, REPO, pr),
                              TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
                              "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
@@ -114,6 +156,14 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
 
 
 class SyncTest(unittest.TestCase):
+    def test_worktree_matches_synced_head_at_dispatch(self):
+        ws = _paths.tmpdir()
+        forge = GitForge(ws)
+        code, result = execute(ws, forge)
+        self.assertIn("sync", forge.events)
+        self.assertEqual(forge.dispatched, [(forge.head, forge.head)], result)
+        self.assertEqual(code, 0, result)
+
     def test_sync_and_recheck_before_suite_and_final(self):
         ws = _paths.tmpdir()
         forge = Forge(7, 12, 2)
