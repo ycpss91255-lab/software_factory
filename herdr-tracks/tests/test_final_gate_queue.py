@@ -166,9 +166,9 @@ class QueueTest(unittest.TestCase):
         self.context = multiprocessing.get_context("spawn")
         self.merged = self.context.Event()
 
-    def start(self, n, mode="pass"):
+    def start(self, n, mode="pass", ws=None):
         channel, child = self.context.Pipe()
-        proc = self.context.Process(target=worker, args=(self.ws, n, child, mode, self.merged))
+        proc = self.context.Process(target=worker, args=(ws or self.ws, n, child, mode, self.merged))
         proc.start()
         child.close()
         self.addCleanup(channel.close)
@@ -220,6 +220,18 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.receive(second), "final")
         self.finish(second)
         self.assertFalse(premature, "持有者被強制結束前已派工")
+
+    def test_same_target_across_workspaces(self):
+        owner, first = self.start(8)
+        self.assertEqual(self.receive(first), "final")
+        _, second = self.start(7, ws=_paths.tmpdir())
+        if second.poll(1):
+            self.fail(f"不同工作區同時把關 {second.recv()}")
+        owner.kill()
+        owner.join(5)
+        self.assertFalse(owner.is_alive())
+        self.assertEqual(self.receive(second), "final")
+        self.finish(second)
 
     def test_running_final_keeps_lock_until_killed(self):
         owner, first = self.start(8, "running")
