@@ -229,7 +229,7 @@ def _run_issue(issue, io, max_failures):
         return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
-    failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
+    failures = None
     syncs = _hook(io, "sync_rounds", 0, issue)
     recorded = False
     stale_head = None
@@ -245,6 +245,8 @@ def _run_issue(issue, io, max_failures):
             getattr(io, "sync_base", io.fix)(issue, feedback)
             syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
+        if failures is None:
+            failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
         act = judge(res, failures, max_failures)
         if act["action"] != "merge":
             _hook(io, "release_final", None)
