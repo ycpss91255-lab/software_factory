@@ -38,8 +38,9 @@ def _git(repo, *args):
     return bounded_run.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
 
 
-def check_range(repo, rng):
-    cfg = path_rules.configured_paths()
+def check_range(repo, rng, cfg=None):
+    if cfg is None:
+        cfg = path_rules.configured_paths()
     violations = []
     for line in _git(repo, "log", "--format=%H%x1f%s", rng).splitlines():
         sha, _, subject = line.partition("\x1f")
@@ -57,7 +58,12 @@ def main(argv=None):
     ap.add_argument("range", help="<base>..<head>")
     ap.add_argument("--repo", default=os.getcwd())
     a = ap.parse_args(argv)
-    bad = check_range(a.repo, a.range)
+    try:
+        cfg = path_rules.configured_paths()
+    except OSError as exc:
+        print(f"無法讀取 HERDR_TRACKS_CONFIG 指定的設定檔：{exc.strerror}", file=sys.stderr)
+        return 2
+    bad = check_range(a.repo, a.range, cfg)
     for v in bad:
         print(f"✗ {v['sha'][:7]} {v['subject']}\n    REFACTOR commit 不得修改測試：{', '.join(v['files'])}")
     if not bad:
