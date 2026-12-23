@@ -2,6 +2,7 @@ import json
 import unittest
 
 import _paths  # noqa: F401
+import herdr_drive
 import lead
 import lead_run
 from test_lead_run import GOOD_BUILD, finding, make, ok
@@ -30,7 +31,7 @@ def returned(*fixes, reasons=("defect",)):
 
 class BaseReturnRoundsTest(unittest.TestCase):
     def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
-                 behind=(2, 0, 0)):
+                 behind=(2, 0, 0), rewrite=None):
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
@@ -41,7 +42,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
         def dispatch(argv):
             nonlocal step, builds
             result = s.drive(argv)
-            if argv[argv.index("--name") + 1] == "i7-codex-builder" and result[0] == 0:
+            name = argv[argv.index("--name") + 1]
+            if rewrite and name == f"{FINAL}-r2":
+                with open(argv[argv.index("--schema-file") + 1], encoding="utf-8") as stream:
+                    if herdr_drive.validate(json.loads(result[1])["result"], json.load(stream)):
+                        return 0, json.dumps(ok(rewrite)[1])
+            if name == "i7-codex-builder" and result[0] == 0:
                 builds += 1
                 step = min(builds, len(HEADS)) - 1
                 s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
@@ -138,3 +144,13 @@ class BaseReturnRoundsTest(unittest.TestCase):
         with self.subTest("修改內容改變的完整測試失敗仍計次"):
             reviews, count, merged = self.run_lead((returned(FAILURE, reasons=["full_suite"]),), patches=("first", "second", "third"), limit=1)
             self.assertEqual((reviews[-1], count, merged), (f"{FINAL}-r2", 1, False))
+
+    def test_invalid_final_reasons_require_rewrite_before_next_fix(self):
+        missing = returned("原因不明")
+        del missing["return_reasons"]
+        for invalid in (missing, returned("原因不明", reasons=[]), returned("原因不明", reasons=["ci"]),
+                        returned("原因不明", reasons=["defect", "ci"]), dict(returned("原因不明"), return_reasons="defect")):
+            with self.subTest(invalid=invalid):
+                reviews, count, merged = self.run_lead(
+                    (returned(ISSUE_825, reasons=["behind_base"]), invalid, FINAL_PASS), rewrite=FINAL_PASS)
+                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
