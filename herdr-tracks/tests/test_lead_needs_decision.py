@@ -89,6 +89,19 @@ class NeedsDecisionTest(unittest.TestCase):
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[PLAIN])
         self.assert_escalated(self.run_lead(FIRST, resolved=TWO, finals=[fixes]), "needs_decision")
 
+    def test_final_fix_decision_controls_dispatch(self):
+        for values in (("none",), ("scope",), ("none", "scope")):
+            with self.subTest(values=values):
+                items = [dict(issue=reason, needs_decision=value)
+                         for reason, value in zip((PLAIN, "標題錯字"), values)]
+                fixes = dict(FINAL_PASS, verdict="fixes", fixes=items)
+                code = self.run_lead(FIRST, resolved=TWO, finals=[fixes])
+                if values == ("none",):
+                    self.assertEqual(code, 0)
+                    self.assertEqual(self.fixes(PLAIN), 1)
+                else:
+                    self.assert_escalated(code, "scope")
+
     def test_final_suite_failure_marked_none_continues(self):
         reason = "full-suite 失敗 (exit 1)"
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[dict(issue=reason, needs_decision="none")])
