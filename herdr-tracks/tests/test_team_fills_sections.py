@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import patch
 
@@ -28,6 +29,11 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def assert_section_bytes(self, io, expected):
+        sections = [section.encode() for row in io.records
+                    for section in re.split(r"(?m)(?=^#{2,3} )", row["body"])]
+        self.assertIn(expected.encode(), sections)
+
     def test_unsupported_lists_stop_without_researcher(self):
         for original, invalid, hint in (("- [ ] demo 可用", "* demo 可用", r"- (?!\[)"),
                                         ("- 上層：#1", "- 上層 #1 或 #2", r"- 上層 #")):
@@ -115,7 +121,7 @@ class TeamSectionsTest(unittest.TestCase):
         body = GOOD_ISSUE.replace("## 相關\n- 上層：#1\n", related)
         result, drive, io = verify(body, "", branch="feat")
         expected = related.replace("上層#", "上層：#")
-        self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+        self.assert_section_bytes(io, expected)
         self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
 
     def test_criteria_rejects_tilde_marker_and_spaced_bracket(self):
@@ -130,7 +136,7 @@ class TeamSectionsTest(unittest.TestCase):
                 body = GOOD_ISSUE.replace("## 相關\n- 上層：#1\n", related)
                 result, drive, io = verify(body, "", branch="feat")
                 expected = related.replace("上層 #", "上層：#")
-                self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+                self.assert_section_bytes(io, expected)
                 self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
 
     def test_checklist_keeps_spacing_after_marker(self):
@@ -194,7 +200,7 @@ class TeamSectionsTest(unittest.TestCase):
                 body = GOOD_ISSUE.replace("## 驗收標準\n- [ ] demo 可用\n\n", criteria)
                 result, drive, io = verify(body, "", branch="feat")
                 expected = criteria.replace("- 匯出", "- [ ] 匯出").replace("- 匯入", "- [ ] 匯入")
-                self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+                self.assert_section_bytes(io, expected)
                 self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
 
     def test_nonstandard_parent_stops_with_accepted_forms(self):
