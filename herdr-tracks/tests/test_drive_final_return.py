@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -19,10 +20,23 @@ class FinalReturnTest(unittest.TestCase):
         task.write_text("最後把關", encoding="utf-8")
         schema.write_text(json.dumps(lead_run.FINAL_SCHEMA), encoding="utf-8")
         argv = ["herdr_drive.py", "--name", "final", "--task-file", str(task), "--schema-file",
-                str(schema), "--box", str(box), "--use-pane", "p", "--max-fixes", "1"]
+                str(schema), "--box", str(box), "--use-pane", "p", "--max-fixes", "1", "--gh-user", "tester"]
         prompts = []
+        active = False
+        run = subprocess.run
 
-        def herdr(*args, **kwargs):
+        def herdr(command, **kwargs):
+            nonlocal active
+            if command[0] == "git":
+                return run(command, **kwargs)
+            self.assertEqual(command[0], "herdr")
+            args = tuple(command[1:])
+            if args[:2] == ("agent", "get") and not active:
+                return subprocess.CompletedProcess(command, 1, "", "agent not found")
+            if args[:2] == ("agent", "start"):
+                active = True
+            if args[0] == "pane":
+                return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
             if args[:2] == ("agent", "prompt"):
                 message = next(arg for arg in args if ".result.json" in arg)
                 prompts.append(message)
@@ -31,11 +45,11 @@ class FinalReturnTest(unittest.TestCase):
                 if len(prompts) > 1 and rewritten_reasons is not None:
                     result["return_reasons"] = rewritten_reasons
                 path.write_text(json.dumps(result), encoding="utf-8")
-            return {"result": {"agent": {"agent_status": "idle"}}}
+            reply = {"result": {"agent": {"agent_status": "idle", "pane_id": "p"}}}
+            return subprocess.CompletedProcess(command, 0, json.dumps(reply), "")
 
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(herdr_drive, "ensure_agent"), \
-                mock.patch.object(herdr_drive, "herdr", side_effect=herdr), \
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(subprocess, "run", side_effect=herdr), \
                 mock.patch.object(herdr_drive.time, "sleep"), redirect_stdout(out), \
                 self.assertRaises(SystemExit) as exit_info:
             herdr_drive.main()
