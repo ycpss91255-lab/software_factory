@@ -261,6 +261,25 @@ class LocalDecisionTest(unittest.TestCase):
                     self.assert_completed(result)
                     self.assertEqual(fixes, 1)
 
+    def check_review_dispatch(self, reason, escalate):
+        self.setUp()
+        result = self.run_issue("缺少空值檢查", reason)
+        fixes = sum(reason in task for task in self.drive.tasks[BUILDER])
+        if escalate:
+            self.assert_escalated(result)
+            self.assertEqual(fixes, 0)
+        else:
+            self.assert_completed(result)
+            self.assertEqual(fixes, 1)
+
+    def test_push_destination_at_limit(self):
+        for reason, escalate in (
+            ("必須直接執行 git push origin agent", True),
+            ("必須直接執行 git push origin feat/7-demo", False),
+        ):
+            with self.subTest(reason=reason):
+                self.check_review_dispatch(reason, escalate)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
