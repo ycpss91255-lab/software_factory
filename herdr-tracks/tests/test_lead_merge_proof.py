@@ -23,7 +23,9 @@ class LeadMergeProofTest(unittest.TestCase):
 
     def snapshot(self, pr):
         snap = lead_run.fetch_snapshot(self.h, "o/r", pr, str(self.h.repo))
-        return dict(snap, body=GOOD_BODY)
+        return dict(snap, body=self.pr_body)
+
+    pr_body = GOOD_BODY
 
     def runner(self, io=None):
         io = io or FakeIO()
@@ -201,12 +203,18 @@ class LeadMergeProofTest(unittest.TestCase):
             if "test-writer" in val(argv, "--name") and not self.writers():
                 self.drive(argv)
                 self.h.put("a = 8\n", "tests/test_restored.py")
-                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）",
+                                    "指令：\n  python3 -m unittest discover -s tests",
+                                    "失敗輸出摘要：\n  FAIL: test_restored",
+                                    "為何因預期原因失敗：\n  尚未補回行為", "對應 seam：x")
                 return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
-            if "builder" in val(argv, "--name") and len(self.writers()) == 1:
+            if "builder" in val(argv, "--name") and self.pr_body == GOOD_BODY:
                 red = self.h.git("rev-parse", "HEAD")
                 self.h.put("a = 8\n", "src/a.py")
-                self.h.commit("bld-acct", "fix(x): 補回行為（#7）", f"Red: {red}")
+                green = self.h.commit(val(argv, "--gh-user"), "fix(x): 補回行為（#7）",
+                                      "指令：\n  python3 -m unittest discover -s tests",
+                                      "通過輸出：\n  OK", f"Red: {red}")
+                self.pr_body = GOOD_BODY.replace("無行為變更", f"| 紅燈 | 綠燈 |\n|---|---|\n| {red} | {green} |")
             return confirm(argv)
 
         self.dispatch = restore
