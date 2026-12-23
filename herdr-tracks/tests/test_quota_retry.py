@@ -104,3 +104,11 @@ class QuotaRetryTest(unittest.TestCase):
 
     def test_failed_first_sample_still_waits_until_reset(self):
         self.assertAlmostEqual(self.delay_with_quotas(None, (0, 37)), 37, delta=2)
+
+    def test_notice_without_header_shows_queried_reset(self):
+        _, _, notice, now = self.read_issue()
+        self.assertRegex(notice.replace("lead-acct", ""), r"(?i)lead|領隊|組長")
+        self.assertRegex(notice, r"(?i)額度|限流|quota|rate.limit")
+        reset = datetime.fromtimestamp(now + 37, timezone.utc)
+        times = {str(now + 37), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
+        self.assertTrue(any(t in notice for t in times), notice)
