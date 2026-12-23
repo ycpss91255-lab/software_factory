@@ -73,8 +73,9 @@ def update(io, numbers, cache, branch_for):
     etag = cache.get("etag")
     before = cache.get("page", {})
     branches = {str(n): branch_for(n) for n in numbers}
-    missing = {k for k, branch in branches.items() if k not in old or old[k]["branch"] != branch}
-    response = recent(io, None if missing else etag)
+    missing = {k for k, branch in branches.items() if not old.get(k) or old[k]["branch"] != branch}
+    retry = cache.get("retry", {})
+    response = recent(io, None if missing or retry else etag)
     full = False
     if response is None:
         page = before
@@ -82,18 +83,24 @@ def update(io, numbers, cache, branch_for):
         tag, page, more = response
         previous_latest = max((item["updated_at"] for item in before.values()), default="")
         page_tail = min((item["updated_at"] for item in page.values()), default="")
-        full = not etag or not tag or (more and page_tail >= previous_latest)
+        full = not etag or not tag or (more and tag != etag and page_tail >= previous_latest)
         etag = tag
     entries = {}
+    failed = {}
     for key, branch in branches.items():
         entry = old.get(key, {})
         item = page.get(key)
         pr = str(entry.get("report", {}).get("pr"))
         changed = any(k in page and page[k] != before.get(k) for k in (key, pr))
-        if full or changed or key in missing:
-            entry = read_issue(io, key, item, {} if full else entry, branch)
+        if full or changed or key in missing or key in retry:
+            reload_history = full or retry.get(key, False)
+            try:
+                entry = read_issue(io, key, item, {} if reload_history else entry, branch)
+            except Exception as exc:
+                print(f"#{key} 遠端狀態過期（{type(exc).__name__}）", file=sys.stderr, flush=True)
+                failed[key] = reload_history
         entries[key] = entry
-    return dict(etag=etag, page=page, issues=entries)
+    return dict(etag=etag, page=page, issues=entries, retry=failed)
 
 
 def poll(state, active, readers, sessions, branch_for):
@@ -121,7 +128,7 @@ def poll(state, active, readers, sessions, branch_for):
             updated[key] = cache.get(key, {})
             continue
         updated[key] = data
-        reports.update({int(k): v["report"] for k, v in data["issues"].items()})
+        reports.update({int(k): v["report"] for k, v in data["issues"].items() if k not in data["retry"]})
     if updated != cache:
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
             json.dump(updated, f)
