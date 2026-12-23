@@ -1,0 +1,65 @@
+import fcntl
+import json
+import subprocess
+from pathlib import Path
+
+import _paths
+from test_approve_in_process import ApprovalCase
+from test_merge_stale_base import QueryScreens
+
+
+class ResultScreens(QueryScreens):
+    def __init__(self):
+        super().__init__()
+        self.failures = {}
+        self.writes = []
+
+    def run(self, argv, **kw):
+        if argv[:3] == ["gh", "issue", "comment"] and "issue_lint_since" in kw["input"]:
+            self.writes.append((len(self.waits), self.built))
+        return super().run(argv, **kw)
+
+
+class GithubResultTest(ApprovalCase):
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.screen = ResultScreens()
+
+    def wait(self, seconds):
+        if seconds == 60:
+            with Path(self.tmp, "box", "lead-7.lock").open() as probe:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.screen.waits.append(seconds)
+            self.assertLessEqual(len(self.screen.waits), 80)
+        super().wait(seconds)
+
+    def exemption(self, failures):
+        settings = Path(self.tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "issue_lint_since.json").write_text(
+            json.dumps({"key": "issue_lint_since", "value": "9"}))
+        self.screen.failures = {"issue comment": failures}
+
+    def test_exemption_delivered_before_builder(self):
+        self.exemption(1)
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.writes, [(0, False), (1, False)])
+        self.assertEqual(self.screen.waits, [60])
+        self.assertEqual(sum("issue_lint_since" in c for c in self.screen.comments), 1)
+        self.assertTrue(self.screen.built)
+        self.assertEqual(self.screen.events, [])
+
+    def test_exemption_outage_stops_before_builder(self):
+        self.exemption(1000)
+        rc, result = self.cli(self.tmp)
+        self.assertFalse(self.screen.built)
+        self.assertEqual(rc, 3, result)
+        self.assertIn("needs-coordinator", result["report"])
+        self.assertEqual(self.screen.waits, [60] * 61)
+        self.assertEqual(self.screen.writes[:62], [(i, False) for i in range(62)])
+        self.assertEqual(self.screen.events, [])
+        folder = Path(self.tmp, "box", "outbox")
+        rows = [json.loads(p.read_text()) for p in sorted(folder.rglob("*.json"))]
+        self.assertEqual(sum("issue_lint_since" in r["body"] for r in rows), 1)
+        self.assertIn("needs-coordinator", [r["body"] for r in rows if r["action"] == "add"])
