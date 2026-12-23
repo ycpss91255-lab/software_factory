@@ -351,6 +351,7 @@ bad_record = "The override record {path} is damaged or not in the expected forma
 stale_record = "The override record {path} allows {recorded} for a different [roles] setting, but the current violations are {waive}. init does not overwrite it; the user should delete that file and rerun interactive mode to confirm again"
 
 [harness]
+codex_dispatch = "Dispatch with codex is blocked until you trust the hooks. Run {command} in a terminal and choose Trust all and continue."
 question = "Install the harness at <ws>? (AGENTS.md and the CLAUDE.md link, the two skills, the claude/codex/agy hook settings with absolute paths, and the hook programs under .herdr-tracks/app; nothing is written into the target repo)"
 missing = "{n} harness files are missing or outdated under {ws}; they will be written there (existing files of yours are never overwritten; .herdr-tracks/app is managed by init and refreshed)"
 update = "Unmodified files from the previous version will be updated: {paths}"

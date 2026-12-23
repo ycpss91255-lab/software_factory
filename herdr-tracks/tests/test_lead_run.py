@@ -444,7 +444,7 @@ class MainTest(unittest.TestCase):
         home = _paths.tmpdir()
         cfg = self.write_cfg(home)
         ws = os.path.join(home, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, home=home)
         buf = io.StringIO()
         with patch.dict(os.environ, HOME=home), redirect_stdout(buf):
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo",
@@ -460,7 +460,7 @@ class MainTest(unittest.TestCase):
         home = _paths.tmpdir()
         cfg = self.write_cfg(home)
         ws = os.path.join(home, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, home=home)
         settings = os.path.join(ws, ".herdr-tracks", "settings")
         os.makedirs(settings, exist_ok=True)
         with open(os.path.join(settings, "issue_lint_since.json"), "w", encoding="utf-8") as f:

@@ -130,7 +130,7 @@ def chain_cfg(drop=(), **override):
 
 class AccountHintTest(WsCase):
     def gate(self, cfg, **kw):
-        return use_check.gate(self.ws, cfg, err=io.StringIO(), home=_paths.tmpdir(), env={}, **kw)
+        return use_check.gate(self.ws, cfg, err=io.StringIO(), home=self.home, env={}, **kw)
 
     def assert_not_pointing_to_init(self, res):
         payload = use_check.blocked_payload(res)
