@@ -68,6 +68,7 @@ def counts(data, codex):
 def session(path, ws, kind, assignments, since, until, seen):
     codex = kind == "codex"
     sid = cwd = inferred = named = None
+    first_workspace_cwd = None
     previous = (0, 0, 0)
     calls = []
     for row in records(path):
@@ -81,18 +82,19 @@ def session(path, ws, kind, assignments, since, until, seen):
                     named = task(title + ".task.md")
         payload = obj(row.get("payload"))
         message = obj(row.get("message"))
+        meta = payload if codex else row
         if not sid:
             if codex and event != "session_meta":
                 continue
-            meta = payload if codex else row
             ident = meta.get("id" if codex else "sessionId")
-            directory = meta.get("cwd")
-            if not isinstance(ident, str) or not ident or not isinstance(directory, str):
+            if not isinstance(ident, str) or not ident:
                 continue
-            cwd = Path(os.path.normpath(directory))
-            if not cwd.is_relative_to(ws):
-                return
             sid = (kind, ident)
+        directory = meta.get("cwd")
+        if isinstance(directory, str) and directory:
+            cwd = Path(os.path.normpath(directory))
+            if first_workspace_cwd is None and cwd.is_relative_to(ws):
+                first_workspace_cwd = cwd
         if codex:
             if (not inferred and event == "response_item" and payload.get("type") == "message"
                     and payload.get("role") == "user"):
@@ -129,7 +131,7 @@ def session(path, ws, kind, assignments, since, until, seen):
                 continue
             key = (kind, mid)
             delta = value
-        if key in seen:
+        if cwd is None or not cwd.is_relative_to(ws) or key in seen:
             continue
         seen.add(key)
         if (since is None or when >= since) and (until is None or when < until):
@@ -139,7 +141,7 @@ def session(path, ws, kind, assignments, since, until, seen):
     if named == (None, "coordinator"):
         inferred = named
     inferred = assignments.get(sid) or inferred or named
-    parts = cwd.relative_to(ws).parts
+    parts = first_workspace_cwd.relative_to(ws).parts
     if not inferred and len(parts) >= 2 and parts[0] == "worktree" and parts[1].isdecimal():
         inferred = (int(parts[1]), "未歸類")
     return inferred or (None, "未歸類"), calls
