@@ -112,3 +112,26 @@ class ReturnFixFirstTest(unittest.TestCase):
         with self.assertRaises(Interrupted):
             self.resume(interrupt=True)
         self.assertEqual(self.order, ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6", BUILDER])
+
+
+class ReturnBeforePrTest(unittest.TestCase):
+    decide = ReturnFixFirstTest.decide
+    resume = ReturnFixFirstTest.resume
+
+    def setUp(self):
+        self.tmp = _paths.tmpdir()
+        self.io = CapIO()
+        self.identity = Path(self.tmp, "p_ws", ".herdr-tracks", "identity", "i7-builder.json")
+
+    def test_return_before_pr_resumes_the_builder_without_new_writers(self):
+        opened = self.io.pr_state
+        self.io.pr_state = lambda issue: None
+        self.decide("return")
+        with self.assertRaises(Interrupted):
+            self.resume(interrupt=True)
+        self.assertEqual(self.order, ["i7-codex-test-writer", "i7-claude-test-writer-r2", BUILDER])
+        self.io.pr_state = opened
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], [BUILDER])
+        self.assertRegex(self.order[-1], "review-|tester")
