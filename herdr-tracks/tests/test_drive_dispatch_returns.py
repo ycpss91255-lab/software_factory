@@ -144,6 +144,22 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
         self.assertEqual(code, 5, result)
 
+    def test_trust_shortcuts_stop_input_at_startup_dispatch_and_wait(self):
+        screens = (
+            HOOK_REVIEW.replace("space/enter toggle", "t trust"),
+            "Hooks\n2 hooks need review before they can run.\nt trust all · enter review · esc close",
+        )
+        for screen in screens:
+            for startup in (True, False):
+                with self.subTest(screen=screen, startup=startup):
+                    self.assert_review(screen, startup=startup)
+            with self.subTest(screen=screen, waiting=True):
+                code, result, sent = self.dispatch("› ", poll_s=60, after_wait=screen)
+                self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "codex_hook_review"))
+                self.assertIn("codex --no-daemon", result["hint"])
+                self.assertIn("Trust all", result["hint"])
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
