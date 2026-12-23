@@ -14,6 +14,14 @@ from test_lead import FakeIO as LeadIO
 
 
 class GeneratedComments(unittest.TestCase):
+    def test_decide_links_to_cited_repository(self):
+        io = FakeIO()
+        coordinator.decide(io, "issue", 7, "return", "依 other/repo#9", "補上測試")
+        self.assertEqual(len(io.posted), 1)
+        body = io.posted[0][2]
+        self.assertIn("https://github.com/other/repo/issues/9", body)
+        self.assertNotIn(io.issue_url(9), body)
+
     def test_lead_prompt_references_writing_rules(self):
         runner = FakeHerdr()
         with tempfile.TemporaryDirectory() as box:
