@@ -372,6 +372,15 @@ class Digest(unittest.TestCase):
         self.forge_io.add_label.assert_not_called()
         self.check_decision("return")
 
+    def test_resolve_lead_review_items(self):
+        import lead
+        from test_lead import BAD, FakeIO as LeadIO
+
+        items = [("spec", ROOT), ("standards", "缺少重現步驟")]
+        source = LeadIO([dict(BAD, review_items=items)] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        self.check_routine_return(source.comments[-1])
+
     def test_resolve_lead_retry_limit(self):
         import lead
         from test_lead import BAD, FakeIO as LeadIO
