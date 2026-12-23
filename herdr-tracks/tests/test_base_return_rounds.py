@@ -129,6 +129,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
 
+    def test_branch_behind_by_commits_repeats_only_final_without_counting(self):
+        reason = "分支落後 origin/agent 2 個提交"
+        reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
+        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_location_without_diagnosis_requires_fresh_review(self):
         reason = "herdr-tracks/use/lead.py:250 原因尚未釐清"
         reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
