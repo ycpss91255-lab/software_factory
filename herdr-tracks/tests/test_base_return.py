@@ -66,14 +66,15 @@ class BaseReturnTest(unittest.TestCase):
                 self.assertEqual((names, count, result["review"]), (["i7-claude-review-final-r2"], 0, "pass"))
         for patch in ("extra-file", "conflict-edit"):
             with self.subTest(patch=patch):
-                names, _, review = self.retry([BEHIND], patch=patch)
+                names, count, review = self.retry([BEHIND], patch=patch)
+                self.assertEqual(count, 1)
                 self.assertIn("i7-codex-review-spec-r2", names)
                 self.assertIn("i7-codex-review-standards-r2", names)
                 self.assertEqual(names[-1], "i7-claude-review-final-r2")
                 self.assertEqual(review["review"], "pass")
         with self.subTest(head=HEAD_A):
-            names, _, review = self.retry([BEHIND], head=HEAD_A)
-            self.assertEqual(names, [])
+            names, count, review = self.retry([BEHIND], head=HEAD_A)
+            self.assertEqual((names, count), ([], 1))
             self.assertTrue(review.get("blocker"), review)
         with self.subTest(other=BUG):
             names, count, result = self.retry([BEHIND, BUG])
