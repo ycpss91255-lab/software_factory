@@ -124,6 +124,19 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r5"])
 
+    def test_resume_latest_sync_task_after_writer_feedback(self):
+        self.prepare()
+        code, result = self.execute("tests_wrong", "wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events[-4:], ["sync", "i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "sync"])
+        original, latest = self.tasks
+        self.assertNotEqual(original, latest)
+        self.events.clear()
+        code, result = self.execute("wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["sync"])
+        self.assertEqual(self.tasks[-1], latest)
+
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
             with self.subTest(at_merge=at_merge):
