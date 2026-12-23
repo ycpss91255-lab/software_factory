@@ -152,6 +152,15 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertIn(len(calls), range(2, 11))
         self.assertIn("前景程序：bash", self.io.issue_comments(7)[-1])
 
+    def test_persistent_unknown_state_escalates_after_bounded_retries(self):
+        self.io = CleanupIO()
+        self.io.unknown = 99
+        result = self.run_issue()
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        self.assertEqual(self.io.merges, 1)
+        self.assertIn(self.io.attempts, range(2, 11))
+        self.assertIn("UNKNOWN", self.io.issue_comments(7)[-1])
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
