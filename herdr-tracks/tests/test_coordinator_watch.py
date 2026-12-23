@@ -119,6 +119,27 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
         self.assertEqual(self.poll(3703), "")
 
+    def test_switch_watch_modes_reports_each_link_once(self):
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+
+        def single(now):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                      run=self.herdr, now=now, git=FakeGit(), forge=lambda n: self.report)
+            self.assertEqual(rc, 0, out.getvalue())
+            return "\n".join(line for line in out.getvalue().splitlines() if line.startswith("#"))
+
+        for first, second in ((self.poll, single), (single, self.poll)):
+            with self.subTest(first=first.__name__):
+                running().save(self.state)
+                self.report = {"kind": "needs-coordinator", "handoff_url": base + "13"}
+                self.assertEqual(first(100), f"#7 需 coordinator 決定 {base}13")
+                self.report["handoff_url"] = base + "14"
+                self.assertEqual(second(101), f"#7 需 coordinator 決定 {base}14")
+                self.assertEqual(first(102), "")
+                self.assertEqual(second(103), "")
+
     def test_single_issue_watch_reports_each_new_escalation_once(self):
         def watch(now, url):
             out = io.StringIO()
