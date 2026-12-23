@@ -359,6 +359,17 @@ class FinishedResultsTest(Base):
         self.assertEqual(self.table()["slots"].get("tester"), pane)
         self.assertIn("tester#4 未建立", result.get("blocker", ""))
 
+    def test_working_again_tester_leaves_room_for_only_one_new_writer(self):
+        self.complete()
+        pane = self.table()["slots"]["tester"]
+        next(a for a in self.fh.agents if a["pane_id"] == pane)["agent_status"] = "working"
+        rr.update_state(self.box, 7, writer_cycle=2)
+        result = self.retry().verify(7)
+        self.assertEqual(self.table()["slots"].get("tester"), pane)
+        self.assertIn(pane, self.live())
+        self.assertIn("tester#4", self.table()["slots"])
+        self.assertIn("tester#5 未建立", result.get("blocker", ""))
+
     def test_blocked_tester_survives_ignore_pr(self):
         self.complete()
         pane = self.table()["slots"]["tester"]
