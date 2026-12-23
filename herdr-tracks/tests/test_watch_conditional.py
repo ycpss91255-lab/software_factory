@@ -181,3 +181,36 @@ class ConditionalWatch(unittest.TestCase):
         self.assertTrue(self.calls)
         self.assertIn("#7 疑似卡住", out)
         self.assertRegex(out, r"(?i)stale|舊|過期|未更新|非最新")
+
+    def test_single_watcher_releases_after_kill(self):
+        import select
+        import subprocess
+        herdr = self.root / "herdr"
+        herdr.write_text(f"#!{sys.executable}\n" + """print('{"result":{"agents":[]}}')\n""")
+        herdr.chmod(0o755)
+        self.issues[7]["labels"] = [{"name": "needs-decision"}]
+        self.comment(7, OLD)
+        (self.root / "remote").write_text(json.dumps(self.remote))
+        cmd = [sys.executable, "-I", coordinator.__file__, *self.argv]
+
+        def once():
+            return subprocess.run(cmd + ["--once"], capture_output=True, text=True, timeout=10)
+
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as first:
+            try:
+                self.assertTrue(select.select([first.stdout], [], [], 10)[0])
+                self.assertIn("#7 需要決定", first.stdout.readline())
+                self.log.write_text("")
+                other = once()
+                calls = self.log.read_text()
+                self.assertIsNone(first.poll())
+            finally:
+                first.kill()
+                first.wait(timeout=5)
+        self.log.write_text("")
+        restarted = once()
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertTrue(self.log.read_text())
+        self.assertGreaterEqual(other.returncode, 0)
+        self.assertIn(str(first.pid), other.stdout + other.stderr)
+        self.assertEqual(calls, "")
