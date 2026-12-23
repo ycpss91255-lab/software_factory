@@ -23,3 +23,15 @@ class DiscussionRulesTest(unittest.TestCase):
         for topic in ("進度", "寒暄|問候", "重複確認|再次確認"):
             with self.subTest(exemption=topic):
                 self.assertRegex(exemptions, topic)
+
+    def test_discussion_rules_cover_privacy_duplicates_and_skip_reason(self):
+        doc = Path(__file__).resolve().parents[2] / "skills/tdd-workflow/references/decisions.md"
+        sections = re.split(r"(?m)^## ", doc.read_text(encoding="utf-8"))
+        rules = "\n".join(section for section in sections if "討論" in section)
+        for topic in (
+            "姓名", "信箱", "家目錄", "憑證", "新資訊", "本機檔",
+            r"(?:註明|寫明|說明)[^。\n]*(?:不需|不用|無需|不必|免)[^。\n]*(?:理由|原因)"
+            r"|(?:註明|寫明|說明)[^。\n]*(?:理由|原因)[^。\n]*(?:不需|不用|無需|不必|免)",
+        ):
+            with self.subTest(topic=topic):
+                self.assertRegex(rules, topic)
