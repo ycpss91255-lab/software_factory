@@ -312,6 +312,17 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.models), 2)
         self.assertFalse(self.decisions() or self.leads)
 
+    def test_return_quotes_finding(self):
+        self.serve_review(ROOT)
+        rc, out, err = self.call("resolve")
+        self.assertEqual(rc, 0, out + err)
+        body, = self.decisions()
+        self.assertIn(REPORT, body)
+        lines = [line for line in body.splitlines() if ROOT in line]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertTrue(line.lstrip().startswith(">"), line)
+
     def check_failed_resolution(self, reason):
         for attempt in range(2):
             rc, out, err = self.call("resolve")
