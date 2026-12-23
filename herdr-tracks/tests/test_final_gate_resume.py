@@ -156,6 +156,26 @@ class AlignBeforeReviewTest(unittest.TestCase):
         queue.git(self.forge.wt, "remote", "set-url", "origin", str(Path(self.ws, "missing")))
         self.check_no_review("取得|抓取|fetch")
 
+    def test_transient_fetch_error_waits_then_resumes(self):
+        self.prepare(False)
+        forge = self.forge
+        queue.git(forge.wt, "remote", "set-url", "origin", "ssh://git@example.invalid/org/repo")
+        queue.git(forge.wt, "config", "core.sshCommand",
+                  "echo 'ssh: Could not resolve hostname example.invalid: Temporary failure in name resolution' >&2; exit 255;")
+        seen = []
+        try:
+            code, result = queue.execute(self.ws, forge, seen.append)
+        except queue.lead_run.Waiting as wait:
+            code, result = 4, wait
+        self.assertIsInstance(result, queue.lead_run.Waiting, (code, result, forge.messages))
+        self.assertEqual(result.reason, "running")
+        self.assertEqual(seen, [])
+        queue.git(forge.wt, "remote", "set-url", "origin", str(forge.remote))
+        code, result = queue.execute(self.ws, forge, seen.append)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(seen, ["spec", "final"])
+        self.assertEqual(forge.dispatched, [(forge.head, forge.head)])
+
 
 class ResumeTest(unittest.TestCase):
     def test_synced_resume_only_repeats_final_with_real_patch_id(self):
