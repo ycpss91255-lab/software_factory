@@ -160,6 +160,74 @@ class CodexHookReviewTest(unittest.TestCase):
                 self.assertIn("codex --no-daemon", result["hint"])
                 self.assertIn("Trust all", result["hint"])
 
+    EVENTS_PAGE = """
+  Hooks
+  Lifecycle hooks from config and enabled plugins.
+
+  ⚠ 1 hook needs review before it can run.
+
+  Event                 Installed   Active      Review      Description
+
+› PreToolUse            1           0           1           Before a tool executes
+  PermissionRequest     0           0           0           When permission is requested
+  PostToolUse           0           0           0           After a tool executes
+  PreCompact            0           0           0           Before context compaction
+  PostCompact           0           0           0           After context compaction
+  SessionStart          0           0           0           When a new session starts
+  SessionEnd            0           0           0           Right before a session ends
+  UserPromptSubmit      0           0           0           When the user submits a prompt
+↓
+
+  t trust all · enter review · esc close"""
+
+    UNTRUSTED_HOOK_PAGE = """
+  PreToolUse hooks
+  1 hook needs review before it can run.
+
+› [!]  1  Unnamed hook · new
+
+  Event     PreToolUse
+  Matcher   Bash
+  Source    User config - /tmp/hooks.json
+  Command   /tmp/pre-tool-use-check.sh
+  Mode      Sync
+  Timeout   30s
+  Trust     New hook - review required
+
+
+  t trust · esc back"""
+
+    MANAGED_HOOK_PAGE = """
+  PreToolUse hooks
+  1 hook needs review before it can run.
+
+› [x]  1  Unnamed hook
+  [!]  2  Unnamed hook · new
+
+  Event     PreToolUse
+  Matcher   Bash
+  Source    Admin config
+  Command   /enterprise/hooks/pre-tool-use.sh
+  Mode      Sync
+  Timeout   30s
+  Trust     Managed
+
+
+  Managed (always on) · esc back"""
+
+    def test_every_full_size_review_page_stops_input_at_startup_dispatch_and_wait(self):
+        pages = {"events": self.EVENTS_PAGE, "untrusted hook": self.UNTRUSTED_HOOK_PAGE,
+                 "managed hook": self.MANAGED_HOOK_PAGE}
+        for name, page in pages.items():
+            screen = "\n".join(line.ljust(112) for line in page.splitlines())
+            for startup in (True, False):
+                with self.subTest(page=name, startup=startup):
+                    self.assert_review(screen, startup=startup)
+            with self.subTest(page=name, waiting=True), mock.patch.object(hd.time, "sleep"):
+                code, result, sent = self.dispatch("› ", poll_s=60, after_wait=screen)
+                self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                self.assertEqual((code, result["status"], result.get("reason")), (3, "blocked", "codex_hook_review"))
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
