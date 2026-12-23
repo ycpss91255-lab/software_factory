@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths
 import body_lint
 import lead_io
+import round_restart
 from test_lead_run import make
 from test_red_by_tester_chain import RecordsIO
 
@@ -13,6 +14,12 @@ HEAD = "ab" * 20
 
 
 class GeneratedRunnerComments(unittest.TestCase):
+    def test_reused_round_comment(self):
+        pid = "cd" * 20
+        round_restart.record_verdict(self.runner.box, 7, 1, 12, pid, True, "", head=HEAD)
+        self.runner.reuse_round(2, pid=pid)
+        self.assert_message("review-reuse-2")
+
     def setUp(self):
         self.sent = []
         forge = lead_io.LeadIO("o/r", "lead-acct", run=self.gh)
