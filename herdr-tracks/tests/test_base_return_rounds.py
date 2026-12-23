@@ -3,9 +3,10 @@ import unittest
 
 import _paths  # noqa: F401
 import lead
-from test_lead_run import finding, make, ok
+import lead_run
+from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_reuse_suite import BUG, FAILURE
-from test_stale_verdict import HEAD_A, HEAD_B
+from test_stale_verdict import HEAD_A, HEAD_B, RUNNING
 from test_two_stage_review import FINAL_PASS, LeadIO, TWO, called, two_stage
 
 
@@ -25,22 +26,28 @@ def returned(*fixes):
 
 
 class BaseReturnRoundsTest(unittest.TestCase):
-    def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3):
+    def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False):
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
-        step, finals_started, rows = 0, 0, {}
+        if interrupted:
+            s.drive.on("builder", ok(GOOD_BUILD), RUNNING, ok(GOOD_BUILD))
+        step, builds, finals_started, rows = 0, 0, 0, {}
 
         def dispatch(argv):
-            nonlocal step
+            nonlocal step, builds
             result = s.drive(argv)
-            if argv[argv.index("--name") + 1] == "i7-codex-builder":
-                step = min(called(s).count("i7-codex-builder"), len(HEADS)) - 1
+            if argv[argv.index("--name") + 1] == "i7-codex-builder" and result[0] == 0:
+                builds += 1
+                step = min(builds, len(HEADS)) - 1
                 s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
             return result
 
-        runner, _, _ = make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
-                            patch_id_fn=lambda: patches[step])
+        def new_runner():
+            return make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
+                        patch_id_fn=lambda: patches[step])[0]
+
+        runner = new_runner()
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEADS[step], head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=HEADS[step])
 
@@ -61,10 +68,20 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
         s.drive.after_start = start
         s.io.gh = statuses
-        io = LeadIO([])
-        io.verify, io.fix, io.fix_rounds = runner.verify, runner.fix, runner.fix_rounds
-        io.merge = lambda issue, binding: LeadIO.merge(io, issue)
-        lead.run_issue(7, io, max_failures=limit)
+
+        def run():
+            io = LeadIO([])
+            io.verify, io.fix, io.fix_rounds = runner.verify, runner.fix, runner.fix_rounds
+            io.merge = lambda issue, binding: LeadIO.merge(io, issue)
+            lead.run_issue(7, io, max_failures=limit)
+            return io
+
+        if interrupted:
+            with self.assertRaises(lead_run.Waiting):
+                run()
+            runner = new_runner()
+            runner.ctx.update(pr=12, built=True)
+        io = run()
         reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
         return reviews, runner.fix_rounds(), "merge" in io.log
 
@@ -138,6 +155,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
         self.assertEqual(sorted(reviews[3:6]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual((reviews[6:], merged), ([f"{FINAL}-r2"], True))
+
+    def test_base_return_resumed_after_interruption_does_not_use_up_the_limit(self):
+        reviews, count, merged = self.run_lead((returned(ISSUE_825), returned(BUG), FINAL_PASS),
+                                               patches=("same", "same", "fixed"), limit=1, interrupted=True)
+        self.assertEqual((reviews[4:5], reviews[-1], count, merged), ([f"{FINAL}-r2"], f"{FINAL}-r3", 1, True))
 
     def test_limit_counts_code_returns_but_not_base_returns(self):
         with self.subTest("base 退回後的程式問題仍可修正一次"):
