@@ -222,6 +222,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
+    syncs = _hook(io, "sync_rounds", 0, issue)
     recorded = False
     stale_head = None
     while True:
@@ -259,14 +260,14 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         except lead_io.MergeConflictError as e:
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
-            if failures >= max_failures:
+            feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
+            if syncs >= max_failures:
+                _hook(io, "record_cap", None, feedback, True)
                 act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
-                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {failures} 次未通過，達上限 {max_failures}，未合併：{e}"}}
+                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，達上限 {max_failures}，未合併：{e}"}}
                 break
-            before = _hook(io, "fix_rounds", None, issue)
-            io.fix(issue, merge_base_feedback(e, _hook(io, "merge_base_command", None, issue)))
-            after = _hook(io, "fix_rounds", None, issue)
-            failures += max(0, int(after) - int(before)) if before is not None and after is not None else 1
+            getattr(io, "sync_base", io.fix)(issue, feedback)
+            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
         except lead_io.ChecksPendingError as e:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
