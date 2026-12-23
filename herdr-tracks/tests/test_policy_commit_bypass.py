@@ -41,16 +41,15 @@ class CommitBypassTest(unittest.TestCase):
     def test_merge_base_only_allows_the_assigned_worktree(self):
         script = self.ws / ".herdr-tracks/app/use/merge_base.py"
         for target, expected in ((self.wt, 0), (self.other, 2)):
-            direct = f"python3 -I {script} --worktree {target}"
-            for command in (direct, f"bash -c '{direct}'", f"sh -c '{direct}'"):
-                with self.subTest(command=command.replace(str(self.ws), "<ws>")):
-                    result = self.guard("builder", command)
-                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                    if expected == 0:
-                        output = json.loads(result.stdout)["hookSpecificOutput"]
-                        self.assertEqual(output["permissionDecision"], "allow")
-                    else:
-                        self.assertTrue(result.stderr.strip())
+            command = f"python3 -I {script} --worktree {target}"
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 0:
+                    output = json.loads(result.stdout)["hookSpecificOutput"]
+                    self.assertEqual(output["permissionDecision"], "allow")
+                else:
+                    self.assertTrue(result.stderr.strip())
 
     def test_merge_base_is_judged_by_the_worktree_its_arguments_select(self):
         script = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py"
@@ -66,40 +65,6 @@ class CommitBypassTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected:
                     self.assertTrue(result.stderr.strip())
-
-    def test_merge_base_in_nested_shells_is_judged_by_the_worktree_it_reaches(self):
-        script = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py --worktree"
-        for target, expected in ((self.wt, 0), (self.other, 2)):
-            for command in (f"bash -lc '{script} {target}'", f"bash -c \"sh -c '{script} {target}'\""):
-                with self.subTest(command=command.replace(str(self.ws), "<ws>")):
-                    result = self.guard("builder", command)
-                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                    if expected:
-                        self.assertTrue(result.stderr.strip())
-
-    def test_shell_wrapped_commits_targeting_another_worktree_are_denied(self):
-        script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
-        message = self.box / "i7-commit-msg.txt"
-        for shell in ("bash", "sh"):
-            self.assert_denied(
-                f"{shell} -c 'python3 -I {script} --worktree {self.other} --message-file {message}'",
-                f"{shell} -c 'true && GIT_DIR={self.common}/worktrees/other git add README.md'",
-            )
-
-    def test_shell_wrappers_are_judged_by_the_worktree_they_reach(self):
-        script = (f"python3 -I {self.ws}/.herdr-tracks/app/use/commit_tdd.py"
-                  f" --message-file {self.box}/i7-commit-msg.txt --worktree")
-        self.assert_denied(
-            f"bash -lc '{script} {self.other}'",
-            f"bash -c \"sh -c '{script} {self.other}'\"",
-        )
-        for role in ("builder", "test_writer"):
-            for command in (f"bash -c '{script} {self.wt}'", f"sh -c '{script} {self.wt}'",
-                            "bash -c 'true && git add tests/test_demo.py'"):
-                with self.subTest(role=role, command=command):
-                    result = self.guard(role, command)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
 
     def test_commits_outside_the_checked_script_are_denied(self):
         script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"

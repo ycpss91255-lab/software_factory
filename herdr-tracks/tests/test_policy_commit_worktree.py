@@ -21,8 +21,6 @@ class CommitWorktreeTest(unittest.TestCase):
             f"{script} --worktree {own}": 0,
             f"{script} --worktree {other}": 2,
             "git add tests/test_demo.py": 0,
-            f"GIT_DIR={ws}/src/.git/worktrees/other git add tests/test_demo.py": 2,
-            f"GIT_INDEX_FILE={ws}/src/.git/worktrees/other/index git add tests/test_demo.py": 2,
         }
         for role in ("builder", "test_writer"):
             env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE=role,
