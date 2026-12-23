@@ -247,6 +247,34 @@ class CodexHookReviewTest(unittest.TestCase):
         self.assertIn(self.task, sent[0][3])
         self.assertEqual(code, 5, result)
 
+    NARROW_STARTUP_MENU = """
+  Hooks need review
+  2 hooks are new or changed.
+  Hooks can run outside the sandbox
+  after you trust them.
+
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks
+     won't run)
+
+  enter confirm · esc skip"""
+
+    def test_review_screen_followed_by_other_content_allows_one_task(self):
+        quotes = {"menu": self.MENU, "full menu": self.NARROW_STARTUP_MENU,
+                  "list": HOOK_REVIEW, "events": self.EVENTS_PAGE,
+                  "untrusted hook": self.UNTRUSTED_HOOK_PAGE, "managed hook": self.MANAGED_HOOK_PAGE}
+        endings = {"text": "以上為畫面說明。",
+                   "composer": "› Ask Codex to do anything\n\n\n  ? for shortcuts          100% context left  "}
+        for name, quote in quotes.items():
+            for kind, ending in endings.items():
+                with self.subTest(quote=name, ending=kind):
+                    code, result, sent = self.dispatch(f"文件中的提示如下：\n{quote}\n\n{ending}")
+                    self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+                    self.assertIn(self.task, sent[0][3])
+                    self.assertEqual(code, 5, result)
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
