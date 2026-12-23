@@ -14,13 +14,13 @@ import lead_run
 
 
 class FinalReturnTest(unittest.TestCase):
-    def drive(self, fixes, reasons, rewritten_reasons=None, restart=False):
+    def drive(self, fixes, reasons, rewritten_reasons=None, restart=False, unwritten=False):
         box = Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
         task.write_text("最後把關", encoding="utf-8")
         schema.write_text(json.dumps(lead_run.FINAL_SCHEMA), encoding="utf-8")
         argv = ["herdr_drive.py", "--name", "final", "--task-file", str(task), "--schema-file",
-                str(schema), "--box", str(box), "--use-pane", "p", "--max-fixes", "1", "--gh-user", "tester"]
+                str(schema), "--box", str(box), "--use-pane", "p", "--max-fixes", str(1 + unwritten), "--gh-user", "tester"]
         prompts = []
         active = False
         run = subprocess.run
@@ -42,8 +42,8 @@ class FinalReturnTest(unittest.TestCase):
             if args[:2] == ("agent", "prompt"):
                 message = next(arg for arg in args if ".result.json" in arg)
                 prompts.append(message)
-                if restart and len(prompts) == 2:
-                    active = False
+                if (restart or unwritten) and len(prompts) == 2:
+                    active = not restart
                     return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
                 path = Path(re.search(r"\S+\.result\.json", message)[0])
                 result = dict(verdict="fixes", summary="缺少驗收證據", fixes=fixes, return_reasons=reasons)
@@ -73,6 +73,13 @@ class FinalReturnTest(unittest.TestCase):
         self.assertIn("重寫", prompts[1])
         self.assertEqual(len(prompts), 3)
         self.assertEqual(prompts[2], prompts[0])
+        self.assertEqual(result["return_reasons"], ["behind_base", "full_suite"])
+
+    def test_idle_without_rewrite_does_not_accept_old_result(self):
+        result, prompts = self.drive(["落後", "測試失敗"], ["behind_base"],
+                                     rewritten_reasons=["behind_base", "full_suite"], unwritten=True)
+        self.assertEqual(len(prompts), 3)
+        self.assertIn("重寫", prompts[2])
         self.assertEqual(result["return_reasons"], ["behind_base", "full_suite"])
 
     def test_object_reason_requires_one_rewrite(self):
