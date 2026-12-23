@@ -249,6 +249,23 @@ class SharedReviewTest(unittest.TestCase):
         self.assertTrue("unique_worktree_content" in data, "執行器沒有讀到工作樹的測試檔")
         self.assertIn("2 passed in 0.10s", data)
 
+    def test_configured_runner_zero_cases_stop_dispatch(self):
+        cases = {
+            "tests/test_a.py": (5, f"{'-' * 70}\nRan 0 tests in 0.000s\n\nNO TESTS RAN"),
+            "tests/demo.bats": (0, "1..0\n"),
+        }
+        for name, response in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                calls = self.related_files([name], response=response)
+                try:
+                    result = self.s.r.verify(7)
+                except lead_run.Waiting:
+                    result = {}
+                self.assertTrue(calls, "沒有呼叫設定的執行器")
+                self.assertNotEqual(result.get("review"), "pass")
+                self.assertEqual(self.tasks(), [])
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
