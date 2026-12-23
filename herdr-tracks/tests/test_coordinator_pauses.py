@@ -10,6 +10,15 @@ def setUpModule():
 
 
 class PauseTest(Env):
+    def call(self, *argv):
+        from unittest.mock import patch
+
+        sample = host("local", self.CAP, local=True, cpu_busy_pct=10, mem_available_pct=60)
+        with patch("resources.collect", return_value={"hosts": [sample]}):
+            return super().call(*argv)
+
+    resources = None
+
     def concurrent_pause(self, batch):
         import subprocess
         import sys
