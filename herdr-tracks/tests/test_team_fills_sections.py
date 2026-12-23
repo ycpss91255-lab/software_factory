@@ -28,6 +28,17 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_checklist_only_inserts_boxes_in_original_bytes(self):
+        for detail in (" <!-- 一般文字 -->", "\n```html\n<!-- 預期輸出 -->\n```",
+                       "\n<!--\n- 註解內的範例\n-->", "\n  續行  "):
+            with self.subTest(detail=detail):
+                criteria = "## 驗收標準\n- 匯出" + detail + "\n- 匯入  \n\n"
+                body = GOOD_ISSUE.replace("## 驗收標準\n- [ ] demo 可用\n\n", criteria)
+                result, drive, io = verify(body, "", branch="feat")
+                expected = criteria.replace("- 匯出", "- [ ] 匯出").replace("- 匯入", "- [ ] 匯入")
+                self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+                self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_nonstandard_parent_stops_with_accepted_forms(self):
         cases = (
             "- 上層 #41\n  或 #42", "- 上層 #41\n  說明",
