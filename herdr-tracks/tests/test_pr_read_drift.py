@@ -1,3 +1,4 @@
+import json
 import unittest
 
 import _paths  # noqa: F401
@@ -16,6 +17,29 @@ def stopped(case, pr):
 
 
 class MovingPull(unittest.TestCase):
+    def test_page_drift(self):
+        for change in ("head", "total"):
+            with self.subTest(change=change):
+                pr = base.Pull()
+                read = pr.gh
+
+                def gh(*args):
+                    data = read(*args)
+                    if "after=cursor100" in args and "commits(" in str(args):
+                        reply = json.loads(data)
+                        node = reply["data"]["repository"]["pullRequest"]
+                        if change == "head":
+                            node["headRefOid"] = "c" * 40
+                        else:
+                            node["commits"]["totalCount"] = 109
+                        return json.dumps(reply)
+                    return data
+
+                pr.gh = gh
+                report = stopped(self, pr)
+                self.assertRegex(report, "(?i)head|版本" if change == "head" else "109")
+                base.check_report(self, report, "commits", 100, 106, pr.head)
+
     def test_head_moves_before_diff(self):
         pr = small()
         read = pr.gh
