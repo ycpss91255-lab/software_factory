@@ -34,6 +34,18 @@ class TeamSectionsTest(unittest.TestCase):
                     for section in re.split(r"(?m)(?=^#{2,3} )", row["body"])]
         self.assertIn(expected.encode(), sections)
 
+    def test_missing_section_with_repairable_list_without_researcher(self):
+        body = GOOD_ISSUE.replace("## 內容\n新增 demo\n\n", "").replace("- [ ] demo 可用", "- demo 可用")
+        io = Issue(body, [])
+        runner, drive, _ = make(_paths.tmpdir(), resolved=CHAIN, branch_type="feat", io=io,
+                                drive=chain_drive())
+        result = runner.verify(7)
+        self.assertFalse(drive.calls)
+        self.assertFalse(io.records)
+        decision = result.get("decision", {})
+        self.assertEqual(decision.get("kind"), "scope_change", result)
+        self.assertIn("內容", decision.get("question", ""))
+
     def test_unsupported_lists_stop_without_researcher(self):
         for original, invalid, hint in (("- [ ] demo 可用", "* demo 可用", r"- (?!\[)"),
                                         ("- 上層：#1", "- 上層 #1 或 #2", r"- 上層 #")):
