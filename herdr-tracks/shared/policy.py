@@ -33,7 +33,21 @@ DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 POLICY_HINT = ("不要請人手動核准單一指令：改用政策允許的寫法，或在回報中指出政策檔"
                "（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則")
 _TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
-_ASSIGN = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)+")
+_ASSIGN = re.compile(
+    r"""([A-Za-z_][A-Za-z_0-9]*)=(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
+    r""""[^"$\x60\\]*"|[^\s'"$\x60\\<>~*?{}\[\]()]*)(?:[ \t]+|$)"""
+)
+
+
+def _assignments(seg):
+    names = []
+    pos = 0
+    while match := _ASSIGN.match(seg, pos):
+        names.append(match[1])
+        pos = match.end()
+    return names, seg[pos:]
+
+
 _GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|"
                           r"secret|variable|cache|codespace|org|status)\b")
 
@@ -264,14 +278,37 @@ def _scan_seps(cmd):
     return segs, seps, q is None and not subst
 
 
-_HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
-_CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s*\)", re.S)
+_HEREDOC = re.compile(
+    r"""((?:[^#'"\\<\x60]|'[^']*'|"[^"\\$\x60]*")*?)"""
+    r"""(("?)\$\(cat[ \t]+)?<<(-?)[ \t]*'(\w+)'([ \t][^<\n]*)?\n"""
+)
+
+
+def _mask_heredoc(cmd):
+    header = _HEREDOC.match(cmd)
+    if not header:
+        return cmd
+    prefix, message, quote, dash, marker, suffix = header.groups()
+    _, balanced = _scan(_TOKEN_SUBST.sub("<tok>", prefix))
+    if not balanced or (message and suffix):
+        return cmd
+    indent = r"\t*" if dash else ""
+    end = re.compile(rf"^{indent}{marker}$", re.M).search(cmd, header.end())
+    if not end:
+        return cmd
+    rest = cmd[end.end():]
+    if message:
+        close = re.match(r"\n[ \t]*\)", rest)
+        if not close:
+            return cmd
+        return prefix + quote + "<msg>" + rest[close.end():]
+    return prefix + " HEREDOC" + (suffix or "") + rest
 
 
 def _mask_data(cmd):
-    cmd = _TOKEN_SUBST.sub("<tok>", cmd)
-    cmd = _CAT_HEREDOC.sub("<msg>", cmd)
-    return _HEREDOC.sub(lambda m: "<<heredoc" + m.group(2), cmd)
+    if "<<" in cmd:
+        cmd = _mask_heredoc(cmd)
+    return _TOKEN_SUBST.sub("<tok>", cmd)
 
 
 def _split(cmd):
@@ -292,8 +329,7 @@ def strip_pipefail(cmd):
     segs = [x.strip() for x in segs]
     if not balanced or not all(segs) or any(x != "|" for x in seps):
         return cmd
-    assign = _ASSIGN.match(segs[0])
-    if not _TEST_RUN.match(segs[0][assign.end():] if assign else segs[0]):
+    if not _TEST_RUN.match(_assignments(segs[0])[1]):
         return cmd
     if not all(_TEST_FILTER.match(x) for x in segs[1:]):
         return cmd
@@ -791,16 +827,33 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
-    m = _ASSIGN.match(plain)
-    body = plain[m.end():] if m else plain
-    has_token = env_has_token or bool(m and "GH_TOKEN=" in m.group(0))
+    names, body = _assignments(plain)
+    has_token = env_has_token or "GH_TOKEN" in names
     canon = _canon(plain)
+    normalized = "".join(f"{name}= " for name in names) + body
     for r in pol["commands"]["deny"]:
-        if (r["roles"] is None or role in r["roles"]) and _deny_hit(r, plain, canon, ctx, cwd):
+        if r["roles"] is not None and role not in r["roles"]:
+            continue
+        if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
+    if re.match(r"^[A-Za-z_]\w*=", body):
+        remaining = body
+        try:
+            for _, raw in _git_words(body):
+                if not re.match(r"^[A-Za-z_]\w*=", raw):
+                    break
+                has_token = has_token or raw.startswith("GH_TOKEN=")
+                remaining = remaining[len(raw):].lstrip(" \t")
+        except ValueError:
+            remaining = ""
+        if remaining and remaining != body:
+            result = _segment(pol, role, remaining, ctx, cwd, has_token, outer_error)
+            if result[0] == "deny":
+                return result
+        return "uncovered", "環境變數請使用固定文字或完整單引號"
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
     cd = re.match(r"^cd\s+(\S+)$", body)
@@ -818,12 +871,14 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
-        if m:
+        if names:
             ctx = dict(ctx, repo_commands_blocked=True)
         raw = wrapped.group(1)
         error = outer_error or _git_expansion_error(raw)
         if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
-            error = "雙引號包裝的 Git 指令不可含反斜線，請改用單引號包裝或直接執行"
+            error = "雙引號包裝的指令不可含反斜線，請改用單引號包裝或直接執行"
+            result = decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
+            return result if result[0] == "deny" else ("uncovered", error)
         return decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
     if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
@@ -856,6 +911,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         return "deny", interactive
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
+    if htoks is None:
+        return "uncovered", "請補齊引號或移除結尾的反斜線"
     if htoks and htoks[0] == "herdr":
         scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
@@ -884,10 +941,13 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    parts, seps, balanced = _scan_seps(_mask_data(cmd))
+    masked = _mask_data(cmd)
+    parts, seps, balanced = _scan_seps(masked)
     segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+    if "<<" in masked:
+        worst = ("uncovered", "請分開執行並使用單一 heredoc，結束標記單獨一行")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
     if compound:
         return "deny", compound
@@ -896,7 +956,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
         if not seg:
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
-        if re.match(r"^cd\s", _ASSIGN.sub("", seg, count=1)):
+        if re.match(r"^cd\s", _assignments(seg)[1]):
             cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
             if v == "allow" and cd and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i]):
                 cwd = cd[1]
