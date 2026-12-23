@@ -66,3 +66,38 @@ class QuotaRetryTest(unittest.TestCase):
         reset = datetime.fromtimestamp(now + 19, timezone.utc)
         times = {str(now + 19), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
         self.assertTrue(any(t in notice for t in times), notice)
+
+    def delay_with_quotas(self, *quotas):
+        attempts, samples, waits = [], [], []
+        now = int(time.time())
+
+        def run(args, env, stdin=None):
+            if args[1] == "auth":
+                return 0, "fake-token"
+            if args[1:3] == ["api", "user"]:
+                return 0, "lead-acct"
+            if args[1:3] == ["api", "graphql"]:
+                quota = quotas[len(samples) % len(quotas)]
+                samples.append(args)
+                if quota is None:
+                    return 1, "quota unavailable"
+                reset = datetime.fromtimestamp(now + quota[1], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                return 0, json.dumps({"data": {"rateLimit": {"remaining": quota[0], "resetAt": reset}}})
+            self.assertEqual(args[1:3], ["issue", "view"])
+            attempts.append(sum(waits))
+            if len(attempts) == 1:
+                return 1, "GraphQL: API rate limit already exceeded"
+            return 0, json.dumps({"body": "ready", "labels": [], "comments": []})
+
+        tmp = _paths.tmpdir()
+        client = lead_io.LeadIO("o/r", "lead-acct", run=run, sleep=waits.append, clock=lambda: sum(waits))
+        runner = lead_run.Runner(client, None, None, None, RESOLVED, 7, "demo", "o/r",
+                                 tmp, tmp, tmp, "driver", "workspace")
+        runner.bind(client)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.issue_text(7), "ready")
+        self.assertEqual(len(attempts), 2)
+        return attempts[1]
+
+    def test_past_reset_without_header_retries_immediately(self):
+        self.assertAlmostEqual(self.delay_with_quotas((0, -10)), 0, delta=2)
