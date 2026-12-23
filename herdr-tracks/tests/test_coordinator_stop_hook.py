@@ -278,6 +278,14 @@ echo probe_ok=1
         self.assertEqual(json.loads(out)["decision"], "block")
         self.assertIn("要求", json.loads(out)["reason"])
 
+    def test_reminder_directory_failure_still_warns(self):
+        self.empty_queue()
+        (self.root / "state.reminders").touch()
+        out, _ = self.discuss(("user", "請更新優先順序", {"uuid": "request-1"}))
+        self.assertIn("無法保存提醒紀錄", self.hook_stderr)
+        self.assertEqual(json.loads(out)["decision"], "block")
+        self.assertIn("要求", json.loads(out)["reason"])
+
     def test_null_message_preserves_expand(self):
         out, _ = self.discuss(("user", "", {"message": None}))
         self.assertTrue(self.hook_stderr.strip())
@@ -337,6 +345,7 @@ echo probe_ok=1
             (f"cd work; GH_TOKEN=$(gh auth token --user lead) {comment} | tail -1", url, False, True),
             ('gh issue create -R o/r --title "A & B" --body-file note.md', "https://github.com/o/r/issues/859", False, True),
             (comment, "https://github.com/o/r/pull/884#issuecomment-2", False, True),
+            (comment, [{"type": "text", "text": "完成"}, {"type": "text", "text": url}], False, True),
             (comment, url.replace("o/r", "o/other"), False, False),
             (comment, url, True, False),
             (comment, "ok", False, False),
