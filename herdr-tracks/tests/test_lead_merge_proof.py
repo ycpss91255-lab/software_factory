@@ -5,6 +5,7 @@ import _paths
 import lead_run
 import test_merge_proof_snapshot as history
 from test_lead_run import FakeIO, GOOD_BODY, GOOD_BUILD, make, ok
+from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment
 from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
 
 
@@ -71,3 +72,22 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(order[:4], ["i7-codex-builder", order[1], "i7-codex-builder", order[1]], result)
         self.h.check(("pass",))
         self.assertEqual(result.get("review"), "pass", result)
+
+    def test_resume_routes_missing_proof_to_writer_without_counting_fix(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.h.confirm((self.merged, self.h.blob(self.merged, history.PATH), history.PATH))
+        self.paths = [history.OTHER]
+        head = self.h.git("rev-parse", "HEAD")
+        io = ResumeIOForRunner(dict(OPEN, headRefOid=head),
+                               [_comment(dict(_block("builder", "fix"), head_sha=self.merged))])
+        runner = self.runner(io)
+        self.assertEqual(runner.resume_state(7)["stage"], "verify")
+        result = runner.verify(7)
+        if result.get("review") == "return":
+            runner.fix(7, result["feedback"])
+            result = runner.verify(7)
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.h.check(("pass",))
+        self.assertEqual(sum("test-writer" in n for n in names(self.drive)), 1)
