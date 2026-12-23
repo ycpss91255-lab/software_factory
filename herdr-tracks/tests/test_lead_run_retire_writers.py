@@ -22,6 +22,7 @@ class SlotDrive(FakeDrive):
         super().__init__()
         self.fh, self.box = fh, box
         self.slots_at = {}
+        self.finished_at_start = {}
         self.on("test-writer", ok(WROTE))
         self.on("builder", *(builder or [ok(GOOD_BUILD)]))
         self.on("review-spec", ok(finding("spec")))
@@ -42,6 +43,7 @@ class SlotDrive(FakeDrive):
         except tl.TeamLayoutError as e:
             return 4, json.dumps({"status": "failed", "error": str(e)}, ensure_ascii=False)
         self.fh.add_agent(name, pane)
+        self.finished_at_start[name] = list(tl.load_table(self.box, 7)[0].get("finished") or [])
         return res
 
 
@@ -265,7 +267,9 @@ class ReviewPanesTest(Base):
         res = r.verify(7)
         self.assertNotIn("blocker", res, res)
         self.assertIn("i7-claude-review-spec-r2", {a["name"] for a in self.fh.agents})
-        self.assertFalse(set(REVIEW) & set(self.table().get("finished") or []), self.table().get("finished"))
+        for key in keys:
+            started = self.drive.finished_at_start[r.reviewer_name(AXIS_OF[key], 2)]
+            self.assertNotIn(key, started, started)
 
 
 if __name__ == "__main__":
