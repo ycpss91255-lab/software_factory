@@ -47,8 +47,9 @@ class PendingSyncTest(unittest.TestCase):
                 self.events.append("sync")
                 self.tasks.append(task)
                 action = next(replies)
-                if action == "tests_wrong":
-                    wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=["缺少同步案例"])
+                if action in ("tests_wrong", "red_conflict"):
+                    reason = "test_sync.py" if action == "red_conflict" else "缺少同步案例"
+                    wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=[reason])
                     return 0, json.dumps(queue.ok(wrong)[1])
                 if action == "approval":
                     screen = "Would you like to run the following command?\n\n  $ git status\n\n› 1. Yes, proceed (y)\n"
@@ -66,6 +67,8 @@ class PendingSyncTest(unittest.TestCase):
                     forge.behind = 0
             else:
                 self.events.append(name)
+                if "test-writer" in name and actions == ("red_conflict",):
+                    return 5, json.dumps(dict(status="running", agent_status="working"))
                 if "review-final" in name:
                     forge.reviewed = forge.head
                     if forge.head == self.initial:
@@ -112,6 +115,14 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(code, 4, result)
         self.assertEqual(json.loads(path.read_text())["writer_cycle"], 4)
         self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r7", "i7-claude-test-writer-r8", "sync"])
+
+    def test_resumed_sync_red_conflict_uses_third_cycle_writer(self):
+        self.start_third_cycle_sync()
+        git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-commit", "origin/agent")
+        code, result = self.execute("red_conflict")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r5"])
 
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
