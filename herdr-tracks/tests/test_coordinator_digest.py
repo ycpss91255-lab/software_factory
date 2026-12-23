@@ -363,9 +363,9 @@ class Digest(unittest.TestCase):
         self.check_decision("approve")
         self.assertEqual(len(self.models), 1)
 
-    def check_routine_return(self, body):
+    def check_routine_return(self, body, basis=RELATED):
         self.forge_io.records[-1]["body"] = body
-        self.prepare(self.answer("return"))
+        self.prepare(dict(self.answer("return"), basis=basis))
         rc, out, err = self.call("resolve")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(len(self.models), 1, out + err)
@@ -382,6 +382,9 @@ class Digest(unittest.TestCase):
 
     def test_resolve_reserved_word_in_evidence_path(self):
         self.check_routine_return(f"問題：{QUESTION}\n根因：{ROOT}\n依據：herdr-tracks/gates/body_lint.py:1")
+
+    def test_resolve_decision_basis_cites_path(self):
+        self.check_routine_return(self.forge_io.records[-1]["body"], f"{RELATED} .github/workflows/ci.yml:1")
 
     def test_resolve_remove_required_ci_report(self):
         self.require_user("是否移除合併前必跑的 CI 檢查？", self.answer())
