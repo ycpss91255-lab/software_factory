@@ -134,14 +134,18 @@ class Digest(unittest.TestCase):
         def run(argv):
             args = list(argv)
             self.commands.append(args)
-            if "lead_run.py" in " ".join(args):
-                self.leads.append((" ".join(args), len(self.decisions())))
+            if not self.is_model(args):
+                if "lead_run.py" in " ".join(args):
+                    self.leads.append((" ".join(args), len(self.decisions())))
                 return 0, ""
             self.models.append(args)
             answer = answers[min(len(self.models), len(answers)) - 1]
             return 0, answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
 
         self.run_command = run
+
+    def is_model(self, args):
+        return any(flag in args for flag in ("exec", "-p", "--print"))
 
     def decisions(self):
         return [body for _, _, body in self.forge_io.posted if "[decision:" in body]
@@ -165,9 +169,10 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(len(self.models), 1)
         args = self.models[0]
-        self.assertTrue("exec" in args or "-p" in args or "--print" in args)
-        for flag in ("resume", "--resume", "--continue", "-c", "--session-id"):
+        for flag in ("resume", "--resume", "-r", "--continue", "--session-id"):
             self.assertNotIn(flag, args)
+        if "exec" not in args:
+            self.assertNotIn("-c", args)
         prompt = " ".join(args)
         for required in (QUESTION, ROOT, REPORT, "approve", "return"):
             self.assertIn(required, prompt)
@@ -255,7 +260,7 @@ class Digest(unittest.TestCase):
         run = self.run_command
 
         def delayed(argv):
-            if "lead_run.py" not in " ".join(argv):
+            if self.is_model(argv):
                 try:
                     overlap.wait(timeout=1)
                 except BrokenBarrierError:
