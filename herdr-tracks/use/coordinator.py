@@ -796,7 +796,7 @@ def run_decide(a, io=None):
         return_target = None
         if target == "issue" and a.kind == "return":
             import decisions
-            return_target = decisions.return_target(io.pr_state(n))
+            return_target = decisions.return_target(io.open_return_pr(n))
         url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance,
                      return_target=return_target)
     except Exception as e:  # noqa: BLE001

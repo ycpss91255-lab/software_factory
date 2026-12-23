@@ -1471,10 +1471,23 @@ class Runner:
         if self.ctx["pr"]:
             cap = self.ctx.get("cap")
             if not cap or cap["pr"] != self.ctx["pr"]:
-                cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
+                found = self.dispatch_decisions(self.owner_decisions())
+                cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(found)}
             round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback, "sync": sync})
 
+    @staticmethod
+    def dispatch_decisions(found):
+        for i in range(len(found) - 1, -1, -1):
+            _, did, body = found[i]
+            if not did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES):
+                continue
+            kinds = [line.removeprefix("類型：").strip() for line in body.splitlines() if line.startswith("類型：")]
+            if kinds:
+                return found[:i + 1] if kinds == ["return"] else found
+        return found
+
     def remember_return(self, found, mark=None):
+        found = self.dispatch_decisions(found)
         key = round_restart.decision_key(found)
         if not key:
             return
@@ -1495,8 +1508,11 @@ class Runner:
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
-        found = self.owner_decisions()
+        found = self.dispatch_decisions(self.owner_decisions())
         key = round_restart.decision_key(found)
+        if cap and cap["pr"] == pr["number"] and state.get("tests_wrong_hold") and key == cap["decision"]:
+            self._hold("測試退回已達上限，須有新的決定並明列類型：return 或 approve", "coordinator_decision")
+            return
         if not cap or cap["pr"] != pr["number"]:
             _, last = round_restart.last_round(state)
             if not key or (last.get("pr") == pr["number"] and last.get("decision") == key):
@@ -1528,7 +1544,9 @@ class Runner:
             saved = state.get("return_target")
             if not target and saved and saved["decision"] == key:
                 target = saved["target"]
-            if target and target != decisions.return_target(pr):
+            current = decisions.return_target(pr)
+            if target and target != current:
+                print(f"退回對象不符，決定記錄為 {target}，目前為 {current}，略過本次退回修正", file=sys.stderr)
                 return
             cap.update(decision=key, head=head, done=False)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
@@ -1660,7 +1678,7 @@ class Runner:
             head = self.ctx["head"] = (binding or {}).get("head_sha") or None
             pid = self.ctx["patch_id"] = self.patch_id()
             found = self.owner_decisions()
-            self.ctx["decision"] = round_restart.decision_key(found)
+            self.ctx["decision"] = round_restart.decision_key(self.dispatch_decisions(found))
             self.ctx["review_context"] = self._review_context(found, snap) if self.ctx["decision"] else ""
             repeat = self._pick_round(head, pid, binding)
             if repeat:
