@@ -185,6 +185,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
     def test_fetch_failure_cannot_confirm_cached_behind_count(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), remote=(None, 0))
 
+    def test_three_fixes_with_two_reasons_require_rewrite(self):
+        first = returned(ISSUE_825, reasons=["behind_base"])
+        invalid = returned(ISSUE_774, "缺少測試", BUG, reasons=["behind_base", "defect"])
+        reviews, count, merged = self.run_lead((first, invalid, FINAL_PASS), behind=(2, 1, 0), rewrite=FINAL_PASS)
+        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_unverified_behind_base_counts_as_defect(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
 
