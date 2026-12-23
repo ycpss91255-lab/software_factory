@@ -93,3 +93,35 @@ class SharedReviewTest(unittest.TestCase):
             pass
         self.assertFalse(any("review-final" in e for e in self.events), self.events)
         self.assertEqual(self.events.count("suite"), 1)
+
+    def interrupt_round(self):
+        def interrupt(name):
+            self.start(name)
+            if "review-spec" in name:
+                raise lead_run.Waiting("blocked", "暫停派工")
+        self.s.drive.after_start = interrupt
+        with self.assertRaises(lead_run.Waiting):
+            self.s.r.verify(7)
+        self.s.drive.after_start = self.start
+
+    def test_resume_runs_socket_replay_and_checks_once(self):
+        import socket
+
+        def host(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            if "--replay" in argv:
+                left, right = socket.socketpair()
+                with left, right:
+                    left.sendall(b"socket_ok")
+                    out += " " + right.recv(9).decode()
+            return rc, out
+
+        self.s.r.sh = host
+        self.interrupt_round()
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        for kind in ("replay", "related", "suite"):
+            self.assertEqual(self.events.count(kind), 1, self.events)
+        self.assertLess(self.events.index("replay"), self.events.index("i7-codex-review-spec"))
+        self.assertLess(self.events.index("suite"), self.events.index("i7-claude-review-final"))
+        self.assertIn("socket_ok", self.packet().read_text())
