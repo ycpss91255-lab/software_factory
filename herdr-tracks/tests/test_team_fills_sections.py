@@ -82,7 +82,7 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertTrue(result.get("blocker") or result.get("decision"), result)
 
     def test_parent_list_under_one_label_is_ambiguous(self):
-        for listed in ("上層：#41、#42", "上層 #41、#42"):
+        for listed in ("上層：#41、#42", "上層 #41、#42", "上層：#41 或是 #42", "上層 #41 & #42"):
             with self.subTest(listed=listed):
                 body = GOOD_ISSUE.replace("做 demo", f"做 demo（{listed}）").replace("上層：#1", "關聯：#9")
                 result, drive, io = verify(body, "", branch="feat")
