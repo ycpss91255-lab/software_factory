@@ -6,6 +6,7 @@ import unittest
 import _paths
 import herdr_drive
 import test_codex_role_policy as fixtures
+from test_policy_gitdir_scope import writable_roots
 
 
 class GitdirTest(unittest.TestCase):
@@ -34,6 +35,5 @@ class GitdirTest(unittest.TestCase):
                     args = herdr_drive.worker_args(SimpleNamespace(
                         kind="codex", name=f"sf-i7-{role}", ws=str(ws), cwd=str(wt),
                         config=str(config), add_dirs=[str(common), str(ws / ".box")]))
-                    dirs = {Path(v).resolve() for k, v in zip(args, args[1:]) if k == "--add-dir"}
                     expected = {own} if state == "verified" and role != "reviewer-spec" else set()
-                    self.assertEqual({d for d in dirs if common in d.parents}, expected)
+                    self.assertEqual({d for d in writable_roots(args) if common / "worktrees" in d.parents}, expected)
