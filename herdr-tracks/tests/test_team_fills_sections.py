@@ -31,6 +31,55 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_supplement_source_checks_before_dispatch(self):
+        for word in ("可能", "謝謝"):
+            with self.subTest(source="驗收標準", word=word):
+                body = GOOD_ISSUE.replace("- [ ] demo 可用", f"- 顯示{word}")
+                result, drive, io = verify(body, "", branch="feat")
+                self.assert_section_bytes(io, f"## 驗收標準\n- [ ] 顯示{word}\n\n")
+                self.assertTrue(any("test-writer" in name for name in names(drive)), result)
+
+            with self.subTest(source="最小範例", word=word):
+                example = EXAMPLE.replace("空值錯誤", word)
+                result, drive, io = verify(GOOD_ISSUE + ROOT, example)
+                self.assertIn(example.strip(), io.records[0]["body"])
+                self.assertTrue(any("test-writer" in name for name in names(drive)), result)
+
+            with self.subTest(source="Root cause", word=word):
+                summary = ROOT.replace("忽略", word + "忽略")
+                result, drive, io = verify(GOOD_ISSUE + EXAMPLE, summary)
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision", result)
+                self.assertEqual(len(drive.calls), 2)
+                self.assertIn("research", names(drive)[0])
+                self.assertEqual(names(drive)[0], names(drive)[1])
+                retry = drive.tasks[names(drive)[-1]][-1]
+                self.assertIn(word, retry)
+                self.assertIn("Root cause", retry)
+                self.assertIn(word, result["blocker"])
+
+        with self.subTest(source="原文含個資"):
+            address = "demo@" + "example.org"
+            body = GOOD_ISSUE.replace("- [ ] demo 可用", "- " + address)
+            result, drive, io = verify(body, "", branch="feat")
+            self.assertFalse(io.records)
+            self.assertFalse(drive.calls)
+            self.assertEqual(result.get("reason"), "coordinator_decision", result)
+            self.assertRegex(result["blocker"], "個資|隱私|信箱")
+
+        send = lead_io.send_generated
+
+        def altered(io, issue, body, *args, **kwargs):
+            return send(io, issue, body.replace("- [ ] demo 可用", "- [ ] demo 停用"), *args, **kwargs)
+
+        with self.subTest(source="引用遭改動"), patch.object(lead_io, "send_generated", altered):
+            body = GOOD_ISSUE.replace("- [ ] demo 可用", "- demo 可用")
+            result, drive, io = verify(body, "", branch="feat")
+            self.assertFalse(io.records)
+            self.assertFalse(drive.calls)
+            self.assertEqual(result.get("reason"), "coordinator_decision", result)
+            self.assertRegex(result["blocker"], "引用|原文|來源|不符|不一致")
+
     def assert_section_bytes(self, io, expected):
         sections = [section.encode() for row in io.records
                     for section in re.split(r"(?m)(?=^#{2,3} )", row["body"])]
