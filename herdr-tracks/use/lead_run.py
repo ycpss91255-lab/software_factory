@@ -2165,7 +2165,7 @@ class Runner:
                               f"（內容沒有改變）；第 {last} 輪的結果只對這個 head 有效，不重開審查、不再累加失敗次數",
                               "coordinator_decision")
         self.ctx["verdict_round"] = last
-        return self._reused_result(v, binding)
+        return self._reused_result(v, binding, rec.get("review_items"))
 
     def _fix_pending(self):
         last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
@@ -2217,7 +2217,7 @@ class Runner:
         cur = round_restart.round_record(state, rnd)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
             self.ctx["verdict_round"] = rnd
-            return self._reused_result(cur["verdict"], binding)
+            return self._reused_result(cur["verdict"], binding, cur.get("review_items"))
         if cur.get("restarted") and set(cur.get("agents", {})) != {round_restart.FINAL}:
             return None
         found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid, self.ctx.get("decision"))
@@ -2225,6 +2225,7 @@ class Runner:
             return None
         prev, v = found
         source = round_restart.round_record(state, prev)
+        review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
         if self.two_stage() and head and head != source.get("head"):
             while source.get("reused_from") is not None:
@@ -2235,6 +2236,7 @@ class Runner:
                 fixes = self._code_fixes([p[1] for p in source["problems"]])
             if fixes:
                 v = dict(v, feedback=self._final_feedback(fixes))
+                review_items = [["final", item] for item in fixes]
             elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
@@ -2245,7 +2247,7 @@ class Runner:
                     return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
-                                     review_items=v.get("review_items"),
+                                     review_items=review_items,
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
                                      writer_first=v.get("role") == "test_writer",
                                      decision=self.ctx.get("decision"), dispatch_decision=self.ctx.get("dispatch_decision"))
@@ -2255,7 +2257,7 @@ class Runner:
             self.send_handoff(body, f"第 {rnd} 輪沿用第 {prev} 輪的審查結果")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
-        return self._reused_result(v, binding)
+        return self._reused_result(v, binding, review_items)
 
     def _repeat_final(self, rnd, prev, v, binding):
         vendor = self.final_vendor_problem()
@@ -2270,15 +2272,17 @@ class Runner:
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],
+                                     review_items=o.get("review_items"),
                                      writer_first=o.get("writer_first", False),
                                      dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         self.ctx["last_review"] = rnd
-        return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
+        return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding,
+                                    review_items=o.get("review_items"))
 
-    def _reused_result(self, v, binding=None):
+    def _reused_result(self, v, binding=None, review_items=None):
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
-                                    v.get("pre_existing") or [], binding, review_items=v.get("review_items"))
+                                    v.get("pre_existing") or [], binding, review_items=review_items or v.get("review_items"))
 
     def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None, review_items=None):
         if not ok:

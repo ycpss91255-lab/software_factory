@@ -353,7 +353,7 @@ def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None,
            "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
     if review_items:
-        new["verdict"]["review_items"] = review_items
+        new["review_items"] = review_items
     if writer_first:
         new["verdict"]["role"] = "test_writer"
     if problems:
