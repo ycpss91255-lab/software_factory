@@ -1348,6 +1348,35 @@ class Runner:
         self.retire_writers(cycle)
         return True
 
+    def _confirm_merge(self, proofs, missing, head):
+        self.ensure_worktree()
+        cycle = self.ctx.get("writer_cycle", 1)
+        st = self.writer_steps(cycle)[0]
+        msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
+        commit = shlex.join(["python3", "-I", os.path.join(HERE, "commit_tdd.py"),
+                             "--worktree", self.wt_path, "--message-file", msg])
+        task = (self._rules() + "\n" + self.commit_approval("test_writer", st["kind"])
+                + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 逐檔比對下列合併與雙親，確認雙方測試與斷言都保留。"
+                "有遺漏時不要提交確認，先補回測試，依紅燈流程提交並在 red_commits 回報 SHA 交回 builder。"
+                "核對無誤才把以下完整記錄逐行追加到測試目錄的確認檔及 test(merge): premise — 確認合併"
+                f"（#{self.n}）提交本文，本文另列「原因：」說明核對結果，red_commits 填空陣列。"
+                f"只 git add 本次測試檔，訊息寫入 {msg}，執行 {commit}。不推送。\n"
+                + "\n".join(proofs))
+        task += f"\n核對依據 PR HEAD {head}。\n" + self._decision_text(self.owner_decisions())
+        if missing:
+            task += ("\n下列原路徑缺檔或無快照，請先核對並補回遺漏測試，無法補回或核對時回報 blocked_real 與原因。"
+                     "不得自行產生確認記錄。\n" + "\n".join(missing))
+        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                       self._with_handoff(task, "test", "tester", self.ctx["pr"]),
+                       TESTW_SCHEMA, instance=st["instance"])
+        if r["status"] != "done":
+            self._hold("tester 無法確認合併：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+            return
+        self.retire_writers(cycle)
+        feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
+                    if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
+        self._builder(f"核對依據 PR HEAD {head}。" + feedback)
+
     def _builder(self, feedback=None):
         self.ensure_worktree()
         saved = round_restart.read_state(self.box, self.n).get("writer_backup")
@@ -1585,27 +1614,46 @@ class Runner:
                 return {"gates_ok": False, "review": "return", "feedback": fb}
             if not self.ctx["pr"]:
                 return self._stop("builder 沒有回報可辨識的 PR", "coordinator_decision")
-            try:
-                binding, bad = self._binding()
-            except lead_io.GhError as e:
-                if not lead_io.transient(e):
-                    return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
-                raise Waiting("running", f"等待重新讀取 PR：{e}") from e
-            if cap:
-                head = (binding or {}).get("head_sha")
-                if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
-                    return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
-                                      f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
-                self.ctx.pop("cap")
-            if bad:
-                return {"gates_ok": False, "review": "return", "feedback": bad}
-            try:
-                snap = self.snapshot(self.ctx["pr"])
-            except (RuntimeError, ValueError) as e:
-                if lead_io.transient(e):
-                    raise Waiting("running", f"等待 PR 快照：{e}") from e
-                return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
-            gates = pr_gates.evaluate(snap, self.gate_config())
+            attempted = set()
+            while True:
+                try:
+                    binding, bad = self._binding()
+                except lead_io.GhError as e:
+                    if not lead_io.transient(e):
+                        return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
+                    raise Waiting("running", f"等待重新讀取 PR：{e}") from e
+                if cap:
+                    head = (binding or {}).get("head_sha")
+                    if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
+                        return self._stop(f"builder 已回報完成，但 PR #{cap['pr']} 的 head 未變或無法確認"
+                                          f"（修正前 {cap['head'][:12]}），不重開審查", "coordinator_decision")
+                    self.ctx.pop("cap")
+                if bad:
+                    return {"gates_ok": False, "review": "return", "feedback": bad}
+                try:
+                    snap = self.snapshot(self.ctx["pr"])
+                except (RuntimeError, ValueError) as e:
+                    if lead_io.transient(e):
+                        raise Waiting("running", f"等待 PR 快照：{e}") from e
+                    return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
+                gates = pr_gates.evaluate(snap, self.gate_config())
+                pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
+                if not pending:
+                    break
+                proofs = pending["merge_proofs"]
+                missing = pending["missing_merge_files"]
+                head = snap.get("head_sha") or self._snap_head(snap, binding)
+                key = (head, tuple(proofs), tuple(missing))
+                if key in attempted:
+                    return self._stop("推送後同一個 PR head 仍缺少 tester 合併確認", "unrecoverable")
+                attempted.add(key)
+                self._confirm_merge(proofs, missing, head)
+                if self.ctx["blocker"]:
+                    return self._held()
+                if self.ctx["pending_feedback"]:
+                    fb, self.ctx["pending_feedback"] = self.ctx["pending_feedback"], None
+                    return {"gates_ok": False, "review": "return", "feedback": fb}
+                cap = None
             if pr_gates.exit_code(gates) != 0:
                 failed = [g for g in gates if g["level"] == "gate" and g["status"] == "fail"]
                 bad = [f"閘門未通過：{g['name']} {g['detail']}".strip() for g in failed]
