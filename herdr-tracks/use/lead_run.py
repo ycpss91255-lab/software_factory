@@ -458,6 +458,7 @@ class Runner:
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
+        self.expired_prompts = set()
         self.patch_id_fn = patch_id_fn
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -721,6 +722,7 @@ class Runner:
             cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
             if code != "unknown" and self._judgment(name, cause, category=code):
                 continue
+            self.expired_prompts.add(name)
             raise Waiting("blocked", cause)
         if rc != 3:
             released = rc == 0 or (rc == 5 and data.get("agent_status") in ("working", "idle", "done"))
@@ -2687,6 +2689,12 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
         return name_conflicts.EXIT
     except Waiting as w:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
+    if runner.expired_prompts and not res.get("incomplete"):
+        pending = round_restart.read_state(box, a.issue).get("prompt_waits", {})
+        for name in runner.expired_prompts:
+            if name in pending:
+                pending[name]["waited"] = 0
+        round_restart.update_state(box, a.issue, prompt_waits=pending)
     emit_result(res)
     return exit_code(res["status"])
 
