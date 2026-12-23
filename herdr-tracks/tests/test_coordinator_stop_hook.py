@@ -264,6 +264,14 @@ echo probe_ok=1
         self.assertRegex(json.loads(out)["reason"], "要求|優先")
         self.assertEqual(self.discuss(relayed)[0], "")
 
+    def test_skip_reason_still_holds_after_a_lead_session_message(self):
+        self.empty_queue()
+        ask = ("user", "請把匯出功能排到第一優先")
+        skip = ("assistant", "不需記錄：重複確認，沒有新資訊")
+        relayed = ("user", "needs-decision #858 https://github.com/o/r/issues/858#issuecomment-1")
+        self.assertTrue(self.discuss(ask, skip, ("user", "請改做匯入功能"))[0], "新要求缺少提醒")
+        self.assertEqual(self.discuss(ask, skip, relayed)[0], "", "已註明理由仍提醒")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
