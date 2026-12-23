@@ -89,6 +89,25 @@ class Repo(unittest.TestCase):
                               capture_output=True, text=True).returncode == 0
 
 
+class ExistingTestConflictTest(Repo):
+    def check_handoff(self, message):
+        path = "tests/test_existing.py"
+        self.advance_base(path, "x = 0\n")
+        self.git(self.wt, "merge", "--no-edit", "origin/agent")
+        self.put(self.wt, path, "x = 1\n")
+        self.commit(self.wt, message)
+        self.advance_base(path, "x = 2\n")
+        rc, result, output = self.main()
+        self.assertEqual((rc, result.get("status"), result.get("files")),
+                         (3, "red_conflict", [path]), output)
+
+    def test_premise_only_conflict_goes_to_writer(self):
+        self.check_handoff("test(x): premise — 調整前提（#582）\n\n原因：更新資料")
+
+    def test_existing_test_conflict_without_writer_commit_goes_to_writer(self):
+        self.check_handoff("chore: 同步資料（#582）")
+
+
 class CleanMergeTest(Repo):
     def test_clean_merge_creates_a_merge_commit_with_the_fixed_subject_and_recorded_identity(self):
         self.advance_base("b.txt", "b1\nb2\n")

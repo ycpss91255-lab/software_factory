@@ -2,7 +2,8 @@
 import argparse
 import ast
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 import json
 import os
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
 import commit_tdd  # noqa: E402
 import tool_paths  # noqa: E402
+from path_rules import merge_test_paths  # noqa: E402
 
 EXIT_CONFLICT = 3
 MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)")
@@ -136,7 +138,7 @@ class Merge:
             return []
 
     def names(self, *args):
-        return sorted({p for p in self.out(*args).splitlines() if p.strip()})
+        return sorted({p for p in self.out("-c", "core.quotePath=false", *args).splitlines() if p.strip()})
 
     def unmerged(self):
         return self.names("diff", "--name-only", "--diff-filter=U")
@@ -157,14 +159,16 @@ class Merge:
 
     def base_red(self, target):
         self.red_conflicts = set()
-        locked = self.red_locked()
-        if not locked:
+        if self.role not in ("builder", "test_writer"):
             return None
-        rc, out, err = self.git("merge-tree", "--write-tree", "--name-only", "HEAD", target)
+        locked = self.red_locked()
+        rc, out, err = self.git("-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "HEAD", target)
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
         tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        self.red_conflicts = locked.intersection(conflicts)
+        self.red_conflicts = merge_test_paths(conflicts, locked)
+        if not locked:
+            return tree
         hit = set()
         stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
         for row in stats.splitlines():
@@ -227,12 +231,12 @@ class Merge:
         def checks(ref):
             code = self.blob(f"{ref}:{file}")
             if not file.endswith(".py"):
-                return Counter(line.strip() for line in code.splitlines() if re.search(r"assert|expect|test\(", line))
+                return {(): [line.strip() for line in code.splitlines() if re.search(r"assert|expect|test\(", line)]}
             try:
                 tree = ast.parse(code)
             except SyntaxError as e:
                 raise Refused(f"{file} 語法錯誤：{e.msg}") from e
-            result = Counter()
+            result = defaultdict(list)
             definitions = Counter()
             test_scopes = set()
 
@@ -241,11 +245,11 @@ class Merge:
                     scope += (node.name,)
                     definitions[scope] += 1
                     if node.name.startswith("test"):
-                        result[scope] += 1
+                        result[scope].append(None)
                         test_scopes.update(scope[:i] for i in range(1, len(scope) + 1))
                 if isinstance(node, ast.Assert) or (isinstance(node, ast.Call) and
                         getattr(node.func, "attr", getattr(node.func, "id", "")).startswith(("assert", "raises", "fail"))):
-                    result[scope, ast.dump(node)] += 1
+                    result[scope].append(ast.dump(node))
                 for child in ast.iter_child_nodes(node):
                     visit(child, scope)
             visit(tree, ())
@@ -255,14 +259,50 @@ class Merge:
                         raise Refused(f"{file} 同名定義覆蓋測試：{'.'.join(scope)}")
             return result
 
-        if not (checks("HEAD") | checks("MERGE_HEAD")) <= checks(""):
-            raise Refused(f"{file} 未保留雙方測試與斷言")
+        ancestor = checks(self.out("merge-base", "HEAD", "MERGE_HEAD").strip())
+        ours, theirs, resolved = checks("HEAD"), checks("MERGE_HEAD"), checks("")
+        for scope in ours.keys() | theirs.keys():
+            original = ancestor.get(scope, [])
+            left, right = ours.get(scope, []), theirs.get(scope, [])
+            if not self.preserves_checks(original, left, right, resolved.get(scope, [])):
+                raise Refused(f"{file} 未保留雙方測試與斷言")
+
+    @staticmethod
+    def preserves_checks(original, left, right, resolved):
+        def replacements(side):
+            changes = {}
+            for tag, i, j, start, end in SequenceMatcher(None, original, side, autojunk=False).get_opcodes():
+                if tag == "replace" and j - i == end - start:
+                    changes.update(enumerate(side[start:end], i))
+            return changes
+
+        base, ours, theirs = map(Counter, (original, left, right))
+        common = ours & theirs & base
+        required = (ours - base) | (theirs - base)
+        available = Counter(resolved)
+        if not common <= available:
+            return False
+        available -= common
+        if required <= available:
+            return True
+        first, second = replacements(left), replacements(right)
+        for index in sorted(first.keys() & second.keys()):
+            a, b = first[index], second[index]
+            if a == b or not required[a] or not required[b]:
+                continue
+            for missing, chosen in ((a, b), (b, a)):
+                if available[missing] < required[missing] and available[chosen]:
+                    required[missing] -= 1
+                    required[chosen] -= 1
+                    available[chosen] -= 1
+                    break
+        return required <= available
 
     def finish(self, tree):
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(self.red_locked().intersection(changed + left) - self.red_conflicts)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked()) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")
