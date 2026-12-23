@@ -582,3 +582,10 @@ class Digest(unittest.TestCase):
                 self.assertIn("請補測空清單", self.decisions()[-1])
                 self.assertNotIn(ROOT, self.decisions()[-1])
                 self.forge_io.records.append(dict(self.forge_io.records[2]))
+
+    def test_brief_numbers_review_items(self):
+        self.review_report(ROOT, "請補測空清單")
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        self.assertRegex(raw, r"(?<!\d)1\D{0,30}" + ROOT)
+        self.assertRegex(raw, r"(?<!\d)2\D{0,30}請補測空清單")
