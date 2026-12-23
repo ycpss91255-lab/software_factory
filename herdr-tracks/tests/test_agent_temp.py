@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from test_lead_run import make
+from test_lead_run import RESOLVED, make
 
 
 APP = Path(__file__).resolve().parents[1]
@@ -151,6 +151,23 @@ class AgentTempTest(unittest.TestCase):
         runner = self.runner()
         for name, task in [(NAME, runner.build_task()),
                            ("i7-claude-review-spec", runner.review_task("spec", 12))]:
+            with self.subTest(name=name):
+                self.assertTrue(str(self.temp.with_name(name)) in task, "任務缺少自己的暫存目錄")
+                self.assertIn("暫存檔", task)
+                self.assertIn("拋棄式", task)
+
+    def test_every_role_task_names_private_directory(self):
+        resolved = dict(RESOLVED, accounts=dict(RESOLVED["accounts"], final_reviewer="fin", acceptance="acc",
+                                                test_writer="tw"),
+                        chain={"final_review": "claude", "acceptance": "codex", "test_writers": ["codex", "claude"]})
+        runner, _, _ = make(str(self.ws), ws=str(self.ws), box=str(self.box), resolved=resolved)
+        runner.ctx.update(pr=12, round=2, head="a" * 40)
+        first, second = runner.writer_steps()
+        for name, task in [("i7-codex-test-writer", runner.writer_task(first, None)),
+                           ("i7-claude-test-writer-r2", runner.writer_task(second, first["name"])),
+                           ("i7-claude-review-standards-r2", runner.review_task("standards", 12)),
+                           ("i7-codex-tester-r2", runner.review_task("tester", 12)),
+                           ("i7-claude-review-final-r2", runner.final_task(2, [], {}))]:
             with self.subTest(name=name):
                 self.assertTrue(str(self.temp.with_name(name)) in task, "任務缺少自己的暫存目錄")
                 self.assertIn("暫存檔", task)
