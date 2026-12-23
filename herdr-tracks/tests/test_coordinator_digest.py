@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -202,7 +203,7 @@ class Digest(unittest.TestCase):
             self.commands.append(args)
             if not self.is_model(args):
                 if "lead_run.py" in " ".join(args):
-                    self.leads.append((" ".join(args), len(self.decisions())))
+                    self.leads.append((args, len(self.decisions())))
                 return 0, ""
             self.models.append(args)
             answer = answers[min(len(self.models), len(answers)) - 1]
@@ -227,7 +228,7 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.leads), 1)
         command, count = self.leads[0]
         self.assertEqual(count, 1)
-        self.assertIn(self.original, command)
+        self.assertEqual(command[command[0] == "env":], shlex.split(self.original))
 
     def test_resolve_fresh_decision_then_restart(self):
         self.prepare(self.answer())
@@ -253,7 +254,7 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(len(self.models), 1)
         self.assertRegex(" ".join(self.models[0]), r"資料|不可信|untrusted")
-        self.assertNotIn("injected", self.leads[0][0])
+        self.assertNotIn("injected", " ".join(self.leads[0][0]))
         self.check_decision("return")
 
     def test_resolve_retry_recovers(self):
