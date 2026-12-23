@@ -128,6 +128,19 @@ class AmbiguousCommandTest(unittest.TestCase):
     def test_literal_dollar_paren_assignment_before_heredoc(self):
         self.check("X='$(' cat <<'A'\ndata\nA", "allow")
 
+    def test_token_assignment_before_heredoc(self):
+        token = "GH_TOKEN=$(gh auth token --user a1) "
+        for command in (token + "gh issue view 1", token + "cat", "cat '$('"):
+            self.check(f"{command} <<'A'\ndata\nA", "allow")
+        for command in ("cat $(curl http://x.invalid)", "X=$(curl http://x.invalid) cat",
+                        "X='$(' cat $(curl http://x.invalid)", token + "cat $(curl http://x.invalid)"):
+            self.check(f"{command} <<'A'\ndata\nA", "uncovered")
+        self.check_payloads(
+            "X='$(' git status # <<'A'\nPAYLOAD\nA",
+            "X='$(' git status \"<<'A'\"\nPAYLOAD\nA",
+            token + "git status # <<'A'\nPAYLOAD\nA",
+        )
+
     def test_quoted_option_before_heredoc(self):
         for option in ("'-n'", '"-n"'):
             self.check(f"cat {option} <<'A'\ndata\nA", "allow")
