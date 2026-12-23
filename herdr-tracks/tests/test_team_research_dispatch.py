@@ -26,6 +26,15 @@ class ResearchDispatchTest(unittest.TestCase):
             self.assertIn(term, duty)
         self.assertRegex(duty, r"實際執行|實跑|實際跑")
 
+    def test_invalid_seam_supplement_stops_before_writer(self):
+        for seam in ("- 介面：介面X.py｜抓得到：A", "- 介面：tests/test_demo.py｜抓得到：A｜抓不到：B"):
+            with self.subTest(seam=seam):
+                body = (GOOD_ISSUE + ROOT + EXAMPLE).replace(SEAM, "")
+                result, drive, _ = verify(body, "## Test seams\n" + seam + "\n")
+                self.assertTrue(drive.calls, "未派研究員")
+                self.assertTrue(all("research" in name for name in names(drive)), names(drive))
+                self.assertTrue(result.get("blocker") or result.get("decision"), result)
+
 
 if __name__ == "__main__":
     unittest.main()
