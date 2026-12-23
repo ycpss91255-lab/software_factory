@@ -31,7 +31,9 @@
 
 不寫 agent 名稱與模型名稱（`next`、`decisions`、`blockers` 內也不寫）；驗證會擋下。
 
-區塊恰為上表 10 個欄位，不得新增或刪除（#364）：本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，照抄後只改值。
+一般交接區塊恰為上表 10 個欄位，不得新增或刪除（#364）。本輪識別（如 `tester-r3`）寫在留言內文，不寫成 `id` 之類的欄位。lead 派給 builder、tester、reviewer 的任務結尾附區塊骨架（`handoff.skeleton`），含本任務 `task_hash` 的實際值，照抄後只改值。
+
+只有 lead 產生的 `phase=report`、`role=supervisor`、`status=blocked` 上報會另寫 `cause`（#874）。審查退回達上限用 `review_cap`，同步達上限用 `sync_cap`，其餘用 `other`。舊上報缺少此欄位時按 `other` 處理，詳見 [coordinator 指令](coordinator.md)。
 
 PR 閘門 `handoff_schema` 只因交接區塊不合格而失敗時（#364）：
 - 退回寫出該留言的角色補一則合格留言（依區塊角色與內文識別找該輪 agent，不重做審查）；builder 的區塊才退給 builder；reviewer 的區塊沒有識別、判定不出是哪一位就上報。
