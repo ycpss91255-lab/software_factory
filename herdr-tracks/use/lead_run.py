@@ -300,6 +300,27 @@ def classify_finding(f, pr_shas):
     return "blocking", ""
 
 
+def needs_escalation(text):
+    change = r"(?:變更|更改|修改|調整|擴大|縮小|放寬|改動|重訂|改寫)"
+    target = r"(?:範圍|需求|驗收標準|驗收條件|testseams?|規則|政策|斷言|repos?設定|儲存庫設定)"
+    delete = r"(?:刪除|刪掉|移除|清除|刪去|delete|remove)"
+    remote = r"(?:遠端|remote|origin/)"
+    actions = (
+        rf"{change}.{{0,12}}?{target}|{target}(?:需要|必須|須|需|要|得)?{change}",
+        rf"{delete}.{{0,12}}?{remote}|{remote}.{{0,12}}?{delete}|gitpush.*(?:--delete|origin:)",
+        r"(?:推送|push|直推).*(?:預設分支|main)|(?:其他|外部|別的)(?:repo|儲存庫).*(?:留言|寫入|提交)",
+        r"(?:需要|需|必須|取得|申請|提升|授予|增加|開通|新增|必須有|須有)(?:新|額外|更高|系統|管理員|寫入)?的?權限",
+        r"(?:規則|政策|規範).*(?:矛盾|衝突)|跨issue.*衝突|不可逆|無法還原|不可還原",
+        r"(?:寫入|修改).*(?:工作區外|工作區以外)|弱化(?:測試|斷言)|花費|付費|憑證|sudo|ghauth",
+    )
+    for clause in re.split(r"[，,。；;\n]|但是|而是", re.sub(r"[^\S\n]+", "", text.casefold())):
+        for action in actions:
+            for match in re.finditer(action, clause):
+                if not re.search(r"(?:不|無須|無需|不用|不必|不需|不需要|禁止|不得|不要)$", clause[:match.start()]):
+                    return True
+    return False
+
+
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
     writer_first = False
@@ -1696,12 +1717,9 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
-    def _local_decision(self, category, feedback, reasons):
-        if not reasons or re.search(
-            r"範圍|需求變更|變更需求|驗收標準|驗收條件|test\s*seams?|規則|政策|權限|跨\s*issue|"
-            r"不可逆|無法還原|預設分支|刪除遠端|repo 設定|其他 repo|花費|憑證|工作區外|弱化|放寬斷言",
-            feedback, re.I
-        ):
+    def _local_decision(self, category, feedback, reasons, review_items=()):
+        blocking = [line for _, line in review_items] or [feedback]
+        if not reasons or any(needs_escalation(line) for line in blocking):
             return False
         state = round_restart.read_state(self.box, self.n)
         used = [round_restart.cause_key(reason) for reason in state.get("local_causes", [])]
@@ -1739,7 +1757,7 @@ class Runner:
         if writer and ("測試前提" not in feedback or not self.writes_red()):
             return False
         return self._local_decision("測試前提" if writer else "審查退回", feedback,
-                                    [item[-1] for item in rec.get("problems", [])])
+                                    [item[-1] for item in rec.get("problems", [])], rec.get("review_items", []))
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
