@@ -446,6 +446,19 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         tasks = self.finish_round(patch_id=patch_id)
         self.assertEqual([name for name in tasks if "test-writer" in name], [])
 
+    def test_single_stage_return_is_rereviewed_after_head_change(self):
+        path = self.reopened_state()
+        patch_id = self.io.head
+        self.io.head = "c" * 40
+        order = list(self.finish_round(patch_id=patch_id))
+        self.assertIn("i7-claude-review-spec-r4", order)
+        self.assertIn("i7-claude-review-standards-r4", order)
+        rounds = json.loads(path.read_text())["rounds"]
+        self.assertEqual(rounds["4"]["dispatch_decision"], rounds["3"]["dispatch_decision"])
+        self.assertNotEqual(rounds["4"]["dispatch_decision"], rounds["4"]["decision"])
+        repeated = list(self.finish_round(patch_id=patch_id))
+        self.assertEqual([name for name in repeated if "test-writer" in name], [])
+
     def test_legacy_round_accepts_full_or_dispatch_decision(self):
         path = self.reopened_state()
         original = path.read_text()
