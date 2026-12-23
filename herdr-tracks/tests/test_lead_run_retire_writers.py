@@ -301,6 +301,15 @@ class RejectedResultDrive(SlotDrive):
         return 4, json.dumps({"error": "結果檔不是合法 JSON"})
 
 
+class OldTesterDrive(SlotDrive):
+    def __call__(self, argv):
+        response = super().__call__(argv)
+        for agent in self.fh.agents:
+            if agent["name"].endswith("-tester"):
+                agent["started_at"] = 1.0
+        return response
+
+
 class FinishedResultsTest(Base):
     def retry(self, ignore=False, final=False, drive=SlotDrive):
         resolved = dict(CHAIN, accounts=dict(CHAIN["accounts"], final_reviewer="fin")) if final else CHAIN
@@ -375,6 +384,12 @@ class FinishedResultsTest(Base):
         self.assertNotIn("blocker", result, result)
         self.assertCountEqual(self.drive.finished_at_start["i7-claude-review-final"], REVIEW[:3])
         self.assertCountEqual(self.table().get("finished", []), REVIEW)
+
+    def test_result_from_an_agent_older_than_the_round_is_not_finished(self):
+        result = self.retry(ignore=True, drive=OldTesterDrive).verify(7)
+        self.assertIn("沿用了舊的 agent", result.get("blocker", ""))
+        self.assertIn("tester", self.table()["slots"])
+        self.assertCountEqual(self.table().get("finished", []), ["reviewer-spec", "reviewer-standards"])
 
     def test_blocked_tester_survives_ignore_pr(self):
         self.complete()
