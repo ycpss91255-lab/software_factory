@@ -1,5 +1,6 @@
 import argparse
 import json
+import fcntl
 import os
 import re
 import shlex
@@ -300,6 +301,20 @@ def stale_final(row, fs):
     return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
 
 
+def lead_running(box, n):
+    if not box:
+        return False
+    try:
+        with open(os.path.join(box, f"lead-{n}.lock"), "rb") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except FileNotFoundError:
+        return False
+    return False
+
+
 def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
@@ -346,8 +361,8 @@ def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=Fals
             if prompt and prompt.get("command"):
                 print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
-    if mine:
-        table.on_agent_status(n, mine.get("agent_status"), now)
+    if mine or lead_running(box, n):
+        table.on_agent_status(n, mine.get("agent_status") if mine else "working", now)
         return "alive"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
@@ -1111,6 +1126,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
+        if test_host:
+            cmd += " --test-host=" + shlex.quote(test_host)
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)

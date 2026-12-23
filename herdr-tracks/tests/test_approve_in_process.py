@@ -22,13 +22,14 @@ class Screens(tlr.FakeHerdr):
         self.prompts = prompts
         self.changed = changed
         self.keys = []
+        self.comments = []
         self.polls = 0
         self.final_head = "a" * 40
         self.built = self.reviewed = False
 
     def drive(self, argv):
         self.polls += 1
-        if self.polls > 20:
+        if self.polls > 500:
             raise AssertionError("提示未消失仍無限輪詢")
         name = argv[argv.index("--name") + 1]
         role = name.split("-", 2)[2]
@@ -37,7 +38,7 @@ class Screens(tlr.FakeHerdr):
                 self.add_agent(name, self.add_tab(name)[1])
             screen = RUN_SCREEN.format(cmd=self.prompts[role].pop(0))
             agent = next(a for a in self.agents if a["name"] == name)
-            agent["screen"] = self.changed if self.changed and not self.prompts[role] else screen
+            agent["screen"] = self.changed if self.changed and self.polls > 1 else screen
             return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
         if role == "builder":
             self.built = True
@@ -87,9 +88,13 @@ class Screens(tlr.FakeHerdr):
     def run(self, argv, **kw):
         rc = 0
         if argv[0] == "gh":
+            if argv[1:3] == ["issue", "comment"]:
+                self.comments.append(kw["input"])
             out = self.gh(argv[1:], kw.get("env"))
         elif argv[0] == "herdr":
             rc, out = self(argv[1:])
+        elif argv[:2] == ["claude", "-p"]:
+            out = ""
         elif "--task-file" in argv:
             rc, out = self.drive(argv)
         elif any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py")) for arg in argv):
@@ -126,11 +131,14 @@ class ApprovalCase(unittest.TestCase):
         cfg.write_text(config)
         tlr.complete_marker(ws, home=home)
         out = io.StringIO()
-        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep"), redirect_stdout(out):
+        with mock.patch("subprocess.run", self.screen.run), mock.patch("time.sleep", side_effect=self.wait), redirect_stdout(out):
             rc = lead_run.main(["--config", str(cfg), "--issue", "7", "--slug", "demo",
                                 "--ws", ws, "--cwd", tmp, "--box", str(Path(tmp, "box")), "--no-behavior"],
                                home=home)
         return rc, json.loads(out.getvalue().splitlines()[0])
+
+    def wait(self, seconds):
+        self.screen.waited = getattr(self.screen, "waited", 0) + seconds
 
     def completed(self, tmp):
         rc, result = self.cli(tmp)
@@ -138,12 +146,11 @@ class ApprovalCase(unittest.TestCase):
         self.assertEqual(result["status"], "done")
         self.assertTrue(self.screen.reviewed)
 
-    def blocked(self, tmp):
+    def blocked(self, tmp, expected_rc, expected_status):
         rc, result = self.cli(tmp)
-        self.assertEqual(rc, 4, result)
-        self.assertEqual(result["status"], "waiting")
-        self.assertEqual(result["reason"], "blocked")
-        return result["detail"]
+        self.assertEqual(rc, expected_rc, result)
+        self.assertEqual(result["status"], expected_status)
+        return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
 
 
 class ApprovalTest(ApprovalCase):
@@ -164,16 +171,23 @@ class ApprovalTest(ApprovalCase):
         self.assertEqual([(e["action"], e["target"]) for e in entries],
                          [("approved", cmd) for cmd in commands])
 
-    def test_stop_after_allowed_prompt_if_next_is_denied_changed_or_stuck(self):
+    def test_after_allowed_prompt_only_persistent_stall_escalates(self):
         for cmd, changed in (("git push origin HEAD", None),
                              ("git diff", RUN_SCREEN.format(cmd="git log")),
                              ("git status", None)):
             with self.subTest(cmd=cmd):
-                tmp = self.scenario({"builder": ["git status", cmd]}, changed)
-                self.blocked(tmp)
+                prompts = [cmd] * 400 if cmd == "git status" else ["git status"] + [cmd] * 400 if changed else ["git status", cmd]
+                tmp = self.scenario({"builder": prompts}, changed)
+                if changed:
+                    self.blocked(tmp, 2, "blocked")
+                elif cmd == "git status":
+                    detail = self.blocked(tmp, 2, "blocked")
+                    self.assertIn("$ git status", detail)
+                else:
+                    self.completed(tmp)
                 expected = [("i7-codex-builder", "y")]
                 if cmd.startswith("git push"):
-                    self.assertIn(self.screen.keys, [expected, expected + [("i7-codex-builder", "esc")]])
+                    self.assertEqual(self.screen.keys, expected + [("i7-codex-builder", "esc")])
                 else:
                     self.assertEqual(self.screen.keys, expected)
 
@@ -198,14 +212,14 @@ class ClaudeScreens(Screens):
 
 class BoundaryTest(ApprovalCase):
     def test_allowed_reviewer_is_approved_while_the_denied_one_stops_the_run(self):
-        tmp = self.scenario({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]})
-        detail = self.blocked(tmp)
+        tmp = self.scenario({"review-spec": ["git push origin HEAD"] * 400, "review-standards": ["git status"]})
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
     def test_prompt_needing_escalation_after_an_allowed_one_gets_no_key(self):
         tmp = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
-        detail = self.blocked(tmp)
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertIn("sudo ls", detail)
 
@@ -213,8 +227,8 @@ class BoundaryTest(ApprovalCase):
         tmp = _paths.tmpdir()
         policy_file = str(Path(tmp, "custom.toml"))
         write_custom_policy(policy_file)
-        self.screen = Screens({"builder": ["git diff"] + ["git status"] * 5})
-        detail = self.blocked(tmp)
+        self.screen = Screens({"builder": ["git diff"] + ["git status"] * 400})
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertIn("$ git status", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
 
@@ -246,12 +260,12 @@ class LatePromptTest(ApprovalCase):
         return tmp
 
     def test_reviewer_prompt_stuck_after_approval_while_polling_gets_one_key(self):
-        detail = self.blocked(self.late({"review-spec": ["git status"] * 10}))
+        detail = self.blocked(self.late({"review-spec": ["git status"] * 400}), 2, "blocked")
         self.assertIn("$ git status", detail)
         self.assertEqual(self.screen.keys, [("i7-codex-review-spec", "y")])
 
     def test_allowed_reviewer_is_approved_when_another_is_denied_while_polling(self):
-        detail = self.blocked(self.late({"review-spec": ["git push origin HEAD"] * 5, "review-standards": ["git status"]}))
+        detail = self.blocked(self.late({"review-spec": ["git push origin HEAD"] * 400, "review-standards": ["git status"]}), 2, "blocked")
         self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
@@ -267,7 +281,7 @@ class SwitchingScreens(Screens):
 class SwitchingPromptTest(ApprovalCase):
     def test_prompt_replaced_after_the_first_read_gets_no_key_and_no_record(self):
         tmp = self.scenario({"builder": ["git status"]})
-        self.screen = SwitchingScreens({"builder": ["git status"]})
-        self.assertIn("$ git status", self.blocked(tmp))
+        self.screen = SwitchingScreens({"builder": ["git status"] * 400})
+        self.assertIn("$ git status", self.blocked(tmp, 2, "blocked"))
         self.assertEqual(self.screen.keys, [])
         self.assertFalse(self.audit.exists())

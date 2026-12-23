@@ -29,9 +29,7 @@ _IGNORE_RE = re.compile(r"<!-- herdr-tracks:ignore-pr:(\d+) -->")
 
 
 def transient(exc):
-    return bool(re.search(r"遭限流|rate limit|rate_limit|error connecting to |connection|network|timed? ?out|timeout|resolve host|"
-                          r"temporary failure|dial tcp|HTTP (429|5\d\d)|\bEOF[ \t]*\r?$|unavailable",
-                          str(exc), re.I | re.M))
+    return isinstance(exc, TemporaryGhError)
 
 
 def invalidate_issue_if_cached(io, issue):
@@ -52,8 +50,51 @@ def recorded_comments(io, issue, *, bodies=False):
     return records + ([r["body"] for r in pending] if bodies else pending)
 
 
+def _diagnostic(text):
+    text = re.sub(r"https?://[^\s\"'<>]+", "", text, flags=re.I)
+    text = re.sub(r"(?m)^\s*gh\s+(?:api|pr|issue|repo|auth)\b.*?(?:失敗：|$)", "", text)
+    return re.sub(r"(?<!\S)--?[\w-]+(?:[= ](?:\"[^\"]*\"|'[^']*'|\S+))?", "", text)
+
+
+def _temporary(detail):
+    if re.search(r"遭限流|rate limit|rate_limit", detail, re.I):
+        return True
+    status = re.search(r"\bHTTP\s+(\d{3})\b", detail, re.I)
+    if status:
+        return status[1] == "429" or status[1].startswith("5")
+    return bool(re.search(r"error connecting to |connection|network|timed? ?out|timeout|resolve host|"
+                          r"temporary failure|dial tcp|\bEOF[ \t]*\r?$|unavailable", detail, re.I | re.M))
+
+
 class GhError(RuntimeError):
+    def __new__(cls, *args):
+        if cls is GhError and args and _temporary(_diagnostic(str(args[0]))):
+            cls = TemporaryGhError
+        return super().__new__(cls, *args)
+
+
+class TemporaryGhError(GhError):
     pass
+
+
+class RequestError(GhError):
+    pass
+
+
+def raise_converted(io, exc, fallback):
+    if getattr(io, "wait_for_github", None) and isinstance(exc, GhError) and transient(exc):
+        raise exc
+    raise fallback from exc
+
+
+def resume_call(io, fn, *args):
+    wait = getattr(io, "wait_for_github", None)
+    while True:
+        try:
+            return fn(*args)
+        except GhError as exc:
+            if not wait or not transient(exc) or not wait(str(exc)):
+                raise
 
 
 class AccountError(GhError):
@@ -109,7 +150,7 @@ def _default_run(cmd, env=None, stdin=None):
         p = bounded_run.run(cmd, input=stdin, env={**os.environ, **(env or {})},
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     except bounded_run.CommandTimeout as e:
-        raise GhError(str(e)) from e
+        raise TemporaryGhError(str(e)) from e
     if p.returncode == 0:
         return 0, p.stdout.strip()
     return p.returncode, (p.stdout + p.stderr).strip()
@@ -147,7 +188,7 @@ def _parse_json(text, what):
             return dec.raw_decode(text[m.start():])[0]
         except ValueError:
             continue
-    raise GhError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
+    raise RequestError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
 
 
 def item_errors(item, field, source):
@@ -280,6 +321,10 @@ class LeadIO:
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
         self.box = box
         self.stale = False
+        self.github_waits = {}
+        self.failed_operation = None
+        self.wait_for_github = None
+        self.require_delivery = False
         self._defer_retry = False
         self._issues = {}
         self._env = None
@@ -291,9 +336,7 @@ class LeadIO:
             if rc != 0 or not tok.strip():
                 raise AccountError(f"取不到帳號 {self.gh_user} 的 token；請先以該帳號 gh auth login")
             env = {"GH_TOKEN": tok.strip()}
-            rc, login = self._run_gh(["gh", "api", "user", "--jq", ".login"], {"GH_TOKEN": env["GH_TOKEN"]})
-            if rc and transient(login):
-                raise GhError(self._brief(login))
+            rc, login, _ = self._request(["gh", "api", "user", "--jq", ".login"], env=env, check=False)
             if rc != 0 or login.strip() != self.gh_user:
                 raise AccountError(f"token 對應的登入帳號與設定的 {self.gh_user} 不符，拒絕執行")
             self._env = env
@@ -311,26 +354,37 @@ class LeadIO:
             return datetime.fromisoformat(quota["reset_at"].replace("Z", "+00:00")).timestamp()
         return None
 
-    def _run_gh(self, cmd, env, role="lead", **kw):
+    def _request(self, cmd, env, role="lead", check=True, **kw):
         deadline = self._clock() + RATE_LIMIT_TIMEOUT
         retried_expired = False
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             rc, out = self._run(cmd, env, **kw)
             if rc == 0:
-                return rc, out
-            retry = re.search(r"\bRetry-After:\s*(\d+)\b", out, re.I)
-            if not (re.search(r"\brate limit\b", out, re.I)
-                    or (retry and re.search(r"\bHTTP (403|429)\b", out, re.I))):
-                return rc, out
+                return rc, out, True
             if cmd[1:3] == ["pr", "checks"] and "--json" in cmd:
+                if rc == 1 and _NO_CHECKS.fullmatch(out.strip()):
+                    return rc, "[]", True
                 try:
                     checks = json.loads(out)
                 except ValueError:
                     checks = None
                 if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
-                    return rc, out
+                    return rc, out, True
+            diagnostic = _diagnostic(out)
+            if re.search(r"\bHTTP\s+401\b", diagnostic, re.I):
+                self._env = None
+                raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
+            retry = re.search(r"\bRetry-After:\s*(\d+)\b", diagnostic, re.I)
+            if not (re.search(r"\brate limit\b", diagnostic, re.I)
+                    or (retry and re.search(r"\bHTTP (403|429)\b", diagnostic, re.I))):
+                temporary = _temporary(diagnostic)
+                if check or (temporary and (self.wait_for_github or self._defer_retry or cmd[1:3] == ["api", "user"])):
+                    detail = self._brief(out.replace(env["GH_TOKEN"], "<REDACTED>"))
+                    error = TemporaryGhError if temporary else RequestError
+                    raise error(f"gh {' '.join(cmd[1:3])} 失敗：{detail}")
+                return rc, out, False
             if self._defer_retry:
-                raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
+                raise TemporaryGhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
             reset = None if retry else self._quota_reset(env)
@@ -357,9 +411,20 @@ class LeadIO:
             finally:
                 if self.set_quota_until:
                     self.set_quota_until(None)
-        raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
+        raise TemporaryGhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
     def _gh(self, *args, check=True, stdin=None, author=None):
+        operation = (author, args)
+        try:
+            rc, out, valid = self._authenticated(*args, check=check, stdin=stdin, author=author)
+        except TemporaryGhError:
+            self.failed_operation = operation
+            raise
+        if valid:
+            self.github_waits.pop(operation, None)
+        return rc, out
+
+    def _authenticated(self, *args, check=True, stdin=None, author=None):
         kw = {"stdin": stdin} if stdin is not None else {}
         if author and author != self.gh_user:
             rc, token = self._run(["gh", "auth", "token", "--user", author], None)
@@ -371,19 +436,12 @@ class LeadIO:
         if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
             self.invalidate_issue(args[2])
         role = getattr(self, "account_roles", {}).get(author, "交接角色") if author else "lead"
-        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, role=role, **kw)
-        if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
-            self._env = None
-            raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
-        if check and rc != 0:
-            detail = self._brief(out.replace(token, "<REDACTED>"))
-            raise GhError(f"gh {' '.join(args[:2])} 失敗：{detail}")
-        return rc, out
+        return self._request(["gh", *args], {"GH_TOKEN": token}, role=role, check=check, **kw)
 
     def git_identity(self, login):
         uid = self._gh("api", f"users/{login}", "--jq", ".id")[1].strip()
         if not uid.isdigit():
-            raise GhError("取不到帳號 id")
+            raise RequestError("取不到帳號 id")
         return login, f"{uid}+{login}@users.noreply.github.com"
 
     def gh(self, *args):
@@ -460,20 +518,20 @@ class LeadIO:
         data = _parse_json(out, "gh issue view")
         if not (isinstance(data, dict) and isinstance(data.get("body"), str)
                 and isinstance(data.get("comments"), list)):
-            raise GhError("gh issue view 回傳格式錯誤")
+            raise RequestError("gh issue view 回傳格式錯誤")
         for comment in data["comments"]:
             if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
-                raise GhError("gh issue view 留言格式錯誤")
+                raise RequestError("gh issue view 留言格式錯誤")
             author = comment.get("author")
             if author is not None and not (isinstance(author, dict) and isinstance(author.get("login"), str)):
-                raise GhError("gh issue view 留言作者格式錯誤")
+                raise RequestError("gh issue view 留言作者格式錯誤")
             if comment.get("url") is not None and not isinstance(comment["url"], str):
-                raise GhError("gh issue view 留言連結格式錯誤")
+                raise RequestError("gh issue view 留言連結格式錯誤")
         if not isinstance(data.get("labels"), list):
             data["labels"] = []
             return data
         if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in data["labels"]):
-            raise GhError("gh issue view 標籤格式錯誤")
+            raise RequestError("gh issue view 標籤格式錯誤")
         if online:
             if self.box and not fresh and not self._defer_retry:
                 self._save_cache(self._cache_path(args), out)
@@ -558,7 +616,7 @@ class LeadIO:
                     raise
                 except (GhError, ValueError) as exc:
                     if isinstance(exc, GhError) and transient(exc):
-                        if not item:
+                        if not item or self.require_delivery:
                             raise
                         print(f"outbox 暫緩送出：{exc}", file=sys.stderr)
                         return ""
@@ -655,10 +713,10 @@ class LeadIO:
         if rc == 0:
             return
         if "not found" not in out.lower():
-            raise GhError(f"gh issue edit 失敗：{self._brief(out)}")
+            raise RequestError(f"gh issue edit 失敗：{self._brief(out)}")
         rc, out = self._gh("label", "create", label, "-R", self.repo, "--color", LABEL_COLOR, check=False)
         if rc != 0 and "already exists" not in out.lower():
-            raise GhError(f"gh label create 失敗：{self._brief(out)}")
+            raise RequestError(f"gh label create 失敗：{self._brief(out)}")
         self._gh(*args)
 
     def labels(self, issue):
@@ -755,7 +813,7 @@ class LeadIO:
         out = self._gh("api", endpoint, "--paginate", "--slurp")[1]
         pages = json.loads(out)
         if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
-            raise GhError("無法確認開啟中的 PR 分頁")
+            raise RequestError("無法確認開啟中的 PR 分頁")
         match = None
         for page in pages:
             for row in page:
@@ -767,7 +825,7 @@ class LeadIO:
                 if (row["state"] != "open" or type(number) is not int or number <= 0
                         or not isinstance(branch, str) or not branch.strip()
                         or not isinstance(sha, str) or not _FULL_SHA.fullmatch(sha)):
-                    raise GhError("無法確認開啟中的 PR 編號、分支或 head")
+                    raise RequestError("無法確認開啟中的 PR 編號、分支或 head")
                 if not re.fullmatch(rf"[^/]+/{issue}-.+", branch):
                     continue
                 if match:
@@ -788,7 +846,7 @@ class LeadIO:
         _, out = self._gh("pr", "view", str(n), "-R", self.repo, "--json", "state")
         state = _parse_json(out, "gh pr view").get("state")
         if state != "CLOSED":
-            raise GhError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
+            raise RequestError(f"PR #{n} 狀態為 {state}，只能放棄已關閉未合併的 PR")
         if n in ignored_prs(self._recorded_bodies(issue)):
             return
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作；新一輪改用下一個分支（`-r<k>`）重做，不重用遠端仍保留舊提交的同名分支。\n\n"
@@ -853,7 +911,7 @@ class LeadIO:
         info = self._pr_view(pr)
         sha = str(info.get("headRefOid") or "")
         if not _FULL_SHA.fullmatch(sha):
-            raise GhError(f"PR #{pr} 取不到完整的 head SHA")
+            raise RequestError(f"PR #{pr} 取不到完整的 head SHA")
         return {"repo": self.repo, "pr": int(info.get("number") or pr), "base": str(info.get("baseRefName") or ""),
                 "head_sha": sha, "head_ref": str(info.get("headRefName") or "")}
 
@@ -880,6 +938,12 @@ class LeadIO:
         return str(data.get("state") or "") if isinstance(data, dict) else ""
 
     def _ensure_issue_closed(self, issue, pr):
+        for operation in tuple(self.github_waits):
+            if operation and operation[1][:3] == ("pr", "merge", str(pr)):
+                del self.github_waits[operation]
+        resume_call(self, self._close_issue, issue, pr)
+
+    def _close_issue(self, issue, pr):
         st = self._issue_state(issue)
         if st == "CLOSED":
             return
@@ -890,13 +954,19 @@ class LeadIO:
             if not any(r["author"] == self.gh_user and marker in r["body"] for r in records):
                 body = (f"結論：PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。\n\n"
                         f"依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n")
-                if not send_generated(self, issue, body) and self.box:
-                    raise GhError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
+                previous = self.require_delivery
+                self.require_delivery = True
+                try:
+                    delivered = send_generated(self, issue, body)
+                finally:
+                    self.require_delivery = previous
+                if not delivered and self.box:
+                    raise RequestError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
             self._gh("issue", "close", str(issue), "-R", self.repo, check=False)
             st = self._issue_state(issue)
             if st == "CLOSED":
                 return
-        raise GhError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
+        raise RequestError(f"PR #{pr} 已合併，但 issue #{issue} 仍未關閉（狀態 {st or '讀不到'}）；請人工確認並關閉")
 
     def _merge_status(self, n, base):
         owner, _, name = self.repo.partition("/")
@@ -940,9 +1010,9 @@ class LeadIO:
         try:
             comparison = json.loads(self.gh("api", path))
         except (GhError, ValueError) as exc:
-            if retry_transient and isinstance(exc, GhError) and transient(exc):
+            if retry_transient and transient(exc):
                 raise
-            raise MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}") from exc
+            raise_converted(self, exc, MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}"))
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
             raise MergeError(f"PR #{n} 與目標分支 {base} 的比較缺少有效的 behind_by，不合併。{reason}")
@@ -1025,8 +1095,6 @@ class LeadIO:
     def _checks_pending(self, n):
         rc, out = self._gh("pr", "checks", str(n), "-R", self.repo, "--required", "--json", "name,bucket", check=False)
         text = (out or "").strip()
-        if rc != 0 and _NO_CHECKS.search(text):
-            return []
         try:
             items = _parse_json(text, "gh pr checks")
         except GhError:

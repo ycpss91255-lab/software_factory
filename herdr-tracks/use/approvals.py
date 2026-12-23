@@ -265,7 +265,8 @@ def _grow_and_read(herdr, pane, grow="up", back="down", unreadable=_collapsed_pr
                 pass
 
 
-def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None):
+def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, expected_screen=None, resolve=False,
+           before_send=None):
     pane = _pane_of(herdr, agent, ctx.get("box"), ctx.get("issue"), ctx.get("ws"))
     if not pane:
         return {"action": "none", "reason": f"找不到 agent {agent}"}
@@ -285,9 +286,10 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
     if "result_hash" not in rctx:
         rctx["result_hash"] = uncovered.round_hash(ctx.get("box"), agent)
     verdict, why, cls, rule = classify_prompt(pol, role, prompt, rctx, cwd)
-    if expected_screen is not None and (verdict != "approve" or _read_screen(herdr, pane) != screen):
+    if expected_screen is not None and ((not resolve and verdict != "approve") or _read_screen(herdr, pane) != screen):
         return {"action": "none", "reason": "未獲准或提示已改變"}
     action = {"approve": "approved", "reject": "rejected", "escalate": "escalate"}[verdict]
+    key = None
     if verdict == "approve":
         key = APPROVE_KEY.get(kind)
         if prompt["type"] == "edit" and kind != "codex":
@@ -295,10 +297,12 @@ def handle(pol, role, kind, agent, ctx, cwd, herdr, audit_file, now=None, *, exp
         if key is None:
             verdict, action, why = "escalate", "escalate", f"{kind} 的批准按鍵沒有實測確認，不代按並上報"
             cls, rule = "major", "unverifiable"
-        else:
-            _send(herdr, pane, key)
     elif verdict == "reject":
-        _send(herdr, pane, REJECT_KEY)
+        key = REJECT_KEY
+    if key is not None:
+        if before_send is not None:
+            before_send(action)
+        _send(herdr, pane, key)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
     verdict_name = "auto" if (action == "approved" and cls == "auto") else \
         {"approved": "allow", "rejected": "deny", "escalate": "uncovered"}[action]

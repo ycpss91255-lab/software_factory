@@ -112,6 +112,9 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
         table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
         team_layout.save_table(box, issue, table)
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
+    if cmd:
+        herdr("pane", "run", pane, cmd)
+        return name
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
@@ -245,6 +248,10 @@ def _run_issue(issue, io, max_failures):
             getattr(io, "sync_base", io.fix)(issue, feedback)
             syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            return _escalate(issue, io, {"kind": "unrecoverable", "question": f"驗收失敗：{exc}"})
         act = judge(res, failures, max_failures)
         if act["action"] != "merge":
             _hook(io, "release_final", None)

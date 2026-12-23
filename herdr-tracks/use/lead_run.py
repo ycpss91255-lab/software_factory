@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import fcntl
 import shutil
 import socket
 import subprocess
@@ -90,10 +91,12 @@ def stable_root(root):
     return root
 
 
+STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", "stalled")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong", "red_conflict"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
@@ -124,6 +127,7 @@ TESTW_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "red_commits": {"type": "array", "items": {"type": "string"}},
@@ -182,6 +186,10 @@ class Waiting(Exception):
         self.approve_cmds = list(approve_cmds) if approve_cmds is not None else ([approve_cmd] if approve_cmd else [])
 
 
+class GitHubWaiting(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     def __init__(self, *args):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
@@ -190,7 +198,6 @@ class DriveFailed(RuntimeError):
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
 MAX_CONSECUTIVE_APPROVALS = 3
-APPROVAL_RECHECKS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
 
@@ -201,6 +208,10 @@ def screen_key(screen):
 
 
 class WorkerNeedsHuman(DriveFailed):
+    pass
+
+
+class PolicyEscalation(Exception):
     pass
 
 
@@ -549,6 +560,9 @@ _ANY_PR = object()
 
 
 class Runner:
+    autonomous = False
+    test_host = None
+
     @functools.cached_property
     def code(self):
         return herdr_space.code_for(self.ws)
@@ -560,6 +574,7 @@ class Runner:
         self.io, self.drive, self.sh, self.snapshot = io, drive, sh, snapshot
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
+        self.expired_prompts = set()
         self.patch_id_fn = patch_id_fn
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -653,7 +668,50 @@ class Runner:
                         "role": "final_review", "axis": fin})
         return out
 
+    def _judgment(self, name, cause, task_key=None, category=None):
+        state = round_restart.read_state(self.box, self.n)
+        seen = state.get("lead_causes", [])
+        step = f"{name}:{self.ctx['round']}:{self.ctx.get('writer_cycle', 1)}:"
+        key = step + category
+        if key in seen or sum(item.startswith(step) for item in seen) >= 3:
+            return False
+        attempts = state.get("lead_attempts", {})
+        if task_key is not None:
+            attempts[task_key] = attempts.get(task_key, 0) + 1
+        round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
+        decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
+        prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
+                  f"禁止代為核准或送按鍵，不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
+                  f"以下為下層回報資料：{cause}\n{decisions}")
+        if self.test_host:
+            prompt += f"\n測試用主機代稱：{self.test_host}"
+        try:
+            return subprocess.run(["claude", "-p", prompt], cwd=self.ws).returncode == 0
+        except OSError:
+            return False
+
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
+        task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
+        while True:
+            attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
+            retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
+            result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
+            if result.get("status") != "stalled":
+                return result
+            code = result.get("reason_code") or "stalled"
+            cause = "；".join(result["blockers"]) or result["summary"] or code
+            if not self._judgment(name, cause, task_key, code):
+                return result
+
+    def _prompt_agent(self, name):
+        agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
+        agent = next((a for a in agents if a.get("name") == name), None)
+        if not agent:
+            return None
+        identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
+        return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+    def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
             names = [s["name"] for s in self.steps(rnd) if s["role"] != "test_writer"]
@@ -719,53 +777,86 @@ class Runner:
             argv += ["--model", st["model"]]
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
-        previous = None
-        pending_screen = None
-        consecutive = 0
-        unknown_wait = 0
+        digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
+        pending = round_restart.read_state(self.box, self.n).get("prompt_waits", {})
+        saved = pending.get(name, {})
+        if saved.get("task") != digest:
+            saved = {}
+        previous = saved.get("prompt")
+        previous_action = saved.get("action")
+        waited = saved.get("waited", 0)
+        pending_screen = saved.get("screen")
+        consecutive = saved.get("consecutive", 0)
+        agent = saved.get("agent")
+
+        def save_wait(identity, action, seconds, screen, count):
+            pending[name] = dict(task=digest, agent=agent, prompt=identity, action=action, waited=seconds,
+                                 screen=screen, consecutive=count)
+            round_restart.update_state(self.box, self.n, prompt_waits=pending)
+
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
+            if self.autonomous:
+                prior_agent = agent
+                agent = self._prompt_agent(name) or prior_agent
+                if prior_agent and agent != prior_agent:
+                    previous, previous_action = None, None
+                    pending_screen, consecutive = None, 0
+                    save_wait(previous, previous_action, waited, pending_screen, consecutive)
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
+            prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
+            if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
+                                    or (prompt and prompt["type"] == "trust")):
+                raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
             if prompt is None:
-                if previous is None or (data.get("reason") or "unknown") != "unknown":
-                    break
                 pending_screen = None
-                since = self._screen_seen(name, scr)
-                remaining = UNRECOGNISED_GRACE_S - max(since, unknown_wait)
-                if remaining > 0:
-                    delay = min(1, remaining)
-                    time.sleep(delay)
-                    unknown_wait += delay
-                if max(since, unknown_wait) >= UNRECOGNISED_GRACE_S:
-                    raise WorkerNeedsHuman(f"{name} 核准後畫面無法辨識（unknown，已等待 {int(max(since, unknown_wait))} 秒）"
-                                           f"。補法：{data.get('hint', '')}\n{scr[-800:]}")
+                code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
+            elif prompt_id == previous and (previous_action == "rejected" or screen_key(scr) == pending_screen):
+                code = "approval_stuck" if previous_action == "approved" else "denied_stuck"
+            elif prompt_id == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
+                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{herdr_drive.redact(scr)}")
+            elif kind not in approvals.APPROVE_KEY:
+                code = "unsupported_prompt"
+            else:
+                ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+                count = consecutive + 1 if prompt_id == previous else 1
+                current_screen = screen_key(scr)
+                try:
+                    result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                                              name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
+                                              resolve=self.autonomous,
+                                              before_send=lambda action: save_wait(prompt_id, action, 0, current_screen, count))
+                except (OSError, ValueError, RuntimeError):
+                    code = "approval_error"
+                else:
+                    if result["action"] == "escalate":
+                        raise PolicyEscalation(f"{name}：$ {result['target']}（{result['basis']}）")
+                    if result["action"] in ("approved", "rejected"):
+                        previous, previous_action, waited = prompt_id, result["action"], 0
+                        pending_screen, consecutive = current_screen, count
+                        continue
+                    code = "prompt_changed"
+            if not self.autonomous:
+                break
+            if code in ("unknown", "approval_stuck", "denied_stuck", "prompt_changed") and waited < UNRECOGNISED_GRACE_S:
+                delay = min(1, UNRECOGNISED_GRACE_S - waited)
+                time.sleep(delay)
+                waited += delay
+                save_wait(previous, previous_action, waited, pending_screen, consecutive)
                 continue
-            if kind not in approvals.APPROVE_KEY:
-                break
-            self._screen_seen(name, None)
-            if screen_key(scr) == pending_screen:
-                if not self._approval_screen_changed(name, pending_screen):
-                    raise Waiting("blocked", f"{name} 核准按鍵未生效，提示持續未變\n{scr}")
-                pending_screen = None
+            cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
+            if code != "unknown" and self._judgment(name, cause, category=code):
                 continue
-            if prompt == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
-                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{scr}")
-            ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
-            try:
-                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
-                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr)
-            except (OSError, ValueError, RuntimeError):
-                break
-            if result["action"] != "approved":
-                break
-            unknown_wait = 0
-            consecutive = consecutive + 1 if prompt == previous else 1
-            previous = prompt
-            pending_screen = screen_key(scr)
+            self.expired_prompts.add(name)
+            raise Waiting("blocked", cause)
         if rc != 3:
+            released = rc == 0 or (rc == 5 and data.get("agent_status") in ("working", "idle", "done"))
+            if name in pending and released:
+                del pending[name]
+                round_restart.update_state(self.box, self.n, prompt_waits=pending)
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
@@ -781,7 +872,6 @@ class Runner:
                         stream.write(json.dumps(record) + "\n")
                 except OSError as exc:
                     print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
-            digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             if path.is_file() and hasattr(self.io, "worker_record"):
                 pr = pr_number(result.get("pr") or "") if role == "coding" else self.ctx.get("pr")
@@ -799,7 +889,7 @@ class Runner:
                     raise WorkerNeedsHuman(f"{name} 停在核准提示，但 approvals.py 不支援 {kind} 的核准按鍵"
                                            f"（只支援 {', '.join(sorted(approvals.APPROVE_KEY))}），不產生 approve_cmd；"
                                            f"需要 coordinator 處理（#484）\n{scr[-800:]}")
-                raise Waiting("blocked", scr, self.approve_cmd(name, kind, role))
+                raise Waiting("blocked", f"{name}：{herdr_drive.redact(scr)}", self.approve_cmd(name, kind, role))
             reason, hint = data.get("reason") or "unknown", data.get("hint", "")
             since = self._screen_seen(name, scr)
             if reason in HUMAN_SCREEN_REASONS or since >= UNRECOGNISED_GRACE_S:
@@ -811,19 +901,6 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
-
-    def _approval_screen_changed(self, name, pending_screen):
-        try:
-            pane = approvals._pane_of(self._approval_herdr, name, self.box, self.n, self.ws)
-            if pane:
-                for _ in range(APPROVAL_RECHECKS):
-                    time.sleep(1)
-                    screen = approvals._read_screen(self._approval_herdr, pane)
-                    if screen.strip() and screen_key(herdr_drive.redact(screen)) != pending_screen:
-                        return True
-        except (OSError, ValueError, RuntimeError):
-            return False
-        return False
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -949,6 +1026,7 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+- 回報 stalled 時以 reason_code 標記本次停止原因（{'、'.join(STOP_CODES)}），未分類用 stalled。
 - 暫存檔與拋棄式 repo 都放在 {Path(box) / 'tmp' / str(self.n) / (name or self.builder_name())}，整組關閉時自動清理。工作樹內未追蹤的檔案用 python3 -I {shlex.quote(os.path.join(HERE, 'move_temp.py'))} <檔案> 移入。
 - 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
 - 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
@@ -1792,6 +1870,13 @@ class Runner:
         while True:
             try:
                 return operation(*args)
+            except (GitHubWaiting, lead_io.TemporaryGhError) as exc:
+                retry = getattr(self.io, "wait_for_github", None)
+                if not retry:
+                    raise
+                wait = exc if isinstance(exc, GitHubWaiting) else GitHubWaiting("running", str(exc))
+                if "final_lock" not in self.ctx or not retry(wait.detail):
+                    raise wait
             except Waiting as wait:
                 if wait.reason != "running" or "final_lock" not in self.ctx:
                     raise
@@ -1939,11 +2024,14 @@ class Runner:
         if rc or branch.strip() != self.branch:
             return f"工作樹未切到 {self.branch}，無法快轉"
         ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        operation = ("git", ("fetch", head, ref))
         rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
         if rc:
-            if lead_io.transient(out):
-                raise Waiting("running", f"等待重新取得 PR head {head}")
+            if lead_io.transient(lead_io.GhError(out)):
+                self.io.failed_operation = operation
+                raise GitHubWaiting("running", f"等待重新取得 PR head {head}")
             return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
+        self.io.github_waits.pop(operation, None)
         if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
             return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
         if self.sh(git + ["merge", "--ff-only", head])[0]:
@@ -1969,7 +2057,7 @@ class Runner:
             if not self.no_behavior and not self.exempt():
                 text = self.issue_text(issue)
                 if not text and getattr(self.io, "stale", False):
-                    raise Waiting("running", "等待 GitHub 恢復以取得 issue 內文")
+                    raise GitHubWaiting("running", "等待 GitHub 恢復以取得 issue 內文")
                 blocked = self._complete_sections(issue, text, research)
                 if blocked:
                     return blocked
@@ -2027,7 +2115,7 @@ class Runner:
                 except lead_io.GhError as e:
                     if not lead_io.transient(e):
                         return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
-                    raise Waiting("running", f"等待重新讀取 PR：{e}") from e
+                    raise GitHubWaiting("running", f"等待重新讀取 PR：{e}") from e
                 if cap:
                     head = (binding or {}).get("head_sha")
                     if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
@@ -2050,7 +2138,7 @@ class Runner:
                     snap = self.snapshot(self.ctx["pr"])
                 except (RuntimeError, ValueError) as e:
                     if lead_io.transient(e):
-                        raise Waiting("running", f"等待 PR 快照：{e}") from e
+                        raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
                 if head and snap.get("head_sha") and snap["head_sha"] != head:
                     raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
@@ -2141,6 +2229,10 @@ class Runner:
                 if round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"],
                                                self.herdr_run, workspace=self.workspace):
                     self.finish_reviewers([s["axis"]])
+            except PolicyEscalation as exc:
+                blocked[s["name"]] = Waiting("policy", str(exc))
+                if poll_s:
+                    break
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -2167,8 +2259,11 @@ class Runner:
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
+        detail = "\n\n".join(w.detail for w in blocked)
+        if any(w.reason == "policy" for w in blocked):
+            raise PolicyEscalation(detail)
         cmds = [c for w in blocked for c in w.approve_cmds]
-        raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
+        raise Waiting("blocked", detail, cmds[0] if cmds else None, approve_cmds=cmds)
 
     def _suite_running(self, head):
         expected = [os.path.join(HERE, "full_suite.py"), "--pr", str(self.ctx["pr"]), "--head", head,
@@ -2184,9 +2279,9 @@ class Runner:
 
     def _suite_result(self, head, account):
         try:
-            rows = full_suite.statuses(self.io.gh, self.repo, head)
+            rows = lead_io.resume_call(self.io, full_suite.statuses, self.io.gh, self.repo, head)
         except Exception as e:
-            raise DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）") from e
+            lead_io.raise_converted(self.io, e, DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）"))
         return full_suite.latest(rows, head, account) or {}
 
     def release_final(self):
@@ -2327,7 +2422,7 @@ class Runner:
                 snap["statuses"] = full_suite.statuses(self.io.gh, self.repo, sha)
         except Exception as e:  # noqa: BLE001
             if lead_io.transient(e):
-                raise Waiting("running", f"等待 PR 快照：{e}") from e
+                raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
             detail = str(e) if isinstance(e, IncompleteSnapshot) else type(e).__name__
             return f"合併前讀取 PR #{pr} 快照失敗（{detail}），無法重檢交接留言或提交狀態，不合併"
         g = pr_gates.gate_handoff(snap, cfg)
@@ -2759,15 +2854,15 @@ class Runner:
         try:
             pr = self.current_pr(comments)
         except lead_io.MergeError as e:
-            raise lead_io.GhError(f"無法判定要放棄的對象：{e}")
+            raise lead_io.RequestError(f"無法判定要放棄的對象：{e}")
         if not pr:
             return None, ""
         n, state = pr["number"], pr.get("state")
         if state == "CLOSED":
             return n, (pr.get("headRefOid") or "")[:12]
         if state == "MERGED":
-            raise lead_io.GhError(f"PR #{n} 已合併，不能放棄；已合併的 issue 走一般收尾（重跑 lead_run 不帶 --abandon）")
-        raise lead_io.GhError(f"PR #{n} 還開著（{state}），不能放棄；請先由 admin 關閉該 PR，或讓它走合併")
+            raise lead_io.RequestError(f"PR #{n} 已合併，不能放棄；已合併的 issue 走一般收尾（重跑 lead_run 不帶 --abandon）")
+        raise lead_io.RequestError(f"PR #{n} 還開著（{state}），不能放棄；請先由 admin 關閉該 PR，或讓它走合併")
 
     def resume_state(self, issue):
         self.resume_decision()
@@ -2887,7 +2982,7 @@ class Runner:
 
     def _run_cleanup(self, phase, comment_out=None):
         if not self.ctx["pr"] and not self.closed_unmerged:
-            raise lead_io.GhError("沒有 PR 編號，無法清理")
+            raise lead_io.RequestError("沒有 PR 編號，無法清理")
         os.makedirs(self.box, exist_ok=True)
         argv = lead_io.cleanup_argv(self.n, self.ctx["pr"] or 0, self.repo, self.acct["lead"], self.ws, self.branch,
                                     self.prune, HERE, box=self.box, comment_out=comment_out,
@@ -2909,10 +3004,10 @@ class Runner:
             except ValueError:
                 info = {}
             if info.get("allowed") is False:
-                raise lead_io.GhError(f"整組關閉被安全條件拒絕，沒有關閉任何 agent：{info.get('reason', '')}"[:300])
+                raise lead_io.RequestError(f"整組關閉被安全條件拒絕，沒有關閉任何 agent：{info.get('reason', '')}"[:300])
             residual = info.get("residual")
             detail = "、".join(residual) if residual else msg[:200]
-        raise lead_io.GhError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
+        raise lead_io.RequestError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
 
     def cleanup(self, issue):
         tmp = herdr_drive.tmp_dir(self.box)
@@ -2925,7 +3020,7 @@ class Runner:
             if text:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
-                raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             try:
                 ws = getattr(self, "ws", None)
                 if ws is None and Path(self.box).name == ".box":
@@ -2935,7 +3030,7 @@ class Runner:
                     if folder.exists():
                         shutil.rmtree(folder)
             except (OSError, RuntimeError, ValueError) as error:
-                raise lead_io.GhError(f"暫存目錄清理失敗：{error}") from error
+                raise lead_io.RequestError(f"暫存目錄清理失敗：{error}") from error
             if os.path.exists(self._agents_result()):
                 os.remove(self._agents_result())
         finally:
@@ -3083,6 +3178,7 @@ def main(argv=None, run=None, home=None):
     ap.add_argument("--config", required=True)
     ap.add_argument("--issue", type=int, required=True)
     ap.add_argument("--slug", required=True)
+    ap.add_argument("--test-host")
     ap.add_argument("--ws", type=os.path.expanduser, required=True, help="<name>_ws 目錄")
     ap.add_argument("--cwd", required=True, help="agent 的工作目錄（reviewer、tester 使用）")
     ap.add_argument("--branch-type", default="feat", choices=BRANCH_TYPES)
@@ -3223,48 +3319,121 @@ def main(argv=None, run=None, home=None):
             out["decided_by"] = a.decided_by
         print(json.dumps(out, ensure_ascii=False))
         return 0
-    runner.bind(io)
+    os.makedirs(box, exist_ok=True)
+    with open(Path(box) / f"lead-{a.issue}.lock", "a") as lock:
+        for attempt in range(3):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if attempt == 2:
+                    print(json.dumps({"status": "waiting", "reason": "running"}))
+                    return 4
+                time.sleep(0.05)
+        return run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
+
+
+def startup_records(io, a, resolved, lint_since, skip_reason):
     err = apply_ignores(io, a.issue, a.ignore_pr)
     if err:
-        print(json.dumps({"error": f"--ignore-pr 被拒絕：{err}"}, ensure_ascii=False))
-        return 1
-    if lint_warning:
-        print("警告：" + lint_warning, file=sys.stderr)
+        return f"--ignore-pr 被拒絕：{err}"
     err = apply_same_vendor_warning(io, a.issue, resolved)
     if err:
-        print(json.dumps({"error": f"同廠牌警告留言失敗：{err}"}, ensure_ascii=False))
-        return 1
+        return f"同廠牌警告留言失敗：{err}"
     err = apply_lint_exempt(io, a.issue, lint_since)
     if err:
-        print(json.dumps({"error": f"既有 issue 豁免記錄留言失敗：{err}"}, ensure_ascii=False))
-        return 1
+        return f"既有 issue 豁免記錄留言失敗：{err}"
     if skip_reason is not None:
         err = apply_skip_issue_lint(io, a.issue, skip_reason)
         if err:
-            print(json.dumps({"error": f"--skip-issue-lint 留言失敗：{err}"}, ensure_ascii=False))
-            return 1
+            return f"--skip-issue-lint 留言失敗：{err}"
     if a.decision is not None:
         err = apply_decision(io, a.issue, a.decision, by=a.decided_by)
         if err:
-            print(json.dumps({"error": f"--decision 記錄失敗：{err}"}, ensure_ascii=False))
-            return 1
-    if a.abandon is not None:
-        return run_abandon(runner, io, a, box)
+            return f"--decision 記錄失敗：{err}"
+
+
+def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo):
+    runner.test_host = a.test_host
+    runner.autonomous = True
+    runner.bind(io)
+    if lint_warning:
+        print("警告：" + lint_warning, file=sys.stderr)
+
+    def wait_for_github(detail):
+        waited = max(io.github_waits.values(), default=0)
+        remaining = lead_io.RATE_LIMIT_TIMEOUT - waited
+        if remaining <= 0:
+            return False
+        delay = min(60, remaining)
+        print(f"{herdr_drive.redact(detail)}，{delay} 秒後重試", file=sys.stderr, flush=True)
+        time.sleep(delay)
+        io.github_waits.setdefault(io.failed_operation, 0)
+        for operation in io.github_waits:
+            io.github_waits[operation] += delay
+        io.invalidate_issue(a.issue)
+        io.stale = False
+        return True
+
+    io.wait_for_github = wait_for_github
+    starting = True
     try:
-        res = lead.run_issue_safe(a.issue, io, a.max_failures, passthrough=(Waiting, name_conflicts.Conflict))
+        while True:
+            io.failed_operation = None
+            try:
+                if starting:
+                    io.require_delivery = True
+                    try:
+                        err = startup_records(io, a, resolved, lint_since, skip_reason)
+                        if not err and hasattr(io, "_pending_comments") and any(io._pending_comments(a.issue)):
+                            io.flush()
+                    except lead_io.TemporaryGhError as exc:
+                        raise GitHubWaiting("running", str(exc)) from exc
+                    except lead_io.GhError as exc:
+                        err = str(exc)
+                    finally:
+                        io.require_delivery = False
+                    if err:
+                        if io.failed_operation:
+                            raise GitHubWaiting("running", err)
+                        print(json.dumps({"error": err}, ensure_ascii=False))
+                        return 1
+                    starting = False
+                    if a.abandon is not None:
+                        return run_abandon(runner, io, a, box)
+                res = lead.run_issue_safe(a.issue, io, a.max_failures,
+                                          passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation))
+                if res["status"] != "waiting":
+                    break
+                detail = res["detail"]
+            except GitHubWaiting as wait:
+                detail = wait.detail
+            except Waiting as wait:
+                if wait.reason != "running":
+                    raise
+                print(wait.detail, file=sys.stderr, flush=True)
+                time.sleep(2)
+                continue
+            if not wait_for_github(detail):
+                reason = f"GitHub 連續失敗，已等待 {lead_io.RATE_LIMIT_TIMEOUT} 秒：{herdr_drive.redact(detail)}"
+                res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": reason})
+                emit_result({**res, "detail": reason})
+                return 3
+    except PolicyEscalation as exc:
+        res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
                              url=f"https://github.com/{repo}/issues/{a.issue}")
         emit_result({**res, "error": str(exc)})
         return name_conflicts.EXIT
     except Waiting as w:
-        out = {"status": "waiting", "reason": w.reason, "detail": w.detail}
-        if w.approve_cmd:
-            out["approve_cmd"] = w.approve_cmd
-        if w.approve_cmds:
-            out["approve_cmds"] = w.approve_cmds
-        print(json.dumps(out, ensure_ascii=False))
-        return 4
+        res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": w.detail})
+    if runner.expired_prompts and not res.get("incomplete"):
+        pending = round_restart.read_state(box, a.issue).get("prompt_waits", {})
+        for name in runner.expired_prompts:
+            if name in pending:
+                pending[name]["waited"] = 0
+        round_restart.update_state(box, a.issue, prompt_waits=pending)
     emit_result(res)
     return exit_code(res["status"])
 
