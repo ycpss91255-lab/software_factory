@@ -47,6 +47,17 @@ class TeamSectionsTest(unittest.TestCase):
                 if title == "驗收標準":
                     self.assertIn("- ", message)
 
+    def test_unlisted_problem_stops_before_research(self):
+        cases = (
+            ("內容空白", GOOD_ISSUE.replace("新增 demo", ""), "「內容」"),
+            ("任務目標空白", GOOD_ISSUE.replace("做 demo", ""), "「任務目標」"),
+            ("內容只改測試", GOOD_ISSUE.replace("新增 demo", "修改 tests/test_demo.py"), "使用者核准"),
+            ("只缺 Test seams 可補", GOOD_ISSUE.replace(SEAM, "").replace("新增 demo", "") + ROOT + EXAMPLE, "「內容」"),
+        )
+        for name, body, hint in cases:
+            with self.subTest(name=name):
+                self.assert_supplement_stopped(body, hint)
+
     def test_criteria_line_whitelist(self):
         cases = (
             "- A\n<!--\n- hidden --> extra", "- A `<!--`\n- middle\n- B `-->`",
