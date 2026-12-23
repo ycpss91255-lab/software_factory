@@ -191,6 +191,12 @@ class BaseReturnRoundsTest(unittest.TestCase):
         reviews, count, merged = self.run_lead((first, invalid, FINAL_PASS), behind=(2, 1, 0), rewrite=FINAL_PASS)
         self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
 
+    def test_one_fix_with_two_reasons_requires_rewrite(self):
+        first = returned(ISSUE_825, reasons=["behind_base"])
+        invalid = returned(ISSUE_774, reasons=["behind_base", "defect"])
+        reviews, count, merged = self.run_lead((first, invalid, FINAL_PASS), behind=(2, 1, 0), rewrite=FINAL_PASS)
+        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
     def test_still_mismatched_after_rewrite_retains_each_repeated_defect(self):
         fixes = [ISSUE_774, "缺少測試", BUG]
         invalid = returned(*fixes, reasons=["behind_base", "defect"])
