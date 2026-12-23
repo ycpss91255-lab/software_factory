@@ -177,6 +177,7 @@ class DriveFailed(RuntimeError):
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
+MAX_CONSECUTIVE_APPROVALS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
 
@@ -667,10 +668,13 @@ class Runner:
         previous = saved.get("prompt")
         previous_action = saved.get("action")
         waited = saved.get("waited", 0)
+        pending_screen = saved.get("screen")
+        consecutive = saved.get("consecutive", 0)
         agent = saved.get("agent")
 
-        def save_wait(identity, action, seconds):
-            pending[name] = dict(task=digest, agent=agent, prompt=identity, action=action, waited=seconds)
+        def save_wait(identity, action, seconds, screen, count):
+            pending[name] = dict(task=digest, agent=agent, prompt=identity, action=action, waited=seconds,
+                                 screen=screen, consecutive=count)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
 
         while True:
@@ -681,6 +685,7 @@ class Runner:
                 current = self._prompt_agent(name)
                 if current and agent and current != agent:
                     previous, previous_action, waited = None, None, 0
+                    pending_screen, consecutive = None, 0
                     pending.pop(name, None)
                     round_restart.update_state(self.box, self.n, prompt_waits=pending)
                 agent = current or agent
@@ -691,18 +696,23 @@ class Runner:
                                     or (prompt and prompt["type"] == "trust")):
                 raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
             if prompt is None:
+                pending_screen = None
                 code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
-            elif prompt_id == previous:
+            elif prompt_id == previous and (previous_action == "rejected" or screen_key(scr) == pending_screen):
                 code = "approval_stuck" if previous_action == "approved" else "denied_stuck"
+            elif prompt_id == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
+                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{herdr_drive.redact(scr)}")
             elif kind not in approvals.APPROVE_KEY:
                 code = "unsupported_prompt"
             else:
                 ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+                count = consecutive + 1 if prompt_id == previous else 1
+                current_screen = screen_key(scr)
                 try:
                     result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
                                               name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
                                               resolve=self.autonomous,
-                                              before_send=lambda action: save_wait(prompt_id, action, 0))
+                                              before_send=lambda action: save_wait(prompt_id, action, 0, current_screen, count))
                 except (OSError, ValueError, RuntimeError):
                     code = "approval_error"
                 else:
@@ -710,14 +720,16 @@ class Runner:
                         raise PolicyEscalation(f"{name}：$ {result['target']}（{result['basis']}）")
                     if result["action"] in ("approved", "rejected"):
                         previous, previous_action, waited = prompt_id, result["action"], 0
+                        pending_screen, consecutive = current_screen, count
                         continue
                     code = "prompt_changed"
             if not self.autonomous:
                 break
             if code in ("unknown", "approval_stuck", "denied_stuck", "prompt_changed") and waited < UNRECOGNISED_GRACE_S:
-                time.sleep(1)
-                waited += 1
-                save_wait(previous, previous_action, waited)
+                delay = min(1, UNRECOGNISED_GRACE_S - waited)
+                time.sleep(delay)
+                waited += delay
+                save_wait(previous, previous_action, waited, pending_screen, consecutive)
                 continue
             cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
             if code != "unknown" and self._judgment(name, cause, category=code):
