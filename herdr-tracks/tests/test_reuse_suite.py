@@ -113,8 +113,8 @@ class ReuseSuiteTest(unittest.TestCase):
                 record()
 
         def record():
-            failed = head == HEAD_A and any(
-                (item["issue"] if isinstance(item, dict) else item) == FAILURE for item in fixes)
+            issues = [item["issue"] if isinstance(item, dict) else item for item in fixes]
+            failed = head == HEAD_A and issues == [FAILURE]
             rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
                               state="failure" if failed else "success",
                               description=f"test --all (exit {int(failed)}) tests=1")

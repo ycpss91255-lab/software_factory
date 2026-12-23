@@ -42,7 +42,7 @@ class StaleMergeTest(Repo):
         self.runner.sh = self.shell
         self.runner.bind(self.io)
 
-    def shell(self, argv, timeout=None):
+    def shell(self, argv, timeout=None, cwd=None):
         if argv[0] != "git" and not any(str(a).endswith("merge_base.py") for a in argv):
             return 0, ""
         done = subprocess.run(argv, cwd=self.wt, env=self.environ, capture_output=True, text=True, timeout=timeout)

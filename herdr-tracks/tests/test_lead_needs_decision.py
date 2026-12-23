@@ -8,6 +8,7 @@ from test_cap_decision import BUILDER
 from test_lead_run import GOOD_BUILD, PASS_CHECKS, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
 from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+from test_review_handoff_gate import GOOD, cmt
 from test_review_writer_rounds import SHA, problem
 from test_two_stage_review import FINAL_PASS, TWO
 
@@ -26,7 +27,7 @@ class NeedsDecisionTest(unittest.TestCase):
     def run_lead(self, *reviews, resolved=CHAIN, builds=(GOOD_BUILD,), finals=(), writers=(WROTE,)):
         self.io = BehindIO()
         self.io.conflicts = 0
-        self.io.snap = dict(SNAP, commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
+        self.io.snap = dict(SNAP, comments=[], commits=[dict(sha=SHA, subject="docs(x): 說明（#7）", body="",
                                                 author_email="bld@users.noreply.github.com",
                                                 files=[dict(path="docs/a.md", additions=1, deletions=0)])])
         self.drive = chain_drive([ok(b) for b in builds])
@@ -43,6 +44,11 @@ class NeedsDecisionTest(unittest.TestCase):
                 self.schemas[name] = json.load(f)
             if name == BUILDER:
                 self.io.head = next(heads) * 40
+            if "review-final" in name:
+                comments = self.io.snap["comments"]
+                task = f"final-r{len(comments) + 1}"
+                comments.append(cmt(dict(GOOD, head_sha=self.io.head, task_hash=task),
+                                    author="fin-acct", prose=f"## {task} 最後把關"))
             return response
 
         runner, _, _ = make(_paths.tmpdir(), drive=dispatch, io=self.io, resolved=resolved,
