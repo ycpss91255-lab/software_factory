@@ -367,7 +367,34 @@ def _remerge_snapshot(worktree, sha):
 
 
 class IncompleteSnapshot(RuntimeError):
-    pass
+    def __init__(self, key, head, read, total, reason):
+        counts = "總數未知，差額未知" if total is None else f"總數 {total}，差額 {abs(total - read)}"
+        super().__init__(f"{key} 版本 {head}，已讀 {read}，{counts}：{reason}")
+
+
+def _commit_detail(io, repo, sha):
+    url = f"repos/{repo}/commits/{sha}"
+    files = []
+    page_size = 300
+    while True:
+        try:
+            page = json.loads(io.gh("api", url))
+            batch = page["files"]
+            if not isinstance(batch, list):
+                raise TypeError
+        except (lead_io.GhError, ValueError, KeyError, TypeError) as exc:
+            if lead_io.transient(exc):
+                raise
+            raise IncompleteSnapshot("commit files", sha, len(files), None, "分頁失敗") from exc
+        if not files:
+            detail = page
+        files.extend(batch)
+        if len(files) >= 3000:
+            raise IncompleteSnapshot("commit files", sha, len(files), None, "達到 3000 筆上限，無法確認完整")
+        if len(batch) < page_size:
+            return {**detail, "files": files}
+        page_size = 100
+        url = f"repos/{repo}/commits/{sha}?per_page=100&page={len(files) // 100 + 1}"
 
 
 def _pull_rows(io, repo, pr, head, key, fields):
@@ -386,28 +413,30 @@ def _pull_rows(io, repo, pr, head, key, fields):
     cursor = total = None
     while True:
         args = ("-f", f"after={cursor}") if cursor else ()
-        response = json.loads(io.gh("api", "graphql", "-f", "query=" + query,
-                                    "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr}", *args))
         try:
+            response = json.loads(io.gh("api", "graphql", "-f", "query=" + query,
+                                        "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr}", *args))
             pull = response["data"]["repository"]["pullRequest"]
-            if response.get("errors") or pull["headRefOid"] != head:
-                raise RuntimeError(f"{key} 分頁失敗或 head 改變")
             page = pull[key]
             if total is None:
                 total = page["totalCount"]
+            if response.get("errors") or pull["headRefOid"] != head:
+                raise IncompleteSnapshot(key, head, len(rows), total, "分頁失敗或 head 改變")
             if page["totalCount"] != total:
-                raise RuntimeError(f"{key} 總數從 {total} 變為 {page['totalCount']}")
+                raise IncompleteSnapshot(key, head, len(rows), total, f"總數變為 {page['totalCount']}")
             rows.extend(page["nodes"])
             if not page["pageInfo"]["hasNextPage"]:
                 break
             cursor = page["pageInfo"]["endCursor"]
             if not cursor or cursor in seen:
-                raise IncompleteSnapshot(f"{key} 分頁中斷，已讀 {len(rows)}/{total}，缺 {total - len(rows)} 筆")
+                raise IncompleteSnapshot(key, head, len(rows), total, "分頁中斷")
             seen.add(cursor)
-        except (KeyError, TypeError) as exc:
-            raise RuntimeError(f"{key} 分頁資料不完整") from exc
+        except (lead_io.GhError, KeyError, TypeError, ValueError) as exc:
+            if lead_io.transient(exc):
+                raise
+            raise IncompleteSnapshot(key, head, len(rows), total, "分頁失敗") from exc
     if len(rows) != total:
-        raise IncompleteSnapshot(f"{key} 已讀 {len(rows)}/{total}，差 {abs(total - len(rows))} 筆")
+        raise IncompleteSnapshot(key, head, len(rows), total, "筆數不符")
     return rows
 
 
@@ -419,14 +448,14 @@ def fetch_snapshot(io, repo, pr, worktree=None):
         raise RuntimeError("缺少 PR headRefOid")
     entries = _pull_rows(io, repo, pr, head, "commits", "commit { oid }")
     if not entries or entries[-1]["commit"]["oid"] != head:
-        raise RuntimeError("末筆提交與 PR headRefOid 不符")
+        raise IncompleteSnapshot("commits", head, len(entries), len(entries), "末筆提交與 PR headRefOid 不符")
     info["files"] = _pull_rows(io, repo, pr, head, "files", "path additions deletions")
     info["comments"] = _pull_rows(io, repo, pr, head, "comments", "createdAt body author { login }")
     info["reviews"] = _pull_rows(io, repo, pr, head, "reviews", "submittedAt body author { login }")
     commits = []
     for entry in entries:
         c = entry["commit"]
-        detail = json.loads(io.gh("api", f"repos/{repo}/commits/{c['oid']}"))
+        detail = _commit_detail(io, repo, c["oid"])
         msg = ((detail.get("commit") or {}).get("message") or "")
         if not msg.strip():
             raise RuntimeError(f"取不到 commit {c['oid']} 的完整訊息（repos/{repo}/commits 回應沒有 commit.message），不使用被截斷的 messageHeadline")
@@ -453,7 +482,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
             except lead_io.GhError:
                 continue
     if json.loads(io.gh(*view, "headRefOid")).get("headRefOid") != head:
-        raise RuntimeError("讀取 PR 期間 headRefOid 改變")
+        raise IncompleteSnapshot("commits", head, len(entries), len(entries), "讀取 PR 期間 headRefOid 改變")
     return {"number": pr, "head_sha": head, "statuses": [],
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
             "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
