@@ -62,6 +62,11 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(f"git {verb} --output{separator}/w/ws/.herdr-tracks/x", DENY, role=role)
                 self.check(f"git {verb} --output{separator}/w/ws/.box/x", ALLOW, role=role)
 
+    def test_wildcard_hint(self):
+        self.check("git diff --outp*/w/ws/other", DENY,
+                   hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
+        self.check('git diff HEAD -- "*.py"', ALLOW)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
