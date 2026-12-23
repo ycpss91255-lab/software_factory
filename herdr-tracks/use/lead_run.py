@@ -1522,7 +1522,7 @@ class Runner:
                     if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
         self._builder(f"核對依據 PR HEAD {head}。" + feedback)
 
-    def _builder(self, feedback=None, *, task=None):
+    def _builder(self, feedback=None, *, task=None, sync=None):
         self.ensure_worktree()
         state = round_restart.read_state(self.box, self.n)
         saved = state.get("writer_backup")
@@ -1535,10 +1535,21 @@ class Runner:
             if probe.returncode == 1:
                 round_restart.update_state(self.box, self.n, remove=("pending_red",))
                 pending = None
+
+        def dispatch(request, saved_task=None):
+            if saved_task is None:
+                found = self.owner_decisions()
+                saved_task = self.build_task(request, found=found)
+                if sync is not None:
+                    sync.update(task=saved_task, feedback=request, decision=round_restart.decision_key(found),
+                                writer_cycle=self.ctx.get("writer_cycle", 1), blocked=False)
+                    round_restart.update_state(self.box, self.n, pending_sync=sync)
+            return self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                              saved_task, BUILD_SCHEMA)
+
         files = pending["files"] if pending else None
         if files is None:
-            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                           task or self.build_task(feedback), BUILD_SCHEMA)
+            r = dispatch(feedback, task)
             if r["status"] == "red_conflict" and self.writes_red():
                 files = r["blockers"]
         if files is not None:
@@ -1546,10 +1557,9 @@ class Runner:
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
-            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                           self.build_task(resume), BUILD_SCHEMA)
+            r = dispatch(resume)
         if r["status"] == "tests_wrong" and self.writes_red():
-            self._tests_wrong(r, feedback)
+            self._tests_wrong(r, sync["feedback"] if sync else feedback, sync)
             return
         if r["status"] != "done":
             ids = self.ctx.get("decision_ids") or []
@@ -1593,7 +1603,7 @@ class Runner:
         except Exception:  # noqa: BLE001
             return False
 
-    def _tests_wrong(self, r, feedback):
+    def _tests_wrong(self, r, feedback, sync=None):
         cycle = self.ctx.get("writer_cycle", 1)
         why = "；".join(r["blockers"]) or r["summary"] or "未說明"
         state = round_restart.read_state(self.box, self.n)
@@ -1601,7 +1611,7 @@ class Runner:
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
         if strikes == 2 and state.get("strengthened_cycle") != cycle and self._verified_strengthening():
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
-            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
+            self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
         if strikes >= 2:
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
@@ -1616,7 +1626,7 @@ class Runner:
         round_restart.update_state(self.box, self.n, writer_cycle=cycle + 1, writer_feedback=why)
         self._writers(cycle + 1, why)
         if not self.ctx["blocker"]:
-            self._builder(feedback)
+            self._builder(feedback, sync=sync)
 
     def lint_applies(self):
         return not self.exempt() and not self.skip_issue_lint
@@ -2791,6 +2801,7 @@ class Runner:
         if not sync:
             found = self.owner_decisions()
             sync = dict(pr=self.ctx["pr"], head=self.ctx.get("head"), feedback=feedback,
+                        writer_cycle=self.ctx.get("writer_cycle", 1),
                         decision=round_restart.decision_key(found),
                         task=self.build_task(feedback, new_sync=True, found=found))
             round_restart.update_state(self.box, self.n, pending_sync=sync, sync_rounds=self.sync_rounds() + 1)
@@ -2801,13 +2812,26 @@ class Runner:
                 self._hold(f"驅動 builder 失敗：{e}", "coordinator_decision")
 
     def _run_sync(self, sync):
-        if sync.get("blocked"):
+        task = sync["task"]
+        if self.writes_red():
+            self.reopen_writers()
+            self.restore_writers()
+            cycle = self.ctx["writer_cycle"]
+            if cycle > sync.get("writer_cycle", 1):
+                if not self.ctx.get("tests_written"):
+                    self.ensure_worktree()
+                    self._writers(cycle, self.writer_feedback())
+                    if self.ctx["blocker"]:
+                        return
+                task = None
+        if task and sync.get("blocked"):
             found = self.owner_decisions()
             key = round_restart.decision_key(found)
             if key and key != sync.get("decision"):
-                sync.update(task=self.build_task(sync["feedback"], found=found), decision=key, blocked=False)
+                task = self.build_task(sync["feedback"], found=found)
+                sync.update(task=task, decision=key, blocked=False)
                 round_restart.update_state(self.box, self.n, pending_sync=sync)
-        self._builder(sync["feedback"], task=sync["task"])
+        self._builder(sync["feedback"], task=task, sync=sync)
         blocked = bool(self.ctx["blocker"])
         round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=blocked, reported=not blocked))
 
