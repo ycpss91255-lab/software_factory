@@ -82,6 +82,15 @@ class StandaloneConflictCheck(DispatchCase):
         rc = name_conflicts.main(["--ws", self.ws, "--issue", "708", "--round", "11"])
         return rc, self.err.getvalue().strip().splitlines()[-1]
 
+    def test_slot_registered_only_by_another_issue_is_foreign(self):
+        label = "sf-i708-tester-r11"
+        self.assertIsNone(team_layout.load_table(str(Path(self.ws, ".box")), 708)[0])
+        rc = self.check_empty_slot(708, 11, label, table_issue=709)
+        self.assertEqual(rc, 8, self.err.getvalue())
+        self.assertIn(f"{label} @ w7 (p3)", self.err.getvalue())
+        rc, report = self.check_slots({"tester": "p3"}, {"p3": label})
+        self.assertEqual(rc, 0, report)
+
     def test_tester_round_label_on_writer_slot_is_foreign(self):
         slots = {"tester": "p3", "tester#2": "p4"}
         label = "sf-i708-tester-r11"
