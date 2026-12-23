@@ -199,6 +199,17 @@ class RealGhWatch(unittest.TestCase):
         self.assertNotRegex(out, STALE)
         self.assert_not_read(8, 9)
 
+    def test_rate_limit_does_not_delay_stuck_detection(self):
+        self.track(7)
+        self.poll()
+        self.remote.update(fail=".", error="gh: API rate limit exceeded for user ID 1. (HTTP 403)")
+        waits = []
+        with patch("time.sleep", waits.append):
+            out = self.poll(3700)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertLessEqual(sum(waits), 30)
+        self.assertRegex(out, STALE)
+
     def test_equal_timestamp_across_rounds_is_reported(self):
         self.track(7, 8, 10)
         self.track(9, stamp=OLDER)
