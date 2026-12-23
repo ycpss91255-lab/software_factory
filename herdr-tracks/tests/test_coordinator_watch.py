@@ -119,6 +119,22 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.poll(3702), f"#7 需 coordinator 決定 {newer}")
         self.assertEqual(self.poll(3703), "")
 
+    def test_single_issue_watch_reports_each_new_escalation_once(self):
+        def watch(now, url):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = coordinator.main(["watch", "--issue", "7", "--state", self.state, "--ws", self.ws],
+                                      run=self.herdr, now=now, git=FakeGit(),
+                                      forge=lambda n: {"kind": "needs-coordinator", "handoff_url": url})
+            self.assertEqual(rc, 0, out.getvalue())
+            return [line for line in out.getvalue().splitlines() if line.startswith("#")]
+
+        base = "https://example.invalid/o/r/issues/7#issuecomment-"
+        self.assertEqual(watch(100, base + "13"), [f"#7 需 coordinator 決定 {base}13"])
+        self.assertEqual(watch(101, base + "13"), [])
+        self.assertEqual(watch(102, base + "14"), [f"#7 需 coordinator 決定 {base}14"])
+        self.assertEqual(watch(103, base + "14"), [])
+
     def test_new_lead_session_message_reported_once(self):
         snapshot = {"state": "OPEN", "labels": [], "comments": []}
         forge = forge_state.GitHubForge("o/r", lambda *args: json.dumps(snapshot), ["lead"])
