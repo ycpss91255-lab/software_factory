@@ -28,6 +28,13 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_research_task_forbids_nested_headings(self):
+        _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
+        task = next(items[0] for name, items in drive.tasks.items() if "research" in name)
+        instructions = task.split("【issue 內文】")[0]
+        self.assertRegex(instructions, r"(?m)^(?=.*(?:不得|禁止|不可|不要|不能|勿|避免))"
+                                       r"(?=.*(?<!#)##(?!#))(?=.*###)(?=.*標題).+$")
+
     def test_unfillable_sections_require_coordinator(self):
         cases = ((GOOD_ISSUE.replace("## 內容\n新增 demo", "") + ROOT + EXAMPLE, "", 0),
                  (GOOD_ISSUE + ROOT, "## 最小範例\n只有描述", 1))
