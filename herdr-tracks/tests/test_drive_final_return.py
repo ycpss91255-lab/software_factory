@@ -14,7 +14,7 @@ import lead_run
 
 
 class FinalReturnTest(unittest.TestCase):
-    def drive(self, fixes, reasons, rewritten_reasons=None):
+    def drive(self, fixes, reasons, rewritten_reasons=None, restart=False):
         box = Path(_paths.tmpdir())
         task, schema = box / "task.md", box / "schema.json"
         task.write_text("最後把關", encoding="utf-8")
@@ -37,9 +37,14 @@ class FinalReturnTest(unittest.TestCase):
                 active = True
             if args[0] == "pane":
                 return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
+            if args[:2] == ("agent", "wait") and not active:
+                return subprocess.CompletedProcess(command, 1, "", "timeout")
             if args[:2] == ("agent", "prompt"):
                 message = next(arg for arg in args if ".result.json" in arg)
                 prompts.append(message)
+                if restart and len(prompts) == 2:
+                    active = False
+                    return subprocess.CompletedProcess(command, 0, '{"result": {}}', "")
                 path = Path(re.search(r"\S+\.result\.json", message)[0])
                 result = dict(verdict="fixes", summary="缺少驗收證據", fixes=fixes, return_reasons=reasons)
                 if len(prompts) > 1 and rewritten_reasons is not None:
@@ -50,11 +55,25 @@ class FinalReturnTest(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), mock.patch.object(subprocess, "run", side_effect=herdr), \
-                mock.patch.object(herdr_drive.time, "sleep"), redirect_stdout(out), \
-                self.assertRaises(SystemExit) as exit_info:
-            herdr_drive.main()
+                mock.patch.object(herdr_drive.time, "sleep"), redirect_stdout(out):
+            if restart:
+                with self.assertRaises(SystemExit) as pending:
+                    herdr_drive.main()
+                self.assertEqual(pending.exception.code, 5, out.getvalue())
+                out.seek(0)
+                out.truncate()
+            with self.assertRaises(SystemExit) as exit_info:
+                herdr_drive.main()
         self.assertEqual(exit_info.exception.code, 0, out.getvalue())
         return json.loads(out.getvalue())["result"], prompts
+
+    def test_restart_before_rewrite_resends_task(self):
+        result, prompts = self.drive(["落後", "測試失敗"], ["behind_base"],
+                                     rewritten_reasons=["behind_base", "full_suite"], restart=True)
+        self.assertIn("重寫", prompts[1])
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(prompts[2], prompts[0])
+        self.assertEqual(result["return_reasons"], ["behind_base", "full_suite"])
 
     def test_object_reason_requires_one_rewrite(self):
         result, prompts = self.drive(["缺少案例"], [{}], rewritten_reasons=["defect"])
