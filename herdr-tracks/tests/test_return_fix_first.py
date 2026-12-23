@@ -367,3 +367,13 @@ class ReviewAfterFollowupTest(unittest.TestCase):
         review = "".join(tasks.get("i7-claude-review-spec-r3", []))
         recorded = review.partition("【已記錄的決定")[2].partition("依決定審查：")[0]
         self.assertIn(AGAIN, recorded, f"派工 {list(tasks)}")
+
+    def test_handled_return_without_target_is_not_redispatched_after_reopened_review(self):
+        self.io.comment(7, decisions.coordinator_comment("return", "#898", SYNC, "2026-12-23"))
+        self.assertIn("i7-claude-review-spec-r2", list(self.finish_round(push=True)))
+        self.follow_up()
+        reopened = list(self.finish_round())
+        self.assertIn("i7-claude-review-spec-r3", reopened)
+        repeated = list(self.finish_round())
+        self.assertEqual([name for name in reopened + repeated if "test-writer" in name], [])
+        self.assertNotIn("i7-claude-review-spec-r4", repeated)
