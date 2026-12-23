@@ -1584,11 +1584,11 @@ class Runner:
         supplement = "\n\n".join(sections)
         remaining = errors(body_lint.with_supplements(text, [supplement]))
         if remaining:
-            return self._stop("補件仍缺資料：" + "；".join(remaining), "unrecoverable")
+            return self._stop("補件仍缺資料：" + "；".join(remaining), "coordinator_decision")
         self.io.comment(issue, supplement)
         remaining = errors(self.issue_text(issue))
         if remaining:
-            return self._stop("補件留言未通過檢查：" + "；".join(remaining), "unrecoverable")
+            return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
         return None
 
     def verify(self, issue):
