@@ -182,3 +182,19 @@ class RealGhWatch(unittest.TestCase):
         self.assertIn("#8 需要決定 " + url, out)
         self.assert_not_read(7, 9, 99)
         self.assert_incremental()
+
+    def test_failed_issue_read_is_stale_and_retried(self):
+        self.track(7, 8)
+        self.track(9, stamp=OLDER)
+        self.poll()
+        url = self.comment(7, NEW)
+        self.change(7, NEW, '"second"', labels=LABEL)
+        self.remote.update(fail=r"(issue view |issues/)7\b", error="gh: HTTP 502")
+        out = self.poll(130)
+        self.assertNotIn("#7 需要決定", out)
+        self.assertRegex(out, STALE)
+        del self.remote["fail"]
+        out = self.poll(160)
+        self.assertIn("#7 需要決定 " + url, out)
+        self.assertNotRegex(out, STALE)
+        self.assert_not_read(8, 9)
