@@ -978,7 +978,18 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "watch" and a.all:
         if not a.stuck:
             ap.error("watch --all 需要 --stuck")
-        return watch_all(a, run or _herdr_run, now, git, forge, readers)
+        import fcntl
+        a.state = str(Path(a.state).resolve())
+        with open(a.state + ".watch.lock", "a+", encoding="ascii") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.seek(0)
+                print(f"監看已在執行，PID {lock.read().strip()}")
+                return 1
+            lock.truncate(0)
+            print(os.getpid(), file=lock, flush=True)
+            return watch_all(a, run or _herdr_run, now, git, forge, readers)
     if a.cmd == "watch":
         import expand
         if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
