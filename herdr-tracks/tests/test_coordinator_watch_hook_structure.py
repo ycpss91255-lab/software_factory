@@ -69,6 +69,10 @@ class WatchStructureTest(unittest.TestCase):
         result = self.run_hook("for item in a b; do cat '$item'; done &")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_case_immediately_after_then_is_allowed(self):
+        result = self.run_hook("if true; then case a in a) echo 1;; esac; fi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_case_patterns_are_parsed_without_hiding_polls(self):
         for command in (
             "case a in a) echo 1;; esac",
