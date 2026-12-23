@@ -51,6 +51,14 @@ class TeamSectionsTest(unittest.TestCase):
                 body = GOOD_ISSUE.replace("- 上層：#1", related)
                 self.assert_supplement_stopped(body, r"- 上層")
 
+    def test_related_original_bytes(self):
+        related = "## 相關\n\n- 參考：#11  \n\n- 上層#42｜關聯:#9\n- 備註  \n\n"
+        body = GOOD_ISSUE.replace("## 相關\n- 上層：#1\n", related)
+        result, drive, io = verify(body, "", branch="feat")
+        expected = related.replace("上層#", "上層：#")
+        self.assertIn(expected.encode(), [row["body"].encode() for row in io.records])
+        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_checklist_keeps_spacing_after_marker(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
         result, drive, io = verify(body, "", branch="feat")
