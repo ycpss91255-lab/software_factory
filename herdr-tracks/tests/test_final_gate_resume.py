@@ -37,6 +37,21 @@ class ResumeTest(unittest.TestCase):
         self.assertFalse([e for e in forge.events if e != "compare"])
         self.assertNotEqual(code, 0, result)
 
+    def test_diverged_worktree_stops_and_keeps_local_commit(self):
+        ws = _paths.tmpdir()
+        forge = queue.GitForge(ws)
+        queue.git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                  "commit", "--allow-empty", "-m", "local")
+        local = queue.git(forge.wt, "rev-parse", "HEAD")
+        forge.advance()
+        try:
+            code, result = queue.execute(ws, forge)
+        except queue.lead_run.Waiting as wait:
+            code, result = 5, wait.reason
+        self.assertEqual(queue.git(forge.wt, "rev-parse", "HEAD"), local)
+        self.assertFalse([e for e in forge.events if e != "compare"])
+        self.assertNotEqual(code, 0, result)
+
     def test_repeated_final_fast_forwards_before_dispatch(self):
         ws = _paths.tmpdir()
         forge = CrashingForge(ws)
