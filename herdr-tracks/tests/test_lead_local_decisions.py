@@ -210,6 +210,24 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertEqual(sum(reason in task for task in self.drive.tasks[BUILDER]), 1)
         self.assertIn(reason, self.io.issue_comments(7)[-1])
 
+    def test_busy_label_cleared_at_resumed_builder_dispatch(self):
+        self.drive.on("review-standards", BUSY)
+        self.assert_escalated(self.run_issue())
+        self.drive.on("review-standards", ok(finding("standards")))
+        labels = []
+        dispatch = self.dispatch
+
+        def observe(argv):
+            if val(argv, "--name") == BUILDER:
+                labels.append(set(self.io.held))
+            return dispatch(argv)
+
+        self.dispatch = observe
+        self.assert_completed(self.run_issue("缺少空值檢查"))
+        self.assertTrue(labels)
+        for held in labels:
+            self.assertNotIn("needs-coordinator", held)
+
     def test_unconfirmed_label_suppresses_notification_even_with_comment_url(self):
         class LabelIO(BehindIO):
             def comment(self, issue, body):
