@@ -52,3 +52,20 @@ class AgentTempTest(unittest.TestCase):
         self.assertIn("probe_tmp.py", reason)
         subprocess.run(["git", "add", self.probe.name], cwd=self.tree, check=True)
         self.check_hook(command, "deny")
+
+    def test_agent_temp_boundary(self):
+        repo = self.temp / "scratch"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        other = self.temp.with_name("i7-claude-tester")
+        other.mkdir()
+        (other / "data").touch()
+        link = self.temp / "escape"
+        link.symlink_to(other, target_is_directory=True)
+        for command, decision in [
+            (f"rm -rf {repo}", "allow"),
+            (f"rm {link}/data", "deny"),
+            (f"rm -rf {other}", "deny"),
+            (f"rm -rf {repo} {self.probe}", "deny"),
+        ]:
+            with self.subTest(command=command):
+                self.check_hook(command, decision)
