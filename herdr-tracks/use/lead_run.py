@@ -1513,10 +1513,19 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
+    def _poll_while_locked(self, operation, *args):
+        while True:
+            try:
+                return operation(*args)
+            except Waiting as wait:
+                if wait.reason != "running" or "final_lock" not in self.ctx:
+                    raise
+                time.sleep(1)
+
     def verify(self, issue):
         while True:
             try:
-                result = self._verify(issue)
+                result = self._poll_while_locked(self._verify, issue)
                 if result.get("review") == "pass" and "final_lock" not in self.ctx:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
@@ -1716,6 +1725,9 @@ class Runner:
                 return [done[s["name"]] for s in steps]
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
+                if "final_lock" in self.ctx:
+                    left = ROUND_POLL_S
+                    continue
                 raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
@@ -1813,12 +1825,8 @@ class Runner:
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
             prompt = self.final_task(rnd, results, o, followup)
-            try:
-                r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
-            except Waiting as wait:
-                if wait.reason != "running" or "final_lock" not in self.ctx:
-                    raise
-                continue
+            r = self._poll_while_locked(self._step, step["name"], step["kind"], step["gh_user"],
+                                        step["role"], prompt, FINAL_SCHEMA)
             if self.R.get("full_suite_ci_check") or not head:
                 break
             row = self._suite_result(head, step["gh_user"])
@@ -1869,8 +1877,8 @@ class Runner:
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
                 return why
-        return self.handoff_problem((binding or {}).get("pr") or self.ctx.get("pr"),
-                                    (binding or {}).get("head_sha") or self.ctx.get("head"))
+        return self._poll_while_locked(self.handoff_problem, (binding or {}).get("pr") or self.ctx.get("pr"),
+                                       (binding or {}).get("head_sha") or self.ctx.get("head"))
 
     def handoff_problem(self, pr, head=None):
         if not pr:
