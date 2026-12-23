@@ -1,5 +1,4 @@
 import _paths
-from lead_run import UNRECOGNISED_GRACE_S
 from test_lead_restart import ScriptedCase
 from test_lead_stuck_prompt import StuckScreens
 from test_tester_approvals import RUN_SCREEN
@@ -14,4 +13,4 @@ class TimeoutTest(ScriptedCase):
         self.escalated(_paths.tmpdir())
         self.assertEqual(self.screen.keys, [])
         self.assertEqual(self.screen.events, ["lead"])
-        self.assertGreaterEqual(self.screen.launch_wait, UNRECOGNISED_GRACE_S)
+        self.assertGreaterEqual(self.screen.launch_wait, 90)

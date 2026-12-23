@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import _paths
-from lead_run import UNRECOGNISED_GRACE_S
 from test_lead_restart import ScriptedCase, ScriptedScreens
 
 
@@ -27,14 +26,14 @@ class StuckPromptTest(ScriptedCase):
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertEqual(rc, 0, result)
         self.assertTrue(self.screen.reviewed)
-        self.assertGreaterEqual(self.screen.launch_wait, UNRECOGNISED_GRACE_S)
+        self.assertGreaterEqual(self.screen.launch_wait, 90)
 
     def test_unchanged_approval_exhausts_grace_then_escalates_after_one_lead(self):
         self.screen = StuckScreens(solved=False)
         self.escalated(_paths.tmpdir())
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertEqual(self.screen.events, ["lead"])
-        self.assertGreaterEqual(self.screen.launch_wait, UNRECOGNISED_GRACE_S)
+        self.assertGreaterEqual(self.screen.launch_wait, 90)
 
     def test_brief_repeat_after_approval_needs_no_lead(self):
         self.screen = StuckScreens(solved=False)

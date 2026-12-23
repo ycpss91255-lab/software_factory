@@ -2,7 +2,6 @@ import json
 from unittest.mock import patch
 
 import _paths
-from lead_run import UNRECOGNISED_GRACE_S
 from test_lead_restart import ScriptedCase, ScriptedScreens
 
 
@@ -18,7 +17,7 @@ class UnknownReviewer(ScriptedScreens):
             self.now += 120
             if self.now > 120 * 200:
                 raise AssertionError("超過寬限仍持續輪詢")
-            if not self.recover or self.waited < UNRECOGNISED_GRACE_S - 1:
+            if not self.recover or self.waited < 89:
                 return 3, json.dumps(dict(status="blocked", reason="unknown", screen="..." if self.recover else f"...{self.now}"))
         return super().drive(argv)
 
@@ -32,12 +31,12 @@ class ReviewerGraceTest(ScriptedCase):
                 with patch("time.time", lambda: 1700000000 + self.screen.now):
                     if recover:
                         self.completed(tmp)
-                        self.assertLess(self.screen.waited, UNRECOGNISED_GRACE_S)
+                        self.assertLess(self.screen.waited, 90)
                     else:
                         rc, result = self.cli(tmp)
                         self.assertIn(rc, (2, 3), result)
                         self.assertFalse(self.screen.reviewed)
-                        self.assertGreaterEqual(self.screen.waited, UNRECOGNISED_GRACE_S)
-                        self.assertLessEqual(self.screen.waited, UNRECOGNISED_GRACE_S + 1)
+                        self.assertGreaterEqual(self.screen.waited, 90)
+                        self.assertLessEqual(self.screen.waited, 91)
                         self.assertIn("needs-coordinator", self.screen.labels)
                 self.assertEqual(self.screen.events, [])
