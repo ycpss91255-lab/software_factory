@@ -75,3 +75,10 @@ class ReleaseTest(unittest.TestCase):
         second = self.start(7)
         self.assertEqual(self.next_stage(second), "final")
         self.assertEqual(self.finish(second), ["suite-a", "final-a", "merge"])
+
+    def test_other_target_syncs_and_merges_while_first_holds_lock(self):
+        first = self.start(8)
+        self.assertEqual(self.next_stage(first), "final")
+        other = self.start(7, target="milestone/v1.2.0", behind=1)
+        self.assertEqual(self.next_stage(other), "final")
+        self.assertEqual(self.finish(other), ["sync", "suite-b", "final-b", "merge"])
