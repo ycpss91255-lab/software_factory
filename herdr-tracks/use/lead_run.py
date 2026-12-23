@@ -1854,6 +1854,13 @@ class Runner:
         while True:
             try:
                 return operation(*args)
+            except (GitHubWaiting, lead_io.TemporaryGhError) as exc:
+                retry = getattr(self.io, "wait_for_github", None)
+                if not retry:
+                    raise
+                wait = exc if isinstance(exc, GitHubWaiting) else GitHubWaiting("running", str(exc))
+                if "final_lock" not in self.ctx or not retry(wait.detail):
+                    raise wait
             except Waiting as wait:
                 if wait.reason != "running" or "final_lock" not in self.ctx:
                     raise
@@ -1999,11 +2006,14 @@ class Runner:
         if rc or branch.strip() != self.branch:
             return f"工作樹未切到 {self.branch}，無法快轉"
         ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        operation = ("git", ("fetch", head, ref))
         rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
         if rc:
             if lead_io.transient(lead_io.GhError(out)):
-                raise Waiting("running", f"等待重新取得 PR head {head}")
+                self.io.failed_operation = operation
+                raise GitHubWaiting("running", f"等待重新取得 PR head {head}")
             return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
+        self.io.github_waits.pop(operation, None)
         if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
             return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
         if self.sh(git + ["merge", "--ff-only", head])[0]:
