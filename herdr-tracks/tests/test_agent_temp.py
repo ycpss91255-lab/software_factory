@@ -92,3 +92,16 @@ class AgentTempTest(unittest.TestCase):
         self.assertNotEqual(move(tracked).returncode, 0)
         self.assertEqual(tracked.read_bytes(), b"keep")
         self.assertFalse((self.temp / tracked.name).exists())
+
+    def runner(self):
+        runner, _, _ = make(str(self.ws), ws=str(self.ws), box=str(self.box))
+        return runner
+
+    def test_task_names_private_directory(self):
+        runner = self.runner()
+        for name, task in [(NAME, runner.build_task()),
+                           ("i7-claude-review-spec", runner.review_task("spec", 12))]:
+            with self.subTest(name=name):
+                self.assertTrue(str(self.temp.with_name(name)) in task, "任務缺少自己的暫存目錄")
+                self.assertIn("暫存檔", task)
+                self.assertIn("拋棄式", task)
