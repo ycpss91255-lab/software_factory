@@ -2296,19 +2296,23 @@ class Runner:
             final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
             steps = [s for s in steps if s["axis"] != round_restart.FINAL]
             failure = self._prepare_review(snap, gates, rnd)
-            if not failure and not final and self.ctx.get("packet"):
-                failure = self._verify_suite(head, self.account_of("tester"), rnd)
             if failure:
                 return dict(gates_ok=False, review="return", feedback=failure)
-            tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
-            results = self._collect_round(steps, tasks, rnd)
-            o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                               need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
-            if final:
-                round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
-            if o["ok"] and final:
-                suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
-                o = self._final_review(final, rnd, results, o, suite_head)
+            o = None
+            if not final and self.ctx.get("packet"):
+                suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
+                if suite_failure:
+                    o = self._suite_outcome(suite_failure)
+            if o is None:
+                tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
+                results = self._collect_round(steps, tasks, rnd)
+                o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
+                                   need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
+                if final:
+                    round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
+                if o["ok"] and final:
+                    suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
+                    o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
@@ -2656,7 +2660,7 @@ class Runner:
             if failure:
                 round_restart.record_stage(self.box, self.n, rnd, "code_fixes", [])
                 round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
-                return dict(o, ok=False, feedback=failure, review_items=[["full-suite", failure]])
+                return self._suite_outcome(failure, o)
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
             self._check_review_head(head)
             self._read_packet()
@@ -2681,6 +2685,19 @@ class Runner:
                     needs_decision=[decision_value(x) for x in fixes],
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x["issue"].split())] for x in code])
+
+    @staticmethod
+    def _suite_problems(failure):
+        names = re.findall(r"^(?:(?:FAIL|ERROR): .+|(?:FAILED|ERROR) \S+::.+)$", failure, re.M)
+        items = sorted({" ".join(name.split()) for name in names}) or [failure.splitlines()[0].strip()]
+        return [["full-suite", item] for item in items]
+
+    @classmethod
+    def _suite_outcome(cls, failure, base=None):
+        return {**(base or dict(suggestions=[], pre_existing=[])),
+                "ok": False, "feedback": failure, "needs_decision": ["none"],
+                "review_items": [["full-suite", failure]],
+                "problems": cls._suite_problems(failure)}
 
     @staticmethod
     def _code_fixes(fixes):
