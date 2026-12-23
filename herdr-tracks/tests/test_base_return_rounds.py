@@ -5,6 +5,7 @@ import _paths  # noqa: F401
 import herdr_drive
 import lead
 import lead_run
+import round_restart
 from test_lead_run import GOOD_BUILD, finding, make, ok
 from test_reuse_suite import BUG, FAILURE
 from test_stale_verdict import HEAD_A, HEAD_B, RUNNING
@@ -185,6 +186,26 @@ class BaseReturnRoundsTest(unittest.TestCase):
                                              ("沒有完整測試紀錄", ["full_suite"], (2, 0), (None, 0))):
             with self.subTest(name):
                 self.assert_full_retry(returned(FAILURE, reasons=reasons), behind=behind, suite_exits=exits)
+
+    def test_recorded_return_without_reasons_repeats_first_stage(self):
+        for reason, code in ((ISSUE_825, [ISSUE_825]), (FAILURE, [])):
+            with self.subTest(reason=reason[:50]):
+                s = two_stage(final=(FINAL_PASS,))
+                feedback = f"最後把關退回（修正後從第一段審查重跑）：\n1. {reason}"
+                old = dict(restarted=True, pr=12, head=HEAD_A, patch_id="same", review_items=[["final", reason]],
+                           stages=dict(code_review="pass", final="fixes", full_suite="failure", code_fixes=code),
+                           verdict=dict(review="return", feedback=feedback, suggestions=[], pre_existing=[]),
+                           problems=[["最後把關", item] for item in code], fix=dict(feedback=feedback, done=True))
+                round_restart.update_state(s.box, 7, fix_rounds=1, rounds={"1": old})
+                runner = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO, patch_id_fn=lambda: "same")[0]
+                s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEAD_B, head_ref=runner.branch)
+                s.io.snap = dict(s.io.snap, head_sha=HEAD_B)
+                s.io.gh = lambda *args: "[]"
+                runner.ctx.update(pr=12, built=True, round=1)
+                result = runner.verify(7)
+                reviews = [n for n in called(s) if n.startswith(FIRST_STAGE + (FINAL,))]
+                self.assertEqual(sorted(reviews[:3]), sorted(f"{name}-r2" for name in FIRST_STAGE), reviews)
+                self.assertEqual((reviews[3:], runner.fix_rounds(), result["review"]), ([f"{FINAL}-r2"], 1, "pass"))
 
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE))
