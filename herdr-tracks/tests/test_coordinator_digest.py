@@ -386,6 +386,19 @@ class Digest(unittest.TestCase):
     def test_resolve_decision_basis_cites_path(self):
         self.check_routine_return(self.forge_io.records[-1]["body"], f"{RELATED} .github/workflows/ci.yml:1")
 
+    def test_resolve_reserved_word_in_title(self):
+        self.report["title"] = "權限報表缺少空輸入案例"
+        self.check_routine_return(self.forge_io.records[-1]["body"])
+
+    def test_resolve_lead_merge_refusal(self):
+        import lead
+        from test_lead import OK, FakeIO as LeadIO
+
+        source = LeadIO([dict(OK)])
+        source.merge_guard = lambda issue, binding: f"合併前重檢交接留言未通過：handoff_schema 缺少 task_hash（{RELATED}）"
+        lead.run_issue(7, source)
+        self.check_routine_return(source.comments[-1])
+
     def test_resolve_remove_required_ci_report(self):
         self.require_user("是否移除合併前必跑的 CI 檢查？", self.answer())
 
