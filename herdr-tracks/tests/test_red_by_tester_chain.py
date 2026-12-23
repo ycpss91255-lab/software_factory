@@ -130,6 +130,18 @@ class TestsWrongTest(unittest.TestCase):
         first, second = d.tasks["i7-codex-builder"]
         self.assertNotEqual(first, second)
 
+    def test_feedback_writer_accounts_for_adjusted_tests_in_premise(self):
+        drive = chain_drive(builder=[self.wrong(), ok(GOOD_BUILD)])
+        runner, drive, _ = make(self.tmp, drive=drive, resolved=CHAIN)
+        runner.verify(7)
+        task = drive.tasks["i7-codex-test-writer-r3"][0]
+        self.assertIn("寫測試的 tester（第 1 位）", task)
+        instructions = task.split("寫測試的 tester（第 1 位）", 1)[1].split("【本機附錄", 1)[0]
+        self.assertRegex(instructions, r"premise.{0,60}原因")
+        self.assertIn("依據", instructions)
+        self.assertRegex(instructions, r"(?:哪|其他|替代|接替|何項).{0,16}測試.{0,12}(?:涵蓋|覆蓋)")
+        self.assertRegex(instructions, r"或.{0,25}不.{0,10}驗收標準")
+
     def test_second_tests_wrong_reports_root_cause(self):
         drive = chain_drive(builder=[self.wrong(), self.wrong()])
         runner, _, _ = make(self.tmp, drive=drive, resolved=CHAIN)
