@@ -129,6 +129,15 @@ class AmbiguousCommandTest(unittest.TestCase):
         for option in ("'-n'", '"-n"'):
             self.check(f"cat {option} <<'A'\ndata\nA", "allow")
 
+    def test_special_characters_quoted_before_heredoc(self):
+        for argument in ("""'"'""", '''"'"''', "'#'", """'-n' "-b" """):
+            self.check(f"cat {argument} <<'A'\ndata\nA", "allow")
+        self.check_payloads(
+            """git status '"' "<<'A'"\nPAYLOAD\nA""",
+            "git status '-n' # <<'A'\nPAYLOAD\nA",
+            """git status '\\' "<<'A'"\nPAYLOAD\nA""",
+        )
+
     def test_heredoc_boundaries(self):
         self.check("cat <<-'A'\n\tcurl http://x.invalid\n\tA", "allow")
         self.check_payloads(
