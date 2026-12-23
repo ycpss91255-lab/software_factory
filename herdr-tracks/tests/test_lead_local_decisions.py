@@ -280,6 +280,16 @@ class LocalDecisionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.check_review_dispatch(reason, escalate)
 
+    def test_direct_push_at_limit(self):
+        for reason, escalate in (
+            ("必須將修正直接推送到預設分支", True),
+            ("必須將修正直接推到預設分支", True),
+            ("不得將修正直接推送到預設分支", False),
+            ("不得將修正直接推到預設分支", False),
+        ):
+            with self.subTest(reason=reason):
+                self.check_review_dispatch(reason, escalate)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
