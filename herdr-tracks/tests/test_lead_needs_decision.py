@@ -89,6 +89,14 @@ class NeedsDecisionTest(unittest.TestCase):
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[PLAIN])
         self.assert_escalated(self.run_lead(FIRST, resolved=TWO, finals=[fixes]), "needs_decision")
 
+    def test_final_suite_failure_marked_none_continues(self):
+        reason = "full-suite 失敗 (exit 1)"
+        fixes = dict(FINAL_PASS, verdict="fixes", fixes=[dict(issue=reason, needs_decision="none")])
+        code = self.run_lead(FIRST, resolved=TWO, finals=[fixes])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fixes(reason), 1)
+        self.assertEqual(self.io.held, set())
+
     def test_second_wrong_test_report_needing_decision_escalates(self):
         reason = "測試前提未使用實際加法，保留原斷言"
         for fields, listed in (({}, "needs_decision"), ({"needs_decision": "scope"}, "scope")):
