@@ -47,6 +47,21 @@ class CommitBypassTest(unittest.TestCase):
                 f"{shell} -c 'true && GIT_DIR={self.common}/worktrees/other git add README.md'",
             )
 
+    def test_shell_wrappers_are_judged_by_the_worktree_they_reach(self):
+        script = (f"python3 -I {self.ws}/.herdr-tracks/app/use/commit_tdd.py"
+                  f" --message-file {self.box}/i7-commit-msg.txt --worktree")
+        self.assert_denied(
+            f"bash -lc '{script} {self.other}'",
+            f"bash -c \"sh -c '{script} {self.other}'\"",
+        )
+        for role in ("builder", "test_writer"):
+            for command in (f"bash -c '{script} {self.wt}'", f"sh -c '{script} {self.wt}'",
+                            "bash -c 'true && git add tests/test_demo.py'"):
+                with self.subTest(role=role, command=command):
+                    result = self.guard(role, command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+
     def test_commits_outside_the_checked_script_are_denied(self):
         script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
         message = self.box / "i7-commit-msg.txt"
