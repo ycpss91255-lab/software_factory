@@ -12,7 +12,8 @@ from test_lead_run import PASS_CHECKS, finding, ok  # noqa: E402
 from test_round_restart_runner import Setup  # noqa: E402
 
 RETURN = "1. [major] x.py: 壞了 → 修"
-SPEC_FAIL = finding("spec", checks=[dict(PASS_CHECKS["spec"][0], **{"pass": False, "reason": "壞了"})] + PASS_CHECKS["spec"][1:])
+SPEC_FAIL = finding("spec", checks=[dict(PASS_CHECKS["spec"][0], **{"pass": False, "reason": "壞了", "needs_decision": "none"})]
+                    + PASS_CHECKS["spec"][1:])
 
 
 class Repo:
@@ -221,7 +222,7 @@ class RunnerReuseTest(unittest.TestCase):
         rec = rr.read_state(s.box, 7)["rounds"]["2"]
         self.assertEqual(rec["reused_from"], 1)
         self.assertEqual(rec["patch_id"], "p1")
-        self.assertEqual(rec["verdict"], {"review": "return", "feedback": first["feedback"],
+        self.assertEqual(rec["verdict"], {"review": "return", "feedback": first["feedback"], "needs_decision": ["none"],
                                           "suggestions": first["suggestions"], "pre_existing": first["pre_existing"]})
         self.assertNotIn("agents", rec)
 
