@@ -495,3 +495,12 @@ class Digest(unittest.TestCase):
                 self.assertIn("派工", out + err)
                 self.assertIn("--state", out + err)
                 self.assertFalse(self.commands)
+
+    def test_sync_cap_rejects_return(self):
+        self.sync_report()
+        self.prepare({"kind": "return", "items": [1]}, {"kind": "approve"})
+        rc, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertEqual(rc, 0, out + err)
+        self.check_decision("approve", "同步")
+        self.assertRegex(self.decisions()[0], r"重算|重新計算|重設|歸零|重置")
