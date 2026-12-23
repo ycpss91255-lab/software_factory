@@ -166,6 +166,19 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(self.events, ["sync"])
         self.assertEqual(self.tasks[-1], latest)
 
+    def test_new_decision_after_second_tests_wrong_reopens_writers_before_sync(self):
+        self.prepare()
+        code, result = self.execute("tests_wrong", "tests_wrong")
+        self.assertEqual(code, 2, result)
+        text = "補上同步案例後再重新合併"
+        self.forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：approve\n\n"
+                               "[decision:coordinator-0123456789]\n")
+        self.events.clear()
+        code, result = self.execute("wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.events, ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6", "sync"])
+        self.assertIn(text, self.tasks[-1])
+
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
             with self.subTest(at_merge=at_merge):
