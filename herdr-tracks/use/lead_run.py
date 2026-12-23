@@ -1673,7 +1673,8 @@ class Runner:
         remaining = errors(body_lint.with_supplements(text, [supplement]))
         if remaining:
             return self._stop("補件仍缺資料：" + "；".join(remaining), "coordinator_decision")
-        self.io.comment(issue, supplement)
+        opening = f"結論：補充 #{issue} 缺漏段落，待重新檢查。依據：https://github.com/{self.repo}/issues/{issue}"
+        lead_io.send_generated(self.io, issue, f"{opening}\n\n{supplement}")
         remaining = errors(self.issue_text(issue))
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
