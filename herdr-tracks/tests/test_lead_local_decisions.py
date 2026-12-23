@@ -269,6 +269,38 @@ class LocalDecisionTest(unittest.TestCase):
                 for item in items:
                     self.assertFalse(any(item["issue"] in task for task in self.drive.tasks[BUILDER]))
 
+    def check_decisions(self, *cases):
+        for reason, value in cases:
+            with self.subTest(reason=reason):
+                self.setUp()
+                result = self.run_issue("缺少空值檢查", [problem(reason, needs_decision=value)])
+                fixes = sum(reason in task for task in self.drive.tasks[BUILDER])
+                if value == "none":
+                    self.assert_completed(result)
+                    self.assertEqual(fixes, 1)
+                else:
+                    self.assert_escalated(result)
+                    self.assertEqual(fixes, 0)
+
+    def test_push_destination_at_limit(self):
+        self.check_decisions(("必須直接執行 git push origin agent", "irreversible"),
+                             ("必須直接執行 git push origin feat/7-demo", "none"))
+
+    def test_direct_push_at_limit(self):
+        self.check_decisions(("必須將修正直接推到預設分支", "irreversible"))
+
+    def test_defect_targets_at_limit(self):
+        self.check_decisions(("應調整迴圈範圍", "none"))
+
+    def test_negative_requests_at_limit(self):
+        self.check_decisions(("不應修改測試斷言", "none"))
+
+    def test_new_requirements_at_limit(self):
+        self.check_decisions(("需要新增驗收標準", "acceptance"), ("必須擴充需求範圍", "scope"))
+
+    def test_origin_deletion_at_limit(self):
+        self.check_decisions(("必須刪除 origin 上的舊分支", "irreversible"))
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
