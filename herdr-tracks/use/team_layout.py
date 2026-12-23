@@ -405,12 +405,12 @@ def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, 
     if not keys and not wanted:
         return []
     agents = h.agents(tab_id)
-    blocked = {a.get("pane_id") for a in agents if a.get("agent_status") == BLOCKED}
+    busy = {a.get("pane_id"): a["agent_status"] for a in agents if a.get("agent_status") in (BLOCKED, "working")}
     available = []
     for k in keys:
         pane = t["slots"][k]
-        if pane in blocked:
-            record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {BLOCKED}（等待處理），不收")
+        if pane in busy:
+            record(box, n, f"{k}（pane {pane}）已完成但 agent 狀態為 {busy[pane]}（等待處理），不收")
             continue
         available.append(k)
     if target is not None:
@@ -436,8 +436,8 @@ def _retire_finished(h, t, box, n, tab_id, names=(), only=None, *, target=None, 
         pane = a.get("pane_id")
         if a.get("name") not in wanted or not pane or pane in held or pane in closed:
             continue
-        if pane in blocked:
-            record(box, n, f"已完成的 {a['name']}（pane {pane}）agent 狀態為 {BLOCKED}（等待處理），不收")
+        if pane in busy:
+            record(box, n, f"已完成的 {a['name']}（pane {pane}）agent 狀態為 {busy[pane]}（等待處理），不收")
             continue
         try:
             h.close(pane)
