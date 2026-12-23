@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+from unittest.mock import patch
 
 import _paths
 import lead_run
@@ -169,6 +170,37 @@ class SharedReviewTest(unittest.TestCase):
                 self.assertEqual(result.get("review"), "return")
                 self.assertIn("unique_runner_failure", result["feedback"])
                 self.assertEqual(self.tasks(), [])
+
+    def verify_with_restarts(self):
+        config = self.s.r.config
+        for _ in range(10):
+            try:
+                with patch("time.sleep"):
+                    return self.s.r.verify(7)
+            except lead_run.Waiting as waiting:
+                if waiting.reason != "running":
+                    return dict(blocker=waiting.detail)
+            self.restart()
+            self.s.r.config = config
+        self.fail("執行器中斷後續跑十次仍沒有結果")
+
+    def test_runner_recovery_resumes_review(self):
+        calls = self.related_files(["tests/test_a.py"])
+        connected = self.s.r.sh
+
+        def flaky(argv, **kw):
+            result = connected(argv, **kw)
+            if argv[0] == "remote-test" and len(calls) == 1:
+                return 255, "Connection reset by peer"
+            return result
+
+        self.s.r.sh = flaky
+        result = self.verify_with_restarts()
+        self.assertEqual(len(calls), 2, "斷線後沒有重試執行器")
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        self.assertEqual(self.events.count("replay"), 1)
+        self.assertIn("remote OK", self.packet().read_text())
 
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
