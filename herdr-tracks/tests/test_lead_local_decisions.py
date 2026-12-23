@@ -232,6 +232,22 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(calls[0], calls[1])
 
+    def test_unsent_task_is_resent_and_escalates_only_after_bounded_retries(self):
+        unsent = (4, {"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": ""})
+        for replies in ((unsent, ok(finding("standards"))), (unsent,)):
+            with self.subTest(recovers=len(replies) == 2):
+                self.setUp()
+                self.drive.on("review-standards", *replies)
+                result = self.run_issue()
+                calls = [a for a in self.drive.calls if "review-standards" in val(a, "--name")]
+                self.assertIn(len(calls), range(2, 11), result)
+                self.assertEqual(calls[0], calls[1])
+                if len(replies) == 2:
+                    self.assert_completed(result)
+                else:
+                    self.assert_escalated(result)
+                    self.assertIn("沒有開始動作", self.io.issue_comments(7)[-1])
+
     def run_format(self, body=SNAP["body"], redone=None):
         self.setUp()
         self.io = FormatIO()
