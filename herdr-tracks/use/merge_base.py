@@ -137,8 +137,8 @@ class Merge:
         except FileNotFoundError:
             return []
 
-    def names(self, *args):
-        return sorted({p for p in self.out("-c", "core.quotePath=false", *args).splitlines() if p.strip()})
+    def names(self, command, *args):
+        return sorted({p for p in self.out(command, "-z", *args).split("\0") if p})
 
     def unmerged(self):
         return self.names("diff", "--name-only", "--diff-filter=U")
@@ -162,16 +162,18 @@ class Merge:
         if self.role not in ("builder", "test_writer"):
             return None
         locked = self.red_locked()
-        rc, out, err = self.git("-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "HEAD", target)
+        rc, out, err = self.git("merge-tree", "--write-tree", "--name-only", "-z", "HEAD", target)
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
-        tree, *conflicts = out.partition("\n\n")[0].splitlines()
+        tree, *conflicts = out.partition("\0\0")[0].rstrip("\0").split("\0")
         self.red_conflicts = merge_test_paths(conflicts, locked, self.cfg)
         if not locked:
             return tree
         hit = set()
-        stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
-        for row in stats.splitlines():
+        stats = self.out("diff", "--numstat", "-z", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
+        for row in stats.split("\0"):
+            if not row:
+                continue
             added, deleted, path = row.split("\t", 2)
             if path in locked - self.red_conflicts and (deleted != "0" or added == "0"):
                 hit.add(path)
@@ -191,7 +193,7 @@ class Merge:
 
     def resolution(self):
         files = sorted(self.red_conflicts)
-        if self.unmerged_red() or self.out("diff", "--name-only", "--", *files):
+        if self.unmerged_red() or self.out("diff", "--name-only", "-z", "--", *files):
             raise Refused("紅燈測試檔尚未完整暫存")
         return self.out("ls-files", "--stage", "-z", "--", *files)
 

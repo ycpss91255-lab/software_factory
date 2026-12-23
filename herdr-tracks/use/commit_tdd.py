@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
 import commit_lint  # noqa: E402
-from path_rules import is_test_path  # noqa: E402
+from path_rules import is_test_path, not_tests  # noqa: E402
 import target  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
@@ -122,6 +122,10 @@ def recorded(ws, wt):
             cfg = tomllib.load(f)
     except (OSError, ValueError) as e:
         raise _bad_record(f"指向的設定檔讀不到或格式錯誤（{type(e).__name__}）")
+    try:
+        not_tests(cfg)
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
     role = rec.get("role", "builder")
     if role not in ROLES:
         raise _bad_record(f"的角色 {role!r} 不可提交（只有 {'、'.join(ROLES)}）")
@@ -217,13 +221,17 @@ def commit(wt, msg_file, run, environ):
     return rc, branch, subject, sha, out or "", err or ""
 
 
+def staged_paths(wt, run, env, *options):
+    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames", "-z", *options], env=env)
+    if rc != 0:
+        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
+    return [p for p in out.split("\0") if p]
+
+
 def test_writer_scope(wt, msg, run, env, cfg=None):
     if commit_lint.kind(msg) not in commit_lint.WRITER_KINDS:
         raise Refused("寫測試的 tester 只提交紅燈或測試調整（premise），綠燈與整理由 builder 提交（#720）")
-    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
-    if rc != 0:
-        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
-    bad = [p for p in out.splitlines() if p.strip() and not is_test_path(p, cfg)]
+    bad = [p for p in staged_paths(wt, run, env) if not is_test_path(p, cfg)]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
 
@@ -234,31 +242,24 @@ BASE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 def red_files(wt, base, run, env):
     if not isinstance(base, str) or not BASE_RX.match(base) or ".." in base:
         raise Refused("身分記錄沒有合法的 base，無法確認本分支的紅燈 commit，拒絕提交；請 lead 重新派工（#428）")
-    rc, out, _ = run(["git", "-C", wt, "log", "--no-merges", "--no-renames", "--name-only",
+    rc, out, _ = run(["git", "-C", wt, "log", "--no-merges", "--no-renames", "--name-only", "-z",
                       "--format=%x1e%B%x1f", f"origin/{base}..HEAD"], env=env)
     if rc != 0:
         raise Refused(f"讀不到本分支自 origin/{base} 以來的紅燈 commit（git log 失敗），拒絕提交（#428）")
     locked = set()
-    for entry in out.split("\x1e")[1:]:
-        body, _, files = entry.partition("\x1f")
+    for entry in out.removeprefix("\x1e").split("\0\x1e"):
+        body, _, files = entry.partition("\x1f\0")
         if commit_lint.kind(body) == "red":
-            locked.update(p.strip() for p in files.splitlines() if p.strip())
+            locked.update(p for p in files.removeprefix("\n").split("\0") if p)
     return locked
 
 
 def builder_red_lock(wt, base, run, env, cfg=None):
     locked = red_files(wt, base, run, env)
-    rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
-    if rc != 0:
-        raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
-    paths = set(out.splitlines())
+    paths = set(staged_paths(wt, run, env))
     tests = {p for p in paths if is_test_path(p, cfg)}
     if tests - locked:
-        rc, added, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames",
-                            "--diff-filter=A"], env=env)
-        if rc != 0:
-            raise Refused("無法確認新增的測試檔")
-        tests.difference_update(added.splitlines())
+        tests.difference_update(staged_paths(wt, run, env, "--diff-filter=A"))
     bad = sorted((paths & locked) | tests)
     if bad:
         raise Refused("builder 不得修改紅燈或既有測試檔：" + "、".join(bad)
