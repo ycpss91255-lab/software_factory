@@ -193,12 +193,28 @@ echo probe_ok=1
     def discuss(self, *rows, title="sf-coordinator"):
         transcript = self.root / "s1.jsonl"
         lines = [{"type": "custom-title", "customTitle": title, "sessionId": "s1"}]
-        for role, content in [*rows, ("assistant", "完成")]:
-            lines.append({"type": role, "sessionId": "s1", "message": {"role": role, "content": content}})
+        for role, content, *metadata in [*rows, ("assistant", "完成")]:
+            lines.append({"type": role, "sessionId": "s1", "message": {"role": role, "content": content},
+                          **(metadata[0] if metadata else {})})
         transcript.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
         return self.run_hook({"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
                               "hook_event_name": "Stop", "stop_hook_active": False,
                               "last_assistant_message": "完成"})
+
+    def test_request_source(self):
+        self.empty_queue()
+        request = "請調整優先順序"
+        for text, fields in (
+            (request, {"origin": {"kind": "peer"}}),
+            (request, {"origin": {"kind": "task-notification"}}),
+            (request, {"isCompactSummary": True}),
+            ("[Request interrupted by user for tool use]", {}),
+        ):
+            with self.subTest(text=text, fields=fields):
+                self.assertEqual(self.discuss(("user", text, fields))[0], "")
+        out, _ = self.discuss(("user", request, {"origin": {"kind": "human"}}))
+        self.assertTrue(out)
+        self.assertEqual(json.loads(out)["decision"], "block")
 
     def test_ready_issue_and_unrecorded_request_are_reported_together(self):
         ask = ("user", "請把匯出功能排到第一優先")
