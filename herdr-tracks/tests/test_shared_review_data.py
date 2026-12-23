@@ -146,8 +146,11 @@ class SharedReviewTest(unittest.TestCase):
 
     def test_runner_disconnect_holds_review_without_builder_return(self):
         calls = self.related_files(["tests/test_a.py"], response=(255, "Connection reset by peer"))
-        with self.assertRaises((lead_run.Waiting, lead_run.DriveFailed)):
-            self.s.r.verify(7)
+        try:
+            result = self.s.r.verify(7)
+        except lead_run.Waiting:
+            result = {}
+        self.assertIsNone(result.get("review"), result)
         self.assertTrue(calls)
         self.assertNotIn("related", self.events)
         self.assertEqual(self.tasks(), [])
