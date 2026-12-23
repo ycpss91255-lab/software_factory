@@ -1155,17 +1155,14 @@ class Runner:
         except team_layout.TeamLayoutError as e:
             print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
 
-    def finish_reviewers(self):
-        _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
-        agents = (rec or {}).get("agents")
-        axes = [a for a in (agents if isinstance(agents, dict) else {}) if a in round_restart.AXES + (round_restart.FINAL,)]
+    def finish_reviewers(self, axes):
         if not axes:
             return
         try:
             team_layout.mark_finished(f"i{self.n}", self.box, [round_restart.layout_role(a) for a in axes],
                                       workspace=self.workspace, run=self.herdr_run)
         except team_layout.TeamLayoutError as e:
-            print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
+            print(f"警告：把審查位置標為已完成失敗：{e}", file=sys.stderr)
 
     def _writer_backup(self, cycle, restore=False):
         state = round_restart.read_state(self.box, self.n)
@@ -1267,7 +1264,9 @@ class Runner:
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
         self.retire_writers(cycle - 1)
-        self.finish_reviewers()
+        _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
+            self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
         for st in self.writer_steps(cycle):
             if self._merge_blocks_writer():
@@ -1692,12 +1691,15 @@ class Runner:
         except RestartFailed as e:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
-    def _poll_steps(self, steps, tasks, done, poll_s):
+    def _poll_steps(self, steps, tasks, done, poll_s, rnd):
         blocked = {}
         for s in steps:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
+                if round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"],
+                                               self.herdr_run, workspace=self.workspace):
+                    self.finish_reviewers([s["axis"]])
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -1707,11 +1709,8 @@ class Runner:
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
-        blocked = self._poll_steps(pending, tasks, done, 0)
+        blocked = self._poll_steps(pending, tasks, done, 0, rnd)
         while not blocked:
-            for s in [s for s in pending if s["name"] in done]:
-                round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
-                                            workspace=self.workspace)
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
@@ -1719,10 +1718,10 @@ class Runner:
             if left < max(1, poll_s * len(pending)):
                 raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
             left -= poll_s * len(pending)
-            blocked = self._poll_steps(pending, tasks, done, poll_s)
+            blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
             if blocked:
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
-                blocked.update(self._poll_steps(others, tasks, done, 0))
+                blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
@@ -1841,10 +1840,12 @@ class Runner:
                 break
             stage = "suite_review" if followup == "review" else "suite_followup"
             round_restart.record_stage(self.box, self.n, rnd, stage, followup)
-        round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
+        agent = round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
         round_restart.record_stage(self.box, self.n, rnd, "final", r["verdict"])
+        if agent:
+            self.finish_reviewers([round_restart.FINAL])
         if head and not self.R.get("full_suite_ci_check"):
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", row.get("state") or "missing")
         if r["verdict"] == "pass":
