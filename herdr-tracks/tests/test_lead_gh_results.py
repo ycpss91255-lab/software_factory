@@ -13,14 +13,24 @@ class ResultScreens(QueryScreens):
         super().__init__()
         self.failures = {}
         self.writes = []
+        self.checks = None
 
     def run(self, argv, **kw):
+        if argv[:3] == ["gh", "pr", "checks"] and self.checks and not self.failures.get("pr checks"):
+            return subprocess.CompletedProcess(argv, 1, *self.checks)
         if argv[:3] == ["gh", "issue", "comment"] and "issue_lint_since" in kw["input"]:
             self.writes.append((len(self.waits), self.built))
         return super().run(argv, **kw)
 
 
 class GithubResultTest(ApprovalCase):
+    def test_timeout_branch_without_checks_merges(self):
+        self.screen.checks = ("", "no checks reported on the 'feat/7-timeout' branch")
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.waits, [])
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertEqual(self.screen.events, [])
+
     def setUp(self):
         self.tmp = _paths.tmpdir()
         self.screen = ResultScreens()
