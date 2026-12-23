@@ -92,6 +92,9 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git log {arg} HEAD", DENY, hint="一行|單行")
         self.check("git log --grep='a\\\nb' HEAD", ALLOW)
 
+    def test_unquoted_grep_anchor_hint(self):
+        self.check("git log --grep=fix$ HEAD", DENY, hint=r'--grep="fix\$"')
+
     def test_grep_literal_dollar(self):
         self.check('git log --grep="fix$" HEAD', ALLOW)
         self.check('git log --grep=$"fix" HEAD', DENY)
