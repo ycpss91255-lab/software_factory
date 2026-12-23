@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import _paths
 import lead
@@ -94,3 +95,19 @@ class EscalationFindings(unittest.TestCase):
         self.assertNotIn(lan, self.body)
         self.check_items("讀不到 ~/cfg", "a.py:6", "缺少出口")
         self.assertRegex(next(i for i in self.items if "a.py:6" in i), "連不到|內網 IP")
+
+    def test_invalid_findings_name_their_own_source(self):
+        axes = ("spec", "standards", "tester")
+        original = finding
+        reported = []
+
+        def assign(axis, found):
+            reported.extend(found)
+            return original(axis, [row for owner, row in zip(axes, reported) if owner == axis])
+
+        with mock.patch.dict(globals(), finding=assign):
+            self.report("謝謝", "您好", "辛苦了")
+        self.assertNotRegex(self.body, "謝謝|您好|辛苦了")
+        self.check_items(*axes)
+        for item in self.items:
+            self.assertEqual(sum(axis in item for axis in axes), 1)
