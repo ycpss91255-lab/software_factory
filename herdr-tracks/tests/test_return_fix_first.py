@@ -452,6 +452,17 @@ class ReviewAfterFollowupTest(unittest.TestCase):
                 tasks = self.finish_round()
                 self.assertEqual([name for name in tasks if "test-writer" in name], [])
 
+    def test_legacy_round_still_dispatches_new_return(self):
+        path = self.reopened_state()
+        state = json.loads(path.read_text())
+        del state["rounds"]["3"]["dispatch_decision"]
+        path.write_text(json.dumps(state))
+        text = "請補上缺少的邊界案例。"
+        self.io.comment(7, decisions.coordinator_comment("return", "#898", text, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, text))
+        order = list(self.finish_round())
+        self.assertEqual(order[:3], ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6", BUILDER])
+
     def test_second_untyped_followup_reopens_review_without_redispatching_return(self):
         self.io.comment(7, decisions.coordinator_comment("return", "#898", SYNC, "2026-12-23"))
         self.assertIn("i7-claude-review-spec-r2", list(self.finish_round(push=True)))
