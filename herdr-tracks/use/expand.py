@@ -57,12 +57,18 @@ def load_queue(state):
         return {"options": {}, "issues": {}}
 
 
+def paused(entry, *, queue=False):
+    pause = entry.get("pause")
+    fields = ("reason", "basis") if queue else ("reason",)
+    return isinstance(pause, dict) and all(isinstance(pause.get(k), str) and pause[k].strip() for k in fields)
+
+
 def save_queue(state, q):
     path = queue_path(state)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".queue-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"options": q["options"], "issues": {str(k): v for k, v in q["issues"].items()}}, f, ensure_ascii=False)
+            json.dump(q, f, ensure_ascii=False)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -75,6 +81,8 @@ def enqueue(q, specs, options):
     for n, slug in specs:
         prev = q["issues"].get(n) or {}
         q["issues"][n] = {"slug": slug, "status": "queued", "files": prev.get("files"), "retry": prev.get("status") == "failed"}
+        if "pause" in prev:
+            q["issues"][n]["pause"] = prev["pause"]
     return q
 
 
@@ -228,7 +236,7 @@ def capacity(cfg=None, running=0, machine=None, collect=None, admit=None, mod=_A
 
 
 def plan(q, live, fetch, cap, held=None):
-    queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued")
+    queued = sorted(n for n, e in q["issues"].items() if e.get("status") == "queued" and not paused(e))
     deferred, skipped, info, edges = [], [], {}, {}
     held = held or {}
     low_quota = any(h.get("dispatch_host") and h.get("reason") == "api_quota"

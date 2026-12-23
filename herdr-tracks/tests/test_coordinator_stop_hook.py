@@ -132,6 +132,38 @@ echo probe_ok=1
         self.assertEqual(decision["decision"], "block")
         self.assertIn("#771", decision["reason"])
 
+    def test_pause_suppresses_ready_reminder_until_resume(self):
+        path = self.root / "state.queue.json"
+        for scope in ("queue", "issue"):
+            with self.subTest(scope=scope):
+                queue = json.loads(path.read_text())
+                target = queue if scope == "queue" else queue["issues"]["771"]
+                target["pause"] = {"reason": "  ", "basis": "#863"}
+                path.write_text(json.dumps(queue))
+                self.assert_blocked(self.stop("sf-coordinator")[0])
+                target["pause"]["reason"] = "先核對用量"
+                path.write_text(json.dumps(queue))
+                paused = self.stop("sf-coordinator")[0]
+                del target["pause"]
+                path.write_text(json.dumps(queue))
+                self.assert_blocked(self.stop("sf-coordinator")[0])
+                self.assertEqual(paused, "")
+
+    def test_issue_pause_keeps_other_ready_issue(self):
+        path = self.root / "state.queue.json"
+        queue = json.loads(path.read_text())
+        queue["issues"]["772"] = {"status": "queued", "slug": "other"}
+        path.write_text(json.dumps(queue))
+        reason = json.loads(self.stop("sf-coordinator")[0])["reason"]
+        self.assertIn("#771", reason)
+        self.assertIn("#772", reason)
+        queue["issues"]["771"]["pause"] = {"reason": "先核對用量", "basis": "#863"}
+        path.write_text(json.dumps(queue))
+        decision = json.loads(self.stop("sf-coordinator")[0])
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("#772", decision["reason"])
+        self.assertNotIn("#771", decision["reason"])
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
