@@ -196,6 +196,9 @@ class WatchTest(unittest.TestCase):
         url = "https://example.invalid/o/r/issues/7#issuecomment-51"
 
         class LeadIO:
+            def issue_url(self, issue):
+                return f"https://example.invalid/o/r/issues/{issue}"
+
             def comment(self, issue, body):
                 snapshot["comments"].append({"author": {"login": "lead"}, "url": url, "body": body})
                 return url
@@ -327,6 +330,9 @@ class WatchTest(unittest.TestCase):
 
         def message(number, kind, to, text):
             class LeadIO:
+                def issue_url(self, issue):
+                    return f"https://example.invalid/o/r/issues/{issue}"
+
                 def comment(self, issue, body):
                     return add(number, body)
 
