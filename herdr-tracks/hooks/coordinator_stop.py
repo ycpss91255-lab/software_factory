@@ -122,10 +122,14 @@ def _discussion(event, repo, config):
                     missing.clear()
                     pending.clear()
                     answered = False
+                if re.fullmatch(
+                        r"(?:早安|午安|晚安|你好|您好|謝謝|感謝|收到|好的?|了解|沒問題|確認|OK|"
+                        r"(?:請(?:問|回報|查詢)?)?(?:目前|現在)?(?:#\d+的?)?(?:目前|現在)?進度(?:如何|到哪了)?)"
+                        r"[？?。！!]*", re.sub(r"\s+", "", text), re.IGNORECASE):
+                    continue
                 if re.search(r"決定|採用|就用|確定要|改成", text):
                     missing.append("決定")
-                if re.search(r"要求|請|幫我|我要|希望|優先|偏好|務必|不要", text) and not re.fullmatch(
-                        r"請(?:問|回報|查詢)?(?:目前|現在)?進度(?:如何)?[？?。]?", text):
+                else:
                     missing.append("要求")
     if not missing:
         return ""
