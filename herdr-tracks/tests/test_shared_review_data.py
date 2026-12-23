@@ -777,6 +777,23 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(result["review"], "return")
         self.assertIn("unique_check_error", result["feedback"])
 
+    def test_failed_suite_feedback_lists_early_failure_name(self):
+        self.status = "failure"
+
+        def suite(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            if any(str(a).endswith("full_suite.py") for a in argv):
+                noise = "log line\n" * 2000
+                return 1, f"FAIL: test_lost (test_a.DemoTest.test_lost)\n{noise}FAILED (failures=1)"
+            return rc, out
+
+        self.s.r.sh = suite
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "return")
+        self.assertIn("test_lost", result["feedback"])
+        self.assertIn("FAILED (failures=1)", result["feedback"])
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+
     def test_failed_suite_returns_without_final(self):
         self.failed, self.status = "suite", "failure"
         result = self.s.r.verify(7)
