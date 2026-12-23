@@ -21,6 +21,7 @@ import glob
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 
@@ -740,6 +741,43 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
     return None
 
 
+def _repo_command(seg, ctx, cwd):
+    if not cwd or not ctx.get("worktree"):
+        return False
+    root = _real(ctx["worktree"])
+    if not _under(_real(cwd), root):
+        return False
+    node = re.fullmatch(r"node\s+(?:--test\s+)?([\w./-]+)", seg)
+    if node:
+        path = node[1]
+        target = os.path.realpath(os.path.join(cwd, path))
+        return (not path.startswith("-") and _under(target, root)
+                and os.path.isfile(target)
+                and re.fullmatch(r"(?:test[-_].+|.+[._-](?:test|spec)|test)\.[cm]?js",
+                                 os.path.basename(target)) is not None)
+    if not re.fullmatch(r"git\s+(?:fetch|ls-remote)(?:\s+[\w./-]+)+", seg):
+        return False
+    _, action, *args = seg.split()
+    flags = {"-q", "--quiet"}
+    if action == "fetch":
+        flags.update({"-p", "--prune", "--tags", "--no-tags", "--dry-run"})
+    else:
+        flags.update({"-h", "--heads", "--branches", "--tags", "--refs", "--exit-code"})
+    while args and args[0] in flags:
+        args.pop(0)
+    if not args or any(arg.startswith("-") for arg in args):
+        return False
+    remote = args[0]
+    if not re.fullmatch(r"[\w][\w.-]*", remote):
+        return False
+    try:
+        result = subprocess.run(["git", "remote", "get-url", remote], cwd=cwd,
+                                capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
@@ -769,6 +807,8 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
+        if m:
+            ctx = dict(ctx, repo_commands_blocked=True)
         error = outer_error or _git_expansion_error(wrapped.group(1))
         return decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
@@ -789,6 +829,12 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
+    if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
+        command = re.sub(r"[ \t]+2>&1\Z", "", seg)
+        if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
+            return "deny", "node 只允許庫內測試檔，Git 查詢與擷取只允許已設定的遠端名稱和指定選項"
+    if re.match(r"^git\s+remote\b", body) and not re.fullmatch(r"git\s+remote\s+-v(?:[ \t]+2>&1)?", body):
+        return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
     interactive = _interactive_git(htoks)
@@ -824,14 +870,24 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    segs, balanced = _scan(_mask_data(cmd))
+    parts, seps, balanced = _scan_seps(_mask_data(cmd))
+    segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
     if compound:
         return "deny", compound
-    for seg in segs:
+    for i, part in enumerate(parts):
+        seg = part.strip()
+        if not seg:
+            continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        if re.match(r"^cd\s", _ASSIGN.sub("", seg, count=1)):
+            cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
+            if v == "allow" and cd and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i]):
+                cwd = cd[1]
+            else:
+                ctx = dict(ctx, repo_commands_blocked=True)
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
         if v == "deny":
