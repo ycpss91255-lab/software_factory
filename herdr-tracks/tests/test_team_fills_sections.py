@@ -31,6 +31,21 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_exception_marker_covers_one_list_item(self):
+        for item in ("- 可能忽略空值\n  未驗證", "- 未驗證\n  可能忽略空值"):
+            with self.subTest(item=item):
+                answer = ROOT + item + "\n"
+                result, drive, io, researchers = self.verify_replies(GOOD_ISSUE + EXAMPLE, answer)
+                self.assertEqual(len(researchers), 1)
+                self.assertIn("test-writer", names(drive)[1])
+                self.assertIn(item, io.records[0]["body"])
+        answer = ROOT + "- 未驗證\n- 可能忽略空值\n"
+        result, drive, io, researchers = self.verify_replies(GOOD_ISSUE + EXAMPLE, answer)
+        self.assertEqual(len(researchers), 2)
+        self.assertEqual(names(drive), researchers)
+        self.assertFalse(io.records)
+        self.assertEqual(result.get("reason"), "coordinator_decision")
+
     def test_fenced_research_prose_requires_correction(self):
         fence = "```\n可能忽略空值\n```\n"
         cases = (
