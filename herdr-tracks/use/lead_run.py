@@ -1758,7 +1758,12 @@ class Runner:
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
             prompt = self.final_task(rnd, results, o, followup)
-            r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
+            try:
+                r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
+            except Waiting as wait:
+                if wait.reason != "running" or "final_lock" not in self.ctx:
+                    raise
+                continue
             if self.R.get("full_suite_ci_check") or not head:
                 break
             row = self._suite_result(head, step["gh_user"])
