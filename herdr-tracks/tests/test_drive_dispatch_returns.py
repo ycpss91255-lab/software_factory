@@ -131,6 +131,11 @@ class CodexHookReviewTest(unittest.TestCase):
                 with self.subTest(count=count, startup=startup):
                     self.assert_review(menu, startup=startup)
 
+    def test_hook_menu_appearing_while_waiting_prevents_a_second_prompt(self):
+        code, result, sent = self.dispatch("› ", poll_s=60, after_wait=self.MENU)
+        self.assertEqual([args[:2] for args in sent], [("agent", "prompt")], result)
+        self.assertEqual((code, result.get("reason")), (3, "codex_hook_review"), result)
+
     def test_quoted_review_text_does_not_block_dispatch(self):
         for quote in ("1 hook needs review before it can run.", "Hooks need review"):
             with self.subTest(quote=quote):
