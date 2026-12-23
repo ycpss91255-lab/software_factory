@@ -133,6 +133,17 @@ class LocalDecisionTest(unittest.TestCase):
         self.assert_escalated(result)
         self.assertEqual(syncs, 1)
 
+    def test_format_redo_requires_a_sole_first_failure(self):
+        result, redone = self.run_format()
+        self.assertEqual(redone, [True], result)
+        self.assert_completed(result)
+        result, redone = self.run_format(body=SNAP["body"].replace("Closes #7", ""))
+        self.assert_escalated(result)
+        self.assertEqual(redone, [])
+        result, redone = self.run_format(redone=dict(BAD, next="補交後仍缺欄位"))
+        self.assert_escalated(result)
+        self.assertEqual(redone, [True])
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
