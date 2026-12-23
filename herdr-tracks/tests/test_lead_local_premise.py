@@ -33,9 +33,11 @@ class LocalPremiseTest(unittest.TestCase):
                                                 files=[dict(path="docs/a.md", additions=1, deletions=0)])])
         self.drive = chain_drive(builds)
         self.drive.on("review-spec", *reviews, ok(finding("spec")))
-        runner, _, _ = make(_paths.tmpdir(), drive=self.dispatch, io=self.io, resolved=CHAIN,
+        self.tmp = _paths.tmpdir()
+        runner, _, _ = make(self.tmp, drive=self.dispatch, io=self.io, resolved=CHAIN,
                             patch_id_fn=lambda: self.io.head)
         real_change(self, runner, "valid")
+        self.shell = runner.sh
         self.root = Path(runner.wt_path)
         self.weaken = weaken
         self.premise = self.git("rev-parse", "HEAD")
@@ -63,6 +65,9 @@ class LocalPremiseTest(unittest.TestCase):
         name = val(argv, "--name")
         if name == BUILDER and '"status": "done"' in out:
             self.push()
+        if "test-writer" in name and self.adjusted and getattr(self, "interrupt", False):
+            self.interrupt = False
+            return 5, json.dumps({"status": "running", "agent_status": "working"})
         if "test-writer" in name and self.due() and not self.adjusted:
             self.adjusted = True
             self.git("cherry-pick", self.premise)
@@ -112,6 +117,22 @@ class LocalPremiseTest(unittest.TestCase):
                     self.assertEqual(names(self.drive).count(BUILDER), 2)
                 else:
                     self.assert_adjusted_by_writer(result, reason, 3)
+
+    def test_interrupted_writers_keep_original_premise_base(self):
+        for weaken in (False, True):
+            with self.subTest(weaken=weaken):
+                self.unpublished = self.interrupt = True
+                with self.assertRaises(lead_run.Waiting):
+                    self.by_builder(weaken)
+                self.assertTrue(self.adjusted)
+                self.assertEqual(names(self.drive).count(BUILDER), 2)
+                runner, _, _ = make(self.tmp, drive=self.dispatch, io=self.io, resolved=CHAIN,
+                                    patch_id_fn=lambda: self.io.head)
+                runner.sh = self.shell
+                runner.bind(self.io)
+                result = lead.run_issue(7, self.io, max_failures=1)
+                self.assertEqual(lead_run.exit_code(result["status"]), 2 if weaken else 0, result)
+                self.assertEqual(names(self.drive).count(BUILDER), 2 if weaken else 3)
 
     def test_third_tests_wrong_stops_before_another_writer_or_builder(self):
         first = "測試前提缺少暫存目錄"
