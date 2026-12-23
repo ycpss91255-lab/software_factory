@@ -50,7 +50,7 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 | 6 | use 預檢未過：`<ws>/.herdr-tracks/init.json` 不存在、損毀、缺項或未完成（#251；`--dry-run` 也受管，沒有略過旗標） | 不啟動；stdout 的 JSON 列出缺項與修正指令，回報使用者，由使用者執行 init（見 `preflight.md`「use 預檢」） |
 | 7 | 沙箱預檢擋下（`[sandbox]` 已啟用但預檢未過，#280；`--dry-run` 也受管，沒有略過旗標） | 不啟動；把 stdout JSON 的 `report` 欄位（`blocked #<n> <issue 連結>`）以 SendMessage 原樣送給 coordinator session（見「上報」）；結束。要暫時不用沙箱由使用者自己改設定 |
 
-GitHub 暫時失敗時，程式持有執行鎖，每隔 60 秒從已保存的進度接續，不啟動 lead。連續等待上限為 `RATE_LIMIT_TIMEOUT`（3660 秒）。工作恢復後重新計時。合併回應遺失時先核對 PR，已合併就接續收尾。帳號與權限錯誤直接上報。
+從起始留言到合併收尾，GitHub 暫時失敗時，程式持有執行鎖，每隔 60 秒從已保存的進度接續，不啟動 lead。連續等待上限為 `RATE_LIMIT_TIMEOUT`（3660 秒）。先前失敗的操作成功後，程式才清除該操作的累計等待時間。例如 CI 查詢恢復時，仍在失敗的分支比較查詢會保留原本的累計時間。合併回應遺失時先核對 PR，已合併就接續收尾。帳號與權限錯誤直接上報。
 
 ## 寫測試的 tester 與 builder 從綠燈開始（#426）
 `[forge.accounts] test_writer` 必填（#428）：`lead_run` 一律走新鏈路（#413 第一步）；沒有這個帳號時結束碼 1 拒絕執行（含 `--dry-run`），不退回 builder 自寫紅燈的舊流程。
