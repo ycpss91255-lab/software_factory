@@ -122,6 +122,18 @@ def parse_escalation(line):
     return label, int(parts[1][1:]), parts[2]
 
 
+def _notification(n, row):
+    return f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+
+
+def _new_watch_report(row, message):
+    key = row.get("handoff_url") or message
+    if row.get("watch_report") == key:
+        return False
+    row["watch_report"] = key
+    return True
+
+
 class StatusTable:
     def __init__(self):
         self.rows = {}
@@ -136,7 +148,7 @@ class StatusTable:
                 changed = True
             row["handoff_url"] = url
         if changed and state in NOTIFY_STATES:
-            self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
+            self._pending.append(_notification(n, row))
 
     def dispatched(self, n, now, config=None, box=None):
         prev = self.rows.get(n) or {}
@@ -816,18 +828,15 @@ def watch_all(a, run, now, git, forge, readers):
             if row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = f"#{n} {row['state']}"
-            if row.get("handoff_url"):
-                message += " " + row["handoff_url"]
+            message = _notification(n, row)
             last = row.get("watch_alert", {})
             if row["state"] in ESCALATED_STATES:
-                key = row.get("handoff_url") or message
-                if row.get("watch_report") == key:
+                if not _new_watch_report(row, message):
                     continue
-                row["watch_report"] = key
-            if last.get("message") != message or (row["state"] not in ESCALATED_STATES and ts - last["at"] >= 300):
-                alerts[n] = message
-                row["watch_alert"] = {"message": message, "at": ts}
+            elif last.get("message") == message and ts - last["at"] < 300:
+                continue
+            alerts[n] = message
+            row["watch_alert"] = {"message": message, "at": ts}
         current = StatusTable.load(a.state)
         finished = False
         for n, row in table.rows.items():
@@ -1113,6 +1122,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
+        row = t.rows.get(a.issue)
+        if row and row["state"] in ESCALATED_STATES:
+            message = _notification(a.issue, row)
+            if message in notes and not _new_watch_report(row, message):
+                notes.remove(message)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
         for m in notes:
