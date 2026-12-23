@@ -347,6 +347,17 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual(self.failed_suite_after_reused_pass(minor),
                          (sorted(f"{name}-r4" for name in FIRST_STAGE + (FINAL,)), "pass"))
 
+    def test_clean_first_stage_survives_reused_pass_before_suite_return(self):
+        self.assertEqual(self.failed_suite_after_reused_pass(), ([f"{FINAL}-r4"], "pass"))
+
+    def test_other_nonblocking_findings_count_suite_return_as_failure(self):
+        major = dict(file="a.py", issue="缺少檢查", fix="補上", severity="major")
+        proof = dict(command="python3 a.py", output="exit 1", sha="9" * 40, reproduces=True)
+        for name, item in (("建議", major), ("既有問題", dict(major, base=proof))):
+            with self.subTest(name):
+                self.assert_full_retry(returned(FAILURE, reasons=["full_suite"]),
+                                       spec=(finding("spec", [item]), finding("spec")))
+
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE))
 
