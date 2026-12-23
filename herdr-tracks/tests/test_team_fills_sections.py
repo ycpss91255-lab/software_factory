@@ -338,6 +338,17 @@ class TeamSectionsTest(unittest.TestCase):
         self.assertRegex(tasks[0], r"實際執行|實跑|實際跑")
 
 
+    def test_invalid_seams_researched_before_writing(self):
+        for invalid in (SEAM.replace("｜抓不到：B", ""), SEAM.replace("介面X.py", "tests/test_demo.py"),
+                        "## Test seams\n"):
+            with self.subTest(invalid=invalid):
+                body = GOOD_ISSUE.replace(SEAM, invalid) + ROOT + EXAMPLE
+                result, drive, io = verify(body, SEAM)
+                self.assertNotIn("decision", result)
+                self.assertIn("research", names(drive)[0])
+                self.assertTrue(any(SEAM.strip() in record["body"] for record in io.records))
+                self.assertIn("test-writer", names(drive)[1])
+
     def test_research_before_writing(self):
         for missing in (ROOT, EXAMPLE, SEAM):
             with self.subTest(section=missing.splitlines()[0]):
