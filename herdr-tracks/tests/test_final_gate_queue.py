@@ -1,4 +1,5 @@
 import json
+import multiprocessing
 from pathlib import Path
 import unittest
 
@@ -11,7 +12,7 @@ from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
 from test_merge_conflict_queue import status
 from test_red_by_tester_chain import chain_drive, val
 from test_review_handoff_gate import GOOD, cmt
-from test_two_stage_review import FINAL_PASS, TWO
+from test_two_stage_review import FINAL_FIXES, FINAL_PASS, TWO
 
 
 class Forge(FakeRun):
@@ -40,6 +41,8 @@ class Forge(FakeRun):
                 return status(mergeable="CONFLICTING", mss="DIRTY", queue=False, sha=self.head)
             return status(state=state, queue=False, sha=self.head)
         if any("/compare/" in a for a in cmd):
+            if getattr(self, "predecessor", None) and self.predecessor.is_set() and self.head == "a" * 40:
+                self.behind = 1
             self.events.append("compare")
             return 0, json.dumps(dict(behind_by=self.behind))
         if op == ["pr", "update-branch"] or any(a.endswith("/update-branch") or a.endswith("/merges") for a in cmd):
@@ -54,8 +57,12 @@ class Forge(FakeRun):
                        creator=dict(login="fin-acct"), description="test --all (exit 0) tests=42")
             return 0, json.dumps([[row]] if self.reviewed == self.head else [[]])
         if op == ["pr", "merge"]:
+            if getattr(self, "completed", None):
+                self.observe("merging")
             self.events.append("merge")
             self.merged = True
+            if getattr(self, "completed", None):
+                self.completed.set()
         if op in (["pr", "list"], ["pr", "view"]):
             info = dict(SNAP, number=self.pr, state=state, baseRefName="agent", headRefOid=self.head,
                         headRefName=f"feat/{self.issue}-demo", body=SNAP["body"].replace("#7", f"#{self.issue}"))
@@ -116,3 +123,71 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([e for e in forge.events if e != "compare"],
                          ["builder", "suite-b", "final-b", "merge"], result)
         self.assertEqual(code, 0, result)
+
+
+def worker(ws, n, channel, mode, merged):
+    forge = Forge(n, n + 5, 0)
+
+    def observe(event):
+        if event in ("spec", "final", "builder", "merging"):
+            channel.send(event)
+            if event != "spec":
+                channel.recv()
+
+    forge.observe = observe
+    forge.predecessor = merged if n == 7 else None
+    forge.completed = merged if n == 8 else None
+    code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS)
+    channel.send((code, result, forge.events))
+
+
+class QueueTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.context = multiprocessing.get_context("spawn")
+        self.merged = self.context.Event()
+
+    def start(self, n, mode="pass"):
+        channel, child = self.context.Pipe()
+        proc = self.context.Process(target=worker, args=(self.ws, n, child, mode, self.merged))
+        proc.start()
+        child.close()
+        self.addCleanup(channel.close)
+        self.addCleanup(proc.join, 5)
+        self.addCleanup(proc.kill)
+        self.assertEqual(self.receive(channel), "spec")
+        return proc, channel
+
+    def receive(self, channel):
+        self.assertTrue(channel.poll(15), "派工逾時")
+        return channel.recv()
+
+    def pair(self, mode):
+        owner, first = self.start(8, mode)
+        self.assertEqual(self.receive(first), "final")
+        _, second = self.start(7)
+        return owner, first, second
+
+    def finish(self, channel):
+        channel.send("continue")
+        outcome = self.receive(channel)
+        self.assertIsInstance(outcome, tuple, outcome)
+        code, result, events = outcome
+        self.assertEqual(code, 0, result)
+        self.assertEqual(sum(e.startswith("final-") for e in events), 1, events)
+        self.assertEqual(events.count("merge"), 1, events)
+        return events
+
+    def test_serial_until_merge(self):
+        _, first, second = self.pair("pass")
+        if second.poll(1):
+            self.fail(f"前一個 PR 把關中就收到 {second.recv()}")
+        first.send("continue")
+        self.assertEqual(self.receive(first), "merging")
+        self.assertFalse(second.poll(1), "前一個 PR 尚未合併就派工")
+        self.finish(first)
+        event = self.receive(second)
+        while event == "spec":
+            event = self.receive(second)
+        self.assertEqual(event, "final")
+        self.assertIn("sync", self.finish(second))
