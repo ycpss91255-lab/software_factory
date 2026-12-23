@@ -1,8 +1,10 @@
+import json
 import re
 import unittest
 from unittest.mock import patch
 
 import _paths
+import lead_io
 from test_issue_supplement import CommentIO
 from test_lead_run import GOOD_ISSUE, make, ok
 from test_red_by_tester_chain import CHAIN, chain_drive, names
@@ -58,6 +60,35 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertTrue(any("test-writer" in agent for agent in names(drive)), result)
                 self.assertRegex(opening, r"\A結論：\S")
                 self.assertRegex(opening, r"https://github\.com/o/r/issues/7(?!\d)")
+
+    def test_body_and_queued_comment_share_one_read(self):
+        body = GOOD_ISSUE.replace("## 內容\n新增 demo\n\n", "").replace("## 相關\n- 上層：#1\n", "")
+        reads = []
+
+        def forge(cmd, env=None, stdin=None):
+            if cmd[1:3] == ["auth", "token"]:
+                return 0, "fake-token"
+            if cmd[1:3] == ["api", "user"]:
+                return 0, "lead-acct"
+            if cmd[1:3] == ["issue", "view"]:
+                reads.append(cmd)
+                return 0, json.dumps({"body": body, "labels": [], "comments": []})
+            return 1, "error connecting to api.github.com"
+
+        tmp = _paths.tmpdir()
+        client = lead_io.LeadIO("o/r", "lead-acct", run=forge, box=tmp, sleep=lambda _: None)
+        client.comment(7, "## 相關\n- 上層：#1\n")
+        client.invalidate_issue(7)
+        runner, drive, _ = make(tmp, resolved=CHAIN, branch_type="feat", drive=chain_drive())
+        runner.io = client
+        reads.clear()
+        result = runner.verify(7)
+        self.assertFalse(drive.calls)
+        question = result.get("decision", {}).get("question", "")
+        self.assertIn("「## 內容」", question, result)
+        self.assertNotIn("「## 相關」", question)
+        label_read, shared_read = 1, 1
+        self.assertLessEqual(len(reads), label_read + shared_read)
 
     def test_absent_section_is_scope_change_whatever_other_lists_need(self):
         content = GOOD_ISSUE.replace("## 內容\n新增 demo\n\n", "")
