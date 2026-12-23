@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 
 import _paths
+from _snapshot_gh import snapshot_reply
 import lead
 import lead_run
 import test_coordinator_watch as watch
@@ -40,9 +41,18 @@ class Forge(FakeRun):
         if op in (["issue", "comment"], ["pr", "comment"]):
             return 0, f"https://github.com/org/repo/issues/{self.issue}#issuecomment-1"
         if op == ["api", "graphql"]:
+            if any("pageInfo" in arg for arg in cmd):
+                info = dict(commits=[dict(oid=self.head)])
+                if self.reviewed == self.head:
+                    block = dict(GOOD, issue=self.issue, pr=self.pr, head_sha=self.head)
+                    info["comments"] = [cmt(block, dict(login="fin-acct"), "## final-r1 最後把關")]
+                return 0, snapshot_reply(cmd[1:], info)
             if self.conflict and self.behind:
                 return status(mergeable="CONFLICTING", mss="DIRTY", queue=False, sha=self.head)
             return status(state=state, queue=False, sha=self.head)
+        if cmd[1] == "api" and cmd[2].endswith("/commits/" + self.head):
+            author = dict(email="1002+bld@users.noreply.github.com")
+            return 0, json.dumps(dict(commit=dict(message=f"docs(x): 說明（#{self.issue}）", author=author), files=[]))
         if any("/compare/" in a for a in cmd):
             if getattr(self, "predecessor", None) and self.predecessor.is_set() and self.head == "a" * 40:
                 self.behind = 1
@@ -71,9 +81,6 @@ class Forge(FakeRun):
         if op in (["pr", "list"], ["pr", "view"]):
             info = dict(SNAP, number=self.pr, state=state, baseRefName="agent", headRefOid=self.head,
                         headRefName=f"feat/{self.issue}-demo", body=SNAP["body"].replace("#7", f"#{self.issue}"))
-            if self.reviewed == self.head:
-                block = dict(GOOD, issue=self.issue, pr=self.pr, head_sha=self.head)
-                info["comments"] = [cmt(block, dict(login="fin-acct"), "## final-r1 最後把關")]
             return 0, json.dumps([info] if cmd[2] == "list" else info)
         return super().reply(cmd, env)
 
