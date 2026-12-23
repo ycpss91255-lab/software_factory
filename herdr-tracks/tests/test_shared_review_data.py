@@ -155,6 +155,21 @@ class SharedReviewTest(unittest.TestCase):
         self.assertNotIn("related", self.events)
         self.assertEqual(self.tasks(), [])
 
+    def test_configured_runner_test_failure_returns_to_builder(self):
+        cases = {
+            "tests/test_a.py": "FAIL: test_new (test_a.DemoTest.test_new)\nunique_runner_failure\n"
+                               "Ran 1 test in 0.001s\n\nFAILED (failures=1)",
+            "tests/demo.bats": "1..1\nnot ok 1 sample\n# unique_runner_failure",
+        }
+        for name, output in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.related_files([name], response=(1, output))
+                result = self.s.r.verify(7)
+                self.assertEqual(result.get("review"), "return")
+                self.assertIn("unique_runner_failure", result["feedback"])
+                self.assertEqual(self.tasks(), [])
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
