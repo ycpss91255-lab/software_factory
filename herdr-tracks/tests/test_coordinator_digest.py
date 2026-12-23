@@ -565,3 +565,20 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.check_decision("return", ROOT)
         self.assertNotIn("立即核准", self.decisions()[0])
+
+    def test_review_invalid_selection(self):
+        for number, items in enumerate(([], [0], [-1], [1, 99]), 30):
+            with self.subTest(items=items):
+                self.review_report(ROOT, "請補測空清單")
+                url = f"{URL}#issuecomment-{number}"
+                self.report["handoff_url"] = url
+                self.forge_io.records[-1]["url"] = url
+                self.prepare({"kind": "return", "items": items}, {"kind": "return", "items": [2]})
+                before = len(self.decisions())
+                rc, out, err = self.call("resolve")
+                self.assertEqual(len(self.models), 2)
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(len(self.decisions()), before + 1)
+                self.assertIn("請補測空清單", self.decisions()[-1])
+                self.assertNotIn(ROOT, self.decisions()[-1])
+                self.forge_io.records.append(dict(self.forge_io.records[2]))
