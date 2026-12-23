@@ -90,6 +90,18 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertFalse(drive.calls)
                 self.assertEqual(result.get("reason"), "coordinator_decision")
 
+    def test_parent_count_covers_whole_parent_field(self):
+        for listed in ("上層 #41；#42", "上層 #41 或者 #42", "上層 #41（已關閉），改為 #42"):
+            with self.subTest(listed=listed):
+                result, drive, io = verify(GOOD_ISSUE.replace("上層：#1", listed), "", branch="feat")
+                self.assertFalse(io.records)
+                self.assertFalse(drive.calls)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+        with self.subTest(listed="上層 #42｜關聯：#9"):
+            result, drive, io = verify(GOOD_ISSUE.replace("上層：#1", "上層 #42｜關聯：#9"), "", branch="feat")
+            self.assertTrue(any("上層：#42｜關聯：#9" in r["body"] for r in io.records), result)
+            self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_lead_repairs_checklist_and_rechecks_posted_text(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出後保留欄名") + ROOT + EXAMPLE
         result, drive, io = verify(body, "")
