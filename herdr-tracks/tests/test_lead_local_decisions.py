@@ -41,6 +41,10 @@ class LocalDecisionTest(unittest.TestCase):
         self.io.conflicts = 2
         result = self.run_issue()
         self.assert_completed(result)
+        self.assertEqual(sum(CONFLICT in t for t in self.drive.tasks[BUILDER]), 2)
+        for role in ("review-spec", "review-standards", "tester"):
+            self.assertTrue(any(role in n and self.io.head[:12] in self.drive.tasks[n][-1]
+                                for n in names(self.drive)), role)
 
     def test_new_premise_problem_returns_to_test_writer_before_builder(self):
         from test_lead_run import GOOD_BUILD
@@ -55,10 +59,6 @@ class LocalDecisionTest(unittest.TestCase):
         writers = order[second + 1:third]
         self.assertTrue(any("test-writer" in n and reasons[1] in self.drive.tasks[n][0] for n in writers))
         self.assert_completed(result)
-        self.assertEqual(sum(CONFLICT in t for t in self.drive.tasks[BUILDER]), 2)
-        for role in ("review-spec", "review-standards", "tester"):
-            self.assertTrue(any(role in n and self.io.head[:12] in self.drive.tasks[n][-1]
-                                for n in names(self.drive)), role)
 
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
