@@ -94,6 +94,7 @@ class BaseReturnRoundsTest(unittest.TestCase):
     def test_base_mention_with_independent_defect_requires_full_review_and_counts_once(self):
         for reason in ("分支落後，請合併主線並修復本 PR 遺漏的權限檢查",
                        "分支落後，請合併主線。本 PR 的權限檢查條件寫反，請修正。",
+                       "分支落後 origin/agent 2 個提交並漏掉 parse() 的空字串檢查",
                        "herdr-tracks/use/lead.py:250 的條件寫反，與分支落後無關，請修正"):
             with self.subTest(reason=reason):
                 reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
