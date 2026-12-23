@@ -92,7 +92,8 @@ class Screens(tlr.FakeHerdr):
             rc, out = self(argv[1:])
         elif "--task-file" in argv:
             rc, out = self.drive(argv)
-        elif any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py")) for arg in argv):
+        elif argv[0] == "git" or any(str(arg).endswith(("/worktree-add.sh", "/cleanup.py", "/accept.py",
+                                                        "/full_suite.py")) for arg in argv):
             out = ""
         else:
             raise AssertionError(argv[:3])
