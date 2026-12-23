@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
 import usage  # noqa: E402
+import commit_lint  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
@@ -532,6 +533,43 @@ _SECRET_KV = re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_K
 def stderr_tail(err, n=STDERR_TAIL_LINES):
     lines = [ln for ln in (err or "").strip().splitlines() if ln.strip()][-n:]
     return _SECRET_KV.sub(r"\1\2<REDACTED>", herdr_drive.redact("\n".join(lines)))
+
+
+def _complete_replay(output, head, commits):
+    lines = output.splitlines()
+    if not lines or lines[0] != f"目標提交：{head}":
+        return False
+    expected = []
+    for commit in commits:
+        for ref in commit_lint.RED_REF.findall(commit.get("body") or ""):
+            matches = [c["sha"] for c in commits if c["sha"].startswith(ref)]
+            if len(matches) != 1:
+                return False
+            expected.append((matches[0][:12], commit["sha"][:12]))
+    active = 0
+    groups = re.split(r"(?=^紅 )", "\n".join(lines[1:-1]), flags=re.M)
+    if groups[0]:
+        return False
+    for group in groups[1:]:
+        title, _, details = group.partition("\n")
+        match = re.fullmatch(r"紅 ([0-9a-f]{12}) 綠 ([0-9a-f]{12})：(.*)", title)
+        if not match:
+            return False
+        pair = match.group(1, 2)
+        withdrawn = re.fullmatch(r"已由 premise 撤回（[0-9a-f]{40}）", match[3])
+        if pair in expected:
+            expected.remove(pair)
+        elif not withdrawn:
+            return False
+        if withdrawn:
+            continue
+        if match[3] != "通過" or not re.fullmatch(
+                r"  指令：\S.*\n(?:  實跑：\S.*\n)?"
+                r"  紅 退出碼 -?[1-9]\d*\n    結果：\S.*\n(?:    .*\n)*"
+                r"  紅燈原因：\S.*\n  綠 退出碼 0\n    結果：\S.*(?:\n    .*)*\n?", details):
+            return False
+        active += 1
+    return not expected and active > 0 and lines[-1] == f"紅綠重跑通過（{active} 組）"
 
 
 def _default_sh(argv, timeout=300, *, cwd=None):
@@ -2212,6 +2250,10 @@ class Runner:
         if digest:
             self.ctx["packet_digest"] = digest
             data = self._read_packet()
+            for check in data["checks"]:
+                if check["kind"] == "replay" and not data.get("failure"):
+                    if check["exit_code"] or not _complete_replay(check["output"], head, snap["commits"]):
+                        return "既有紅綠重播證據不完整或與提交不符"
         else:
             previous = round_restart.round_record(state, rnd - 1)
             prior = previous.get("head")
@@ -2231,18 +2273,25 @@ class Runner:
             if pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red():
                 commands.append(("replay", self._replay_command()))
             commands.append(("paths", git + ["--name-only", "--diff-filter=ACMR", "-z", target]))
+            empty_files = []
+            ran_related = False
             for kind, cmd in commands:
                 options = {"cwd": self.wt_path} if kind == "related" else {}
                 rc, out = self.sh(cmd, timeout=1800, **options)
                 data["checks"].append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
                 if kind == "diff" and snap.get("diff") and not out.strip():
                     raise DriveFailed("缺少 PR 差異")
-                if kind == "replay" and not rc and not out.strip():
-                    data["failure"] = "缺少紅綠重播輸出，無法驗證結果"
+                if kind == "replay" and not rc and not _complete_replay(out, head, data["commits"]):
+                    data["failure"] = f"紅綠重播證據不完整或與提交不符\n{out[-3000:]}"
                     break
-                if kind == "related" and (not out.strip() or re.search(r"^Ran 0 tests? in ", out, re.M)):
-                    data["failure"] = f"相關測試沒有執行：{cmd[-1]}\n{out[-3000:]}"
-                    break
+                if kind == "related":
+                    if rc == 5 and re.search(r"^Ran 0 tests in [^\n]+\n\s*NO TESTS RAN\s*\Z", out, re.M):
+                        empty_files.append(cmd[-1])
+                        continue
+                    if not rc and not re.search(r"^Ran [1-9]\d* tests? in |\btests=[1-9]\d*\b", out, re.M):
+                        data["failure"] = f"相關測試沒有執行：{cmd[-1]}\n{out[-3000:]}"
+                        break
+                    ran_related = True
                 if rc:
                     data["failure"] = f"{kind} 失敗 (exit {rc})\n{out[-3000:]}"
                     break
@@ -2252,6 +2301,8 @@ class Runner:
                         if path.match("test_*.py"):
                             commands.append(("related", ["python3", "-I", "-m", "unittest", "discover",
                                                          "-s", str(Path(self.wt_path) / path.parent), "-p", path.name]))
+            if empty_files and not ran_related and not data.get("failure"):
+                data["failure"] = "相關測試全部為零案例：" + "、".join(empty_files)
             self._check_review_head(head)
             if data.get("failure"):
                 round_restart.record_stage(self.box, self.n, rnd, "check_failure", data["failure"])
