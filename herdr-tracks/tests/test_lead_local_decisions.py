@@ -300,6 +300,14 @@ class LocalDecisionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.check_review_dispatch(reason, escalate)
 
+    def test_negative_requests_at_limit(self):
+        for reason, escalate in (
+            ("不應修改測試斷言", False),
+            ("不可放寬規則", False),
+        ):
+            with self.subTest(reason=reason):
+                self.check_review_dispatch(reason, escalate)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
