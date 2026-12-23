@@ -200,15 +200,13 @@ class StatusTable:
         row = self.rows.get(n)
         if not row or row["state"] not in LIVE_STATES:
             return None
-        until = max((a.get("quota_until", 0) for a in (obs.get("agents") or {}).values()), default=0)
-        if until > now:
-            row.pop("probe", None)
+        probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
+        row["probe"] = probe
+        if obs.get("quota_until", 0) > now and verdict != STUCK_APPROVAL:
             self._set(n, QUOTA_WAIT, now)
             return None
         if row["state"] == QUOTA_WAIT:
             self._set(n, "進行中", now)
-        probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
-        row["probe"] = probe
         if verdict is None:
             if probe.get("progress") == now and "agents" in probe and probe["agents"]:
                 row["updated"] = now
