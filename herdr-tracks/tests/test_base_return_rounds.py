@@ -154,3 +154,6 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 reviews, count, merged = self.run_lead(
                     (returned(ISSUE_825, reasons=["behind_base"]), invalid, FINAL_PASS), rewrite=FINAL_PASS)
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
+    def test_unverified_behind_base_counts_as_defect(self):
+        self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
