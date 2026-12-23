@@ -87,6 +87,34 @@ class LocalDecisionTest(unittest.TestCase):
         for role in ("review-spec", "review-standards", "tester"):
             self.assertTrue(any(role in n for n in names(self.drive)), role)
 
+    def run_sync(self, conflicts, patch="p-same", before=(), comment=None):
+        self.setUp()
+        self.io.conflicts = conflicts
+        self.patch = patch
+        self.io.records.extend(before)
+        if comment:
+            self.io.comment = comment(self.io.comment)
+        result = self.run_issue()
+        return result, sum(CONFLICT in t for t in self.drive.tasks[BUILDER])
+
+    def assert_escalated(self, result):
+        self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+        self.assertIn("needs-coordinator", self.io.held)
+
+    def test_only_unchanged_sync_continues_and_only_once(self):
+        result, syncs = self.run_sync(2)
+        self.assert_completed(result)
+        self.assertEqual(syncs, 2)
+        records = [b for b in self.io.issue_comments(7) if "[decision:lead-" in b]
+        self.assertEqual(len(records), 1, self.io.records)
+        self.assertRegex(records[0], r"類別：\S")
+        self.assertRegex(records[0], r"依據：\S")
+        for conflicts, patch, expected in ((2, None, 1), (3, "p-same", 2)):
+            with self.subTest(conflicts=conflicts, patch=patch):
+                result, syncs = self.run_sync(conflicts, patch)
+                self.assert_escalated(result)
+                self.assertEqual(syncs, expected)
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
