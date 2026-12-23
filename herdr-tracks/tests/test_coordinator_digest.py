@@ -7,6 +7,8 @@ from pathlib import Path
 
 import _paths  # noqa: F401
 import coordinator
+from init_helpers import complete_marker, fake_gh_login
+from test_coordinator_cli import CFG
 from test_coordinator_decide import FakeIO, URL
 
 REPORT = URL + "#issuecomment-19"
@@ -18,13 +20,18 @@ QUESTION = "是否退回補測試？"
 ROOT = "案例少了空輸入"
 
 
+def setUpModule():
+    fake_gh_login()
+
+
 class Digest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.state = str(Path(tmp.name) / "state.json")
-        table = coordinator.StatusTable()
-        table.dispatched(7, 100, config="sample.toml")
+        self.root = Path(tmp.name)
+        self.state = str(self.root / "state.json")
+        self.dispatch()
+        table = coordinator.StatusTable.load(self.state)
         table.dispatched(8, 101, config="其他案件.toml")
         table.save(self.state)
         self.forge_io = FakeIO([
@@ -37,6 +44,27 @@ class Digest(unittest.TestCase):
                        "pr": 12, "pr_url": PR, "head_sha": "a" * 40, "state": "needs-coordinator",
                        "comments": self.forge_io.records}
         self.commands = []
+
+    def dispatch(self):
+        config = self.root / "sample.toml"
+        config.write_text(CFG, encoding="utf-8")
+        ws = self.root / "p_ws"
+        ws.mkdir()
+        complete_marker(str(ws))
+        launched = []
+
+        def launcher(*args, **kw):
+            launched.append(kw["cmd"])
+            return "i7-claude-lead"
+
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            rc = coordinator.main(
+                ["dispatch", "--config", str(config), "--issue", "7", "--slug", "missing-case", "--ws", str(ws),
+                 "--cwd", str(self.root), "--base", "agent", "--branch-type", "fix", "--state", self.state],
+                launcher=launcher, now=100)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.original, = launched
 
     def run_command(self, argv):
         self.commands.append(list(argv))
@@ -98,11 +126,6 @@ class Digest(unittest.TestCase):
     def prepare(self, *answers):
         from unittest.mock import Mock
 
-        self.original = coordinator.lead_run_command(
-            "sample.toml", 7, "missing-case", "workspace", "source", base="agent")
-        table = coordinator.StatusTable.load(self.state)
-        table.rows[7]["command"] = self.original
-        table.save(self.state)
         self.forge_io.add_label = Mock()
         self.models = []
         self.leads = []
