@@ -81,6 +81,19 @@ class SharedReviewTest(unittest.TestCase):
         data = self.packet().read_text()
         self.assertIn("保留雙向查詢", data)
         self.assertNotIn("移除雙向查詢", data)
+
+    def test_success_text_cannot_override_failed_related_exit(self):
+        def misleading(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            if out.startswith("related OK"):
+                return 1, "related OK tests=1"
+            return rc, out
+
+        self.s.r.sh = misleading
+        result = self.s.r.verify(7)
+        self.assertEqual(len(self.tasks()), 0, "非零退出碼不得因 OK 文字而放行")
+        self.assertEqual(result["review"], "return")
+        self.assertIn("related OK", result["feedback"])
         self.assertRegex(data, "格式|lint")
         self.assertRegex(data, "提交檢查|commit_lint")
         for task in self.tasks():
