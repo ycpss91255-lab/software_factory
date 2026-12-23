@@ -1,5 +1,4 @@
 import json
-import re
 import unittest
 
 import _paths
@@ -125,6 +124,17 @@ class NeedsDecisionTest(unittest.TestCase):
                     self.assertTrue(any("needs_decision" in owner["required"] for owner in found))
                 elif key.startswith("review-"):
                     self.assertIn("needs_decision", schema["properties"]["findings"]["items"]["required"])
+
+    def test_task_explains_each_decision_value(self):
+        for key, name in self.dispatched():
+            with self.subTest(role=key):
+                task = self.drive.tasks[name][0]
+                self.assertIn("needs_decision", task)
+                for value, meaning in MEANINGS.items():
+                    self.assertRegex(task, rf"(?a:\b{value}\b)[^\n]{{0,30}}{meaning}")
+                self.assertRegex(task, r"(?a:\bnone\b)")
+                self.assertIn("修改範圍判斷", task)
+                self.assertIn("排序規則", task)
 
 
 if __name__ == "__main__":
