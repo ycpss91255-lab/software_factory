@@ -61,6 +61,8 @@ class Screens(tlr.FakeHerdr):
             return "https://github.com/o/r/issues/7#issuecomment-123"
         if cmd in (["issue", "edit"], ["pr", "diff"]):
             return ""
+        if args[0] == "api" and any("/compare/" in arg for arg in args):
+            return json.dumps(dict(behind_by=0))
         if "--slurp" in args:
             return json.dumps([[dict(context="full-suite", state="success", creator=dict(login="fin"),
                                      description="test --all (exit 0) tests=8")]])

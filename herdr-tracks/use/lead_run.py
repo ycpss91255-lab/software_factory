@@ -15,6 +15,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
+import errno
 import functools
 import hashlib
 import json
@@ -22,9 +23,11 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.parse
@@ -1769,6 +1772,15 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
+    def _poll_while_locked(self, operation, *args):
+        while True:
+            try:
+                return operation(*args)
+            except Waiting as wait:
+                if wait.reason != "running" or "final_lock" not in self.ctx:
+                    raise
+                time.sleep(1)
+
     def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
         name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
@@ -1882,6 +1894,48 @@ class Runner:
         return None
 
     def verify(self, issue):
+        while True:
+            try:
+                result = self._poll_while_locked(self._verify, issue)
+                if result.get("review") == "pass" and "final_lock" not in self.ctx:
+                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                return result
+            except lead_io.StaleBaseError as stale:
+                self.io.update_branch(stale, self.ctx["head"])
+
+    def _align_review_head(self, head):
+        if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
+            return None
+        git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+        rc, status = self.sh(git + ["status", "--porcelain"])
+        if rc:
+            return "無法讀取工作樹狀態"
+        if status.strip():
+            return "工作樹有未提交的變更，請先確認本機內容"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc:
+            return "無法取得工作樹 HEAD"
+        if current.strip() == head:
+            return None
+        rc, branch = self.sh(git + ["branch", "--show-current"])
+        if rc or branch.strip() != self.branch:
+            return f"工作樹未切到 {self.branch}，無法快轉"
+        ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
+        if rc:
+            if lead_io.transient(out):
+                raise Waiting("running", f"等待重新取得 PR head {head}")
+            return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
+        if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
+            return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
+        if self.sh(git + ["merge", "--ff-only", head])[0]:
+            return f"工作樹無法快轉至 PR head {head}"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc or current.strip() != head:
+            return f"快轉後工作樹與 PR head {head} 不符"
+        return None
+
+    def _verify(self, issue):
         try:
             if self.ctx["blocker"]:
                 return self._held()
@@ -1956,12 +2010,18 @@ class Runner:
                     self.ctx.pop("cap")
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
+                head = (binding or {}).get("head_sha")
+                problem = self._align_review_head(head)
+                if problem:
+                    return self._stop(problem, "coordinator_decision")
                 try:
                     snap = self.snapshot(self.ctx["pr"])
                 except (RuntimeError, ValueError) as e:
                     if lead_io.transient(e):
                         raise Waiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
+                if head and snap.get("head_sha") and snap["head_sha"] != head:
+                    raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
                 if not pending:
@@ -2065,6 +2125,9 @@ class Runner:
                 return [done[s["name"]] for s in steps]
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
+                if "final_lock" in self.ctx:
+                    left = ROUND_POLL_S
+                    continue
                 raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
@@ -2094,12 +2157,75 @@ class Runner:
             raise DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）") from e
         return full_suite.latest(rows, head, account) or {}
 
+    def release_final(self):
+        lock = self.ctx.pop("final_lock", None)
+        if lock:
+            lock.close()
+
+    @staticmethod
+    def _serve_final(lock, pr):
+        while lock.fileno() >= 0:
+            try:
+                conn, _ = lock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall(str(pr).encode())
+                except OSError:
+                    continue
+
+    def _acquire_final(self):
+        if "final_lock" in self.ctx:
+            return
+        key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
+        address = b"\0herdr-final-" + key.encode()
+        lock = socket.socket(socket.AF_UNIX)
+        self.ctx["final_lock"] = lock
+        waiting = None
+        try:
+            while True:
+                try:
+                    lock.bind(address)
+                    break
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(1)
+                    try:
+                        client.connect(address)
+                        owner = client.recv(32)
+                    except OSError:
+                        owner = b""
+                if owner.isdigit() and owner != waiting:
+                    waiting = owner
+                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
+                time.sleep(0.2)
+            lock.listen()
+            lock.settimeout(0.2)
+            threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
+        finally:
+            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
+
+    def _enter_final(self, head):
+        if head and hasattr(self.io, "require_current_base"):
+            self._acquire_final()
+            self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
+
     def _final_review(self, step, rnd, results, o, head):
+        self._enter_final(head)
+        problem = self._align_review_head(head)
+        if problem:
+            raise DriveFailed(problem)
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
             prompt = self.final_task(rnd, results, o, followup)
-            r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
+            r = self._poll_while_locked(self._step, step["name"], step["kind"], step["gh_user"],
+                                        step["role"], prompt, FINAL_SCHEMA)
             if self.R.get("full_suite_ci_check") or not head:
                 break
             row = self._suite_result(head, step["gh_user"])
@@ -2151,8 +2277,8 @@ class Runner:
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
                 return why
-        return self.handoff_problem((binding or {}).get("pr") or self.ctx.get("pr"),
-                                    (binding or {}).get("head_sha") or self.ctx.get("head"))
+        return self._poll_while_locked(self.handoff_problem, (binding or {}).get("pr") or self.ctx.get("pr"),
+                                       (binding or {}).get("head_sha") or self.ctx.get("head"))
 
     def handoff_problem(self, pr, head=None):
         if not pr:
@@ -2299,8 +2425,9 @@ class Runner:
     def patch_id(self):
         if self.patch_id_fn:
             return self.patch_id_fn()
+        head = self.ctx.get("head")
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
-                                      head=self.ctx.get("head") or "HEAD")
+                                      head=head or "HEAD")
 
     def _pick_round(self, head, pid, binding=None):
         if not head:
@@ -2749,6 +2876,7 @@ class Runner:
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
+        io.release_final = self.release_final
         return io
 
 
