@@ -57,7 +57,7 @@ class Merge:
         if not rec:
             raise Refused("沒有 lead_run 寫的身分記錄（<ws>/.herdr-tracks/identity/i<issue>-builder.json），"
                           "無法確認要合併的 base 與提交身分，不合併；請由 lead 重新啟動 builder")
-        name, email, role, base = rec
+        name, email, role, base, self.cfg = rec
         commit_tdd.check_env(environ, name, email)
         if base is None:
             base = self.default_base(ws)
@@ -166,7 +166,7 @@ class Merge:
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
         tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        self.red_conflicts = merge_test_paths(conflicts, locked)
+        self.red_conflicts = merge_test_paths(conflicts, locked, self.cfg, self.wt)
         if not locked:
             return tree
         hit = set()
@@ -302,7 +302,7 @@ class Merge:
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked()) - self.red_conflicts)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg, self.wt) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")

@@ -17,8 +17,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
 
-_TEST_DIRS = {"tests", "test", "__tests__"}
-_TEST_NAME = re.compile(r"(^test_.*|.*_test\.[A-Za-z0-9]+|.*\.(test|spec)\.[A-Za-z0-9]+|.*\.bats)$")
+import path_rules  # noqa: E402
 
 
 def classify(subject):
@@ -31,11 +30,8 @@ def classify(subject):
     return None
 
 
-def is_test_path(path):
-    parts = path.split("/")
-    if any(p in _TEST_DIRS for p in parts[:-1]):
-        return True
-    return bool(_TEST_NAME.match(parts[-1]))
+def is_test_path(path, cfg=None, repo=None):
+    return path_rules.is_test_path(path, cfg, repo, refactor=True)
 
 
 def _git(repo, *args):
@@ -43,13 +39,14 @@ def _git(repo, *args):
 
 
 def check_range(repo, rng):
+    cfg = path_rules.configured_paths()
     violations = []
     for line in _git(repo, "log", "--format=%H%x1f%s", rng).splitlines():
         sha, _, subject = line.partition("\x1f")
         if classify(subject) != "refactor":
             continue
-        files = _git(repo, "show", "--format=", "--name-only", sha).split()
-        touched = sorted(f for f in files if is_test_path(f))
+        files = _git(repo, "show", "--format=", "--name-only", "--no-renames", "-z", sha).split("\0")
+        touched = sorted(f for f in files if f and is_test_path(f, cfg, repo))
         if touched:
             violations.append({"sha": sha, "subject": subject, "files": touched})
     return violations

@@ -1399,7 +1399,8 @@ class Runner:
             return False
 
     def gate_config(self, *, merging=False):
-        cfg = {"trusted_authors": self.handoff_authors(), "require_red": not self.no_red()}
+        cfg = {"trusted_authors": self.handoff_authors(), "require_red": not self.no_red(),
+               "test": self.R.get("test", {})}
         if merging:
             cfg.update(require_full_suite=True, full_suite_ci_check=self.R.get("full_suite_ci_check"),
                        full_suite_ci_account=self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT,

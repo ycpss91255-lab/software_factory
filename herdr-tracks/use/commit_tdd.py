@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 sys.path.insert(0, os.path.join(HERE, "..", "shared"))
 import bounded_run  # noqa: E402
 import commit_lint  # noqa: E402
-import pr_gates  # noqa: E402
+from path_rules import is_test_path  # noqa: E402
 import target  # noqa: E402
 
 PROTECTED = ("agent", "main", "master")
@@ -128,7 +128,7 @@ def recorded(ws, wt):
     want = ((cfg.get("forge") or {}).get("accounts") or {}).get(role)
     if want != login:
         raise _bad_record(f"的帳號與設定檔 [forge.accounts] {role} 不符")
-    return name, email, rec.get("role"), rec.get("base")
+    return name, email, rec.get("role"), rec.get("base"), cfg
 
 
 def check_env(environ, name, email):
@@ -206,9 +206,9 @@ def commit(wt, msg_file, run, environ):
     if rc != 1:
         raise Refused("無法確認暫存內容（git diff --cached 失敗）")
     if role == "test_writer":
-        test_writer_scope(wt, msg, run, env)
+        test_writer_scope(wt, msg, run, env, rec[4])
     if role == "builder":
-        builder_red_lock(wt, base, run, env)
+        builder_red_lock(wt, base, run, env, rec[4])
     rc, out, err = run(["git", "-C", wt, "commit", "--cleanup=strip", "-F", "-"], env=env, input=msg)
     sha = ""
     if rc == 0:
@@ -217,13 +217,13 @@ def commit(wt, msg_file, run, environ):
     return rc, branch, subject, sha, out or "", err or ""
 
 
-def test_writer_scope(wt, msg, run, env):
+def test_writer_scope(wt, msg, run, env, cfg=None):
     if commit_lint.kind(msg) not in commit_lint.WRITER_KINDS:
         raise Refused("寫測試的 tester 只提交紅燈或測試調整（premise），綠燈與整理由 builder 提交（#720）")
     rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
-    bad = [p for p in out.splitlines() if p.strip() and not pr_gates.TEST_RX.search(p.strip())]
+    bad = [p for p in out.splitlines() if p.strip() and not is_test_path(p, cfg, wt)]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
 
@@ -246,13 +246,13 @@ def red_files(wt, base, run, env):
     return locked
 
 
-def builder_red_lock(wt, base, run, env):
+def builder_red_lock(wt, base, run, env, cfg=None):
     locked = red_files(wt, base, run, env)
     rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
     paths = set(out.splitlines())
-    tests = {p for p in paths if pr_gates.TEST_RX.search(p)}
+    tests = {p for p in paths if is_test_path(p, cfg, wt)}
     if tests - locked:
         rc, added, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames",
                             "--diff-filter=A"], env=env)

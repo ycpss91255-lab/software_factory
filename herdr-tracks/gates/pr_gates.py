@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import evidence  # noqa: E402
-from path_rules import TEST_RX, merge_test_paths  # noqa: E402
+from path_rules import is_test_path, merge_test_paths  # noqa: E402
 from decisions import DECIDERS  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
@@ -74,12 +74,12 @@ def is_behavior_change(pr, cfg=None):
     paths = list(_paths(pr.get("files", [])))
     if all(DOC_RX.search(p) for p in paths):
         return False
-    if not all(TEST_RX.search(p) for p in paths):
+    if not all(is_test_path(p, cfg) for p in paths):
         return True
     own = _own_commits(pr)
     if not own or any(_commit_lint().kind(_full(c)) != "premise" for c in own):
         return True
-    if any(not TEST_RX.search(p) for c in own for p in _paths(c.get("files", []))):
+    if any(not is_test_path(p, cfg) for c in own for p in _paths(c.get("files", []))):
         return True
     return any(len(c["parents"]) != 2 or _unconfirmed_extras(pr, c, cfg or {})
                for c in pr.get("commits", []) if is_merge(c))
@@ -125,9 +125,9 @@ def _find(ref, commits):
 NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要求紅燈"
 
 
-def code_files(pr):
+def code_files(pr, cfg=None):
     return sorted({f["path"] for f in pr.get("files", [])
-                   if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
+                   if CODE_RX.search(f["path"]) and not is_test_path(f["path"], cfg)})
 
 
 def _merge_extras(pr, c):
@@ -155,14 +155,14 @@ def _unconfirmed_extras(pr, merge, cfg):
             match = re.fullmatch(r"Merge-Proof: ([0-9a-f]{40}) ([0-9a-f]{40}) (.+)", line)
             if match:
                 sha, blob, path = match.groups()
-                if sha == merge["sha"] and TEST_RX.search(path) and blobs.get(path) == blob and blob != "0" * 40:
+                if sha == merge["sha"] and is_test_path(path, cfg) and blobs.get(path) == blob and blob != "0" * 40:
                     extras.discard(path)
     return extras
 
 
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
-        code = code_files(pr)
+        code = code_files(pr, cfg)
         if code:
             return _res("commit_chain", "gate", "fail",
                         "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
@@ -254,11 +254,11 @@ def warn_evidence_in_description(pr):
                 "描述不重貼測試證據；證據在 commit 訊息，補充驗證用留言" if hit else "描述沒有重貼證據")
 
 
-def gate_refactor(pr):
+def gate_refactor(pr, cfg=None):
     rcs = [c for c in pr.get("commits", []) if REFACTOR_RX.search(c["subject"])]
     if not rcs:
         return _res("refactor_no_test_change", "gate", "skip", "沒有 REFACTOR commit")
-    bad = [f["path"] for c in rcs for f in c.get("files", []) if TEST_RX.search(f["path"])]
+    bad = [p for c in rcs for p in _paths(c.get("files", [])) if is_test_path(p, cfg)]
     return _res("refactor_no_test_change", "gate", "fail" if bad else "pass",
                 ("REFACTOR 動到測試檔：" + "、".join(sorted(set(bad)))) if bad else
                 "REFACTOR 未動測試檔（檔案層級的代理判斷；斷言層級仍由 reviewer 檢查）")
@@ -279,8 +279,8 @@ def _own_commits(pr):
 
 def _check_test_roles(pr, cfg):
     return cfg.get("require_red", True) or any(
-        any(TEST_RX.search(p) for p in _merge_extras(pr, c)) if is_merge(c) else
-        _commit_lint().kind(_full(c)) == "premise" or any(TEST_RX.search(p) for p in _paths(c.get("files", [])))
+        any(is_test_path(p, cfg) for p in _merge_extras(pr, c)) if is_merge(c) else
+        _commit_lint().kind(_full(c)) == "premise" or any(is_test_path(p, cfg) for p in _paths(c.get("files", [])))
         for c in pr.get("commits", []))
 
 
@@ -346,7 +346,7 @@ def gate_builder_tests(pr, cfg):
     missing = []
     for c in pr.get("commits", []):
         if is_merge(c):
-            for p in sorted(merge_test_paths(_unconfirmed_extras(pr, c, cfg), locked)):
+            for p in sorted(merge_test_paths(_unconfirmed_extras(pr, c, cfg), locked, cfg)):
                 blob = c.get("remerge_blobs", {}).get(p)
                 missing.append(f"Merge-Proof: {c['sha']} {blob} {p}" if blob else f"{c['sha']}:{p} 缺少合併後檔案或快照")
             continue
@@ -354,7 +354,7 @@ def gate_builder_tests(pr, cfg):
             continue
         for f in c.get("files", []):
             for p in _paths([f]):
-                if p in locked or (TEST_RX.search(p) and _existing_test_change(f)):
+                if p in locked or (is_test_path(p, cfg) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
     if missing:
         return _res("builder_no_red_test_change", "gate", "fail",
@@ -373,7 +373,7 @@ def gate_red_tests_only(pr, cfg):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
     bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) in cl.WRITER_KINDS
-                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not TEST_RX.search(p)})
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not is_test_path(p, cfg)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
                 ("紅燈或測試調整修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈與測試調整只修改測試檔")
 
@@ -548,7 +548,7 @@ def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
-             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
+             gate_messages(pr), gate_refactor(pr, cfg), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
     if cfg.get("require_full_suite"):

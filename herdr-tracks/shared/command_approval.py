@@ -4,14 +4,14 @@ import shlex
 
 import policy
 import uncovered
-from path_rules import TEST_RX
+from path_rules import configured_paths, is_test_path
 
 
 def test_writer_may_edit(ctx, real):
     wt = policy._real(ctx.get("worktree") or "")
     if not wt or not policy._under(real, wt):
         return True
-    return bool(TEST_RX.search(os.path.relpath(real, wt).replace(os.sep, "/")))
+    return is_test_path(os.path.relpath(real, wt).replace(os.sep, "/"), configured_paths(), wt)
 
 
 TW_SCOPE = "寫測試的 tester 的 shell 指令只能寫 worktree 內的測試檔與 <box>（#433）"

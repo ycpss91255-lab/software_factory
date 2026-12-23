@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
-from pr_gates import PRIVACY, TEST_RX  # noqa: E402
+from path_rules import configured_paths, is_test_path  # noqa: E402
+from pr_gates import PRIVACY  # noqa: E402
 from red_message import bats_failure_names, replay_commands, summary_failures  # noqa: E402
 import tool_paths  # noqa: E402
 
@@ -288,6 +289,7 @@ def replay_pairs(repo, base, target):
     parents = {sha: rest for sha, *rest in (line.split() for line in history.splitlines())}
     commits = list(parents)
     pairs = []
+    cfg = configured_paths()
     premise_only = True
     premises = set()
     for index, green in enumerate(commits):
@@ -297,7 +299,7 @@ def replay_pairs(repo, base, target):
         if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
             premises.add(green)
             paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
-            if commit_lint.check(message) or not paths or not all(TEST_RX.search(p) for p in paths):
+            if commit_lint.check(message) or not paths or not all(is_test_path(p, cfg, repo) for p in paths):
                 raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
             continue
         premise_only = False
