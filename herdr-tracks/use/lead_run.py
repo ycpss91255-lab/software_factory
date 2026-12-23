@@ -2277,7 +2277,7 @@ class Runner:
         merge = (rf"(?:請\s*)?(?:builder\s*)?(?:先\s*)?(?:以(?:固定入口)?\s*merge_base\.py\s*)?"
                  rf"合併\s*{branch}(?:\s*以取得\s*{target}\s*的修正)?(?:\s*並推送)?")
         causes = (
-            rf"分支落後(?:\s*{branch})?(?:\s*\d+\s*筆)?",
+            rf"分支落後(?:\s*{branch})?(?:\s*\d+\s*(?:筆|個提交))?",
             rf"缺少\s*base\s*(?:對\s*{target}\s*)?的修正",
             merge,
             r"(?:這是|測試失敗是)?主線既有缺陷(?:\s*#\d+)?",
@@ -2318,7 +2318,7 @@ class Runner:
                 return None
             if cls._sync_only(item):
                 continue
-            if re.search(r"分支落後|主線既有缺陷|合併|base|full-suite|完整測試", item, re.I):
+            if re.search(r"分支落後|主線既有缺陷|合併|base|full-suite|完整測試|#\d+", item, re.I):
                 return None
             if not re.fullmatch(r"(?:\S+:\d+\s+)?[\w.]+\(\)\s*(?:未檢查|漏掉|未處理|未驗證)\s*\S+", item.strip()):
                 return None
