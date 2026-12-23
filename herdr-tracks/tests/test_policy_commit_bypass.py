@@ -157,6 +157,25 @@ class CommitBypassTest(unittest.TestCase):
                 else:
                     self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
 
+    def test_cd_and_git_directory_must_both_be_the_assigned_worktree(self):
+        add = "add tests/test_demo.py"
+        merge = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py"
+        cases = (
+            (self.ws, f"git -C {self.wt} {add}", 0),
+            (self.ws, f"git {add}", 2),
+            (self.wt, f"cd {self.wt} && git -C ../../8/other {add}", 2),
+            (self.wt, f"cd {self.ws}/src && {merge} --worktree {self.wt}", 2),
+            (self.wt, f"cd {self.wt} && cd {self.ws}/src && git {add}", 2),
+            (self.wt, f"cd {self.ws}/src && {merge} --worktree .", 2),
+            (self.wt, merge, 2),
+        )
+        for cwd, command, code in cases:
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command, cwd)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code == 0:
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+
     def test_unclosed_quote_records_one_rejection(self):
         command = "git add 'tests/test_demo.py"
         result = self.guard("builder", command)
