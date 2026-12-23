@@ -206,6 +206,36 @@ echo probe_ok=1
         self.assertRegex(reason, "要求|優先")
         self.assertEqual(self.discuss(ask, title="sf-i771-lead"), ("", []))
 
+    def empty_queue(self):
+        (self.root / "state.queue.json").write_text(json.dumps(
+            {"options": {"config": str(self.root / "sf.toml")}, "issues": {}}))
+
+    def test_documented_record_commands_count_only_when_they_succeed_in_repo(self):
+        self.empty_queue()
+        ask = ("user", "請把匯出功能排到第一優先")
+        decide = (f"python3 -I .herdr-tracks/app/use/coordinator.py decide --config {self.root / 'sf.toml'} "
+                  "--issue 858 --kind return --by owner --basis '使用者要求' '匯出功能排第一'")
+        comment = "GH_TOKEN=$(gh auth token --user lead) gh issue comment 858 -R o/r --body-file note.md"
+
+        def ran(command, failed=False):
+            return [("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                    "input": {"command": command}}]),
+                    ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": failed,
+                               "content": "error" if failed else "ok"}])]
+
+        for label, rows in (
+            ("decide 失敗", ran(decide, failed=True)),
+            ("帶帳號寫到其他 repo", ran(comment.replace("o/r", "o/other"))),
+            ("只讀取 issue", ran("GH_TOKEN=$(gh auth token --user lead) gh issue view 858 -R o/r --comments")),
+        ):
+            with self.subTest(unrecorded=label):
+                out, _ = self.discuss(ask, *rows)
+                self.assertTrue(out, "缺少討論記錄提醒")
+                self.assertEqual(json.loads(out)["decision"], "block")
+        for label, command in (("decide", decide), ("帶帳號留言", comment)):
+            with self.subTest(recorded=label):
+                self.assertEqual(self.discuss(ask, *ran(command))[0], "")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
