@@ -1575,7 +1575,8 @@ class Runner:
         if titles:
             result = self._research_sections(text, titles)
             if result["status"] != "done":
-                return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], "unrecoverable")
+                reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
+                return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
             for title in titles:
                 body = body_lint._section(result["summary"], title)
                 if body:
