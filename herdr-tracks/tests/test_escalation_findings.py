@@ -65,6 +65,14 @@ class EscalationFindings(unittest.TestCase):
         self.assertIn("連線至", self.items[0])
         self.assertIn("補檢查", self.items[0])
 
+    def test_private_mail_keeps_timeout_and_fix(self):
+        address = "user" + "@" + "example.com"
+        self.report(f"寄信至 {address} 逾時，請重試")
+        self.assertNotIn(address, self.body)
+        self.check_items("逾時，請重試")
+        self.assertIn("寄信至", self.items[0])
+        self.assertIn("補檢查", self.items[0])
+
     def test_markdown_keeps_quoted_findings(self):
         for kind, content in (
             ("list", "檢查結果\n- 推測漏讀設定"),
