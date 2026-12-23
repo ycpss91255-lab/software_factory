@@ -195,8 +195,17 @@ class RunnerReuseTest(unittest.TestCase):
         s.head = "b" * 40
         return s, first
 
+    def passed_then(self, *pids):
+        s = Setup(patch_id_fn=ids(*pids))
+        bind(s, "a" * 40)
+        first = s.r.verify(7)
+        self.assertEqual(first["review"], "pass")
+        s.r.sync_base(7, "請合併 origin/agent")
+        s.head = "b" * 40
+        return s, first
+
     def test_an_unchanged_patch_reuses_the_verdict_and_restarts_nobody(self):
-        s, first = self.returned_then("p1")
+        s, first = self.passed_then("p1")
         closes, calls = len(s.closes()), len(s.drive.calls)
         res = s.r.verify(7)
         self.assertEqual({**res, "binding": None}, {**first, "binding": None})
@@ -206,7 +215,7 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertIn("i7-claude-review-spec", s.live())
 
     def test_the_reuse_is_noted_in_a_handoff_comment(self):
-        s, _ = self.returned_then("p1")
+        s, _ = self.passed_then("p1")
         s.r.verify(7)
         body = s.io.posted[-1]
         self.assertIn("沿用第 1 輪", body)
@@ -216,17 +225,17 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertEqual([m[0] for m in rr.parse_markers(s.io.posted)], [1])
 
     def test_the_reused_round_is_recorded_in_the_state_file(self):
-        s, first = self.returned_then("p1")
+        s, first = self.passed_then("p1")
         s.r.verify(7)
         rec = rr.read_state(s.box, 7)["rounds"]["2"]
         self.assertEqual(rec["reused_from"], 1)
         self.assertEqual(rec["patch_id"], "p1")
-        self.assertEqual(rec["verdict"], {"review": "return", "feedback": first["feedback"],
+        self.assertEqual(rec["verdict"], {"review": "pass", "feedback": first["feedback"],
                                           "suggestions": first["suggestions"], "pre_existing": first["pre_existing"]})
         self.assertNotIn("agents", rec)
 
     def test_pre_existing_issues_of_the_reused_round_still_reach_the_final_handoff(self):
-        s, _ = self.returned_then("p1")
+        s, _ = self.passed_then("p1")
         st = rr.read_state(s.box, 7)
         st["rounds"]["1"]["verdict"]["pre_existing"] = ["[spec] a.py: 舊問題（base abc1234 重現：cmd）"]
         rr.update_state(s.box, 7, rounds=st["rounds"])
@@ -234,7 +243,7 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertEqual(s.r.verify(7)["pre_existing"], ["[spec] a.py: 舊問題（base abc1234 重現：cmd）"])
 
     def test_a_reused_verdict_is_bound_to_the_head_read_in_this_round(self):
-        s, _ = self.returned_then("p1")
+        s, _ = self.passed_then("p1")
         s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": "b" * 40, "head_ref": "feat/7-demo"}
         res = s.r.verify(7)
         self.assertEqual(rr.read_state(s.box, 7)["rounds"]["2"]["reused_from"], 1)
@@ -256,7 +265,7 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertIn("i7-claude-review-spec-r2", s.live())
 
     def test_a_rerun_of_the_reused_round_does_not_post_again(self):
-        s, first = self.returned_then("p1")
+        s, first = self.passed_then("p1")
         s.r.verify(7)
         posted = len(s.io.posted)
         s.r.ctx["round"] -= 1
@@ -264,7 +273,7 @@ class RunnerReuseTest(unittest.TestCase):
         self.assertEqual(len(s.io.posted), posted)
 
     def test_the_round_after_a_reuse_retires_the_agents_of_the_round_that_ran(self):
-        s, _ = self.returned_then("p1", "p1", "p2")
+        s, _ = self.passed_then("p1", "p1", "p2")
         s.r.verify(7)
         s.r.fix(7, RETURN)
         s.head = "c" * 40
@@ -283,12 +292,10 @@ class RunnerGitTest(unittest.TestCase):
         s.r.wt_path = repo.path
         s.io.pr_binding = lambda pr: {"repo": "o/r", "pr": pr, "base": "agent", "head_sha": repo.git("rev-parse", "HEAD"),
                                       "head_ref": "feat/7-demo"}
-        s.drive.on("review-spec", ok(SPEC_FAIL),
-                   ok(finding("spec")))
-        self.assertEqual(s.r.verify(7)["review"], "return")
-        s.r.fix(7, RETURN)
+        self.assertEqual(s.r.verify(7)["review"], "pass")
+        s.r.sync_base(7, "請合併 origin/agent")
         repo.advance_base()
-        self.assertEqual(s.r.verify(7)["review"], "return")
+        self.assertEqual(s.r.verify(7)["review"], "pass")
         self.assertNotIn("i7-claude-review-spec-r2", s.live())
         s.r.fix(7, RETURN)
         repo.write("b.py", "print(1)\n")

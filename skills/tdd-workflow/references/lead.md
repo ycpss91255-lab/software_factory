@@ -95,7 +95,10 @@ python3 -I .herdr-tracks/app/use/lead_run.py --config <設定檔> --issue <n> --
 
 - **第一段：** spec、standards 改用 `[roles] code_review`（預設 codex）、reviewer 帳號，與驗收 tester 同時派出（#317 不變），照現行 `review_outcome` 判讀；不通過照舊退回 builder，不派最後把關。
 - **第二段（最後把關）：** 第一段通過後才派 `[roles] final_review`（預設 claude）、`final_reviewer` 帳號的全新 agent，名稱 `i<n>-<agent>-review-final`（第 2 輪起加 `-r<輪次>`），識別 `final-r<輪次>`，版面槽位 `reviewer-final`。任務附第一段與驗收 tester 的結構化結果，看整個 PR（diff、紅綠鏈、驗收結果、第一段結論），結果檔 `verdict` 為 `pass` 或 `fixes`。
-- **退回：** 最後把關給 `fixes` 時本輪記為退回，回饋逐條交給 builder；下一輪以全新 agent 從第一段重跑。次數上限沿用 `--max-failures`，超過以 `coordinator_decision` 上報。
+- **退回原因（#857）**　最後把關必填 `return_reasons`。通過填空陣列，退回至少一項，依 `fixes` 順序逐項填寫。筆數不同時要求重寫，重寫後仍不同就將所有修正列為 `defect`，保留每項全文供跨輪比對。
+  - `behind_base` 表示分支落後。lead 先用 `git fetch` 更新 `origin/<base>`，再用 `git rev-list --count <head>..origin/<base>` 確認落後筆數大於零。更新失敗會記入 `stages.base_fetch`。核實的落後不列入跨輪問題清單。
+  - `full_suite` 表示完整測試失敗。lead 核對本輪 head 與指定帳號的完整測試狀態，須為失敗且結束碼非零。
+  - `defect` 包括其他問題、原因不明及上述核對失敗的項目。lead 逐條將回饋交給 builder，依 `--max-failures` 限制修正次數，達上限時以 `coordinator_decision` 上報。
 - **程式把關（兩段審查由 lead_run 與合併閘門強制，#429）：** 開輪前 `final_review` 與 `coding` 同廠牌且沒有 init 同廠牌記錄就停下上報、不派任何 reviewer；最後把關派出後比對本輪第一段與驗收 tester 的 session，相同（沿用第一段的 agent）就不採用並上報。兩段結果分別寫入狀態檔該輪的 `stages`（寫入後不可改），合併前 `lead.run_issue` 呼叫 `Runner.merge_guard`：驗收對象 head 最近一輪（沿用的輪次追到來源）的 `verdict`、`code_review`、`final` 都是 `pass` 才合併，否則以 `coordinator_decision` 上報。最後把關仍在跑時重跑接續同一輪，不重派第一段，閘門保持關閉。
 - **核准與交接：** 最後把關列在 `steps()`，停在核准畫面時一樣帶自己的 `approve_cmd`（#422）；交接區塊不合格時依內文 `final-r<n>` 退回該輪最後把關補交接。
 - #308 的 `coding≠review` 已退場：第一段可與 builder 同廠牌，廠牌分離由 `final_review≠coding` 負責（`config.md`）。
@@ -111,18 +114,18 @@ reviewer（Spec、Standards 各一）與 tester **每一輪 review 都是全新 
 - **整組關閉的關係：** 每輪取代關閉是 `cleanup.md`「完成即關閉、整組一次關閉」（#233）唯一的例外；PR 關閉後的整組關閉仍關閉最後一輪的 agent 與 builder，並一起刪位置表。
 
 ## 審查結果綁定 patch-id（#307）
-審查結果綁定 PR diff 的 patch-id：只是 merge 進基底分支、diff 內容沒變時沿用原審查結果，不重開 reviewer 與 tester；內容一變就照「每輪重啟（#247）」重審。由 lead 程式判定（`Runner.reuse_round`、`round_restart.patch_id`／`reusable_verdict`），不靠文字約定。
+由 lead 程式判定哪些審查結果可沿用（`Runner.reuse_round`、`round_restart.patch_id`／`reusable_verdict`）。新 head 一律不沿用退回結果。修改內容改變時照「每輪重啟（#247）」重審。
 - **計算：** 每輪在 worktree 以 `git merge-base origin/<base> HEAD` 取 merge-base，算 `git diff <merge-base>..HEAD | git patch-id --verbatim`（`--verbatim` 隱含 `--stable`，另外不忽略空白：Python 縮排或行尾空白改了都算內容變更）。只計算：不 rebase、不 fetch、不改任何 ref。commit 訊息、commit 的切法、空 commit 與 merge-base 的移動都不影響結果；改一行空白、新增檔案、改二進位內容會改變結果。
 - **記錄：** 每輪審查結果收齊後，把 PR、`patch_id` 與 `verdict`（通過或退回與回饋）合併寫入 `<box>/lead-<n>.state.json` 該輪的 `rounds` 記錄。
-- **比對：** 閘門通過、重啟檢查之前先比對：rnd 之前最近一輪有結果的記錄，同一個 PR 且 patch-id 相同就沿用該輪結果（含退回的回饋），本輪記錄 `reused_from`，不關閉、不啟動任何 reviewer 或 tester，並在 issue 留沿用的交接留言（`phase=review`、`role=supervisor`（交接協定保留的舊別名），說明沿用哪一輪與 patch-id，機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`；不是 `review-round` 標記，這一輪沒有啟動 agent）。只看最近一輪：內容改過又改回原樣仍要重審。
-- **不沿用：** patch-id 不同、PR 不同、算不出來（worktree 不在、不是 git repo、找不到基底、diff 為空）一律走每輪重啟；狀態檔遺失時沒有可比對的記錄，也走重啟。重跑同一輪：已沿用過就回傳同一個結果、不重貼留言；本輪已重啟過就不沿用。沿用之後的下一輪重啟，被取代的 agent 記為實際執行的那一輪。沿用的退回仍計入 `fix_rounds` 上限。
+- **比對通過結果**　閘門通過後，只比對最近一輪有結果的記錄。PR、patch-id 與決定相同且來源可信時，可沿用通過結果。兩段審查仍須核對新 head 的最後把關交接與完整測試狀態，必要時重派最後把關。整輪沿用時記錄 `reused_from`，並在 issue 留交接留言（`phase=review`、`role=supervisor`），附機器標記 `<!-- herdr-tracks:review-reuse:<輪次> pr=<PR> from=<沿用輪次> patch=<patch-id> -->`。內容改過又改回原樣仍要重審。
+- **退回後的重審（#857）**　同一 PR 換 head 後，只有決定與 patch-id 不變、第一段已通過、沒有審查發現，且最後把關的退回原因全是核實的 `behind_base` 或 `full_suite`，才沿用第一段，只重跑完整測試與最後把關，該次同步不計入 `fix_rounds`。其他退回從第一段重審並計次，包括有 `defect`、修改內容改變及舊紀錄缺少 `return_reasons`。PR 不同、patch-id 算不出來或狀態檔遺失時也重新派工。
 
 ## 審查結果綁定 head（#355）
 輪次由狀態檔決定，不靠 lead_run 行程內的計數（重跑是新的行程）。由 lead 程式判定（`Runner._pick_round`、`round_restart.last_round`／`same_target`／`mark_fix`）。
 - **記錄：** 每輪開始時把審查對象（PR、`head`、`patch_id`）寫入該輪記錄；審查任務文字帶 head 與 patch-id，herdr_drive 的任務 hash 隨之改變，舊結果檔不會被回傳；輪次與沿用的交接區塊 `head_sha` 填該 head。
 - **開新一輪：** 最近一輪的 PR、head、patch-id 任一與目前不同（含沒有 `head` 的舊記錄）就開新一輪（最近一輪 + 1），舊結果一律視為過期。
 - **同一個 head 重跑：** 對象相同且已有結果，回傳該輪結果但不開新一輪、不再計失敗；builder 在同一行程已依該輪回饋回報修完卻沒有新 commit，上報 blocker，不空轉。
-- **失敗次數：** `fix_rounds` 每輪審查結果只計一次（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。builder 的修正任務帶「第 N 次退回修正」（N＝已計的 `fix_rounds`），新一輪的回饋即使與上一輪逐字相同也會重新交派。
+- **失敗次數：** `fix_rounds` 每輪審查結果最多計一次，符合上述免計次條件時在 builder 完成後扣回暫計次數（記在該輪的 `fix`），閘門或證據不齊的退回照舊每次計一次；`lead.run_issue` 依 `fix_rounds` 的實際增量計算上限。builder 的修正任務帶「第 N 次退回修正」（N＝已計的 `fix_rounds`），新一輪的回饋即使與上一輪逐字相同也會重新交派。
 - **重跑接續：** 該輪的修正已交給 builder 但未完成（`fix.done` 為假），重跑時先以同一份回饋接續 builder，不重建、不重審；狀態檔已有同一個 PR 的審查輪次時續跑從驗收接。
 
 ## 沿用條件與決定重審（#358）

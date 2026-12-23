@@ -433,13 +433,17 @@ def same_target(rec, pr, head, pid, decision=None):
             and rec.get("decision") == decision)
 
 
-def mark_fix(box, issue, rnd, feedback, done, *, writer_cycle=None):
+def mark_fix(box, issue, rnd, feedback, done, *, writer_cycle=None, check_sync=False, synced=False):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     rec["fix"] = {"feedback": feedback or "", "done": bool(done)}
+    if check_sync:
+        rec["fix"]["check_sync"] = True
     rounds[str(rnd)] = rec
     changes = {}
+    if synced:
+        changes["fix_rounds"] = max(0, state.get("fix_rounds", 0) - 1)
     if writer_cycle is not None:
         changes["writer_base"] = writer_cycle
         if rec["verdict"].get("role") == "test_writer":
