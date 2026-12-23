@@ -116,3 +116,37 @@ class ConditionalWatch(unittest.TestCase):
             self.assertIn("state=all", self.calls[0])
             self.assertIn("sort=updated", self.calls[0])
             self.assertRegex(self.calls[0], r'(?i)if-none-match:\s*"first"')
+
+    def comment(self, n, stamp, body=None):
+        issue = self.issues[n]
+        cid = n * 100 + len(issue["history"])
+        url = f"https://example.invalid/o/r/issues/{n}#issuecomment-{cid}"
+        author = {"login": "lead"}
+        issue["history"].append(dict(id=cid, user=author, author=author, url=url, html_url=url,
+                                     createdAt=stamp, created_at=stamp, updated_at=stamp,
+                                     body=body or "lead 訊息（2026-01-02）：needs-decision\n\n收件者：owner（session message 只帶本留言連結）\n\n請決定"))
+        issue.update(comments=len(issue["history"]), updated_at=stamp)
+        return url
+
+    def test_equal_timestamp_comment_and_label_only_fetch_deltas(self):
+        for n in (8, 9, 10):
+            self.add_issue(n, self.root / "repo.toml")
+        self.table.rows[10]["state"] = "完成"
+        self.table.save(self.state)
+        label = [{"name": "needs-decision"}]
+        self.issues[7]["labels"] = label
+        self.comment(7, OLD, "先前留言")
+        previous = self.comment(8, OLD)
+        self.poll()
+        self.remote["etag"] = '"second"'
+        latest = self.comment(7, NEW)
+        self.issues[8].update(labels=label, updated_at=NEW)
+        self.issues[10]["updated_at"] = NEW
+        self.remote["page"] = [self.issues[n] for n in (7, 8, 10, 9)]
+        out = self.poll(130)
+        self.assertIn("#7 需要決定 " + latest, out)
+        self.assertIn("#8 需要決定 " + previous, out)
+        calls = "\n".join(self.calls)
+        self.assertNotRegex(calls, r"(issue view |issues/)(9|10)\b")
+        self.assertNotRegex(calls, r"issue view .*comments")
+        self.assertRegex(calls, r"issues/7/comments.*since=" + OLD)
