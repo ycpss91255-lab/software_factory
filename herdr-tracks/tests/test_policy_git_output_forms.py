@@ -112,6 +112,15 @@ class GitOutputFormsTest(unittest.TestCase):
                    hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
         self.check('git diff HEAD -- "*.py"', ALLOW)
 
+    def test_hyphenated_output_verbs(self):
+        self.check("git diff-pairs -z --output=/w/ws/other", DENY)
+        self.check("git diff-pairs -z --output=/w/ws/.box/x", ALLOW)
+        for prefix in ("diff", "log", "show", "rev-list", "blame"):
+            self.check(f"git {prefix}-example --output=/w/ws/other", DENY)
+        self.check("git show-ref --heads", ALLOW)
+        self.check("git show-ref --output=/w/ws/other", DENY)
+        self.check("git diff-tree -p HEAD", ALLOW)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
