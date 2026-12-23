@@ -246,6 +246,36 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(runner.fix_rounds(), 0)
         self.h.check(("pass",))
 
+    def check_missing_path(self, target):
+        self.h.start_merge()
+        self.h.put("a = 5\n", history.OTHER)
+        self.h.git("rm", "-f", history.PATH)
+        if target:
+            self.h.put("a = 2\n", target)
+        merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+        present = [history.OTHER] + ([target] if target else [])
+        self.h.confirm(*[(merged, self.h.blob(merged, p), p) for p in present])
+        self.h.check(("fail",))
+        blocked = dict(WROTE, status="blocked_real", blockers=["原路徑缺檔，無法核對"], red_commits=[])
+        self.drive.on("test-writer", ok(blocked))
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertEqual(runner.fix_rounds(), 0, result)
+        self.assertEqual(len(self.writers()), 1, result)
+        self.assertEqual(names(self.drive), self.writers())
+        task = self.drive.tasks[self.writers()[0]][0]
+        self.assertIn(merged, task)
+        self.assertIn(history.PATH, task, "任務缺少原路徑")
+        self.assertIn("補回", task)
+        self.assertIn("原路徑缺檔", result.get("blocker", ""), result)
+        self.h.check(("fail",))
+
+    def test_deleted_test_routes_to_writer(self):
+        self.check_missing_path(None)
+
+    def test_renamed_test_routes_to_writer(self):
+        self.check_missing_path("tests/test_moved.py")
+
     def test_partial_confirmation_requires_a_second_push(self):
         self.check_push(partial=True)
 
