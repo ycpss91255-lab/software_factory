@@ -648,6 +648,7 @@ def _interactive_git(toks):
 
 _GIT_SINGLE = r"'[^']*'"
 _GIT_DOUBLE = r'"(?:[^"$`\\]|\\[^\n]|\$(?="))*"'
+_GIT_WRAPPER = re.compile(rf"""(?:{_GIT_SINGLE}|"[^"\\]*"|\\[^\n]|[^'"\\])+""")
 _GIT_BARE = r"[\w./:@%+=,^-]|\\[^\n]|(?<=[\w^~}])~|[@^]\{(?![^}]*\.\.)[\w./:+-]*\}"
 _GIT_FIXED = re.compile(rf"(?:\d*(?:>>?|<)(?:&\d)?)?(?:{_GIT_BARE}|{_GIT_SINGLE}|{_GIT_DOUBLE})*")
 _GIT_VAR = r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"
@@ -819,7 +820,10 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
         if m:
             ctx = dict(ctx, repo_commands_blocked=True)
-        error = outer_error or _git_expansion_error(wrapped.group(1))
+        raw = wrapped.group(1)
+        error = outer_error or _git_expansion_error(raw)
+        if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
+            error = "雙引號包裝的 Git 指令不可含反斜線，請改用單引號包裝或直接執行"
         return decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
     if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
