@@ -2,6 +2,7 @@ import json
 import re
 import shlex
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -76,7 +77,8 @@ def digest(n, source):
     later = decisions.trusted_decisions(comments[current + 1:], {author}) if author else []
     if any(MARK.search(body) and re.search(r"^決定：", body, re.M) for _, _, body in later):
         raise ValueError("上報後已有決定")
-    body = OUTBOX.sub("", comments[current]["body"])
+    original = comments[current]["body"]
+    body = OUTBOX.sub("", original)
     prior = [{"marker": m, "url": c["url"]} for c in comments[:current] if c.get("url")
              for m in MARK.findall(c["body"]) if m in body]
     text = body.strip()
@@ -120,7 +122,7 @@ def digest(n, source):
                 items = items[:i - 1]
                 break
             end += 1
-    return summary, cause, items, url
+    return summary, cause, items, url, original
 
 
 def invoke(argv):
@@ -158,6 +160,26 @@ def answer(summary, cause, items, run):
     return {"kind": "insufficient", "missing": "兩次結果格式不符"}
 
 
+def finish(marker, status, **fields):
+    with tempfile.NamedTemporaryFile(dir=marker.parent, mode="w", encoding="utf-8", delete=False) as stream:
+        tmp = Path(stream.name)
+        stream.write(encode({"status": status, **fields}))
+    try:
+        tmp.replace(marker)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def previous(marker, url):
+    raw = marker.read_text(encoding="utf-8")
+    state = json.loads(raw) if raw else {"status": "processing"}
+    if state["status"] == "returned":
+        print(encode({"coordinator": state["reason"], "report": url}))
+        return 1
+    print(encode({state["status"]: url}))
+    return 0 if state["status"] == "processed" else 1
+
+
 def execute(a, row, forge, io, run, decide):
     n = a.issue
     if not row:
@@ -167,7 +189,7 @@ def execute(a, row, forge, io, run, decide):
             cfg = tomllib.load(f)
         io = lead_io.LeadIO(cfg["forge"]["repo"], roles.resolve_accounts(cfg)["lead"])
     source = forge(n) if forge else remote(io, n)
-    summary, cause, items, url = digest(n, source)
+    summary, cause, items, url, body = digest(n, source)
     key = re.fullmatch(r"https://[\w.-]+/[\w.-]+/[\w.-]+/issues/(\d+)#issuecomment-(\d+)", url)
     if not key or not url.startswith(io.issue_url(n) + "#"):
         raise ValueError("上報連結與 issue 不符")
@@ -181,23 +203,35 @@ def execute(a, row, forge, io, run, decide):
     if not command:
         raise ValueError("缺少原派工指令")
     try:
-        marker.touch(exist_ok=False)
+        with marker.open("x", encoding="utf-8") as stream:
+            stream.write(encode({"status": "processing"}))
     except FileExistsError:
-        print(encode({"processed": url}))
-        return 0
-    result = answer(summary, cause, items, run or invoke)
-    kind = result["kind"]
-    if kind == "insufficient":
-        print(encode({"coordinator": result["missing"], "report": url}))
-        return 1
+        return previous(marker, url)
+    try:
+        result = answer(summary, cause, items, run or invoke)
+        kind = result["kind"]
+        if kind == "insufficient":
+            raise ValueError(result["missing"])
+        current = forge(n) if forge else remote(io, n)
+        if digest(n, current) != (summary, cause, items, url, body):
+            raise ValueError("上報或 PR 已更新，請重新核對")
+        if kind == "user":
+            io.add_label(n, "needs-decision")
+        else:
+            target = None
+            if kind == "return":
+                pr = current.get("pr")
+                target = decisions.return_target({"number": pr, "state": "OPEN",
+                                                  "headRefOid": current.get("head_sha")} if pr else None)
+            link = decide(io, "issue", n, kind, url, result["text"], return_target=target)
+    except Exception as exc:  # noqa: BLE001
+        reason = str(exc)[:300] or type(exc).__name__
+        finish(marker, "returned", reason=reason)
+        return previous(marker, url)
+    finish(marker, "processed")
     if kind == "user":
-        io.add_label(n, "needs-decision")
-        print(encode({"needs-decision": url, "reason": result.get("reason", "決定涉及使用者保留事項")}))
+        print(encode({"needs-decision": url, "reason": result["reason"]}))
         return 0
-    if not forge and digest(n, remote(io, n)) != (summary, cause, items, url):
-        raise ValueError("上報或 PR 已更新，請重新核對")
-    target = decisions.return_target(io.open_return_pr(n)) if kind == "return" else None
-    link = decide(io, "issue", n, kind, url, result["text"], return_target=target)
     print(encode({"decided": n, "url": link}))
     argv = ["env", *shlex.split(command)]
     return run(argv)[0] if run else subprocess.run(argv, check=False).returncode
