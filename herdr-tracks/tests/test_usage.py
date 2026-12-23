@@ -105,6 +105,19 @@ class UsageTest(unittest.TestCase):
                          (1, 60, 20, 12))
         self.assertEqual(data["total"]["tokens"], 92)
 
+    def test_session_entering_worktree_is_charged_to_its_issue(self):
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        rows = [dict(type="assistant", sessionId="visitor", cwd=str(cwd), timestamp=f"2026-12-22T01:00:0{i}Z",
+                     message=dict(id=f"v{i}", usage=dict(input_tokens=size, output_tokens=1)))
+                for i, (cwd, size) in enumerate(((self.home, 100), (self.ws / "worktree/913/demo", 20),
+                                                 (self.home, 400)))]
+        (folder / "visitor.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        row = data["roles"].get("未歸類", {})
+        self.assertEqual((row.get("calls"), row.get("tokens")), (1, 21))
+        self.assertEqual(data["unassigned"], {"status": "沒有資料"})
+
     def test_issue_rollup(self):
         self.claude("first")
         self.claude("second", size=20)
