@@ -251,7 +251,7 @@ class GitOutputFormsTest(unittest.TestCase):
             ):
                 self.check(command, DENY, cwd=f"{root}/sub", role=role, hint="絕對路徑")
 
-    def test_relative_output_resolves_from_git_directory(self):
+    def test_git_directory_option_does_not_allow_relative_output(self):
         for verb in ("diff", "log", "show"):
             for command in (
                 f"git -C /w/ws/.herdr-tracks {verb} --output=x HEAD",
