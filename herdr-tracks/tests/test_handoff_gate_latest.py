@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 import sys
 import tempfile
@@ -55,7 +56,11 @@ class LeadRunSnapshotTest(unittest.TestCase):
     def test_snapshot_keeps_comment_author(self):
         class G:
             def gh(self, *a):
-                return json.dumps({"title": "T", "body": "B", "commits": [], "files": [],
+                if a == ("pr", "diff", "12", "-R", "o/r"):
+                    return ""
+                if a == ("api", "repos/o/r/commits/abc"):
+                    return json.dumps({"commit": {"message": "docs(x): 說明（#7）"}, "files": []})
+                return snapshot_reply(a, {"title": "T", "body": "B", "commits": [{"oid": "abc"}], "files": [],
                                    "comments": [{"body": "c", "author": {"login": "bld"}}, {"body": "d"}]})
         snap = lead_run.fetch_snapshot(G(), "o/r", 12)
         self.assertEqual(snap["comments"], [{"body": "c", "author": "bld"}, {"body": "d", "author": None}])

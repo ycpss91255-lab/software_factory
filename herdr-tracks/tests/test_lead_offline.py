@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+from _snapshot_gh import snapshot_reply
 from pathlib import Path
 import tempfile
 import unittest
@@ -333,8 +334,10 @@ class OfflineLead(unittest.TestCase):
         review = dict(author=dict(login="rev"), body=f"```json\n{json.dumps(record)}\n```")
 
         def forge(cmd, env=None, stdin=None):
-            if cmd[1:3] == ["pr", "view"]:
-                return 0, json.dumps(dict(headRefOid=head, reviews=[review]))
+            if cmd[1:3] in (["pr", "view"], ["api", "graphql"]):
+                return 0, snapshot_reply(cmd[1:], dict(commits=[dict(oid=head)], reviews=[review]))
+            if cmd[1:3] == ["api", f"repos/org/repo/commits/{head}"]:
+                return 0, json.dumps({"commit": {"message": "docs(x): 說明（#7）"}, "files": []})
             if "/statuses?" in cmd[-1]:
                 return 0, json.dumps([[dict(context="full-suite", creator=dict(login="fin"),
                                             state="success", description="test --all (exit 0) tests=5")]])

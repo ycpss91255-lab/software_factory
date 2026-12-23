@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 import sys
 import unittest
@@ -16,8 +17,8 @@ class G:
         self.message = FULL + "\n\n" + BODY if message is None else message
 
     def gh(self, *a):
-        if a[:2] == ("pr", "view"):
-            return json.dumps({"title": "T", "body": "B", "comments": [], "files": [],
+        if a[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(a, {"title": "T", "body": "B", "comments": [], "files": [],
                                "commits": [{"oid": "abc", "messageHeadline": FULL[:70] + "…", "messageBody": "…" + BODY}]})
         return json.dumps({"commit": {"message": self.message}, "files": [{"filename": "a.py", "additions": 1, "deletions": 0}]})
 
@@ -36,7 +37,7 @@ class SnapshotMessageTest(unittest.TestCase):
     def test_missing_rest_message_fails_instead_of_using_the_truncated_headline(self):
         class NoMsg(G):
             def gh(self, *a):
-                if a[:2] == ("pr", "view"):
+                if a[:2] in (("pr", "view"), ("api", "graphql")):
                     return super().gh(*a)
                 return json.dumps({"files": []})
         with self.assertRaisesRegex(RuntimeError, "abc"):

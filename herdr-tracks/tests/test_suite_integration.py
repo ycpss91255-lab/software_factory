@@ -22,6 +22,11 @@ log = Path(__file__).with_name("statuses.json")
 rows = json.loads(log.read_text())
 if args[:3] == ["pr", "view", "12"]:
     print(json.dumps(dict(url="https://github.com/o/r/pull/12", state="OPEN", headRefOid=head)))
+elif args[:2] == ["api", "graphql"]:
+    from _snapshot_gh import snapshot_reply
+    print(snapshot_reply(args, dict(commits=[dict(oid=head)])))
+elif args[:2] == ["api", "repos/o/r/commits/" + head]:
+    print(json.dumps({"commit": {"message": "docs(x): 說明（#7）"}, "files": []}))
 elif args[:3] == ["pr", "diff", "12"]:
     pass
 elif args[:2] == ["api", "user"]:
@@ -40,6 +45,7 @@ else:
 class SuiteIntegrationTest(unittest.TestCase):
     def setUp(self):
         root = Path(_paths.tmpdir())
+        (root / "_snapshot_gh.py").write_bytes(Path(__file__).with_name("_snapshot_gh.py").read_bytes())
         self.log = root / "statuses.json"
         self.log.write_text("[]")
         for name, source in (("gh", GH), ("git", """#!/bin/sh

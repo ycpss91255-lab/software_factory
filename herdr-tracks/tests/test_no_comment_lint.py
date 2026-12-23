@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 import subprocess
 import sys
@@ -310,8 +311,8 @@ class FakeGh:
 
     def gh(self, *a):
         self.calls.append(a)
-        if a[:2] == ("pr", "view"):
-            return json.dumps({"title": "T", "body": "B", "comments": [], "files": [],
+        if a[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(a, {"title": "T", "body": "B", "comments": [], "files": [],
                                "commits": [{"oid": "c1"}, {"oid": "c2"}]})
         if a[:2] == ("pr", "diff"):
             return PR_DIFF
