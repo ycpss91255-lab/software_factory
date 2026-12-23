@@ -1531,6 +1531,7 @@ class Runner:
 再實際執行最小範例，以程式碼區塊列出 $ 指令及下一行的實際輸出。提出 Test seams。
 {SEAM_FORMAT_HINT}
 只在結果 summary 提供以下 Markdown 段落（各用 ## 標題）：{'、'.join(titles)}。由 lead 補留言，不自行發布或改檔。
+段落內不得使用 ## 或 ### 子標題，以免複查時把段落拆開。
 無法重現、根因屬於別的 issue 或需要改變範圍時，回報 blocked_real，在 blockers 附原因與證據。
 
 【issue 內文】
