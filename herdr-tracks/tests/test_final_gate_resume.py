@@ -35,6 +35,23 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(forge.dispatched[-1], (forge.head, forge.head))
         self.assertEqual(code, 0, result)
 
+    def test_remote_synced_resume_only_repeats_final_with_real_patch_id(self):
+        ws = _paths.tmpdir()
+        forge = CrashingForge(ws, file_changes=True)
+        forge.behind = 0
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(ws, forge, real_patch_id=True)
+        (forge.remote / "base.txt").write_text("upstream\n")
+        queue.git(forge.remote, "add", "base.txt")
+        queue.git(forge.remote, "commit", "-m", "advance agent")
+        forge.advance()
+        resumed = []
+        code, result = queue.execute(ws, forge, resumed.append, real_patch_id=True)
+        self.assertNotIn("sync", forge.events)
+        self.assertEqual(resumed, ["final"])
+        self.assertEqual(forge.dispatched[-1], (forge.head, forge.head))
+        self.assertEqual(code, 0, result)
+
     def test_resume_fast_forwards_before_dispatch(self):
         ws = _paths.tmpdir()
         forge = queue.GitForge(ws)
