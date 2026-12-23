@@ -63,6 +63,6 @@ class ReuseSuiteFailAgainTest(unittest.TestCase):
         for first in (FINAL_PASS, failing_first):
             with self.subTest(first=first["verdict"]):
                 names, code, log = self.sync(first)
-                self.assertLessEqual(set(names), {"i7-claude-review-final-r2"}, log)
+                self.assertEqual(names, [], log)
                 self.assertNotEqual(code, 0, log)
                 self.assertNotIn("merge", log)
