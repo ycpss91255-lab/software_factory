@@ -68,7 +68,7 @@ class PendingSyncTest(unittest.TestCase):
                                  lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
                                  queue.TWO, 7, "demo", io.repo, self.ws, self.ws, str(Path(self.ws, ".box")),
                                  "herdr_drive.py", "w1", base="agent", herdr_run=queue.FakeHerdr(),
-                                 add="worktree-add.sh", prune="worktree-prune.sh", patch_id_fn=lambda: "same")
+                                 add="worktree-add.sh", prune="worktree-prune.sh")
         runner.bind(io)
         try:
             result = lead.run_issue(7, io, max_failures=1)
