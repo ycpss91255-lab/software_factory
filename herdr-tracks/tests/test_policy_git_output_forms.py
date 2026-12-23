@@ -61,6 +61,12 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_stash_without_action(self):
         self.check("git stash", ALLOW, role="builder")
 
+    def test_stash_list_output(self):
+        self.check("git stash list -5", ALLOW, role="builder")
+        for role in ("builder", "reviewer"):
+            for separator in ("=", " "):
+                self.check(f"git stash list --output{separator}/w/ws/other", DENY, role=role)
+
     def test_redirect_after_output_option(self):
         for role in ("reviewer", "builder"):
             for redirect in ("2>/dev/null", "2> /dev/null", ">/dev/null"):
