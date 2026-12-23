@@ -601,7 +601,11 @@ QUIET_PROMPT = (" [ -n \"$FISH_VERSION\" ] && eval 'begin; "
                 "for handler in (functions --handlers-type generic | "
                 "string replace -rf \"^fish_(?:pre|post)exec +\" \"\"); "
                 "functions --erase -- \"$handler\"; end; "
-                "set -g fish_history \"\"; command true; end; "
+                "set -g fish_history \"\"; "
+                "set -l children /proc/$fish_pid/task/$fish_pid/children; "
+                "if test -r $children; for attempt in (seq 100); "
+                "read -lz pending < $children; or break; command sleep 0.02; end; end; "
+                "command true; end; "
                 "function fish_prompt; printf \"%s\" \"> \"; end; "
                 "function fish_right_prompt; end'")
 
