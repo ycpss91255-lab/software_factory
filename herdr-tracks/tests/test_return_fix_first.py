@@ -303,6 +303,26 @@ class DecideReturnTest(unittest.TestCase):
         for head in (recorded["headRefOid"], self.io.head):
             self.assertIn(f"PR #12 @ {head}", output.getvalue())
 
+    def run_after_target_change(self, current):
+        self.record([self.pr()])
+        self.io.head = "c" * 40
+        self.io.pr_state = lambda issue: current and self.pr(headRefName=self.io.branch, **current)
+        self.io.cleanup = lambda issue: self.io._cleaner(issue)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                status = self.resume(interrupt=True)["status"]
+            except Interrupted:
+                status = "dispatched"
+        return status, output.getvalue()
+
+    def test_merged_pr_reports_changed_head_before_wrapup(self):
+        status, text = self.run_after_target_change({"state": "MERGED"})
+        self.assertEqual((status, self.order), ("done", []))
+        self.assertIn("以 merge commit 合併（PR #12）", self.io.records[-1]["body"])
+        for head in ("a" * 40, "c" * 40):
+            self.assertIn(f"PR #12 @ {head}", text)
+
     def test_changed_head_reports_both_targets(self):
         self.check_mismatch([self.pr()], "PR #12 @ " + self.io.head)
 
