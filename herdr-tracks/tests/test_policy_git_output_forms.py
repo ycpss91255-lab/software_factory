@@ -61,6 +61,15 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_stash_without_action(self):
         self.check("git stash", ALLOW, role="builder")
 
+    def test_redirect_after_output_option(self):
+        for role in ("reviewer", "builder"):
+            for redirect in ("2>/dev/null", "2> /dev/null", ">/dev/null"):
+                self.check(
+                    f"git log --output {redirect} /w/ws/other HEAD",
+                    DENY, cwd="/w/ws/.box", role=role, hint=r"--output=",
+                )
+            self.check("git diff --output=/w/ws/.box/x HEAD 2>/dev/null", ALLOW, role=role)
+
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
 
