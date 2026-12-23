@@ -617,3 +617,14 @@ class Digest(unittest.TestCase):
         self.forge_io.add_label.assert_called_once_with(7, "needs-decision")
         self.assertIn(REPORT, out + err + str(self.forge_io.posted))
         self.assertFalse(self.decisions() or self.leads)
+
+    def test_resolve_reads_cause_from_forge(self):
+        self.review_report("請補測空清單")
+        self.serve(self.forge_io.records[-1]["body"])
+        self.prepare({"kind": "insufficient", "missing": "缺少重現步驟"})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 1, out + err)
+        prompt = " ".join(self.models[0])
+        self.assertIn("review_cap", prompt)
+        self.assertIn("請補測空清單", prompt)
+        self.assertIn("缺少重現步驟", out + err)
