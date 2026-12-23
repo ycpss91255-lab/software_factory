@@ -1564,37 +1564,39 @@ class Runner:
                     self._enter_final((result.get("binding") or {}).get("head_sha"))
                 return result
             except lead_io.StaleBaseError as stale:
-                synced = self.io.update_branch(stale, self.ctx["head"])
-                if not self._fast_forward(synced):
-                    return self._stop(f"PR #{stale.pr} 已同步，但工作樹無法快轉至 {synced}，停止驗收",
-                                      "coordinator_decision")
+                self.io.update_branch(stale, self.ctx["head"])
 
-    def _fetch_review_refs(self, head):
-        if head == self.ctx.get("fetched_head"):
-            return True
-        ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
-        rc, _ = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "fetch", "--no-tags", "origin", head, ref])
-        if not rc:
-            self.ctx["fetched_head"] = head
-        return rc == 0
-
-    def _fast_forward(self, head):
+    def _align_review_head(self, head):
+        if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
+            return None
         git = ["git", "-C", self.wt_path, "--git-dir=.git"]
         rc, status = self.sh(git + ["status", "--porcelain"])
-        if rc or status.strip():
-            return False
+        if rc:
+            return "無法讀取工作樹狀態"
+        if status.strip():
+            return "工作樹有未提交的變更，請先確認本機內容"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc:
+            return "無法取得工作樹 HEAD"
+        if current.strip() == head:
+            return None
         rc, branch = self.sh(git + ["branch", "--show-current"])
-        if rc or (branch.strip() and branch.strip() != self.branch):
-            return False
-        if self.sh(git + ["symbolic-ref", "-q", "HEAD"])[0] or not self._fetch_review_refs(head):
-            return False
-        for args in (["merge-base", "--is-ancestor", "HEAD", head],
-                     ["merge", "--ff-only", head],
-                     ["merge-base", "--is-ancestor", "HEAD", head],
-                     ["merge-base", "--is-ancestor", head, "HEAD"]):
-            if self.sh(git + args)[0]:
-                return False
-        return True
+        if rc or branch.strip() != self.branch:
+            return f"工作樹未切到 {self.branch}，無法快轉"
+        ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
+        if rc:
+            if lead_io.transient(out):
+                raise Waiting("running", f"等待重新取得 PR head {head}")
+            return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
+        if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
+            return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
+        if self.sh(git + ["merge", "--ff-only", head])[0]:
+            return f"工作樹無法快轉至 PR head {head}"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc or current.strip() != head:
+            return f"快轉後工作樹與 PR head {head} 不符"
+        return None
 
     def _verify(self, issue):
         try:
@@ -1682,12 +1684,18 @@ class Runner:
                     self.ctx.pop("cap")
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
+                head = (binding or {}).get("head_sha")
+                problem = self._align_review_head(head)
+                if problem:
+                    return self._stop(problem, "coordinator_decision")
                 try:
                     snap = self.snapshot(self.ctx["pr"])
                 except (RuntimeError, ValueError) as e:
                     if lead_io.transient(e):
                         raise Waiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
+                if head and snap.get("head_sha") and snap["head_sha"] != head:
+                    raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
                 if not pending:
@@ -1879,10 +1887,9 @@ class Runner:
 
     def _final_review(self, step, rnd, results, o, head):
         self._enter_final(head)
-        if head and (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
-            rc, current = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "rev-parse", "HEAD"])
-            if rc or (current.strip() != head and not self._fast_forward(head)):
-                raise DriveFailed(f"工作樹無法對齊 PR #{self.ctx['pr']} 的 {head}，停止最後把關")
+        problem = self._align_review_head(head)
+        if problem:
+            raise DriveFailed(problem)
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
@@ -2087,10 +2094,6 @@ class Runner:
         if self.patch_id_fn:
             return self.patch_id_fn()
         head = self.ctx.get("head")
-        if head and self.base:
-            _, previous = round_restart.last_round(round_restart.read_state(self.box, self.n))
-            if previous.get("head") and previous["head"] != head and not self._fetch_review_refs(head):
-                return None
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
                                       head=head or "HEAD")
 
