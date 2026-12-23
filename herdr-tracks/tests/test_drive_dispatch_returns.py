@@ -104,6 +104,9 @@ class CodexHookReviewTest(unittest.TestCase):
                       result["hint"])
         self.assertIn("Trust all", result["hint"])
 
+    def test_codex_hook_review_at_startup_names_the_trust_command_and_gets_no_keys(self):
+        self.assert_review(HOOK_REVIEW, startup=True)
+
     def test_codex_hook_review_blocks_before_any_input(self):
         self.assert_review(HOOK_REVIEW)
 
