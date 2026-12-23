@@ -21,12 +21,16 @@ ISSUE_774 = ("herdr-tracks/use/lead_decision.py:311 呼叫 accept 已不提供�
              "請 builder 以 merge_base.py 合併 origin/agent 並推送，不需修改本 PR 的程式或測試，再對新 head 重跑完整測試。")
 
 
-def returned(*fixes):
-    return dict(verdict="fixes", summary="需修正", fixes=list(fixes))
+FINAL_PASS = dict(FINAL_PASS, return_reasons=[])
+
+
+def returned(*fixes, reasons=("defect",)):
+    return dict(verdict="fixes", summary="需修正", fixes=list(fixes), return_reasons=list(reasons))
 
 
 class BaseReturnRoundsTest(unittest.TestCase):
-    def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False):
+    def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
+                 behind=(2, 0, 0)):
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
@@ -44,8 +48,18 @@ class BaseReturnRoundsTest(unittest.TestCase):
             return result
 
         def new_runner():
-            return make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
+            instance = make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
                         patch_id_fn=lambda: patches[step])[0]
+
+            shell = instance.sh
+
+            def git(argv, timeout=None):
+                if "rev-list" in argv and "--count" in argv:
+                    return 0, str(behind[step])
+                return shell(argv, timeout)
+
+            instance.sh = git
+            return instance
 
         runner = new_runner()
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=HEADS[step], head_ref=runner.branch)
@@ -88,78 +102,20 @@ class BaseReturnRoundsTest(unittest.TestCase):
     def test_reported_missing_base_fix_repeats_only_final_and_merges(self):
         for reason in (ISSUE_825, ISSUE_774):
             with self.subTest(reason=reason[:50]):
-                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS), limit=1)
+                reviews, count, merged = self.run_lead((returned(reason, reasons=["behind_base"]), FINAL_PASS), limit=1)
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
 
-    def test_base_mention_with_independent_defect_requires_full_review_and_counts_once(self):
-        for reason in ("分支落後，請合併主線並修復本 PR 遺漏的權限檢查",
-                       "分支落後，請合併主線。本 PR 的權限檢查條件寫反，請修正。",
-                       "分支落後 origin/agent 2 個提交並漏掉 parse() 的空字串檢查",
-                       "herdr-tracks/use/lead.py:250 的條件寫反，與分支落後無關，請修正"):
+    def test_defect_repeats_first_stage_regardless_of_wording(self):
+        for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明", "summary_names() 漏掉#834的修正",
+                       "parse() 漏掉主線的修正", "summary_names() 漏掉主線的修正",
+                       "summary_names() 未處理 origin/agent的變更", "請先合併 origin/agent", BUG):
             with self.subTest(reason=reason):
-                reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
-                expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
-                self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
+                self.assert_full_retry(returned(reason))
 
-    def test_reported_base_reason_with_added_defect_requires_full_review_and_counts_once(self):
-        defect = "本 PR 的權限檢查條件寫反，請修正。"
-        for label, reason in (("缺少 base", "缺少 base 的修正，而且 herdr-tracks/use/lead.py:250 漏掉逾時處理"),
-                              ("主線既有缺陷", "測試失敗是主線既有缺陷 #834，請合併 origin/agent。" + defect),
-                              ("#825", ISSUE_825 + defect), ("#774", ISSUE_774 + defect)):
-            with self.subTest(reason=label):
-                reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
-                expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
-                self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
-
-    def test_base_only_return_naming_function_repeats_only_final_without_counting(self):
-        reason = "分支落後，缺少 base 對 foo() 的修正，請合併 origin/agent，無需修改本 PR"
-        reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
-        self.assertEqual((reviews[4:], count), ([f"{FINAL}-r2"], 0))
-
-    def test_ci_or_unclear_return_repeats_first_stage_before_final(self):
-        for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
-            with self.subTest(reason=reason):
-                reviews, _, merged = self.run_lead((returned(reason), FINAL_PASS))
-                self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
-                self.assertEqual((reviews[7:], merged), ([f"{FINAL}-r2"], True))
-
-    def test_sync_instructions_repeat_only_final_without_counting(self):
-        for reason in ("分支落後，請先合併主線", "分支落後 origin/agent 9 筆",
-                       "缺少 #834 的修正，請先合併 origin/agent", "請先合併 origin/agent"):
-            with self.subTest(reason=reason):
-                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
-                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
-
-    def test_branch_behind_by_commits_repeats_only_final_without_counting(self):
-        reason = "分支落後 origin/agent 2 個提交"
-        reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
-        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
-
-    def test_location_without_diagnosis_requires_fresh_review(self):
-        reason = "herdr-tracks/use/lead.py:250 原因尚未釐清"
-        reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
+    def assert_full_retry(self, first, **kwargs):
+        reviews, count, merged = self.run_lead((first, FINAL_PASS), **kwargs)
         self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
         self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
-
-    def test_return_citing_fix_from_another_issue_requires_fresh_review(self):
-        for reason in ("summary_names() 漏掉#834的修正", "summary_names() 漏掉 #834 的修正"):
-            with self.subTest(reason=reason):
-                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
-                self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
-                self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
-
-    def test_merge_base_for_function_fix_repeats_only_final_regardless_of_spacing(self):
-        for reason in ("請合併 base 以取得 foo() 的修正", "請合併base以取得 foo() 的修正"):
-            with self.subTest(reason=reason):
-                reviews, count, merged = self.run_lead((returned(reason), FINAL_PASS))
-                self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
-
-    def test_sync_instruction_with_independent_defect_requires_full_review_and_counts_once(self):
-        for sync in ("請先合併 origin/agent", "請合併base以取得 foo() 的修正", "缺少 #834 的修正，請先合併 origin/agent"):
-            with self.subTest(sync=sync):
-                reviews, count, merged = self.run_lead((returned(sync + "，並補上 parse() 的空字串檢查"), FINAL_PASS))
-                self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
-                self.assertEqual((reviews[7:], count, merged), ([f"{FINAL}-r2"], 1, True))
 
     def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
         checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
@@ -170,15 +126,15 @@ class BaseReturnRoundsTest(unittest.TestCase):
         self.assertEqual((reviews[6:], merged), ([f"{FINAL}-r2"], True))
 
     def test_base_return_resumed_after_interruption_does_not_use_up_the_limit(self):
-        reviews, count, merged = self.run_lead((returned(ISSUE_825), returned(BUG), FINAL_PASS),
+        reviews, count, merged = self.run_lead((returned(ISSUE_825, reasons=["behind_base"]), returned(BUG), FINAL_PASS),
                                                patches=("same", "same", "fixed"), limit=1, interrupted=True)
         self.assertEqual((reviews[4:5], reviews[-1], count, merged), ([f"{FINAL}-r2"], f"{FINAL}-r3", 1, True))
 
     def test_limit_counts_code_returns_but_not_base_returns(self):
         with self.subTest("base 退回後的程式問題仍可修正一次"):
-            reviews, count, merged = self.run_lead((returned(ISSUE_825), returned(BUG), FINAL_PASS),
+            reviews, count, merged = self.run_lead((returned(ISSUE_825, reasons=["behind_base"]), returned(BUG), FINAL_PASS),
                                                    patches=("same", "same", "fixed"), limit=1)
             self.assertEqual((reviews[4:5], reviews[-1], count, merged), ([f"{FINAL}-r2"], f"{FINAL}-r3", 1, True))
         with self.subTest("修改內容改變的完整測試失敗仍計次"):
-            reviews, count, merged = self.run_lead((returned(FAILURE),), patches=("first", "second", "third"), limit=1)
+            reviews, count, merged = self.run_lead((returned(FAILURE, reasons=["full_suite"]),), patches=("first", "second", "third"), limit=1)
             self.assertEqual((reviews[-1], count, merged), (f"{FINAL}-r2", 1, False))

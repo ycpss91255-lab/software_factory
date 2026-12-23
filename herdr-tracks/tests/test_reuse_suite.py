@@ -16,8 +16,10 @@ BUG = "parse() 未檢查空字串"
 
 class ReuseSuiteTest(unittest.TestCase):
     def sync(self, fixes):
-        first = dict(verdict="fixes", summary="需修正", fixes=fixes) if fixes else FINAL_PASS
-        s = two_stage(final=(first, FINAL_PASS))
+        passed = dict(FINAL_PASS, return_reasons=[])
+        reasons = [code for item, code in ((BUG, "defect"), (FAILURE, "full_suite")) if item in fixes]
+        first = dict(verdict="fixes", summary="需修正", fixes=fixes, return_reasons=reasons) if fixes else passed
+        s = two_stage(final=(first, dict(first, fixes=[BUG], return_reasons=["defect"]) if BUG in fixes else passed))
         runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
                             patch_id_fn=lambda: "72d530d0613f")
         rows = {}
@@ -81,7 +83,9 @@ class ReuseSuiteTest(unittest.TestCase):
         for fixes in ([BUG], [BUG, FAILURE]):
             with self.subTest(fixes=fixes):
                 names, code, log, feedback = self.sync(fixes)
-                self.assertFalse(any("review-spec" in n or "review-standards" in n for n in names))
+                self.assertIn("i7-codex-review-spec-r2", names)
+                self.assertIn("i7-codex-review-standards-r2", names)
+                self.assertEqual(names[-1], "i7-claude-review-final-r2")
                 self.assertNotEqual(code, 0)
                 self.assertNotIn("merge", log)
                 self.assertIn(BUG, feedback)

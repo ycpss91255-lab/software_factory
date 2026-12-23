@@ -13,8 +13,11 @@ BEHIND = "分支落後，缺少 base 的修正，請合併 origin/agent"
 
 class BaseReturnTest(unittest.TestCase):
     def retry(self, fixes, head=HEAD_B, patch="same"):
-        first = dict(verdict="fixes", summary="需修正", fixes=fixes)
-        s = two_stage(final=(first, FINAL_PASS))
+        reasons = [code for item, code in ((BEHIND, "behind_base"), (FAILURE, "full_suite")) if item in fixes]
+        if any(item not in (BEHIND, FAILURE) for item in fixes):
+            reasons.append("defect")
+        first = dict(verdict="fixes", summary="需修正", fixes=fixes, return_reasons=reasons)
+        s = two_stage(final=(first, dict(FINAL_PASS, return_reasons=[])))
         current, pid = HEAD_A, "same"
 
         def dispatch(argv):
@@ -27,6 +30,14 @@ class BaseReturnTest(unittest.TestCase):
 
         runner, _, _ = make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
                             patch_id_fn=lambda: pid)
+        shell = runner.sh
+
+        def git(argv, timeout=None):
+            if "rev-list" in argv and "--count" in argv:
+                return 0, "2" if current == HEAD_A else "0"
+            return shell(argv, timeout)
+
+        runner.sh = git
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=current,
                                          head_ref=runner.branch)
         s.io.snap = dict(s.io.snap, head_sha=current)
@@ -78,8 +89,9 @@ class BaseReturnTest(unittest.TestCase):
             self.assertTrue(review.get("blocker"), review)
         with self.subTest(other=BUG):
             names, count, result = self.retry([BEHIND, BUG])
-            self.assertEqual((names, count, result["review"]), ([], 1, "return"))
-            self.assertIn(BUG, result["feedback"])
+            self.assertIn("i7-codex-review-spec-r2", names)
+            self.assertIn("i7-codex-review-standards-r2", names)
+            self.assertEqual((names[-1], count, result["review"]), ("i7-claude-review-final-r2", 1, "pass"))
 
     def test_ci_or_unclear_return_requires_fresh_review_on_new_head(self):
         for reason in ("CI 檢查失敗，原因待查", "驗收未通過，原因不明"):
