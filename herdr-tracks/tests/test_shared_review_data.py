@@ -252,6 +252,19 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(result["review"], "pass")
         self.assertIn("remote OK", self.packet().read_text())
 
+    def test_configured_runner_skips_json_fixture(self):
+        name = "tests/data.json"
+        calls = self.related_files([name, "tests/test_a.py"])
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        self.assertEqual(calls, [["remote-test", "--single", "tests/test_a.py"]])
+        checks = json.loads(self.packet().read_text())["checks"]
+        skipped = [c["output"] for c in checks if c["kind"] == "unavailable" and c["path"] == name]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("未執行", skipped[0])
+        self.assertTrue(skipped[0].replace("未執行", "").strip(" ：:，。"))
+
     def test_configured_runner_executes_bats(self):
         calls = self.related_files(["tests/demo.bats"], response=(0, "1..1\nok 1 sample\n"))
         result = self.s.r.verify(7)
