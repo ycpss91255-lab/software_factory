@@ -332,11 +332,21 @@ def main(event):
     tool = event.get("tool_name")
     options = event.get("tool_input") or {}
     command = options.get("command", "").strip()
-    if tool not in ("Monitor", "Bash") or product_watch(command):
+    if tool not in ("Monitor", "Bash"):
+        return 0
+    background = tool == "Monitor" or bool(options.get("run_in_background"))
+    if not background and not re.search(r"(?<![&<>|])&(?![&>])|\b(?:nohup|setsid|coproc)\b", command):
+        return 0
+    polling = re.search(r"\b(?:while|until|watch|coordinator\.py)\b", command)
+    if not polling and not re.search(r"\bfor\b", command):
+        return 0
+    if product_watch(command):
         return 0
     try:
-        reason = inspect_jobs(Shell(command).tokens(), tool == "Monitor" or options.get("run_in_background"))
+        reason = inspect_jobs(Shell(command).tokens(), background)
     except (ValueError, RecursionError) as error:
+        if not polling:
+            return 0
         reason = f"無法解析 {str(error)[:80]}"
     if reason:
         print(f"偵測到 {reason}，派工監看請單獨執行 {WATCH} --state .box/coord/state.json --ws .", file=sys.stderr)
