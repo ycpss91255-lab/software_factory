@@ -27,6 +27,15 @@ class GitOutputFormsTest(unittest.TestCase):
             if hint:
                 self.assertRegex(result.stderr, hint)
 
+    def test_git_wrapper_backslash(self):
+        for role in ("reviewer", "builder"):
+            for shell in ("sh", "bash", "dash", "zsh"):
+                for arg in (r"\$x", r"\`cmd\`", r"a\\b"):
+                    self.check(f'{shell} -c "git log {arg} HEAD"', DENY,
+                               role=role, hint="單引號|直接執行")
+                self.check(f"{shell} -c 'git log -5'", ALLOW, role=role)
+                self.check(f'{shell} -c "git log -5"', ALLOW, role=role)
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
