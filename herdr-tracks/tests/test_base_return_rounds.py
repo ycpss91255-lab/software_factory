@@ -83,6 +83,16 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
                 self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
 
+    def test_reported_base_reason_with_added_defect_requires_full_review_and_counts_once(self):
+        defect = "本 PR 的權限檢查條件寫反，請修正。"
+        for label, reason in (("缺少 base", "缺少 base 的修正，而且 herdr-tracks/use/lead.py:250 漏掉逾時處理"),
+                              ("主線既有缺陷", "測試失敗是主線既有缺陷 #834，請合併 origin/agent。" + defect),
+                              ("#825", ISSUE_825 + defect), ("#774", ISSUE_774 + defect)):
+            with self.subTest(reason=label):
+                reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
+                expected = sorted(f"{name}-r2" for name in FIRST_STAGE)
+                self.assertEqual((sorted(reviews[4:7]), reviews[7:], count), (expected, [f"{FINAL}-r2"], 1))
+
     def test_base_only_return_naming_function_repeats_only_final_without_counting(self):
         reason = "分支落後，缺少 base 對 foo() 的修正，請合併 origin/agent，無需修改本 PR"
         reviews, count, _ = self.run_lead((returned(reason), FINAL_PASS))
