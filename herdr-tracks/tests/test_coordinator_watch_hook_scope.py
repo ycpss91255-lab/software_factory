@@ -87,6 +87,17 @@ class WatchScopeTest(unittest.TestCase):
                 result = self.run_hook(command)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_and_lists_and_redirects_do_not_count_as_background(self):
+        for command in (
+            'cd docs && bash report.sh <<< "it\'s a while"',
+            'bash report.sh <<< "it\'s a while" 2>&1',
+            'bash report.sh <<< "it\'s a while" &> log',
+            'bash report.sh <<< "it\'s a while" >& log',
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unparseable_background_input_without_polling_is_allowed(self):
         for command in ("echo 'report", "echo 'for readers"):
             with self.subTest(command=command):
