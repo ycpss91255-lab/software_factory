@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -256,3 +258,35 @@ class DecideReturnTest(unittest.TestCase):
             self.resume(push=True)
         self.assertEqual(self.order[:-1], FIX)
         self.assertIn("退回對象：PR #12 @ " + "a" * 40, body)
+
+    def check_mismatch(self, rows, target):
+        body = self.record(rows)
+        self.assertIn("退回對象：" + target, body)
+        if not rows or rows[0]["number"] == 12:
+            self.io.head = "c" * 40
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with self.assertRaises(Interrupted):
+                self.resume()
+        self.assertEqual(self.order[:-1], [])
+        self.assertRegex(self.order[-1], "review-|tester")
+        text = output.getvalue()
+        if rows and rows[0]["state"] == "OPEN":
+            self.assertIn(rows[0]["headRefOid"], text)
+            self.assertIn(f"#{rows[0]['number']}", text)
+        else:
+            self.assertIn(target, text)
+        self.assertIn("#12", text)
+        self.assertIn(self.io.head, text)
+
+    def test_changed_head_reports_both_targets(self):
+        self.check_mismatch([self.pr()], "PR #12 @ " + self.io.head)
+
+    def test_replaced_pr_reports_both_targets(self):
+        self.check_mismatch([self.pr(11)], "PR #11 @ " + self.io.head)
+
+    def test_no_open_pr_reports_new_target(self):
+        self.check_mismatch([], "尚無開啟的 PR")
+
+    def test_only_merged_pr_reports_new_target(self):
+        self.check_mismatch([self.pr(state="MERGED")], "尚無開啟的 PR")
