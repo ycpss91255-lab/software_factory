@@ -176,6 +176,48 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertNotIn("blocker", result)
         self.h.check(("pass",))
 
+    def cache_results(self):
+        dispatch, done = self.dispatch, {}
+
+        def cached(argv):
+            name = val(argv, "--name")
+            key = (Path(val(argv, "--task-file")).read_text(),
+                   json.loads(Path(val(argv, "--schema-file")).read_text()))
+            if name in done and done[name][0] == key:
+                return 0, json.dumps(dict(done[name][1], cached=True))
+            code, raw = dispatch(argv)
+            if code == 0:
+                done[name] = key, json.loads(raw)
+            return code, raw
+
+        self.dispatch = cached
+
+    def test_restore_then_confirm_does_not_reuse_cached_red(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def restore(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                self.h.put("a = 8\n", "tests/test_restored.py")
+                red = self.h.commit("tw-acct", "test(x): red — 補回測試（#7）")
+                return 0, json.dumps(ok(dict(WROTE, red_commits=[red]))[1])
+            if "builder" in val(argv, "--name") and len(self.writers()) == 1:
+                red = self.h.git("rev-parse", "HEAD")
+                self.h.put("a = 8\n", "src/a.py")
+                self.h.commit("bld-acct", "fix(x): 補回行為（#7）", f"Red: {red}")
+            return confirm(argv)
+
+        self.dispatch = restore
+        self.cache_results()
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertIn("builder", names(self.drive)[1])
+        self.h.check(("pass",))
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.merged = self.h.merge("a = 5\n")
         pushed, reviewed = [self.merged], []
