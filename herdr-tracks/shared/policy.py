@@ -727,8 +727,8 @@ def _git_output(pol, role, toks, ctx, body, outer_error):
             continue
         if not target:
             return "deny", f"git --output：{hint}"
-        if not target.startswith("/"):
-            return "deny", "git --output 只接受絕對路徑，請改用 --output=/完整路徑"
+        if target != os.path.realpath(target):
+            return "deny", "git --output 只接受絕對路徑，請改用解析後的真實路徑"
         verdict, why = decide_path(pol, target, "write", ctx)
         if verdict != "allow":
             return "deny", f"{why}；{hint}"
