@@ -176,6 +176,25 @@ class CommitBypassTest(unittest.TestCase):
                 if code == 0:
                     self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
 
+    def test_commit_commands_cannot_be_combined_with_other_commands(self):
+        add = "git add tests/test_demo.py"
+        merge = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py --worktree {self.wt}"
+        cases = {
+            f"{add} && git status": 2,
+            f"git status && {merge}": 2,
+            f"{merge} | tail -n 5": 2,
+            f"{add}\n{merge}": 2,
+            "git status && git diff": 0,
+            "grep -n 'git add' tests/test_demo.py": 0,
+            "grep -n worktree tests/merge_base.py": 0,
+        }
+        for command, code in cases.items():
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code == 0:
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+
     def test_unclosed_quote_records_one_rejection(self):
         command = "git add 'tests/test_demo.py"
         result = self.guard("builder", command)
