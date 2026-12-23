@@ -246,6 +246,15 @@ echo probe_ok=1
         self.assertEqual(json.loads(out)["decision"], "block")
         self.assertEqual([call for call in calls if call in models], [])
 
+    def test_lead_session_message_neither_counts_as_nor_hides_a_request(self):
+        self.empty_queue()
+        ask = ("user", "請把匯出功能排到第一優先")
+        relayed = ("user", "needs-decision #858 https://github.com/o/r/issues/858#issuecomment-1")
+        out, _ = self.discuss(ask, ("assistant", "處理中"), relayed)
+        self.assertTrue(out, "缺少討論記錄提醒")
+        self.assertRegex(json.loads(out)["reason"], "要求|優先")
+        self.assertEqual(self.discuss(relayed)[0], "")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
