@@ -24,6 +24,16 @@ class ResultScreens(QueryScreens):
 
 
 class GithubResultTest(ApprovalCase):
+    def test_failed_network_tests_escalates_immediately(self):
+        self.screen.checks = ('[{"name":"network-tests","bucket":"fail"}]', "")
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(self.screen.waits, [])
+        self.assertEqual(rc, 3, result)
+        self.assertIn("needs-coordinator", result["report"])
+        self.assertIn("network-tests=fail", " ".join(self.screen.comments))
+        self.assertEqual(self.screen.attempts, 0)
+        self.assertEqual(self.screen.events, [])
+
     def test_timeout_branch_without_checks_merges(self):
         self.screen.checks = ("", "no checks reported on the 'feat/7-timeout' branch")
         self.completed(self.tmp)
