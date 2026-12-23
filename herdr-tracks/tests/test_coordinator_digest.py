@@ -463,3 +463,11 @@ class Digest(unittest.TestCase):
         for args in self.commands:
             if not self.is_model(args):
                 self.assertNotIn("injected", " ".join(args))
+
+    def test_brief_blockers(self):
+        self.review_report(ROOT, "請補測空清單")
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        question = json.loads(raw)["question"]
+        self.assertIn(ROOT, question)
+        self.assertIn("請補測空清單", question)
