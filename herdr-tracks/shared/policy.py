@@ -680,7 +680,7 @@ def _git_words(body):
         start = end
 
 
-def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
+def _git_output(pol, role, toks, ctx, body, outer_error):
     if not toks or os.path.basename(toks[0]) != "git":
         return None
     words = _git_words(body)
@@ -689,13 +689,8 @@ def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
             break
     verb, verb_raw = next(words, ("", ""))
     while verb == "-C":
-        directory, directory_raw = next(words, ("", ""))
+        _, directory_raw = next(words, ("", ""))
         outer_error = outer_error or _git_expansion_error(directory_raw)
-        if directory:
-            if os.path.isabs(directory):
-                cwd = directory
-            elif cwd:
-                cwd = os.path.join(cwd, directory)
         verb, verb_raw = next(words, ("", ""))
     if not re.fullmatch(r"[a-z-]+", verb_raw):
         return "deny", "請直接寫出 Git 子命令，不使用引號、展開或重新導向"
@@ -730,10 +725,8 @@ def _git_output(pol, role, toks, ctx, cwd, body, outer_error):
             continue
         if not target:
             return "deny", f"git --output：{hint}"
-        if not os.path.isabs(target):
-            if not cwd:
-                return "deny", "無法判定 git --output 的工作目錄，請指定絕對路徑"
-            target = os.path.join(cwd, target)
+        if not target.startswith("/"):
+            return "deny", "git --output 只接受絕對路徑，請改用 --output=/完整路徑"
         verdict, why = decide_path(pol, target, "write", ctx)
         if verdict != "allow":
             return "deny", f"{why}；{hint}"
@@ -791,7 +784,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
-    output = _git_output(pol, role, htoks, ctx, cwd, body, outer_error)
+    output = _git_output(pol, role, htoks, ctx, body, outer_error)
     if output:
         return output
     if creates_space(htoks):
