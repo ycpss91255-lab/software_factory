@@ -1757,8 +1757,10 @@ class Runner:
         values = rec.get("verdict", {}).get("needs_decision")
         if not values or any(value != "none" for value in values) or (writer and not self.writes_red()):
             return False
-        return self._local_decision("測試前提" if writer else "審查退回", feedback,
-                                    [item[-1] for item in rec.get("problems", [])])
+        reasons = [item[-1] for item in rec.get("problems", [])]
+        if rec.get("stages", {}).get("final") == "fixes":
+            reasons = [text for _, text in rec.get("review_items", [])]
+        return self._local_decision("測試前提" if writer else "審查退回", feedback, reasons)
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
