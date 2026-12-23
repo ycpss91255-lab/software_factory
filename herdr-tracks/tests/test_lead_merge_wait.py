@@ -12,6 +12,7 @@ class MergeScreens(JudgmentScreens):
     def __init__(self):
         super().__init__(0)
         self.merged = False
+        self.accept_first = False
         self.offline = False
         self.attempts = 0
         self.waits = []
@@ -40,6 +41,7 @@ class MergeScreens(JudgmentScreens):
         if argv[:3] == ["gh", "pr", "merge"]:
             self.attempts += 1
             if self.attempts == 1:
+                self.merged = self.accept_first
                 self.offline = True
             else:
                 self.merged = True
@@ -73,5 +75,15 @@ class MergeWaitTest(ApprovalCase):
         self.assertEqual(self.screen.waits, [60])
         self.assertEqual(self.screen.attempts, 2)
         self.assertTrue(self.screen.merged)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+
+    def test_finish_after_lost_merge_response(self):
+        self.screen.accept_first = True
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.waits, [60])
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertTrue(self.screen.merged)
+        self.assertTrue(self.screen.cleanup)
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.repeated, [])
