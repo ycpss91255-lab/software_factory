@@ -2833,7 +2833,13 @@ class Runner:
                 round_restart.update_state(self.box, self.n, pending_sync=sync)
         self._builder(sync["feedback"], task=task, sync=sync)
         blocked = bool(self.ctx["blocker"])
-        round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=blocked, reported=not blocked))
+        changes = {"pending_sync": dict(sync, blocked=blocked, reported=not blocked)}
+        cap = self.ctx.get("cap")
+        if (not blocked and cap and not cap["done"] and cap["pr"] == sync["pr"]
+                and cap["decision"] == sync.get("decision")):
+            cap["done"] = True
+            changes["cap"] = cap
+        round_restart.update_state(self.box, self.n, **changes)
 
     def fix(self, issue, feedback):
         vr = self.ctx.pop("verdict_round", None)
