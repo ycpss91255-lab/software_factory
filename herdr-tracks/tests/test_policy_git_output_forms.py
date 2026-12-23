@@ -58,6 +58,9 @@ class GitOutputFormsTest(unittest.TestCase):
                        "stash $(cat <<'EOF'\nshow\nEOF\n)"):
             self.check(f"git {action} --output=/w/ws/other", DENY, role="builder")
 
+    def test_stash_without_action(self):
+        self.check("git stash", ALLOW, role="builder")
+
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
 
