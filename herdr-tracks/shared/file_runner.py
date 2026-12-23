@@ -15,6 +15,8 @@ def configured_command():
     if "test" not in data:
         return None
     section = data["test"]
+    if isinstance(section, dict) and set(section) == {"not_tests"}:
+        return None
     command = section.get("command") if isinstance(section, dict) else None
     if not isinstance(command, list) or not command or not all(
         isinstance(arg, str) and re.fullmatch(r"[\w./:@%+=,-]+", arg) for arg in command
