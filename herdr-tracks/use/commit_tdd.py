@@ -18,6 +18,7 @@ __doc__ = """builder 的 commit（#303）：固定參數，政策只放行這支
 結束碼：0＝已提交、1＝git commit 失敗（例如 hook 拒絕）、2＝拒絕。stdout 第一行是 JSON 結果。
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -228,12 +229,43 @@ def staged_paths(wt, run, env, *options):
     return [p for p in out.split("\0") if p]
 
 
+def python_test_names(wt, revision, path, run, env):
+    rc, source, _ = run(["git", "-C", wt, "cat-file", "blob", f"{revision}:{path}"], env=env)
+    if rc:
+        raise Refused(f"無法讀取測試檔 {path}，拒絕提交")
+    try:
+        tree = ast.parse(source, filename=path)
+    except SyntaxError as exc:
+        raise Refused(f"無法解析測試檔 {path}：{exc}") from exc
+
+    def names(body, prefix):
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                yield from names(node.body, prefix + node.name + ".")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                yield prefix + node.name
+
+    return set(names(tree.body, ""))
+
+
 def test_writer_scope(wt, msg, run, env, cfg=None):
     if commit_lint.kind(msg) not in commit_lint.WRITER_KINDS:
         raise Refused("寫測試的 tester 只提交紅燈或測試調整（premise），綠燈與整理由 builder 提交（#720）")
-    bad = [p for p in staged_paths(wt, run, env) if not is_test_path(p, cfg)]
+    paths = staged_paths(wt, run, env)
+    bad = [p for p in paths if not is_test_path(p, cfg)]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
+    if commit_lint.kind(msg) != "red":
+        return
+    if set(paths).difference(staged_paths(wt, run, env, "--diff-filter=d")):
+        raise Refused("刪除既有測試檔須另以 premise commit 說明原因與依據（#895）")
+    added = set(staged_paths(wt, run, env, "--diff-filter=A"))
+    for path in paths:
+        if path.endswith(".py") and path not in added:
+            before = python_test_names(wt, "HEAD", path, run, env)
+            removed = before - python_test_names(wt, "", path, run, env)
+            if removed:
+                raise Refused(f"{path} 移除測試 {'、'.join(sorted(removed))}，須另以 premise commit 說明原因與依據（#895）")
 
 
 BASE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")

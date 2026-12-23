@@ -1231,15 +1231,18 @@ class Runner:
                 "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
                 "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
                 f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
-                "（身分固定為 test_writer 帳號的 noreply 信箱；只接受紅燈主旨與測試檔）。")
+                "（身分固定為 test_writer 帳號的 noreply 信箱，只接受測試檔，主旨用 red 或 premise）。")
         if prev:
             head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
-                     "是否涵蓋驗收標準；不足就補寫並以紅燈 commit 提交，不修改或刪除前一位的測試。"
-                     "確認結果（通過或補了哪些）寫在交接留言。")
+                     "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
         else:
             head += "\n依 issue 的 Test seams 寫測試。"
+        head += ("\n既有測試（含前一位的測試）有誤、重複或未經 Test seams 時，可以修改或刪除。其餘正確的測試不得改動。"
+                 "調整須另以 test(<範圍>): premise — <調整>（#n）提交，本文以「原因：」說明原因與依據。"
+                 "逐項說明刪除或改寫後由哪項測試涵蓋原行為，或說明該行為為何不屬於驗收標準。"
+                 "只有測試是否正確取決於尚未決定的需求時才上報。確認結果與調整寫在交接留言。")
         if feedback:
-            head += f"\n\n收到補測需求，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+            head += f"\n\n收到補測需求，請判斷並處理（補寫用新的紅燈 commit，調整既有測試用 premise，不同意就在交接留言說明理由）：\n{feedback}"
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
