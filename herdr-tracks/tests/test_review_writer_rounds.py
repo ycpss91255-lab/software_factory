@@ -109,6 +109,30 @@ class ReviewWriterRoundsTest(unittest.TestCase):
                 self.assertEqual(flow.fix(self.returned(flow), "b"), [BUILD])
                 self.assert_passed(flow)
 
+    def test_first_report_after_assigned_writers_escalates(self):
+        flow = Flow([DONE, WRONG, DONE], [[problem("漏報", role="test_writer")]])
+        self.assertEqual(flow.fix(self.returned(flow), "b"), [*writers(3), BUILD])
+        self.assertEqual(flow.runner.verify(7).get("reason"), "coordinator_decision")
+
+    def test_rerun_resumes_assigned_writers_without_starting_another_cycle(self):
+        flow = Flow([DONE], [[problem("漏報", role="test_writer")]])
+        result = self.returned(flow)
+        wrote = flow.drive.script["test-writer"][-1]
+        flow.drive.on("test-writer", RUNNING, wrote)
+        begin = len(names(flow.drive))
+        with self.assertRaises(lead_run.Waiting):
+            flow.fix(result, "b")
+        self.assertEqual(flow.rerun(), {"stage": "verify"})
+        self.assert_passed(flow)
+        order = [n for n in names(flow.drive)[begin:] if n == BUILD or "test-writer" in n]
+        self.assertEqual(order, [writers(3)[0], *writers(3), BUILD])
+
+    def test_assignment_from_an_older_head_does_not_carry_over(self):
+        flow = Flow([DONE], [[problem("漏報", role="test_writer")], [problem("誤報")]])
+        self.assertEqual(flow.fix(self.returned(flow), "b"), [*writers(3), BUILD])
+        self.assertEqual(flow.fix(self.returned(flow, "誤報"), "c"), [BUILD])
+        self.assert_passed(flow)
+
 
 if __name__ == "__main__":
     unittest.main()
