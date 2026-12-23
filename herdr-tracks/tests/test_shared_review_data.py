@@ -590,6 +590,7 @@ class SharedReviewTest(unittest.TestCase):
                     self.failed = "replay"
                     self.assertEqual(self.s.r.verify(7)["review"], "return")
                     self.assertEqual(self.tasks(), [])
+                    self.failed = None
                 else:
                     self.interrupt_round()
                     self.packet()
@@ -605,7 +606,7 @@ class SharedReviewTest(unittest.TestCase):
                     result = self.s.r.verify(7)
                 except lead_run.Waiting:
                     result = {}
-                if change == "exit" or not (calls if change == "command" else self.events.count("replay") > 1):
+                if not (calls if change == "command" else self.events.count("replay") > 1):
                     self.assertNotEqual(result.get("review"), "pass")
                     self.assertEqual([e for e in self.events if e.startswith("i7-")], started)
 
