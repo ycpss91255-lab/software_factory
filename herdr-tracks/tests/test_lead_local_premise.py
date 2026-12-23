@@ -41,6 +41,8 @@ class LocalPremiseTest(unittest.TestCase):
         self.premise = self.git("rev-parse", "HEAD")
         self.git("reset", "-q", "--hard", "HEAD^")
         self.io.head = self.git("rev-parse", "HEAD")
+        if getattr(self, "unpublished", False):
+            self.git("update-ref", "-d", "refs/remotes/origin/feat/7-demo")
         self.adjusted = False
         runner.bind(self.io)
         return lead.run_issue(7, self.io, max_failures=1)
@@ -97,6 +99,19 @@ class LocalPremiseTest(unittest.TestCase):
     def test_new_premise_problem_returns_to_test_writer_before_builder(self):
         result, reason = self.by_builder()
         self.assert_adjusted_by_writer(result, reason, 3)
+
+    def test_unpublished_premise_uses_writer_start_head(self):
+        for weaken in (False, True):
+            with self.subTest(weaken=weaken):
+                self.unpublished = True
+                result, reason = self.by_builder(weaken)
+                self.assertTrue(self.adjusted)
+                if weaken:
+                    self.assertEqual(lead_run.exit_code(result["status"]), 2, result)
+                    self.assertIn("needs-coordinator", self.io.held)
+                    self.assertEqual(names(self.drive).count(BUILDER), 2)
+                else:
+                    self.assert_adjusted_by_writer(result, reason, 3)
 
     def test_third_tests_wrong_stops_before_another_writer_or_builder(self):
         first = "測試前提缺少暫存目錄"
