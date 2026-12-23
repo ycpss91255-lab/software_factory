@@ -54,6 +54,16 @@ class GitOutputFormsTest(unittest.TestCase):
                                '"/w/ws/.box/報告.txt"'):
                     self.check(f"git diff --output{separator}{target} HEAD", ALLOW, role=role)
 
+    def test_trailing_characters_are_not_trimmed(self):
+        for role in ("reviewer", "builder"):
+            for char in ("\xa0", "\u3000", "\x85", "\x0b"):
+                for separator in ("=", " "):
+                    self.check(f"git log --output{separator}/w/ws/.box{char}", DENY, role=role)
+            for char in ("\r", "\xa0"):
+                self.check(f"sh -c 'git log --output=/w/ws/.box{char}'", DENY, role=role)
+            self.check("git log -5 HEAD\r | head -5", DENY, role=role)
+            self.check("git log --output=/w/ws/.box/x \t\n", ALLOW, role=role)
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
