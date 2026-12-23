@@ -1535,6 +1535,15 @@ class Runner:
                     return self._stop(f"PR #{stale.pr} 已同步，但工作樹無法快轉至 {synced}，停止驗收",
                                       "coordinator_decision")
 
+    def _fetch_review_refs(self, head):
+        if head == self.ctx.get("fetched_head"):
+            return True
+        ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        rc, _ = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "fetch", "--no-tags", "origin", head, ref])
+        if not rc:
+            self.ctx["fetched_head"] = head
+        return rc == 0
+
     def _fast_forward(self, head):
         git = ["git", "-C", self.wt_path, "--git-dir=.git"]
         rc, status = self.sh(git + ["status", "--porcelain"])
@@ -1543,9 +1552,9 @@ class Runner:
         rc, branch = self.sh(git + ["branch", "--show-current"])
         if rc or (branch.strip() and branch.strip() != self.branch):
             return False
-        for args in (["symbolic-ref", "-q", "HEAD"],
-                     ["fetch", "--no-tags", "origin", head],
-                     ["merge-base", "--is-ancestor", "HEAD", head],
+        if self.sh(git + ["symbolic-ref", "-q", "HEAD"])[0] or not self._fetch_review_refs(head):
+            return False
+        for args in (["merge-base", "--is-ancestor", "HEAD", head],
                      ["merge", "--ff-only", head],
                      ["merge-base", "--is-ancestor", "HEAD", head],
                      ["merge-base", "--is-ancestor", head, "HEAD"]):
@@ -2023,8 +2032,13 @@ class Runner:
     def patch_id(self):
         if self.patch_id_fn:
             return self.patch_id_fn()
+        head = self.ctx.get("head")
+        if head and self.base:
+            _, previous = round_restart.last_round(round_restart.read_state(self.box, self.n))
+            if previous.get("head") and previous["head"] != head and not self._fetch_review_refs(head):
+                return None
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
-                                      head=self.ctx.get("head") or "HEAD")
+                                      head=head or "HEAD")
 
     def _pick_round(self, head, pid, binding=None):
         if not head:
