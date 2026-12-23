@@ -238,6 +238,17 @@ def gate(ws, cfg, err=None, home=None, env=None, logged_in=None, config=None):
                 hints.append(init_hint or _result(ws, True, [], [], config=config)["hint"])
             res["blocked"], res["ok"] = True, False
         res["warnings"] += harness_check.warnings(home, ws)
+        problem = harness_check.codex_hook_problem(home, ws)
+        if problem:
+            import roles
+            chain = roles.load_chain(cfg, ws)
+            if "codex" in roles.load_roles(cfg).values() or "codex" in chain.values() or "codex" in chain["test_writers"]:
+                res["hook_problem"] = problem
+                res["problems"].append(problem)
+                hints.append(problem)
+                res["blocked"], res["ok"] = True, False
+            else:
+                res["warnings"].append(problem)
     try:
         dirs = not_tests(cfg)
         if dirs:
@@ -288,8 +299,12 @@ def blocked_payload(res):
     aprobs = res.get("account_problems") or []
     hprobs = res.get("harness_problems") or []
     wprobs = res.get("workspace_problems") or []
-    has_init = len(res["problems"]) > len(gprobs) + len(aprobs) + len(hprobs) + len(wprobs) + len(res.get("path_problems", []))
+    hook = bool(res.get("hook_problem"))
+    has_init = (len(res["problems"]) > len(gprobs) + len(aprobs) + len(hprobs) + len(wprobs)
+                + len(res.get("path_problems", [])) + hook)
     parts = []
+    if hook:
+        parts.append("codex hooks need trust")
     if has_init:
         parts.append("init is not finished")
     if res.get("path_problems"):

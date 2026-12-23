@@ -8,6 +8,7 @@ import subprocess
 import approvals
 import herdr_drive
 import herdr_space
+import round_restart
 import team_layout
 
 STUCK_STATE = "疑似卡住"
@@ -132,7 +133,12 @@ def observe(n, run, machine=None, ws=None, box=None, git=None, lines=SCREEN_LINE
             text = herdr_drive.redact(herdr_drive.strip_input_box(text or ""))
             agents[name] = {"role": role_of(name), "hash": screen_hash(text, lines),
                             "approval": approvals.parse_prompt(text) is not None}
-    return {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}
+    obs = {"agents": agents, "commit": commit_marker(ws, n, git), "handoff": handoff_marker(box, n)}
+    if box:
+        until = round_restart.read_state(box, n).get("quota_until")
+        if type(until) in (int, float) and until > 0:
+            obs["quota_until"] = until
+    return obs
 
 
 def evaluate(prev, obs, now, lim):
@@ -154,6 +160,12 @@ def evaluate(prev, obs, now, lim):
         if moved and not first:
             progressed = True
         since = now if moved else o.get("since", now)
+        if a["role"] == "lead" and not a.get("approval"):
+            until = obs.get("quota_until", 0)
+            if until > now:
+                probe["agents"][name] = {"hash": a["hash"], "since": until}
+                continue
+            since = max(min(since, now), until)
         probe["agents"][name] = {"hash": a["hash"], "since": since}
         threshold = lim.get(a["role"], lim["default"])
         if a.get("approval"):

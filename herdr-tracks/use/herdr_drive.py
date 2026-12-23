@@ -133,7 +133,26 @@ def herdr_code(text):
     return (m.group(1) or m.group(2)) if m else None
 
 
-def classify_block(text):
+HOOK_REVIEW = re.compile(
+    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue"
+    r"(?:\n›? ?3\. Continue without trusting \(hooks\s+won't run\))?"
+    r"(?:\nenter confirm · esc skip)?\Z"
+    r"|^(?:⚠️? ?)?\d+ hooks? needs? review before (?:it|they) can run\.?\n.*?"
+    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)\Z",
+    re.I | re.M | re.S)
+
+
+def is_hook_review(text):
+    lines = (" ".join(line.split()) for line in (text or "").splitlines())
+    return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
+
+
+def classify_block(text, ws=None):
+    if is_hook_review(text):
+        import ws_harness
+        command = ws_harness.codex_trust_command(ws or "<ws>")
+        return {"reason": "codex_hook_review",
+                "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit", "terminal_input"):
@@ -867,7 +886,7 @@ def ensure_agent(a):
         if _blank(text):
             text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
         text = redact(text)
-        c = classify_block(text)
+        c = classify_block(text, _opt(a, "ws") or a.cwd)
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
@@ -986,6 +1005,11 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
+    def check_hook_review(scr, unsent=lambda: None):
+        if a.kind == "codex" and is_hook_review(scr):
+            unsent()
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
@@ -1000,11 +1024,12 @@ def run():
                     time.sleep(RETRY_INTERVAL_S)
                 activity = agent_status(a.name)
                 scr = screen(a.name)
+                check_hook_review(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
                 if activity == "blocked" or parse_prompt(strip_input_box(scr)):
                     if pending:
                         unsent()
-                    emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
+                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
                 if poll and activity == "working":
                     return
                 if not poll:
@@ -1023,14 +1048,17 @@ def run():
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
-            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
+            c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
+                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd))
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
             unsent()
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
+    if a.kind == "codex":
+        check_hook_review(screen(a.name))
     if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
@@ -1044,7 +1072,7 @@ def run():
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
@@ -1056,14 +1084,16 @@ def run():
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
         if status in ("idle", "done"):
             data, err = check_result()
             if data is not None:
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
                 emit({"status": "ok", "result": data, "cached": False}, 0)
-            fail_if_turn_not_started(screen(a.name))
+            scr = screen(a.name)
+            check_hook_review(scr)
+            fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
             state["fixes"] += 1
