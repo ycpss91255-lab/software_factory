@@ -439,3 +439,12 @@ class Digest(unittest.TestCase):
         self.assertFalse(self.decisions() or self.leads)
         self.forge_io.add_label.assert_not_called()
         self.assertIn("review_cap", " ".join(self.models[0]))
+
+    def test_other_return(self):
+        self.forge_io.records[-1]["body"] = "問題：是否允許 CI 紅燈時合併？"
+        self.prepare({"kind": "return", "items": [1]})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
