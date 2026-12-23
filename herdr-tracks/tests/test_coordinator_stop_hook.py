@@ -313,6 +313,30 @@ echo probe_ok=1
                     self.assertTrue(out, "缺少討論記錄提醒")
                     self.assertEqual(json.loads(out)["decision"], "block")
 
+    def test_compound_decide_counts_by_result_url(self):
+        self.empty_queue()
+        command = ("cd work; python3 -I .herdr-tracks/app/use/coordinator.py decide --config sf.toml "
+                   "{} --kind return --basis '使用者要求' \"$(cat note.md)\" | tail -1")
+        for target, number, result, recorded in (
+            ("issue", 858, {"url": "https://github.com/o/r/issues/858#issuecomment-1"}, True),
+            ("pr", 884, {"url": "https://github.com/o/r/pull/884#issuecomment-2"}, True),
+            ("issue", 858, {"error": "decide 失敗：gh 失敗"}, False),
+        ):
+            with self.subTest(target=target, result=result):
+                if recorded:
+                    result = {"decided": number, "target": target, "by": "coordinator", **result}
+                out, _ = self.discuss(
+                    ("user", "請更新優先順序"),
+                    ("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                    "input": {"command": command.format(f"--{target} {number}")}}]),
+                    ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": False,
+                               "content": json.dumps(result, ensure_ascii=False)}]))
+                if recorded:
+                    self.assertEqual(out, "")
+                else:
+                    self.assertTrue(out, "缺少討論記錄提醒")
+                    self.assertEqual(json.loads(out)["decision"], "block")
+
     def test_discussion_reminder_does_not_call_a_model(self):
         self.empty_queue()
         models = ("claude", "codex", "agy")
