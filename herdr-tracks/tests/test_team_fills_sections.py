@@ -28,6 +28,12 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_fullwidth_issue_numbers_stop_before_research(self):
+        for related in ("上層 #４２", "上層 #42｜關聯：#９", "上層 #42｜關聯：#9、#１0"):
+            with self.subTest(related=related):
+                body = GOOD_ISSUE.replace("上層：#1", related)
+                self.assert_supplement_stopped(body, r"- 上層 #")
+
     def test_missing_required_section_stops_before_research(self):
         for title, content in (("驗收標準", "- [ ] demo 可用"), ("內容", "新增 demo"), ("任務目標", "做 demo")):
             with self.subTest(title=title):
