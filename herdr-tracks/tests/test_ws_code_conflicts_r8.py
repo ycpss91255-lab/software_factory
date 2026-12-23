@@ -71,6 +71,27 @@ class StandaloneConflictCheck(DispatchCase):
         rc = self.check_empty_slot(682, 8, "sf-i682-review-standards-r8", slot="reviewer-standards")
         self.assertEqual(rc, 0, self.err.getvalue())
 
+    def check_slots(self, slots, labels):
+        table = team_layout.new_table(708, "t1", "w7", None, False, 0.5)
+        table["slots"] = dict(slots, lead="p1")
+        team_layout.save_table(str(Path(self.ws, ".box")), 708, table)
+        self.panes = [{"workspace_id": "w7", "tab_id": "t1", "pane_id": pane, "label": label}
+                      for pane, label in labels.items()]
+        self.err.seek(0)
+        self.err.truncate()
+        rc = name_conflicts.main(["--ws", self.ws, "--issue", "708", "--round", "11"])
+        return rc, self.err.getvalue().strip().splitlines()[-1]
+
+    def test_tester_round_label_on_writer_slot_is_foreign(self):
+        slots = {"tester": "p3", "tester#2": "p4"}
+        label = "sf-i708-tester-r11"
+        rc, report = self.check_slots(slots, {"p3": label, "p4": "sf-i708-test-writer"})
+        self.assertEqual(rc, 0, report)
+        rc, report = self.check_slots(slots, {"p3": label, "p4": label})
+        self.assertEqual(rc, 8, report)
+        self.assertIn(f"{label} @ w7 (p4)", report)
+        self.assertNotIn("(p3)", report)
+
     def test_recorded_coordinator_in_another_workspace_is_allowed(self):
         box = str(Path(self.ws, ".box"))
         table, _ = team_layout.load_table(box, 7)
