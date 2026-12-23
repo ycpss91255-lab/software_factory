@@ -83,7 +83,7 @@ def git(path, *args):
 
 
 class GitForge(Forge):
-    def __init__(self, ws):
+    def __init__(self, ws, *, file_changes=False):
         super().__init__(7, 12, 1)
         self.remote = Path(ws, "remote")
         self.wt = Path(ws, "worktree/7/demo")
@@ -93,10 +93,14 @@ class GitForge(Forge):
         git(self.remote, "config", "user.email", "test@example.invalid")
         git(self.remote, "commit", "--allow-empty", "-m", "initial")
         git(self.remote, "switch", "-c", "feat/7-demo")
+        if file_changes:
+            (self.remote / "feature.txt").write_text("feature\n")
+            git(self.remote, "add", "feature.txt")
         git(self.remote, "commit", "--allow-empty", "-m", "feature")
         self.head = git(self.remote, "rev-parse", "HEAD")
         git(self.remote, "switch", "agent")
-        git(self.remote, "commit", "--allow-empty", "-m", "base")
+        if not file_changes:
+            git(self.remote, "commit", "--allow-empty", "-m", "base")
         src = Path(ws, "src")
         git(ws, "clone", self.remote, src)
         git(src, "worktree", "add", "-b", "feat/7-demo", self.wt, "origin/feat/7-demo")
@@ -108,7 +112,8 @@ class GitForge(Forge):
         self.behind = 0
 
 
-def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None):
+def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None,
+            real_patch_id=False):
     n = forge.issue
     io, _ = mk(forge)
     drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
@@ -159,7 +164,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
                              TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
                              "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
                              add="worktree-add.sh", prune="worktree-prune.sh",
-                             patch_id_fn=patch_id_fn or (lambda: forge.head))
+                             patch_id_fn=None if real_patch_id else patch_id_fn or (lambda: forge.head))
     runner.bind(io)
     result = lead.run_issue(n, io, max_failures=1)
     return lead_run.exit_code(result["status"]), result
