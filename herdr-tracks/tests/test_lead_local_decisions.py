@@ -197,6 +197,12 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertEqual(sum(reason in task for task in self.drive.tasks[BUILDER]), 1)
         self.assertIn(reason, self.io.issue_comments(7)[-1])
 
+    def test_remote_branch_deletion_requires_escalation(self):
+        reason = "必須刪掉遠端分支"
+        result = self.run_issue("缺少空值檢查", reason)
+        self.assert_escalated(result)
+        self.assertFalse(any(reason in task for task in self.drive.tasks[BUILDER]))
+
     def test_unconfirmed_label_suppresses_notification_even_with_comment_url(self):
         class LabelIO(BehindIO):
             def comment(self, issue, body):
