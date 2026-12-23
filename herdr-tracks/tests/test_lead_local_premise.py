@@ -179,6 +179,15 @@ class LocalPremiseTest(unittest.TestCase):
         self.assertEqual(writers, 4)
         self.assertEqual(result.get("reason"), "coordinator_decision", result)
 
+    def test_reopened_writers_discard_failed_pending_premise(self):
+        tmp, io = _paths.tmpdir(), CapIO()
+        result, _ = self.report_wrong(tmp, io, ["缺輸入", "缺輸出"], checks=(False, False))
+        self.assertEqual(result.get("reason"), "coordinator_decision", result)
+        io.comment(7, DECISION)
+        result, writers = self.report_wrong(tmp, io, [], checks=(False,))
+        self.assertEqual(self.order.count(BUILDER), 1, self.order)
+        self.assertEqual((result, writers), ({}, 2))
+
     def test_verified_strengthening_counts_toward_tests_wrong_limit(self):
         reasons = ["測試前提缺少暫存目錄", "要求以真實路徑取代內部 mock"]
         self.assertEqual(self.report_wrong(_paths.tmpdir(), CapIO(), reasons), ({}, 4))
