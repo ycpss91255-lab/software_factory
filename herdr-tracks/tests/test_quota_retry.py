@@ -64,7 +64,7 @@ class QuotaRetryTest(unittest.TestCase):
         times = {str(now + 19), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
         self.assertTrue(any(t in notice for t in times), notice)
 
-    def delay_with_quotas(self, *quotas):
+    def delay_with_quotas(self, *quotas, failures=1):
         attempts, samples, waits = [], [], []
         now = int(time.time())
 
@@ -82,7 +82,7 @@ class QuotaRetryTest(unittest.TestCase):
                 return 0, json.dumps({"data": {"rateLimit": {"remaining": quota[0], "resetAt": reset}}})
             self.assertEqual(args[1:3], ["issue", "view"])
             attempts.append(sum(waits))
-            if len(attempts) == 1:
+            if len(attempts) <= failures:
                 return 1, "GraphQL: API rate limit already exceeded"
             return 0, json.dumps({"body": "ready", "labels": [], "comments": []})
 
@@ -93,8 +93,8 @@ class QuotaRetryTest(unittest.TestCase):
         runner.bind(client)
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(runner.issue_text(7), "ready")
-        self.assertEqual(len(attempts), 2)
-        return attempts[1]
+        self.assertEqual(len(attempts), failures + 1)
+        return attempts[-1]
 
     def test_past_reset_without_header_retries_immediately(self):
         self.assertAlmostEqual(self.delay_with_quotas((0, -10)), 0, delta=2)
@@ -109,3 +109,8 @@ class QuotaRetryTest(unittest.TestCase):
         reset = datetime.fromtimestamp(now + 37, timezone.utc)
         times = {str(now + 37), reset.strftime("%H:%M:%S"), reset.astimezone().strftime("%H:%M:%S")}
         self.assertTrue(any(t in notice for t in times), notice)
+
+    def test_repeated_expired_reset_waits_one_minute_per_retry(self):
+        for failures in (2, 3):
+            with self.subTest(failures=failures):
+                self.assertEqual(self.delay_with_quotas((0, -10), failures=failures), 60 * (failures - 1))
