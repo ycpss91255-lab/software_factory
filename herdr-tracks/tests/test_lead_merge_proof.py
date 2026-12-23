@@ -7,7 +7,7 @@ import lead_run
 import test_merge_proof_snapshot as history
 from test_lead_run import FakeIO, GOOD_BODY, GOOD_BUILD, make, ok
 from test_lead_resume import OPEN, ResumeIOForRunner, _block, _comment
-from test_red_by_tester_chain import CHAIN, WROTE, chain_drive, names, val
+from test_red_by_tester_chain import CHAIN, DECISION, WROTE, chain_drive, names, val
 
 
 class LeadMergeProofTest(unittest.TestCase):
@@ -242,6 +242,30 @@ class LeadMergeProofTest(unittest.TestCase):
         runner = self.resumed()
         result = runner.verify(7)
         self.assertEqual(len(self.writers()), 2, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
+
+    def test_new_decision_after_writer_blocked_reaches_the_writer(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+
+        def blocked_first(argv):
+            if "test-writer" in val(argv, "--name") and not self.writers():
+                self.drive(argv)
+                blocked = dict(WROTE, status="blocked_real", blockers=["雙方斷言互斥"], red_commits=[])
+                return 0, json.dumps(ok(blocked)[1])
+            return confirm(argv)
+
+        self.dispatch = blocked_first
+        self.cache_results()
+        first = self.resumed().verify(7)
+        self.assertIn("雙方斷言互斥", first.get("blocker", ""), first)
+        runner = self.resumed()
+        runner.io.issue_comment_records = lambda issue: [{"author": "lead-acct", "body": DECISION}]
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 2, result)
+        self.assertIn("補經 verify CLI 的正向案例", self.drive.tasks[self.writers()[1]][-1])
         self.assertEqual(result.get("review"), "pass", result)
         self.assertEqual(runner.fix_rounds(), 0)
         self.h.check(("pass",))
