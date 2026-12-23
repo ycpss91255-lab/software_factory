@@ -16,7 +16,7 @@ class GitOutputTest(unittest.TestCase):
                 (f"git -C /w/ws/.herdr-tracks {verb} --output=x HEAD", ("deny", 2)),
                 (f"sh -c 'git {verb} --output .herdr-tracks/x HEAD'", ("deny", 2)),
                 (f"git {verb} --output=/w/ws/.box/x HEAD", ("allow", 0)),
-                (f"git {verb} --output .box/x HEAD", ("allow", 0)),
+                (f"git {verb} --output /w/ws/.box/x HEAD", ("allow", 0)),
                 (f"git {verb} HEAD", ("allow", 0)),
             ):
                 with self.subTest(command=command):
