@@ -308,6 +308,14 @@ class LocalDecisionTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.check_review_dispatch(reason, escalate)
 
+    def test_new_requirements_at_limit(self):
+        for reason, escalate in (
+            ("需要新增驗收標準", True),
+            ("必須擴充需求範圍", True),
+        ):
+            with self.subTest(reason=reason):
+                self.check_review_dispatch(reason, escalate)
+
     def test_label_is_removed_once_cleanup_of_merged_pr_recovers(self):
         class MergedIO(CleanupIO):
             unknown = 3
