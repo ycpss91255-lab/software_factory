@@ -1,4 +1,6 @@
 import io
+import json
+from pathlib import Path
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -110,3 +112,14 @@ class WatchTest(unittest.TestCase):
         self.assertIn(url, alert)
         self.assertEqual(self.poll(102), "")
         self.assertIn(url, self.poll(3701))
+
+    def quota_wait(self, until):
+        path = Path(self.ws, ".box", "lead-7.state.json")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"quota_until": until}))
+
+    def test_lead_waiting_for_quota_does_not_stall(self):
+        self.quota_wait(5000)
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(3700), "")
+        self.assertEqual(json.loads(Path(self.state).read_text())["rows"]["7"]["state"], "等待額度")
