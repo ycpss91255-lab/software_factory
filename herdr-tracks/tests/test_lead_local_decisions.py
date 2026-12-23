@@ -165,3 +165,21 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertEqual(self.io.merges, 1)
         self.assertGreaterEqual(self.io.attempts, 2, result)
         self.assert_completed(result)
+
+    def test_stale_merge_retries_with_same_writer_on_new_conflict(self):
+        from test_lead_run import GOOD_BUILD
+        from test_red_by_tester_chain import WROTE
+
+        conflict = ok(dict(GOOD_BUILD, status="red_conflict", blockers=["tests/test_shared.py"]))
+        stale = ok(dict(GOOD_BUILD, status="blocked_real",
+                        blockers=["進行中的 merge 不是 origin/agent 的目前版本"]))
+        self.drive = chain_drive([conflict, stale, conflict, ok(GOOD_BUILD)])
+        self.drive.on("test-writer", ok(WROTE), ok(WROTE), ok(dict(WROTE, red_commits=[])))
+        result = self.run_issue()
+        order = names(self.drive)
+        builders = [i for i, n in enumerate(order) if n == BUILDER]
+        self.assertEqual(len(builders), 4, result)
+        for i in (0, 2):
+            self.assertIn("test-writer", order[builders[i] + 1])
+            self.assertEqual(val(self.drive.calls[builders[i] + 1], "--gh-user"), "tw-acct")
+        self.assert_completed(result)
