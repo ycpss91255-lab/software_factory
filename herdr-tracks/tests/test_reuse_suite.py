@@ -39,7 +39,8 @@ class ReuseSuiteTest(unittest.TestCase):
                         prose=f"## {round_id} 最後把關"))
                 task = s.drive.tasks[name][-1]
                 self.assertTrue(any("full_suite.py" in line and f"--head {head}" in line for line in task.splitlines()))
-                failed = head == HEAD_A and FAILURE in fixes
+                failed = head == HEAD_A and any(
+                    (item["issue"] if isinstance(item, dict) else item) == FAILURE for item in fixes)
                 rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
                                   state="failure" if failed else "success",
                                   description=f"test --all (exit {int(failed)}) tests=1")
@@ -86,3 +87,14 @@ class ReuseSuiteTest(unittest.TestCase):
                 self.assertNotIn("merge", log)
                 self.assertIn(BUG, feedback)
                 self.assertNotIn(FAILURE, feedback)
+
+    def test_sync_preserves_scope_after_suite_failure(self):
+        _, code, log, feedback = self.sync([
+            dict(issue=FAILURE, needs_decision="none"),
+            dict(issue=BUG, needs_decision="scope"),
+        ])
+        self.assertEqual(code, 2, log)
+        self.assertFalse(any(entry[0] == "fix" for entry in log), log)
+        self.assertNotIn("merge", log)
+        self.assertNotIn(FAILURE, feedback)
+        self.assertIn(f"{BUG}（needs_decision=scope）", feedback)
