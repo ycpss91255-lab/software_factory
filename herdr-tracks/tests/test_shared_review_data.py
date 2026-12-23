@@ -205,6 +205,23 @@ class SharedReviewTest(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
                 self.assertEqual(self.tasks(), [])
 
+    def test_exit_five_is_labelled_as_no_cases(self):
+        self.related_files(["tests/test_a.py", "tests/test_b.py"])
+        connected = self.s.r.sh
+
+        def run(argv, **kw):
+            result = connected(argv, **kw)
+            return (5, "Ran 0 tests in 0.000s") if argv[-1] == "tests/test_a.py" else result
+
+        self.s.r.sh = run
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        checks = json.loads(self.packet().read_text())["checks"]
+        related = {c["command"][-1]: json.dumps(c, ensure_ascii=False) for c in checks if c["kind"] == "related"}
+        label = r"零案例|(沒有|未)執行(任何)?(測試)?案例"
+        self.assertRegex(related["tests/test_a.py"], label)
+        self.assertNotRegex(related["tests/test_b.py"], label)
+
     def test_directory_file_without_runner_is_reported(self):
         name = "tests/widget.spec.js"
         self.related_files([name], configured=False)
