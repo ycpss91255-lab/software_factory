@@ -195,6 +195,68 @@ class LeadMergeProofTest(unittest.TestCase):
 
         self.dispatch = cached
 
+    def interrupt_after_resolution(self):
+        self.h.start_merge()
+        self.resolve = True
+        conflict = dict(GOOD_BUILD, status="red_conflict", blockers=self.paths)
+        self.drive.on("builder", ok(conflict), ok(GOOD_BUILD))
+        dispatch = self.dispatch
+
+        def work(argv):
+            reply = dispatch(argv)
+            if "test-writer" in val(argv, "--name"):
+                if self.resolve:
+                    self.h.put("a = 5\n", *self.paths)
+            elif json.loads(reply[1])["result"]["status"] == "done":
+                if not self.h.git("ls-files", "-u"):
+                    self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+            return reply
+
+        self.dispatch = work
+        self.cache_results()
+        cached = self.dispatch
+
+        def interrupt(argv):
+            reply = cached(argv)
+            if "test-writer" in val(argv, "--name"):
+                raise lead_run.Waiting("中斷")
+            return reply
+
+        self.dispatch = interrupt
+        with self.assertRaises(lead_run.Waiting):
+            self.runner().sync_base(7, "合併 origin/agent")
+        self.dispatch = cached
+        self.assertEqual(self.h.git("ls-files", "-u"), "")
+        self.assertEqual(len(self.writers()), 1)
+
+    def finish_resolution(self, count):
+        head = self.h.git("rev-parse", "HEAD")
+        target = self.h.git("rev-parse", "MERGE_HEAD")
+        self.runner().sync_base(7, "合併 origin/agent")
+        self.assertEqual(len(self.writers()), count)
+        self.assertEqual(self.h.git("show", "-s", "--format=%P"), f"{head} {target}")
+        task = self.drive.tasks[self.writers()[-1]][-1]
+        self.assertIn(head, task)
+        self.assertIn(target, task)
+
+    def test_new_target_dispatches_writer_again(self):
+        self.interrupt_after_resolution()
+        self.h.git("merge", "--abort")
+        self.h.advance_base("a = 6\n")
+        self.h.start_merge()
+        self.finish_resolution(2)
+
+    def test_new_feature_head_dispatches_writer_again(self):
+        self.interrupt_after_resolution()
+        self.h.git("merge", "--abort")
+        self.h.commit("bld-acct", "更新功能分支")
+        self.h.start_merge()
+        self.finish_resolution(2)
+
+    def test_same_staged_merge_reuses_writer_result(self):
+        self.interrupt_after_resolution()
+        self.finish_resolution(1)
+
     def test_restore_then_confirm_does_not_reuse_cached_red(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
