@@ -76,6 +76,8 @@ class FakeRun:
                     item = r["seq"].pop(0) if len(r["seq"]) > 1 else r["seq"][0]
                     return item
                 return r["rc"], r["out"]
+        if cmd[:2] == ["gh", "api"] and cmd[2].startswith(f"repos/{REPO}/compare/"):
+            return 0, '{"behind_by": 0}'
         if cmd[:3] == ["gh", "pr", "checks"]:
             return 1, "no checks reported on the 'feat/7-demo' branch"
         if cmd[:3] == ["gh", "issue", "view"] and cmd[-2:] == ["--json", "state"]:

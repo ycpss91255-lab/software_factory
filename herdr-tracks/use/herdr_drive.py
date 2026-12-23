@@ -133,7 +133,26 @@ def herdr_code(text):
     return (m.group(1) or m.group(2)) if m else None
 
 
-def classify_block(text):
+HOOK_REVIEW = re.compile(
+    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue"
+    r"(?:\n›? ?3\. Continue without trusting \(hooks\s+won't run\))?"
+    r"(?:\nenter confirm · esc skip)?\Z"
+    r"|^(?:⚠️? ?)?\d+ hooks? needs? review before (?:it|they) can run\.?\n.*?"
+    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)\Z",
+    re.I | re.M | re.S)
+
+
+def is_hook_review(text):
+    lines = (" ".join(line.split()) for line in (text or "").splitlines())
+    return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
+
+
+def classify_block(text, ws=None):
+    if is_hook_review(text):
+        import ws_harness
+        command = ws_harness.codex_trust_command(ws or "<ws>")
+        return {"reason": "codex_hook_review",
+                "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit", "terminal_input"):
@@ -361,6 +380,13 @@ def turn_start_error(text):
 
 PROMPT_UNTIL = ("--until", "working", "--until", "idle", "--until", "done", "--until", "blocked")
 WORKER_DISALLOWED = ("SendMessage",)
+CLAUDE_WORKER_TOOLS = {
+    "builder": ("Bash", "Read", "Write", "Edit"),
+    "test_writer": ("Bash", "Read", "Write", "Edit"),
+    "tester": ("Bash", "Read", "Write", "Edit"),
+    "reviewer": ("Bash", "Read", "Write", "Edit"),
+    "reviewer-final": ("Bash", "Read", "Write", "Edit"),
+}
 
 
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
@@ -515,6 +541,16 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         if ws and add_dirs:
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
+        if worker:
+            slot = team_layout.role_of_agent(name)
+            role = "reviewer" if slot in ("reviewer-spec", "reviewer-standards") else slot
+            if re.fullmatch(r"(?:[a-z0-9]{1,5}-i\d+|i\d+-[a-z0-9]+)-test-writer(?:-r\d+)?", name or ""):
+                role = "test_writer"
+            if role in CLAUDE_WORKER_TOOLS:
+                base.extend(["--tools", ",".join(CLAUDE_WORKER_TOOLS[role]),
+                             "--strict-mcp-config", "--disable-slash-commands"])
+            elif slot is None:
+                print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
                 *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
@@ -580,7 +616,16 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
     return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
 
-QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+QUIET_PROMPT = (" [ -n \"$FISH_VERSION\" ] && eval 'begin; "
+                "for handler in (functions --handlers-type generic | "
+                "string replace -rf \"^fish_(?:pre|post)exec +\" \"\"); "
+                "functions --erase -- \"$handler\"; end; "
+                "set -g fish_history \"\"; "
+                "set -l children /proc/$fish_pid/task/$fish_pid/children; "
+                "if test -r $children; for attempt in (seq 100); "
+                "read -lz pending < $children; or break; command sleep 0.02; end; end; "
+                "command true; end; "
+                "function fish_prompt; printf \"%s\" \"> \"; end; "
                 "function fish_right_prompt; end'")
 
 
@@ -667,13 +712,22 @@ def start_retryable(text, new_pane=False):
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def idle_shell(info):
-    pi = (info.get("result") or {}).get("process_info") if isinstance(info, dict) else None
+def _foreground(info):
+    result = info.get("result") if isinstance(info, dict) else None
+    pi = result.get("process_info") if isinstance(result, dict) else None
     if not isinstance(pi, dict):
-        return False
+        return []
     fg = pi.get("foreground_processes")
     if not isinstance(fg, list) or not all(isinstance(p, dict) for p in fg):
+        return []
+    return fg
+
+
+def idle_shell(info):
+    fg = _foreground(info)
+    if not fg:
         return False
+    pi = info["result"]["process_info"]
     shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
     return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
 
@@ -682,15 +736,22 @@ def process_info(call, pane):
     return call("pane", "process-info", "--pane", pane)
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, idle=None):
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, inspect_pane=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
-            owned = new_pane or (idle is not None and _pane_busy(str(e)) and idle())
-            if attempt == START_ATTEMPTS or not start_retryable(str(e), owned):
+            busy = _pane_busy(str(e))
+            if attempt == START_ATTEMPTS:
+                if busy and inspect_pane is not None:
+                    names = [p["name"] for p in _foreground(inspect_pane()) if p.get("name")]
+                    if names:
+                        raise RuntimeError(f"{e}（前景程序：{', '.join(names)}）") from e
                 raise
-            if settle is not None and _pane_busy(str(e)):
+            owned = new_pane or (busy and inspect_pane is not None and idle_shell(inspect_pane()))
+            if not start_retryable(str(e), owned):
+                raise
+            if settle is not None and busy:
                 settle()
         (sleep or time.sleep)(START_RETRY_S)
         if exists is not None and exists():
@@ -792,13 +853,15 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
-    policy_env = None
+    policy_env = {}
     if a.kind == "codex" and not MACHINE:
         role = codex_role(a.name)
         policy_env = {"ROLE": role, "WS": _opt(a, "ws"), "BOX": _opt(a, "box"),
                       "REPO": _opt(a, "repo"),
                       "WORKTREE": _opt(a, "worktree") or (a.cwd if role in ("builder", "test_writer") else None),
                       "POLICY": _opt(a, "policy")}
+    if not MACHINE and _opt(a, "config"):
+        policy_env["CONFIG"] = os.path.abspath(a.config)
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
                                              policy_env=policy_env,
@@ -811,7 +874,7 @@ def ensure_agent(a):
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
                                                      close=new_pane),
-                         idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
+                         inspect_pane=lambda: process_info(lambda *x: herdr(*x, check=False), pane))
         return True
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
@@ -823,7 +886,7 @@ def ensure_agent(a):
         if _blank(text):
             text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
         text = redact(text)
-        c = classify_block(text)
+        c = classify_block(text, _opt(a, "ws") or a.cwd)
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
@@ -942,6 +1005,11 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
+    def check_hook_review(scr, unsent=lambda: None):
+        if a.kind == "codex" and is_hook_review(scr):
+            unsent()
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
@@ -956,11 +1024,12 @@ def run():
                     time.sleep(RETRY_INTERVAL_S)
                 activity = agent_status(a.name)
                 scr = screen(a.name)
+                check_hook_review(scr, unsent)
                 pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
                 if activity == "blocked" or parse_prompt(strip_input_box(scr)):
                     if pending:
                         unsent()
-                    emit({"status": "blocked", **classify_block(scr), "screen": redact(scr)}, 3)
+                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
                 if poll and activity == "working":
                     return
                 if not poll:
@@ -979,14 +1048,17 @@ def run():
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
-            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
+            c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
+                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd))
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
             unsent()
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
+    if a.kind == "codex":
+        check_hook_review(screen(a.name))
     if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
@@ -1000,7 +1072,7 @@ def run():
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
@@ -1012,14 +1084,16 @@ def run():
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
         if status in ("idle", "done"):
             data, err = check_result()
             if data is not None:
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
                 emit({"status": "ok", "result": data, "cached": False}, 0)
-            fail_if_turn_not_started(screen(a.name))
+            scr = screen(a.name)
+            check_hook_review(scr)
+            fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
             state["fixes"] += 1

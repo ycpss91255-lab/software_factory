@@ -91,7 +91,7 @@ def _soft(herdr):
 
 
 def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None,
-           coordinator=None):
+           coordinator=None, test_host=None):
     import roles
     coordinator = roles.require_coordinator(coordinator)
     cwd = require_ws_cwd(cwd)
@@ -115,10 +115,13 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
                                  settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
-                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
+                                 inspect_pane=lambda: herdr_drive.process_info(_soft(herdr), pane))
+    brief = prompt(issue, config_path, cmd, coordinator)
+    if test_host:
+        brief = f"測試用主機代稱：{test_host}。\n{brief}"
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
-                                    name, prompt(issue, config_path, cmd, coordinator))
+                                    name, brief)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {name} 未送出：agent_blocked（{sent['waiting']}，#356）")
     return name
@@ -219,6 +222,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
     failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
+    syncs = _hook(io, "sync_rounds", 0, issue)
     recorded = False
     stale_head = None
     while True:
@@ -256,14 +260,14 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         except lead_io.MergeConflictError as e:
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
-            if failures >= max_failures:
+            feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
+            if syncs >= max_failures:
+                _hook(io, "record_cap", None, feedback, True)
                 act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
-                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {failures} 次未通過，達上限 {max_failures}，未合併：{e}"}}
+                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，達上限 {max_failures}，未合併：{e}"}}
                 break
-            before = _hook(io, "fix_rounds", None, issue)
-            io.fix(issue, merge_base_feedback(e, _hook(io, "merge_base_command", None, issue)))
-            after = _hook(io, "fix_rounds", None, issue)
-            failures += max(0, int(after) - int(before)) if before is not None and after is not None else 1
+            getattr(io, "sync_base", io.fix)(issue, feedback)
+            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
         except lead_io.ChecksPendingError as e:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
@@ -321,6 +325,11 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
                       "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)
+        if getattr(io, "usage_section", None):
+            try:
+                prose += "\n\n" + io.usage_section(issue)
+            except Exception:  # noqa: BLE001
+                prose += "\n\n警告：無法統計本機模型用量。"
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")

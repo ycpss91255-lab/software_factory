@@ -2,6 +2,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shlex
 import stat
 import tomllib
@@ -17,8 +18,18 @@ APP_PARTS = ("hooks", "gates", "shared", "use", "tools", "sandbox", os.path.join
 APP_REL = os.path.join(".herdr-tracks", "app")
 SKIP_DIRS = ("__pycache__",)
 SKILL_INSTALL = "copy"
-BASH_HOOKS = ("gh_explicit_account.py",)
+AGY_COMMAND_HOOKS = ("gh_explicit_account.py",)
+BASH_HOOKS = (*AGY_COMMAND_HOOKS, "no_edit_guard.py")
 AGY_EDIT_HOOK = "edit_scope_guard.py"
+HOOK_DEPLOYMENTS = {
+    "gh_explicit_account.py": (("claude", "PreToolUse"), ("codex", "PreToolUse"), ("agy", "PreToolUse")),
+    "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
+    "coordinator_watch.py": (("claude", "PreToolUse"),),
+    AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
+    "policy_guard.py": "待 #240",
+    "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
+    "coordinator_stop.py": (("claude", "Stop"),),
+}
 AGY_EDIT_TOOLS = ("write_file", "edit_file")
 CLAUDE_SETTINGS = os.path.join(".claude", "settings.json")
 CODEX_HOOKS = os.path.join(".codex", "hooks.json")
@@ -61,7 +72,7 @@ def codex_hooks(ws):
 
 
 def agy_hooks(ws):
-    hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in BASH_HOOKS]
+    hooks = [{"type": "command", "command": hook_cmd(ws, h) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S} for h in AGY_COMMAND_HOOKS]
     edit = [{"type": "command", "command": hook_cmd(ws, AGY_EDIT_HOOK) + " " + AGY_FLAG, "timeout": HOOK_TIMEOUT_S}]
     return {AGY_HOOK_NAME: {"PreToolUse": [{"matcher": "run_command", "hooks": hooks},
                                            *({"matcher": t, "hooks": edit} for t in AGY_EDIT_TOOLS)]}}
@@ -234,9 +245,17 @@ def drift(ws):
     return out + extra_app_files(ws, ents)
 
 
-def codex_hook_keys(ws):
-    path = os.path.join(ws, CODEX_HOOKS)
-    return [f"{path}:pre_tool_use:0:{j}" for j in range(len(BASH_HOOKS))]
+def codex_hook_hashes(ws):
+    path = os.path.join(os.path.realpath(ws), CODEX_HOOKS)
+    with open(path, encoding="utf-8") as f:
+        events = json.load(f)["hooks"]
+    for name, groups in events.items():
+        event = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        for i, group in enumerate(groups):
+            for j, hook in enumerate(group["hooks"]):
+                identity = {"event_name": event, "matcher": group.get("matcher"), "hooks": [{"async": False, **hook}]}
+                raw = json.dumps(identity, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                yield f"{path}:{event}:{i}:{j}", "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 def codex_hook_trusted(home, ws):
@@ -244,9 +263,10 @@ def codex_hook_trusted(home, ws):
     try:
         with open(p, "rb") as f:
             state = ((tomllib.load(f).get("hooks") or {}).get("state")) or {}
-    except (OSError, ValueError):
+        hashes = dict(codex_hook_hashes(ws))
+        return bool(hashes) and all(state.get(k, {}).get("trusted_hash") == v for k, v in hashes.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-    return all(isinstance(state.get(k), dict) and state[k].get("trusted_hash") for k in codex_hook_keys(ws))
 
 
 def codex_trust_command(ws):

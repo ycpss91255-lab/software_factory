@@ -36,6 +36,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+import usage  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
 import handoff  # noqa: E402
@@ -172,6 +173,8 @@ class DriveFailed(RuntimeError):
 
 HUMAN_SCREEN_REASONS = tuple(r for r, _, _ in herdr_drive.BLOCK_RULES)
 UNRECOGNISED_GRACE_S = 90
+MAX_CONSECUTIVE_APPROVALS = 3
+APPROVAL_RECHECKS = 3
 ROUND_POLL_S = 480
 ROUND_SLICE_S = 10
 
@@ -344,16 +347,23 @@ def _base_files(io, repo, parents):
     return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
 
 
-def _remerge_paths(worktree, sha):
+def _remerge_snapshot(worktree, sha):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("合併提交 SHA 不合法")
     try:
-        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--name-only",
+        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--raw", "--no-abbrev",
                                  "--no-renames", "--no-ext-diff", "-z", sha, "--"],
                                 capture_output=True, check=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"無法比對 {sha[:7]} 與自動合併結果") from exc
-    return [p.decode("utf-8") for p in result.stdout.split(b"\0") if p]
+    fields = result.stdout.decode("utf-8").split("\0")[:-1]
+    paths, blobs = [], {}
+    for header, path in zip(fields[::2], fields[1::2], strict=True):
+        _, mode, _, blob, _ = header.split()
+        paths.append(path)
+        if mode in ("100644", "100755"):
+            blobs[path] = blob
+    return {"remerge_paths": paths, "remerge_blobs": blobs}
 
 
 def fetch_snapshot(io, repo, pr, worktree=None):
@@ -373,7 +383,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
         commits[-1]["parents"] = parents
         if len(parents) >= 2:
             if worktree and len(parents) == 2:
-                commits[-1]["remerge_paths"] = _remerge_paths(worktree, c["oid"])
+                commits[-1].update(_remerge_snapshot(worktree, c["oid"]))
             base = _base_files(io, repo, parents)
             if base is not None:
                 commits[-1]["base_files"] = base
@@ -560,9 +570,9 @@ class Runner:
         argv += ["--audit-role", self.approval_role(role)]
         if kind == "codex":
             argv += ["--repo", self.repo, "--worktree", self.wt_path]
-        if kind == "codex" and self.config:
+        if self.config:
             argv += ["--config", self.config]
-            if self.policy_file:
+            if kind == "codex" and self.policy_file:
                 argv += ["--policy", self.policy_file]
         if role == "test_writer" and kind == "claude":
             argv += ["--edit-guard", self.edit_guard_cmd(name), "--shell-guard", self.edit_guard_cmd(name)]
@@ -597,14 +607,39 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         previous = None
+        pending_screen = None
+        consecutive = 0
+        unknown_wait = 0
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
-            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+            if prompt is None:
+                if previous is None or (data.get("reason") or "unknown") != "unknown":
+                    break
+                pending_screen = None
+                since = self._screen_seen(name, scr)
+                remaining = UNRECOGNISED_GRACE_S - max(since, unknown_wait)
+                if remaining > 0:
+                    delay = min(1, remaining)
+                    time.sleep(delay)
+                    unknown_wait += delay
+                if max(since, unknown_wait) >= UNRECOGNISED_GRACE_S:
+                    raise WorkerNeedsHuman(f"{name} 核准後畫面無法辨識（unknown，已等待 {int(max(since, unknown_wait))} 秒）"
+                                           f"。補法：{data.get('hint', '')}\n{scr[-800:]}")
+                continue
+            if kind not in approvals.APPROVE_KEY:
                 break
+            self._screen_seen(name, None)
+            if screen_key(scr) == pending_screen:
+                if not self._approval_screen_changed(name, pending_screen):
+                    raise Waiting("blocked", f"{name} 核准按鍵未生效，提示持續未變\n{scr}")
+                pending_screen = None
+                continue
+            if prompt == previous and consecutive >= MAX_CONSECUTIVE_APPROVALS:
+                raise Waiting("blocked", f"{name} 相同指令已達連續核准上限 {consecutive} 次\n{scr}")
             ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
             try:
                 result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
@@ -613,11 +648,26 @@ class Runner:
                 break
             if result["action"] != "approved":
                 break
+            unknown_wait = 0
+            consecutive = consecutive + 1 if prompt == previous else 1
             previous = prompt
+            pending_screen = screen_key(scr)
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
+            session_id = data.get("session_id")
+            if kind == "agy" or (isinstance(session_id, str) and session_id):
+                mapping = Path(self.ws) / ".box" / "usage-sessions.jsonl"
+                assignment = usage.task(f"{name}.task.md")
+                record = dict(kind=kind, issue=self.n, role=assignment[1] if assignment else role_slot,
+                              session_id=session_id or name)
+                try:
+                    mapping.parent.mkdir(exist_ok=True)
+                    with mapping.open("a", encoding="utf-8") as stream:
+                        stream.write(json.dumps(record) + "\n")
+                except OSError as exc:
+                    print(f"警告：寫入用量派工對應失敗：{type(exc).__name__}", file=sys.stderr)
             digest = hashlib.sha256((task + json.dumps(schema, sort_keys=True)).encode()).hexdigest()[:16]
             path = Path(self.box) / f"{name}.{digest}.comment.md"
             if path.is_file() and hasattr(self.io, "worker_record"):
@@ -648,6 +698,19 @@ class Runner:
         if rc == 5:
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
+
+    def _approval_screen_changed(self, name, pending_screen):
+        try:
+            pane = approvals._pane_of(self._approval_herdr, name, self.box, self.n, self.ws)
+            if pane:
+                for _ in range(APPROVAL_RECHECKS):
+                    time.sleep(1)
+                    screen = approvals._read_screen(self._approval_herdr, pane)
+                    if screen.strip() and screen_key(herdr_drive.redact(screen)) != pending_screen:
+                        return True
+        except (OSError, ValueError, RuntimeError):
+            return False
+        return False
 
     def _screen_seen(self, name, screen):
         st = round_restart.read_state(self.box, self.n)
@@ -909,7 +972,7 @@ class Runner:
         if identity and identity.startswith("final-"):
             stage = "final"
         scope = [self.repo, self.branch, self.n, sorted(self.trusted_authors())]
-        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds()]
+        key = [stage, pr, head, self.ctx["round"], self.ctx.get("writer_cycle", 1), self.fix_rounds() + self.sync_rounds()]
         folder = Path(self.box) / "task-context" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         path = folder / hashlib.sha256(json.dumps(key).encode()).hexdigest()
         if path.exists():
@@ -959,7 +1022,7 @@ class Runner:
         head =(f"你是 issue #{self.n}（repo {self.repo}）的 builder。需求與驗收標準在 issue 內文與 lead、admin 的補充留言，請讀取本機附錄。\n"
                 f"worktree：{self.wt_path}（已建立；分支 {self.branch}；只在這裡修改與 commit，不動 src）。\n"
                 f"開一個 PR 到 {self.base}，描述含 Closes #{self.n}。{self._open_pr()}")
-        body = (f"\n\n第 {self.fix_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
+        body = (f"\n\n第 {self.fix_rounds() + self.sync_rounds()} 次退回修正。本輪要處理的回饋（逐條修正，同樣 TDD、單一職責 commit；不同意就在留言檔回覆理由；修正完 push 新 commit）：\n{feedback}\n"
                 "修正一律以新增 commit 完成：不得改寫、重排、刪除或合併既有 commit（含既有的紅綠 commit 對），不 force push；"
                 "新的行為仍各自先紅後綠；新增的 commit 對照以留言補充，不編輯 PR 描述。"
                 if feedback else "")
@@ -1101,18 +1164,121 @@ class Runner:
         except team_layout.TeamLayoutError as e:
             print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
 
+    def _writer_backup(self, cycle, restore=False):
+        state = round_restart.read_state(self.box, self.n)
+        saved = state.get("writer_backup")
+        if not saved and state.get("writer_clean_cycle") == cycle:
+            return True
+
+        def git(*args, env=None):
+            return subprocess.check_output(["git", *args], cwd=self.wt_path, env=env, stderr=subprocess.PIPE)
+
+        def mark(phase):
+            record = dict(cycle=cycle, dir=folder.name, phase=phase,
+                          decision=round_restart.decision_key(self.owner_decisions()))
+            round_restart.update_state(self.box, self.n, writer_backup=record)
+
+        folder = None
+        try:
+            if saved:
+                folder = Path(self.box) / saved["dir"]
+                if saved["phase"] != "ready":
+                    key = round_restart.decision_key(self.owner_decisions())
+                    if not key or key == saved.get("decision"):
+                        self._hold(f"請核對 <box>/{folder.name} 並完成人工復原，再以新的 --decision 續跑。",
+                                   "unrecoverable")
+                        return False
+                    if restore and saved["phase"] == "restoring":
+                        if git("ls-files", "-u"):
+                            raise OSError
+                        round_restart.update_state(self.box, self.n, writer_backup=None)
+                        return True
+                    if saved["phase"] != "saving" or git("status", "--porcelain", "-uall"):
+                        raise OSError
+                    mark("ready")
+            if bool(saved) != restore:
+                return True
+            if not restore:
+                if not (Path(self.wt_path) / ".git").exists():
+                    rc, status = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "status", "--porcelain"])
+                    if rc or status:
+                        raise OSError
+                else:
+                    status = git("status", "--porcelain", "-uall")
+                if not status:
+                    round_restart.update_state(self.box, self.n, writer_clean_cycle=cycle)
+                    return True
+                os.makedirs(self.box, exist_ok=True)
+                folder = Path(tempfile.mkdtemp(prefix=f"i{self.n}-builder-", dir=self.box))
+            staged = folder / "index.patch"
+            work = folder / "work.patch"
+            if restore:
+                mark("restoring")
+                if staged.stat().st_size:
+                    git("apply", "--index", "--whitespace=nowarn", str(staged))
+                if work.stat().st_size:
+                    git("apply", "--whitespace=nowarn", str(work))
+                round_restart.update_state(self.box, self.n, writer_backup=None)
+            else:
+                tree = git("write-tree").strip().decode("ascii")
+                env = dict(os.environ, GIT_INDEX_FILE=str(folder / "index"))
+                git("read-tree", tree, env=env)
+                git("add", "-A", env=env)
+                diff = ("diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv",
+                        "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
+                staged.write_bytes(git(*diff, "HEAD"))
+                work.write_bytes(git(*diff, tree, env=env))
+                mark("saving")
+                if work.stat().st_size:
+                    git("apply", "-R", "--whitespace=nowarn", str(work))
+                if staged.stat().st_size:
+                    git("update-index", "--refresh")
+                    git("apply", "-R", "--index", "--whitespace=nowarn", str(staged))
+                if git("status", "--porcelain", "-uall"):
+                    raise OSError
+                mark("ready")
+            return True
+        except (OSError, subprocess.CalledProcessError) as exc:
+            action = "還原" if restore else "存檔"
+            location = f"<box>/{folder.name}" if folder else "worktree"
+            self._hold(f"實作{action}失敗（{type(exc).__name__}），請核對 {location} 與工作樹。", "unrecoverable")
+            return False
+
+    def _merge_blocks_writer(self):
+        if not (Path(self.wt_path) / ".git").exists():
+            return False
+        try:
+            path = subprocess.check_output(
+                ["git", "rev-parse", "--git-path", "MERGE_HEAD"], cwd=self.wt_path, stderr=subprocess.PIPE)
+            try:
+                (Path(self.wt_path) / os.fsdecode(path.rstrip(b"\n"))).stat()
+            except FileNotFoundError:
+                return False
+        except (OSError, subprocess.CalledProcessError):
+            self._hold("無法查詢合併狀態，停止派工。", "unrecoverable")
+        else:
+            self._hold("工作樹有未完成的合併（MERGE_HEAD），請保留現場並上報。", "unrecoverable")
+        return True
+
     def _writers(self, cycle=1, feedback=None):
+        if self._merge_blocks_writer() or not self._writer_backup(cycle):
+            return
         self.retire_writers(cycle - 1)
         self.finish_reviewers()
         prev = None
         for st in self.writer_steps(cycle):
+            if self._merge_blocks_writer():
+                return
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
             if r["status"] != "done":
-                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"]),
+                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+                           + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
             prev = st["name"]
+        if self._merge_blocks_writer():
+            return
         self.ctx["tests_written"] = True
         round_restart.update_state(self.box, self.n, writers_done=cycle)
         self.retire_writers(cycle)
@@ -1180,6 +1346,9 @@ class Runner:
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
+        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
+            return
         r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
                        self.build_task(feedback), BUILD_SCHEMA)
         if r["status"] == "red_conflict" and self.writes_red():
@@ -1299,12 +1468,12 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
-    def record_cap(self, feedback):
+    def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
             cap = self.ctx.get("cap")
             if not cap or cap["pr"] != self.ctx["pr"]:
                 cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
-            round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback})
+            round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback, "sync": sync})
 
     def resume_cap(self, state, pr):
         cap = state.get("cap")
@@ -1318,7 +1487,8 @@ class Runner:
             kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
             if kinds == ["approve"]:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
-                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None,
+                changes = {"sync_rounds": 0} if cap.get("sync") else {}
+                round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None, **changes,
                                            writer_feedback=None, writers_done=None)
                 return
             if kinds != ["return"]:
@@ -1329,11 +1499,14 @@ class Runner:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
                 return
             cap.update(decision=key, head=head, done=False)
-            changes = {}
+            changes = {"sync_rounds": 1} if cap.get("sync") else {}
             if self.writes_red():
                 cycle = state.get("writer_cycle", 1) + 1
                 changes.update(writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None,
                                writer_feedback=state.get("writer_feedback") if state.get("tests_wrong_hold") else None)
+                saved = state.get("writer_backup")
+                if saved and saved["phase"] == "restoring":
+                    changes["writers_done"] = cycle
             round_restart.update_state(self.box, self.n, cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
@@ -1370,13 +1543,17 @@ class Runner:
             if self.writes_red():
                 self.reopen_writers()
             done = None
+            pending_restore = False
             if self.writes_red():
                 self.restore_writers()
-                done = round_restart.read_state(self.box, self.n).get("writers_done")
+                state = round_restart.read_state(self.box, self.n)
+                done = state.get("writers_done")
+                saved = state.get("writer_backup")
+                pending_restore = bool(saved and (saved["phase"] == "restoring" or self.ctx.get("tests_written")))
                 if isinstance(done, int):
                     self.retire_writers(done)
             rewrote = False
-            if self.writes_red() and not self.ctx.get("tests_written") and (
+            if self.writes_red() and not pending_restore and not self.ctx.get("tests_written") and (
                     not self.ctx["built"] or isinstance(done, int) or cap):
                 rewrote = self.ctx["built"]
                 self.ensure_worktree()
@@ -1393,7 +1570,7 @@ class Runner:
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
-            elif rewrote and not self._fix_pending():
+            elif (rewrote or pending_restore) and not self._fix_pending():
                 self._builder()
                 if self.ctx["blocker"]:
                     return self._held()
@@ -1463,7 +1640,7 @@ class Runner:
             tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
             results = self._collect_round(steps, tasks, rnd)
             o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
-                               need_rerun=pr_gates.is_behavior_change(snap) and not self.no_red())
+                               need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
             if final:
                 round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
             if o["ok"] and final:
@@ -1917,10 +2094,16 @@ class Runner:
     def _state_path(self):
         return os.path.join(self.box, f"lead-{self.n}.state.json")
 
+    def sync_rounds(self, issue=None):
+        return self._round_count("sync_rounds")
+
     def fix_rounds(self, issue=None):
+        return self._round_count("fix_rounds")
+
+    def _round_count(self, key):
         try:
             with open(self._state_path(), encoding="utf-8") as f:
-                return max(0, int(json.load(f).get("fix_rounds", 0)))
+                return max(0, int(json.load(f).get(key, 0)))
         except (OSError, ValueError, AttributeError, TypeError):
             return 0
 
@@ -2024,10 +2207,13 @@ class Runner:
         self.resume_cap(state, pr)
         if not built and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
-        self.ctx.update(pr=n, built=True, round=self.fix_rounds())
+        self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
         return {"stage": "verify"}
 
-    def fix(self, issue, feedback):
+    def sync_base(self, issue, feedback):
+        self.fix(issue, feedback, sync=True)
+
+    def fix(self, issue, feedback, sync=False):
         vr = self.ctx.pop("verdict_round", None)
         gk = self.ctx.pop("gate_key", None)
         state = round_restart.read_state(self.box, self.n)
@@ -2038,7 +2224,10 @@ class Runner:
                 round_restart.update_state(self.box, self.n, handoff_failures=counted + [gk])
                 self._save_rounds(self.fix_rounds() + 1)
         elif not isinstance(rec.get("fix"), dict):
-            self._save_rounds(self.fix_rounds() + 1)
+            if sync:
+                round_restart.update_state(self.box, self.n, sync_rounds=self.sync_rounds() + 1)
+            else:
+                self._save_rounds(self.fix_rounds() + 1)
         redo = self.ctx.pop("gate_redo", None)
         if redo:
             try:
@@ -2117,8 +2306,10 @@ class Runner:
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
         io.record_cap = self.record_cap
+        io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
+        io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
         return io
@@ -2280,6 +2471,8 @@ def main(argv=None, run=None, home=None):
         with open(a.config, "rb") as f:
             cfg = tomllib.load(f)
         resolved = roles.resolve_all(cfg, a.ws)
+        if not isinstance(cfg.get("merge", {}), dict):
+            raise ValueError("[merge] 必須是表格")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
         print(json.dumps({"error": f"設定檔有誤：{e}"}, ensure_ascii=False))
         return 1
@@ -2352,6 +2545,7 @@ def main(argv=None, run=None, home=None):
 
     box = a.box or herdr_drive.default_box(a.ws)
     io = lead_io.LeadIO(repo, acct["lead"], box=box)
+    io.queue_runs_tests = cfg.get("merge", {}).get("queue_runs_tests", False)
     runner = Runner(io, _default_drive, _default_sh, lambda pr: fetch_snapshot(io, repo, pr, runner.wt_path),
                     resolved, a.issue, a.slug, repo,
                     a.ws, a.cwd, box, a.driver, pre.get("herdr_workspace_id", a.workspace),
