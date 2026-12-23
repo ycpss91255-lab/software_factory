@@ -170,6 +170,10 @@ class Waiting(Exception):
         self.approve_cmds = list(approve_cmds) if approve_cmds is not None else ([approve_cmd] if approve_cmd else [])
 
 
+class GitHubWaiting(Waiting):
+    pass
+
+
 class DriveFailed(RuntimeError):
     def __init__(self, *args):
         super().__init__(*(herdr_drive.redact(a) if isinstance(a, str) else a for a in args))
@@ -460,6 +464,7 @@ class Runner:
         self.herdr_run = herdr_run or team_layout.subprocess_run
         self.clock = clock or time.time
         self.expired_prompts = set()
+        self.github_waited = 0
         self.patch_id_fn = patch_id_fn
         self.R, self.n, self.repo = resolved, issue, repo
         self.ws, self.cwd, self.box, self.driver, self.workspace = ws, cwd, box, driver, workspace
@@ -743,6 +748,8 @@ class Runner:
             self._screen_seen(name, None)
         if rc == 0:
             result = data["result"]
+            if not data.get("cached"):
+                self.github_waited = 0
             session_id = data.get("session_id")
             if kind == "agy" or (isinstance(session_id, str) and session_id):
                 mapping = Path(self.ws) / ".box" / "usage-sessions.jsonl"
@@ -1593,7 +1600,7 @@ class Runner:
             if not self.no_behavior and not self.exempt():
                 text = self.issue_text(issue)
                 if not text and getattr(self.io, "stale", False):
-                    raise Waiting("running", "等待 GitHub 恢復以取得 issue 內文")
+                    raise GitHubWaiting("running", "等待 GitHub 恢復以取得 issue 內文")
                 _, errs = ([], []) if research else seams.parse_seams(text)
                 if errs:
                     return {"decision": {"kind": "seam_change", "question": f"#{issue} 的 Test seams 缺漏或不完整：{'；'.join(errs)}。"
@@ -1660,7 +1667,7 @@ class Runner:
             except lead_io.GhError as e:
                 if not lead_io.transient(e):
                     return self._stop(f"讀取驗收對象失敗：{e}", "unrecoverable")
-                raise Waiting("running", f"等待重新讀取 PR：{e}") from e
+                raise GitHubWaiting("running", f"等待重新讀取 PR：{e}") from e
             if cap:
                 head = (binding or {}).get("head_sha")
                 if self.ctx["pr"] != cap["pr"] or not head or head == cap["head"]:
@@ -1673,7 +1680,7 @@ class Runner:
                 snap = self.snapshot(self.ctx["pr"])
             except (RuntimeError, ValueError) as e:
                 if lead_io.transient(e):
-                    raise Waiting("running", f"等待 PR 快照：{e}") from e
+                    raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
                 return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
             gates = pr_gates.evaluate(snap, self.gate_config())
             if pr_gates.exit_code(gates) != 0:
@@ -1865,7 +1872,7 @@ class Runner:
                 snap["statuses"] = full_suite.statuses(self.io.gh, self.repo, sha)
         except Exception as e:  # noqa: BLE001
             if lead_io.transient(e):
-                raise Waiting("running", f"等待 PR 快照：{e}") from e
+                raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
             return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言或提交狀態，不合併"
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
@@ -2699,12 +2706,30 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             try:
                 res = lead.run_issue_safe(a.issue, io, a.max_failures,
                                           passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation))
-                break
+                if res["status"] != "waiting":
+                    break
+                detail = res["detail"]
+            except GitHubWaiting as wait:
+                detail = wait.detail
             except Waiting as wait:
                 if wait.reason != "running":
                     raise
                 print(wait.detail, file=sys.stderr, flush=True)
                 time.sleep(2)
+                continue
+            detail = herdr_drive.redact(detail)
+            remaining = lead_io.RATE_LIMIT_TIMEOUT - runner.github_waited
+            if remaining <= 0:
+                reason = f"GitHub 連續失敗，已等待 {runner.github_waited} 秒：{detail}"
+                res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": reason})
+                emit_result({**res, "detail": reason})
+                return 3
+            delay = min(60, remaining)
+            print(f"{detail}，{delay} 秒後重試", file=sys.stderr, flush=True)
+            time.sleep(delay)
+            runner.github_waited += delay
+            io.invalidate_issue(a.issue)
+            io.stale = False
     except PolicyEscalation as exc:
         res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
     except name_conflicts.Conflict as exc:
