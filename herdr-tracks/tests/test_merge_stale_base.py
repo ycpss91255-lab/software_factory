@@ -69,7 +69,7 @@ class QueryScreens(MergeScreens):
             self.final_calls += 1
         if not self.failed:
             self.tasks[name] = task
-        elif self.failed[0] != "compare" or (
+        elif self.failed[0] not in ("compare", "suite") or (
                 not name.endswith("-review-final") and self.tasks.get(name) != task):
             self.repeated.append(name)
         return super().drive(argv)
