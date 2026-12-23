@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -63,12 +64,13 @@ class ConflictReportTest(Workspace):
     def test_exit_8_reports_conflict_on_issue(self):
         complete_marker(self.ws, home=self.home)
         configure_code(self.ws, "sf")
-        os.makedirs(os.path.join(self.ws, "worktree", "7", "demo"))
+        worktree = os.path.join(self.ws, "worktree", "7", "demo")
+        subprocess.run(["git", "init", "-q", worktree], check=True)
         table = team_layout.new_table(7, "t1", "w1", None, False, 0.5)
         table["slots"]["lead"] = "p1"
         team_layout.save_table(os.path.join(self.ws, ".box"), 7, table)
         own = {"workspace_id": "w1", "tab_id": "t0", "pane_id": "p0",
-               "cwd": os.path.join(self.ws, "worktree", "7", "demo")}
+               "cwd": worktree}
         other = {"workspace_id": "w1", "tab_id": "t8", "pane_id": "p8"}
         agents = [dict(own, name="sf-coordinator"), dict(other, name="sf-i7-builder")]
         panes = [dict(own, label="sf-coordinator"), other,
