@@ -291,6 +291,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, problems = [], [], [], []
+    sources = {}
     for axis in ("spec", "standards"):
         if axis not in by:
             lines.append(f"缺少 {axis} 面向的 review 結果")
@@ -310,6 +311,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
             if kind == "blocking":
                 writer_first |= f.get("role") == "test_writer"
                 problems.append([f["file"].strip(), " ".join(f["issue"].split())])
+                sources[len(lines)] = f"{axis} {f['file']}"
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
             elif kind == "suggestion":
                 sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
@@ -319,7 +321,8 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems,
-            "writer_first": writer_first}
+            "writer_first": writer_first,
+            "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
 
 def review_result(results, pr_shas=(), need_rerun=True):
@@ -1865,13 +1868,14 @@ class Runner:
                 o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"), problems=o["problems"],
+                                         decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
                                          writer_first=o.get("writer_first", False),
                                          dispatch_decision=self.ctx.get("dispatch_decision"))
             self.ctx["verdict_round"] = rnd
             previous = self.ctx.get("last_review")
             self.ctx["last_review"] = rnd
-            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous)
+            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous,
+                                        o["review_items"])
         except DriveFailed as e:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:
@@ -1972,6 +1976,7 @@ class Runner:
         code = self._code_fixes(items)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
+                    review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
     @staticmethod
@@ -2238,6 +2243,7 @@ class Runner:
                     return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
+                                     review_items=v.get("review_items"),
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
                                      writer_first=v.get("role") == "test_writer",
                                      decision=self.ctx.get("decision"), dispatch_decision=self.ctx.get("dispatch_decision"))
@@ -2270,20 +2276,25 @@ class Runner:
 
     def _reused_result(self, v, binding=None):
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
-                                    v.get("pre_existing") or [], binding)
+                                    v.get("pre_existing") or [], binding, review_items=v.get("review_items"))
 
-    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None):
+    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None, review_items=None):
         if not ok:
             state = round_restart.read_state(self.box, self.n)
             repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"], previous_review)
             if repeated:
                 why = "；".join(": ".join(problem) for problem in repeated)
-                return self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
+                stop = self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
                                   "coordinator_decision")
+                if review_items:
+                    stop["review_items"] = review_items
+                return stop
         pre = self.ctx.setdefault("pre_existing", [])
         pre += [x for x in pre_existing if x not in pre]
         res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,
                "suggestions": list(suggestions), "pre_existing": list(pre)}
+        if review_items:
+            res["review_items"] = review_items
         if binding:
             res["binding"] = binding
         return res
