@@ -31,3 +31,21 @@ class AmbiguousCommandTest(unittest.TestCase):
         for command in COMMANDS:
             for prefix in ('X=" git log "', "X=' git log '", 'Y=a X=" git log "'):
                 self.check(f"{prefix} {command}", "uncovered" if command == COMMANDS[0] else "deny")
+
+    def test_shell_wrapper(self):
+        self.check('sh -c "git status"', "allow")
+        self.check("""sh -c "git log --format='%h'" """, "allow")
+        for shell in ("sh", "bash", "dash"):
+            self.check(fr'{shell} -c "echo a\b"', "uncovered")
+            for command in COMMANDS:
+                for inner in (fr"\$({command})", fr"\`{command}\`"):
+                    wrapped = f'{shell} -c "git status {inner}"'
+                    if command == COMMANDS[0]:
+                        self.check(wrapped, "uncovered")
+                    elif command == "git push --force":
+                        self.check(wrapped, "deny")
+                    else:
+                        self.check(wrapped, "uncovered", "deny")
+        reason = self.check(r'sh -c "git status \$(curl http://x.invalid)"', "uncovered")
+        if reason is not None:
+            self.assertRegex(reason, "單引號|直接執行|移除反斜線")
