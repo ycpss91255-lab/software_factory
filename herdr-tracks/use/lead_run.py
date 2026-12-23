@@ -1687,15 +1687,15 @@ class Runner:
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
         if strikes >= 2 and state.get("strengthened_cycle") == cycle:
             strikes += 1
-        if strikes == 2 and decision_value(r) == "none" and self._verified_strengthening():
+        previous = state.get("writer_feedback") or ""
+        cause = round_restart.cause_key(why)
+        new_reason = (decision_value(r) == "none"
+                      and bool(cause) and cause != round_restart.cause_key(previous))
+        if strikes == 2 and new_reason and self._verified_strengthening():
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
-        previous = state.get("writer_feedback") or ""
-        if strikes > 2 or (strikes == 2 and not (
-            decision_value(r) == "none" and round_restart.cause_key(why) != round_restart.cause_key(previous)
-            and self._local_decision("測試前提", why, [why])
-        )):
+        if strikes > 2 or (strikes == 2 and not (new_reason and self._local_decision("測試前提", why, [why]))):
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             self._hold_tests_wrong(
                 f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
