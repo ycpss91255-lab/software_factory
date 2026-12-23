@@ -93,6 +93,10 @@ class WatchScopeTest(unittest.TestCase):
                 result = self.run_hook(command, run_in_background=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_foreground_loop_can_wait_for_background_jobs(self):
+        result = self.run_hook('for u in a b; do (curl "$u"; sleep 1) & done; wait')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejection_identifies_polling_or_unparseable_fragment_and_alternative(self):
         for command, fragment in (
             (f"date & {POLL} &", "while"),
