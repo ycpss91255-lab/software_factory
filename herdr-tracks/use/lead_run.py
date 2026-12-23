@@ -1658,14 +1658,17 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         base = state.get("writer_base")
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
-        if (strikes == 2 and decision_value(r) == "none"
-                and state.get("strengthened_cycle") != cycle and self._verified_strengthening()):
+        if strikes >= 2 and state.get("strengthened_cycle") == cycle:
+            strikes += 1
+        if strikes == 2 and decision_value(r) == "none" and self._verified_strengthening():
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
             return
         previous = state.get("writer_feedback") or ""
-        if strikes >= 2 and not (decision_value(r) == "none" and round_restart.cause_key(why) != round_restart.cause_key(previous)
-                                 and self._local_decision("測試前提", why, [why])):
+        if strikes > 2 or (strikes == 2 and not (
+            decision_value(r) == "none" and round_restart.cause_key(why) != round_restart.cause_key(previous)
+            and self._local_decision("測試前提", why, [why])
+        )):
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
@@ -1854,7 +1857,7 @@ class Runner:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
                 round_restart.update_state(self.box, self.n, cap=approved, tests_wrong_hold=None, **changes,
-                                           writer_feedback=None, writers_done=None)
+                                           writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
                 self._hold("達上限後的最新決定必須明列類型：return 或 approve", "coordinator_decision")
