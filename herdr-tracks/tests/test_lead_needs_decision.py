@@ -102,6 +102,15 @@ class NeedsDecisionTest(unittest.TestCase):
         self.assertEqual(self.fixes(PLAIN), 1)
 
 
+    def test_all_blank_final_fixes_escalate_summary_without_decision(self):
+        items = [dict(issue="  ", needs_decision="none"), dict(issue="\t", needs_decision="none")]
+        fixes = dict(verdict="fixes", summary=PLAIN, fixes=items)
+        code = self.run_lead(FIRST, resolved=TWO, finals=[fixes])
+        self.assertEqual(code, 2)
+        self.assertEqual(self.fixes(PLAIN), 0)
+        self.assertIn(f"{PLAIN}（needs_decision=缺少欄位）", self.io.issue_comments(7)[-1])
+
+
     def test_final_suite_failure_marked_none_continues(self):
         reason = "full-suite 失敗 (exit 1)"
         fixes = dict(FINAL_PASS, verdict="fixes", fixes=[dict(issue=reason, needs_decision="none")])
