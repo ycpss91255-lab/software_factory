@@ -123,6 +123,39 @@ class AlignBeforeReviewTest(unittest.TestCase):
     def test_review_starts_on_fetched_head(self):
         self.check_aligned(True)
 
+    def check_no_review(self, reason):
+        forge = self.forge
+        local = queue.git(forge.wt, "rev-parse", "HEAD")
+        seen = []
+        code, result = queue.execute(self.ws, forge, seen.append)
+        self.assertEqual(seen, [], forge.messages)
+        self.assertNotEqual(code, 0, result)
+        self.assertEqual(forge.dispatched, [])
+        self.assertFalse(forge.merged)
+        self.assertEqual(queue.git(forge.wt, "rev-parse", "HEAD"), local)
+        message = "\n".join(forge.messages)
+        self.assertNotIn("RuntimeError", message)
+        self.assertRegex(message, reason)
+
+    def test_dirty_worktree_stops_before_review(self):
+        self.prepare(True)
+        pending = self.forge.wt / "pending.txt"
+        pending.write_text("local")
+        queue.git(self.forge.wt, "add", pending.name)
+        self.check_no_review("未提交|未送交|乾淨")
+        self.assertEqual(pending.read_text(), "local")
+
+    def test_diverged_worktree_stops_before_review(self):
+        self.prepare(True)
+        queue.git(self.forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                  "commit", "--allow-empty", "-m", "local")
+        self.check_no_review("分歧|快轉")
+
+    def test_unreachable_head_stops_before_review(self):
+        self.prepare(False)
+        queue.git(self.forge.wt, "remote", "set-url", "origin", str(Path(self.ws, "missing")))
+        self.check_no_review("取得|抓取|fetch")
+
 
 class ResumeTest(unittest.TestCase):
     def test_synced_resume_only_repeats_final_with_real_patch_id(self):
