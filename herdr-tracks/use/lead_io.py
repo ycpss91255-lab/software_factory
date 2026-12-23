@@ -157,8 +157,91 @@ def item_errors(item, field, source):
     return errors
 
 
-def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None):
-    errors = body_lint.check_comment(body, kind)
+def list_supplement(text, title):
+    span = body_lint._sections(text, (title,)).get(title)
+    if not span:
+        return None
+    begin, content, end = span
+    original = text[begin:end]
+    if any(token in original for token in ("<!--", "-->", "```", "~~~")):
+        return None
+    checklist = title == "驗收標準"
+    edits = []
+    offset = content - begin
+    for raw in text[content:end].splitlines(keepends=True):
+        start = offset
+        offset += len(raw)
+        line = raw.rstrip("\r\n")
+        if not line.strip() or (checklist and edits and line.startswith("  ")):
+            continue
+        if not line.startswith("- "):
+            return None
+        if checklist:
+            item = line[2:].lstrip()
+            if not item or item.startswith("["):
+                return None
+            edits.append((start + 2, "", "[ ] "))
+        elif "上層" in line:
+            match = re.fullmatch(r"- 上層( ?)#[0-9]+(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?", line)
+            if edits or not match:
+                return None
+            edits.append((start + match.start(1), match[1], "："))
+    if not edits:
+        return None
+    result = original
+    for pos, before, after in reversed(edits):
+        result = result[:pos] + after + result[pos + len(before):]
+    restored = result
+    for pos, before, after in edits:
+        if not restored.startswith(after, pos):
+            return None
+        restored = restored[:pos] + before + restored[pos + len(after):]
+    return result if restored.encode() == original.encode() else None
+
+
+def research_wording(title, body):
+    errors = []
+    for _, _, _, item, numbers in evidence._comment_items(body, errors, title):
+        for number, line in zip(numbers, item.split("\n")):
+            line = line.replace("**", "").replace("__", "")
+            words = [word for word in body_lint.FILLERS if word in line]
+            if "未驗證" not in item:
+                words.extend(evidence.GUESS.findall(line))
+            if words:
+                errors.append(f"{title} 內文第 {number} 行含「{'、'.join(words)}」")
+    return errors
+
+
+def _supplement_errors(body, kind, source):
+    original, titles = source
+    opening, separator, rest = body.partition("\n\n")
+    if not separator or "\n" in opening:
+        return ["補件引用格式不符"]
+    for title in titles:
+        quote = list_supplement(original, title) if title in ("驗收標準", "相關") else None
+        if not quote or not (rest == quote or rest.startswith(quote + "\n\n")):
+            return ["補件引用與來源原文不符"]
+        rest = rest[len(quote) + 2:]
+    if rest and not rest.startswith(("## Root cause\n", "## 最小範例\n", "## Test seams\n")):
+        return ["補件引用後的研究段落格式不符"]
+    errors = body_lint._privacy(body) + body_lint.check_comment(opening, kind)
+    headings = []
+    for start, end, line, code in evidence.markdown_blocks(rest, errors):
+        if not code and evidence.HEADING.match(line):
+            title = line.strip().lstrip("#").strip()
+            if title not in ("Root cause", "最小範例", "Test seams"):
+                return ["補件研究段落標題不符"]
+            headings.append((start, end, title))
+    for i, (_, start, title) in enumerate(headings):
+        end = headings[i + 1][0] if i + 1 < len(headings) else len(rest)
+        content = rest[start:end].strip()
+        errors.extend(research_wording(title, content))
+        errors.extend(evidence.check_comment(content, research_title=title))
+    return errors
+
+
+def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None, source=None):
+    errors = body_lint.check_comment(body, kind) if source is None else _supplement_errors(body, kind, source)
     if errors and recover:
         body = recover("；".join(errors))
         errors = body_lint.check_comment(body, kind)
