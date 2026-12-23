@@ -332,6 +332,24 @@ class Digest(unittest.TestCase):
         self.assertEqual(len(self.decisions()), 2)
         self.assertEqual(len(self.leads), 2)
 
+    def record_later_decision(self):
+        import decisions
+
+        body = decisions.coordinator_comment("return", RELATED, "退回補測試", "2026-12-23")
+        self.forge_io.records.append({"author": "lead-acct", "url": URL + "#issuecomment-20", "body": body})
+
+    def test_brief_report_already_decided(self):
+        self.record_later_decision()
+        rc, out, err = self.call("brief")
+        self.assertNotEqual(rc, 0, out)
+        self.assertTrue((out + err).strip())
+
+    def test_resolve_report_already_decided(self):
+        self.record_later_decision()
+        self.prepare(self.answer())
+        self.call("resolve")
+        self.assertFalse(self.models or self.decisions() or self.leads)
+
     def test_resolve_concurrent_single_decision(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier, BrokenBarrierError
