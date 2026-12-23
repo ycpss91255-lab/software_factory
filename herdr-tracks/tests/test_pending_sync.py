@@ -32,7 +32,8 @@ class PendingSyncTest(unittest.TestCase):
         self.events = []
         self.initial = self.forge.head
 
-    def execute(self, action):
+    def execute(self, *actions):
+        replies = iter(actions)
         forge = self.forge
         io, _ = queue.mk(forge)
         io.repo = forge.repo = f"org/repo-{Path(self.ws).name}"
@@ -45,6 +46,10 @@ class PendingSyncTest(unittest.TestCase):
             if "builder" in name and "git merge --no-edit origin/agent" in task:
                 self.events.append("sync")
                 self.tasks.append(task)
+                action = next(replies)
+                if action == "tests_wrong":
+                    wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=["缺少同步案例"])
+                    return 0, json.dumps(queue.ok(wrong)[1])
                 if action == "approval":
                     screen = "Would you like to run the following command?\n\n  $ git status\n\n› 1. Yes, proceed (y)\n"
                     return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
@@ -91,6 +96,22 @@ class PendingSyncTest(unittest.TestCase):
         self.assertEqual(code, 4, result)
         self.assertEqual(self.events[-1], "sync", self.events)
         self.events.clear()
+
+    def start_third_cycle_sync(self):
+        self.prepare()
+        self.start_sync()
+        path = Path(self.ws, ".box/lead-7.state.json")
+        state = json.loads(path.read_text())
+        state.update(writer_cycle=3, writer_base=3, writers_done=3)
+        path.write_text(json.dumps(state))
+        return path
+
+    def test_resumed_sync_tests_wrong_starts_fourth_cycle(self):
+        path = self.start_third_cycle_sync()
+        code, result = self.execute("tests_wrong", "wait")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(json.loads(path.read_text())["writer_cycle"], 4)
+        self.assertEqual(self.events, ["sync", "i7-codex-test-writer-r7", "i7-claude-test-writer-r8", "sync"])
 
     def test_resume_twice_for_same_sync(self):
         for at_merge in (True, False):
