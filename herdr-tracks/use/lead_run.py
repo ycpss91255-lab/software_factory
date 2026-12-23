@@ -1962,12 +1962,16 @@ class Runner:
 
     def send_handoff(self, body, summary):
         source = self.issue_link()
+        cited = re.compile(re.escape(source) + r"(?!\d)")
         block = handoff.parse(body)
         prose = body.rpartition("```json")[0].rstrip() if block else body
-        prose = f"{prose}\n\n依據：{source}"
+        if not cited.search(prose):
+            prose = f"{prose}\n\n依據：{source}"
         if not block:
-            return lead_io.send_generated(self.io, self.n, f"結論：{prose}", "handoff")
-        block["blockers"] = [f"{item}（{source}）" for item in block["blockers"]]
+            if not prose.startswith("結論："):
+                prose = f"結論：{prose}"
+            return lead_io.send_generated(self.io, self.n, prose, "handoff")
+        block["blockers"] = [item if cited.search(item) else f"{item}（{source}）" for item in block["blockers"]]
         return lead.post_handoff(self.io, self.n, prose, block, source, summary)
 
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
