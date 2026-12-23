@@ -61,3 +61,17 @@ class ReturnFixFirstTest(unittest.TestCase):
             self.assertEqual(self.order[:-1], expected)
             self.assertRegex(self.order[-1], "review-|tester")
         self.assertEqual(self.roles, ["test_writer", "test_writer", "builder"])
+
+    def test_interrupted_fix_resumes_at_builder_once(self):
+        self.decide("return")
+        with self.assertRaises(Interrupted):
+            self.resume(interrupt=True)
+        self.assertEqual(self.order, FIX)
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], [BUILDER])
+        self.assertRegex(self.order[-1], "review-|tester")
+        with self.assertRaises(Interrupted):
+            self.resume()
+        self.assertEqual(self.order[:-1], [])
+        self.assertRegex(self.order[-1], "review-|tester")
