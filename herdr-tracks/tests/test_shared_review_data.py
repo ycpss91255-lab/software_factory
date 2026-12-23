@@ -202,6 +202,31 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(self.events.count("replay"), 1)
         self.assertIn("remote OK", self.packet().read_text())
 
+    def test_unavailable_runner_escalates_after_retry(self):
+        cases = {
+            "disconnect": (255, "Connection reset by peer"),
+            "not_found": (127, "remote-test: command not found"),
+            "missing_program": FileNotFoundError(2, "No such file or directory", "remote-test"),
+        }
+        for case, response in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                calls = self.related_files(["tests/test_a.py"], response=response)
+                connected = self.s.r.sh
+
+                def run(argv, **kw):
+                    result = connected(argv, **kw)
+                    if isinstance(result, OSError):
+                        raise result
+                    return result
+
+                self.s.r.sh = run
+                result = self.verify_with_restarts()
+                self.assertGreater(len(calls), 1, "上報前沒有重試執行器")
+                self.assertIsNone(result.get("review"), result)
+                self.assertTrue(result.get("blocker"), result)
+                self.assertEqual(self.tasks(), [])
+
     def test_shared_round_evidence(self):
         result = self.s.r.verify(7)
         self.assertEqual(result["review"], "pass", result)
