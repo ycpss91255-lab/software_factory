@@ -16,7 +16,16 @@ class BaseReturnTest(unittest.TestCase):
         first = dict(verdict="fixes", summary="需修正", fixes=fixes)
         s = two_stage(final=(first, FINAL_PASS))
         current, pid = HEAD_A, "same"
-        runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
+
+        def dispatch(argv):
+            nonlocal current, pid
+            result = s.drive(argv)
+            if called(s).count("i7-codex-builder") > 1:
+                current, pid = head, patch
+                s.io.snap = dict(s.io.snap, head_sha=current)
+            return result
+
+        runner, _, _ = make(s.tmp, drive=dispatch, io=s.io, herdr_run=s.fh, resolved=TWO,
                             patch_id_fn=lambda: pid)
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=current,
                                          head_ref=runner.branch)
@@ -42,8 +51,6 @@ class BaseReturnTest(unittest.TestCase):
         self.assertEqual(result["review"], "return", result)
         self.assertIn(fixes[0], result["feedback"])
         runner.fix(7, result["feedback"])
-        current, pid = head, patch
-        s.io.snap = dict(s.io.snap, head_sha=current)
         before = len(called(s))
         result = runner.verify(7)
         for name in called(s)[before:]:
