@@ -46,6 +46,13 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check("git log " + option.format("/w/ws/.box/a{b}"), ALLOW)
             self.check("git log " + option.format("/w/ws/other/a{b}"), DENY)
 
+    def test_outer_shell_expansion(self):
+        for shell in ("sh", "bash"):
+            for value in ("$x", "$(pwd)", "`pwd`"):
+                self.check(f"""{shell} -c "git log --grep='{value}' HEAD\"""", DENY)
+            self.check(f"""{shell} -c 'git log --grep="$x" HEAD'""", ALLOW)
+            self.check(f"""{shell} -c "git log --grep='\\$x' HEAD\"""", ALLOW)
+
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
             for option in ("-G", "-S"):
