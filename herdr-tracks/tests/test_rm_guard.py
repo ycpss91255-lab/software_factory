@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+import _paths  # noqa: F401
+
 
 HOOK = Path(__file__).resolve().parents[1] / "hooks" / "rm_guard.py"
 
