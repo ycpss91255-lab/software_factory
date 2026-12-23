@@ -76,6 +76,10 @@ class AmbiguousCommandTest(unittest.TestCase):
                 expected = ("uncovered",) if command == COMMANDS[0] else ("uncovered", "deny")
                 self.check(template.replace("PAYLOAD", command), *expected)
 
+    def test_denied_variables_after_quoted_assignment(self):
+        self.check("X='a b' GIT_CONFIG_COUNT=0 git status", "deny")
+        self.check("X='a b' PYTHONWARNINGS=ignore python3 -I -m unittest", "deny")
+
     def test_assignment_positions(self):
         self.check(r"X='$a`b\c' git status", "allow")
         self.check("X='a'b git status", "uncovered")
