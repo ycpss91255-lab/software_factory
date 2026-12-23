@@ -27,6 +27,14 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_lead_supplies_known_parent(self):
+        body = GOOD_ISSUE.replace("做 demo", "做 demo（上層：#42）").replace("上層：#1", "關聯：#9")
+        result, drive, io = verify(body, "", branch="feat")
+        self.assertNotIn("decision", result)
+        self.assertTrue(any("## 相關" in row["body"] and "上層：#42" in row["body"] for row in io.records))
+        self.assertIn("test-writer", names(drive)[0])
+
+
     def test_invalid_supplement_stops_before_writer(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, "## 最小範例\n只描述現象，沒有執行證據。")
         self.assertTrue(drive.calls, "未派研究員")
