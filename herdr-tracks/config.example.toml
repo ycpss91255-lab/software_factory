@@ -101,10 +101,10 @@ reviewer       = "example-reviewer"        # PR review；必須與 builder 不�
 # 這份設定檔若還留著舊的 [gates] issue_lint_since，lead 與 coordinator 會拒絕並要求移除。
 
 [codex.approval]
-builder = "on-request"
+builder = "policy"
 tester = "on-request"
-test_writer = "on-request"
-reviewer = "on-request"
+test_writer = "policy"
+reviewer = "policy"
 
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]

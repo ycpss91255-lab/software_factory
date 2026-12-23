@@ -532,7 +532,7 @@ def policy_network(ws, role, config=None):
 
 
 def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
-               settings_file=None, ws=None, config=None):
+               settings_file=None, ws=None, config=None, cwd=None):
     ws = None if MACHINE else ws
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
@@ -556,6 +556,8 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
                 *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
         if worker and policy_network(ws, codex_role(name), config):
             base += ["-c", "sandbox_workspace_write.network_access=true"]
+            if add_dirs and codex_role(name) in ("builder", "test_writer"):
+                add_dirs = writer_roots(ws, cwd, add_dirs)
     elif kind == "agy":
         base = ["--add-dir", ws] if ws else []
     else:
@@ -774,11 +776,37 @@ def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
     return p
 
 
+def writer_roots(ws, cwd, dirs):
+    import target
+    common = Path(target.path(ws)).absolute() / ".git"
+    roots = [d for d in dirs if Path(d).resolve() != common.resolve()]
+    if len(roots) == len(dirs) or not cwd or common.resolve() != common:
+        return roots
+    wt = Path(cwd).resolve()
+    marker = wt / ".git"
+    try:
+        if marker.is_symlink() or not wt.is_relative_to(Path(ws).resolve() / "worktree"):
+            return roots
+        prefix, _, path = marker.read_text().strip().partition(": ")
+        own = (wt / path).resolve(strict=True)
+        if prefix != "gitdir" or own.parent != common / "worktrees":
+            return roots
+        if Path((own / "gitdir").read_text().strip()).resolve() != marker:
+            return roots
+        shared = [common / rel for rel in ("objects", "refs/heads", "logs/refs/heads")]
+        if any(root.resolve() != root for root in shared):
+            return roots
+    except (OSError, ValueError, RuntimeError):
+        return roots
+    return roots + [str(root) for root in (own, *shared)]
+
+
 def worker_args(a, settings_file=None):
+    dirs = getattr(a, "add_dirs", None)
     return start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
-                      getattr(a, "add_dirs", None), worker=True, edit_guard=_opt(a, "edit_guard"),
+                      dirs, worker=True, edit_guard=_opt(a, "edit_guard"),
                       shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"),
-                      config=_opt(a, "config"))
+                      config=_opt(a, "config"), cwd=_opt(a, "cwd"))
 
 
 def dispatched_worker(a, pane):

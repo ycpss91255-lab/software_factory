@@ -26,7 +26,7 @@ HOOK_DEPLOYMENTS = {
     "no_edit_guard.py": (("claude", "PreToolUse"), ("codex", "PreToolUse")),
     "coordinator_watch.py": (("claude", "PreToolUse"),),
     AGY_EDIT_HOOK: (("agy", "PreToolUse"),),
-    "policy_guard.py": "待 #240",
+    "policy_guard.py": (("codex", "PreToolUse"),),
     "rm_guard.py": "由 gh_explicit_account.py 呼叫，無需獨立註冊（#706）",
     "coordinator_stop.py": (("claude", "Stop"),),
 }
@@ -68,7 +68,10 @@ def claude_settings(ws):
 
 
 def codex_hooks(ws):
-    return {"hooks": {"PreToolUse": _bash_entries(ws, timeout=True)}}
+    entries = _bash_entries(ws, timeout=True)
+    entries[0]["hooks"].append({"type": "command", "command": hook_cmd(ws, "policy_guard.py"),
+                                "timeout": HOOK_TIMEOUT_S})
+    return {"hooks": {"PreToolUse": entries}}
 
 
 def agy_hooks(ws):

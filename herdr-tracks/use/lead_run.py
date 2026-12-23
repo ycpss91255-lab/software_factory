@@ -1127,7 +1127,9 @@ class Runner:
     def commit_approval(self, role, kind):
         network = (kind == "codex" and not self.remote_roles.get(role)
                    and herdr_drive.policy_network(self.ws, self.approval_role(role), self.config))
-        return _COMMIT_APPROVAL.format(gh="" if network else "、gh")
+        if network:
+            return "git add、commit_tdd.py 與 gh 由執行前政策檢查，允許的指令直接執行。"
+        return _COMMIT_APPROVAL.format(gh="、gh")
 
     def build_task(self, feedback=None):
         found = self.owner_decisions()
