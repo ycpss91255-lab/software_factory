@@ -1,17 +1,115 @@
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _paths  # noqa: E402
-from init_helpers import CHAIN_TOML, WsCase, complete_marker, fake_gh_env, snapshot  # noqa: E402
+from init_helpers import CHAIN_TOML, WsCase, complete_marker, fake_gh_env, snapshot, trust_codex_hooks  # noqa: E402
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "use", "use_check.py")
 
 
 class CliTest(WsCase):
+    def test_codex_writer_requires_current_trust_for_each_hook(self):
+        complete_marker(self.ws, home=self.home)
+        roles = ('[roles]\ncoding="agy"\nreview="claude"\nsupervise="claude"\n'
+                 'triage="claude"\nresearch="agy"\nacceptance="claude"\n'
+                 'code_review="agy"\nfinal_review="claude"\n')
+        cfg, env = self.chain_config(roles + 'test_writers=["claude", "codex"]\n')
+        env["HOME"] = self.home
+        hooks = Path(self.ws, ".codex", "hooks.json")
+        group = json.loads(hooks.read_text())["hooks"]["PreToolUse"][0]
+        first, second = group["hooks"]
+        state = Path(self.home, ".codex", "config.toml")
+        folders = state.read_text().split("[hooks.state.")[0]
+
+        def record(index, hook):
+            identity = dict(event_name="pre_tool_use", matcher=group["matcher"],
+                            hooks=[{"async": False, **hook}])
+            raw = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            digest = hashlib.sha256(raw.encode()).hexdigest()
+            return f'[hooks.state."{hooks}:pre_tool_use:0:{index}"]\ntrusted_hash = "sha256:{digest}"\n'
+
+        def check():
+            rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+            return rc, json.loads(out)
+
+        partial = folders + record(0, first)
+        stale = record(1, dict(second, timeout=second["timeout"] + 1))
+        for case, extra in (("missing", ""), ("changed", stale)):
+            with self.subTest(case=case):
+                state.write_text(partial + extra)
+                rc, result = check()
+                self.assertEqual(rc, 6, result)
+                message = " ".join(result["problems"] + [result["hint"]])
+                self.assertIn(f"cd {self.ws} && codex --no-daemon -c 'project_root_markers=[\".herdr-tracks\"]'", message)
+                self.assertIn("Trust all", message)
+
+        state.write_text(partial + record(1, second))
+        rc, result = check()
+        self.assertEqual(rc, 0, result)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("Trust all", " ".join(result["warnings"]))
+
+        state.write_text(partial)
+        Path(cfg).write_text(roles + 'test_writers=["claude"]\n' + CHAIN_TOML)
+        rc, result = check()
+        self.assertEqual(rc, 0, result)
+        self.assertIn("Trust all", " ".join(result["warnings"]))
+
+    NO_CODEX = {"coding": "agy", "supervise": "claude", "review": "claude", "triage": "claude", "research": "agy",
+                "test_writers": ["claude"], "acceptance": "claude", "code_review": "agy", "final_review": "claude"}
+
+    def check_roles(self, roles):
+        body = "[roles]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in roles.items())
+        cfg, env = self.chain_config(body)
+        rc, out, _ = self.run_cli("--ws", self.ws, "--config", cfg, env=env)
+        return rc, json.loads(out)
+
+    def forget_codex_hooks(self):
+        state = Path(self.home, ".codex", "config.toml")
+        state.write_text(state.read_text().split("[hooks.state.")[0])
+
+    def assert_blocked_with_trust_command(self, rc, result):
+        self.assertEqual(rc, 6, result)
+        message = " ".join(result["problems"] + [result["hint"]])
+        self.assertIn(f"cd {self.ws} && codex --no-daemon", message)
+        self.assertIn("Trust all", message)
+
+    def test_codex_in_any_role_requires_hook_trust(self):
+        complete_marker(self.ws, home=self.home)
+        self.forget_codex_hooks()
+        rc, result = self.check_roles(self.NO_CODEX)
+        self.assertEqual(rc, 0, result)
+        for role in ("coding", "review", "triage", "research", "acceptance", "code_review", "final_review"):
+            with self.subTest(role=role):
+                self.assert_blocked_with_trust_command(*self.check_roles({**self.NO_CODEX, role: "codex"}))
+        with self.subTest(role="recorded by init"):
+            settings = Path(self.ws, ".herdr-tracks", "settings")
+            settings.mkdir(exist_ok=True)
+            Path(settings, "role_code_review.json").write_text('{"key": "role_code_review", "value": "codex"}')
+            roles = {k: v for k, v in self.NO_CODEX.items() if k != "code_review"}
+            self.assert_blocked_with_trust_command(*self.check_roles(roles))
+
+    def test_codex_hook_added_after_trust_blocks_until_it_is_trusted(self):
+        complete_marker(self.ws, home=self.home)
+        roles = {**self.NO_CODEX, "coding": "codex"}
+        rc, result = self.check_roles(roles)
+        self.assertEqual(rc, 0, result)
+        hooks = Path(self.ws, ".codex", "hooks.json")
+        data = json.loads(hooks.read_text())
+        existing = data["hooks"]["PreToolUse"][0]["hooks"]
+        existing.append({**existing[0], "timeout": existing[0]["timeout"] + 1})
+        hooks.write_text(json.dumps(data))
+        self.assert_blocked_with_trust_command(*self.check_roles(roles))
+        trust_codex_hooks(self.home, self.ws)
+        rc, result = self.check_roles(roles)
+        self.assertEqual(rc, 0, result)
+
     def run_cli(self, *args, env=None, cwd=None):
         p = subprocess.run([sys.executable, "-I", os.path.abspath(TOOL), *args],
                            capture_output=True, text=True, env=env, cwd=cwd)

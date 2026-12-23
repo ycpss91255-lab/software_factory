@@ -172,8 +172,10 @@ class VersionMismatchBlocksTest(unittest.TestCase):
                      for n, v in init_contract.REQUIRED_ITEMS.items()}
             with open(os.path.join(ws, ".herdr-tracks", "init.json"), "w", encoding="utf-8") as f:
                 json.dump({"schema": init_contract.SCHEMA, "skill_version": marker_version, "items": items}, f)
-            from init_helpers import install_harness
+            from init_helpers import install_harness, trust_codex_hooks
             install_harness(ws)
+            home = os.path.join(tmp, "home")
+            trust_codex_hooks(home, ws)
             cfg = os.path.join(tmp, "c.toml")
             with open(cfg, "w", encoding="utf-8") as f:
                 f.write(f'[init]\noutdated = "{outdated}"\n' + CHAIN_TOML)
@@ -182,7 +184,7 @@ class VersionMismatchBlocksTest(unittest.TestCase):
             with open(gh, "w", encoding="utf-8") as f:
                 f.write('#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo fake-token; exit 0; fi\nexit 1\n')
             os.chmod(gh, 0o755)
-            env = dict(os.environ, PATH=os.path.dirname(gh) + os.pathsep + os.environ.get("PATH", ""))
+            env = dict(os.environ, HOME=home, PATH=os.path.dirname(gh) + os.pathsep + os.environ.get("PATH", ""))
             return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "use", "use_check.py"), "--ws", ws, "--config", cfg],
                                   capture_output=True, text=True, env=env)
 
