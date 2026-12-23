@@ -253,6 +253,32 @@ class SharedReviewTest(unittest.TestCase):
         self.assert_incomplete_replay_returns(
             lambda out: out.replace("結果：OK", "結果：FAILED (failures=1)"))
 
+    def test_failed_green_in_full_runner_output_stops_dispatch(self):
+        green_output = ("結果：Ran 3 tests in 0.001s；FAILED (failures=1)\n"
+                        f"    | {'-' * 70}\n    | Ran 3 tests in 0.001s\n    | FAILED (failures=1)")
+        self.assert_incomplete_replay_returns(lambda out: out.replace("結果：OK", green_output))
+
+    def test_passing_green_in_full_runner_output_still_dispatches(self):
+        cases = {
+            "unittest": ("結果：Ran 3 tests in 0.001s；OK (skipped=1)\n    | ..s\n"
+                         f"    | {'-' * 70}\n    | Ran 3 tests in 0.001s\n    | OK (skipped=1)"),
+            "pytest": (f"結果：{'=' * 20} 2 passed in 0.10s {'=' * 20}\n"
+                       f"    | {'=' * 20} 2 passed in 0.10s {'=' * 20}"),
+            "quiet": "結果：輸出沒有 unittest／pytest 結果行\n    | 2 passed in 0.10s",
+        }
+        for case, green_output in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+
+                def replay(argv, **kw):
+                    rc, out = self.command(argv, **kw)
+                    return rc, out.replace("結果：OK", green_output) if "--replay" in argv else out
+
+                self.s.r.sh = replay
+                result = self.s.r.verify(7)
+                self.assertEqual(result["review"], "pass", result)
+                self.assertEqual(len(self.tasks()), 4)
+
     def test_replay_for_other_head_stops_dispatch(self):
         self.assert_incomplete_replay_returns(
             lambda out: out.replace(f"目標提交：{self.head}", f"目標提交：{'d' * 40}"))
