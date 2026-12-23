@@ -163,6 +163,7 @@ echo probe_ok=1
         choose = message("user", decision)
         for label, rows in [
             ("要求", [ask]), ("決定", [choose]),
+            ("原話", [message("user", "明確記錄所有討論都要有記錄到 issue, 除非是沒有意義的")]),
             ("寫入失敗", [ask, *write(command, failed=True)]),
             ("其他 repo", [ask, *write(command.replace("o/r", "o/other"))]),
             ("本機", [ask, *write("touch note.md")]),
@@ -175,6 +176,8 @@ echo probe_ok=1
                 block = json.loads(out)
                 self.assertEqual(block["decision"], "block")
                 self.assertIn("issue", block["reason"].lower())
+                if label == "原話":
+                    self.assertIn("要求", block["reason"])
                 if label == "多則":
                     self.assertRegex(block["reason"], "要求|優先")
                     self.assertRegex(block["reason"], "決定|舊格式")
