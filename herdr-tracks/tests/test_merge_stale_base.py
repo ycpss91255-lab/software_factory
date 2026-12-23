@@ -68,6 +68,8 @@ class QueryScreens(MergeScreens):
     def run(self, argv, **kw):
         if argv[0] == "gh":
             op = " ".join(argv[1:3])
+            if op == "pr view" and self.reviewed:
+                op = "reviewed pr"
             if "--slurp" in argv and any("/statuses" in arg for arg in argv):
                 op = "suite"
             if self.merged and op == "issue view" and argv[-1] == "state":
@@ -77,7 +79,8 @@ class QueryScreens(MergeScreens):
             if self.failures.get(op, 0):
                 self.failures[op] -= 1
                 self.failed.append(op)
-                return subprocess.CompletedProcess(argv, 1, "", self.error)
+                error = "network timeout" if op == "pr merge" else self.error
+                return subprocess.CompletedProcess(argv, 1, "", error)
             if op == "pr merge":
                 self.attempts += 1
                 self.merged = True
@@ -86,6 +89,13 @@ class QueryScreens(MergeScreens):
 
 
 class QueryRetryTest(ApprovalCase):
+    def test_recovered_pr_query_resets_merge_budget(self):
+        for query in ("reviewed pr", "pr checks"):
+            with self.subTest(query=query):
+                self.tmp = _paths.tmpdir()
+                self.screen = QueryScreens()
+                self.recovered({query: 40, "pr merge": 40})
+
     def test_suite_status_recovers(self):
         self.recovered({"suite": 1})
 
