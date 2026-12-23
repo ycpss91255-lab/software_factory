@@ -1629,9 +1629,12 @@ class Runner:
             hint = ("請以 ## 段落標題提供非空白內容。驗收標準使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格。"
                     "相關使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，編號用半形數字。兩段均不可含註解或程式碼圍欄。")
             return self._stop("；".join(other) + "。" + hint, "coordinator_decision")
-        feedback = ""
+        key = hashlib.sha256(json.dumps([text, titles], ensure_ascii=False).encode()).hexdigest()
+        retry = round_restart.read_state(self.box, self.n).get("research_retry") or {}
+        if retry.get("key") != key:
+            retry = {}
         while titles:
-            result = self._research_sections(text, titles, feedback)
+            result = self._research_sections(text, titles, retry.get("feedback", ""))
             if result["status"] != "done":
                 reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
                 return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
@@ -1648,9 +1651,10 @@ class Runner:
             if not wording:
                 sections.extend(answers)
                 break
-            if feedback:
+            if retry.get("attempts"):
                 return self._stop("；".join(wording), "coordinator_decision")
-            feedback = "；".join(wording)
+            retry = {"key": key, "feedback": "；".join(wording), "attempts": 1}
+            round_restart.update_state(self.box, self.n, research_retry=retry)
         supplement = "\n\n".join(sections)
         remaining = errors(body_lint.with_supplements(text, [supplement]))
         if remaining:
@@ -1660,6 +1664,8 @@ class Runner:
             lead_io.send_generated(self.io, issue, f"{opening}\n\n{supplement}", source=(text, quoted))
         except ValueError as exc:
             return self._stop(str(exc), "coordinator_decision")
+        if retry:
+            round_restart.update_state(self.box, self.n, remove=("research_retry",))
         remaining = errors(self.issue_text(issue))
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
