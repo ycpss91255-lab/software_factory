@@ -28,6 +28,19 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_missing_required_section_stops_before_research(self):
+        for title, content in (("驗收標準", "- [ ] demo 可用"), ("內容", "新增 demo"), ("任務目標", "做 demo")):
+            with self.subTest(title=title):
+                body = GOOD_ISSUE.replace(f"## {title}\n{content}\n\n", "")
+                result, drive, io = verify(body, ROOT + EXAMPLE)
+                self.assertEqual(names(drive), [])
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+                message = result.get("blocker", "")
+                self.assertIn(f"## {title}", message)
+                if title == "驗收標準":
+                    self.assertIn("- ", message)
+
     def test_criteria_line_whitelist(self):
         cases = (
             "- A\n<!--\n- hidden --> extra", "- A `<!--`\n- middle\n- B `-->`",
