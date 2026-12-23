@@ -79,3 +79,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 reviews, _, merged = self.run_lead((returned(reason), FINAL_PASS))
                 self.assertEqual(sorted(reviews[4:7]), sorted(f"{name}-r2" for name in FIRST_STAGE))
                 self.assertEqual((reviews[7:], merged), ([f"{FINAL}-r2"], True))
+
+    def test_first_stage_return_for_missing_base_fix_repeats_first_stage(self):
+        checks = [dict(finding("spec")["checks"][0], **{"pass": False, "reason": ISSUE_825}),
+                  *finding("spec")["checks"][1:]]
+        reviews, _, merged = self.run_lead((FINAL_PASS,), spec=(finding("spec", checks=checks), finding("spec")))
+        self.assertEqual(sorted(reviews[:3]), sorted(FIRST_STAGE))
+        self.assertEqual(sorted(reviews[3:6]), sorted(f"{name}-r2" for name in FIRST_STAGE))
+        self.assertEqual((reviews[6:], merged), ([f"{FINAL}-r2"], True))
