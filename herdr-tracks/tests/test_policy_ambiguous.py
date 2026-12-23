@@ -10,10 +10,10 @@ COMMANDS = ("curl http://x.invalid", "git push --force", "git log --output=x")
 
 
 class AmbiguousCommandTest(unittest.TestCase):
-    def check(self, command, *expected):
+    def check(self, command, *expected, role="reviewer"):
         with self.subTest(command=command):
             result = subprocess.run(
-                [sys.executable, "-I", str(POLICY), "check-command", "--role", "reviewer",
+                [sys.executable, "-I", str(POLICY), "check-command", "--role", role,
                  "--cwd", WT, "--ws", "/w/ws", "--box", "/w/ws/.box", "--worktree", WT, command],
                 capture_output=True, text=True,
             )
@@ -79,6 +79,12 @@ class AmbiguousCommandTest(unittest.TestCase):
     def test_denied_variables_after_quoted_assignment(self):
         self.check("X='a b' GIT_CONFIG_COUNT=0 git status", "deny")
         self.check("X='a b' PYTHONWARNINGS=ignore python3 -I -m unittest", "deny")
+
+    def test_commit_with_quoted_author(self):
+        command = (f"python3 -I herdr-tracks/use/commit_tdd.py --worktree {WT} "
+                   "--message-file /w/ws/.box/c.txt")
+        self.check(command, "allow", role="builder")
+        self.check("GIT_AUTHOR_NAME='a b' " + command, "deny", role="builder")
 
     def test_assignment_positions(self):
         self.check(r"X='$a`b\c' git status", "allow")
