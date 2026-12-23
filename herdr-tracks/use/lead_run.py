@@ -88,9 +88,11 @@ def stable_root(root):
     return root
 
 
+DECISION_FIELD = {"type": "string", "enum": ["none", "scope", "acceptance", "permission", "irreversible", "rule"]}
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
+        "needs_decision": DECISION_FIELD,
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong", "red_conflict"]},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
@@ -106,7 +108,7 @@ BUILD_SCHEMA = {
             "required": ["local_tests", "behavior_change", "red", "green", "red_reason", "pairs"],
         },
     },
-    "required": ["status", "summary", "pr", "blockers", "approvals", "evidence"],
+    "required": ["status", "summary", "pr", "blockers", "approvals", "evidence", "needs_decision"],
 }
 RESEARCH_SCHEMA = {
     "type": "object",
@@ -121,13 +123,14 @@ RESEARCH_SCHEMA = {
 TESTW_SCHEMA = {
     "type": "object",
     "properties": {
+        "needs_decision": DECISION_FIELD,
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "red_commits": {"type": "array", "items": {"type": "string"}},
         "approvals": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["status", "summary", "blockers", "red_commits", "approvals"],
+    "required": ["status", "summary", "blockers", "red_commits", "approvals", "needs_decision"],
 }
 RERUN_RUN = {"type": "object", "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"},
                                               "output": {"type": "string"}},
@@ -138,6 +141,7 @@ FIND_SCHEMA = {
     "properties": {
         "axis": {"type": "string", "enum": ["spec", "standards", "tester"]},
         "findings": {"type": "array", "items": {"type": "object", "properties": {
+            "needs_decision": DECISION_FIELD,
             "file": {"type": "string"}, "issue": {"type": "string"}, "fix": {"type": "string"},
             "role": FIX_ROLE, "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
             "repro": {"type": "object", "properties": {
@@ -145,11 +149,12 @@ FIND_SCHEMA = {
             "base": {"type": "object", "properties": {
                 "reproduces": {"type": "boolean"}, "command": {"type": "string"}, "output": {"type": "string"},
                 "sha": {"type": "string"}}}},
-            "required": ["file", "issue", "fix", "severity"]}},
+            "required": ["file", "issue", "fix", "severity", "needs_decision"]}},
         "checks": {"type": "array", "items": {"type": "object", "properties": {
+            "needs_decision": DECISION_FIELD,
             "id": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"},
             "rerun": {"type": "object", "properties": {side: RERUN_RUN for side in ("red", "green")}}},
-            "required": ["id", "pass", "reason"]}},
+            "required": ["id", "pass", "reason", "needs_decision"]}},
     },
     "required": ["axis", "findings", "checks"],
 }
@@ -158,7 +163,9 @@ FINAL_SCHEMA = {
     "properties": {
         "verdict": {"type": "string", "enum": ["pass", "fixes"]},
         "summary": {"type": "string"},
-        "role": FIX_ROLE, "fixes": {"type": "array", "items": {"type": "string"}},
+        "role": FIX_ROLE, "fixes": {"type": "array", "items": {
+            "type": "object", "properties": {"issue": {"type": "string"}, "needs_decision": DECISION_FIELD},
+            "required": ["issue", "needs_decision"]}},
     },
     "required": ["verdict", "summary", "fixes"],
 }
@@ -300,31 +307,20 @@ def classify_finding(f, pr_shas):
     return "blocking", ""
 
 
-def needs_escalation(text):
-    change = r"(?:變更|更改|修改|調整|擴大|縮小|放寬|改動|重訂|改寫)"
-    target = r"(?:範圍|需求|驗收標準|驗收條件|testseams?|規則|政策|斷言|repos?設定|儲存庫設定)"
-    delete = r"(?:刪除|刪掉|移除|清除|刪去|delete|remove)"
-    remote = r"(?:遠端|remote|origin/)"
-    actions = (
-        rf"{change}.{{0,12}}?{target}|{target}(?:需要|必須|須|需|要|得)?{change}",
-        rf"{delete}.{{0,12}}?{remote}|{remote}.{{0,12}}?{delete}|gitpush.*(?:--delete|origin:)",
-        r"(?:推送|push|直推).*(?:預設分支|main)|(?:其他|外部|別的)(?:repo|儲存庫).*(?:留言|寫入|提交)",
-        r"(?:需要|需|必須|取得|申請|提升|授予|增加|開通|新增|必須有|須有)(?:新|額外|更高|系統|管理員|寫入)?的?權限",
-        r"(?:規則|政策|規範).*(?:矛盾|衝突)|跨issue.*衝突|不可逆|無法還原|不可還原",
-        r"(?:寫入|修改).*(?:工作區外|工作區以外)|弱化(?:測試|斷言)|花費|付費|憑證|sudo|ghauth",
-    )
-    for clause in re.split(r"[，,。；;\n]|但是|而是", re.sub(r"[^\S\n]+", "", text.casefold())):
-        for action in actions:
-            for match in re.finditer(action, clause):
-                if not re.search(r"(?:不|無須|無需|不用|不必|不需|不需要|禁止|不得|不要)$", clause[:match.start()]):
-                    return True
-    return False
+def decision_value(item):
+    return str(item.get("needs_decision", "缺少欄位")) if isinstance(item, dict) else "缺少欄位"
+
+
+def blocked_reason(result):
+    reason = "；".join(result["blockers"]) or result["summary"] or result["status"]
+    return f"{reason}（needs_decision={decision_value(result)}）"
 
 
 def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, problems = [], [], [], []
+    classifications = {}
     sources = {}
     for axis in ("spec", "standards"):
         if axis not in by:
@@ -336,6 +332,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                classifications[len(lines)] = decision_value(c)
                 sources[len(lines)] = f"{axis}:{c['id']}"
                 problems.append([axis, c["id"], " ".join(c["reason"].split())])
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
@@ -345,6 +342,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
+                classifications[len(lines)] = decision_value(f)
                 writer_first |= f.get("role") == "test_writer"
                 problems.append([f["file"].strip(), " ".join(f["issue"].split())])
                 sources[len(lines)] = f"{axis} {f['file']}"
@@ -357,7 +355,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems,
-            "writer_first": writer_first,
+            "writer_first": writer_first, "needs_decision": [classifications.get(i, "缺少欄位") for i in range(len(lines))],
             "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
 
@@ -981,6 +979,8 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+- 結果檔的 findings、checks 每項必填 needs_decision，最後把關的 fixes 每項填 issue 與 needs_decision。builder 和寫測試的 tester 在最外層必填，無法完成時也要分類。交接 JSON 不加欄位。
+- none 表示不需決策，修改範圍判斷、排序規則這類程式行為填 none。scope 表示範圍、需求或 Test seams 變更；acceptance 表示變更驗收標準；permission 表示需要新權限或帳號；irreversible 表示不可還原、刪除遠端資源或推送預設分支；rule 表示規則衝突、政策變更或弱化測試斷言。分類不授予操作權限。
 - 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
 - 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
 - 在目標 repo 執行 python3 -I {_tool('gates/body_lint.py')} <模式> <留言檔>，交接用 handoff、審查用 review、決策用 decision，通過才送出。
@@ -1427,7 +1427,7 @@ class Runner:
             r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
                            self.writer_task(st, prev, feedback if prev is None else None), TESTW_SCHEMA, instance=st["instance"])
             if r["status"] != "done":
-                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + ("；".join(r["blockers"]) or r["summary"] or r["status"])
+                self._hold(f"寫測試的 tester {st['name']} 無法完成：" + blocked_reason(r)
                            + "。處理後須帶新的 --decision 重開一輪，直接重跑會沿用舊結果。",
                            "unrecoverable")
                 return
@@ -1510,7 +1510,7 @@ class Runner:
                            self._with_handoff(request, "test", "tester", self.ctx.get("pr")),
                            TESTW_SCHEMA, instance=st["instance"])
             if r["status"] != "done":
-                self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+                self._hold("tester 無法解開紅燈衝突：" + blocked_reason(r), "unrecoverable")
                 return False
             try:
                 if not pending or not git("--literal-pathspecs", "ls-files", "-u", "-z", "--", *files):
@@ -1555,7 +1555,7 @@ class Runner:
                        self._with_handoff(task, "test", "tester", self.ctx["pr"]),
                        TESTW_SCHEMA, instance=st["instance"])
         if r["status"] != "done":
-            self._hold("tester 無法確認合併：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+            self._hold("tester 無法確認合併：" + blocked_reason(r), "unrecoverable")
             return
         self.retire_writers(cycle)
         feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
@@ -1611,7 +1611,7 @@ class Runner:
         if r["status"] != "done":
             ids = self.ctx.get("decision_ids") or []
             pre = f"builder 依決定 {'、'.join(ids)} 重新派工後仍無法完成：" if ids else "builder 無法完成："
-            self._hold(pre + ("；".join(r["blockers"]) or r["summary"] or r["status"]), "unrecoverable")
+            self._hold(pre + blocked_reason(r), "unrecoverable")
             return
         self.ctx["built"] = True
         pr = pr_number(r["pr"])
@@ -1656,18 +1656,19 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         base = state.get("writer_base")
         strikes = cycle - (base if isinstance(base, int) else 1) + 1
-        if strikes == 2 and state.get("strengthened_cycle") != cycle and self._verified_strengthening():
+        if (strikes == 2 and decision_value(r) == "none"
+                and state.get("strengthened_cycle") != cycle and self._verified_strengthening()):
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。")
             return
         previous = state.get("writer_feedback") or ""
-        if strikes >= 2 and not (round_restart.cause_key(why) != round_restart.cause_key(previous) and "測試前提" in why
+        if strikes >= 2 and not (decision_value(r) == "none" and round_restart.cause_key(why) != round_restart.cause_key(previous)
                                  and self._local_decision("測試前提", why, [why])):
             round_restart.update_state(self.box, self.n, writer_feedback=why, tests_wrong_hold={
                 "cycle": cycle, "decision": round_restart.decision_key(self.owner_decisions())})
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             self._hold(f"builder 第 {strikes} 次回報測試有誤（寫測試的 tester 已依回報處理過），不再自動往返。\n\n"
-                       + lead.root_cause_report(why) + context,
+                       + lead.root_cause_report(blocked_reason(r)) + context,
                        "coordinator_decision")
             return
         self.ctx["writer_cycle"] = cycle + 1
@@ -1717,9 +1718,8 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
-    def _local_decision(self, category, feedback, reasons, review_items=()):
-        blocking = [line for _, line in review_items] or [feedback]
-        if not reasons or any(needs_escalation(line) for line in blocking):
+    def _local_decision(self, category, feedback, reasons):
+        if not reasons:
             return False
         state = round_restart.read_state(self.box, self.n)
         used = [round_restart.cause_key(reason) for reason in state.get("local_causes", [])]
@@ -1754,10 +1754,11 @@ class Runner:
             return False
         rec = round_restart.round_record(state, rnd)
         writer = rec.get("verdict", {}).get("role") == "test_writer"
-        if writer and ("測試前提" not in feedback or not self.writes_red()):
+        values = rec.get("verdict", {}).get("needs_decision")
+        if not values or any(value != "none" for value in values) or (writer and not self.writes_red()):
             return False
         return self._local_decision("測試前提" if writer else "審查退回", feedback,
-                                    [item[-1] for item in rec.get("problems", [])], rec.get("review_items", []))
+                                    [item[-1] for item in rec.get("problems", [])])
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
@@ -2189,6 +2190,7 @@ class Runner:
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                          decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
+                                         needs_decision=o.get("needs_decision"),
                                          writer_first=o.get("writer_first", False),
                                          dispatch_decision=self.ctx.get("dispatch_decision"))
             self.ctx["verdict_round"] = rnd
@@ -2358,10 +2360,12 @@ class Runner:
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", row.get("state") or "missing")
         if r["verdict"] == "pass":
             return o
-        items = [x for x in r.get("fixes") or [] if str(x).strip()] or [r.get("summary") or "最後把關未通過"]
+        fixes = r.get("fixes") or [r.get("summary") or "最後把關未通過"]
+        items = [x["issue"] if isinstance(x, dict) else x for x in fixes]
         code = self._code_fixes(items)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
+                    needs_decision=[decision_value(x) for x in fixes],
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
@@ -2640,6 +2644,7 @@ class Runner:
                     return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
+                                     needs_decision=v.get("needs_decision"), problems=source.get("problems", []),
                                      review_items=review_items,
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
                                      writer_first=v.get("role") == "test_writer",
@@ -2666,6 +2671,7 @@ class Runner:
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],
                                      review_items=o.get("review_items"),
+                                     needs_decision=o.get("needs_decision"),
                                      writer_first=o.get("writer_first", False),
                                      dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
@@ -2680,6 +2686,11 @@ class Runner:
     def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None, review_items=None):
         if not ok:
             state = round_restart.read_state(self.box, self.n)
+            verdict = round_restart.round_record(state, self.ctx["verdict_round"]).get("verdict", {})
+            values = verdict.get("needs_decision") or ["缺少欄位"]
+            if review_items:
+                review_items = [[source, f"{line}（needs_decision={values[i] if i < len(values) else '缺少欄位'}）"]
+                                for i, (source, line) in enumerate(review_items)]
             repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"], previous_review)
             if repeated:
                 why = "；".join(": ".join(problem) for problem in repeated)
