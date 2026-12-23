@@ -9,8 +9,12 @@ class AuditDriver(fixtures.Screens):
         self.audit = audit
         self.entries = []
         self.reads = []
+        self.running = 0
 
     def drive(self, argv):
+        if self.running >= 3:
+            return super().drive(argv)
+        self.running += 1
         with self.audit.open("a", encoding="utf-8") as stream:
             for entry in self.entries:
                 print(json.dumps(entry, ensure_ascii=False), file=stream)
