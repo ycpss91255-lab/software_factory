@@ -586,6 +586,14 @@ class Runner:
             if not self._judgment(name, cause, task_key, code):
                 return result
 
+    def _prompt_agent(self, name):
+        agents = self._approval_herdr("agent", "list").get("result", {}).get("agents", [])
+        agent = next((a for a in agents if a.get("name") == name), None)
+        if not agent:
+            return None
+        identity = [agent.get(k) for k in ("pane_id", "agent_session", "started_at")]
+        return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
         if self.code:
             rnd = self.ctx.get("round") or 1
@@ -658,15 +666,23 @@ class Runner:
         previous = saved.get("prompt")
         previous_action = saved.get("action")
         waited = saved.get("waited", 0)
+        agent = saved.get("agent")
 
         def save_wait(identity, action, seconds):
-            pending[name] = dict(task=digest, prompt=identity, action=action, waited=seconds)
+            pending[name] = dict(task=digest, agent=agent, prompt=identity, action=action, waited=seconds)
             round_restart.update_state(self.box, self.n, prompt_waits=pending)
 
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
                 break
+            if self.autonomous:
+                current = self._prompt_agent(name)
+                if current and agent and current != agent:
+                    previous, previous_action, waited = None, None, 0
+                    pending.pop(name, None)
+                    round_restart.update_state(self.box, self.n, prompt_waits=pending)
+                agent = current or agent
             scr = data.get("screen", "")
             prompt = approvals.parse_prompt(scr)
             prompt_id = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest() if prompt else None
