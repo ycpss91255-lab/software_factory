@@ -139,10 +139,10 @@ class ApprovalCase(unittest.TestCase):
         self.assertEqual(result["status"], "done")
         self.assertTrue(self.screen.reviewed)
 
-    def blocked(self, tmp):
+    def blocked(self, tmp, expected_rc, expected_status):
         rc, result = self.cli(tmp)
-        self.assertIn(rc, (2, 3), result)
-        self.assertEqual(result["status"], {2: "blocked", 3: "needs-decision"}[rc])
+        self.assertEqual(rc, expected_rc, result)
+        self.assertEqual(result["status"], expected_status)
         return json.dumps(result, ensure_ascii=False) + "\n".join(self.screen.comments)
 
 
@@ -172,9 +172,9 @@ class ApprovalTest(ApprovalCase):
                 prompts = [cmd] * 400 if cmd == "git status" else ["git status"] + [cmd] * 400 if changed else ["git status", cmd]
                 tmp = self.scenario({"builder": prompts}, changed)
                 if changed:
-                    self.blocked(tmp)
+                    self.blocked(tmp, 2, "blocked")
                 elif cmd == "git status":
-                    detail = self.blocked(tmp)
+                    detail = self.blocked(tmp, 2, "blocked")
                     self.assertIn("$ git status", detail)
                 else:
                     self.completed(tmp)
@@ -206,13 +206,13 @@ class ClaudeScreens(Screens):
 class BoundaryTest(ApprovalCase):
     def test_allowed_reviewer_is_approved_while_the_denied_one_stops_the_run(self):
         tmp = self.scenario({"review-spec": ["git push origin HEAD"] * 400, "review-standards": ["git status"]})
-        detail = self.blocked(tmp)
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
     def test_prompt_needing_escalation_after_an_allowed_one_gets_no_key(self):
         tmp = self.scenario({"builder": ["git status"] + ["sudo ls"] * 5})
-        detail = self.blocked(tmp)
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertEqual(self.screen.keys, [("i7-codex-builder", "y")])
         self.assertIn("sudo ls", detail)
 
@@ -221,7 +221,7 @@ class BoundaryTest(ApprovalCase):
         policy_file = str(Path(tmp, "custom.toml"))
         write_custom_policy(policy_file)
         self.screen = Screens({"builder": ["git diff"] + ["git status"] * 400})
-        detail = self.blocked(tmp)
+        detail = self.blocked(tmp, 2, "blocked")
         self.assertIn("$ git status", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-builder", "y")])
 
@@ -253,12 +253,12 @@ class LatePromptTest(ApprovalCase):
         return tmp
 
     def test_reviewer_prompt_stuck_after_approval_while_polling_gets_one_key(self):
-        detail = self.blocked(self.late({"review-spec": ["git status"] * 400}))
+        detail = self.blocked(self.late({"review-spec": ["git status"] * 400}), 2, "blocked")
         self.assertIn("$ git status", detail)
         self.assertEqual(self.screen.keys, [("i7-codex-review-spec", "y")])
 
     def test_allowed_reviewer_is_approved_when_another_is_denied_while_polling(self):
-        detail = self.blocked(self.late({"review-spec": ["git push origin HEAD"] * 400, "review-standards": ["git status"]}))
+        detail = self.blocked(self.late({"review-spec": ["git push origin HEAD"] * 400, "review-standards": ["git status"]}), 2, "blocked")
         self.assertIn("git push origin HEAD", detail)
         self.assertEqual([k for k in self.screen.keys if k[1] != "esc"], [("i7-codex-review-standards", "y")])
 
@@ -275,6 +275,6 @@ class SwitchingPromptTest(ApprovalCase):
     def test_prompt_replaced_after_the_first_read_gets_no_key_and_no_record(self):
         tmp = self.scenario({"builder": ["git status"]})
         self.screen = SwitchingScreens({"builder": ["git status"] * 400})
-        self.assertIn("$ git status", self.blocked(tmp))
+        self.assertIn("$ git status", self.blocked(tmp, 2, "blocked"))
         self.assertEqual(self.screen.keys, [])
         self.assertFalse(self.audit.exists())

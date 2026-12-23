@@ -13,7 +13,6 @@ import herdr_drive as hd  # noqa: E402
 import lead  # noqa: E402
 import lead_run  # noqa: E402
 import test_lead_run as tlr  # noqa: E402
-import test_session_message as tsm  # noqa: E402
 
 EDIT_SCREEN = """  Would you like to make the following edits?
 
@@ -274,28 +273,20 @@ class LeadPromptTest(unittest.TestCase):
 
 
 class MainWaitingOutputTest(unittest.TestCase):
-    def test_stdout_lists_every_approve_cmd(self):
-        tmp = _paths.tmpdir()
-        cfg = os.path.join(tmp, "c.toml")
-        with open(cfg, "w", encoding="utf-8") as f:
-            f.write(tsm.BASE_CFG % '[workspace]\ndefault_branch="main"\n')
-        cmds = ["python3 -I approvals.py handle --agent i7-claude-review-spec --role reviewer",
-                "python3 -I approvals.py handle --agent i7-claude-tester --role tester"]
+    def test_escalation_reports_each_stopped_role_and_command(self):
+        from test_approve_in_process import ApprovalCase
 
-        def fake_run(issue, io_, *a, **k):
-            raise lead_run.Waiting("blocked", "scr", cmds[0], approve_cmds=cmds)
-        out = io.StringIO()
-        with mock.patch.object(lead_run, "src_trust_block", return_value=None), \
-                mock.patch.object(lead_run.Runner, "bind", lambda self, io_: None), \
-                mock.patch.object(lead_run.lead, "run_issue_safe", fake_run), \
-                redirect_stdout(out), mock.patch.object(sys, "stderr", io.StringIO()):
-            tsm.complete_marker(tmp + "/p_ws")
-            rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo", "--ws", tmp + "/p_ws", "--cwd", tmp,
-                                "--no-behavior"], run=lambda *a, **k: (0, "main", ""))
-        data = json.loads(out.getvalue().splitlines()[0])
-        self.assertEqual(rc, 4)
-        self.assertEqual(data["approve_cmd"], cmds[0])
-        self.assertEqual(data["approve_cmds"], cmds)
+        for role, agent, command in (("review-spec", "i7-codex-review-spec", "sudo ls"),
+                                     ("tester", "i7-claude-tester", "sudo pwd")):
+            with self.subTest(role=role):
+                case = ApprovalCase()
+                tmp = case.scenario({role: [command]})
+                rc, result = case.cli(tmp)
+                self.assertEqual((rc, result["status"]), (2, "blocked"))
+                self.assertEqual(case.screen.keys, [])
+                report = case.screen.comments[-1]
+                self.assertIn(agent, report)
+                self.assertIn(command, report)
 
 
 if __name__ == "__main__":
