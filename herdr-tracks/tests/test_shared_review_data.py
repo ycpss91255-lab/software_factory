@@ -84,3 +84,12 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("unique_check_error", result["feedback"])
         self.assertTrue(any(b"unique_check_error" in p.read_bytes()
                             for p in Path(self.s.box).rglob("*") if p.is_file()))
+
+    def test_pending_suite_cannot_start_final(self):
+        self.status = "pending"
+        try:
+            self.s.r.verify(7)
+        except lead_run.Waiting:
+            pass
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+        self.assertEqual(self.events.count("suite"), 1)
