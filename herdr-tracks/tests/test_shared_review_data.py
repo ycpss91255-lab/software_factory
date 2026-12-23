@@ -236,6 +236,16 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("未執行", skipped[0])
         self.assertTrue(skipped[0].replace("未執行", "").strip(" ：:，。"))
 
+    def test_configured_runner_accepts_invalid_module_name(self):
+        name = "tests/test_a-b.py"
+        calls = self.related_files([name])
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(len(self.tasks()), 4)
+        self.assertEqual(calls, [["remote-test", "--single", name]])
+        checks = json.loads(self.packet().read_text())["checks"]
+        self.assertEqual([c for c in checks if c["kind"] == "unavailable"], [])
+
     def test_directory_file_without_runner_is_reported(self):
         name = "tests/widget.spec.js"
         self.related_files([name], configured=False)
