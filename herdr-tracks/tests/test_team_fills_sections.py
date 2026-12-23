@@ -28,6 +28,19 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_unsupported_criteria_stop_with_format_hint(self):
+        for criteria in ("純文字", "- 匯出\n其他文字", "- 匯出\n~~~text\n輸出",
+                         "* 匯出", "+ 匯出", "1. 匯出", "- 匯出\n2. 匯入"):
+            with self.subTest(criteria=criteria):
+                body = GOOD_ISSUE.replace("- [ ] demo 可用", criteria)
+                prefix, related = body.split("## 相關")
+                body = "## 相關" + related + "\n" + prefix
+                result, drive, io = verify(body, "", branch="feat")
+                self.assertFalse(io.records)
+                self.assertFalse(drive.calls)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+                self.assertRegex(result.get("blocker", ""), r"- (?!\[)")
+
     def test_checklist_only_inserts_boxes_in_original_bytes(self):
         for detail in (" <!-- 一般文字 -->", "\n```html\n<!-- 預期輸出 -->\n```",
                        "\n<!--\n- 註解內的範例\n-->", "\n  續行  "):
