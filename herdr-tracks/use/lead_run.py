@@ -725,6 +725,18 @@ class Runner:
         except OSError:
             return False
 
+    def _deliver_major_escalations(self):
+        records = with_escalations({}, self.audit_file).get("escalations")
+        if not records:
+            return
+        payload = json.dumps(records, ensure_ascii=False)
+        prompt = (f"你是 #{self.n} 的 lead。下層執行中產生新的重大指令紀錄，請依既有權限處理後結束，"
+                  f"程式會繼續輪詢，不要中斷下層或自行重跑 lead_run。\n{payload}")
+        try:
+            subprocess.run(["claude", "-p", prompt], cwd=self.ws)
+        except OSError:
+            pass
+
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
         while True:
@@ -940,6 +952,8 @@ class Runner:
             raise Waiting("blocked", f"{reason}：{hint}（畫面暫時無法辨識：稍候以相同指令重跑；同一畫面持續 {UNRECOGNISED_GRACE_S} 秒"
                                      f"以上就以 needs-coordinator 上報，#380）\n{scr}")
         if rc == 5:
+            if self.autonomous:
+                self._deliver_major_escalations()
             raise Waiting("running", data.get("agent_status") or "")
         raise DriveFailed(data.get("error") or f"herdr_drive 結束碼 {rc}")
 
@@ -3672,9 +3686,7 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             except Waiting as wait:
                 if wait.reason != "running":
                     raise
-                out = with_escalations({"status": "waiting", "reason": wait.reason, "detail": wait.detail}, runner.audit_file)
-                if out.get("escalations"):
-                    print(json.dumps(out, ensure_ascii=False), flush=True)
+                runner._deliver_major_escalations()
                 print(wait.detail, file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
