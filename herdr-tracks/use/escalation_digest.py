@@ -153,8 +153,8 @@ def answer(summary, cause, items, run):
             if (isinstance(selected, list) and selected
                     and all(type(i) is int and 1 <= i <= len(items) for i in selected)
                     and len(set(selected)) == len(selected)):
-                text = "；".join(f"{i}. " + " ".join(items[i - 1].splitlines()) for i in selected)
-                return {"kind": kind, "text": "退回修正：" + text}
+                quotes = "\n".join(f"> {i}. " + "\n> ".join(items[i - 1].splitlines()) for i in selected)
+                return {"kind": kind, "text": f"退回修正下列審查項目。\n\n{quotes}\n"}
     return {"kind": "insufficient", "missing": "兩次結果格式不符"}
 
 
