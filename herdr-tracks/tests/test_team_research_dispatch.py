@@ -19,6 +19,18 @@ class ResearchDispatchTest(unittest.TestCase):
                 self.assertEqual((kind, report.label_for({"kind": kind})),
                                  ("coordinator_decision", "needs-coordinator"))
 
+    def test_research_and_checklist_gaps_are_both_filled_before_writer(self):
+        body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出後保留欄名\n- 空值不中斷匯出") + ROOT
+        result, drive, io = verify(body, EXAMPLE)
+        order = names(drive)
+        self.assertIn("research", order[0])
+        self.assertTrue(any("test-writer" in name for name in order), (order, result))
+        self.assertNotIn("decision", result)
+        posted = "\n".join(record["body"] for record in io.records)
+        self.assertIn(EXAMPLE.strip(), posted)
+        for item in ("匯出後保留欄名", "空值不中斷匯出"):
+            self.assertRegex(posted, r"(?m)^\s*[-*]\s+\[ \]\s+" + item)
+
     def test_researcher_uses_own_account_and_slot(self):
         _, drive, _ = verify(GOOD_ISSUE + ROOT, EXAMPLE)
         calls = [call for call in drive.calls if "research" in val(call, "--name")]
