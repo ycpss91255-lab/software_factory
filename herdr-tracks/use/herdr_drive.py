@@ -134,13 +134,19 @@ def herdr_code(text):
 
 
 HOOK_REVIEW = re.compile(
-    r"\bhooks?\s+needs?\s+review\s+before\s+(?:it|they)\s+can\s+run\b.*?\bspace/enter\s+toggle\b"
-    r"|\bHooks\s+need\s+review\b.*?\b1\.\s+Review\s+hooks\s+[›\s]*2\.\s+Trust\s+all\s+and\s+continue\b",
-    re.I | re.S)
+    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue$"
+    r"|^(?:⚠️? ?)?\d+ hooks? needs? review before (?:it|they) can run\.?\n.*?"
+    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)$",
+    re.I | re.M | re.S)
+
+
+def is_hook_review(text):
+    lines = (" ".join(line.split()) for line in (text or "").splitlines())
+    return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
 
 
 def classify_block(text, ws=None):
-    if HOOK_REVIEW.search(text or ""):
+    if is_hook_review(text):
         import ws_harness
         command = ws_harness.codex_trust_command(ws or "<ws>")
         return {"reason": "codex_hook_review",
@@ -973,7 +979,7 @@ def run():
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
     def check_hook_review(scr, unsent=lambda: None):
-        if a.kind == "codex" and HOOK_REVIEW.search(scr or ""):
+        if a.kind == "codex" and is_hook_review(scr):
             unsent()
             emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
 
