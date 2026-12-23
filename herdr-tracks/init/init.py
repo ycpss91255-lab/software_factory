@@ -572,8 +572,7 @@ def preset_config(argv):
 def print_hook_reminder(plan, home):
     import ws_harness
     ws = plan["ws"]
-    if (any(row["name"] == "ws-harness" for row in plan["items"])
-            and os.path.isfile(os.path.join(ws, ws_harness.CODEX_HOOKS))
+    if (os.path.isfile(os.path.join(ws, ws_harness.CODEX_HOOKS))
             and not ws_harness.codex_hook_trusted(home, ws)):
         print(tr("harness.codex_dispatch", command=ws_harness.codex_trust_command(ws)))
 
