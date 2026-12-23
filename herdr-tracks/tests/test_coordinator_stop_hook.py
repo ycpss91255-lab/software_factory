@@ -107,7 +107,8 @@ echo probe_ok=1
                                            f'[coordinator]\nname="{coordinator}"\n')
 
     def stop(self, title):
-        rows = [{"type": "user", "message": {"role": "user", "content": "回報給 sf-coordinator"}, "sessionId": "s1"}]
+        rows = [{"type": "user", "origin": {"kind": "peer"}, "isMeta": True,
+                 "message": {"role": "user", "content": "回報給 sf-coordinator"}, "sessionId": "s1"}]
         if title:
             rows += [{"type": "custom-title", "customTitle": title, "sessionId": "s1"},
                      {"type": "agent-name", "agentName": title, "sessionId": "s1"}]
