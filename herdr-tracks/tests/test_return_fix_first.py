@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -135,3 +138,121 @@ class ReturnBeforePrTest(unittest.TestCase):
             self.resume(push=True)
         self.assertEqual(self.order[:-1], [BUILDER])
         self.assertRegex(self.order[-1], "review-|tester")
+
+
+GH = """
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+rows, fail = json.loads(Path("prs").read_text())
+if args[:2] == ["auth", "token"]:
+    print("stub")
+elif args[:2] == ["api", "user"]:
+    print("lead-acct")
+elif args[:3] == ["issue", "comment", "7"]:
+    with open("posted", "a") as out:
+        print(json.dumps(sys.stdin.read()), file=out)
+    print("https://example.test/o/r/issues/7#issuecomment-1")
+elif args[:2] == ["pr", "list"]:
+    state = args[args.index("--state") + 1] if "--state" in args else "open"
+    limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 30
+    rows = [r for r in rows if state == "all" or r["state"].lower() == state]
+    if fail and limit > 100:
+        sys.exit("page 2 failed")
+    print(json.dumps(rows[:limit]))
+elif args[0] == "api" and "/pulls" in " ".join(args):
+    pages = []
+    for row in rows:
+        if row["state"] != "OPEN" and "state=all" not in " ".join(args):
+            continue
+        head = {"ref": row["headRefName"]}
+        if "headRefOid" in row:
+            head["sha"] = row["headRefOid"]
+        if not pages or len(pages[-1]) == 100:
+            pages.append([])
+        pages[-1].append(dict(number=row["number"], state=row["state"].lower(), head=head))
+    pages = pages or [[]]
+    if "--paginate" not in args:
+        pages = pages[:1]
+    if fail and len(pages) > 1:
+        print(json.dumps(pages[0]))
+        sys.exit("page 2 failed")
+    if "--slurp" in args:
+        print(json.dumps(pages))
+    else:
+        for page in pages:
+            print(json.dumps(page))
+else:
+    sys.exit(str(args))
+"""
+
+
+class DecideReturnTest(unittest.TestCase):
+    setUp = ReturnFixFirstTest.setUp
+    resume = ReturnFixFirstTest.resume
+
+    def pr(self, number=12, **changes):
+        row = dict(number=number, state="OPEN", headRefName=f"fix/7-task-{number}",
+                   headRefOid=self.io.head, body="Closes #7")
+        return dict(row, **changes)
+
+    def newer(self):
+        return [self.pr(n, headRefName=f"fix/70-task-{n}", body="Closes #70") for n in range(120, 20, -1)]
+
+    def record(self, rows, fail=False, reject=False):
+        root = Path(self.tmp)
+        gh = root / "gh"
+        gh.write_text(f"#!{sys.executable}\n" + GH)
+        gh.chmod(0o700)
+        (root / "prs").write_text(json.dumps([rows, fail]))
+        (root / "demo.toml").write_text('[forge]\nrepo="o/r"\n[forge.accounts]\nlead="lead-acct"\n')
+        cli = Path(__file__).resolve().parents[1] / "use" / "coordinator.py"
+        result = subprocess.run([sys.executable, "-I", cli, "decide", "--config", "demo.toml",
+                                 "--issue", "7", "--kind", "return", "--basis", "依 rules.md:8", SYNC],
+                                cwd=root, env=dict(os.environ, PATH=str(root)), text=True, capture_output=True)
+        posted = root / "posted"
+        if reject:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("error", result.stdout)
+            self.assertFalse(posted.exists())
+            return
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        body = json.loads(posted.read_text())
+        self.io.comment(7, body)
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, SYNC))
+        return body
+
+    def test_return_on_second_page_fixes_before_review(self):
+        body = self.record(self.newer() + [self.pr()])
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], FIX, (body, self.order))
+        self.assertIn("退回對象：PR #12 @ " + "a" * 40, body)
+        self.assertRegex(self.order[-1], "review-|tester")
+
+    def test_branch_number_overrides_body_reference(self):
+        body = self.record([self.pr(13, headRefName="fix/70-other"), self.pr(body="")])
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], FIX, body)
+        self.assertIn("退回對象：PR #12 @ " + "a" * 40, body)
+
+    def test_reject_second_match_on_next_page(self):
+        self.record([self.pr()] + self.newer()[:99] + [self.pr(11)], reject=True)
+
+    def test_reject_incomplete_page_sequence(self):
+        self.record([self.pr()] + self.newer(), fail=True, reject=True)
+
+    def test_reject_missing_head_on_next_page(self):
+        row = self.pr()
+        del row["headRefOid"]
+        self.record(self.newer() + [row], reject=True)
+
+    def test_ignore_merged_and_closed_matches(self):
+        body = self.record([self.pr(14, state="MERGED"), self.pr(13, state="CLOSED"), self.pr()])
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.assertEqual(self.order[:-1], FIX)
+        self.assertIn("退回對象：PR #12 @ " + "a" * 40, body)
