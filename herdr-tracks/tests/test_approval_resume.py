@@ -56,6 +56,33 @@ class ResumeTest(ApprovalCase):
         self.assertEqual(self.run_events(["git status", 0, 89, 1]), 2)
         self.check_approvals(1)
 
+    def changing_screens(self, count):
+        tmp = self.scenario({"builder": ["git status"]})
+        drive = self.screen.drive
+        screens = iter(range(count))
+
+        def poll(argv):
+            name = argv[argv.index("--name") + 1]
+            if name.endswith("-builder") and self.screen.keys:
+                index = next(screens, None)
+                if index is not None:
+                    screen = f"等待中 {index}"
+                    next(a for a in self.screen.agents if a["name"] == name)["screen"] = screen
+                    return 3, json.dumps(dict(status="blocked", reason="unknown", screen=screen))
+            return drive(argv)
+
+        self.screen.drive = poll
+        with mock.patch("time.time", return_value=1000):
+            rc = self.cli(tmp)[0]
+        self.check_approvals(1)
+        return rc
+
+    def test_changing_unknown_screens_reach_wait_limit(self):
+        self.assertEqual(self.changing_screens(91), 2)
+
+    def test_changing_unknown_screens_recover_before_wait_limit(self):
+        self.assertEqual(self.changing_screens(89), 0)
+
     def test_unknown_then_denied_command(self):
         rc = self.run_events(["git status", 0, "git status", "git push origin HEAD"])
         self.assertEqual(rc, 4)
