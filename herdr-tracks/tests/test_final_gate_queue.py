@@ -160,7 +160,7 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
         return 0, ""
 
     runner = lead_run.Runner(io, dispatch, shell,
-                             lambda pr: lead_run.fetch_snapshot(io, REPO, pr),
+                             lambda pr: lead_run.fetch_snapshot(io, REPO, pr, runner.wt_path),
                              TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
                              "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
                              add="worktree-add.sh", prune="worktree-prune.sh",

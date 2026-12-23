@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,57 @@ class CrashingForge(queue.GitForge):
             self.crashed = True
             raise KeyboardInterrupt
         return super().reply(cmd, env)
+
+
+class SyncedForge(CrashingForge):
+    def advance(self):
+        super().advance()
+        self.parents = queue.git(self.remote, "show", "-s", "--format=%P", self.head).split()
+        self.messages = []
+        self.events.clear()
+        self.dispatched.clear()
+
+    def __call__(self, cmd, env=None, stdin=None):
+        if hasattr(self, "parents") and cmd[1:3] == ["issue", "comment"]:
+            self.messages.append(stdin)
+        return super().__call__(cmd, env, stdin)
+
+    def reply(self, cmd, env=None):
+        if hasattr(self, "parents"):
+            if cmd[1] == "api" and cmd[2].endswith("/commits/" + self.head):
+                message = queue.git(self.remote, "show", "-s", "--format=%B", self.head)
+                return 0, json.dumps(dict(commit=dict(message=message),
+                                          parents=[dict(sha=p) for p in self.parents], files=[]))
+            if cmd[1] == "api" and cmd[2].endswith("?per_page=1") and "/compare/" in cmd[2]:
+                return 0, '{"files":[]}'
+            if cmd[1:3] == ["pr", "view"]:
+                rc, raw = super().reply(cmd, env)
+                return rc, json.dumps(dict(json.loads(raw), commits=[dict(oid=self.head)]))
+        return super().reply(cmd, env)
+
+
+class SnapshotResumeTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = _paths.tmpdir()
+        self.forge = SyncedForge(self.ws)
+        self.forge.behind = 0
+        with self.assertRaises(KeyboardInterrupt):
+            queue.execute(self.ws, self.forge, patch_id_fn=lambda: "same")
+        self.forge.advance()
+        self.assertEqual(len(self.forge.parents), 2)
+        self.assertNotIn(self.forge.head, queue.git(self.forge.wt, "rev-list", "--all").split())
+
+    def test_fetched_merge(self):
+        queue.git(self.forge.wt, "fetch", "origin")
+        self.test_remote_merge_before_snapshot()
+
+    def test_remote_merge_before_snapshot(self):
+        forge = self.forge
+        code, result = queue.execute(self.ws, forge, patch_id_fn=lambda: "same")
+        self.assertEqual(code, 0, (result, forge.messages))
+        self.assertEqual(forge.dispatched, [(forge.head, forge.head)])
+        self.assertEqual(forge.reviewed, forge.head)
+        self.assertTrue(forge.merged)
 
 
 class ResumeTest(unittest.TestCase):
