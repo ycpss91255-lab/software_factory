@@ -331,3 +331,39 @@ class DecideReturnTest(unittest.TestCase):
             self.assertRegex(self.order[-1], "review-|tester")
         else:
             self.fail(f"續跑未接續 builder，派工 {self.order}，狀態 {result['status']}，{self.io.records[-1]['body']}")
+
+
+class ReviewAfterFollowupTest(unittest.TestCase):
+    setUp = ReturnFixFirstTest.setUp
+    resume = ReturnFixFirstTest.resume
+    pr = DecideReturnTest.pr
+    record = DecideReturnTest.record
+
+    def finish_round(self, push=False):
+        drive = chain_drive()
+        drive.on("test-writer", ok(dict(WROTE, red_commits=[], summary="同步分支不需新測試")))
+        drive.on("review-spec", ok(SPEC_FAIL))
+
+        def dispatch(argv):
+            if push and val(argv, "--name") == BUILDER:
+                self.io.head = "b" * 40
+            return drive(argv)
+
+        runner, _, _ = make(self.tmp, drive=dispatch, io=self.io, resolved=CHAIN, patch_id_fn=lambda: self.io.head)
+        runner.config = str(Path(self.tmp, "cfg.toml"))
+        runner.bind(self.io)
+        self.assertEqual(lead.run_issue(7, self.io, max_failures=3)["status"], "blocked")
+        return drive.tasks
+
+    def follow_up(self):
+        self.io.comment(7, decisions.forwarded_comment("coordinator", AGAIN, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, AGAIN))
+
+    def test_reopened_review_task_lists_untyped_followup_as_decision(self):
+        self.record([self.pr()])
+        self.assertIn("i7-claude-review-spec-r2", list(self.finish_round(push=True)))
+        self.follow_up()
+        tasks = self.finish_round()
+        review = "".join(tasks.get("i7-claude-review-spec-r3", []))
+        recorded = review.partition("【已記錄的決定")[2].partition("依決定審查：")[0]
+        self.assertIn(AGAIN, recorded, f"派工 {list(tasks)}")
