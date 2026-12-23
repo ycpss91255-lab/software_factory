@@ -26,6 +26,21 @@ class GitOutputFormsTest(unittest.TestCase):
             if hint:
                 self.assertRegex(result.stderr, hint)
 
+    def test_fixed_git_arguments(self):
+        for command in (
+            "git log -5 2>&1 | head -20",
+            "git diff HEAD 2>/dev/null",
+            "git show HEAD^{tree}",
+            "git diff HEAD@{1} HEAD^2~3",
+            "git log --author='王 小明' -5",
+        ):
+            self.check(command, ALLOW)
+
+    def test_same_worktree_output_by_role(self):
+        command = "git diff --output=/w/ws/worktree/1/x/report HEAD"
+        self.check(command, DENY, role="reviewer")
+        self.check(command, ALLOW, role="builder")
+
     def test_unlisted_writers_are_not_read_only(self):
         for verb in ("annotate", "whatchanged", "reflog", "shortlog", "range-diff",
                      "format-patch", "archive"):
