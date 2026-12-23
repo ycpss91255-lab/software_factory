@@ -70,6 +70,15 @@ class GitOutputFormsTest(unittest.TestCase):
         self.check("git log --output=/w/ws/.box/a*b", DENY)
         self.check('git log --output="/w/ws/.box/a$x"', DENY)
 
+    def test_continuation_in_every_checked_subcommand(self):
+        for verb in ("diff", "show", "diff-tree", "diff-index", "diff-files", "rev-list",
+                     "blame", "stash show"):
+            role = "builder" if verb == "stash show" else "reviewer"
+            self.check(f"git {verb} --out\\\nput=/w/ws/.herdr-tracks/x", DENY, role=role, hint="一行|單行")
+        self.check("git status \\\n --short", ALLOW)
+        self.check("sh -c 'git log --out\\\nput=/w/ws/.herdr-tracks/x'", None)
+        self.check('sh -c "git log --out\\\nput=/w/ws/.herdr-tracks/x"', None)
+
     def test_wildcard_hint(self):
         self.check("git diff --outp*/w/ws/other", DENY,
                    hint=r"(?:樣式|萬用|通配|glob).*引號|引號.*(?:樣式|萬用|通配|glob)|[\"']\*\.py[\"']")
