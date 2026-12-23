@@ -89,6 +89,20 @@ class QueryScreens(MergeScreens):
 
 
 class QueryRetryTest(ApprovalCase):
+    def test_exemption_lookup_recovers(self):
+        settings = Path(self.tmp, "p_ws", ".herdr-tracks", "settings")
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "issue_lint_since.json").write_text(
+            json.dumps({"key": "issue_lint_since", "value": "9"}))
+        self.screen.failures = {"issue view": 1}
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.failed, ["issue view"])
+        self.assertEqual(self.screen.waits, [60])
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(sum("issue_lint_since" in c for c in self.screen.comments), 1)
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertTrue(self.screen.cleanup)
+
     def test_recovered_pr_query_resets_merge_budget(self):
         for query in ("reviewed pr", "pr checks"):
             with self.subTest(query=query):
