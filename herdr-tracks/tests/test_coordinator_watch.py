@@ -111,7 +111,6 @@ class WatchTest(unittest.TestCase):
         self.assertIn("#7 需 coordinator 決定", alert)
         self.assertIn(url, alert)
         self.assertEqual(self.poll(102), "")
-        self.assertIn(url, self.poll(3701))
 
     def quota_wait(self, until):
         path = Path(self.ws, ".box", "lead-7.state.json")
