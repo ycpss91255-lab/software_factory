@@ -1,0 +1,106 @@
+import json
+from pathlib import Path
+import unittest
+
+import _paths
+import lead
+import lead_run
+from fake_herdr import FakeHerdr
+from test_lead_io import FakeRun, REPO, mk
+from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
+from test_merge_conflict_queue import status
+from test_red_by_tester_chain import chain_drive, val
+from test_review_handoff_gate import GOOD, cmt
+from test_two_stage_review import FINAL_PASS, TWO
+
+
+class Forge(FakeRun):
+    def __init__(self, issue, pr, behind):
+        super().__init__()
+        self.issue, self.pr, self.behind = issue, pr, behind
+        self.events = []
+        self.merged = False
+        self.head = "a" * 40
+        self.reviewed = None
+
+    def advance(self):
+        self.behind = max(0, self.behind - 1)
+        self.head = chr(ord(self.head[0]) + 1) * 40
+
+    def reply(self, cmd, env=None):
+        op = cmd[1:3]
+        state = "MERGED" if self.merged else "OPEN"
+        if op == ["issue", "view"]:
+            return 0, {".body": GOOD_ISSUE, "state": '{"state":"CLOSED"}'}.get(cmd[-1], "[]")
+        if op in (["issue", "comment"], ["pr", "comment"]):
+            return 0, f"https://github.com/org/repo/issues/{self.issue}#issuecomment-1"
+        if op == ["api", "graphql"]:
+            return status(state=state, queue=False, sha=self.head)
+        if any("/compare/" in a for a in cmd):
+            self.events.append("compare")
+            return 0, json.dumps(dict(behind_by=self.behind))
+        if op == ["pr", "update-branch"] or any(a.endswith("/update-branch") or a.endswith("/merges") for a in cmd):
+            assert "--rebase" not in cmd
+            self.events.append("sync")
+            self.advance()
+            return 0, json.dumps(dict(sha=self.head, message="accepted"))
+        if any("/statuses" in a for a in cmd):
+            row = dict(context="full-suite", sha=self.head, state="success",
+                       creator=dict(login="fin-acct"), description="test --all (exit 0) tests=42")
+            return 0, json.dumps([[row]] if self.reviewed == self.head else [[]])
+        if op == ["pr", "merge"]:
+            self.events.append("merge")
+            self.merged = True
+        if op in (["pr", "list"], ["pr", "view"]):
+            info = dict(SNAP, number=self.pr, state=state, baseRefName="agent", headRefOid=self.head,
+                        headRefName=f"feat/{self.issue}-demo", body=SNAP["body"].replace("#7", f"#{self.issue}"))
+            if self.reviewed == self.head:
+                block = dict(GOOD, issue=self.issue, pr=self.pr, head_sha=self.head)
+                info["comments"] = [cmt(block, dict(login="fin-acct"), "## final-r1 最後把關")]
+            return 0, json.dumps([info] if cmd[2] == "list" else info)
+        return super().reply(cmd, env)
+
+
+def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS):
+    n = forge.issue
+    io, _ = mk(forge)
+    drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
+    drive.on("review-final", ok(verdict))
+
+    def dispatch(argv):
+        name = val(argv, "--name")
+        task = Path(val(argv, "--task-file")).read_text()
+        if "full_suite.py --pr" in task:
+            forge.events.append("suite-" + forge.head[0])
+        if "review-final" in name:
+            forge.reviewed = forge.head
+            forge.events.append("final-" + forge.head[0])
+            observe("final")
+        elif "builder" in name and len(drive.tasks.get(name, [])):
+            forge.events.append("builder")
+            observe("builder")
+            forge.advance()
+        elif "review-spec" in name:
+            observe("spec")
+        return drive(argv)
+
+    runner = lead_run.Runner(io, dispatch, lambda *a, **kw: (0, ""),
+                             lambda pr: lead_run.fetch_snapshot(io, REPO, pr),
+                             TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
+                             "herdr_drive.py", "w1", base="agent", herdr_run=FakeHerdr(),
+                             add="worktree-add.sh", prune="worktree-prune.sh", patch_id_fn=lambda: forge.head)
+    runner.bind(io)
+    result = lead.run_issue(n, io, max_failures=1)
+    return lead_run.exit_code(result["status"]), result
+
+
+class SyncTest(unittest.TestCase):
+    def test_sync_and_recheck_before_suite_and_final(self):
+        ws = _paths.tmpdir()
+        forge = Forge(7, 12, 2)
+        code, result = execute(ws, forge)
+        self.assertEqual([e for e in forge.events if e != "compare"],
+                         ["sync", "sync", "suite-c", "final-c", "merge"], result)
+        self.assertEqual(code, 0, result)
+        state = json.loads(Path(ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual(state.get("fix_rounds", 0), 0)
