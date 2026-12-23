@@ -144,11 +144,11 @@ echo probe_ok=1
             return {"type": role, "sessionId": session, **extra,
                     "message": {"role": role, "content": content}}
 
-        def write(command, failed=False):
+        def write(command, failed=False, output="https://github.com/o/r/issues/858"):
             return [message("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
                                            "input": {"command": command}}]),
                     message("user", [{"type": "tool_result", "tool_use_id": "t1",
-                                      "is_error": failed, "content": "error" if failed else "ok"}])]
+                                      "is_error": failed, "content": "error" if failed else output}])]
 
         def stop(rows, active=False, last="完成"):
             title = {"type": "custom-title", "customTitle": "sf-coordinator", "sessionId": "s1"}
@@ -165,8 +165,8 @@ echo probe_ok=1
             ("要求", [ask]), ("決定", [choose]),
             ("原話", [message("user", "明確記錄所有討論都要有記錄到 issue, 除非是沒有意義的")]),
             ("寫入失敗", [ask, *write(command, failed=True)]),
-            ("其他 repo", [ask, *write(command.replace("o/r", "o/other"))]),
-            ("本機", [ask, *write("touch note.md")]),
+            ("其他 repo", [ask, *write(command.replace("o/r", "o/other"), output="https://github.com/o/other/issues/858")]),
+            ("本機", [ask, *write("touch note.md", output="")]),
             ("前輪已寫", [choose, *write(command), message("assistant", "已記錄"), ask]),
             ("多則", [ask, choose, message("user", "謝謝")]),
         ]:
@@ -220,11 +220,11 @@ echo probe_ok=1
                   "--issue 858 --kind return --by owner --basis '使用者要求' '匯出功能排第一'")
         comment = "GH_TOKEN=$(gh auth token --user lead) gh issue comment 858 -R o/r --body-file note.md"
 
-        def ran(command, failed=False):
+        def ran(command, failed=False, output="ok"):
             return [("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
                                     "input": {"command": command}}]),
                     ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": failed,
-                               "content": "error" if failed else "ok"}])]
+                               "content": "error" if failed else output}])]
 
         for label, rows in (
             ("decide 失敗", ran(decide, failed=True)),
@@ -234,7 +234,7 @@ echo probe_ok=1
             ("建立 issue -h", ran("gh issue create -R o/r -h")),
             ("decide --help", ran(decide + " --help")),
             ("decide -h", ran(decide + " -h")),
-            ("帶帳號寫到其他 repo", ran(comment.replace("o/r", "o/other"))),
+            ("帶帳號寫到其他 repo", ran(comment.replace("o/r", "o/other"), output="https://github.com/o/other/issues/858")),
             ("只讀取 issue", ran("GH_TOKEN=$(gh auth token --user lead) gh issue view 858 -R o/r --comments")),
         ):
             with self.subTest(unrecorded=label):
@@ -243,7 +243,7 @@ echo probe_ok=1
                 self.assertEqual(json.loads(out)["decision"], "block")
         for label, command in (("decide", decide), ("帶帳號留言", comment)):
             with self.subTest(recorded=label):
-                self.assertEqual(self.discuss(ask, *ran(command))[0], "")
+                self.assertEqual(self.discuss(ask, *ran(command, output="https://github.com/o/r/issues/858#issuecomment-1"))[0], "")
 
     def test_discussion_reminder_does_not_call_a_model(self):
         self.empty_queue()
