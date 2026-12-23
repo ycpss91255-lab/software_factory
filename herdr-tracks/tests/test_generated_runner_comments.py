@@ -6,6 +6,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths
 import body_lint
 import lead_io
+import cleanup
+from pathlib import Path
 import round_restart
 from test_lead_run import make
 from test_red_by_tester_chain import RecordsIO
@@ -14,6 +16,17 @@ HEAD = "ab" * 20
 
 
 class GeneratedRunnerComments(unittest.TestCase):
+    def test_cleanup_comment(self):
+        def run(argv, timeout=None):
+            result = {"results": [], "skipped": []}
+            body = cleanup.render_comment(7, 12, HEAD[:12], result, self.runner.ws)
+            Path(argv[argv.index("--comment-out") + 1]).write_text(body, encoding="utf-8")
+            return 0, "{}"
+
+        self.runner.sh = run
+        self.runner.cleanup(7)
+        self.assert_message("cleanup-i7-pr12")
+
     def test_reused_round_comment(self):
         pid = "cd" * 20
         round_restart.record_verdict(self.runner.box, 7, 1, 12, pid, True, "", head=HEAD)
