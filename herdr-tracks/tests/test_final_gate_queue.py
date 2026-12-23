@@ -201,3 +201,12 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.receive(second), "final")
         self.finish(second)
         self.assertFalse(premature, "持有者被強制結束前已派工")
+
+    def test_return_releases_before_builder_finishes(self):
+        _, first, second = self.pair("return")
+        premature = second.poll(1)
+        first.send("continue")
+        self.assertEqual(self.receive(first), "builder")
+        self.assertEqual(self.receive(second), "final")
+        self.finish(second)
+        self.assertFalse(premature, "把關尚未退回就已派工")
