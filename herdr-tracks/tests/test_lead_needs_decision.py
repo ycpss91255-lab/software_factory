@@ -130,7 +130,7 @@ class NeedsDecisionTest(unittest.TestCase):
         self.assertEqual(self.fixes(reason), 1)
         self.assertEqual(self.io.held, set())
 
-    def run_with_failed_suite(self, resolved, bad_heads, checks=None):
+    def run_with_failed_suite(self, resolved, bad_heads, checks=None, reviews=(FIRST,)):
         def statuses(io, *args):
             bad = any(f"commits/{head * 40}/statuses" in str(arg) for arg in args for head in bad_heads)
             return json.dumps([[dict(context="full-suite", state="failure" if bad else "success",
@@ -168,7 +168,7 @@ class NeedsDecisionTest(unittest.TestCase):
             return runner, drive, cmds
 
         with patch.object(BehindIO, "gh", statuses), patch(f"{__name__}.make", connect):
-            return self.run_lead(FIRST, resolved=resolved)
+            return self.run_lead(*reviews, resolved=resolved)
 
     def test_dispatch_limits_by_source(self):
         rows = (("permission", 0), ("missing", 0), ("review", 1), ("tester", 1), ("final", 1),
@@ -228,6 +228,15 @@ class NeedsDecisionTest(unittest.TestCase):
                         self.assertEqual(names(self.drive).count(BUILDER), 2 + limit, io.issue_comments(7)[-1][:250])
                     self.assertEqual(code, expected)
                     self.assertEqual("needs-coordinator" in io.held, bool(expected))
+
+    def test_review_and_program_checks_have_separate_limits(self):
+        reviews = (FIRST, failed_check(PLAIN, needs_decision="none"))
+        code = self.run_with_failed_suite(CHAIN, "", {"d": "related"}, reviews)
+        self.assertEqual(names(self.drive).count(BUILDER), 4, self.io.issue_comments(7)[-1][:250])
+        self.assertEqual(self.fixes(PLAIN), 1)
+        self.assertEqual(self.fixes("FAIL: test_d"), 1)
+        self.assertEqual(code, 0)
+        self.assertNotIn("needs-coordinator", self.io.held)
 
     def test_suite_failure_found_before_dispatch_continues_once(self):
         reason = "full-suite 失敗 (exit 1)"
