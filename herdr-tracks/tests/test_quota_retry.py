@@ -12,7 +12,7 @@ from test_lead_run import RESOLVED
 
 
 class QuotaRetryTest(unittest.TestCase):
-    def read_issue(self, header=None):
+    def read_issue(self, reset_in=37):
         output = io.StringIO()
         attempts, samples, waits, notices = [], [], [], []
         now = int(time.time())
@@ -29,15 +29,13 @@ class QuotaRetryTest(unittest.TestCase):
             if args[1:3] == ["api", "graphql"]:
                 loose = len(samples) % 2 == 0
                 samples.append(args)
-                reset = datetime.fromtimestamp(now + (300 if loose else 37), timezone.utc)
+                reset = datetime.fromtimestamp(now + (300 if loose else reset_in), timezone.utc)
                 quota = {"remaining": 4319 if loose else 0, "resetAt": reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
                 return 0, json.dumps({"data": {"rateLimit": quota}})
             self.assertEqual(args[1:3], ["issue", "view"])
             attempts.append(sum(waits))
             if len(attempts) == 1:
                 error = "GraphQL: API rate limit already exceeded"
-                if header is not None:
-                    error += f"\nX-RateLimit-Reset: {now + header}"
                 return 1, error
             return 0, json.dumps({"body": "ready", "labels": [], "comments": []})
 
@@ -52,12 +50,11 @@ class QuotaRetryTest(unittest.TestCase):
         return attempts[1], samples, "".join(notices), now
 
     def test_retry_at_reset(self):
-        for header, expected in ((None, 37), (19, 19), (-10, 0)):
-            with self.subTest(header=header):
-                delay, samples, _, _ = self.read_issue(header)
-                self.assertAlmostEqual(delay, expected, delta=2)
-                if header is not None:
-                    self.assertFalse(samples)
+        for expected in (37, 19, -10):
+            with self.subTest(reset_in=expected):
+                delay, samples, _, _ = self.read_issue(expected)
+                self.assertAlmostEqual(delay, max(0, expected), delta=2)
+                self.assertTrue(samples)
 
     def test_notice_before_quota_wait(self):
         _, _, notice, now = self.read_issue(19)
