@@ -1,21 +1,40 @@
+import json
 import os
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import _paths
 import body_lint
-import lead_io
 import cleanup
-from pathlib import Path
+import lead_io
 import round_restart
-from test_lead_run import make
-from test_red_by_tester_chain import RecordsIO
+from test_lead_run import GOOD_BUILD, make, ok
+from test_lead_whitelist_flow import CHECKS
+from test_red_by_tester_chain import CHAIN, RecordsIO, chain_drive
 
 HEAD = "ab" * 20
 
 
 class GeneratedRunnerComments(unittest.TestCase):
+    def test_strengthening_decision_comment(self):
+        wrong = dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["要求加強測試"])
+        drive = chain_drive(builder=[ok(wrong), ok(wrong), ok(GOOD_BUILD)])
+        runner, _, _ = make(_paths.tmpdir(), drive=drive, resolved=CHAIN, io=self.io)
+        shell = runner.sh
+
+        def run(argv, timeout=None):
+            if "--category" in argv:
+                checks = {key: dict(command=f"verify {key}", result="通過", passed=True)
+                          for key in CHECKS}
+                return 0, json.dumps(dict(category="strengthen_tests", allowed=True, checks=checks))
+            return shell(argv, timeout=timeout)
+
+        runner.sh = run
+        runner.verify(7)
+        self.assert_message("[decision:lead-", "decision")
+
     def test_cleanup_comment(self):
         def run(argv, timeout=None):
             result = {"results": [], "skipped": []}
