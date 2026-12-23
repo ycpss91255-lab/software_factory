@@ -2362,7 +2362,9 @@ class Runner:
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", row.get("state") or "missing")
         if r["verdict"] == "pass":
             return o
-        fixes = r.get("fixes") or [r.get("summary") or "最後把關未通過"]
+        fixes = [x for x in r.get("fixes") or [] if (x["issue"] if isinstance(x, dict) else x).strip()]
+        if not fixes:
+            fixes = [(r.get("summary") or "").strip() or "最後把關未通過"]
         items = [x["issue"] if isinstance(x, dict) else x for x in fixes]
         code = self._code_fixes(fixes)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
