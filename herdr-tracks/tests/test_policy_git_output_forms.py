@@ -53,6 +53,11 @@ class GitOutputFormsTest(unittest.TestCase):
         for action in ("stash show>/dev/null", "stash>/dev/null show", "stash 2>/dev/null show"):
             self.check(f"git {action} --output=/w/ws/other", DENY, role="builder")
 
+    def test_expanded_stash_action(self):
+        for action in ("stash${e} show", "stash $a", 'stash "$a"', "stash sho${e}w",
+                       "stash $(cat <<'EOF'\nshow\nEOF\n)"):
+            self.check(f"git {action} --output=/w/ws/other", DENY, role="builder")
+
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
 
