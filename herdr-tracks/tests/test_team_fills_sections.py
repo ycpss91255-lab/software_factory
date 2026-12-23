@@ -28,6 +28,19 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_unsupported_lists_stop_without_researcher(self):
+        for original, invalid, hint in (("- [ ] demo 可用", "* demo 可用", r"- (?!\[)"),
+                                        ("- 上層：#1", "- 上層 #1 或 #2", r"- 上層 #")):
+            with self.subTest(invalid=invalid):
+                io = Issue(GOOD_ISSUE.replace(original, invalid), [])
+                runner, drive, _ = make(_paths.tmpdir(), resolved=CHAIN, branch_type="feat", io=io,
+                                        drive=chain_drive())
+                result = runner.verify(7)
+                self.assertFalse(drive.calls)
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision", result)
+                self.assertRegex(result.get("blocker", ""), hint)
+
     def test_fullwidth_issue_numbers_stop_before_research(self):
         for related in ("上層 #４２", "上層 #42｜關聯：#９", "上層 #42｜關聯：#9、#１0"):
             with self.subTest(related=related):
