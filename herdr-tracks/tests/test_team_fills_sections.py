@@ -28,6 +28,14 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_unsupported_criteria_stop_before_research(self):
+        for criteria in ("* 匯出", "- 匯出\n其他文字", "說明文字\n- 匯出"):
+            with self.subTest(criteria=criteria):
+                result, drive, io = verify(GOOD_ISSUE.replace("- [ ] demo 可用", criteria), ROOT + EXAMPLE)
+                self.assertEqual(names(drive), [])
+                self.assertFalse(io.records)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+
     def test_parent_after_blank_line_rejects_alternative(self):
         for continuation in ("或 #42", "  或 #42"):
             with self.subTest(continuation=continuation):
