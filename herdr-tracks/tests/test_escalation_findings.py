@@ -111,3 +111,10 @@ class EscalationFindings(unittest.TestCase):
         self.check_items(*axes)
         for item in self.items:
             self.assertEqual(sum(axis in item for axis in axes), 1)
+
+    def test_local_record_is_written_when_only_masking_changes_a_finding(self):
+        issue = f"讀不到 {HOME_PATH}/cfg"
+        self.report(issue, "缺少出口")
+        self.assertNotIn(HOME_PATH, self.body)
+        self.assertTrue(self.record.is_file())
+        self.assertIn(issue, self.record.read_text(encoding="utf-8"))
