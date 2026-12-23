@@ -297,6 +297,44 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn(updated, finals[0])
         self.assertEqual(self.events.count("suite"), 2)
 
+    def test_partial_packet_cannot_reach_final(self):
+        for case in ("tail", "missing"):
+            with self.subTest(case=case):
+                self.setUp()
+                damaged = []
+
+                def damage(name):
+                    self.start(name)
+                    if "tester" in name:
+                        packet = self.packet()
+                        damaged.append((packet, packet.read_bytes()))
+                        if case == "tail":
+                            packet.write_bytes(damaged[0][1][:-20])
+                        else:
+                            packet.unlink()
+
+                self.s.drive.after_start = damage
+                drive = self.s.r.drive
+
+                def observe(argv):
+                    if "review-final" in argv[argv.index("--name") + 1]:
+                        packet, original = damaged[0]
+                        task = Path(argv[argv.index("--task-file") + 1]).read_text()
+                        files = [p for p in packet.parent.rglob("*") if p.is_file() and str(p) in task]
+                        self.assertTrue(files, "最後把關沒有可讀的審查資料")
+                        for path in files:
+                            self.assertNotEqual(path.read_bytes(), original[:-20])
+                            for item in (G, "做 demo", "related OK", "new_value"):
+                                self.assertIn(item, path.read_text())
+                    return drive(argv)
+
+                self.s.r.drive = observe
+                try:
+                    self.s.r.verify(7)
+                except lead_run.Waiting:
+                    pass
+                self.assertTrue(damaged)
+
     def test_failed_suite_returns_without_final(self):
         self.failed, self.status = "suite", "failure"
         result = self.s.r.verify(7)
