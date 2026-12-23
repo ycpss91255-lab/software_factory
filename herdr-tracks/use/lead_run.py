@@ -1708,6 +1708,10 @@ class Runner:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
+            except PolicyEscalation as exc:
+                blocked[s["name"]] = Waiting("policy", str(exc))
+                if poll_s:
+                    break
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -1734,8 +1738,11 @@ class Runner:
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
                 blocked.update(self._poll_steps(others, tasks, done, 0))
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
+        detail = "\n\n".join(w.detail for w in blocked)
+        if any(w.reason == "policy" for w in blocked):
+            raise PolicyEscalation(detail)
         cmds = [c for w in blocked for c in w.approve_cmds]
-        raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
+        raise Waiting("blocked", detail, cmds[0] if cmds else None, approve_cmds=cmds)
 
     def _suite_running(self, head):
         expected = [os.path.join(HERE, "full_suite.py"), "--pr", str(self.ctx["pr"]), "--head", head,
