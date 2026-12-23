@@ -9,10 +9,17 @@ from test_final_gate_queue import git, lead, lead_run, val
 
 
 class SyncForge(queue.GitForge):
+    decision = None
+
     def __call__(self, cmd, env=None, stdin=None):
         if cmd[1:3] == ["issue", "comment"]:
             self.messages.append(stdin)
         return super().__call__(cmd, env, stdin)
+
+    def reply(self, cmd, env=None):
+        if self.decision and cmd[1:3] == ["issue", "view"] and "comments" in cmd:
+            return 0, json.dumps([dict(author="lead-acct", body=self.decision)])
+        return super().reply(cmd, env)
 
 
 class PendingSyncTest(unittest.TestCase):
@@ -43,6 +50,9 @@ class PendingSyncTest(unittest.TestCase):
                     return 3, json.dumps(dict(status="blocked", reason="approval_prompt", screen=screen))
                 if action == "wait":
                     return 5, json.dumps(dict(status="running", agent_status="working"))
+                if action == "blocked":
+                    refused = dict(queue.GOOD_BUILD, status="blocked_real", blockers=["固定入口拒絕合併"])
+                    return 0, json.dumps(queue.ok(refused)[1])
                 if action == "push":
                     git(forge.wt, "push", "origin", "HEAD:feat/7-demo")
                     forge.head = git(forge.remote, "rev-parse", "feat/7-demo")
@@ -141,3 +151,34 @@ class PendingSyncTest(unittest.TestCase):
         self.assertRegex(forge.messages[-1], r"(?i)head.*(未|沒|相同|不變)")
         self.assertEqual(git(forge.wt, "rev-parse", "HEAD"), local)
         self.assertFalse(forge.merged)
+
+    def test_new_decision_after_blocked_sync_reaches_the_builder(self):
+        for at_merge in (True, False):
+            with self.subTest(at_merge=at_merge):
+                self.prepare()
+                self.forge.behind = 0 if at_merge else 1
+                self.check_decision()
+
+    def check_decision(self):
+        forge = self.forge
+        code, result = self.execute("blocked")
+        self.assertEqual(code, 2, result)
+        self.assertEqual(self.events[-1], "sync", self.events)
+        self.assertIn("固定入口拒絕合併", forge.messages[-1])
+        text = "保留雙方的紅燈測試檔，再重新合併目標分支"
+        self.assertNotIn(text, self.tasks[0])
+        forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：approve\n\n"
+                          "[decision:coordinator-0123456789]\n")
+        git(forge.wt, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-edit", "origin/agent")
+        local = git(forge.wt, "rev-parse", "HEAD")
+        self.events.clear()
+        code, result = self.execute("push")
+        self.assertEqual(self.events[:1], ["sync"], result)
+        self.assertEqual(len(self.tasks), 2)
+        self.assertIn(text, self.tasks[1])
+        self.assertEqual(code, 0, (result, forge.messages[-1:]))
+        self.assertEqual(forge.reviewed, local)
+        self.assertTrue(forge.merged)
+        state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
+        self.assertEqual(state["sync_rounds"], 1)
