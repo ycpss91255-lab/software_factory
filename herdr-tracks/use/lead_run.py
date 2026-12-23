@@ -1344,8 +1344,9 @@ class Runner:
         self.retire_writers(cycle)
         return True
 
-    def _confirm_merge(self, proofs, missing):
+    def _confirm_merge(self, proofs, missing, head):
         self.ensure_worktree()
+        retry = round_restart.read_state(self.box, self.n).get("merge_proof_retry", 0)
         cycle = self.ctx.get("writer_cycle", 1)
         st = self.writer_steps(cycle)[0]
         msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
@@ -1358,6 +1359,7 @@ class Runner:
                 f"（#{self.n}）提交本文，本文另列「原因：」說明核對結果，red_commits 填空陣列。"
                 f"只 git add 本次測試檔，訊息寫入 {msg}，執行 {commit}。不推送。\n"
                 + "\n".join(proofs))
+        task += f"\n核對重試次數 {retry}。\n" + self._decision_text(self.owner_decisions())
         if missing:
             task += ("\n下列原路徑缺檔或無快照，請先核對並補回遺漏測試，無法補回或核對時回報 blocked_real 與原因。"
                      "不得自行產生確認記錄。\n" + "\n".join(missing))
@@ -1365,11 +1367,13 @@ class Runner:
                        self._with_handoff(task, "test", "tester", self.ctx["pr"]),
                        TESTW_SCHEMA, instance=st["instance"])
         if r["status"] != "done":
+            round_restart.update_state(self.box, self.n, merge_proof_retry=retry + 1)
             self._hold("tester 無法確認合併：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
             return
         self.retire_writers(cycle)
-        self._builder("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
-                      if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
+        feedback = ("tester 已補回遺漏測試，請接續實作並推送：" + "、".join(r["red_commits"])
+                    if r["red_commits"] else "tester 已提交合併確認，只需推送目前分支，回報原 PR 與測試證據。")
+        self._builder(f"核對依據 PR HEAD {head}。" + feedback)
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
@@ -1636,11 +1640,12 @@ class Runner:
                     break
                 proofs = pending["merge_proofs"]
                 missing = pending["missing_merge_files"]
-                key = (self._snap_head(snap, binding), tuple(proofs), tuple(missing))
+                head = snap.get("head_sha") or self._snap_head(snap, binding)
+                key = (head, tuple(proofs), tuple(missing))
                 if key in attempted:
                     return self._stop("推送後同一個 PR head 仍缺少 tester 合併確認", "unrecoverable")
                 attempted.add(key)
-                self._confirm_merge(proofs, missing)
+                self._confirm_merge(proofs, missing, head)
                 if self.ctx["blocker"]:
                     return self._held()
                 if self.ctx["pending_feedback"]:
