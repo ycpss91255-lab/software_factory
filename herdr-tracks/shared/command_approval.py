@@ -11,7 +11,7 @@ def test_writer_may_edit(ctx, real):
     wt = policy._real(ctx.get("worktree") or "")
     if not wt or not policy._under(real, wt):
         return True
-    return is_test_path(os.path.relpath(real, wt).replace(os.sep, "/"), configured_paths(), wt)
+    return is_test_path(os.path.relpath(real, wt).replace(os.sep, "/"), configured_paths())
 
 
 TW_SCOPE = "寫測試的 tester 的 shell 指令只能寫 worktree 內的測試檔與 <box>（#433）"

@@ -54,7 +54,6 @@ import policy  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
 import pr_gates  # noqa: E402
-from path_rules import REGULAR_MODES, change_mode  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
@@ -346,45 +345,23 @@ def _base_files(io, repo, parents):
     return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
 
 
-def _raw_changes(data):
-    fields = data.decode("utf-8").split("\0")[:-1]
-    for header, path in zip(fields[::2], fields[1::2], strict=True):
-        old, new, _, blob, _ = header.split()
-        yield path, change_mode(old.removeprefix(":"), new), blob
-
-
-def _snapshot_modes(worktree, parent, sha, files):
-    if not all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in (parent, sha)):
-        return
-    try:
-        result = subprocess.run(["git", "-C", worktree, "--no-replace-objects", "diff-tree", "-r", "--raw",
-                                 "--no-renames", "--no-ext-diff", "-z", parent, sha, "--"],
-                                capture_output=True, check=True, timeout=120)
-        modes = {path: mode for path, mode, _ in _raw_changes(result.stdout)}
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return
-    for f in files:
-        mode = modes.get(f["path"])
-        if f.get("previous_filename"):
-            mode = change_mode(modes.get(f["previous_filename"]), mode)
-        f["mode"] = mode
-
-
 def _remerge_snapshot(worktree, sha):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("合併提交 SHA 不合法")
     try:
-        result = subprocess.run(["git", "-C", worktree, "--no-replace-objects", "show", "--remerge-diff", "--format=", "--raw", "--no-abbrev",
+        result = subprocess.run(["git", "-C", worktree, "show", "--remerge-diff", "--format=", "--raw", "--no-abbrev",
                                  "--no-renames", "--no-ext-diff", "-z", sha, "--"],
                                 capture_output=True, check=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"無法比對 {sha[:7]} 與自動合併結果") from exc
-    modes, blobs = {}, {}
-    for path, mode, blob in _raw_changes(result.stdout):
-        modes[path] = mode
-        if mode in REGULAR_MODES and blob != "0" * 40:
+    fields = result.stdout.decode("utf-8").split("\0")[:-1]
+    paths, blobs = [], {}
+    for header, path in zip(fields[::2], fields[1::2], strict=True):
+        _, mode, _, blob, _ = header.split()
+        paths.append(path)
+        if mode in ("100644", "100755"):
             blobs[path] = blob
-    return {"remerge_paths": list(modes), "remerge_blobs": blobs, "remerge_modes": modes}
+    return {"remerge_paths": paths, "remerge_blobs": blobs}
 
 
 def fetch_snapshot(io, repo, pr, worktree=None):
@@ -402,8 +379,6 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                         "files": [_snapshot_file(f) for f in detail.get("files", [])]})
         parents = [str(p.get("sha") or "") for p in detail.get("parents") or []]
         commits[-1]["parents"] = parents
-        if worktree and parents:
-            _snapshot_modes(worktree, parents[0], c["oid"], commits[-1]["files"])
         if len(parents) >= 2:
             if worktree and len(parents) == 2:
                 commits[-1].update(_remerge_snapshot(worktree, c["oid"]))
@@ -412,7 +387,6 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                 commits[-1]["base_files"] = base
     diff = io.gh("pr", "diff", str(pr), "-R", repo)
     head = commits[-1]["sha"] if commits else ""
-    modes = {f["path"]: f["mode"] for c in commits for f in c["files"] if "mode" in f}
     sources = {}
     for path in no_comment_lint.added_lines(diff):
         if head and no_comment_lint.needs_source(path):
@@ -423,8 +397,7 @@ def fetch_snapshot(io, repo, pr, worktree=None):
                 continue
     return {"number": pr, "head_sha": info.get("headRefOid"), "statuses": [],
             "title": info.get("title", ""), "body": info.get("body", ""), "commits": commits, "diff": diff, "sources": sources,
-            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0),
-                       **({"mode": modes[f["path"]]} if f["path"] in modes else {})}
+            "files": [{"path": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
                       for f in info.get("files", [])],
             "comments": _comments_and_reviews(info)}
 

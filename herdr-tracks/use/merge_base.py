@@ -166,7 +166,7 @@ class Merge:
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
         tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        self.red_conflicts = merge_test_paths(conflicts, locked, self.cfg, self.wt)
+        self.red_conflicts = merge_test_paths(conflicts, locked, self.cfg)
         if not locked:
             return tree
         hit = set()
@@ -302,7 +302,7 @@ class Merge:
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg, self.wt) - self.red_conflicts)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")

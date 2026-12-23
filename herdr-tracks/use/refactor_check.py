@@ -30,8 +30,8 @@ def classify(subject):
     return None
 
 
-def is_test_path(path, cfg=None, repo=None):
-    return path_rules.is_test_path(path, cfg, repo, refactor=True)
+def is_test_path(path, cfg=None):
+    return path_rules.is_test_path(path, cfg, refactor=True)
 
 
 def _git(repo, *args):
@@ -46,7 +46,7 @@ def check_range(repo, rng):
         if classify(subject) != "refactor":
             continue
         files = _git(repo, "show", "--format=", "--name-only", "--no-renames", "-z", sha).split("\0")
-        touched = sorted(f for f in files if f and is_test_path(f, cfg, repo))
+        touched = sorted(f for f in files if f and is_test_path(f, cfg))
         if touched:
             violations.append({"sha": sha, "subject": subject, "files": touched})
     return violations

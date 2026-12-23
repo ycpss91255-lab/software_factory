@@ -70,22 +70,16 @@ def _paths(files):
     return (p for f in files for p in (f["path"], f.get("previous_filename")) if p)
 
 
-def _classified(files, cfg):
-    for f in files:
-        for path in _paths([f]):
-            yield path, is_test_path(path, cfg, mode=f.get("mode"))
-
-
 def is_behavior_change(pr, cfg=None):
     paths = list(_paths(pr.get("files", [])))
     if all(DOC_RX.search(p) for p in paths):
         return False
-    if not all(test for _, test in _classified(pr.get("files", []), cfg)):
+    if not all(is_test_path(p, cfg) for p in paths):
         return True
     own = _own_commits(pr)
     if not own or any(_commit_lint().kind(_full(c)) != "premise" for c in own):
         return True
-    if any(not test for c in own for _, test in _classified(c.get("files", []), cfg)):
+    if any(not is_test_path(p, cfg) for c in own for p in _paths(c.get("files", []))):
         return True
     return any(len(c["parents"]) != 2 or _unconfirmed_extras(pr, c, cfg or {})
                for c in pr.get("commits", []) if is_merge(c))
@@ -133,7 +127,7 @@ NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要�
 
 def code_files(pr, cfg=None):
     return sorted({f["path"] for f in pr.get("files", [])
-                   if CODE_RX.search(f["path"]) and not is_test_path(f["path"], cfg, mode=f.get("mode"))})
+                   if CODE_RX.search(f["path"]) and not is_test_path(f["path"], cfg)})
 
 
 def _merge_extras(pr, c):
@@ -161,9 +155,7 @@ def _unconfirmed_extras(pr, merge, cfg):
             match = re.fullmatch(r"Merge-Proof: ([0-9a-f]{40}) ([0-9a-f]{40}) (.+)", line)
             if match:
                 sha, blob, path = match.groups()
-                if sha == merge["sha"] and blobs.get(path) == blob and blob != "0" * 40:
-                    if not is_test_path(path, cfg, mode=merge.get("remerge_modes", {}).get(path)):
-                        continue
+                if sha == merge["sha"] and is_test_path(path, cfg) and blobs.get(path) == blob and blob != "0" * 40:
                     extras.discard(path)
     return extras
 
@@ -266,7 +258,7 @@ def gate_refactor(pr, cfg=None):
     rcs = [c for c in pr.get("commits", []) if REFACTOR_RX.search(c["subject"])]
     if not rcs:
         return _res("refactor_no_test_change", "gate", "skip", "沒有 REFACTOR commit")
-    bad = [p for c in rcs for p, test in _classified(c.get("files", []), cfg) if test]
+    bad = [p for c in rcs for p in _paths(c.get("files", [])) if is_test_path(p, cfg)]
     return _res("refactor_no_test_change", "gate", "fail" if bad else "pass",
                 ("REFACTOR 動到測試檔：" + "、".join(sorted(set(bad)))) if bad else
                 "REFACTOR 未動測試檔（檔案層級的代理判斷；斷言層級仍由 reviewer 檢查）")
@@ -287,8 +279,8 @@ def _own_commits(pr):
 
 def _check_test_roles(pr, cfg):
     return cfg.get("require_red", True) or any(
-        merge_test_paths(_merge_extras(pr, c), set(), cfg, modes=c.get("remerge_modes")) if is_merge(c) else
-        _commit_lint().kind(_full(c)) == "premise" or any(test for _, test in _classified(c.get("files", []), cfg))
+        any(is_test_path(p, cfg) for p in _merge_extras(pr, c)) if is_merge(c) else
+        _commit_lint().kind(_full(c)) == "premise" or any(is_test_path(p, cfg) for p in _paths(c.get("files", [])))
         for c in pr.get("commits", []))
 
 
@@ -354,16 +346,15 @@ def gate_builder_tests(pr, cfg):
     missing = []
     for c in pr.get("commits", []):
         if is_merge(c):
-            extras = _unconfirmed_extras(pr, c, cfg)
-            for p in sorted(merge_test_paths(extras, locked, cfg, modes=c.get("remerge_modes"))):
+            for p in sorted(merge_test_paths(_unconfirmed_extras(pr, c, cfg), locked, cfg)):
                 blob = c.get("remerge_blobs", {}).get(p)
                 missing.append(f"Merge-Proof: {c['sha']} {blob} {p}" if blob else f"{c['sha']}:{p} 缺少合併後檔案或快照")
             continue
         if cl.kind(_full(c)) in cl.WRITER_KINDS:
             continue
         for f in c.get("files", []):
-            for p, test in _classified([f], cfg):
-                if p in locked or (test and _existing_test_change(f)):
+            for p in _paths([f]):
+                if p in locked or (is_test_path(p, cfg) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
     if missing:
         return _res("builder_no_red_test_change", "gate", "fail",
@@ -382,7 +373,7 @@ def gate_red_tests_only(pr, cfg):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
     bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) in cl.WRITER_KINDS
-                  for p, test in _classified(c.get("files", []), cfg) if not test})
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not is_test_path(p, cfg)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
                 ("紅燈或測試調整修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈與測試調整只修改測試檔")
 

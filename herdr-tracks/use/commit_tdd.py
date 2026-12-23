@@ -223,7 +223,7 @@ def test_writer_scope(wt, msg, run, env, cfg=None):
     rc, out, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames"], env=env)
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
-    bad = [p for p in out.splitlines() if p.strip() and not is_test_path(p, cfg, wt)]
+    bad = [p for p in out.splitlines() if p.strip() and not is_test_path(p, cfg)]
     if bad:
         raise Refused("寫測試的 tester 只能提交測試檔，暫存內容含測試檔以外的路徑：" + "、".join(bad) + "（#426）")
 
@@ -252,7 +252,7 @@ def builder_red_lock(wt, base, run, env, cfg=None):
     if rc != 0:
         raise Refused("無法列出暫存的檔案（git diff --cached --name-only 失敗）")
     paths = set(out.splitlines())
-    tests = {p for p in paths if is_test_path(p, cfg, wt)}
+    tests = {p for p in paths if is_test_path(p, cfg)}
     if tests - locked:
         rc, added, _ = run(["git", "-C", wt, "diff", "--cached", "--name-only", "--no-renames",
                             "--diff-filter=A"], env=env)

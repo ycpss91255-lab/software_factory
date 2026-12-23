@@ -299,7 +299,7 @@ def replay_pairs(repo, base, target):
         if len(parents[green]) == 1 and commit_lint.kind(message) == "premise":
             premises.add(green)
             paths = git_in(repo, "diff", "--no-renames", "--name-only", f"{green}^", green).splitlines()
-            if commit_lint.check(message) or not paths or not all(is_test_path(p, cfg, repo) for p in paths):
+            if commit_lint.check(message) or not paths or not all(is_test_path(p, cfg) for p in paths):
                 raise ValueError(f"{green} 測試調整須說明原因且只改測試檔")
             continue
         premise_only = False

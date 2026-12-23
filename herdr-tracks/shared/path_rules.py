@@ -24,29 +24,13 @@ def not_tests(cfg):
     return dirs
 
 
-REGULAR_MODES = ("100644", "100755")
-
-
-def change_mode(before, after):
-    if before not in REGULAR_MODES and before != "000000":
-        return before
-    return before if after == "000000" else after
-
-
-def is_test_path(path, cfg=None, root=None, *, refactor=False, mode=None):
+def is_test_path(path, cfg=None, *, refactor=False):
     parts = path.split("/")
     name = parts[-1]
     dirs = not_tests(cfg)
     if dirs and path.startswith(tuple(dirs)):
         if any(part in ("", ".", "..") for part in parts) or "\\" in path:
             return True
-        if not root and mode not in REGULAR_MODES:
-            return True
-        if root:
-            base = os.path.realpath(root)
-            full = os.path.join(base, path)
-            if os.path.realpath(full) != full or os.path.islink(full):
-                return True
         return bool(re.fullmatch(r"test_.*|.*_test\..+|.*\.bats", name, re.I | re.S))
     if refactor:
         return any(p in {"tests", "test", "__tests__"} for p in parts[:-1]) or bool(
@@ -54,5 +38,5 @@ def is_test_path(path, cfg=None, root=None, *, refactor=False, mode=None):
     return bool(TEST_RX.search(path))
 
 
-def merge_test_paths(paths, locked, cfg=None, root=None, *, modes=None):
-    return {p for p in paths if p in locked or is_test_path(p, cfg, root, mode=(modes or {}).get(p))}
+def merge_test_paths(paths, locked, cfg=None):
+    return {p for p in paths if p in locked or is_test_path(p, cfg)}
