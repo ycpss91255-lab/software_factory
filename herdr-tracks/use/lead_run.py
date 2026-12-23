@@ -1517,7 +1517,10 @@ class Runner:
     def verify(self, issue):
         while True:
             try:
-                return self._verify(issue)
+                result = self._verify(issue)
+                if result.get("review") == "pass" and "final_lock" not in self.ctx:
+                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                return result
             except lead_io.StaleBaseError as stale:
                 synced = self.io.update_branch(stale, self.ctx["head"])
                 if not self._fast_forward(synced):
@@ -1796,10 +1799,13 @@ class Runner:
         finally:
             round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
 
-    def _final_review(self, step, rnd, results, o, head):
+    def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
             self._acquire_final()
             self.io.require_current_base(self.ctx["pr"], self.base, head)
+
+    def _final_review(self, step, rnd, results, o, head):
+        self._enter_final(head)
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
