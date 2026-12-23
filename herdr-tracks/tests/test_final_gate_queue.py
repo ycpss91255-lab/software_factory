@@ -11,7 +11,7 @@ import lead
 import lead_run
 import test_coordinator_watch as watch
 from fake_herdr import FakeHerdr
-from test_lead_io import FakeRun, REPO, mk
+from test_lead_io import FakeRun, mk
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, SNAP, ok
 from test_merge_conflict_queue import status
 from test_red_by_tester_chain import chain_drive, val
@@ -39,7 +39,7 @@ class Forge(FakeRun):
         if op == ["issue", "view"]:
             return 0, {".body": GOOD_ISSUE, "state": '{"state":"CLOSED"}'}.get(cmd[-1], "[]")
         if op in (["issue", "comment"], ["pr", "comment"]):
-            return 0, f"https://github.com/org/repo/issues/{self.issue}#issuecomment-1"
+            return 0, f"https://github.com/{self.repo}/issues/{self.issue}#issuecomment-1"
         if op == ["api", "graphql"]:
             if any("pageInfo" in arg for arg in cmd):
                 info = dict(commits=[dict(oid=self.head)])
@@ -120,9 +120,10 @@ class GitForge(Forge):
 
 
 def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="agent", patch_id_fn=None,
-            real_patch_id=False):
+            real_patch_id=False, repo_ws=None):
     n = forge.issue
     io, _ = mk(forge)
+    io.repo = forge.repo = f"org/repo-{Path(repo_ws or ws).name}"
     drive = chain_drive([ok(dict(GOOD_BUILD, pr=f"#{forge.pr}"))])
     drive.on("review-final", ok(verdict))
 
@@ -167,8 +168,8 @@ def execute(ws, forge, observe=lambda event: None, verdict=FINAL_PASS, *, base="
         return 0, ""
 
     runner = lead_run.Runner(io, dispatch, shell,
-                             lambda pr: lead_run.fetch_snapshot(io, REPO, pr, runner.wt_path),
-                             TWO, n, "demo", REPO, ws, ws, str(Path(ws, ".box")),
+                             lambda pr: lead_run.fetch_snapshot(io, io.repo, pr, runner.wt_path),
+                             TWO, n, "demo", io.repo, ws, ws, str(Path(ws, ".box")),
                              "herdr_drive.py", "w1", base=base, herdr_run=FakeHerdr(),
                              add="worktree-add.sh", prune="worktree-prune.sh",
                              patch_id_fn=None if real_patch_id else patch_id_fn or (lambda: forge.head))
@@ -216,7 +217,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
 
 
-def worker(ws, n, channel, mode, merged):
+def worker(ws, n, channel, mode, merged, repo_ws):
     forge = Forge(n, n + 5, int(mode in ("sync", "slow-spec")))
     forge.slow_spec = mode == "slow-spec"
     forge.exhausted = False
@@ -237,7 +238,8 @@ def worker(ws, n, channel, mode, merged):
     forge.predecessor = merged if n == 7 else None
     forge.completed = merged if n == 8 else None
     try:
-        code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS)
+        code, result = execute(ws, forge, observe, FINAL_FIXES if mode == "return" else FINAL_PASS,
+                               repo_ws=repo_ws)
     except lead_run.Waiting as wait:
         if forge.exhausted and wait.reason == "running":
             channel.recv()
@@ -259,7 +261,7 @@ class QueueTest(unittest.TestCase):
 
     def start(self, n, mode="pass", ws=None):
         channel, child = self.context.Pipe()
-        proc = self.context.Process(target=worker, args=(ws or self.ws, n, child, mode, self.merged))
+        proc = self.context.Process(target=worker, args=(ws or self.ws, n, child, mode, self.merged, self.ws))
         proc.start()
         child.close()
         self.addCleanup(channel.close)
