@@ -15,7 +15,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
-import fcntl
+import errno
 import functools
 import hashlib
 import json
@@ -23,9 +23,11 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.parse
@@ -1725,32 +1727,51 @@ class Runner:
         if lock:
             lock.close()
 
+    @staticmethod
+    def _serve_final(lock, pr):
+        while lock.fileno() >= 0:
+            try:
+                conn, _ = lock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall(str(pr).encode())
+                except OSError:
+                    continue
+
     def _acquire_final(self):
         if "final_lock" in self.ctx:
             return
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        directory = Path("/tmp", f"herdr-final-{os.getuid()}")
-        directory.mkdir(mode=0o700, exist_ok=True)
-        if directory.is_symlink() or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
-            raise DriveFailed("最後把關鎖目錄的擁有者或權限不符")
-        lock = open(directory / f"{key}.lock", "a+")
+        address = b"\0herdr-final-" + key.encode()
+        lock = socket.socket(socket.AF_UNIX)
         self.ctx["final_lock"] = lock
         waiting = None
         try:
             while True:
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock.bind(address)
                     break
-                except BlockingIOError:
-                    lock.seek(0)
-                    owner = lock.read().strip()
-                    if owner and owner != waiting:
-                        waiting = owner
-                        round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner))
-                    time.sleep(0.2)
-            lock.truncate(0)
-            lock.write(str(self.ctx["pr"]))
-            lock.flush()
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(1)
+                    try:
+                        client.connect(address)
+                        owner = client.recv(32)
+                    except OSError:
+                        owner = b""
+                if owner.isdigit() and owner != waiting:
+                    waiting = owner
+                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner))
+                time.sleep(0.2)
+            lock.listen()
+            lock.settimeout(0.2)
+            threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
         finally:
             round_restart.update_state(self.box, self.n, waiting_for_pr=None)
 
