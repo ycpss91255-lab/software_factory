@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -494,6 +495,44 @@ class SharedReviewTest(unittest.TestCase):
         self.assertLess(self.events.index("replay"), self.events.index("i7-codex-review-spec"))
         self.assertLess(self.events.index("suite"), self.events.index("i7-claude-review-final"))
         self.assertIn("socket_ok", self.packet().read_text())
+
+    def test_resume_rejects_packet_for_other_check(self):
+        other = "d" * 40
+
+        def change_head(data, check):
+            data["head"] = other
+
+        def change_command(data, check):
+            check["command"] = [other if arg == G else arg for arg in check["command"]]
+
+        def change_exit(data, check):
+            check["exit_code"] = 1
+
+        for change in (change_head, change_command, change_exit):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                self.interrupt_round()
+                packet = self.packet()
+                old = packet.read_bytes()
+                data = json.loads(old)
+                check, = [c for c in data["checks"] if c["kind"] == "replay"]
+                change(data, check)
+                new = json.dumps(data, ensure_ascii=False).encode()
+                self.assertNotEqual(json.loads(old), data)
+                before, after = (hashlib.sha256(raw).hexdigest().encode() for raw in (old, new))
+                packet.write_bytes(new)
+                for path in Path(self.s.box).rglob("*"):
+                    if path.is_file() and before in path.read_bytes():
+                        path.write_bytes(path.read_bytes().replace(before, after))
+                started = len([e for e in self.events if e.startswith("i7-")])
+                self.restart()
+                try:
+                    result = self.s.r.verify(7)
+                except lead_run.Waiting:
+                    result = {}
+                if self.events.count("replay") == 1:
+                    self.assertNotEqual(result.get("review"), "pass", "沿用了不符的審查資料")
+                    self.assertEqual(len([e for e in self.events if e.startswith("i7-")]), started)
 
     def test_truncated_packet_cannot_reach_next_role(self):
         self.interrupt_round()
