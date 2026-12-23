@@ -222,7 +222,7 @@ class LeadMergeProofTest(unittest.TestCase):
     def test_confirmation_is_pushed_to_the_pr_before_review(self):
         self.check_push()
 
-    def test_retry_same_head_after_writer_blocked_before_confirmation(self):
+    def test_reuse_blocked_confirmation_until_head_changes(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
 
@@ -239,6 +239,12 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("核對中斷", first.get("blocker", ""), first)
         self.assertEqual(self.h.git("rev-parse", "HEAD"), self.merged)
         self.h.check(("fail",))
+        same = self.resumed().verify(7)
+        self.assertEqual(len(self.writers()), 1, same)
+        self.assertIn("核對中斷", same.get("blocker", ""), same)
+        self.h.check(("fail",))
+        self.h.put("a = 9\n", "tests/test_added.py")
+        self.h.commit("tw-acct", "test(x): premise — 更新案例（#7）", "原因：調整測試前提")
         runner = self.resumed()
         result = runner.verify(7)
         self.assertEqual(len(self.writers()), 2, result)
