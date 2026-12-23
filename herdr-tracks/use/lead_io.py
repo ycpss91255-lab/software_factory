@@ -784,8 +784,9 @@ class LeadIO:
                 raise MergeConflictError(n, stale.base, str(exc)) from exc
             raise
         for _ in range(10):
-            if self.pr_binding(n)["head_sha"] != head:
-                return
+            synced = self.pr_binding(n)["head_sha"]
+            if synced != head:
+                return synced
             self._sleep(self.poll_s)
         raise MergeError(f"PR #{n} 同步後仍未取得新的 head")
 

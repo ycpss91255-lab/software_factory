@@ -1519,7 +1519,28 @@ class Runner:
             try:
                 return self._verify(issue)
             except lead_io.StaleBaseError as stale:
-                self.io.update_branch(stale, self.ctx["head"])
+                synced = self.io.update_branch(stale, self.ctx["head"])
+                if not self._fast_forward(synced):
+                    return self._stop(f"PR #{stale.pr} 已同步，但工作樹無法快轉至 {synced}，停止驗收",
+                                      "coordinator_decision")
+
+    def _fast_forward(self, head):
+        git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+        rc, status = self.sh(git + ["status", "--porcelain"])
+        if rc or status.strip():
+            return False
+        rc, branch = self.sh(git + ["branch", "--show-current"])
+        if rc or (branch.strip() and branch.strip() != self.branch):
+            return False
+        for args in (["symbolic-ref", "-q", "HEAD"],
+                     ["fetch", "--no-tags", "origin", head],
+                     ["merge-base", "--is-ancestor", "HEAD", head],
+                     ["merge", "--ff-only", head],
+                     ["merge-base", "--is-ancestor", "HEAD", head],
+                     ["merge-base", "--is-ancestor", head, "HEAD"]):
+            if self.sh(git + args)[0]:
+                return False
+        return True
 
     def _verify(self, issue):
         try:
