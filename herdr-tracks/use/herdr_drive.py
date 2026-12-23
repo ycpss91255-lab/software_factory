@@ -133,7 +133,10 @@ def herdr_code(text):
     return (m.group(1) or m.group(2)) if m else None
 
 
-HOOK_REVIEW = re.compile(r"\bhooks?\s+needs?\s+review\s+before\s+(?:it|they)\s+can\s+run\b", re.I)
+HOOK_REVIEW = re.compile(
+    r"\bhooks?\s+needs?\s+review\s+before\s+(?:it|they)\s+can\s+run\b.*?\bspace/enter\s+toggle\b"
+    r"|\bHooks\s+need\s+review\b.*?\b1\.\s+Review\s+hooks\s+[›\s]*2\.\s+Trust\s+all\s+and\s+continue\b",
+    re.I | re.S)
 
 
 def classify_block(text, ws=None):
