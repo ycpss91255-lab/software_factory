@@ -4,9 +4,9 @@ import unittest
 
 import _paths
 import lead_run
-from test_lead_run import GOOD_BODY
+from test_lead_run import GOOD_BODY, make
 from test_red_by_tester_gates import G, R, green, red, snap
-from test_two_stage_review import two_stage
+from test_two_stage_review import TWO, two_stage
 
 
 class SharedReviewTest(unittest.TestCase):
@@ -236,3 +236,20 @@ class SharedReviewTest(unittest.TestCase):
             self.assertRegex(task, r"(懷疑|質疑|有疑)[^。\n]*重跑[^。\n]*(原因|理由)")
             self.assertNotIn("重跑每組紅綠", task)
             self.assertNotIn("須等待腳本結束", task)
+
+    def restart(self):
+        command = self.s.r.sh
+        self.s.r, _, _ = make(self.s.tmp, drive=self.s.drive, io=self.s.io, herdr_run=self.s.fh,
+                              clock=lambda: 100.0, resolved=TWO)
+        self.s.r.sh = command
+
+    def test_new_process_resumes_round_without_repeating_checks(self):
+        self.interrupt_round()
+        packet = self.packet()
+        self.restart()
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertFalse([e for e in self.events if e.endswith("-r2")], self.events)
+        for kind in ("replay", "related", "suite"):
+            self.assertEqual(self.events.count(kind), 1, self.events)
+        self.assertEqual(self.packet(), packet)
