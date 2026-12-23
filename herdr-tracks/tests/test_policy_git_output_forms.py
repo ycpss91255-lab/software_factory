@@ -46,6 +46,13 @@ class GitOutputFormsTest(unittest.TestCase):
             self.check(f"git {verb} --output=/w/ws/other HEAD", DENY)
         self.check("git stash show${e} --output=/w/ws/other", DENY, role="builder")
 
+    def test_redirect_attached_to_git_subcommand(self):
+        for redirect in (">/dev/null", "</dev/null", ">/w/ws/.box/log"):
+            for verb in ("diff", "log"):
+                self.check(f"git {verb}{redirect} --output=/w/ws/other HEAD", DENY)
+        for action in ("stash show>/dev/null", "stash>/dev/null show", "stash 2>/dev/null show"):
+            self.check(f"git {action} --output=/w/ws/other", DENY, role="builder")
+
     def test_output_tilde_after_spaces(self):
         self.check("git log --output  ~/x HEAD", DENY, cwd="/w/ws/.box")
 
