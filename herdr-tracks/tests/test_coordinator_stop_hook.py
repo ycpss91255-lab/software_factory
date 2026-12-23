@@ -285,6 +285,13 @@ echo probe_ok=1
                 self.assertTrue(out, "缺少討論記錄提醒")
                 self.assertEqual(json.loads(out)["decision"], "block")
 
+    def test_progress_query_with_issue_number_is_not_a_request(self):
+        self.empty_queue()
+        self.assertTrue(self.discuss(("user", "請把進度查詢功能排到第一優先"))[0], "進度功能的要求缺少提醒")
+        for text in ("早安", "請問 #858 的進度？"):
+            with self.subTest(text=text):
+                self.assertEqual(self.discuss(("user", text))[0], "")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
