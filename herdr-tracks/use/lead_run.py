@@ -1554,6 +1554,10 @@ class Runner:
         if not problems:
             return None
         sections = []
+        if any(e.startswith("驗收標準需要至少一個核取方塊") for e in problems):
+            criteria = body_lint._section(text, "驗收標準")
+            checklist = re.sub(r"^([ \t]*)(?:[-*+][ \t]+)?(?=\S)", r"\1- [ ] ", criteria, flags=re.M)
+            sections.append(f"## 驗收標準\n{checklist}")
         if any("相關" in e for e in problems):
             parents = set(re.findall(r"上層[：:]\s*#(\d+)", text))
             if len(parents) == 1:
