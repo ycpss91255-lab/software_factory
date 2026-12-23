@@ -496,6 +496,7 @@ def codex_role(name):
 
 POLICY_FILES = ("hooks/policy_guard.py", "policy.default.toml", "shared/command_approval.py",
                 "shared/path_rules.py", "shared/policy.py", "shared/uncovered.py",
+                "use/approvals.py", "use/herdr_drive.py", "use/report.py",
                 "shared/target.py", "shared/tool_paths.py", "shared/herdr_space.py")
 
 

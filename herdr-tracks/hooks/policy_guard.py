@@ -288,16 +288,31 @@ def commit_denial(command, cwd, ctx):
     return None
 
 
-def command_policy(command, cwd):
+def command_policy(command, cwd, denial):
     from command_approval import classify_command
     role = os.environ["HERDR_TRACKS_ROLE"]
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
-    denial = commit_denial(command, cwd, ctx)
+    denial = denial or commit_denial(command, cwd, ctx)
     if denial:
-        return "reject", denial
-    return classify_command(rules, role, command, ctx, cwd)[:2]
+        result = "reject", denial, "contract", "guard"
+    else:
+        result = classify_command(rules, role, command, ctx, cwd)
+    verdict, reason, category, rule = result
+    if ctx.get("box") and ctx.get("issue", "").isdigit():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "use"))
+        import approvals
+        action, label = {"approve": ("approved", "auto" if category == "auto" else "allow"),
+                         "reject": ("rejected", "deny"), "escalate": ("escalate", "uncovered")}[verdict]
+        entry = {"ts": approvals._now(), "role": role, "type": "command", "action": action,
+                 "verdict": label, "class": category, "rule": rule,
+                 "target": approvals._mask(command, truncate=action != "escalate"),
+                 "basis": approvals._mask(reason, truncate=action != "escalate")}
+        if action == "escalate":
+            entry["options"] = ["退回改寫指令", "上報權限需求"]
+        approvals._log(Path(ctx["box"]) / f"approvals-{ctx['issue']}.jsonl", entry)
+    return verdict, reason
 
 
 def main():
@@ -312,12 +327,13 @@ def main():
     if not isinstance(command, str):
         return 0
     reason = space_denial(command)
-    if not reason and os.environ.get("HERDR_TRACKS_AGENT") == "1":
-        _, reason = decide(command)
-        if not reason and data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
+    if os.environ.get("HERDR_TRACKS_AGENT") == "1":
+        if not reason:
+            _, reason = decide(command)
+        if data.get("hook_event_name") == "PreToolUse" and os.environ.get("HERDR_TRACKS_ROLE"):
             try:
-                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd())
-            except (ImportError, OSError, ValueError, TypeError, KeyError):
+                verdict, reason = command_policy(command, data.get("cwd") or os.getcwd(), reason)
+            except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
                 verdict, reason = "deny", "無法載入或判定指令政策"
             if verdict == "approve":
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
