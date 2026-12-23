@@ -1535,11 +1535,36 @@ class Runner:
             target = {"decision": key, "target": decisions.return_target(pr)}
             round_restart.update_state(self.box, self.n, return_target=target)
 
+    @staticmethod
+    def return_target_changed(state, pr, key, latest):
+        target = next((line.removeprefix("退回對象：") for line in latest.splitlines()
+                       if line.startswith("退回對象：")), None)
+        saved = state.get("return_target")
+        if not target and saved and saved["decision"] == key:
+            target = saved["target"]
+        if not target:
+            return False
+        current = (f"PR #{pr['number']} @ {pr.get('headRefOid') or '未知'}" if pr
+                   else decisions.return_target(None))
+        if target == current:
+            return False
+        print(f"退回對象不符，決定記錄為 {target}，目前為 {current}", file=sys.stderr)
+        return True
+
     def resume_cap(self, state, pr):
         cap = state.get("cap")
         all_decisions = self.owner_decisions()
         found = self.dispatch_decisions(all_decisions)
         key = round_restart.decision_key(found)
+        latest = next((body for _, did, body in reversed(found)
+                       if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES)), "")
+        kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
+        changed = kinds == ["return"] and self.return_target_changed(state, pr, key, latest)
+        if not pr:
+            self.remember_return(found)
+            return
+        if pr.get("state") in ("CLOSED", "MERGED"):
+            return
         if cap and cap["pr"] == pr["number"] and state.get("tests_wrong_hold") and key == cap["decision"]:
             self._hold("測試退回已達上限，須有新的決定並明列類型：return 或 approve", "coordinator_decision")
             return
@@ -1553,9 +1578,6 @@ class Runner:
                 return
             cap = None
         if key and (not cap or key != cap["decision"]):
-            latest = next(body for _, did, body in reversed(found)
-                          if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
-            kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
             if not cap:
                 if kinds != ["return"]:
                     return
@@ -1573,14 +1595,7 @@ class Runner:
             if not head:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
                 return
-            target = next((line.removeprefix("退回對象：") for line in latest.splitlines()
-                           if line.startswith("退回對象：")), None)
-            saved = state.get("return_target")
-            if not target and saved and saved["decision"] == key:
-                target = saved["target"]
-            current = decisions.return_target(pr)
-            if target and target != current:
-                print(f"退回對象不符，決定記錄為 {target}，目前為 {current}，略過本次退回修正", file=sys.stderr)
+            if changed:
                 return
             cap.update(decision=key, head=head, done=False)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
@@ -2319,8 +2334,9 @@ class Runner:
         self.resume_decision()
         comments = self._load_ignores()
         pr = self.current_pr(comments)
+        state = round_restart.read_state(self.box, self.n)
+        self.resume_cap(state, pr)
         if not pr:
-            self.remember_return(self.owner_decisions())
             return {"stage": "start"}
         blocks = self._blocks(comments)
         n = pr["number"]
@@ -2330,14 +2346,12 @@ class Runner:
             self.closed_unmerged = True
             return {"stage": "closed", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
         built = any(b["role"] == "builder" and b["phase"] in ("build", "fix") and b["status"] == "ok" for b in blocks)
-        state = round_restart.read_state(self.box, self.n)
         rounds = state.get("rounds")
         built = built or any(isinstance(rec, dict) and rec.get("pr") == n
                              for rec in (rounds.values() if isinstance(rounds, dict) else ()))
         if pr.get("state") == "MERGED":
             self.ctx.update(pr=n, built=True)
             return {"stage": "wrapup", "pr": n, "head_sha": (pr.get("headRefOid") or "")[:12], "reported": reported}
-        self.resume_cap(state, pr)
         if not built and not self.ctx.get("cap") and (state.get("cap") or {}).get("pr") != n:
             return {"stage": "start"}
         self.ctx.update(pr=n, built=True, round=self.fix_rounds() + self.sync_rounds())
