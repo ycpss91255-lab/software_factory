@@ -2041,7 +2041,9 @@ class Runner:
                     if lead_io.transient(e):
                         raise Waiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
-                if head and snap.get("head_sha") and snap["head_sha"] != head:
+                if head and not snap.get("head_sha"):
+                    raise DriveFailed("PR 快照缺少 head_sha，無法確認審查對象")
+                if head and snap["head_sha"] != head:
                     raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 self.ctx["review_gates"] = gates
@@ -2199,7 +2201,7 @@ class Runner:
     def _prepare_review(self, snap, gates, rnd):
         head = self.ctx["head"]
         self.ctx.pop("packet", None)
-        if not head or "head_sha" not in snap:
+        if not head:
             return ""
         if not re.fullmatch("[a-f0-9]{40}", head):
             raise DriveFailed("審查缺少完整 head")
@@ -2235,6 +2237,9 @@ class Runner:
                 data["checks"].append(dict(kind=kind, command=cmd, exit_code=rc, output=out))
                 if kind == "diff" and snap.get("diff") and not out.strip():
                     raise DriveFailed("缺少 PR 差異")
+                if kind == "replay" and not rc and not out.strip():
+                    data["failure"] = "缺少紅綠重播輸出，無法驗證結果"
+                    break
                 if kind == "related" and (not out.strip() or re.search(r"^Ran 0 tests? in ", out, re.M)):
                     data["failure"] = f"相關測試沒有執行：{cmd[-1]}\n{out[-3000:]}"
                     break
@@ -2263,8 +2268,11 @@ class Runner:
         rc, out = 0, row.get("description", "")
         if not ci and not full_suite.passed(row) and "suite" not in data:
             stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd)["stages"]
-            if row.get("state") == "pending" and (stages.get("suite_started") or self._suite_running(head)):
-                raise Waiting("running", "等待完整測試")
+            if row.get("state") == "pending":
+                if self._suite_running(head):
+                    raise Waiting("running", "等待完整測試")
+                if stages.get("suite_started"):
+                    raise DriveFailed("完整測試行程已結束，但提交狀態仍為 pending，無法確認結果")
             cmd = self._suite_command(self.ctx["pr"], head) + ["--account", account]
             round_restart.record_stage(self.box, self.n, rnd, "suite_started", True)
             rc, out = self.sh(cmd, timeout=2100)
