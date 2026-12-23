@@ -462,6 +462,14 @@ class SharedReviewTest(unittest.TestCase):
                     pass
                 self.assertTrue(damaged)
 
+    def test_success_status_cannot_override_failed_suite_exit(self):
+        self.failed = "suite"
+        result = self.s.r.verify(7)
+        self.assertEqual(self.events.count("suite"), 1, self.events)
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+        self.assertEqual(result["review"], "return")
+        self.assertIn("unique_check_error", result["feedback"])
+
     def test_failed_suite_returns_without_final(self):
         self.failed, self.status = "suite", "failure"
         result = self.s.r.verify(7)
