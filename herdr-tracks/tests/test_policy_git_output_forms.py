@@ -278,6 +278,38 @@ class GitOutputFormsTest(unittest.TestCase):
                         if expected == DENY:
                             self.assertRegex(result.stderr, "真實路徑|realpath")
 
+    def test_real_path_rule_covers_every_output_form(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ws = Path(directory).resolve()
+            box = ws / ".box"
+            worktree = ws / "worktree/1/x"
+            (box / "real").mkdir(parents=True)
+            worktree.mkdir(parents=True)
+            (box / "alias").symlink_to(box / "real", target_is_directory=True)
+            for role in ("reviewer", "builder"):
+                for target, expected in (
+                    (f"{box}/real/x", ALLOW),
+                    ("/proc/self/cwd/x", DENY),
+                    (f"{box}/alias/x", DENY),
+                ):
+                    for command in (
+                        f"git log --output {target} HEAD",
+                        f"sh -c 'git log --output={target} HEAD'",
+                        f"cd {worktree} && git log --output={target} -1 HEAD",
+                        f"git diff --output={target} HEAD",
+                        f"git show --output={target} HEAD",
+                    ):
+                        with self.subTest(role=role, command=command):
+                            result = subprocess.run(
+                                [sys.executable, "-I", str(POLICY), "check-command",
+                                 "--role", role, "--cwd", box, "--ws", ws, "--box", box,
+                                 "--worktree", worktree, command],
+                                cwd=box, capture_output=True, text=True,
+                            )
+                            self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+                            if expected == DENY:
+                                self.assertRegex(result.stderr, "真實路徑|realpath")
+
     def test_git_directory_option_does_not_allow_relative_output(self):
         for verb in ("diff", "log", "show"):
             for command in (
