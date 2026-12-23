@@ -2511,15 +2511,15 @@ class Runner:
         try:
             pr = self.current_pr(comments)
         except lead_io.MergeError as e:
-            raise lead_io.GhError(f"無法判定要放棄的對象：{e}")
+            raise lead_io.RequestError(f"無法判定要放棄的對象：{e}")
         if not pr:
             return None, ""
         n, state = pr["number"], pr.get("state")
         if state == "CLOSED":
             return n, (pr.get("headRefOid") or "")[:12]
         if state == "MERGED":
-            raise lead_io.GhError(f"PR #{n} 已合併，不能放棄；已合併的 issue 走一般收尾（重跑 lead_run 不帶 --abandon）")
-        raise lead_io.GhError(f"PR #{n} 還開著（{state}），不能放棄；請先由 admin 關閉該 PR，或讓它走合併")
+            raise lead_io.RequestError(f"PR #{n} 已合併，不能放棄；已合併的 issue 走一般收尾（重跑 lead_run 不帶 --abandon）")
+        raise lead_io.RequestError(f"PR #{n} 還開著（{state}），不能放棄；請先由 admin 關閉該 PR，或讓它走合併")
 
     def resume_state(self, issue):
         self.resume_decision()
@@ -2595,7 +2595,7 @@ class Runner:
 
     def _run_cleanup(self, phase, comment_out=None):
         if not self.ctx["pr"] and not self.closed_unmerged:
-            raise lead_io.GhError("沒有 PR 編號，無法清理")
+            raise lead_io.RequestError("沒有 PR 編號，無法清理")
         os.makedirs(self.box, exist_ok=True)
         argv = lead_io.cleanup_argv(self.n, self.ctx["pr"] or 0, self.repo, self.acct["lead"], self.ws, self.branch,
                                     self.prune, HERE, box=self.box, comment_out=comment_out,
@@ -2617,10 +2617,10 @@ class Runner:
             except ValueError:
                 info = {}
             if info.get("allowed") is False:
-                raise lead_io.GhError(f"整組關閉被安全條件拒絕，沒有關閉任何 agent：{info.get('reason', '')}"[:300])
+                raise lead_io.RequestError(f"整組關閉被安全條件拒絕，沒有關閉任何 agent：{info.get('reason', '')}"[:300])
             residual = info.get("residual")
             detail = "、".join(residual) if residual else msg[:200]
-        raise lead_io.GhError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
+        raise lead_io.RequestError(f"關閉後仍有 agent 殘留或關閉失敗（已重試一次）：{detail}")
 
     def cleanup(self, issue):
         tmp = herdr_drive.tmp_dir(self.box)
@@ -2633,7 +2633,7 @@ class Runner:
             if text:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
-                raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+                raise lead_io.RequestError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             if os.path.exists(self._agents_result()):
                 os.remove(self._agents_result())
         finally:
@@ -2984,9 +2984,19 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
             io.failed_operation = None
             try:
                 if starting:
-                    err = startup_records(io, a, resolved, lint_since, skip_reason)
+                    io.require_delivery = True
+                    try:
+                        err = startup_records(io, a, resolved, lint_since, skip_reason)
+                        if not err and hasattr(io, "_pending_comments") and any(io._pending_comments(a.issue)):
+                            io.flush()
+                    except lead_io.TemporaryGhError as exc:
+                        raise GitHubWaiting("running", str(exc)) from exc
+                    except lead_io.GhError as exc:
+                        err = str(exc)
+                    finally:
+                        io.require_delivery = False
                     if err:
-                        if io.failed_operation and lead_io.transient(err):
+                        if io.failed_operation:
                             raise GitHubWaiting("running", err)
                         print(json.dumps({"error": err}, ensure_ascii=False))
                         return 1
