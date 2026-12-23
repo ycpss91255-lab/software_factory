@@ -39,6 +39,18 @@ class TeamSectionsTest(unittest.TestCase):
                 body = GOOD_ISSUE.replace("- [ ] demo 可用", criteria)
                 self.assert_supplement_stopped(body, r"- (?!\[)")
 
+    def test_related_line_whitelist(self):
+        cases = (
+            "- 上層 #41\n- 參考：#11\n\n或 #42", "<!--\n- 上層 #42\n- 關聯：#9\n-->",
+            "前言\n- 上層 #41", "- 上層 #41\n* 其他", "- 上層 #41\n- 其他\n  續行",
+            "- 其他 <!--\n- 上層 #41", "- 上層 #41\n- 其他 -->",
+            "- 上層 #41\n- 其他 ```", "- 其他 ~~~\n- 上層 #41",
+        )
+        for related in cases:
+            with self.subTest(related=related):
+                body = GOOD_ISSUE.replace("- 上層：#1", related)
+                self.assert_supplement_stopped(body, r"- 上層")
+
     def test_checklist_keeps_spacing_after_marker(self):
         body = GOOD_ISSUE.replace("- [ ] demo 可用", "-  匯出")
         result, drive, io = verify(body, "", branch="feat")
