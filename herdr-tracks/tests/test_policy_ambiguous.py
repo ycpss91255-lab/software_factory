@@ -117,3 +117,9 @@ class AmbiguousCommandTest(unittest.TestCase):
             "git status # $(cat <<'A'\nPAYLOAD\nA\n)",
             "git status # \"$(cat <<'A'\nPAYLOAD\nA\n)\"",
         )
+
+    def test_assignment_hint(self):
+        for prefix in ("X=$VAR", 'X=a"b"', r'X="a\b"'):
+            reason = self.check(prefix + " git status", "uncovered")
+            if reason is not None:
+                self.assertRegex(reason, "單引號|雙引號|固定文字")
