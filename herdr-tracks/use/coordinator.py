@@ -29,7 +29,8 @@ STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEE
 STUCK_APPROVAL = "疑似卡住（核准提示）"
 NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
-LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)
+QUOTA_WAIT = "等待額度"
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
@@ -217,6 +218,11 @@ class StatusTable:
             return None
         probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
         row["probe"] = probe
+        if obs.get("quota_until", 0) > now and verdict != STUCK_APPROVAL:
+            self._set(n, QUOTA_WAIT, now)
+            return None
+        if row["state"] == QUOTA_WAIT:
+            self._set(n, "進行中", now)
         if verdict is None:
             if probe.get("progress") == now and "agents" in probe and probe["agents"]:
                 row["updated"] = now

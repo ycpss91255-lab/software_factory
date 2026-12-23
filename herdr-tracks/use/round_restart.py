@@ -61,8 +61,10 @@ def read_state(box, issue):
     return data if isinstance(data, dict) else {}
 
 
-def update_state(box, issue, **changes):
+def update_state(box, issue, *, remove=(), **changes):
     st = read_state(box, issue)
+    for key in remove:
+        st.pop(key, None)
     st.update(changes)
     os.makedirs(box, exist_ok=True)
     tmp = state_path(box, issue) + ".tmp"
