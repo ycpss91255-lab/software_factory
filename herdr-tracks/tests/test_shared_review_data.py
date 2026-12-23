@@ -154,6 +154,34 @@ class SharedReviewTest(unittest.TestCase):
                     self.assertTrue(result.get("blocker"))
                     self.assertEqual(self.tasks(), [])
 
+    def test_resume_after_runner_timeout_only_retries_unfinished_file(self):
+        first, last = "tests/test_a.py", "tests/test_b.py"
+        calls = self.related_files([first, last])
+        config = self.s.r.config
+        connected = self.s.r.sh
+        offline = True
+
+        def run(argv, **kw):
+            result = connected(argv, **kw)
+            if offline and argv[0] == "remote-test" and argv[-1] == last:
+                raise subprocess.TimeoutExpired(argv, 1800)
+            return result
+
+        self.s.r.sh = run
+        result = self.verify_with_restarts()
+        self.assertTrue(result.get("blocker"), result)
+        self.assertEqual(self.tasks(), [])
+        self.assertEqual([c[-1] for c in calls], [first, last, last])
+        offline = False
+        self.restart()
+        self.s.r.config = config
+        result = self.verify_with_restarts()
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual([c[-1] for c in calls], [first, last, last, last])
+        self.assertEqual(self.events.count("replay"), 1)
+        checks = json.loads(self.packet().read_text())["checks"]
+        self.assertCountEqual([c["command"][-1] for c in checks if c["kind"] == "related"], [first, last])
+
     def test_configured_runner_replaces_local_discovery(self):
         names = ["tests/test_a.py", "tests/test_b.py"]
         calls = self.related_files(names)
