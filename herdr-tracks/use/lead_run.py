@@ -1538,6 +1538,23 @@ class Runner:
 {text}"""
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
 
+    @staticmethod
+    def _parent_supplement(text):
+        span = body_lint._sections(text, ("相關",)).get("相關")
+        if not span:
+            return None
+        related = text[span[1]:span[2]].strip("\r\n")
+        if related.count("上層") != 1:
+            return None
+        parent = re.compile(r"- 上層 ?(#[0-9]+)(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?")
+        for start, end, line, code in body_lint.markdown_blocks(related):
+            if code or related.startswith((" ", "\t"), end):
+                continue
+            match = parent.fullmatch(line.rstrip("\r\n"))
+            if match:
+                return "## 相關\n" + related[:start] + "- 上層：" + related[start + match.start(1):]
+        return None
+
     def _complete_sections(self, issue, text, research):
         kind = "bug" if self.branch.startswith("fix/") else "feature"
         labels = ["research"] if research else []
@@ -1562,28 +1579,13 @@ class Runner:
                 if not code and (marker := re.match(r"[-*+][ \t]+(?=\S)", line)):
                     checklist = checklist[:start] + "- [ ] " + checklist[start + marker.end():]
             sections.append(f"## 驗收標準\n{checklist}")
-        if any("相關" in e for e in problems):
-            parent_label = re.compile(r"上層[ \t]*[：:]?[ \t]*#\d+")
-            parents = set()
-            for _, _, line, code in body_lint.markdown_blocks(text):
-                if code:
-                    continue
-                for field in re.split(r"[｜|]\s*(?=\w+\s*[：:])", line):
-                    match = parent_label.search(field)
-                    if match:
-                        parents.update(re.findall(r"#\d+", field[match.start():]))
-            if len(parents) > 1:
-                return self._stop("上層候選不唯一：" + "、".join(sorted(parents)), "coordinator_decision")
-            if len(parents) == 1:
-                related = body_lint._section(text, "相關") or ""
-                label = "上層：" + parents.pop()
-                match = next((m for start, end, _, code in body_lint.markdown_blocks(related)
-                              if not code and (m := parent_label.search(related, start, end))), None)
-                if match:
-                    related = related[:match.start()] + label + related[match.end():]
-                else:
-                    related = f"- {label}\n{related}".strip()
-                sections.append(f"## 相關\n{related}")
+        if any(e.startswith(("相關需要", "缺少「## 相關」", "「相關」")) for e in problems):
+            supplement = self._parent_supplement(text)
+            if supplement:
+                sections.append(supplement)
+            elif self.acct.get("researcher") or body_lint._section(text, "相關") is not None:
+                return self._stop("相關段落請只列一次上層，使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，不可縮排續行。",
+                                  "coordinator_decision")
         titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
         if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
             titles.append("Test seams")
