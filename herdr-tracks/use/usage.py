@@ -1,7 +1,10 @@
 import argparse
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import json
+import mmap
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -20,9 +23,38 @@ def role_name(value):
     return name if name in ROLES else "未歸類"
 
 
-def records(path):
+CWD = re.compile(rb'"(?:c|\\u0063)(?:w|\\u0077)(?:d|\\u0064)"\s*:\s*("[^"\\\n]*(?:\\.[^"\\\n]*)*")')
+CODEX_FIELDS = (b'"cwd"', b'"total_token_usage"', b'.task.md', b'"session_meta"', b'\\u')
+CLAUDE_FIELDS = (b'"cwd"', b'"usage"', b'"custom-title"', b'"sessionId"', b'.task.md', b'\\u')
+
+
+def contains_workspace(stream, ws):
+    if not os.fstat(stream.fileno()).st_size:
+        return False
+    with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if data.find(str(ws).encode()) >= 0:
+            return True
+        for match in CWD.finditer(data):
+            raw = match[1]
+            if os.name != "nt" and b"\\" not in raw and b"/." not in raw and b"//" not in raw:
+                continue
+            try:
+                directory = json.loads(raw)
+            except ValueError:
+                continue
+            if Path(os.path.normpath(directory)).is_relative_to(ws):
+                return True
+    return False
+
+
+def records(path, ws=None, codex=False):
+    fields = CODEX_FIELDS if codex else CLAUDE_FIELDS
     with path.open("rb") as stream:
+        if ws is not None and not contains_workspace(stream, ws):
+            return
         for line in stream:
+            if ws is not None and not any(field in line for field in fields):
+                continue
             try:
                 row = json.loads(line)
             except (ValueError, UnicodeError, RecursionError):
@@ -65,12 +97,13 @@ def counts(data, codex):
     return (inputs - reads if codex else inputs + writes, reads, outputs)
 
 
-def session(path, ws, kind, assignments, since, until, seen):
+def read_session(path, ws, kind):
     codex = kind == "codex"
     sid = cwd = inferred = named = None
+    first_workspace_cwd = None
     previous = (0, 0, 0)
     calls = []
-    for row in records(path):
+    for row in records(path, ws, codex):
         event = row.get("type")
         if not codex and event == "custom-title":
             title = row.get("customTitle")
@@ -81,18 +114,19 @@ def session(path, ws, kind, assignments, since, until, seen):
                     named = task(title + ".task.md")
         payload = obj(row.get("payload"))
         message = obj(row.get("message"))
+        meta = payload if codex else row
         if not sid:
             if codex and event != "session_meta":
                 continue
-            meta = payload if codex else row
             ident = meta.get("id" if codex else "sessionId")
-            directory = meta.get("cwd")
-            if not isinstance(ident, str) or not ident or not isinstance(directory, str):
+            if not isinstance(ident, str) or not ident:
                 continue
-            cwd = Path(os.path.normpath(directory))
-            if not cwd.is_relative_to(ws):
-                return
             sid = (kind, ident)
+        directory = meta.get("cwd")
+        if isinstance(directory, str) and directory:
+            cwd = Path(os.path.normpath(directory))
+            if first_workspace_cwd is None and cwd.is_relative_to(ws):
+                first_workspace_cwd = cwd
         if codex:
             if (not inferred and event == "response_item" and payload.get("type") == "message"
                     and payload.get("role") == "user"):
@@ -129,20 +163,31 @@ def session(path, ws, kind, assignments, since, until, seen):
                 continue
             key = (kind, mid)
             delta = value
-        if key in seen:
+        if cwd is None or not cwd.is_relative_to(ws):
             continue
-        seen.add(key)
-        if (since is None or when >= since) and (until is None or when < until):
-            calls.append((sid, when, *delta))
+        calls.append((key, when, delta))
     if not calls:
         return
     if named == (None, "coordinator"):
         inferred = named
-    inferred = assignments.get(sid) or inferred or named
-    parts = cwd.relative_to(ws).parts
+    inferred = inferred or named
+    parts = first_workspace_cwd.relative_to(ws).parts
     if not inferred and len(parts) >= 2 and parts[0] == "worktree" and parts[1].isdecimal():
         inferred = (int(parts[1]), "未歸類")
-    return inferred or (None, "未歸類"), calls
+    return sid, inferred or (None, "未歸類"), calls
+
+
+def sessions(files, ws):
+    if len(files) < 2 or sum(size for path, kind, size in files) < 256 * 1024 ** 2:
+        for path, kind, size in files:
+            yield read_session(path, ws, kind)
+        return
+    with ProcessPoolExecutor(max_workers=min(8, os.cpu_count() or 1),
+                             mp_context=multiprocessing.get_context("spawn")) as pool:
+        pending = {path: pool.submit(read_session, path, ws, kind)
+                   for path, kind, size in sorted(files, key=lambda item: -item[2])}
+        for path, kind, size in files:
+            yield pending.pop(path).result()
 
 
 def summarize(calls):
@@ -182,19 +227,29 @@ def report(ws, issue, since=None, until=None):
              "codex": Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "sessions"}
     seen = set()
     coordinator = []
+    files = []
     for kind, root in roots.items():
         if not root.exists():
             continue
         if not root.is_dir():
             raise NotADirectoryError
         for path in root.rglob("*.jsonl"):
-            result = session(path, ws, kind, assignments, since, until, seen)
-            if result:
-                (number, role), calls = result
-                if role == "coordinator":
-                    coordinator.extend(calls)
-                else:
-                    groups[number, role].extend(calls)
+            stat = path.stat()
+            if since is not None and stat.st_mtime < since.timestamp():
+                continue
+            files.append((path, kind, stat.st_size))
+    for result in sessions(files, ws):
+        if not result:
+            continue
+        sid, inferred, calls = result
+        number, role = assignments.get(sid) or inferred
+        for key, when, delta in calls:
+            if key in seen:
+                continue
+            seen.add(key)
+            if (since is None or when >= since) and (until is None or when < until):
+                target = coordinator if role == "coordinator" else groups[number, role]
+                target.append((sid, when, *delta))
     common = dict(coordinator=summarize(coordinator),
                   unassigned=summarize(groups.get((None, "未歸類"), [])))
     if issue is None:

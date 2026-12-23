@@ -610,6 +610,10 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
             ident = " " + " ".join(f"{k}={shlex.quote(v)}" for k, v in zip(keys, vals))
     if remote:
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
+        for key in ("AGENT_NAME", "WS"):
+            value = (policy_env or {}).get(key)
+            if value:
+                iss += f"$env:HERDR_TRACKS_{key}='" + value.replace("'", "''") + "'; "
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
@@ -889,6 +893,7 @@ def ensure_agent(a):
                       "REPO": _opt(a, "repo"),
                       "WORKTREE": _opt(a, "worktree") or (a.cwd if role in ("builder", "test_writer") else None),
                       "POLICY": _opt(a, "policy")}
+    policy_env.update(AGENT_NAME=a.name, WS=_opt(a, "ws"))
     if not MACHINE and _opt(a, "config"):
         policy_env["CONFIG"] = os.path.abspath(a.config)
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,

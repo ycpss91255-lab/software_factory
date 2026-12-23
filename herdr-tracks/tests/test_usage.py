@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -42,16 +43,136 @@ class UsageTest(unittest.TestCase):
         (folder / f"{sid}.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
         (folder / "empty.jsonl").touch()
 
-    def report(self, *args):
+    def report(self, *args, timeout=15):
         script = Path(__file__).resolve().parents[1] / "use/usage.py"
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
                    CODEX_HOME=str(self.home / ".codex"), CLAUDE_CONFIG_DIR=str(self.home / ".claude"))
         proc = subprocess.run([sys.executable, "-I", str(script), "--ws", str(self.ws), "--json", *args],
-                              env=env, capture_output=True, text=True, timeout=15)
+                              env=env, capture_output=True, text=True, timeout=timeout)
         self.assertEqual(proc.returncode, 0, proc.stderr.replace(str(script), "usage.py"))
         for value in (str(self.home), "private-account", "private-dialog", "fake-secret"):
             self.assertNotIn(value, proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
+
+    def test_large_unrelated_session_skips_per_line_parsing(self):
+        self.claude("inside", issue=913)
+        expected = self.report("--issue", "913", timeout=3)
+        self.assertEqual(expected["roles"]["builder"]["calls"], 1)
+        self.assertEqual(expected["total"]["tokens"], 24)
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        block = b'{"type":"assistant","sessionId":"outside","cwd":"/other","message":{"usage":{}}}\n' * 1000
+        with (folder / "outside.jsonl").open("wb") as stream:
+            for _ in range(1000):
+                stream.write(block)
+        try:
+            data = self.report("--issue", "913", timeout=3)
+        except subprocess.TimeoutExpired:
+            self.fail("加入一百萬行工作區外紀錄後，CLI 未在 3 秒內回傳彙整表")
+        self.assertEqual(data, expected)
+
+    def test_since_skips_large_session_last_modified_earlier(self):
+        self.claude("inside", issue=913)
+        window = ("--issue", "913", "--since", "2026-12-21T00:00:00Z")
+        expected = self.report(*window, timeout=3)
+        self.assertEqual(expected["roles"]["builder"]["calls"], 1)
+        self.assertEqual(expected["total"]["tokens"], 24)
+        folder = self.home / ".claude/projects/old"
+        folder.mkdir(parents=True)
+        row = dict(type="assistant", sessionId="old", cwd=str(self.ws), timestamp="2026-12-19T01:00:00Z",
+                   message=dict(id="old", usage=dict(input_tokens=10, output_tokens=1)))
+        block = (json.dumps(row) + "\n").encode() * 1000
+        path = folder / "old.jsonl"
+        with path.open("wb") as stream:
+            for _ in range(1000):
+                stream.write(block)
+        modified = datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp()
+        os.utime(path, (modified, modified))
+        try:
+            data = self.report(*window, timeout=3)
+        except subprocess.TimeoutExpired:
+            self.fail("加入最後修改時間早於 --since 的一百萬行紀錄後，CLI 未在 3 秒內回傳彙整表")
+        self.assertEqual(data, expected)
+
+    def test_escaped_workspace_path_is_counted(self):
+        self.ws = self.home / "工作區"
+        (self.ws / ".box").mkdir(parents=True)
+        folder = self.home / ".claude/projects/escaped"
+        folder.mkdir(parents=True)
+        for sid, size, ascii_only, slash in (("slash", 10, False, "\\/"), ("unicode", 30, True, "/")):
+            row = dict(type="assistant", sessionId=sid, cwd=str(self.ws / "worktree/913/demo"),
+                       timestamp="2026-12-22T01:00:00Z",
+                       message=dict(id=sid, usage=dict(input_tokens=size, output_tokens=1)))
+            text = json.dumps(row, ensure_ascii=ascii_only).replace("/", slash)
+            self.assertNotIn(str(self.ws), text)
+            (folder / f"{sid}.jsonl").write_text(text + "\n", encoding="utf-8")
+        total = self.report("--issue", "913")["total"]
+        self.assertEqual((total.get("sessions"), total.get("calls"), total.get("tokens")), (2, 2, 42))
+
+    def test_coordinator_counts_only_calls_inside_workspace(self):
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        rows = [dict(type="custom-title", customTitle="sf-coordinator", sessionId="moving")]
+        for i, cwd in enumerate((self.home, self.ws, None, self.home, None)):
+            row = dict(type="assistant", sessionId="moving", timestamp=f"2026-12-22T01:00:0{i}Z",
+                       message=dict(id=f"m{i}", usage=dict(input_tokens=10*i, output_tokens=1)))
+            if cwd is not None:
+                row["cwd"] = str(cwd)
+            rows.append(row)
+        rows.insert(3, rows[2])
+        (folder / "moving.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        coordinator = data["coordinator"]
+        self.assertEqual((coordinator.get("calls"), coordinator.get("tokens")), (2, 32))
+        self.assertEqual(data["total"], {"status": "沒有資料"})
+        self.assertEqual(data["unassigned"], {"status": "沒有資料"})
+
+    def test_codex_outside_calls_advance_baseline(self):
+        folder = self.home / ".codex/sessions/2026/12/22"
+        folder.mkdir(parents=True)
+        rows = [dict(type="session_meta", payload=dict(id="round", cwd=str(self.ws))),
+                codex_message("2026-12-22T00:00:00Z", 1, f"{self.ws}/.box/sf-i913-tester.task.md")]
+        for n, cwd in ((1, self.ws), (4, self.home), (6, self.ws)):
+            rows.append(dict(type="turn_context", payload=dict(cwd=str(cwd))))
+            total = dict(input_tokens=20*n, cached_input_tokens=5*n, output_tokens=3*n, total_tokens=23*n)
+            rows.append(dict(type="event_msg", timestamp=f"2026-12-22T01:00:0{n}Z",
+                             payload=dict(type="token_count", info=dict(total_token_usage=total))))
+        (folder / "rollout-round.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        row = data["roles"]["tester"]
+        self.assertEqual((row["calls"], row["uncached_input"], row["cached_input"], row["output"]),
+                         (2, 45, 15, 9))
+        self.assertEqual(data["total"]["tokens"], 69)
+
+    def test_codex_started_outside_counts_after_entering_workspace(self):
+        folder = self.home / ".codex/sessions/2026/12/22"
+        folder.mkdir(parents=True)
+        rows = [dict(type="session_meta", payload=dict(id="entering", cwd=str(self.home))),
+                codex_message("2026-12-22T00:00:00Z", 1, f"{self.ws}/.box/sf-i913-tester.task.md")]
+        for n in (3, 7):
+            total = dict(input_tokens=20*n, cached_input_tokens=5*n, output_tokens=3*n, total_tokens=23*n)
+            rows.append(dict(type="event_msg", timestamp=f"2026-12-22T01:00:0{n}Z",
+                             payload=dict(type="token_count", info=dict(total_token_usage=total))))
+        rows.insert(3, dict(type="turn_context", payload=dict(cwd=str(self.ws))))
+        (folder / "rollout-entering.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        row = data["roles"].get("tester", {})
+        self.assertEqual((row.get("calls"), row.get("uncached_input"), row.get("cached_input"), row.get("output")),
+                         (1, 60, 20, 12))
+        self.assertEqual(data["total"]["tokens"], 92)
+
+    def test_session_entering_worktree_is_charged_to_its_issue(self):
+        folder = self.home / ".claude/projects/other"
+        folder.mkdir(parents=True)
+        rows = [dict(type="assistant", sessionId="visitor", cwd=str(cwd), timestamp=f"2026-12-22T01:00:0{i}Z",
+                     message=dict(id=f"v{i}", usage=dict(input_tokens=size, output_tokens=1)))
+                for i, (cwd, size) in enumerate(((self.home, 100), (self.ws / "worktree/913/demo", 20),
+                                                 (self.home, 400)))]
+        (folder / "visitor.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        data = self.report("--issue", "913")
+        row = data["roles"].get("未歸類", {})
+        self.assertEqual((row.get("calls"), row.get("tokens")), (1, 21))
+        self.assertEqual(data["unassigned"], {"status": "沒有資料"})
 
     def test_issue_rollup(self):
         self.claude("first")
