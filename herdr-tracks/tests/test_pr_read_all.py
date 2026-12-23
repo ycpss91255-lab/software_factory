@@ -102,3 +102,46 @@ class CompletePull(unittest.TestCase):
         pr.rows["files"][-1]["path"] = "uncovered.py"
         result = pr.gate("commit_chain")
         self.assertEqual(result["status"], "fail", result)
+
+
+class IncompletePull(unittest.TestCase):
+    def stopped(self, pr):
+        runner, _, _ = fixture.make(_paths.tmpdir(), drive=fixture.VerifyTest().happy_drive())
+        runner.snapshot = lambda number: lead_run.fetch_snapshot(pr, "o/r", number)
+        result = runner.verify(7)
+        self.assertEqual(result.get("reason"), "unrecoverable", result)
+        self.assertNotIn("gates_ok", result)
+        return result["blocker"]
+
+    def test_missing_rows(self):
+        for key in ("commits", "files", "comments", "reviews"):
+            with self.subTest(collection=key):
+                pr = Pull()
+                if key in ("comments", "reviews"):
+                    pr.rows[key] = [dict(body="紀錄", author=dict(login="rev")) for _ in range(100)]
+                pr.totals[key] = len(pr.rows[key]) + 8
+                self.assertRegex(self.stopped(pr), r"(?<!\d)8(?!\d)")
+
+    def test_commit_limit(self):
+        pr = Pull(250)
+        pr.totals["commits"] = 267
+        pr.head = "b" * 40
+        self.assertRegex(self.stopped(pr), r"(?<!\d)17(?!\d)")
+
+    def test_partial_violation_is_not_a_gate_verdict(self):
+        pr = Pull()
+        pr.messages[pr.ids[0]] = "Merge invalid"
+        pr.totals["files"] += 9
+        self.assertRegex(self.stopped(pr), r"(?<!\d)9(?!\d)")
+
+    def test_changed_head_with_equal_counts(self):
+        pr = Pull()
+        pr.head = "b" * 40
+        self.assertRegex(self.stopped(pr), r"(?i)head|末筆|最後|版本")
+
+    def test_page_failure(self):
+        for key in ("commits", "files"):
+            with self.subTest(collection=key):
+                pr = Pull()
+                pr.broken = key
+                self.assertRegex(self.stopped(pr), "422|page 2|分頁")
