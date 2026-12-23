@@ -1152,17 +1152,14 @@ class Runner:
         except team_layout.TeamLayoutError as e:
             print(f"警告：收掉已完成的寫測試 tester 失敗：{e}", file=sys.stderr)
 
-    def finish_reviewers(self):
-        _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
-        agents = (rec or {}).get("agents")
-        axes = [a for a in (agents if isinstance(agents, dict) else {}) if a in round_restart.AXES + (round_restart.FINAL,)]
+    def finish_reviewers(self, axes):
         if not axes:
             return
         try:
             team_layout.mark_finished(f"i{self.n}", self.box, [round_restart.layout_role(a) for a in axes],
                                       workspace=self.workspace, run=self.herdr_run)
         except team_layout.TeamLayoutError as e:
-            print(f"警告：把上一輪 review 的位置標為已完成失敗：{e}", file=sys.stderr)
+            print(f"警告：把審查位置標為已完成失敗：{e}", file=sys.stderr)
 
     def _writer_backup(self, cycle, restore=False):
         state = round_restart.read_state(self.box, self.n)
@@ -1264,7 +1261,9 @@ class Runner:
         if self._merge_blocks_writer() or not self._writer_backup(cycle):
             return
         self.retire_writers(cycle - 1)
-        self.finish_reviewers()
+        _, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
+        if (rec or {}).get("verdict") and isinstance(rec.get("agents"), dict):
+            self.finish_reviewers([a for a in rec["agents"] if a in round_restart.AXES + (round_restart.FINAL,)])
         prev = None
         for st in self.writer_steps(cycle):
             if self._merge_blocks_writer():
@@ -1418,7 +1417,7 @@ class Runner:
             checks = report["checks"]
             if set(checks) != set(rule["checks"]):
                 return False
-            lines = [f"決定：{category} 檢查通過，續派 builder。"]
+            lines = [f"結論：{category} 檢查通過，續派 builder。", f"依據：{self.issue_link()}"]
             for key in rule["checks"]:
                 item = checks[key]
                 if item["passed"] is not True or not all(
@@ -1428,7 +1427,7 @@ class Runner:
                 lines.append(f"- {key}：`{item['command']}` → {item['result']}")
             body = "\n".join(lines)
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-            return bool(self.io.comment(self.n, f"{body}\n\n[decision:lead-{digest}]"))
+            return bool(lead_io.send_generated(self.io, self.n, f"{body}\n\n[decision:lead-{digest}]"))
         except Exception:  # noqa: BLE001
             return False
 
@@ -1706,12 +1705,15 @@ class Runner:
         except RestartFailed as e:
             return self._stop(f"每輪重啟失敗：{e}", "coordinator_decision")
 
-    def _poll_steps(self, steps, tasks, done, poll_s):
+    def _poll_steps(self, steps, tasks, done, poll_s, rnd):
         blocked = {}
         for s in steps:
             try:
                 done[s["name"]] = self._step(s["name"], s["kind"], s["gh_user"], s["role"], tasks[s["name"]], FIND_SCHEMA,
                                              poll_s=poll_s)
+                if round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"],
+                                               self.herdr_run, workspace=self.workspace):
+                    self.finish_reviewers([s["axis"]])
             except Waiting as w:
                 if w.reason != "running":
                     blocked[s["name"]] = w
@@ -1721,11 +1723,8 @@ class Runner:
 
     def _collect_round(self, steps, tasks, rnd):
         done, pending, left = {}, list(steps), ROUND_POLL_S
-        blocked = self._poll_steps(pending, tasks, done, 0)
+        blocked = self._poll_steps(pending, tasks, done, 0, rnd)
         while not blocked:
-            for s in [s for s in pending if s["name"] in done]:
-                round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, s["axis"], s["name"], self.herdr_run,
-                                            workspace=self.workspace)
             pending = [s for s in pending if s["name"] not in done]
             if not pending:
                 return [done[s["name"]] for s in steps]
@@ -1733,10 +1732,10 @@ class Runner:
             if left < max(1, poll_s * len(pending)):
                 raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
             left -= poll_s * len(pending)
-            blocked = self._poll_steps(pending, tasks, done, poll_s)
+            blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
             if blocked:
                 others = [s for s in pending if s["name"] not in done and s["name"] not in blocked]
-                blocked.update(self._poll_steps(others, tasks, done, 0))
+                blocked.update(self._poll_steps(others, tasks, done, 0, rnd))
         blocked = [blocked[s["name"]] for s in pending if s["name"] in blocked]
         cmds = [c for w in blocked for c in w.approve_cmds]
         raise Waiting("blocked", "\n\n".join(w.detail for w in blocked), cmds[0] if cmds else None, approve_cmds=cmds)
@@ -1787,10 +1786,12 @@ class Runner:
                 break
             stage = "suite_review" if followup == "review" else "suite_followup"
             round_restart.record_stage(self.box, self.n, rnd, stage, followup)
-        round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
+        agent = round_restart.confirm_fresh(self.n, f"i{self.n}", self.box, rnd, round_restart.FINAL, step["name"], self.herdr_run,
                                     workspace=self.workspace)
         round_restart.confirm_distinct(self.box, self.n, rnd, round_restart.FINAL, round_restart.AXES)
         round_restart.record_stage(self.box, self.n, rnd, "final", r["verdict"])
+        if agent:
+            self.finish_reviewers([round_restart.FINAL])
         if head and not self.R.get("full_suite_ci_check"):
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", row.get("state") or "missing")
         if r["verdict"] == "pass":
@@ -2005,6 +2006,23 @@ class Runner:
             round_restart.mark_fix(self.box, self.n, rnd, feedback, done=True)
             self.ctx.setdefault("refixed", set()).add(rnd)
 
+    def issue_link(self):
+        return f"https://github.com/{self.repo}/issues/{self.n}"
+
+    def send_handoff(self, body, summary):
+        source = self.issue_link()
+        cited = re.compile(re.escape(source) + r"(?!\d)")
+        block = handoff.parse(body)
+        prose = body.rpartition("```json")[0].rstrip() if block else body
+        if not cited.search(prose):
+            prose = f"{prose}\n\n依據：{source}"
+        if not block:
+            if not prose.startswith("結論："):
+                prose = f"結論：{prose}"
+            return lead_io.send_generated(self.io, self.n, prose, "handoff")
+        block["blockers"] = [item if cited.search(item) else f"{item}（{source}）" for item in block["blockers"]]
+        return lead.post_handoff(self.io, self.n, prose, block, source, summary)
+
     def reuse_round(self, rnd, binding=None, pid=None, snap=None):
         state = round_restart.read_state(self.box, self.n)
         cur = round_restart.round_record(state, rnd)
@@ -2042,8 +2060,8 @@ class Runner:
                                      decision=self.ctx.get("decision"))
         self.ctx["verdict_round"] = rnd
         try:
-            self.io.comment(self.n, round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"],
-                                                                head=self.ctx.get("head") or ""))
+            body = round_restart.reuse_comment(self.n, rnd, prev, pid, v, self.ctx["pr"], head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"第 {rnd} 輪沿用第 {prev} 輪的審查結果")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
         return self._reused_result(v, binding)
@@ -2134,7 +2152,8 @@ class Runner:
         if info["resumed"] or floor >= rnd:
             return rnd, steps
         try:
-            self.io.comment(self.n, round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or ""))
+            body = round_restart.round_comment(self.n, rnd, names, info["retired"], pr, head=self.ctx.get("head") or "")
+            self.send_handoff(body, f"已啟動第 {rnd} 輪審查")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的識別留言失敗：{type(e).__name__}", file=sys.stderr)
         return rnd, steps
@@ -2340,7 +2359,7 @@ class Runner:
             rc, msg = self._run_cleanup("rest" if self.agents_closed else "all", comment_out=out)
             text = open(out, encoding="utf-8").read() if os.path.getsize(out) else ""
             if text:
-                self.io.comment(issue, herdr_drive.redact(text))
+                self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
             if os.path.exists(self._agents_result()):
@@ -2349,7 +2368,15 @@ class Runner:
             if os.path.exists(out):
                 os.remove(out)
 
+    def set_quota_until(self, until):
+        if until is None:
+            round_restart.update_state(self.box, self.n, remove=("quota_until",))
+        else:
+            round_restart.update_state(self.box, self.n, quota_until=until)
+
     def bind(self, io):
+        io.set_quota_until = self.set_quota_until
+        io.account_roles = {user: role for role, user in self.acct.items()}
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
@@ -2413,7 +2440,8 @@ def apply_decision(io, issue, text, by="coordinator"):
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
             return None
-        io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
+        body = decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d"), io.issue_url(issue))
+        lead_io.send_generated(io, issue, body)
     except (lead_io.GhError, ValueError) as e:
         return str(e)
     return None

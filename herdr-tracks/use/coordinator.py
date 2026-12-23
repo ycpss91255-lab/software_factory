@@ -29,7 +29,8 @@ STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEE
 STUCK_APPROVAL = "疑似卡住（核准提示）"
 NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
-LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)
+QUOTA_WAIT = "等待額度"
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
@@ -79,7 +80,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                                                          close=bool(got.get("created"))),
                                  inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
+                         f"留言請遵循 references/writing.md。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {lead_name(n, box)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
@@ -216,6 +218,11 @@ class StatusTable:
             return None
         probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
         row["probe"] = probe
+        if obs.get("quota_until", 0) > now and verdict != STUCK_APPROVAL:
+            self._set(n, QUOTA_WAIT, now)
+            return None
+        if row["state"] == QUOTA_WAIT:
+            self._set(n, "進行中", now)
         if verdict is None:
             if probe.get("progress") == now and "agents" in probe and probe["agents"]:
                 row["updated"] = now
@@ -408,18 +415,23 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
 
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
+    import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+    if not re.search(r"https://[\w.-]+", basis):
+        cited = evidence.ISSUE.search(basis)
+        repo = re.search(r"([\w.-]+/[\w.-]+)$", basis[:cited.start()], re.ASCII) if cited else None
+        link = (f"https://github.com/{repo[1]}/issues/{cited[0][1:]}" if repo
+                else io.issue_url(int(cited[0][1:]) if cited else n))
+        basis = f"{basis} {link}"
     body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
                                       acceptance=acceptance)
-    if target == "pr":
-        return io.pr_comment(n, body)
-    if target != "issue":
+    if target not in ("issue", "pr"):
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
-    return io.comment(n, body)
+    return lead_io.send_generated(io, n, body, pr=target == "pr")
 
 
 BLOCKED_EXIT = 5
