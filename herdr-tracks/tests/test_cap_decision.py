@@ -45,6 +45,9 @@ class CapIO(RecordsIO):
     def labels(self, issue):
         return list(self.held)
 
+    def has_label(self, issue, label):
+        return label in self.held
+
     def add_label(self, issue, label):
         self.held.add(label)
 
