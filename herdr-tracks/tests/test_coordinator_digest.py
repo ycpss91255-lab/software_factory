@@ -155,13 +155,7 @@ class Digest(unittest.TestCase):
         data = self.brief(True)
         self.assertIn(PRIOR, str(data["decisions"]))
 
-    def test_brief_reads_issue_from_forge(self):
-        block = {"phase": "report", "role": "supervisor", "issue": 7, "pr": None, "head_sha": "",
-                 "status": "blocked", "decisions": [], "blockers": [f"{QUESTION} {ROOT}（{RELATED}）"],
-                 "next": "等待 coordinator 依 contract 決定", "task_hash": "esc-123456789abc"}
-        body = (f"結論：等待 coordinator 依 contract 決定（{URL}）\n\n決策請求（2026-12-23）\n\n問題：{QUESTION}\n\n"
-                f"## Root cause\n本輪回報的原因與依據：\n- {ROOT}（{RELATED}）\n\n"
-                f"```json\n{json.dumps(block, ensure_ascii=False)}\n```\n")
+    def serve(self, body):
         remote = self.root / "remote.json"
         remote.write_text(json.dumps({
             "issue": {"number": 7, "title": "補測", "state": "OPEN", "url": URL, "body": "需求",
@@ -177,6 +171,15 @@ class Digest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.invoke = lambda cmd: coordinator.main([cmd, "--issue", "7", "--state", self.state], run=self.run_command)
+
+    def test_brief_reads_issue_from_forge(self):
+        block = {"phase": "report", "role": "supervisor", "issue": 7, "pr": None, "head_sha": "",
+                 "status": "blocked", "decisions": [], "blockers": [f"{QUESTION} {ROOT}（{RELATED}）"],
+                 "next": "等待 coordinator 依 contract 決定", "task_hash": "esc-123456789abc"}
+        body = (f"結論：等待 coordinator 依 contract 決定（{URL}）\n\n決策請求（2026-12-23）\n\n問題：{QUESTION}\n\n"
+                f"## Root cause\n本輪回報的原因與依據：\n- {ROOT}（{RELATED}）\n\n"
+                f"```json\n{json.dumps(block, ensure_ascii=False)}\n```\n")
+        self.serve(body)
         data = self.brief(False)
         for field, expected in (("issue", 7), ("title", "補測"), ("pr", 12), ("head_sha", "a" * 40)):
             self.assertEqual(data[field], expected)
