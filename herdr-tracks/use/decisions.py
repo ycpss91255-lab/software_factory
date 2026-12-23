@@ -106,6 +106,14 @@ def decision_comment(by, kind, basis, text, date, reason="", acceptance=""):
     return "\n".join(lines) + "\n"
 
 
+def return_target(pr):
+    if not pr or pr.get("state") != "OPEN":
+        return "尚無開啟的 PR"
+    if not pr.get("headRefOid"):
+        raise ValueError("記錄退回決定時無法確認 PR head")
+    return f"PR #{pr['number']} @ {pr['headRefOid']}"
+
+
 def coordinator_comment(kind, basis, text, date, reason=""):
     return decision_comment("coordinator", kind, basis, text, date, reason)
 

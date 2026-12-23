@@ -1474,6 +1474,25 @@ class Runner:
                 cap = {"pr": self.ctx["pr"], "decision": round_restart.decision_key(self.owner_decisions())}
             round_restart.update_state(self.box, self.n, cap={**cap, "feedback": feedback, "sync": sync})
 
+    def remember_return(self, found, mark=None):
+        key = round_restart.decision_key(found)
+        if not key:
+            return
+        latest = next(body for _, did, body in reversed(found)
+                      if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES))
+        if "類型：return" not in latest.splitlines() or "\n退回對象：" in latest:
+            return
+        if mark and mark not in latest:
+            return
+        state = round_restart.read_state(self.box, self.n)
+        if state.get("cap"):
+            return
+        saved = state.get("return_target")
+        if not saved or saved["decision"] != key:
+            pr = self.io.pr_state(self.n) if mark else None
+            target = {"decision": key, "target": decisions.return_target(pr)}
+            round_restart.update_state(self.box, self.n, return_target=target)
+
     def resume_cap(self, state, pr):
         cap = state.get("cap")
         found = self.owner_decisions()
@@ -1503,6 +1522,13 @@ class Runner:
             head = pr.get("headRefOid")
             if not head:
                 self._hold("修正前無法確認 PR head", "coordinator_decision")
+                return
+            target = next((line.removeprefix("退回對象：") for line in latest.splitlines()
+                           if line.startswith("退回對象：")), None)
+            saved = state.get("return_target")
+            if not target and saved and saved["decision"] == key:
+                target = saved["target"]
+            if target and target != decisions.return_target(pr):
                 return
             cap.update(decision=key, head=head, done=False)
             changes = {"sync_rounds": 1} if cap.get("sync") else {}
@@ -2201,6 +2227,7 @@ class Runner:
         comments = self._load_ignores()
         pr = self.current_pr(comments)
         if not pr:
+            self.remember_return(self.owner_decisions())
             return {"stage": "start"}
         blocks = self._blocks(comments)
         n = pr["number"]
@@ -2319,6 +2346,7 @@ class Runner:
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
         io.record_cap = self.record_cap
+        io.remember_return = self.remember_return
         io.sync_rounds, io.sync_base = self.sync_rounds, self.sync_base
         io.begin_close, io.close_agents = self.begin_close, self.close_agents
         io.audit_section = lambda issue: approvals.audit_section(self.audit_file)
@@ -2377,6 +2405,9 @@ def apply_decision(io, issue, text, by="coordinator"):
         mark = decisions.marker(decisions.decision_id(by, text))
         records = lead_io.recorded_comments(io, issue)
         if any(r.get("author") == io.gh_user and mark in str(r.get("body") or "") for r in records):
+            if hasattr(io, "remember_return"):
+                found = decisions.trusted_decisions(records, io.decision_authors)
+                io.remember_return(found, mark)
             return None
         io.comment(issue, decisions.forwarded_comment(by, text, time.strftime("%Y-%m-%d")))
     except (lead_io.GhError, ValueError) as e:

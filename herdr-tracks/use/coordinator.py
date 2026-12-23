@@ -406,7 +406,7 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
-def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance="", return_target=None):
     import decisions
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
@@ -419,6 +419,8 @@ def decide(io, target, n, kind, basis, text, date=None, by="coordinator", accept
         return io.pr_comment(n, body)
     if target != "issue":
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
+    if kind == "return" and return_target:
+        body += f"退回對象：{return_target}\n"
     return io.comment(n, body)
 
 
@@ -785,7 +787,12 @@ def run_decide(a, io=None):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
-        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance)
+        return_target = None
+        if target == "issue" and a.kind == "return":
+            import decisions
+            return_target = decisions.return_target(io.pr_state(n))
+        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance,
+                     return_target=return_target)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"decide 失敗：{str(e)[:300]}"})
         return 1
