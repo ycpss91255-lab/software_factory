@@ -2565,14 +2565,14 @@ class Runner:
         if len(items) != len(reasons) or len(items) != len(r.get("fixes") or []):
             reasons = ["defect"] * len(items)
         else:
-            reasons = self._verified_reasons(reasons, head, row, rnd)
+            reasons = self._verified_reasons(reasons, head, row, rnd, suite_account=step["gh_user"])
         round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
         code = [item for item, reason in zip(items, reasons) if reason == "defect"]
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
                     review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
-    def _verified_reasons(self, reasons, head, row, rnd):
+    def _verified_reasons(self, reasons, head, row, rnd, suite_account=None):
         if not head or not isinstance(reasons, list) or not reasons:
             return ["defect"] * len(reasons)
         verified = {"defect"}
@@ -2589,6 +2589,8 @@ class Runner:
         if "full_suite" in reasons:
             if self.R.get("full_suite_ci_check"):
                 row = self._suite_result(head, self.R.get("full_suite_ci_account") or full_suite.CI_ACCOUNT)
+            elif not row and suite_account:
+                row = self._suite_result(head, suite_account)
             match = re.fullmatch(r"test --all \(exit (-?\d+)\) tests=\d+", row.get("description") or "")
             if row.get("state") == "failure" and match and int(match[1]) != 0:
                 verified.add("full_suite")
