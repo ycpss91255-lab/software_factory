@@ -592,7 +592,7 @@ class Runner:
     def kind_of(self, axis):
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
-        if axis == round_restart.FINAL:
+        if axis == round_restart.FINAL and (self.R.get("chain") or {}).get("final_review"):
             return self.R["chain"]["final_review"]
         if axis in ("spec", "standards") and self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
             return self.R["chain"]["code_review"]
@@ -1258,7 +1258,8 @@ class Runner:
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
         approval = self.commit_approval("test_writer", step.get("kind"))
-        task = "\n\n".join(x for x in (self._rules(step["name"]), approval, self._changed_tests(), head,
+        name = step.get("name") or "$HERDR_TRACKS_AGENT_NAME"
+        task = "\n\n".join(x for x in (self._rules(name), approval, self._changed_tests(), head,
                                        self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
