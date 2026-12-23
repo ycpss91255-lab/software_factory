@@ -345,13 +345,15 @@ def repeated_problems(state, rnd, previous_review=None):
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None, problems=(), dispatch_decision=None):
+                   decision=None, problems=(), writer_first=False, dispatch_decision=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     new = {"pr": pr, "patch_id": pid,
            "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
+    if writer_first:
+        new["verdict"]["role"] = "test_writer"
     if problems:
         new["problems"] = list(problems)
     if head:
@@ -429,11 +431,16 @@ def same_target(rec, pr, head, pid, decision=None):
             and rec.get("decision") == decision)
 
 
-def mark_fix(box, issue, rnd, feedback, done):
+def mark_fix(box, issue, rnd, feedback, done, *, writer_cycle=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     rec["fix"] = {"feedback": feedback or "", "done": bool(done)}
     rounds[str(rnd)] = rec
-    update_state(box, issue, rounds=rounds)
+    changes = {}
+    if writer_cycle is not None:
+        changes["writer_base"] = writer_cycle
+        if rec["verdict"].get("role") == "test_writer":
+            changes.update(writer_cycle=writer_cycle + 1, writer_feedback=feedback)
+    update_state(box, issue, rounds=rounds, **changes)
     return rec
