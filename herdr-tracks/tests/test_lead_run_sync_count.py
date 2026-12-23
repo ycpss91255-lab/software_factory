@@ -1,6 +1,7 @@
 import unittest
 
 import _paths  # noqa: F401
+import decisions
 import lead
 import lead_io
 import lead_run
@@ -64,3 +65,16 @@ class SyncCountTest(unittest.TestCase):
             self.assertIn("origin/agent", task)
         self.assertIn("base", report)
         self.assertRegex(report, r"3\s*次")
+
+    def test_return_after_sync_limit_dispatches_builder_before_review(self):
+        first = self.run_lead()
+        self.assertEqual(names(first).count(BUILDER), 4)
+        self.assertIn("base", self.io.records[-1]["body"])
+        decision = "請再次合併目標分支，更新提交後重新驗收。"
+        self.io.comment(7, decisions.coordinator_comment("return", "#823", decision, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, decision))
+        resumed = self.run_lead()
+        order = [name for name in names(resumed) if "test-writer" not in name]
+        self.assertEqual(order[:1], [BUILDER], order)
+        self.assertIn("origin/agent", resumed.tasks[BUILDER][0])
+        self.assertTrue(any("review-spec" in name for name in order[1:]), order)
