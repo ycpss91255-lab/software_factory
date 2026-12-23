@@ -386,6 +386,28 @@ class Digest(unittest.TestCase):
         self.forge_io.add_label.assert_not_called()
         self.assertIn("coordinator", out + err + str(self.forge_io.posted))
 
+    def check_stop_is_other(self, result):
+        import lead
+        from test_lead import FakeIO as Source
+
+        source = Source([dict(result)] * 3)
+        lead.run_issue(7, source, max_failures=2)
+        self.deliver(source)
+        rc, raw, err = self.call("brief")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(raw)["cause"], "other")
+        self.prepare({"kind": "return", "items": [1]})
+        rc, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("coordinator", out + err)
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
+
+    def test_repeated_problem_stop_is_other(self):
+        self.check_stop_is_other({"blocker": "同一問題第二次審查退回，暫停自動修正。",
+                                  "reason": "coordinator_decision", "review_items": [["spec", ROOT]]})
+
     def test_resolve_report_result_is_not_an_answer(self):
         self.forge_io.records[-1]["body"] += "\n" + json.dumps(self.answer(), ensure_ascii=False)
         self.prepare("not json")
