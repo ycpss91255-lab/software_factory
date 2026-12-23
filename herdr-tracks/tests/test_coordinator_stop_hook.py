@@ -217,6 +217,19 @@ echo probe_ok=1
         self.assertTrue(out)
         self.assertEqual(json.loads(out)["decision"], "block")
 
+    def test_non_user_rows_do_not_hide_a_request(self):
+        self.empty_queue()
+        for uuid, text, fields in (
+            ("u1", "背景工作已完成", {"origin": {"kind": "task-notification"}}),
+            ("u2", "先前對話的摘要", {"isCompactSummary": True}),
+            ("u3", "[Request interrupted by user]", {}),
+        ):
+            with self.subTest(text=text):
+                ask = ("user", "我決定保留舊格式", {"uuid": uuid, "origin": {"kind": "human"}})
+                out, _ = self.discuss(ask, ("assistant", "處理中"), ("user", text, {"uuid": "n1", **fields}))
+                self.assertTrue(out, "缺少討論記錄提醒")
+                self.assertIn("決定", json.loads(out)["reason"])
+
     def test_remind_once_per_uuid(self):
         self.empty_queue()
         request = "請調整優先順序"
