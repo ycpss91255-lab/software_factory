@@ -827,8 +827,19 @@ def run_decide(a, io=None):
     return 0
 
 
+def _waiting_for_final(state):
+    pid = state.get("waiting_pid")
+    if not state.get("waiting_for_pr") or type(pid) is not int or pid <= 0:
+        return False
+    try:
+        return Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[-1][:1] not in (b"Z", b"X")
+    except OSError:
+        return False
+
+
 def watch_all(a, run, now, git, forge, readers):
     import expand
+    import round_restart
     import stuck
     sessions = {}
     try:
@@ -862,6 +873,8 @@ def watch_all(a, run, now, git, forge, readers):
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
+            elif box and _waiting_for_final(round_restart.read_state(box, n)):
+                row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                 table.check_stuck(n, obs, ts, limits)

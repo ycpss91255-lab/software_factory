@@ -15,6 +15,7 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
+import errno
 import functools
 import hashlib
 import json
@@ -23,9 +24,11 @@ from pathlib import Path
 import re
 import shlex
 import fcntl
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.parse
@@ -312,6 +315,7 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     by = {r["axis"]: r for r in results if r}
     writer_first = False
     lines, sugg, pre, problems = [], [], [], []
+    sources = {}
     for axis in ("spec", "standards"):
         if axis not in by:
             lines.append(f"缺少 {axis} 面向的 review 結果")
@@ -322,15 +326,18 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
                 lines.append(f"{axis} review 缺必填檢查項 {need}")
         for c in r.get("checks", []):
             if not c["pass"]:
+                sources[len(lines)] = f"{axis}:{c['id']}"
                 problems.append([axis, c["id"], " ".join(c["reason"].split())])
                 lines.append(f"[major] ({axis}:{c['id']}) 未通過：{c['reason']}")
             elif need_rerun and axis == "spec" and c["id"] == "evidence_verified" and rerun_gaps(c):
+                sources[len(lines)] = "spec:evidence_verified"
                 lines.append(f"[major] (spec:evidence_verified) 重跑產物不齊，不算通過：{'；'.join(rerun_gaps(c))}")
         for f in r.get("findings", []):
             kind, why = classify_finding(f, pr_shas)
             if kind == "blocking":
                 writer_first |= f.get("role") == "test_writer"
                 problems.append([f["file"].strip(), " ".join(f["issue"].split())])
+                sources[len(lines)] = f"{axis} {f['file']}"
                 lines.append(f"[{f['severity']}] {f['file']}: {f['issue']} → {f['fix']}")
             elif kind == "suggestion":
                 sugg.append(f"[{axis}] {f['file']}: {f['issue']} → {f['fix']}（降為建議：{why}）")
@@ -340,7 +347,8 @@ def review_outcome(results, pr_shas=(), need_rerun=True):
     if lines and sugg:
         fb += "\n\n建議（不擋，可選擇處理）：\n" + "\n".join(f"- {x}" for x in sugg)
     return {"ok": not lines, "feedback": fb, "suggestions": sugg, "pre_existing": pre, "problems": problems,
-            "writer_first": writer_first}
+            "writer_first": writer_first,
+            "review_items": [[sources.get(i, "review"), line] for i, line in enumerate(lines)]}
 
 
 def review_result(results, pr_shas=(), need_rerun=True):
@@ -1309,15 +1317,18 @@ class Runner:
                 "每個行為各一個紅燈 commit（test(<範圍>): red — <行為>（#n），本文寫指令、失敗輸出摘要、為何因預期原因失敗、對應 seam），"
                 "實際跑過、確認因預期行為缺失而失敗；不 push、不開 PR（builder 綠燈後推送）。\n"
                 f"提交一律：先 git add <測試檔>，訊息寫進 {msg}，再執行 {commit}"
-                "（身分固定為 test_writer 帳號的 noreply 信箱；只接受紅燈主旨與測試檔）。")
+                "（身分固定為 test_writer 帳號的 noreply 信箱，只接受測試檔，主旨用 red 或 premise）。")
         if prev:
             head += (f"\n你是全新的 agent，負責確認前一位（{prev}）的測試：逐一檢查是否只經 Test seams、預期值是否獨立、"
-                     "是否涵蓋驗收標準；不足就補寫並以紅燈 commit 提交，不修改或刪除前一位的測試。"
-                     "確認結果（通過或補了哪些）寫在交接留言。")
+                     "是否涵蓋驗收標準。涵蓋不足就補寫並以紅燈 commit 提交。")
         else:
             head += "\n依 issue 的 Test seams 寫測試。"
+        head += ("\n既有測試（含前一位的測試）有誤、重複或未經 Test seams 時，可以修改或刪除。其餘正確的測試不得改動。"
+                 "調整須另以 test(<範圍>): premise — <調整>（#n）提交，本文以「原因：」說明原因與依據。"
+                 "逐項說明刪除或改寫後由哪項測試涵蓋原行為，或說明該行為為何不屬於驗收標準。"
+                 "只有測試是否正確取決於尚未決定的需求時才上報。確認結果與調整寫在交接留言。")
         if feedback:
-            head += f"\n\n收到補測需求，請判斷並處理（同意就以新的紅燈 commit 修正，不同意就在交接留言說明理由）：\n{feedback}"
+            head += f"\n\n收到補測需求，請判斷並處理（補寫用新的紅燈 commit，調整既有測試用 premise，不同意就在交接留言說明理由）：\n{feedback}"
         if self.ctx.get("cap"):
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
@@ -1510,20 +1521,52 @@ class Runner:
     def _resolve_red(self, files):
         cycle = self.ctx.get("writer_cycle", 1)
         st = self.writer_steps(cycle)[0]
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.wt_path, stderr=subprocess.PIPE)
+
+        pending = round_restart.read_state(self.box, self.n).get("pending_red")
+        parents = ""
+        if (Path(self.wt_path) / ".git").exists():
+            try:
+                head, target = git("rev-parse", "HEAD", "MERGE_HEAD").decode().split()
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                self._hold("無法核對紅燈衝突的合併雙親。", "unrecoverable")
+                return False
+            parents = f"HEAD {head}，MERGE_HEAD {target}。"
+            if not pending or pending["parents"] != parents:
+                pending = dict(parents=parents, files=files, retry=False)
+                round_restart.update_state(self.box, self.n, pending_red=pending)
         task = (self._rules() + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
+                f"{parents}"
                 "只解開下列紅燈測試檔，保留雙方測試，不刪除或放寬斷言。用 CLI 內建編輯功能修改後只 git add 這些檔案。"
                 "不執行合併、提交或推送。完成回報 done，red_commits 填空陣列，派工程式會驗證暫存內容。"
                 "無法完成回報 blocked_real 並列原因。\n" + "\n".join(files))
-        r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
-                       self._with_handoff(task, "test", "tester", self.ctx.get("pr")),
-                       TESTW_SCHEMA, instance=st["instance"])
-        if r["status"] != "done":
-            self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
-            return False
+        while True:
+            retry = pending and pending["retry"]
+            request = task + ("\n仍有未解衝突，請重新處理一次。" if retry else "")
+            r = self._step(st["name"], st["kind"], st["gh_user"], "test_writer",
+                           self._with_handoff(request, "test", "tester", self.ctx.get("pr")),
+                           TESTW_SCHEMA, instance=st["instance"])
+            if r["status"] != "done":
+                self._hold("tester 無法解開紅燈衝突：" + ("；".join(r["blockers"]) or r["summary"]), "unrecoverable")
+                return False
+            try:
+                if not pending or not git("--literal-pathspecs", "ls-files", "-u", "-z", "--", *files):
+                    break
+            except (OSError, subprocess.CalledProcessError):
+                self._hold("無法查詢紅燈測試檔的衝突狀態。", "unrecoverable")
+                return False
+            if retry:
+                self._hold("重派 tester 後紅燈測試檔仍有未解衝突。", "unrecoverable")
+                return False
+            pending["retry"] = True
+            round_restart.update_state(self.box, self.n, pending_red=pending)
         rc, out = self.sh(shlex.split(self.merge_base_command()))
         if rc:
             self._hold("紅燈衝突交接失敗：" + out, "unrecoverable")
             return False
+        round_restart.update_state(self.box, self.n, remove=("pending_red",))
         self.retire_writers(cycle)
         return True
 
@@ -1558,13 +1601,25 @@ class Runner:
 
     def _builder(self, feedback=None):
         self.ensure_worktree()
-        saved = round_restart.read_state(self.box, self.n).get("writer_backup")
+        state = round_restart.read_state(self.box, self.n)
+        saved = state.get("writer_backup")
         if saved and (self._merge_blocks_writer() or not self._writer_backup(saved["cycle"], restore=True)):
             return
-        r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
-                       self.build_task(feedback), BUILD_SCHEMA)
-        if r["status"] == "red_conflict" and self.writes_red():
-            if not self._resolve_red(r["blockers"]):
+        pending = state.get("pending_red") if self.writes_red() else None
+        if pending:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "-q", "MERGE_HEAD"],
+                                   cwd=self.wt_path, capture_output=True)
+            if probe.returncode == 1:
+                round_restart.update_state(self.box, self.n, remove=("pending_red",))
+                pending = None
+        files = pending["files"] if pending else None
+        if files is None:
+            r = self._step(self.builder_name(), self.roles["coding"], self.acct["builder"], "coding",
+                           self.build_task(feedback), BUILD_SCHEMA)
+            if r["status"] == "red_conflict" and self.writes_red():
+                files = r["blockers"]
+        if files is not None:
+            if not self._resolve_red(files):
                 return
             resume = ("tester 已交接紅燈測試，保留暫存版本，不重新 fetch。執行 " + self.merge_base_command()
                       + "，解開其餘衝突後以同一入口提交，推送新 head 重新審查與完整測試。")
@@ -1795,6 +1850,15 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
+    def _poll_while_locked(self, operation, *args):
+        while True:
+            try:
+                return operation(*args)
+            except Waiting as wait:
+                if wait.reason != "running" or "final_lock" not in self.ctx:
+                    raise
+                time.sleep(1)
+
     def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
         name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
@@ -1908,6 +1972,48 @@ class Runner:
         return None
 
     def verify(self, issue):
+        while True:
+            try:
+                result = self._poll_while_locked(self._verify, issue)
+                if result.get("review") == "pass" and "final_lock" not in self.ctx:
+                    self._enter_final((result.get("binding") or {}).get("head_sha"))
+                return result
+            except lead_io.StaleBaseError as stale:
+                self.io.update_branch(stale, self.ctx["head"])
+
+    def _align_review_head(self, head):
+        if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
+            return None
+        git = ["git", "-C", self.wt_path, "--git-dir=.git"]
+        rc, status = self.sh(git + ["status", "--porcelain"])
+        if rc:
+            return "無法讀取工作樹狀態"
+        if status.strip():
+            return "工作樹有未提交的變更，請先確認本機內容"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc:
+            return "無法取得工作樹 HEAD"
+        if current.strip() == head:
+            return None
+        rc, branch = self.sh(git + ["branch", "--show-current"])
+        if rc or branch.strip() != self.branch:
+            return f"工作樹未切到 {self.branch}，無法快轉"
+        ref = f"refs/heads/{self.base}:refs/remotes/origin/{self.base}"
+        rc, out = self.sh(git + ["fetch", "--no-tags", "origin", head, ref])
+        if rc:
+            if lead_io.transient(lead_io.GhError(out)):
+                raise Waiting("running", f"等待重新取得 PR head {head}")
+            return f"無法從 origin 取得 PR head {head} 與目標分支 {self.base}"
+        if self.sh(git + ["merge-base", "--is-ancestor", "HEAD", head])[0]:
+            return f"工作樹與 PR head {head} 分歧或本機超前，無法快轉"
+        if self.sh(git + ["merge", "--ff-only", head])[0]:
+            return f"工作樹無法快轉至 PR head {head}"
+        rc, current = self.sh(git + ["rev-parse", "HEAD"])
+        if rc or current.strip() != head:
+            return f"快轉後工作樹與 PR head {head} 不符"
+        return None
+
+    def _verify(self, issue):
         try:
             if self.ctx["blocker"]:
                 return self._held()
@@ -1982,12 +2088,18 @@ class Runner:
                     self.ctx.pop("cap")
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
+                head = (binding or {}).get("head_sha")
+                problem = self._align_review_head(head)
+                if problem:
+                    return self._stop(problem, "coordinator_decision")
                 try:
                     snap = self.snapshot(self.ctx["pr"])
                 except (RuntimeError, ValueError) as e:
                     if lead_io.transient(e):
                         raise GitHubWaiting("running", f"等待 PR 快照：{e}") from e
                     return self._stop(f"讀取 PR #{self.ctx['pr']} 快照失敗（{type(e).__name__}）：{e}", "unrecoverable")
+                if head and snap.get("head_sha") and snap["head_sha"] != head:
+                    raise Waiting("running", "PR head 已變動，等待重新對齊工作樹")
                 gates = pr_gates.evaluate(snap, self.gate_config())
                 pending = next((g for g in gates if g.get("merge_proofs") or g.get("missing_merge_files")), None)
                 if not pending:
@@ -2053,13 +2165,14 @@ class Runner:
                 o = self._final_review(final, rnd, results, o, suite_head)
             round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx.get("patch_id"), o["ok"], o["feedback"],
                                          suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
-                                         decision=self.ctx.get("decision"), problems=o["problems"],
+                                         decision=self.ctx.get("decision"), problems=o["problems"], review_items=o["review_items"],
                                          writer_first=o.get("writer_first", False),
                                          dispatch_decision=self.ctx.get("dispatch_decision"))
             self.ctx["verdict_round"] = rnd
             previous = self.ctx.get("last_review")
             self.ctx["last_review"] = rnd
-            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous)
+            return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding, previous,
+                                        o["review_items"])
         except DriveFailed as e:
             return self._stop(f"驅動 agent 失敗：{e}", "coordinator_decision")
         except RestartFailed as e:
@@ -2094,6 +2207,9 @@ class Runner:
                 return [done[s["name"]] for s in steps]
             poll_s = ROUND_SLICE_S if len(pending) > 1 else left
             if left < max(1, poll_s * len(pending)):
+                if "final_lock" in self.ctx:
+                    left = ROUND_POLL_S
+                    continue
                 raise Waiting("running", "、".join(s["name"] for s in pending) + " 仍在工作")
             left -= poll_s * len(pending)
             blocked = self._poll_steps(pending, tasks, done, poll_s, rnd)
@@ -2126,12 +2242,75 @@ class Runner:
             lead_io.raise_converted(self.io, e, DriveFailed(f"無法讀取完整測試狀態（{type(e).__name__}）"))
         return full_suite.latest(rows, head, account) or {}
 
+    def release_final(self):
+        lock = self.ctx.pop("final_lock", None)
+        if lock:
+            lock.close()
+
+    @staticmethod
+    def _serve_final(lock, pr):
+        while lock.fileno() >= 0:
+            try:
+                conn, _ = lock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall(str(pr).encode())
+                except OSError:
+                    continue
+
+    def _acquire_final(self):
+        if "final_lock" in self.ctx:
+            return
+        key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
+        address = b"\0herdr-final-" + key.encode()
+        lock = socket.socket(socket.AF_UNIX)
+        self.ctx["final_lock"] = lock
+        waiting = None
+        try:
+            while True:
+                try:
+                    lock.bind(address)
+                    break
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(1)
+                    try:
+                        client.connect(address)
+                        owner = client.recv(32)
+                    except OSError:
+                        owner = b""
+                if owner.isdigit() and owner != waiting:
+                    waiting = owner
+                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
+                time.sleep(0.2)
+            lock.listen()
+            lock.settimeout(0.2)
+            threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
+        finally:
+            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
+
+    def _enter_final(self, head):
+        if head and hasattr(self.io, "require_current_base"):
+            self._acquire_final()
+            self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
+
     def _final_review(self, step, rnd, results, o, head):
+        self._enter_final(head)
+        problem = self._align_review_head(head)
+        if problem:
+            raise DriveFailed(problem)
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
             prompt = self.final_task(rnd, results, o, followup)
-            r = self._step(step["name"], step["kind"], step["gh_user"], step["role"], prompt, FINAL_SCHEMA)
+            r = self._poll_while_locked(self._step, step["name"], step["kind"], step["gh_user"],
+                                        step["role"], prompt, FINAL_SCHEMA)
             if self.R.get("full_suite_ci_check") or not head:
                 break
             row = self._suite_result(head, step["gh_user"])
@@ -2167,6 +2346,7 @@ class Runner:
         code = self._code_fixes(items)
         round_restart.record_stage(self.box, self.n, rnd, "code_fixes", code)
         return dict(o, ok=False, feedback=self._final_feedback(items), writer_first=r.get("role") == "test_writer",
+                    review_items=[["final", item] for item in items],
                     problems=[["最後把關", " ".join(x.split())] for x in code])
 
     @staticmethod
@@ -2182,8 +2362,8 @@ class Runner:
             why = round_restart.two_stage_problem(round_restart.read_state(self.box, self.n), (binding or {}).get("head_sha"))
             if why:
                 return why
-        return self.handoff_problem((binding or {}).get("pr") or self.ctx.get("pr"),
-                                    (binding or {}).get("head_sha") or self.ctx.get("head"))
+        return self._poll_while_locked(self.handoff_problem, (binding or {}).get("pr") or self.ctx.get("pr"),
+                                       (binding or {}).get("head_sha") or self.ctx.get("head"))
 
     def handoff_problem(self, pr, head=None):
         if not pr:
@@ -2330,8 +2510,9 @@ class Runner:
     def patch_id(self):
         if self.patch_id_fn:
             return self.patch_id_fn()
+        head = self.ctx.get("head")
         return round_restart.patch_id(self.wt_path, f"origin/{self.base}" if self.base else None,
-                                      head=self.ctx.get("head") or "HEAD")
+                                      head=head or "HEAD")
 
     def _pick_round(self, head, pid, binding=None):
         if not head:
@@ -2353,7 +2534,7 @@ class Runner:
                               f"（內容沒有改變）；第 {last} 輪的結果只對這個 head 有效，不重開審查、不再累加失敗次數",
                               "coordinator_decision")
         self.ctx["verdict_round"] = last
-        return self._reused_result(v, binding)
+        return self._reused_result(v, binding, rec.get("review_items"))
 
     def _fix_pending(self):
         last, rec = round_restart.last_round(round_restart.read_state(self.box, self.n))
@@ -2405,7 +2586,7 @@ class Runner:
         cur = round_restart.round_record(state, rnd)
         if cur.get("reused_from") is not None and isinstance(cur.get("verdict"), dict):
             self.ctx["verdict_round"] = rnd
-            return self._reused_result(cur["verdict"], binding)
+            return self._reused_result(cur["verdict"], binding, cur.get("review_items"))
         if cur.get("restarted") and set(cur.get("agents", {})) != {round_restart.FINAL}:
             return None
         found = round_restart.reusable_verdict(state, rnd, self.ctx["pr"], pid, self.ctx.get("decision"))
@@ -2413,6 +2594,7 @@ class Runner:
             return None
         prev, v = found
         source = round_restart.round_record(state, prev)
+        review_items = source.get("review_items", v.get("review_items"))
         head = self.ctx.get("head")
         if self.two_stage() and head and head != source.get("head"):
             while source.get("reused_from") is not None:
@@ -2423,6 +2605,7 @@ class Runner:
                 fixes = self._code_fixes([p[1] for p in source["problems"]])
             if fixes:
                 v = dict(v, feedback=self._final_feedback(fixes))
+                review_items = [["final", item] for item in fixes]
             elif stages.get("code_review") == "pass" and (fixes == [] or v["review"] == "pass"):
                 handoff = self._final_handoff(snap or {})
                 account = self.account_of(round_restart.FINAL)
@@ -2433,6 +2616,7 @@ class Runner:
                     return self._repeat_final(rnd, prev, v, binding)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], pid, v["review"] == "pass", v.get("feedback", ""),
                                      reused_from=prev, suggestions=v.get("suggestions") or [],
+                                     review_items=review_items,
                                      pre_existing=v.get("pre_existing") or [], head=self.ctx.get("head"),
                                      writer_first=v.get("role") == "test_writer",
                                      decision=self.ctx.get("decision"), dispatch_decision=self.ctx.get("dispatch_decision"))
@@ -2442,7 +2626,7 @@ class Runner:
             self.send_handoff(body, f"第 {rnd} 輪沿用第 {prev} 輪的審查結果")
         except Exception as e:  # noqa: BLE001
             print(f"警告：第 {rnd} 輪的沿用留言失敗：{type(e).__name__}", file=sys.stderr)
-        return self._reused_result(v, binding)
+        return self._reused_result(v, binding, review_items)
 
     def _repeat_final(self, rnd, prev, v, binding):
         vendor = self.final_vendor_problem()
@@ -2457,28 +2641,35 @@ class Runner:
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],
+                                     review_items=o.get("review_items"),
                                      writer_first=o.get("writer_first", False),
                                      dispatch_decision=self.ctx.get("dispatch_decision"))
         self.ctx["verdict_round"] = rnd
         self.ctx["last_review"] = rnd
-        return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding)
+        return self._verdict_result(o["ok"], o["feedback"], o["suggestions"], o["pre_existing"], binding,
+                                    review_items=o.get("review_items"))
 
-    def _reused_result(self, v, binding=None):
+    def _reused_result(self, v, binding=None, review_items=None):
         return self._verdict_result(v.get("review") == "pass", v.get("feedback", ""), v.get("suggestions") or [],
-                                    v.get("pre_existing") or [], binding)
+                                    v.get("pre_existing") or [], binding, review_items=review_items or v.get("review_items"))
 
-    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None):
+    def _verdict_result(self, ok, feedback, suggestions, pre_existing, binding=None, previous_review=None, review_items=None):
         if not ok:
             state = round_restart.read_state(self.box, self.n)
             repeated = round_restart.repeated_problems(state, self.ctx["verdict_round"], previous_review)
             if repeated:
                 why = "；".join(": ".join(problem) for problem in repeated)
-                return self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
+                stop = self._stop("同一問題第二次審查退回，暫停自動修正。\n\n" + lead.root_cause_report(why),
                                   "coordinator_decision")
+                if review_items:
+                    stop["review_items"] = review_items
+                return stop
         pre = self.ctx.setdefault("pre_existing", [])
         pre += [x for x in pre_existing if x not in pre]
         res = {"gates_ok": True, "review": "pass" if ok else "return", "feedback": feedback,
                "suggestions": list(suggestions), "pre_existing": list(pre)}
+        if review_items:
+            res["review_items"] = review_items
         if binding:
             res["binding"] = binding
         return res
@@ -2770,6 +2961,7 @@ class Runner:
         io.usage_section = lambda issue: usage.table(usage.report(self.ws, issue))
         io.decision_authors = sorted(self.trusted_authors())
         io.merge_guard = self.merge_guard
+        io.release_final = self.release_final
         return io
 
 

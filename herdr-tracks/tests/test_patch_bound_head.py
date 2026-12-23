@@ -40,10 +40,16 @@ class BoundHeadPatchIdTest(unittest.TestCase):
         repo = pr_repo()
         s, state = bound(repo, repo.git("rev-parse", "HEAD"))
         self.assertEqual(s.r.verify(7)["review"], "pass")
+        s.io.local_head = state["head"]
+        s.io.fetch_error = "fatal: remote error: upload-pack: not our ref"
         state["head"] = "c" * 40
-        s.r.verify(7)
-        self.assertIn("i7-claude-review-spec-r2", s.live())
-        self.assertNotIn("reused_from", rr.read_state(s.box, 7)["rounds"]["2"])
+        calls = list(s.drive.calls)
+        result = s.r.verify(7)
+        self.assertIn("取得 PR head", result["blocker"])
+        self.assertNotIn("review", result)
+        self.assertEqual(s.drive.calls, calls)
+        self.assertNotIn("i7-claude-review-spec-r2", s.live())
+        self.assertNotIn("2", rr.read_state(s.box, 7)["rounds"])
 
 
 

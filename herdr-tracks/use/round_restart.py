@@ -345,13 +345,15 @@ def repeated_problems(state, rnd, previous_review=None):
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None, problems=(), writer_first=False, dispatch_decision=None):
+                   decision=None, problems=(), writer_first=False, dispatch_decision=None, review_items=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     new = {"pr": pr, "patch_id": pid,
            "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
+    if review_items:
+        new["review_items"] = review_items
     if writer_first:
         new["verdict"]["role"] = "test_writer"
     if problems:

@@ -1004,18 +1004,36 @@ class LeadIO:
                                                f"需要以 merge commit 合併 origin/{base}、解衝突後 push，再重新驗收")
         return None
 
-    def _require_current_base(self, n, base, sha, queue=False):
+    def require_current_base(self, n, base, sha, queue=False, *, retry_transient=False):
         reason = "merge queue 未宣告會執行測試，須先同步並重新驗收" if queue else "須先同步並重新驗收"
         path = f"repos/{self.repo}/compare/{quote(base, safe='')}...{sha}"
         try:
             comparison = json.loads(self.gh("api", path))
         except (GhError, ValueError) as exc:
+            if retry_transient and transient(exc):
+                raise
             raise_converted(self, exc, MergeError(f"PR #{n} 無法查詢或解析目標分支 {base} 的比較結果，不合併。{reason}"))
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
             raise MergeError(f"PR #{n} 與目標分支 {base} 的比較缺少有效的 behind_by，不合併。{reason}")
         if behind:
             raise StaleBaseError(n, base, f"PR #{n} 落後目標分支 {base} 共 {behind} 筆提交，{reason}")
+
+    def update_branch(self, stale, head):
+        n = stale.pr
+        try:
+            self.gh("api", "-X", "PUT", f"repos/{self.repo}/pulls/{n}/update-branch",
+                    "-f", f"expected_head_sha={head}")
+        except GhError as exc:
+            if "HTTP 409" in str(exc) or "conflict" in str(exc).lower():
+                raise MergeConflictError(n, stale.base, str(exc)) from exc
+            raise
+        for _ in range(10):
+            synced = self.pr_binding(n)["head_sha"]
+            if synced != head:
+                return synced
+            self._sleep(self.poll_s)
+        raise MergeError(f"PR #{n} 同步後仍未取得新的 head")
 
     def _enqueue(self, n, base, pid, sha):
         rc, out = self._gh("api", "graphql", "-f", "query=" + _ENQUEUE_MUTATION, "-f", f"id={pid}", "-f", f"sha={sha}",
@@ -1123,7 +1141,7 @@ class LeadIO:
         sha = binding["head_sha"]
         queue = bool(st and st["queue"])
         if not (queue and queue_runs_tests):
-            self._require_current_base(n, binding["base"], sha, queue)
+            self.require_current_base(n, binding["base"], sha, queue)
         rc, out = self._gh("pr", "merge", str(n), "-R", self.repo, "--merge", "--match-head-commit", sha, check=False)
         if rc != 0:
             drift = self._drift(binding, self._pr_view(n, check=False))
