@@ -2251,8 +2251,11 @@ class Runner:
                     else:
                         yield "related", command
                 elif path.suffix == ".py":
-                    yield "related", ["python3", "-I", "-m", "unittest", "discover",
-                                      "-s", str(Path(self.wt_path) / path.parent), "-p", path.name]
+                    if not (path.stem.isidentifier() and re.fullmatch(r"[_a-zA-Z]\w*", path.stem)):
+                        yield "unavailable", (name, "檔名不是合法的 Python 模組名稱")
+                    else:
+                        yield "related", ["python3", "-I", "-m", "unittest", "discover",
+                                          "-s", str(Path(self.wt_path) / path.parent), "-p", path.name]
                 else:
                     yield "unavailable", (name, "未設定 test.command 執行器")
         except (OSError, ValueError) as exc:
