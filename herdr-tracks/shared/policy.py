@@ -657,7 +657,7 @@ _GIT_SCALAR = re.compile(rf'(?:{_GIT_OPTION}"|"{_GIT_OPTION}){_GIT_VALUE}"')
 
 
 def _git_expansion_error(raw, word=""):
-    raw = raw.strip(" \t\r")
+    raw = raw.strip(" \t")
     if "<msg>" not in raw and "<tok>" not in raw:
         if _GIT_FIXED.fullmatch(raw):
             return None
@@ -679,7 +679,7 @@ def _git_words(body):
     start = 0
     for word in lexer:
         end = lexer.instream.tell()
-        yield word, body[start:end].strip(" \t\r")
+        yield word, body[start:end].strip(" \t")
         start = end
 
 
@@ -779,6 +779,8 @@ def _repo_command(seg, ctx, cwd):
 
 
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
+        outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
     m = _ASSIGN.match(plain)
     body = plain[m.end():] if m else plain
@@ -878,7 +880,7 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
     if compound:
         return "deny", compound
     for i, part in enumerate(parts):
-        seg = part.strip()
+        seg = part.strip(" \t")
         if not seg:
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
