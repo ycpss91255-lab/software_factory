@@ -76,6 +76,17 @@ class WatchScopeTest(unittest.TestCase):
         result = self.run_hook("for item in a b; do curl https://example.org/state; done &")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_foreground_input_and_case_fallthrough_are_allowed(self):
+        for command in (
+            'bash report.sh <<< "it\'s"',
+            "bash report.sh <<'EOF'\nit's\nEOF",
+            "case a in a) echo 1 ;& b) echo 2 ;; esac",
+            "bash -c 'while true; do sleep 5; done",
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_rejection_identifies_polling_or_unparseable_fragment_and_alternative(self):
         for command, fragment in (
             (f"date & {POLL} &", "while"),
