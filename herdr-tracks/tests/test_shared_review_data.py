@@ -253,3 +253,10 @@ class SharedReviewTest(unittest.TestCase):
         for kind in ("replay", "related", "suite"):
             self.assertEqual(self.events.count(kind), 1, self.events)
         self.assertEqual(self.packet(), packet)
+
+    def test_failed_suite_returns_without_final(self):
+        self.failed, self.status = "suite", "failure"
+        result = self.s.r.verify(7)
+        self.assertFalse(any("review-final" in e for e in self.events), self.events)
+        self.assertEqual(result["review"], "return")
+        self.assertIn("unique_check_error", result["feedback"])
