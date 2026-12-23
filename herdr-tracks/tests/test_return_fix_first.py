@@ -8,6 +8,7 @@ from test_lead_run import ok
 from test_red_by_tester_chain import WROTE, chain_drive, val
 
 SYNC = "請 builder 先同步目標分支。"
+AGAIN = "同步後仍有缺漏，請再修正一次。"
 FIX = ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", BUILDER]
 
 
@@ -90,3 +91,13 @@ class ReturnFixFirstTest(unittest.TestCase):
         self.assertIsNone(lead_run.apply_decision(self.io, 7, SYNC))
         self.assertEqual(self.resume()["status"], "blocked")
         self.assertEqual(self.order, [])
+
+    def test_each_new_return_decision_triggers_its_own_fix(self):
+        self.decide("return")
+        with self.assertRaises(Interrupted):
+            self.resume(push=True)
+        self.io.comment(7, decisions.coordinator_comment("return", "#898", AGAIN, "2026-12-23"))
+        self.assertIsNone(lead_run.apply_decision(self.io, 7, AGAIN))
+        with self.assertRaises(Interrupted):
+            self.resume(interrupt=True)
+        self.assertEqual(self.order, ["i7-codex-test-writer-r5", "i7-claude-test-writer-r6", BUILDER])
