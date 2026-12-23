@@ -70,6 +70,21 @@ class UsageTest(unittest.TestCase):
             self.fail("加入一百萬行工作區外紀錄後，CLI 未在 3 秒內回傳彙整表")
         self.assertEqual(data, expected)
 
+    def test_escaped_workspace_path_is_counted(self):
+        self.ws = self.home / "工作區"
+        (self.ws / ".box").mkdir(parents=True)
+        folder = self.home / ".claude/projects/escaped"
+        folder.mkdir(parents=True)
+        for sid, size, ascii_only, slash in (("slash", 10, False, "\\/"), ("unicode", 30, True, "/")):
+            row = dict(type="assistant", sessionId=sid, cwd=str(self.ws / "worktree/913/demo"),
+                       timestamp="2026-12-22T01:00:00Z",
+                       message=dict(id=sid, usage=dict(input_tokens=size, output_tokens=1)))
+            text = json.dumps(row, ensure_ascii=ascii_only).replace("/", slash)
+            self.assertNotIn(str(self.ws), text)
+            (folder / f"{sid}.jsonl").write_text(text + "\n", encoding="utf-8")
+        total = self.report("--issue", "913")["total"]
+        self.assertEqual((total.get("sessions"), total.get("calls"), total.get("tokens")), (2, 2, 42))
+
     def test_coordinator_counts_only_calls_inside_workspace(self):
         folder = self.home / ".claude/projects/other"
         folder.mkdir(parents=True)
