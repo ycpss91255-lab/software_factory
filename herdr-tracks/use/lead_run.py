@@ -570,13 +570,7 @@ class Runner:
         while True:
             attempt = round_restart.read_state(self.box, self.n).get("lead_attempts", {}).get(task_key, 0)
             retry = f"\n停止後第 {attempt} 次接續，請重新確認現況。" if attempt else ""
-            try:
-                result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
-            except Waiting as wait:
-                if not self.autonomous or wait.reason != "blocked" or wait.approve_cmds:
-                    raise
-                time.sleep(1)
-                continue
+            result = self._drive_step(name, kind, gh_user, role, task + retry, schema, poll_s, instance)
             if result.get("status") != "stalled":
                 return result
             code = result.get("reason_code") or "stalled"
@@ -649,7 +643,8 @@ class Runner:
         if st.get("effort"):
             argv += ["--effort", st["effort"]]
         previous = None
-        approved = False
+        previous_action = None
+        waited = 0
         while True:
             rc, data = self.parse_drive(*self.drive(argv))
             if rc != 3:
@@ -659,31 +654,37 @@ class Runner:
             if self.autonomous and (data.get("reason") in ("login_required", "trust_folder")
                                     or (prompt and prompt["type"] == "trust")):
                 raise PolicyEscalation(f"{name} 需要人處理登入或信任提示：{data.get('reason') or 'trust_folder'}")
-            if self.autonomous and approved and prompt == previous:
-                cause = f"{name} 核准後提示未變：{herdr_drive.redact(scr)}"
-                if self._judgment(name, cause, category="approval_stuck"):
-                    continue
-                raise WorkerNeedsHuman(cause)
-            if prompt is None or kind not in approvals.APPROVE_KEY or prompt == previous:
+            if prompt is None:
+                code = "unknown" if data.get("reason") in (None, "unknown") else "worker_blocked"
+            elif prompt == previous:
+                code = "approval_stuck" if previous_action == "approved" else "denied_stuck"
+            elif kind not in approvals.APPROVE_KEY:
+                code = "unsupported_prompt"
+            else:
+                ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
+                try:
+                    result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
+                                              name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
+                                              resolve=self.autonomous)
+                except (OSError, ValueError, RuntimeError):
+                    code = "approval_error"
+                else:
+                    if result["action"] == "escalate":
+                        raise PolicyEscalation(f"{name}：$ {result['target']}（{result['basis']}）")
+                    if result["action"] in ("approved", "rejected"):
+                        previous, previous_action, waited = prompt, result["action"], 0
+                        continue
+                    code = "prompt_changed"
+            if not self.autonomous:
                 break
-            ctx = dict(worktree=self.wt_path, box=self.box, ws=self.ws, repo=self.repo)
-            try:
-                result = approvals.handle(policy.load(self.policy_file), self.approval_role(role), kind,
-                                          name, ctx, cwd, self._approval_herdr, self.audit_file, expected_screen=scr,
-                                          resolve=self.autonomous)
-            except (OSError, ValueError, RuntimeError):
-                break
-            if result["action"] == "escalate":
-                detail = f"{name}：$ {result['target']}（{result['basis']}）"
-                raise PolicyEscalation(detail)
-            if result["action"] == "rejected":
-                approved = False
-                previous = prompt
+            if code in ("unknown", "approval_stuck", "denied_stuck", "prompt_changed") and waited < UNRECOGNISED_GRACE_S:
+                time.sleep(1)
+                waited += 1
                 continue
-            if result["action"] != "approved":
-                break
-            approved = True
-            previous = prompt
+            cause = f"{name}（{code}，已等待 {waited} 秒）：{herdr_drive.redact(scr)}"
+            if code != "unknown" and self._judgment(name, cause, category=code):
+                continue
+            raise Waiting("blocked", cause)
         if rc != 3:
             self._screen_seen(name, None)
         if rc == 0:
