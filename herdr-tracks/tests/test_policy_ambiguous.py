@@ -115,6 +115,18 @@ class AmbiguousCommandTest(unittest.TestCase):
         for prefix in ('X=" GH_TOKEN=x"', 'X="GH_TOKEN=x"', "X='GH_TOKEN=x'"):
             self.check(prefix + " gh issue view 1", "deny")
 
+    def test_unaccepted_token_assignment(self):
+        self.check('GH_TOKEN="$GH_TOKEN" gh issue view 1', "allow")
+        for prefix in ("GH_TOKEN=$GH_TOKEN", "X=a GH_TOKEN=$GH_TOKEN", "GH_TOKEN=$OTHER X=a",
+                       'GH_TOKEN=a"b"', "X=$VAR GH_TOKEN=x"):
+            reason = self.check(prefix + " gh issue view 1", "uncovered")
+            if reason is not None:
+                self.assertRegex(reason, "單引號|雙引號|固定文字|gh auth token")
+        self.check("X=$VAR gh issue view 1", "deny")
+        self.check('X=$VAR Y="GH_TOKEN=x" gh issue view 1', "deny")
+        for command in ("git push --force", "gh pr merge 1 --squash"):
+            self.check(f"GH_TOKEN=$GH_TOKEN {command}", "deny")
+
     def test_shell_wrapper_forms(self):
         self.check(r"""sh -c 'git log --format="a\b"'""", "allow")
         self.check_payloads(
