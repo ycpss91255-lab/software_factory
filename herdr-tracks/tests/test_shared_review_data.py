@@ -496,6 +496,19 @@ class SharedReviewTest(unittest.TestCase):
         self.assertLess(self.events.index("suite"), self.events.index("i7-claude-review-final"))
         self.assertIn("socket_ok", self.packet().read_text())
 
+    def test_resume_keeps_replay_with_free_form_log(self):
+        def replay(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            return rc, "ERROR:root: unique_replay_log\n" if "--replay" in argv else out
+
+        self.s.r.sh = replay
+        self.interrupt_round()
+        self.restart()
+        result = self.s.r.verify(7)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(self.events.count("replay"), 1)
+        self.assertIn("unique_replay_log", self.packet().read_text())
+
     def test_resume_rejects_packet_for_other_check(self):
         other = "d" * 40
 
