@@ -32,7 +32,8 @@ def returned(*fixes, reasons=("defect",)):
 
 class BaseReturnRoundsTest(unittest.TestCase):
     def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
-                 behind=(2, 0, 0), rewrite=None, suite_exits=None):
+                 behind=(2, 0, 0), rewrite=None, suite_exits=None, remote=None):
+        local = list(behind)
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
@@ -61,12 +62,15 @@ class BaseReturnRoundsTest(unittest.TestCase):
             shell = instance.sh
 
             def git(argv, timeout=None):
+                if "fetch" in argv and "origin" in argv and HEADS[step] in rows and remote is not None:
+                    local[step] = remote[step]
+                    return 0, ""
                 if "rev-list" in argv and "--count" in argv:
                     if any(arg.startswith(("agent..", "origin/agent..")) for arg in argv):
                         return 0, "3"
-                    if behind[step] is None:
+                    if local[step] is None:
                         return 128, "fatal: bad revision"
-                    return 0, str(behind[step])
+                    return 0, str(local[step])
                 return shell(argv, timeout)
 
             instance.sh = git
@@ -170,6 +174,11 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 reviews, count, merged = self.run_lead(
                     (returned(ISSUE_825, reasons=["behind_base"]), invalid, FINAL_PASS), rewrite=FINAL_PASS)
                 self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
+    def test_remote_advances_during_final_with_stale_local_base(self):
+        first = returned(ISSUE_825, reasons=["behind_base"])
+        reviews, count, merged = self.run_lead((first, FINAL_PASS), behind=(0, 0), remote=(1, 0))
+        self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
 
     def test_unverified_behind_base_counts_as_defect(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
