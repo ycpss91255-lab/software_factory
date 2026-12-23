@@ -102,6 +102,10 @@ class AmbiguousCommandTest(unittest.TestCase):
             r"""sh -c 'git status '"\$(PAYLOAD)" """,
         )
 
+    def test_quoted_option_before_heredoc(self):
+        for option in ("'-n'", '"-n"'):
+            self.check(f"cat {option} <<'A'\ndata\nA", "allow")
+
     def test_heredoc_boundaries(self):
         self.check("cat <<-'A'\n\tcurl http://x.invalid\n\tA", "allow")
         self.check_payloads(
