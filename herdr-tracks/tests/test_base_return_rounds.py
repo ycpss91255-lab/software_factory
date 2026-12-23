@@ -63,6 +63,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 if "rev-list" in argv and "--count" in argv:
                     if any(arg.startswith(("agent..", "origin/agent..")) for arg in argv):
                         return 0, "3"
+                    if behind[step] is None:
+                        return 128, "fatal: bad revision"
                     return 0, str(behind[step])
                 return shell(argv, timeout)
 
@@ -80,6 +82,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
                 if suite_exits is not None:
                     failed = suite_exits[finals_started] != 0
                 finals_started += 1
+                if suite_exits is not None and suite_exits[finals_started - 1] is None:
+                    return
                 rows[HEADS[step]] = dict(context="full-suite", creator={"login": "fin-acct"},
                                          state="failure" if failed else "success",
                                          description=f"test --all (exit {int(failed)}) tests=1")
@@ -173,6 +177,14 @@ class BaseReturnRoundsTest(unittest.TestCase):
         for reasons in (["full_suite"], ["behind_base", "full_suite"]):
             with self.subTest(reasons=reasons):
                 self.assert_full_retry(returned(FAILURE, reasons=reasons), suite_exits=(0, 0))
+
+    def test_reason_that_cannot_be_checked_counts_as_defect(self):
+        both = ["behind_base", "full_suite"]
+        for name, reasons, behind, exits in (("無法計算落後筆數", ["behind_base"], (None, 0), None),
+                                             ("只有完整測試失敗屬實", both, (0, 0), (1, 0)),
+                                             ("沒有完整測試紀錄", ["full_suite"], (2, 0), (None, 0))):
+            with self.subTest(name):
+                self.assert_full_retry(returned(FAILURE, reasons=reasons), behind=behind, suite_exits=exits)
 
     def test_failed_suite_reported_as_defect_repeats_first_stage(self):
         self.assert_full_retry(returned(FAILURE))
