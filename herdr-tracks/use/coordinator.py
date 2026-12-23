@@ -30,7 +30,8 @@ STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEE
 STUCK_APPROVAL = "疑似卡住（核准提示）"
 NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
-LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)
+QUOTA_WAIT = "等待額度"
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
@@ -80,7 +81,8 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
                                                                          close=bool(got.get("created"))),
                                  inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
+                         f"留言請遵循 references/writing.md。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {lead_name(n, box)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
@@ -217,6 +219,11 @@ class StatusTable:
             return None
         probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
         row["probe"] = probe
+        if obs.get("quota_until", 0) > now and verdict != STUCK_APPROVAL:
+            self._set(n, QUOTA_WAIT, now)
+            return None
+        if row["state"] == QUOTA_WAIT:
+            self._set(n, "進行中", now)
         if verdict is None:
             if probe.get("progress") == now and "agents" in probe and probe["agents"]:
                 row["updated"] = now
@@ -423,18 +430,23 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
 
 def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance=""):
     import decisions
+    import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
     errs += evidence.check_decision(str(text or ""), str(basis or ""))
     errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
+    if not re.search(r"https://[\w.-]+", basis):
+        cited = evidence.ISSUE.search(basis)
+        repo = re.search(r"([\w.-]+/[\w.-]+)$", basis[:cited.start()], re.ASCII) if cited else None
+        link = (f"https://github.com/{repo[1]}/issues/{cited[0][1:]}" if repo
+                else io.issue_url(int(cited[0][1:]) if cited else n))
+        basis = f"{basis} {link}"
     body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
                                       acceptance=acceptance)
-    if target == "pr":
-        return io.pr_comment(n, body)
-    if target != "issue":
+    if target not in ("issue", "pr"):
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
-    return io.comment(n, body)
+    return lead_io.send_generated(io, n, body, pr=target == "pr")
 
 
 BLOCKED_EXIT = 5
@@ -811,6 +823,7 @@ def run_decide(a, io=None):
 def watch_all(a, run, now, git, forge, readers):
     import expand
     import stuck
+    sessions = {}
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
         limits["approval"] = 120
@@ -823,17 +836,22 @@ def watch_all(a, run, now, git, forge, readers):
         original = {n: dict(row) for n, row in table.rows.items()}
         alerts = {}
         issues = expand.load_queue(a.state)["issues"]
-        for n, row in sorted(table.rows.items()):
-            if row.get("closed") or row["state"] == "完成" or expand.paused(issues.get(n, {})):
-                continue
+        active = {n: row for n, row in table.rows.items() if not row.get("closed")
+                  and row["state"] != "完成" and not expand.paused(issues.get(n, {}))}
+        if forge is None:
+            import watch_remote
+            reports = watch_remote.poll(a.state, active, readers, sessions,
+                                        lambda n: current_branch(_team_box(a, active[n]), n))
+        for n, row in sorted(active.items()):
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
-            reader = forge if forge is not None else readers(row)
             def report(*args, **kwargs):
-                return reader(*args, **kwargs) or {}
-            refresh(n, run, a.machine, table, ts, forge=report if reader else None, box=box)
+                if forge is None:
+                    return reports.get(n)
+                return forge(*args, **kwargs) or {}
+            refresh(n, run, a.machine, table, ts, forge=report, box=box)
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
@@ -993,7 +1011,18 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "watch" and a.all:
         if not a.stuck:
             ap.error("watch --all 需要 --stuck")
-        return watch_all(a, run or _herdr_run, now, git, forge, readers)
+        import fcntl
+        a.state = str(Path(a.state).resolve())
+        with open(a.state + ".watch.lock", "a+", encoding="ascii") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.seek(0)
+                print(f"監看已在執行，PID {lock.read().strip()}")
+                return 1
+            lock.truncate(0)
+            print(os.getpid(), file=lock, flush=True)
+            return watch_all(a, run or _herdr_run, now, git, forge, readers)
     if a.cmd == "watch":
         import expand
         if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):

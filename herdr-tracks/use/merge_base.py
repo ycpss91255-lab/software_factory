@@ -57,7 +57,7 @@ class Merge:
         if not rec:
             raise Refused("沒有 lead_run 寫的身分記錄（<ws>/.herdr-tracks/identity/i<issue>-builder.json），"
                           "無法確認要合併的 base 與提交身分，不合併；請由 lead 重新啟動 builder")
-        name, email, role, base = rec
+        name, email, role, base, self.cfg = rec
         commit_tdd.check_env(environ, name, email)
         if base is None:
             base = self.default_base(ws)
@@ -137,8 +137,8 @@ class Merge:
         except FileNotFoundError:
             return []
 
-    def names(self, *args):
-        return sorted({p for p in self.out("-c", "core.quotePath=false", *args).splitlines() if p.strip()})
+    def names(self, command, *args):
+        return sorted({p for p in self.out(command, "-z", *args).split("\0") if p})
 
     def unmerged(self):
         return self.names("diff", "--name-only", "--diff-filter=U")
@@ -162,16 +162,18 @@ class Merge:
         if self.role not in ("builder", "test_writer"):
             return None
         locked = self.red_locked()
-        rc, out, err = self.git("-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "HEAD", target)
+        rc, out, err = self.git("merge-tree", "--write-tree", "--name-only", "-z", "HEAD", target)
         if rc not in (0, 1) or not out.strip():
             raise Failed(f"git merge-tree 失敗：{err.strip()[:300]}")
-        tree, *conflicts = out.partition("\n\n")[0].splitlines()
-        self.red_conflicts = merge_test_paths(conflicts, locked)
+        tree, *conflicts = out.partition("\0\0")[0].rstrip("\0").split("\0")
+        self.red_conflicts = merge_test_paths(conflicts, locked, self.cfg)
         if not locked:
             return tree
         hit = set()
-        stats = self.out("diff", "--numstat", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
-        for row in stats.splitlines():
+        stats = self.out("diff", "--numstat", "-z", "--minimal", "--no-renames", "--no-textconv", "HEAD", tree)
+        for row in stats.split("\0"):
+            if not row:
+                continue
             added, deleted, path = row.split("\t", 2)
             if path in locked - self.red_conflicts and (deleted != "0" or added == "0"):
                 hit.add(path)
@@ -191,7 +193,7 @@ class Merge:
 
     def resolution(self):
         files = sorted(self.red_conflicts)
-        if self.unmerged_red() or self.out("diff", "--name-only", "--", *files):
+        if self.unmerged_red() or self.out("diff", "--name-only", "-z", "--", *files):
             raise Refused("紅燈測試檔尚未完整暫存")
         return self.out("ls-files", "--stage", "-z", "--", *files)
 
@@ -302,7 +304,7 @@ class Merge:
         left = self.unmerged()
         if tree:
             changed = self.names("diff", "--cached", "--name-only", "--no-renames", tree)
-            hit = sorted(merge_test_paths(changed + left, self.red_locked()) - self.red_conflicts)
+            hit = sorted(merge_test_paths(changed + left, self.red_locked(), self.cfg) - self.red_conflicts)
             if hit:
                 raise Refused("暫存內容改了紅燈 commit 的測試檔，與自動合併結果不符：" + "、".join(hit)
                               + "；以 git merge --abort 還原並回報 blocked_real")

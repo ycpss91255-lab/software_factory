@@ -24,7 +24,8 @@ class StagedRun(FakeRun):
             return 0, "", ""
         if "--name-only" in argv and "--cached" in argv:
             self.calls.append({"argv": list(argv), "env": dict(env) if env is not None else None, "input": input})
-            return 0, "".join(n + "\n" for n in self.names), ""
+            end = "\0" if "-z" in argv else "\n"
+            return 0, "".join(n + end for n in self.names), ""
         return super().__call__(argv, cwd=cwd, env=env, input=input)
 
 

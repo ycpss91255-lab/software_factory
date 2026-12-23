@@ -11,7 +11,7 @@ import report  # noqa: E402
 READ_VERBS = (("issue", "view"), ("pr", "view"), ("issue", "list"))
 FINISHED_PR = ("MERGED", "CLOSED")
 LEAD_MESSAGE = re.compile(
-    r"lead 訊息（\d{4}-\d{2}-\d{2}）：([\w-]+)\n\n收件者：[^\n]+（session message 只帶本留言連結）\n\n(?=\S)"
+    r"(?:結論：)?lead 訊息（\d{4}-\d{2}-\d{2}）：([\w-]+)\n\n收件者：[^\n]+（session message 只帶本留言連結）\n\n(?=\S)"
 )
 
 

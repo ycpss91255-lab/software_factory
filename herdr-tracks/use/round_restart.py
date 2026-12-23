@@ -61,8 +61,10 @@ def read_state(box, issue):
     return data if isinstance(data, dict) else {}
 
 
-def update_state(box, issue, **changes):
+def update_state(box, issue, *, remove=(), **changes):
     st = read_state(box, issue)
+    for key in remove:
+        st.pop(key, None)
     st.update(changes)
     os.makedirs(box, exist_ok=True)
     tmp = state_path(box, issue) + ".tmp"
@@ -245,7 +247,7 @@ def marker_problems(markers, pr=None):
 
 
 def round_comment(issue, rnd, names, retired, pr=None, head=""):
-    lines = [f"第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
+    lines = [f"結論：第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
     lines += [f"- {a}（識別 {identity(a, rnd)}）：{nm}" for a, nm in names.items()]
     if retired:
         lines += ["", "被取代並已先關閉的上一輪 agent："]
@@ -343,13 +345,15 @@ def repeated_problems(state, rnd, previous_review=None):
 
 
 def record_verdict(box, issue, rnd, pr, pid, passed, feedback, reused_from=None, suggestions=(), pre_existing=(), head=None,
-                   decision=None, problems=()):
+                   decision=None, problems=(), writer_first=False):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     new = {"pr": pr, "patch_id": pid,
            "verdict": {"review": "pass" if passed else "return", "feedback": feedback or "",
                        "suggestions": list(suggestions), "pre_existing": list(pre_existing)}}
+    if writer_first:
+        new["verdict"]["role"] = "test_writer"
     if problems:
         new["problems"] = list(problems)
     if head:
@@ -406,7 +410,7 @@ def two_stage_problem(state, head=None):
 
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):
     result = "通過" if verdict.get("review") == "pass" else "退回修正"
-    lines = [f"第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
+    lines = [f"結論：第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
              f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
              "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。",
              "", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"]
@@ -425,11 +429,16 @@ def same_target(rec, pr, head, pid, decision=None):
             and rec.get("decision") == decision)
 
 
-def mark_fix(box, issue, rnd, feedback, done):
+def mark_fix(box, issue, rnd, feedback, done, *, writer_cycle=None):
     state = read_state(box, issue)
     rounds = dict(_rounds(state))
     rec = dict(round_record(state, rnd))
     rec["fix"] = {"feedback": feedback or "", "done": bool(done)}
     rounds[str(rnd)] = rec
-    update_state(box, issue, rounds=rounds)
+    changes = {}
+    if writer_cycle is not None:
+        changes["writer_base"] = writer_cycle
+        if rec["verdict"].get("role") == "test_writer":
+            changes.update(writer_cycle=writer_cycle + 1, writer_feedback=feedback)
+    update_state(box, issue, rounds=rounds, **changes)
     return rec

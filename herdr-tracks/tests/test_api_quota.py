@@ -83,6 +83,37 @@ class ApiQuotaTest(test_expand.Env):
         self.assertEqual(quota["remaining"], 37)
         self.assertEqual(quota["reset_at"], self.reset)
 
+    def test_least_remaining_across_reset_times(self):
+        early = "2030-01-01T00:10:09Z"
+        late = "2030-01-01T00:46:10Z"
+        counts = []
+        for first, second, expected in (
+            ((4319, late), (0, early), (0, early)),
+            ((17, late), (4319, early), (17, late)),
+            ((None, early), (12, late), (12, late)),
+            ((0, early), (0, late), (0, early)),
+            ((None, early), (None, late), (None, None)),
+        ):
+            with self.subTest(first=first, second=second):
+                calls = []
+
+                def run(argv, **kwargs):
+                    if argv[:3] == ["gh", "api", "graphql"]:
+                        self.remaining, self.reset = (first, second)[len(calls) % 2]
+                        calls.append(argv)
+                    return self.command(argv, **kwargs)
+
+                with mock.patch("subprocess.run", side_effect=run):
+                    quota = self.sample()
+                counts.append(len(calls))
+                self.assertEqual(quota["remaining"], expected[0])
+                if first[0] == second[0] == 0:
+                    self.assertIn(quota["reset_at"], (early, late))
+                else:
+                    self.assertEqual(quota["reset_at"], expected[1])
+        self.assertGreater(counts[0], 1)
+        self.assertEqual(len(set(counts)), 1)
+
     def test_expand_defers_only_when_quota_exhausted(self):
         self.CAP = 0
         self.gh = test_expand.FakeGh({1: test_expand.issue(1)})

@@ -11,11 +11,16 @@ from datetime import datetime
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import body_lint  # noqa: E402
 import bounded_run  # noqa: E402
 import decisions  # noqa: E402
+import evidence  # noqa: E402
 import handoff  # noqa: E402
+import herdr_drive  # noqa: E402
 import report  # noqa: E402
+import resources  # noqa: E402
 
 LEAD_DECIDES = ("approve", "reject", "return", "merge")
 LABEL_COLOR = "d93f0b"
@@ -161,6 +166,23 @@ def _parse_json(text, what):
     raise GhError(f"{what} 的輸出不是有效的 JSON：{text[:120]!r}")
 
 
+def item_errors(item, field, source):
+    errors = body_lint.check_comment(f"結論：{source}\n- {item}", "handoff")
+    if field in ("decisions", "blockers"):
+        errors.extend(evidence.check_item(item, field, decision=field == "decisions", required=True))
+    return errors
+
+
+def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None):
+    errors = body_lint.check_comment(body, kind)
+    if errors and recover:
+        body = recover("；".join(errors))
+        errors = body_lint.check_comment(body, kind)
+    if errors:
+        raise ValueError("；".join(errors))
+    return io.pr_comment(issue, body) if pr else io.comment(issue, body)
+
+
 def _is_escalation(body, task_hash):
     b = handoff.parse(body)
     return bool(b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash)
@@ -185,6 +207,7 @@ class LeadIO:
         self.repo, self.gh_user = repo, gh_user
         self._run = run or _default_run
         self._sleep = sleep or time.sleep
+        self.set_quota_until = None
         self._clock = clock or time.monotonic
         self.merge_timeout, self.poll_s = merge_timeout, poll_s
         self._verifier, self._fixer, self._cleaner = verifier, fixer, cleaner
@@ -212,20 +235,21 @@ class LeadIO:
             self._env = env
         return self._env
 
-    def _reset_delay(self, env):
-        try:
-            query = "query={rateLimit{remaining resetAt}}"
-            _, out = self._run(["gh", "api", "graphql", "-f", query], {"GH_TOKEN": env["GH_TOKEN"]})
-            quota = _parse_json(out, "rateLimit")["data"]["rateLimit"]
-            if quota["remaining"] == 0 and isinstance(quota["resetAt"], str):
-                reset = datetime.fromisoformat(quota["resetAt"].replace("Z", "+00:00"))
-                return max(0, reset.timestamp() - time.time() + 1)
-        except (GhError, ValueError, KeyError, TypeError, OverflowError, OSError):
-            pass
-        return 0
+    def _quota_reset(self, env):
+        def fetch(cmd, *, env):
+            try:
+                return self._run(cmd, env)[1]
+            except GhError:
+                return None
 
-    def _run_gh(self, cmd, env, **kw):
+        quota = resources.read_quota(fetch, env={"GH_TOKEN": env["GH_TOKEN"]})
+        if quota["remaining"] == 0:
+            return datetime.fromisoformat(quota["reset_at"].replace("Z", "+00:00")).timestamp()
+        return None
+
+    def _run_gh(self, cmd, env, role="lead", **kw):
         deadline = self._clock() + RATE_LIMIT_TIMEOUT
+        retried_expired = False
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             rc, out = self._run(cmd, env, **kw)
             if rc == 0:
@@ -245,13 +269,30 @@ class LeadIO:
                 raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流")
             if attempt == RATE_LIMIT_RETRIES or self._clock() >= deadline:
                 break
+            reset = None if retry else self._quota_reset(env)
+            now = time.time()
             if retry:
                 delay = max(1, int(retry[1]))
+            elif reset is None:
+                delay = 60 * 2 ** attempt
+            elif reset > now:
+                delay = reset - now
             else:
-                delay = self._reset_delay(env) or 60 * 2 ** attempt
+                delay = 60 if retried_expired else 0
+                retried_expired = True
             if self._clock() + delay > deadline:
                 break
-            self._sleep(delay)
+            if not delay:
+                continue
+            until = now + delay
+            print(f"{role} 等待 GitHub 額度恢復，預計重試時間 {int(until)}", file=sys.stderr, flush=True)
+            if self.set_quota_until:
+                self.set_quota_until(until)
+            try:
+                self._sleep(delay)
+            finally:
+                if self.set_quota_until:
+                    self.set_quota_until(None)
         raise GhError(f"gh {' '.join(cmd[1:3])} 遭限流，已達重試上限")
 
     def _gh(self, *args, check=True, stdin=None, author=None):
@@ -277,7 +318,8 @@ class LeadIO:
             token = self._auth_env()["GH_TOKEN"]
         if args[:2] in (("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("pr", "comment")):
             self.invalidate_issue(args[2])
-        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, **kw)
+        role = getattr(self, "account_roles", {}).get(author, "交接角色") if author else "lead"
+        rc, out = self._run_gh(["gh", *args], {"GH_TOKEN": token}, role=role, **kw)
         if rc and re.search(r"\bHTTP\s+401\b", out, re.I):
             self._env = None
             raise AccountError("GitHub 帳號憑證失效（HTTP 401）")
@@ -502,7 +544,12 @@ class LeadIO:
             if any(marker in c for c in existing):
                 return ""
         if self.box:
-            body = marker + "\n" + body
+            if body.startswith("結論："):
+                prose, fence, block = body.rpartition("```json")
+                body = (prose + marker + "\n\n" + fence + block if fence
+                        else body.rstrip() + "\n\n" + marker + "\n")
+            else:
+                body = marker + "\n" + body
         if kind == "review":
             if self._pr_view(n).get("headRefOid") != row["head"]:
                 raise StaleVerificationError(f"PR #{n} 審查對象已變更")
@@ -595,8 +642,9 @@ class LeadIO:
         if self.box and any(r["author"] == self.gh_user and decisions.marker(did) in r["body"]
                             for r in recorded_comments(self, issue)):
             return ""
-        body = f"lead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n\n{decisions.marker(did)}\n"
-        return self.comment(issue, body)
+        body = (f"結論：{summary}\n\nlead 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{summary}\n"
+                f"依據：{self.issue_url(issue)}\n\n{decisions.marker(did)}\n")
+        return send_generated(self, issue, body)
 
     def record_owner_decision(self, issue, text):
         text = (text or "").strip()
@@ -609,9 +657,8 @@ class LeadIO:
         mark = decisions.marker(did)
         if any(r["author"] == self.gh_user and mark in r["body"] for r in recorded_comments(self, issue)):
             return False
-        self.comment(issue, f"owner 決定（{time.strftime('%Y-%m-%d')}）\n\n決定：{text}\n\n"
-                            "記錄：lead 依 coordinator 轉述的使用者決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
-                            f"{mark}\n")
+        body = decisions.forwarded_comment("owner", text, time.strftime("%Y-%m-%d"), self.issue_url(issue))
+        send_generated(self, issue, body)
         return True
 
     def _remember_comment(self, issue, body, author, url):
@@ -630,10 +677,10 @@ class LeadIO:
     def issue_comments(self, issue, fresh=False):
         return [str(c.get("body") or "") for c in self._issue(issue, fresh)["comments"]]
 
-    def issue_comment_records(self, issue):
+    def issue_comment_records(self, issue, fresh=False):
         return [{"author": str((c.get("author") or {}).get("login") or ""), "body": str(c.get("body") or ""),
                  **({"url": str(c["url"])} if c.get("url") else {})}
-                for c in self._issue(issue)["comments"]]
+                for c in self._issue(issue, fresh)["comments"]]
 
     def _issue_prs(self, issue):
         return [p for p in self._branch_prs(issue) if p.get("number") not in self.ignore_prs]
@@ -670,14 +717,25 @@ class LeadIO:
             return
         body = (f"lead 放棄舊 PR #{n}（已關閉未合併）：續跑偵測與合併不再把它當成本次工作；新一輪改用下一個分支（`-r<k>`）重做，不重用遠端仍保留舊提交的同名分支。\n\n"
                 + IGNORE_MARKER.format(n=n) + "\n")
-        self.comment(issue, body)
+        self._notice(issue, body)
+
+    def _notice(self, issue, text):
+        source = self.issue_url(issue)
+
+        def recover(error):
+            print(f"#{issue} 紀錄原文（未上 forge）：{herdr_drive.redact(text)}；檢查結果：{error}", file=sys.stderr)
+            lines = text.splitlines()
+            return (f"結論：{lines[0]}\n\n詳細內容未通過格式檢查，請查閱 lead 本機紀錄。\n\n"
+                    f"{lines[-1]}\n\n依據：{source}\n")
+
+        return send_generated(self, issue, f"結論：{text.rstrip()}\n\n依據：{source}\n", recover=recover)
 
     def record_abandon(self, issue, reason, pr):
         marker = abandon_marker(reason)
         if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         what = f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR"
-        self.comment(issue, f"lead 放棄 issue #{issue}（{what}）\n\n原因：{reason}\n\n"
+        self._notice(issue, f"lead 放棄 issue #{issue}（{what}）\n\n原因：{reason}\n\n"
                             "接著整組關閉 issue team：關閉非 lead 的 agent 與 pane、清理 worktree、信任記錄與位置表；遠端分支與舊 PR 不動。\n\n"
                             + marker + "\n")
         return True
@@ -686,7 +744,7 @@ class LeadIO:
         marker = skip_lint_marker(reason)
         if any(marker in c for c in self._recorded_bodies(issue)):
             return False
-        self.comment(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
+        self._notice(issue, f"lead 略過本 issue 的格式檢查（--skip-issue-lint）\n\n原因：{reason}\n\n"
                             "只略過 body_lint 的 issue 格式檢查；Test seams 檢查（research 類除外）仍適用。\n\n" + marker + "\n")
         return True
 
@@ -694,7 +752,7 @@ class LeadIO:
         marker = lint_exempt_marker(since)
         if any(marker in c for c in self._recorded_bodies(issue)):
             return False
-        self.comment(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
+        self._notice(issue, f"lead 對本 issue 豁免 Test seams 與格式檢查：編號 #{issue} 小於 issue_lint_since（{since}，由 init 設定），視為既有 issue。\n\n"
                             "新 issue（編號大於或等於門檻）照常檢查；門檻只能由 init 寫入，agent 不得修改。\n\n" + marker + "\n")
         return True
 
@@ -703,8 +761,8 @@ class LeadIO:
         if any(marker in c for c in self._recorded_bodies(issue)):
             return False
         lines = "\n".join(f"- {w}" for w in warnings)
-        self.comment(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
-                            f"原因：{reason}\n\n{lines}\n\n盲點可能重疊；廠牌分離是預設，agent 不得自行設定此例外。\n\n"
+        self._notice(issue, "⚠ 警告：本 issue 的角色未依預設分離廠牌（[roles] allow_same_vendor，使用者經 init 於終端機確認）。\n\n"
+                            f"原因：{reason}\n\n{lines}\n\n廠牌分離是預設，agent 不得自行設定此例外。\n\n"
                             + marker + "\n")
         return True
 
@@ -753,8 +811,15 @@ class LeadIO:
         if st == "CLOSED":
             return
         if st == "OPEN":
-            self._gh("issue", "close", str(issue), "-R", self.repo, "--comment",
-                     f"PR #{pr} 已以 merge commit 合併，lead 依規則明確關閉本 issue（#75）。", check=False)
+            marker = f"<!-- herdr-tracks:merged-pr:{pr} -->"
+            self.flush()
+            records = self.issue_comment_records(issue, fresh=True)
+            if not any(r["author"] == self.gh_user and marker in r["body"] for r in records):
+                body = (f"結論：PR #{pr} 已以 merge commit 合併，lead 將關閉本 issue。\n\n"
+                        f"依據：https://github.com/{self.repo}/pull/{pr}\n\n{marker}\n")
+                if not send_generated(self, issue, body) and self.box:
+                    raise GhError(f"PR #{pr} 已合併，尚未確認 issue #{issue} 的合併通知已送出")
+            self._gh("issue", "close", str(issue), "-R", self.repo, check=False)
             st = self._issue_state(issue)
             if st == "CLOSED":
                 return

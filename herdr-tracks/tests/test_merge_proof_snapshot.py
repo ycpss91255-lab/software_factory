@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 from pathlib import Path
 import subprocess
 import tempfile
@@ -70,9 +71,9 @@ class MergeProofSnapshotTest(unittest.TestCase):
         return [{"filename": p} for p in self.git("diff", "--name-only", "--no-renames", old, new).splitlines()]
 
     def gh(self, *args):
-        if args[:2] == ("pr", "view"):
+        if args[:2] in (("pr", "view"), ("api", "graphql")):
             own = self.git("rev-list", "--reverse", "--first-parent", f"{self.root}..HEAD").splitlines()
-            return json.dumps({"title": "T", "body": "Closes #7", "headRefOid": own[-1],
+            return snapshot_reply(args, {"title": "T", "body": "Closes #7", "headRefOid": own[-1],
                                "files": [{"path": f["filename"]} for f in self.names("agent", "HEAD")],
                                "commits": [{"oid": sha} for sha in own]})
         if args[:2] == ("pr", "diff"):
