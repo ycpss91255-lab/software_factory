@@ -39,15 +39,58 @@ def install_harness(ws):
         f.write(ws_harness.manifest_text(ws))
 
 
+def codex_hook_records(ws):
+    import json
+    path = os.path.join(os.path.realpath(ws), ".codex", "hooks.json")
+    with open(path, encoding="utf-8") as f:
+        groups = json.load(f)["hooks"]["PreToolUse"]
+    out = {}
+    for i, group in enumerate(groups):
+        for j, hook in enumerate(group["hooks"]):
+            identity = {"event_name": "pre_tool_use", "matcher": group["matcher"], "hooks": [{"async": False, **hook}]}
+            raw = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            out[f"{path}:pre_tool_use:{i}:{j}"] = "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+    return out
+
+
+def trust_codex_hooks(home, ws):
+    path = os.path.join(home, ".codex", "config.toml")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    with open(path, "a", encoding="utf-8") as f:
+        for key, digest in codex_hook_records(ws).items():
+            if f'[hooks.state."{key}"]' not in text:
+                f.write(f'\n[hooks.state."{key}"]\ntrusted_hash = "{digest}"\n')
+
+
+def use_home(test, home):
+    from unittest import mock
+    p = mock.patch.dict(os.environ, {"HOME": home})
+    p.start()
+    test.addCleanup(p.stop)
+
+
+def private_home():
+    import isolation
+    home = os.path.realpath(os.path.expanduser("~"))
+    if home.startswith(isolation.PRIVATE_TMP + os.sep):
+        return home
+    if not isolation._running:
+        return None
+    home = isolation.tmpdir()
+    use_home(isolation._running[-1], home)
+    return home
+
+
 def trust_home(home, ws):
     import trust
-    import ws_harness
     bdir = os.path.join(home, ".trust-backup")
     for path in trust.ws_targets(ws):
         trust.apply(home, trust.plan(home, path, trust.ws_kinds(ws, path)), backup_dir=bdir)
-    with open(os.path.join(home, ".codex", "config.toml"), "a", encoding="utf-8") as f:
-        for key in ws_harness.codex_hook_keys(ws):
-            f.write(f'\n[hooks.state."{key}"]\ntrusted_hash = "sha256:test"\n')
+    trust_codex_hooks(home, ws)
 
 
 def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None, home=None):
@@ -57,6 +100,10 @@ def complete_marker(ws, skill_version=None, drop=(), states=None, versions=None,
         install_harness(ws)
     if home:
         trust_home(home, ws)
+    if os.path.isfile(os.path.join(ws, ".codex", "hooks.json")):
+        default_home = private_home()
+        if default_home:
+            trust_codex_hooks(default_home, ws)
     rows = {}
     for it in init.items():
         if it.name in drop:
@@ -122,3 +169,4 @@ class WsCase(unittest.TestCase):
         os.makedirs(self.ws)
         self.home = os.path.join(self.tmp, "home")
         os.makedirs(self.home)
+        use_home(self, self.home)
