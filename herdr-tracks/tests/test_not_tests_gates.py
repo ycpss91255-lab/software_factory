@@ -21,6 +21,18 @@ class DeclaredGates(checks.unittest.TestCase):
             commit["files"][0].update(status="renamed", previous_filename=previous)
         return commit
 
+    def test_builder_gate_requires_regular_file_in_declared_directory(self):
+        for mode in ("120000", None):
+            with self.subTest(mode=mode):
+                change = self.edit(SCRIPT)
+                if mode is not None:
+                    change["files"][0]["mode"] = mode
+                pr = snap([red(), change])
+                pr["files"] = change["files"]
+                gate = pr_gates.gate_builder_tests(pr, {**CFG, "test": {"not_tests": ["script/test/"]}})
+                self.assertEqual(gate["status"], "fail", gate)
+                self.assertIn(SCRIPT, gate["detail"])
+
     def test_builder_gate_allows_only_unlocked_scripts(self):
         for path, previous, locked in (
             (SCRIPT, "tests/unit.sh", False),
