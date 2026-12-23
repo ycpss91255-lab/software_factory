@@ -2341,7 +2341,15 @@ class Runner:
             if os.path.exists(out):
                 os.remove(out)
 
+    def set_quota_until(self, until):
+        if until is None:
+            round_restart.update_state(self.box, self.n, remove=("quota_until",))
+        else:
+            round_restart.update_state(self.box, self.n, quota_until=until)
+
     def bind(self, io):
+        io.set_quota_until = self.set_quota_until
+        io.account_roles = {user: role for role, user in self.acct.items()}
         io.branch, io.ignore_prs = self.branch, set(self.ignore_prs)
         io._verifier, io._fixer, io._cleaner = self.verify, self.fix, self.cleanup
         io.resume_state, io.fix_rounds = self.resume_state, self.fix_rounds
