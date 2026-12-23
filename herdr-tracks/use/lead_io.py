@@ -201,15 +201,14 @@ def list_supplement(text, title):
 
 def research_wording(title, body):
     errors = []
-    for start, _, line, code in evidence.markdown_blocks(body):
-        if code:
-            continue
-        words = [word for word in body_lint.FILLERS if word in line]
-        if "未驗證" not in line:
-            words.extend(evidence.GUESS.findall(line.replace("**", "").replace("__", "")))
-        if words:
-            number = body.count("\n", 0, start) + 1
-            errors.append(f"{title} 內文第 {number} 行含「{'、'.join(words)}」")
+    for _, _, _, item, numbers in evidence._comment_items(body, errors, title):
+        for number, line in zip(numbers, item.split("\n")):
+            line = line.replace("**", "").replace("__", "")
+            words = [word for word in body_lint.FILLERS if word in line]
+            if "未驗證" not in item:
+                words.extend(evidence.GUESS.findall(line))
+            if words:
+                errors.append(f"{title} 內文第 {number} 行含「{'、'.join(words)}」")
     return errors
 
 
@@ -225,16 +224,20 @@ def _supplement_errors(body, kind, source):
         rest = rest[len(quote) + 2:]
     if rest and not rest.startswith(("## Root cause\n", "## 最小範例\n", "## Test seams\n")):
         return ["補件引用後的研究段落格式不符"]
-    errors = body_lint._privacy(body)
-    checked = [opening, separator]
-    for start, end, _, code in evidence.markdown_blocks(rest, errors):
-        block = rest[start:end]
-        if code:
-            block = evidence.GUESS.sub("…", block)
-            for word in body_lint.FILLERS:
-                block = block.replace(word, "…")
-        checked.append(block)
-    return errors + body_lint.check_comment("".join(checked), kind)
+    errors = body_lint._privacy(body) + body_lint.check_comment(opening, kind)
+    headings = []
+    for start, end, line, code in evidence.markdown_blocks(rest, errors):
+        if not code and evidence.HEADING.match(line):
+            title = line.strip().lstrip("#").strip()
+            if title not in ("Root cause", "最小範例", "Test seams"):
+                return ["補件研究段落標題不符"]
+            headings.append((start, end, title))
+    for i, (_, start, title) in enumerate(headings):
+        end = headings[i + 1][0] if i + 1 < len(headings) else len(rest)
+        content = rest[start:end].strip()
+        errors.extend(research_wording(title, content))
+        errors.extend(evidence.check_comment(content, research_title=title))
+    return errors
 
 
 def send_generated(io, issue, body, kind="decision", *, pr=False, recover=None, source=None):
