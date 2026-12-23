@@ -265,6 +265,27 @@ class SharedReviewTest(unittest.TestCase):
         self.assertIn("未執行", skipped[0])
         self.assertTrue(skipped[0].replace("未執行", "").strip(" ：:，。"))
 
+    def test_related_execution_scope_follows_filename(self):
+        skipped = ["tests/helper.py", "tests/test_data.json"]
+        executed = ["tests/test_a.py", "tests/demo_test.py"]
+        for configured in (True, False):
+            with self.subTest(configured=configured):
+                self.setUp()
+                self.related_files(skipped + executed, configured=configured)
+                result = self.s.r.verify(7)
+                self.assertEqual(result.get("review"), "pass", result)
+                self.assertEqual(len(self.tasks()), 4)
+                checks = json.loads(self.packet().read_text())["checks"]
+                ran = [Path(c["command"][-1]).name for c in checks if c["kind"] == "related"]
+                self.assertCountEqual(ran, [Path(name).name for name in executed])
+                reasons = {c["path"]: c["output"] for c in checks if c["kind"] == "unavailable"}
+                self.assertCountEqual(reasons, skipped)
+                for name, reason in reasons.items():
+                    self.assertIn("未執行", reason, name)
+                    self.assertTrue(reason.replace("未執行", "").strip(" ：:，。"), name)
+                    if configured:
+                        self.assertNotIn("未設定", reason, name)
+
     def test_configured_runner_skips_space_in_filename(self):
         name = "tests/test_a b.py"
         calls = self.related_files([name, "tests/test_a.py"])
