@@ -130,6 +130,29 @@ class SharedReviewTest(unittest.TestCase):
         self.assertEqual(len(self.tasks()), 0, self.events)
         self.assertNotEqual(result.get("review"), "pass")
 
+    def assert_incomplete_replay_returns(self, truncate):
+        def incomplete(argv, **kw):
+            rc, out = self.command(argv, **kw)
+            return rc, truncate(out) if "--replay" in argv else out
+
+        self.s.r.sh = incomplete
+        result = self.s.r.verify(7)
+        self.assertIn("replay", self.events)
+        self.assertEqual(len(self.tasks()), 0, self.events)
+        self.assertEqual(result["review"], "return")
+
+    def test_header_only_replay_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.splitlines()[0] + "\n")
+
+    def test_replay_without_pair_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.splitlines()[0] + "\n" + out.splitlines()[-1])
+
+    def test_replay_without_pair_verdict_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.replace("：通過\n", "\n"))
+
+    def test_replay_without_summary_stops_dispatch(self):
+        self.assert_incomplete_replay_returns(lambda out: out.split("紅綠重跑通過")[0])
+
     def test_check_failure_stops_dispatch(self):
         self.failed = "replay"
         result = self.s.r.verify(7)
