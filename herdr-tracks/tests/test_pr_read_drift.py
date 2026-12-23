@@ -32,6 +32,13 @@ class MovingPull(unittest.TestCase):
 
 
 class SmallPull(unittest.TestCase):
+    def test_commit_file_limit(self):
+        pr = small()
+        pr.commit_files[pr.head] = [dict(filename=f"src/{i}.py") for i in range(3000)]
+        report = stopped(self, pr)
+        self.assertIn("3000", report)
+        self.assertIn(pr.head[:7], report)
+
     def test_small_missing_rows(self):
         for key in ("commits", "files", "comments", "reviews"):
             with self.subTest(collection=key):
