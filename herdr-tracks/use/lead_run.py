@@ -2543,7 +2543,9 @@ class Runner:
         if self.ctx.get("packet"):
             failure = self._verify_suite(head, step["gh_user"], rnd)
             if failure:
-                round_restart.record_stage(self.box, self.n, rnd, "code_fixes", [])
+                reasons = self._verified_reasons(["full_suite"], head, {}, rnd, suite_account=step["gh_user"])
+                round_restart.record_stage(self.box, self.n, rnd, "final", "fixes")
+                round_restart.record_stage(self.box, self.n, rnd, "return_reasons", reasons)
                 round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
                 return dict(o, ok=False, feedback=failure, review_items=[["full-suite", failure]])
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
