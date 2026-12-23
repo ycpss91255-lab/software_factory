@@ -86,10 +86,12 @@ def stable_root(root):
     return root
 
 
+STOP_CODES = ("format", "branch_behind", "approval_stuck", "denied_stuck", "prompt_changed", "stalled")
 BUILD_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled", "tests_wrong", "red_conflict"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "pr": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
@@ -110,6 +112,7 @@ TESTW_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "blocked_real", "stalled"]},
+        "reason_code": {"type": "string", "enum": list(STOP_CODES)},
         "summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
         "red_commits": {"type": "array", "items": {"type": "string"}},
@@ -543,10 +546,6 @@ class Runner:
     def _judgment(self, name, cause, task_key=None, category=None):
         state = round_restart.read_state(self.box, self.n)
         seen = state.get("lead_causes", [])
-        if category is None:
-            groups = {"format": ("格式", "交接"), "sync": ("同步", "落後", "衝突"),
-                      "review": ("審查", "驗收"), "tests": ("測試", "紅燈")}
-            category = next((k for k, words in groups.items() if any(w in cause for w in words)), "stalled")
         step = f"{name}:{self.ctx['round']}:{self.ctx.get('writer_cycle', 1)}:"
         key = step + category
         if key in seen or sum(item.startswith(step) for item in seen) >= 3:
@@ -580,8 +579,9 @@ class Runner:
                 continue
             if result.get("status") != "stalled":
                 return result
-            cause = "；".join(result["blockers"]) or result["summary"]
-            if not cause or not self._judgment(name, cause, task_key):
+            code = result.get("reason_code") or "stalled"
+            cause = "；".join(result["blockers"]) or result["summary"] or code
+            if not self._judgment(name, cause, task_key, code):
                 return result
 
     def _drive_step(self, name, kind, gh_user, role, task, schema, poll_s, instance):
@@ -854,6 +854,7 @@ class Runner:
         commit = " ".join(shlex.quote(x) if re.search(r"[^\w@%+=:,./-]", x) else x for x in
                           ("python3", "-I", os.path.join(HERE, "commit_tdd.py"), "--worktree", self.wt_path, "--message-file", msg))
         return f"""【共同規則】
+- 回報 stalled 時以 reason_code 標記本次停止原因（{'、'.join(STOP_CODES)}），未分類用 stalled。
 - 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
 - 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
 - 在目標 repo 執行 python3 -I {_tool('gates/body_lint.py')} <模式> <留言檔>，交接用 handoff、審查用 review、決策用 decision，通過才送出。
