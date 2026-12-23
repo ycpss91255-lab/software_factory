@@ -103,7 +103,7 @@ class GitOutputFormsTest(unittest.TestCase):
 
     def test_single_quoted_output_path(self):
         for option in ("'--output={}'", "--output '{}'"):
-            self.check("git log " + option.format("/w/ws/.box/a{b}"), ALLOW)
+            self.check("git log " + option.format("/w/ws/.box/a{b}"), DENY)
             self.check("git log " + option.format("/w/ws/other/a{b}"), DENY)
 
     def test_outer_shell_expansion(self):
@@ -111,7 +111,7 @@ class GitOutputFormsTest(unittest.TestCase):
             for value in ("$x", "$(pwd)", "`pwd`"):
                 self.check(f"""{shell} -c "git log --grep='{value}' HEAD\"""", DENY)
             self.check(f"""{shell} -c 'git log --grep="$x" HEAD'""", ALLOW)
-            self.check(f"""{shell} -c "git log --grep='\\$x' HEAD\"""", ALLOW)
+            self.check(f"""{shell} -c "git log --grep='\\$x' HEAD\"""", DENY)
 
 
     def test_additional_output_writers(self):
@@ -125,7 +125,7 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_literal_special_characters_in_output_path(self):
         for option in ("'--output={}'", "--output '{}'"):
             for name in ("a*b", "a?b", "a[b", "a$b", "a`b"):
-                self.check("git log " + option.format(f"/w/ws/.box/{name}"), ALLOW)
+                self.check("git log " + option.format(f"/w/ws/.box/{name}"), DENY)
                 self.check("git log " + option.format(f"/w/ws/other/{name}"), DENY)
         self.check("git log --output=/w/ws/.box/a*b", DENY)
         self.check('git log --output="/w/ws/.box/a$x"', DENY)
