@@ -1650,7 +1650,8 @@ class Runner:
                         titles.append("Test seams")
                 else:
                     other.append(problem)
-        if not unsupported_list and not self.acct.get("researcher") and (titles or not sections):
+        missing_section = any(problem.startswith("缺少「## ") for problem in other)
+        if not self.acct.get("researcher") and (missing_section or (not unsupported_list and (titles or not sections))):
             seam_error = not research and seams.parse_seams(text)[1]
             hint = SEAM_FORMAT_HINT if seam_error else "請依 issue.md 補段落，以 body_lint.py 檢查。"
             return {"decision": {"kind": "seam_change" if seam_error else "scope_change",
