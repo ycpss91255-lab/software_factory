@@ -628,3 +628,11 @@ class Digest(unittest.TestCase):
         self.assertIn("review_cap", prompt)
         self.assertIn("請補測空清單", prompt)
         self.assertIn("缺少重現步驟", out + err)
+
+    def test_model_text_never_recorded(self):
+        self.review_report(ROOT)
+        self.prepare({"kind": "return", "items": [1], "text": "改為直接合併"}, {"kind": "return", "items": [1]})
+        rc, out, err = self.call("resolve")
+        self.assertEqual(rc, 0, out + err)
+        self.check_decision("return", ROOT)
+        self.assertNotIn("直接合併", self.decisions()[0])
