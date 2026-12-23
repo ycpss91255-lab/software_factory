@@ -208,3 +208,47 @@ class Digest(unittest.TestCase):
 
     def test_resolve_major_action(self):
         self.require_user("是否刪除遠端資源？", self.answer())
+
+    def test_resolve_once_per_report(self):
+        self.prepare(self.answer())
+        self.call("resolve")
+        self.call("resolve")
+        self.check_decision("approve")
+        self.assertEqual(len(self.models), 1)
+        new_url = URL + "#issuecomment-23"
+        self.report["handoff_url"] = new_url
+        self.forge_io.records.append(dict(self.forge_io.records[2], url=new_url))
+        self.call("resolve")
+        self.assertEqual(len(self.decisions()), 2)
+        self.assertEqual(len(self.leads), 2)
+
+    def test_resolve_concurrent_single_decision(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, BrokenBarrierError
+
+        self.prepare(self.answer())
+        start, overlap = Barrier(2), Barrier(2)
+        run = self.run_command
+
+        def delayed(argv):
+            if "lead_run.py" not in " ".join(argv):
+                try:
+                    overlap.wait(timeout=1)
+                except BrokenBarrierError:
+                    pass
+            return run(argv)
+
+        def resolve():
+            start.wait(timeout=5)
+            try:
+                return self.invoke("resolve")
+            except SystemExit as exc:
+                return exc.code
+
+        self.run_command = delayed
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(resolve) for _ in range(2)]
+            codes = [job.result(timeout=10) for job in jobs]
+        self.assertIn(0, codes)
+        self.check_decision("approve")
+        self.assertEqual(len(self.models), 1)
