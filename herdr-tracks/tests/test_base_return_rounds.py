@@ -31,7 +31,7 @@ def returned(*fixes, reasons=("defect",)):
 
 class BaseReturnRoundsTest(unittest.TestCase):
     def run_lead(self, finals, patches=("same",) * 3, spec=None, limit=3, interrupted=False,
-                 behind=(2, 0, 0), rewrite=None):
+                 behind=(2, 0, 0), rewrite=None, suite_exits=None):
         s = two_stage(final=finals)
         if spec:
             s.drive.on("review-spec", *map(ok, spec))
@@ -75,6 +75,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
             nonlocal finals_started
             if name.startswith(FINAL):
                 failed = FAILURE in finals[min(finals_started, len(finals) - 1)]["fixes"]
+                if suite_exits is not None:
+                    failed = suite_exits[finals_started] != 0
                 finals_started += 1
                 rows[HEADS[step]] = dict(context="full-suite", creator={"login": "fin-acct"},
                                          state="failure" if failed else "success",
@@ -157,3 +159,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
     def test_unverified_behind_base_counts_as_defect(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
+
+    def test_unverified_full_suite_counts_as_defect(self):
+        for reasons in (["full_suite"], ["behind_base", "full_suite"]):
+            with self.subTest(reasons=reasons):
+                self.assert_full_retry(returned(FAILURE, reasons=reasons), suite_exits=(0, 0))
