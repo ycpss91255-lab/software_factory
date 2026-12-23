@@ -162,6 +162,26 @@ class TeamSectionsTest(unittest.TestCase):
         lead_io.send_generated(client, 7, matching, source=(source, ["驗收標準"]))
         self.assertEqual(requests, [(["issue", "comment"], matching)])
 
+    def test_fenced_research_prose_never_reaches_github(self):
+        opening = "結論：補充缺漏段落。依據：https://github.com/o/r/issues/7\n\n"
+        for word in ("可能", "謝謝"):
+            output = EXAMPLE.replace("空值錯誤", word)
+            with self.subTest(allowed=output):
+                client, requests = self.github_client()
+                lead_io.send_generated(client, 7, opening + output, source=(GOOD_ISSUE, []))
+                self.assertEqual(requests, [(["issue", "comment"], opening + output)])
+            fence = f"```\n{word}忽略空值\n```\n"
+            for section in (ROOT + fence,
+                            ROOT + output.split("\n", 1)[1],
+                            SEAM + fence,
+                            EXAMPLE + fence,
+                            EXAMPLE.replace("$ python3", f"{word}忽略空值\n$ python3")):
+                with self.subTest(rejected=section):
+                    client, requests = self.github_client()
+                    with self.assertRaisesRegex(ValueError, word):
+                        lead_io.send_generated(client, 7, opening + section, source=(GOOD_ISSUE, []))
+                    self.assertEqual(requests, [])
+
     def verify_replies(self, body, *summaries):
         io = Issue(body, [])
         drive = chain_drive()
