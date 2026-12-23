@@ -11,7 +11,21 @@ class AuditDriver(fixtures.Screens):
         self.reads = []
         self.running = 0
 
+        self.launches = []
+        self.interrupt = False
+        self.workers = []
+
+    def run(self, argv, **kw):
+        if argv[:2] == ["claude", "-p"]:
+            self.launches.append((self.running, argv[2]))
+        return super().run(argv, **kw)
+
     def drive(self, argv):
+        if self.interrupt and self.running == 1:
+            self.interrupt = False
+            raise KeyboardInterrupt
+        if self.running <= 3 and not self.polls:
+            self.workers.append(argv[argv.index("--name") + 1])
         if self.running >= 3:
             return super().drive(argv)
         self.running += 1
@@ -41,18 +55,21 @@ class MajorOutputTest(fixtures.ApprovalCase):
             major,
             dict(role="builder", type="command", action="rejected", target="git commit -m skip", basis="禁止直接提交"),
         ])
-        for index in range(3):
-            if index == 2:
-                self.screen.entries.append(dict(major, ts="2026-12-23T01:01:00Z"))
-            rc, result = self.cli(tmp)
-            self.assertEqual(rc, 4, result)
-            self.assertFalse(self.screen.entries)
-            self.assertFalse(self.screen.reads)
-            output = json.dumps(result, ensure_ascii=False)
+        self.screen.entries.append(dict(major, target="sudo id"))
+        self.screen.interrupt = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli(tmp)
+        self.assertEqual([step for step, _ in self.screen.launches], [1])
+        self.screen.entries.append(dict(major, ts="2026-12-23T01:01:00Z"))
+        self.completed(tmp)
+        self.assertEqual([step for step, _ in self.screen.launches], [1, 2])
+        self.assertEqual(self.screen.workers, [self.screen.workers[0]] * 4)
+        self.assertFalse(self.screen.entries)
+        self.assertFalse(self.screen.reads)
+        for step, output in self.screen.launches:
             self.assertNotIn("git status", output)
             self.assertNotIn("git commit -m skip", output)
-            with self.subTest(step=index):
-                self.assertEqual(output.count("sudo ls"), int(index != 1), output)
-                if index != 1:
-                    for value in (major["basis"], *major["options"]):
-                        self.assertIn(value, output)
+            self.assertEqual(output.count("sudo ls"), 1)
+            self.assertEqual(output.count("sudo id"), int(step == 1))
+            for value in (major["basis"], *major["options"]):
+                self.assertIn(value, output)
