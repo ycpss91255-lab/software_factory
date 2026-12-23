@@ -24,14 +24,14 @@ class CommitBypassTest(unittest.TestCase):
                      self.common / "worktrees/demo", self.common / "worktrees/other"):
             path.mkdir(parents=True)
 
-    def guard(self, role, command):
+    def guard(self, role, command, cwd=None):
         env = dict(PATH=os.defpath, HERDR_TRACKS_AGENT="1", HERDR_TRACKS_ROLE=role,
                    HERDR_TRACKS_WS=str(self.ws), HERDR_TRACKS_WORKTREE=str(self.wt),
                    HERDR_TRACKS_ISSUE="7", HERDR_TRACKS_BOX=str(self.box), HERDR_TRACKS_REPO="o/r")
-        payload = dict(hook_event_name="PreToolUse", tool_name="Bash", cwd=str(self.wt),
+        payload = dict(hook_event_name="PreToolUse", tool_name="Bash", cwd=str(cwd or self.wt),
                        tool_input={"command": command})
         return subprocess.run([sys.executable, "-I", str(GUARD)], input=json.dumps(payload), text=True,
-                              capture_output=True, cwd=self.wt, env=env)
+                              capture_output=True, cwd=cwd or self.wt, env=env)
 
     def assert_denied(self, *commands):
         for role in ("builder", "test_writer"):
@@ -139,3 +139,20 @@ class CommitBypassTest(unittest.TestCase):
             f"touch {self.common}/worktrees/demo/commondir",
             f"touch {self.common}/worktrees/other/index",
         )
+
+    def test_cd_sets_the_directory_for_commit_commands(self):
+        add = "git add tests/test_demo.py"
+        merge = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py --worktree ."
+        cases = (
+            (self.wt, f"cd {self.ws}/src && {add}", 2),
+            (self.ws, f"cd {self.wt} && {add}", 0),
+            (self.ws, f"cd {self.wt} && {merge}", 0),
+        )
+        for cwd, command, code in cases:
+            with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                result = self.guard("builder", command, cwd)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code:
+                    self.assertTrue(result.stderr.strip())
+                else:
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
