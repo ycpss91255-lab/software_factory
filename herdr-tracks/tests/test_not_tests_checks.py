@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 from pathlib import Path
 import unittest
@@ -45,6 +46,21 @@ class PathChecks(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = refactor_check.main(["--repo", self.repo.wt, "base..HEAD"])
         self.assertEqual(rc, 0, out.getvalue())
+
+    def test_refactor_missing_config_reports_distinct_error(self):
+        self.repo.write("tests/test_check.py", "x = 1", self.repo.wt)
+        self.repo.commit("refactor(x): 整理（REFACTOR）（#1）", self.repo.wt)
+        command = [sys.executable, "-I", refactor_check.__file__, "--repo", self.repo.wt, "base..HEAD"]
+        violation = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(violation.returncode, 1, violation)
+        self.assertIn("tests/test_check.py", violation.stdout)
+        missing = Path(self.repo.root, "missing.toml")
+        result = subprocess.run(command, capture_output=True, text=True,
+                                env={**os.environ, "HERDR_TRACKS_CONFIG": str(missing)})
+        message = (result.stdout + result.stderr).strip()
+        self.assertNotIn(result.returncode, (0, violation.returncode))
+        self.assertNotIn("Traceback", message)
+        self.assertRegex(message, r"找不到|不存在|無法讀取|No such file|not found")
 
     def test_replay_runs_pair_with_runner_change(self):
         red = self.repo.red()
