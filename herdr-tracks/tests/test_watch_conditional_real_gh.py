@@ -231,6 +231,18 @@ class RealGhWatch(unittest.TestCase):
         self.change(7, NEW, '"second"', labels=LABEL)
         self.assertIn("#7 需要決定 " + url, self.poll(130))
 
+    def test_same_second_close_after_unchanged_page_tail(self):
+        import handoff
+        self.remote["paginate"] = True
+        self.remote_issue(99, OLD)
+        self.track(7, stamp=OLDER)
+        url = self.comment(7, OLDER, handoff.skeleton("report", "supervisor", 7, 12, "abcdef0", "1234567890abcdef"))
+        self.assertNotIn("#7 完成", self.poll())
+        for n in range(100, 199):
+            self.remote_issue(n, NEW)
+        self.change(7, OLD, '"second"', state="closed")
+        self.assertIn("#7 完成 " + url, self.poll(130))
+
     def test_equal_timestamp_across_rounds_is_reported(self):
         self.track(7, 8, 10)
         self.track(9, stamp=OLDER)
