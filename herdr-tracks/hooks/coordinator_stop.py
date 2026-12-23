@@ -55,11 +55,15 @@ def _writes_issue(command, repo, config, cwd):
     return (Path(cwd) / args[args.index("--config") + 1]).resolve() == Path(config).resolve()
 
 
+def _skip_reason(text):
+    return re.search(r"(?m)^\s*不需記錄[：:][ \t]*\S", text)
+
+
 def _discussion(event, repo, config):
     import report
     if not event.get("session_id") or not event.get("transcript_path"):
         return ""
-    if re.search(r"(?m)^\s*不需記錄[：:][ \t]*\S", event.get("last_assistant_message") or ""):
+    if _skip_reason(event.get("last_assistant_message") or ""):
         return ""
     missing = []
     pending = set()
@@ -86,6 +90,8 @@ def _discussion(event, repo, config):
                 if role == "assistant":
                     if kind == "text":
                         answered = True
+                        if _skip_reason(block["text"]):
+                            missing.clear()
                     elif kind == "tool_use" and block.get("name") == "Bash" and block.get("id"):
                         command = block.get("input", {}).get("command", "")
                         if _writes_issue(command, repo, config, event.get("cwd") or "."):
