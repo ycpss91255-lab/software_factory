@@ -92,6 +92,17 @@ def make(tmp, **kw):
 
     def sh(argv, timeout=None):
         cmds.append(list(argv))
+        if argv[:4] == ["git", "-C", r.wt_path, "--git-dir=.git"]:
+            if argv[4:] == ["status", "--porcelain"]:
+                return 0, ""
+            if argv[4:] == ["branch", "--show-current"]:
+                return 0, r.branch
+            if argv[4:] == ["rev-parse", "HEAD"]:
+                if hasattr(io, "local_head"):
+                    return 0, io.local_head
+                return 0, io.pr_binding(r.ctx["pr"])["head_sha"]
+            if argv[4] == "fetch" and hasattr(io, "fetch_error"):
+                return 1, io.fetch_error
         return 0, ""
     cfg = dict(resolved=RESOLVED, issue=7, slug="demo", repo="o/r", ws=os.path.join(tmp, "p_ws"), cwd=tmp,
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
