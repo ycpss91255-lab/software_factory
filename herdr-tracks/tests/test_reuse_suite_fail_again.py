@@ -31,11 +31,21 @@ class ReuseSuiteFailAgainTest(unittest.TestCase):
 
         def start(name):
             if "review-final" in name:
-                failed = head == HEAD_B or first is not FINAL_PASS
-                rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
-                                  state="failure" if failed else "success",
-                                  description=f"test --all (exit {int(failed)}) tests=1")
+                record()
 
+        def record():
+            failed = head == HEAD_B or first is not FINAL_PASS
+            rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
+                              state="failure" if failed else "success",
+                              description=f"test --all (exit {int(failed)}) tests=1")
+            return int(failed), rows[head]["description"]
+
+        def command(argv, **kw):
+            if any(str(arg).endswith("full_suite.py") for arg in argv):
+                return record()
+            return shell(argv, **kw)
+
+        shell, runner.sh = runner.sh, command
         s.io.gh = statuses
         s.drive.after_start = start
         runner.verify(7)
@@ -53,6 +63,6 @@ class ReuseSuiteFailAgainTest(unittest.TestCase):
         for first in (FINAL_PASS, failing_first):
             with self.subTest(first=first["verdict"]):
                 names, code, log = self.sync(first)
-                self.assertEqual(names, ["i7-claude-review-final-r2"], log)
+                self.assertEqual(names, [], log)
                 self.assertNotEqual(code, 0, log)
                 self.assertNotIn("merge", log)
