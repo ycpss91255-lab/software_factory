@@ -589,3 +589,22 @@ class Digest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertRegex(raw, r"(?<!\d)1\D{0,30}" + ROOT)
         self.assertRegex(raw, r"(?<!\d)2\D{0,30}請補測空清單")
+
+    def test_sync_cap_from_verify(self):
+        import lead
+        import lead_io
+        from test_lead import FakeIO as Source
+
+        source = Source([])
+
+        def conflict(issue):
+            raise lead_io.MergeConflictError(12, "agent", "文件衝突")
+
+        source.verify = conflict
+        lead.run_issue(7, source, max_failures=2)
+        self.deliver(source)
+        self.prepare({"kind": "approve"})
+        rc, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 1)
+        self.assertEqual(rc, 0, out + err)
+        self.check_decision("approve")
