@@ -71,6 +71,18 @@ class StandaloneConflictCheck(DispatchCase):
         rc = self.check_empty_slot(682, 8, "sf-i682-review-standards-r8", slot="reviewer-standards")
         self.assertEqual(rc, 0, self.err.getvalue())
 
+    def test_writer_r3_empty_pane_matches_only_registered_instance(self):
+        table = team_layout.new_table(806, "t1", "w7", None, False, 0.5)
+        table["slots"] = {"lead": "p1", "tester#2": "p2", "tester#4": "p4"}
+        team_layout.save_table(str(Path(self.ws, ".box")), 806, table)
+        label = "sf-i806-test-writer-r3"
+        args = ["--ws", self.ws, "--issue", "806", "--writers", "3"]
+        self.panes = [{"workspace_id": "w7", "tab_id": "t1", "pane_id": "p4", "label": label}]
+        self.assertEqual(name_conflicts.main(args), 0, self.err.getvalue())
+        self.panes[0]["pane_id"] = "p2"
+        self.assertEqual(name_conflicts.main(args), 8, self.err.getvalue())
+        self.assertIn(f"{label} @ w7 (p2)", self.err.getvalue())
+
     def check_slots(self, slots, labels):
         table = team_layout.new_table(708, "t1", "w7", None, False, 0.5)
         table["slots"] = dict(slots, lead="p1")
