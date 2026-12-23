@@ -225,6 +225,12 @@ echo probe_ok=1
 
         for label, rows in (
             ("decide 失敗", ran(decide, failed=True)),
+            ("留言 --help", ran(comment + " --help")),
+            ("留言 -h", ran(comment + " -h")),
+            ("建立 issue --help", ran("gh issue create -R o/r --help")),
+            ("建立 issue -h", ran("gh issue create -R o/r -h")),
+            ("decide --help", ran(decide + " --help")),
+            ("decide -h", ran(decide + " -h")),
             ("帶帳號寫到其他 repo", ran(comment.replace("o/r", "o/other"))),
             ("只讀取 issue", ran("GH_TOKEN=$(gh auth token --user lead) gh issue view 858 -R o/r --comments")),
         ):
