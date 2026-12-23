@@ -1563,9 +1563,17 @@ class Runner:
                     checklist = checklist[:start] + "- [ ] " + checklist[start + marker.end():]
             sections.append(f"## 驗收標準\n{checklist}")
         if any("相關" in e for e in problems):
-            parent_label = re.compile(r"上層[ \t]*[：:]?[ \t]*(#\d+(?:[ \t、,，/或和與及]+#\d+)*)")
-            parents = {number for _, _, line, code in body_lint.markdown_blocks(text) if not code
-                       for group in parent_label.findall(line) for number in re.findall(r"#\d+", group)}
+            parent_label = re.compile(r"上層[ \t]*[：:]?[ \t]*#\d+")
+            parents = set()
+            for _, _, line, code in body_lint.markdown_blocks(text):
+                if code:
+                    continue
+                for field in re.split(r"[｜|]\s*(?=\w+\s*[：:])", line):
+                    match = parent_label.search(field)
+                    if match:
+                        parents.update(re.findall(r"#\d+", field[match.start():]))
+            if len(parents) > 1:
+                return self._stop("上層候選不唯一：" + "、".join(sorted(parents)), "coordinator_decision")
             if len(parents) == 1:
                 related = body_lint._section(text, "相關") or ""
                 label = "上層：" + parents.pop()
