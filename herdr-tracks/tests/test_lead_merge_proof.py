@@ -120,3 +120,12 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(len(self.writers()), 1, result)
         self.h.check(("pass",))
         self.assertEqual(result.get("review"), "pass", result)
+
+    def test_builder_confirmation_still_sends_every_file_to_the_writer(self):
+        self.merged = self.h.merge("a = 5\n")
+        self.h.confirm(*[(self.merged, self.h.blob(self.merged, p), p) for p in self.paths], who="bld-acct")
+        self.h.check(("fail",))
+        result = self.settle(self.resumed())
+        self.assertIn("test-writer", names(self.drive)[0])
+        self.assertEqual(len(self.writers()), 1, result)
+        self.h.check(("pass",))
