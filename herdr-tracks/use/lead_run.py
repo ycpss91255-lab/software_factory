@@ -2079,6 +2079,20 @@ class Runner:
             except lead_io.StaleBaseError as stale:
                 self.io.update_branch(stale, self.ctx["head"])
 
+    def _clear_head_waits(self, new_head):
+        old_head = self.ctx.get("seen_head") or self.ctx.get("head")
+        if new_head:
+            self.ctx["seen_head"] = new_head
+        if not old_head or not new_head or old_head == new_head:
+            return
+        waits = getattr(self.io, "github_waits", None)
+        if not isinstance(waits, dict):
+            return
+        for operation in tuple(waits):
+            if isinstance(operation, tuple) and len(operation) >= 2 and isinstance(operation[1], tuple):
+                if any(isinstance(arg, str) and old_head in arg for arg in operation[1]):
+                    del waits[operation]
+
     def _align_review_head(self, head, *, syncing=False):
         if not head or not (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
             return None
@@ -2200,6 +2214,7 @@ class Runner:
                 if bad:
                     return {"gates_ok": False, "review": "return", "feedback": bad}
                 head = (binding or {}).get("head_sha")
+                self._clear_head_waits(head)
                 if sync and (not head or head == sync["head"] or self.ctx["pr"] != sync["pr"]):
                     return self._stop(f"builder 已回報同步完成，但 PR #{sync['pr']} 的 head 未變或無法確認",
                                       "coordinator_decision")
