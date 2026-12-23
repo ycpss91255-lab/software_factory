@@ -218,3 +218,15 @@ class RealGhWatch(unittest.TestCase):
         self.assertIn("#10 需要決定 " + late_label, out)
         self.assertNotIn("#7 ", out)
         self.assert_not_read(9)
+
+    def test_close_after_handoff_is_reported_incrementally(self):
+        import handoff
+        self.track(7, 8)
+        self.track(9, stamp=OLDER)
+        url = self.comment(7, OLD, handoff.skeleton("report", "supervisor", 7, 12, "abcdef0", "1234567890abcdef"))
+        self.assertNotIn("#7 完成", self.poll())
+        self.change(7, NEW, '"second"', state="closed")
+        out = self.poll(130)
+        self.assertIn("#7 完成 " + url, out)
+        self.assert_not_read(8, 9)
+        self.assert_incremental()
