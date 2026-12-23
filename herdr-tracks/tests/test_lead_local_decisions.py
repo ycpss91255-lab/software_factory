@@ -161,6 +161,18 @@ class LocalDecisionTest(unittest.TestCase):
         self.assertIn(self.io.attempts, range(2, 11))
         self.assertIn("UNKNOWN", self.io.issue_comments(7)[-1])
 
+    def test_escalation_label_is_removed_once_a_rerun_recovers(self):
+        self.drive.on("review-standards", BUSY)
+        self.assert_escalated(self.run_issue())
+        self.drive.on("review-standards", ok(finding("standards")))
+        held = []
+        merge = self.io.merge
+        self.io.merge = lambda issue, binding: held.append(set(self.io.held)) or merge(issue, binding)
+        result = self.run_issue()
+        self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+        self.assertEqual(held, [set()])
+        self.assertEqual(self.io.held, set())
+
     def test_distinct_regressions_receive_separate_documented_fixes(self):
         reasons = ("缺少空值檢查", "錯誤訊息漏掉欄位名稱", "輸出順序錯誤")
         result = self.run_issue(*reasons)
