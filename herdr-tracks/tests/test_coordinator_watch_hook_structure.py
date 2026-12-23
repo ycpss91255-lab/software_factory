@@ -46,6 +46,10 @@ class WatchStructureTest(unittest.TestCase):
                     self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(self.run_hook(f"bash -c '{POLL} &'").returncode, 2)
 
+    def test_foreground_script_accepts_trailing_c_flag(self):
+        result = self.run_hook("bash report.sh -c")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_background_bash_c_after_option_terminator_blocks_poll(self):
         result = self.run_hook(f"bash -c -- '{POLL}' &")
         self.assertEqual(result.returncode, 2, result.stderr)
