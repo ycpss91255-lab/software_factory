@@ -15,8 +15,9 @@ from test_two_stage_review import FINAL_PASS, TWO
 
 
 class Forge(FakeRun):
-    def __init__(self, issue, pr, behind):
+    def __init__(self, issue, pr, behind, conflict=False):
         super().__init__()
+        self.conflict = conflict
         self.issue, self.pr, self.behind = issue, pr, behind
         self.events = []
         self.merged = False
@@ -35,12 +36,16 @@ class Forge(FakeRun):
         if op in (["issue", "comment"], ["pr", "comment"]):
             return 0, f"https://github.com/org/repo/issues/{self.issue}#issuecomment-1"
         if op == ["api", "graphql"]:
+            if self.conflict and self.behind:
+                return status(mergeable="CONFLICTING", mss="DIRTY", queue=False, sha=self.head)
             return status(state=state, queue=False, sha=self.head)
         if any("/compare/" in a for a in cmd):
             self.events.append("compare")
             return 0, json.dumps(dict(behind_by=self.behind))
         if op == ["pr", "update-branch"] or any(a.endswith("/update-branch") or a.endswith("/merges") for a in cmd):
             assert "--rebase" not in cmd
+            if self.conflict and self.behind:
+                return 1, "HTTP 409: Merge conflict"
             self.events.append("sync")
             self.advance()
             return 0, json.dumps(dict(sha=self.head, message="accepted"))
@@ -104,3 +109,10 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
         state = json.loads(Path(ws, ".box/lead-7.state.json").read_text())
         self.assertEqual(state.get("fix_rounds", 0), 0)
+
+    def test_conflict_returns_to_builder_before_final(self):
+        forge = Forge(7, 12, 1, conflict=True)
+        code, result = execute(_paths.tmpdir(), forge)
+        self.assertEqual([e for e in forge.events if e != "compare"],
+                         ["builder", "suite-b", "final-b", "merge"], result)
+        self.assertEqual(code, 0, result)
