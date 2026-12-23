@@ -65,6 +65,19 @@ class EscalationFindings(unittest.TestCase):
         self.assertIn("連線至", self.items[0])
         self.assertIn("補檢查", self.items[0])
 
+    def test_markdown_keeps_quoted_findings(self):
+        for kind, content in (
+            ("list", "檢查結果\n- 推測漏讀設定"),
+            ("fence", "檢查結果\n~~~\n推測漏讀設定\n~~~"),
+            ("heading", "推測漏讀設定\n## 決定\n- 檢查結果"),
+        ):
+            with self.subTest(kind=kind):
+                self.report(content, "推測缺少出口")
+                self.check_items("推測漏讀設定", "推測缺少出口")
+                self.assertIn("檢查結果", next(item for item in self.items if "a.py:5" in item))
+                for item in self.items:
+                    self.assertIn("轉述，未驗證", item)
+
     def test_invalid_final_fix_keeps_location(self):
         final = dict(verdict="fixes", summary="需修正", fixes=["a.py:5：謝謝"])
         self.capture(two_stage(final=(final,)).r)
