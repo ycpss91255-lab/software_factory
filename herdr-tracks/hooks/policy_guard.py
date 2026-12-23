@@ -257,13 +257,21 @@ def space_denial(command):
     return None
 
 
-def commit_denial(command, cwd, ctx):
+def commit_denial(command, cwd, ctx, depth=0):
+    if depth > MAX_SHELL_DEPTH:
+        return "Shell 指令巢狀層數超過檢查上限"
     for segment in _split(command):
         words = shlex.split(segment)
         if any(re.match(r"GIT_\w+=", word) for word in words):
             return "禁止以環境變數改寫 Git 執行環境"
-        tokens = _canon_tokens(segment)
+        tokens = _unwrap(_canon_tokens(segment))
         if not tokens:
+            continue
+        inner = shell_command(tokens)
+        if inner:
+            denial = commit_denial(inner, cwd, ctx, depth + 1)
+            if denial:
+                return denial
             continue
         if os.path.basename(tokens[0]) == "git" and _git_args(tokens[1:])[:1] == ["add"]:
             if (tokens[1] != "add" or not ctx.get("worktree")
