@@ -1597,11 +1597,14 @@ class Runner:
         if not problems:
             return None
         sections = []
+        unsupported_list = False
         for title in ("驗收標準", "相關"):
             if any(e.startswith((f"{title}需要", f"「{title}」段落是空的")) for e in problems):
                 supplement = self._list_supplement(text, title)
                 if supplement:
                     sections.append(supplement)
+                else:
+                    unsupported_list = True
         pending = errors(body_lint.with_supplements(text, sections)) if sections else problems
         titles = []
         other = []
@@ -1617,11 +1620,11 @@ class Runner:
                         titles.append("Test seams")
                 else:
                     other.append(problem)
-        if not self.acct.get("researcher") and (titles or not sections):
+        if not unsupported_list and not self.acct.get("researcher") and (titles or not sections):
             seam_error = not research and seams.parse_seams(text)[1]
             hint = SEAM_FORMAT_HINT if seam_error else "請依 issue.md 補段落，以 body_lint.py 檢查。"
             return {"decision": {"kind": "seam_change" if seam_error else "scope_change",
-                                 "question": f"#{issue} 未設定 researcher，請追加留言補充：{'；'.join(problems)}。{hint}",
+                                 "question": f"#{issue} 未設定 researcher，請追加留言補充，或關閉本 issue 後另開。{'；'.join(problems)}。{hint}",
                                  "options": None, "recommendation": None}}
         if other:
             hint = ("請以 ## 段落標題提供非空白內容。驗收標準使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格。"
