@@ -118,6 +118,31 @@ class AgentTempTest(unittest.TestCase):
         self.assertEqual(tracked.read_bytes(), b"keep")
         self.assertFalse((self.temp / tracked.name).exists())
 
+    def test_move_stays_within_worktree(self):
+        def move(path):
+            return subprocess.run([sys.executable, "-I", APP / "use/move_temp.py", path], cwd=self.tree,
+                                  env=self.agent, capture_output=True, text=True)
+
+        self.temp.rmdir()
+        result = move("probe_tmp.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.temp / "probe_tmp.py").read_bytes(), b"probe")
+        peer = self.temp.with_name("i7-claude-tester")
+        peer.mkdir()
+        (peer / "data").write_bytes(b"peer")
+        (self.tree / "outside").symlink_to(peer, target_is_directory=True)
+        package = self.tree / "package"
+        package.mkdir()
+        (package / "tracked").write_bytes(b"keep")
+        subprocess.run(["git", "add", "package/tracked"], cwd=self.tree, check=True)
+        (package / "note").touch()
+        for path in (str(peer / "data"), "outside/data", "package"):
+            with self.subTest(path=path):
+                self.assertNotEqual(move(path).returncode, 0)
+        self.assertEqual((peer / "data").read_bytes(), b"peer")
+        self.assertEqual((package / "tracked").read_bytes(), b"keep")
+        self.assertEqual([p.name for p in self.temp.iterdir()], ["probe_tmp.py"])
+
     def runner(self):
         runner, _, _ = make(str(self.ws), ws=str(self.ws), box=str(self.box))
         return runner
