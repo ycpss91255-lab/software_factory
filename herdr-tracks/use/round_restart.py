@@ -341,12 +341,18 @@ def repeated_problems(state, rnd, previous_review=None):
     problems = current.get("problems", [])
     if not problems or current.get("reused_from") is not None:
         return []
+    fixed = set()
     for number, previous in _previous(state, rnd):
-        if previous.get("reused_from") is not None:
+        if (previous.get("fix") or {}).get("done"):
+            fixed.add(number)
+        source = previous.get("reused_from")
+        if source is not None:
+            if number in fixed:
+                fixed.add(source)
             continue
         if previous.get("pr") != current.get("pr") or previous.get("decision") != current.get("decision"):
             continue
-        if (previous.get("fix") or {}).get("done"):
+        if number in fixed:
             earlier = {_problem_key(p) for p in previous.get("problems", [])}
             common = [p for p in problems if _problem_key(p) in earlier
                       and (len(p) == 2 or number == previous_review)]
