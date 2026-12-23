@@ -21,6 +21,7 @@ class Pull:
         }
         self.totals = {k: len(v) for k, v in self.rows.items()}
         self.broken = None
+        self.commit_files = {}
         self.diff = ""
 
     def gh(self, *args):
@@ -54,7 +55,18 @@ class Pull:
                 raise lead_io.GhError("not found")
             return "value = 1\n"
         if key in self.messages:
-            return json.dumps(dict(commit=dict(message=self.messages[key]), files=[]))
+            files = self.commit_files.get(key, [])[:3000]
+            query = parse_qs(url.query)
+            size = int(query.get("per_page", [300])[0])
+            page = int(query.get("page", [1])[0])
+
+            def detail(batch):
+                return dict(commit=dict(message=self.messages[key]), files=batch)
+
+            if "--paginate" in args:
+                pages = [detail(files[i:i + size]) for i in range(0, max(1, len(files)), size)]
+                return json.dumps(pages) if "--slurp" in args else "\n".join(map(json.dumps, pages))
+            return json.dumps(detail(files[(page - 1) * size:page * size]))
         if key == "12":
             return json.dumps(dict(title="demo", body=fixture.GOOD_BODY, head=dict(sha=self.head),
                                    commits=self.totals["commits"], changed_files=self.totals["files"],
@@ -80,6 +92,15 @@ class Pull:
 
 
 class CompletePull(unittest.TestCase):
+    def test_refactor_changes_test_on_second_page(self):
+        pr = Pull(1)
+        pr.messages[pr.head] = "refactor(x): 整理（REFACTOR）（#7）"
+        pr.commit_files[pr.head] = [dict(filename=f"src/{i}.py") for i in range(300)]
+        pr.commit_files[pr.head].append(dict(filename="tests/test_late.py"))
+        result = pr.gate("refactor_no_test_change")
+        self.assertEqual(result["status"], "fail", result)
+        self.assertIn("tests/test_late.py", result["detail"])
+
     def test_late_green_and_new_source(self):
         pr = Pull()
         pr.messages[pr.ids[0]] = "test(x): red — 新功能（#7）"
