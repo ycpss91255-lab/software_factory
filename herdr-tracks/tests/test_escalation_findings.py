@@ -76,6 +76,12 @@ class EscalationFindings(unittest.TestCase):
             self.assertIn("requirements_met", part)
             self.assertRegex(part, "客套|贅字|開場白|禮貌|寒暄")
 
+    def test_multiline_finding_keeps_second_line(self):
+        self.report("第一行\n圍欄內寫推測時整塊跳過")
+        self.check_items("圍欄內寫推測時整塊跳過")
+        self.assertIn("第一行", self.items[0])
+        self.assertIn("轉述，未驗證", self.items[0])
+
     def test_quoted_finding_keeps_both_neighbors(self):
         issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
         self.report(*issues)
