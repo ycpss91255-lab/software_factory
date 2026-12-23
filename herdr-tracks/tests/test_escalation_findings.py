@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+import unittest
+
+import _paths
+import lead
+import lead_io
+from test_lead_io import FakeRun
+from test_lead_run import GOOD_BUILD, SNAP, FakeDrive, FakeIO, finding, make, ok
+from test_lead_resilience import HOME_PATH
+
+
+class EscalationFindings(unittest.TestCase):
+    def report(self, *issues):
+        tmp = _paths.tmpdir()
+        self.record = Path(tmp, "box", "escalation-7.jsonl")
+        sha = "a1b2c3d4" * 5
+        findings = [{"file": f"a.py:{line}", "issue": issue, "fix": "補檢查", "severity": "blocker",
+                     "repro": {"command": "python3 -I a.py", "output": "AssertionError", "sha": sha[:7]}}
+                    for line, issue in enumerate(issues, 5)]
+        drive = FakeDrive()
+        drive.on("builder", ok(GOOD_BUILD))
+        for axis in ("spec", "standards", "tester"):
+            drive.on("review-" + axis if axis != "tester" else axis,
+                     ok(finding(axis, findings if axis == "spec" else [])))
+        snap = dict(SNAP, commits=[{"sha": sha, "subject": "docs(x): 說明（#7）", "body": "",
+                                    "files": [{"path": "docs/a.md", "additions": 1, "deletions": 0}]}])
+        runner, _, _ = make(tmp, drive=drive, io=FakeIO(snap=snap))
+        fake = FakeRun()
+        fake.on("gh", "issue", "view", out="[]")
+        sent = []
+
+        def gh(cmd, env=None, stdin=None):
+            if cmd[:3] == ["gh", "issue", "comment"]:
+                sent.append(stdin)
+                return 0, "https://github.com/o/r/issues/7#issuecomment-1"
+            return fake(cmd, env, stdin)
+
+        client = lead_io.LeadIO("o/r", fake.user, run=gh, verifier=runner.verify, box=str(self.record.parent))
+        lead.run_issue(7, client, max_failures=0)
+        self.assertEqual(len(sent), 1)
+        self.body = sent[0]
+        self.prose, _, data = self.body.partition("```json")
+        self.items = json.loads(data.split("```")[0])["blockers"]
+
+    def check_items(self, *reasons):
+        self.assertEqual(len(self.items), len(reasons))
+        for line, reason in enumerate(reasons, 5):
+            matches = [item for item in self.items if f"a.py:{line}" in item]
+            self.assertEqual(len(matches), 1)
+            item = matches[0]
+            self.assertIn(reason, item)
+            self.assertIn(item.removesuffix("（https://github.com/o/r/issues/7）"), self.prose)
+
+    def test_quoted_finding_keeps_both_neighbors(self):
+        issues = ("缺少入口", "圍欄內寫推測時整塊跳過", "缺少出口")
+        self.report(*issues)
+        self.check_items(*issues)
+        for item in self.items:
+            self.assertEqual("轉述，未驗證" in item, issues[1] in item)
+
+    def test_single_private_path(self):
+        self.report(f"推測找不到 {HOME_PATH}/cfg")
+        self.assertNotIn(HOME_PATH, self.body)
+        self.check_items("推測找不到 ~/cfg")
+        self.assertIn("轉述，未驗證", self.items[0])
+
+    def test_only_invalid_findings_are_replaced(self):
+        self.report("缺少入口", "謝謝", "缺少出口")
+        self.assertNotIn("謝謝", self.body)
+        self.check_items("缺少入口", "spec", "缺少出口")
+        self.assertRegex(next(i for i in self.items if "a.py:6" in i), "客套|贅字|開場白|禮貌|寒暄")
+
+    def test_all_invalid_findings_keep_their_sources(self):
+        self.report("謝謝", "您好")
+        self.assertNotRegex(self.body, "謝謝|您好")
+        self.check_items("spec", "spec")
+        for item in self.items:
+            self.assertRegex(item, "客套|贅字|開場白|禮貌|寒暄")
