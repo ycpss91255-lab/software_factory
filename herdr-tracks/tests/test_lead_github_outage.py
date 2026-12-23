@@ -1,4 +1,6 @@
+import json
 import subprocess
+from pathlib import Path
 
 import _paths
 import test_lead_merge_wait
@@ -34,3 +36,18 @@ class GithubOutageTest(ApprovalCase):
         self.assertEqual(self.screen.attempts, 2)
         self.assertEqual(self.screen.events, [])
         self.assertEqual(self.screen.repeated, [])
+
+    def test_queue_escalation_when_every_call_fails(self):
+        self.outages = [1000]
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(rc, 3, result)
+        self.assertEqual(self.screen.waits, [60] * 61)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+        self.assertIn("network timeout", json.dumps(result, ensure_ascii=False))
+        folder = Path(self.tmp, "box", "outbox")
+        rows = [json.loads(path.read_text()) for path in sorted(folder.rglob("*.json"))]
+        actions = [(row["action"], row["body"]) for row in rows if row["issue"] == 7]
+        label = actions.index(("add", "needs-coordinator"))
+        self.assertTrue(any(kind == "issue" and "network timeout" in body
+                            for kind, body in actions[:label]), actions)
