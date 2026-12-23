@@ -252,9 +252,15 @@ def simple(tokens, background, finite, functions, upstream):
                 words = source[2:] if source[1:2] == ["-n"] else source[1:]
                 scripts.append(" ".join(words))
         options = iter(enumerate(args[1:], 1))
+        read_stdin = False
         for i, option in options:
             if option in ("-", "--") or not option.startswith(("-", "+")):
+                has_script = option not in ("-", "--") or i + 1 < len(args)
+                if has_script and not read_stdin:
+                    scripts.clear()
                 break
+            if re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", option):
+                read_stdin = True
             if option in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
                 next(options, None)
                 continue
