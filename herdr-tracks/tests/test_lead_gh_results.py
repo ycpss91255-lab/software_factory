@@ -16,6 +16,11 @@ class ResultScreens(QueryScreens):
         self.checks = None
 
     def run(self, argv, **kw):
+        if argv[:3] == ["gh", "pr", "merge"] and self.accept_first:
+            self.attempts += 1
+            self.merged = True
+            self.failed.append("pr merge")
+            return subprocess.CompletedProcess(argv, 1, "", "network timeout")
         if argv[:3] == ["gh", "pr", "checks"] and self.checks and not self.failures.get("pr checks"):
             return subprocess.CompletedProcess(argv, 1, *self.checks)
         if argv[:3] == ["gh", "issue", "comment"] and "issue_lint_since" in kw["input"]:
@@ -24,6 +29,17 @@ class ResultScreens(QueryScreens):
 
 
 class GithubResultTest(ApprovalCase):
+    def test_confirmed_merge_resets_budget_before_issue_lookup(self):
+        self.screen.accept_first = True
+        self.screen.failures = {"issue state": 61}
+        self.completed(self.tmp)
+        self.assertEqual(self.screen.failed, ["pr merge"] + ["issue state"] * 61)
+        self.assertEqual(self.screen.waits, [60] * 62)
+        self.assertEqual(self.screen.attempts, 1)
+        self.assertTrue(self.screen.cleanup)
+        self.assertEqual(self.screen.events, [])
+        self.assertEqual(self.screen.repeated, [])
+
     def test_no_checks_resets_budget_before_merge(self):
         self.screen.checks = ("", "no checks reported on the 'feat/7-demo' branch")
         self.screen.failures = {"pr checks": 40, "pr merge": 40}
