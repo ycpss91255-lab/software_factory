@@ -1806,6 +1806,10 @@ class Runner:
 
     def _final_review(self, step, rnd, results, o, head):
         self._enter_final(head)
+        if head and (Path(self.wt_path).exists() or Path(target.path(self.ws), ".git").exists()):
+            rc, current = self.sh(["git", "-C", self.wt_path, "--git-dir=.git", "rev-parse", "HEAD"])
+            if rc or (current.strip() != head and not self._fast_forward(head)):
+                raise DriveFailed(f"工作樹無法對齊 PR #{self.ctx['pr']} 的 {head}，停止最後把關")
         stages = round_restart.round_record(round_restart.read_state(self.box, self.n), rnd).get("stages", {})
         followup = stages.get("suite_review") or stages.get("suite_followup")
         while True:
