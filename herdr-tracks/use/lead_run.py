@@ -1539,64 +1539,45 @@ class Runner:
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
 
     @staticmethod
-    def _parent_supplement(text):
-        span = body_lint._sections(text, ("相關",)).get("相關")
+    def _list_supplement(text, title):
+        span = body_lint._sections(text, (title,)).get(title)
         if not span:
             return None
-        related = text[span[1]:span[2]].strip("\r\n")
-        if related.count("上層") != 1:
-            return None
-        parent = re.compile(r"- 上層 ?(#[0-9]+)(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?")
-        for start, end, line, code in body_lint.markdown_blocks(related):
-            if code:
-                continue
-            match = parent.fullmatch(line.rstrip("\r\n"))
-            if match:
-                following = next((row for row in related[end:].splitlines() if row.strip()), "")
-                if following and not re.match(r"(?:[-*+]|\d+[.)])[ \t]+\S", following):
-                    return None
-                return "## 相關\n" + related[:start] + "- 上層：" + related[start + match.start(1):]
-        return None
-
-    @staticmethod
-    def _checklist_supplement(text):
-        begin, content, end = body_lint._sections(text, ("驗收標準",))["驗收標準"]
+        begin, content, end = span
         original = text[begin:end]
-        positions = []
-        errors = []
-        in_comment = False
-        for start, _, line, code in body_lint.markdown_blocks(text[content:end], errors):
-            if code:
-                continue
-            visible = line
-            if in_comment:
-                _, close, visible = line.partition("-->")
-                if not close:
-                    continue
-                in_comment = False
-            visible = re.sub(r"<!--.*?-->", "", visible)
-            visible, opening, _ = visible.partition("<!--")
-            in_comment = bool(opening)
-            if not visible.strip():
-                continue
-            if line.startswith((" ", "\t")) and positions:
-                continue
-            if not line.startswith("- ") or re.match(r"^-\s+\[[ xX]\]", line):
-                return None
-            if not line[2:].strip():
-                return None
-            positions.append(content - begin + start + 2)
-        if errors or in_comment or not positions:
+        if any(token in original for token in ("<!--", "-->", "```", "~~~")):
             return None
-        marker = "[ ] "
-        result = original
-        for offset in reversed(positions):
-            result = result[:offset] + marker + result[offset:]
-        restored = result
-        for offset in positions:
-            if not restored.startswith(marker, offset):
+        checklist = title == "驗收標準"
+        edits = []
+        offset = content - begin
+        for raw in text[content:end].splitlines(keepends=True):
+            start = offset
+            offset += len(raw)
+            line = raw.rstrip("\r\n")
+            if not line.strip() or (checklist and edits and line.startswith("  ")):
+                continue
+            if not line.startswith("- "):
                 return None
-            restored = restored[:offset] + restored[offset + len(marker):]
+            if checklist:
+                item = line[2:].lstrip()
+                if not item or item.startswith("["):
+                    return None
+                edits.append((start + 2, "", "[ ] "))
+            elif "上層" in line:
+                match = re.fullmatch(r"- 上層( ?)#\d+(?:｜關聯(?:[：:]| )?#\d+(?:、#\d+)*)?", line)
+                if edits or not match:
+                    return None
+                edits.append((start + match.start(1), match[1], "："))
+        if not edits:
+            return None
+        result = original
+        for pos, before, after in reversed(edits):
+            result = result[:pos] + after + result[pos + len(before):]
+        restored = result
+        for pos, before, after in edits:
+            if not restored.startswith(after, pos):
+                return None
+            restored = restored[:pos] + before + restored[pos + len(after):]
         return result if restored.encode() == original.encode() else None
 
     def _complete_sections(self, issue, text, research):
@@ -1617,17 +1598,17 @@ class Runner:
             return None
         sections = []
         if any(e.startswith(("驗收標準需要至少一個核取方塊", "「驗收標準」段落是空的")) for e in problems):
-            checklist = self._checklist_supplement(text)
+            checklist = self._list_supplement(text, "驗收標準")
             if checklist is None:
-                return self._stop("驗收標準僅能自動補「- 項目」格式的頂層清單，請確認程式碼區塊已閉合。",
+                return self._stop("驗收標準請使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格，不含註解或程式碼圍欄。",
                                   "coordinator_decision")
             sections.append(checklist)
         if any(e.startswith(("相關需要", "缺少「## 相關」", "「相關」")) for e in problems):
-            supplement = self._parent_supplement(text)
+            supplement = self._list_supplement(text, "相關")
             if supplement:
                 sections.append(supplement)
             elif self.acct.get("researcher") or body_lint._section(text, "相關") is not None:
-                return self._stop("相關段落請只列一次上層，使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，後面只能接頂層清單項目或結束段落。",
+                return self._stop("相關段落只接受「- 項目」與空行，不含註解或程式碼圍欄。請只列一次「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」。",
                                   "coordinator_decision")
         titles = [t for t in body_lint.REPAIR_SECTIONS if any(f"「## {t}」" in e or f"「{t}」" in e for e in problems)]
         if not research and (seams.parse_seams(text)[1] or any("Test seams" in e for e in problems)):
