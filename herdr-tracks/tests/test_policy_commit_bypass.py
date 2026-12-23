@@ -67,6 +67,16 @@ class CommitBypassTest(unittest.TestCase):
                 if expected:
                     self.assertTrue(result.stderr.strip())
 
+    def test_merge_base_in_nested_shells_is_judged_by_the_worktree_it_reaches(self):
+        script = f"python3 -I {self.ws}/.herdr-tracks/app/use/merge_base.py --worktree"
+        for target, expected in ((self.wt, 0), (self.other, 2)):
+            for command in (f"bash -lc '{script} {target}'", f"bash -c \"sh -c '{script} {target}'\""):
+                with self.subTest(command=command.replace(str(self.ws), "<ws>")):
+                    result = self.guard("builder", command)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    if expected:
+                        self.assertTrue(result.stderr.strip())
+
     def test_shell_wrapped_commits_targeting_another_worktree_are_denied(self):
         script = self.ws / ".herdr-tracks/app/use/commit_tdd.py"
         message = self.box / "i7-commit-msg.txt"
