@@ -73,6 +73,14 @@ class NeedsDecisionTest(unittest.TestCase):
                 code = self.run_lead(FIRST, finding("spec", [problem(PLAIN, needs_decision=value)]))
                 self.assert_escalated(code, value)
 
+    def test_failed_check_marked_none_continues(self):
+        reason = "應調整迴圈範圍"
+        minor = dict(problem("標題錯字", needs_decision="scope"), severity="minor")
+        code = self.run_lead(FIRST, failed_check(reason, [minor], needs_decision="none"))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fixes(reason), 1)
+        self.assertEqual(self.io.held, set())
+
 
 if __name__ == "__main__":
     unittest.main()
