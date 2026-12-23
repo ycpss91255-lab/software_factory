@@ -132,6 +132,61 @@ echo probe_ok=1
         self.assertEqual(decision["decision"], "block")
         self.assertIn("#771", decision["reason"])
 
+    def test_discussion_reminder_once_per_unrecorded_turn(self):
+        (self.root / "state.queue.json").write_text(json.dumps(
+            {"options": {"config": str(self.root / "sf.toml")}, "issues": {}}))
+        transcript = self.root / "s1.jsonl"
+        request = "請把匯出功能排到第一優先"
+        decision = "我決定保留舊格式"
+        skip = "不需記錄：重複確認，沒有新資訊"
+
+        def message(role, content, session="s1", **extra):
+            return {"type": role, "sessionId": session, **extra,
+                    "message": {"role": role, "content": content}}
+
+        def write(command, failed=False):
+            return [message("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                           "input": {"command": command}}]),
+                    message("user", [{"type": "tool_result", "tool_use_id": "t1",
+                                      "is_error": failed, "content": "error" if failed else "ok"}])]
+
+        def stop(rows, active=False, last="完成"):
+            title = {"type": "custom-title", "customTitle": "sf-coordinator", "sessionId": "s1"}
+            transcript.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n"
+                                          for row in [title, *rows, message("assistant", last)]))
+            event = {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(self.root),
+                     "hook_event_name": "Stop", "stop_hook_active": active, "last_assistant_message": last}
+            return self.run_hook(event)[0]
+
+        command = "gh issue comment 858 -R o/r --body-file note.md"
+        ask = message("user", request)
+        choose = message("user", decision)
+        for label, rows in [
+            ("要求", [ask]), ("決定", [choose]),
+            ("寫入失敗", [ask, *write(command, failed=True)]),
+            ("其他 repo", [ask, *write(command.replace("o/r", "o/other"))]),
+            ("本機", [ask, *write("touch note.md")]),
+            ("前輪已寫", [choose, *write(command), message("assistant", "已記錄"), ask]),
+            ("多則", [ask, choose, message("user", "謝謝")]),
+        ]:
+            with self.subTest(case=label):
+                out = stop(rows)
+                self.assertTrue(out, "缺少討論記錄提醒")
+                block = json.loads(out)
+                self.assertEqual(block["decision"], "block")
+                self.assertIn("issue", block["reason"].lower())
+                if label == "多則":
+                    self.assertRegex(block["reason"], "要求|優先")
+                    self.assertRegex(block["reason"], "決定|舊格式")
+                self.assertEqual(stop(rows, active=True), "")
+        self.assertEqual(stop([ask, *write(command)]), "")
+        self.assertEqual(stop([ask, *write("gh issue create -R o/r --title demo --body-file note.md")]), "")
+        self.assertEqual(stop([ask], last=skip), "")
+        self.assertEqual(stop([message("user", request, session="s2")]), "")
+        self.assertEqual(stop([message("user", "<system-reminder>" + request + "</system-reminder>",
+                                       isMeta=True)]), "")
+        self.assertEqual(stop([message("user", "目前進度如何？")]), "")
+
     def test_only_transcript_titled_coordinator_is_blocked(self):
         for name in ("sf-coordinator", "front-desk"):
             with self.subTest(coordinator=name):
