@@ -71,6 +71,16 @@ class SharedReviewTest(unittest.TestCase):
         for item in ("做 demo", "demo 可用", R, G, "實作新行為", "src_context_before",
                      "old_value", "new_value", "src_context_after", "replay OK", "related OK"):
             self.assertIn(item, data)
+
+    def test_effective_decision_is_in_evidence(self):
+        self.s.io.issue_comment_records = lambda n: [
+            dict(author="adm", body="決定：保留雙向查詢 [decision:query]"),
+            dict(author="outsider", body="決定：移除雙向查詢 [decision:remove]")]
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        data = self.packet().read_text()
+        self.assertIn("保留雙向查詢", data)
+        self.assertNotIn("移除雙向查詢", data)
         self.assertRegex(data, "格式|lint")
         self.assertRegex(data, "提交檢查|commit_lint")
         for task in self.tasks():
