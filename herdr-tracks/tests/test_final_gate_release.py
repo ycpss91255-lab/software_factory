@@ -89,3 +89,20 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
         state = json.loads(Path(self.ws, ".box/lead-7.state.json").read_text())
         self.assertEqual((state.get("fix_rounds", 0), state.get("sync_rounds", 0)), (0, 0))
+
+    def test_watch_detects_stall_again_after_waiting_ends(self):
+        first = self.start(8)
+        self.assertEqual(self.next_stage(first), "final")
+        second = self.start(7)
+        self.assertFalse(second.poll(1), "前一個 PR 把關中就已派工")
+        monitor = queue.watch.WatchTest()
+        monitor.ws, monitor.report = self.ws, None
+        monitor.state = str(Path(self.ws, "state.json"))
+        queue.watch.running().save(monitor.state)
+        monitor.herdr = queue.watch.FakeHerdr({"i7-claude-lead": queue.watch.WORK})
+        self.assertEqual(monitor.poll(100), "")
+        self.assertEqual(monitor.poll(3700), "")
+        self.finish(first)
+        self.assertEqual(self.next_stage(second), "final")
+        monitor.poll(3701)
+        self.assertIn("#7 疑似卡住", monitor.poll(7400))
