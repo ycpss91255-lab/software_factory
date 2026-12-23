@@ -5,6 +5,9 @@ import shlex
 import stat
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from agent_temp import private_dir
+
 
 def targets(command):
     if "\n" in command or "\r" in command:
@@ -123,6 +126,27 @@ def resolve_path(path):
         return resolve_missing(path, set())
 
 
+def agent_removal(cwd, paths):
+    try:
+        temp = private_dir()
+    except (KeyError, ValueError, OSError, RuntimeError):
+        respond("deny", "無法確認身分或暫存目錄，請確認派工環境後用 move_temp.py 移動未追蹤檔案")
+        return
+    for name in paths:
+        target = cwd / name
+        try:
+            entry = resolve_path(target.parent) / target.name
+            if target.is_absolute() and temp in entry.parents and temp in resolve_path(target).parents:
+                continue
+        except (OSError, RuntimeError, ValueError):
+            pass
+        cli = Path(__file__).resolve().parents[1] / "use" / "move_temp.py"
+        command = shlex.join(["python3", "-I", str(cli), name])
+        respond("deny", f"只可刪除 {temp} 內的內容。工作樹內未追蹤的檔案可用 {command} 移入。")
+        return
+    respond("allow", f"所有 rm 目標都在 {temp} 內")
+
+
 def evaluate(data):
     if data.get("tool_name") != "Bash":
         return
@@ -130,6 +154,8 @@ def evaluate(data):
     if not paths:
         return
     cwd = Path(data.get("cwd", Path.cwd()))
+    if os.environ.get("HERDR_TRACKS_AGENT") == "1":
+        return agent_removal(cwd, paths)
     if not cwd.is_absolute():
         return
     uncertain = False

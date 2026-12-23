@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -39,6 +40,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 sys.path.insert(0, os.path.join(HERE, "..", "gates"))
 import approvals  # noqa: E402
+from agent_temp import issue_dir
 import usage  # noqa: E402
 import commit_tdd  # noqa: E402
 import decisions  # noqa: E402
@@ -609,7 +611,7 @@ class Runner:
     def kind_of(self, axis):
         if axis == "tester" and self.chain_on() and (self.R.get("chain") or {}).get("acceptance"):
             return self.R["chain"]["acceptance"]
-        if axis == round_restart.FINAL:
+        if axis == round_restart.FINAL and (self.R.get("chain") or {}).get("final_review"):
             return self.R["chain"]["final_review"]
         if axis in ("spec", "standards") and self.two_stage() and (self.R.get("chain") or {}).get("code_review"):
             return self.R["chain"]["code_review"]
@@ -970,7 +972,7 @@ class Runner:
                 "預設為 python3 -I -m unittest discover -s tests。"
                 f"勿另跑這些指令。舊留言格式「{pr_gates.FULL_SUITE_PASS}」已停用。\n")
 
-    def _rules(self):
+    def _rules(self, name=None):
         lang = self.R.get("language", "zh-TW")
         parts = ["python3", "-I", os.path.join(HERE, "push_branch.py"), "--config", self.config or "<設定檔>", "--worktree", self.wt_path]
         push = " ".join(x if x == "<設定檔>" or not re.search(r"[^\w@%+=:,./-]", x) else shlex.quote(x) for x in parts)
@@ -981,6 +983,7 @@ class Runner:
         return f"""【共同規則】
 - 結果檔的 findings、checks 每項必填 needs_decision，最後把關的 fixes 每項填 issue 與 needs_decision。builder 和寫測試的 tester 在最外層必填，無法完成時也要分類。交接 JSON 不加欄位。
 - none 表示不需決策，修改範圍判斷、排序規則這類程式行為填 none。scope 表示範圍、需求或 Test seams 變更；acceptance 表示變更驗收標準；permission 表示需要新權限或帳號；irreversible 表示不可還原、刪除遠端資源或推送預設分支；rule 表示規則衝突、政策變更或弱化測試斷言。分類不授予操作權限。
+- 暫存檔與拋棄式 repo 都放在 {Path(box) / 'tmp' / str(self.n) / (name or self.builder_name())}，整組關閉時自動清理。工作樹內未追蹤的檔案用 python3 -I {shlex.quote(os.path.join(HERE, 'move_temp.py'))} <檔案> 移入。
 - 依 rules.md（#708），每個陳述、判斷與決定都要附根據（issue／留言或官方文件連結、檔案:行號、實跑指令與輸出）。查不到寫「沒有寫」或「未驗證」，禁止推測。推測字眼須逐項標「未驗證」，不得放入決定或作為合併依據。決定與阻擋逐項附證。
 - 先讀 {self.ws}/.agents/skills/tdd-workflow/references/writing.md。交接、審查、決策留言第一個非空白行以「結論：」開頭。正文至少附一項證據，限 HTTPS 連結、反引號包住的 `檔案路徑:行號`（庫內存在且路徑含 / 或副檔名）或 40 碼完整 SHA。
 - 在目標 repo 執行 python3 -I {_tool('gates/body_lint.py')} <模式> <留言檔>，交接用 handoff、審查用 review、決策用 decision，通過才送出。
@@ -1190,7 +1193,7 @@ class Runner:
                         if round_restart.read_state(self.box, self.n).get("writer_base") == cycle else
                         "若同一原因已處理或需要決策，仍認為有誤就再回報 tests_wrong，lead 會上報。"))
         approval = self.commit_approval("coding", self.roles["coding"])
-        task = "\n\n".join(x for x in (self._rules(), approval, self._changed_tests(), head + body, self._decision_text(found),
+        task = "\n\n".join(x for x in (self._rules(self.builder_name()), approval, self._changed_tests(), head + body, self._decision_text(found),
                                        self._seam_text(), evidence) if x)
         return self._with_handoff(task, "fix" if feedback else "build", "builder", self.ctx.get("pr") or None)
 
@@ -1226,7 +1229,7 @@ class Runner:
 
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
-        common = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
+        common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
                   f"{'tester' if axis == 'tester' else 'reviewer'}，帳號 {acct}（不是 builder 的帳號）。不要改任何檔案、不要操作 builder。"
                   f"第 {self.ctx['round']} 輪審查。你是本輪新啟動的 agent（識別 {round_restart.identity(axis, self.ctx['round'])}），"
                   f"用全新的 context 審查，不沿用也看不到上一輪的對話，不參考其他 reviewer 的結論；結果只回報本面向。"
@@ -1297,7 +1300,8 @@ class Runner:
             head += f"\n\n依決定處理上限前最後一輪回饋，必要時補紅燈：\n{self.ctx['cap']['feedback']}"
         head += "\n結果檔 red_commits 填本次提交的紅燈 commit SHA。"
         approval = self.commit_approval("test_writer", step.get("kind"))
-        task = "\n\n".join(x for x in (self._rules(), approval, self._changed_tests(), head,
+        name = step.get("name") or "$HERDR_TRACKS_AGENT_NAME"
+        task = "\n\n".join(x for x in (self._rules(name), approval, self._changed_tests(), head,
                                        self._decision_text(self.owner_decisions()), self._seam_text()) if x)
         return self._with_handoff(task, "test", "tester", None)
 
@@ -1501,7 +1505,7 @@ class Runner:
             if not pending or pending["parents"] != parents:
                 pending = dict(parents=parents, files=files, retry=False)
                 round_restart.update_state(self.box, self.n, pending_red=pending)
-        task = (self._rules() + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
+        task = (self._rules(st["name"]) + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 進行中的 merge，"
                 f"{parents}"
                 "只解開下列紅燈測試檔，保留雙方測試，不刪除或放寬斷言。用 CLI 內建編輯功能修改後只 git add 這些檔案。"
                 "不執行合併、提交或推送。完成回報 done，red_commits 填空陣列，派工程式會驗證暫存內容。"
@@ -1543,7 +1547,7 @@ class Runner:
         msg = os.path.join(self.ws, ".box", f"i{self.n}-commit-msg.txt")
         commit = shlex.join(["python3", "-I", os.path.join(HERE, "commit_tdd.py"),
                              "--worktree", self.wt_path, "--message-file", msg])
-        task = (self._rules() + "\n" + self.commit_approval("test_writer", st["kind"])
+        task = (self._rules(st["name"]) + "\n" + self.commit_approval("test_writer", st["kind"])
                 + f"\n你是 #{self.n} 寫測試的 tester。在 {self.wt_path} 逐檔比對下列合併與雙親，確認雙方測試與斷言都保留。"
                 "有遺漏時不要提交確認，先補回測試，依紅燈流程提交並在 red_commits 回報 SHA 交回 builder。"
                 "核對無誤才把以下完整記錄逐行追加到測試目錄的確認檔及 test(merge): premise — 確認合併"
@@ -1894,7 +1898,7 @@ class Runner:
     def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
         name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
-        task = self._rules() + f"""
+        task = self._rules(name) + f"""
 你是 {self.repo} #{self.n} 的 researcher。依 rules.md 先調查 Root cause，附上檔案:行號，
 再實際執行最小範例，以程式碼區塊列出 $ 指令及下一行的實際輸出。提出 Test seams。
 {SEAM_FORMAT_HINT}
@@ -2471,7 +2475,7 @@ class Runner:
         suite = ("完整測試已成功，請核對本 head 的 full-suite 提交狀態，只重新判定，不重跑測試。\n"
                  if followup == "review" else self._suite_task(round_restart.FINAL, pr))
         ident = round_restart.identity(round_restart.FINAL, rnd)
-        task = (f"{self._rules()}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
+        task = (f"{self._rules(self.reviewer_name(round_restart.FINAL, rnd))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
                 "沒有參與第一段，用全新的 context 看整個 PR：diff、紅綠 commit 鏈、驗收 tester 的結果與第一段審查的結果。"
                 "核對 issue 的 [decision:lead-…] 紀錄、政策類別、逐項指令與結果，證據不足或測試語意變弱須退回。"
@@ -2532,7 +2536,7 @@ class Runner:
         acct = self.account_of(axis)
         fill = ("結果檔 verdict、fixes、summary 沿用原本的結論（pass 或 fixes）。" if axis == round_restart.FINAL
                 else "結果檔 axis 填 " + axis + "，findings 填原本的結論（沒有就空陣列），checks 填空陣列。")
-        task = (f"{self._rules()}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
+        task = (f"{self._rules(self.reviewer_name(axis, rnd))}\n\n你是 PR #{self.ctx['pr']}（issue #{self.n}，repo {self.repo}）第 {rnd} 輪的 "
                 f"{'tester' if tester else 'reviewer'}（識別 {ident}），帳號 {acct}。不要改任何檔案、不要操作 builder。\n"
                 f"你在本 PR 留的交接留言，結尾的 JSON 區塊沒通過 PR 閘門 handoff_schema：{'；'.join(errors)}。\n"
                 "不重做審查：在留言檔補一則新的交接留言（不編輯、不刪除舊留言），內文引用識別並沿用原本的結論與 findings，"
@@ -2994,6 +2998,16 @@ class Runner:
                 self.send_handoff(herdr_drive.redact(text), "清理有失敗項目" if rc else "已執行清理")
             if rc != 0:
                 raise lead_io.GhError(f"清理有失敗項目（結束碼 {rc}）：{msg[:200]}")
+            try:
+                ws = getattr(self, "ws", None)
+                if ws is None and Path(self.box).name == ".box":
+                    ws = Path(self.box).parent
+                if ws is not None:
+                    folder = issue_dir(ws, issue)
+                    if folder.exists():
+                        shutil.rmtree(folder)
+            except (OSError, RuntimeError, ValueError) as error:
+                raise lead_io.GhError(f"暫存目錄清理失敗：{error}") from error
             if os.path.exists(self._agents_result()):
                 os.remove(self._agents_result())
         finally:
