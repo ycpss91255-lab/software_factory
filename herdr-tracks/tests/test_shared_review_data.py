@@ -7,14 +7,15 @@ import unittest
 import _paths
 import lead_run
 from test_lead_run import GOOD_BODY, make
+from test_red_by_tester_chain import CHAIN
 from test_red_by_tester_gates import G, R, green, red, snap
 from test_suite_integration import GH
 from test_two_stage_review import TWO, two_stage
 
 
 class SharedReviewTest(unittest.TestCase):
-    def setUp(self):
-        s = self.s = two_stage()
+    def setUp(self, resolved=TWO):
+        s = self.s = two_stage(resolved=resolved)
         self.head = G
         s.io.pr_binding = lambda pr: dict(repo="o/r", pr=pr, base="agent", head_sha=self.head,
                                          head_ref=s.r.branch)
@@ -418,6 +419,26 @@ class SharedReviewTest(unittest.TestCase):
         data = self.packet().read_text()
         for item in (G, self.head, "IndexError", "fixed_parse", "new_value"):
             self.assertIn(item, data)
+
+    def test_next_round_without_final_reviewer_preserves_suite_failure(self):
+        self.setUp(CHAIN)
+        self.s.io.gh = lambda *args: self.forge(*args).replace("fin-acct", "acc-acct")
+        self.failed, self.status = "suite", "failure"
+        first = self.s.r.verify(7)
+        self.assertEqual(first["review"], "return", first)
+        self.assertEqual(self.tasks(), [])
+        self.assertIn("unique_check_error", first["feedback"])
+        self.failed, self.status = None, "success"
+        self.s.r.fix(7, first["feedback"])
+        self.head = "c" * 40
+        self.s.io.snap.update(head_sha=self.head, commits=[red(), green("bld", sha=self.head)],
+                              body=self.s.io.snap["body"].replace(G, self.head))
+        result = self.s.r.verify(7)
+        self.assertEqual(result["review"], "pass", result)
+        self.assertEqual(len(self.tasks()), 3)
+        data = self.packet().read_text()
+        self.assertIn(G, data)
+        self.assertIn("unique_check_error", data)
 
     def test_format_and_commit_checks_are_in_evidence(self):
         self.assertEqual(self.s.r.verify(7)["review"], "pass")
