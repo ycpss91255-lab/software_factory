@@ -51,7 +51,7 @@ def check_recipient(to, kind, issue, coordinator):
 
 
 def record_body(kind, to, text, date):
-    return f"lead 訊息（{date}）：{kind}\n\n收件者：{to}（session message 只帶本留言連結）\n\n{text.strip()}\n"
+    return f"結論：lead 訊息（{date}）：{kind}\n\n收件者：{to}（session message 只帶本留言連結）\n\n{text.strip()}\n"
 
 
 def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=None):
@@ -67,7 +67,9 @@ def compose(kind, issue, to, coordinator, io, text=None, comment_url=None, date=
     errs = report._scan(text)
     if errs:
         raise ValueError("內容未通過檢查：" + "；".join(sorted(set(errs))))
-    url = (io.comment(issue, record_body(kind, to, text, date or time.strftime("%Y-%m-%d"))) or "").strip()
+    import lead_io
+    body = record_body(kind, to, text, date or time.strftime("%Y-%m-%d"))
+    url = (lead_io.send_generated(io, issue, f"{body}\n依據：{io.issue_url(issue)}\n") or "").strip()
     msg = report.format_session_message(kind, issue, url)
     if kind in report.ESCALATION_LABELS:
         io.add_label(issue, kind)

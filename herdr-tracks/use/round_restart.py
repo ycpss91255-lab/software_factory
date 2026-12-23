@@ -247,7 +247,7 @@ def marker_problems(markers, pr=None):
 
 
 def round_comment(issue, rnd, names, retired, pr=None, head=""):
-    lines = [f"第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
+    lines = [f"結論：第 {rnd} 輪審查：reviewer 與 tester 以全新 agent 啟動（不沿用上一輪的對話），builder 沿用同一個 agent。", "", "本輪新 agent："]
     lines += [f"- {a}（識別 {identity(a, rnd)}）：{nm}" for a, nm in names.items()]
     if retired:
         lines += ["", "被取代並已先關閉的上一輪 agent："]
@@ -408,7 +408,7 @@ def two_stage_problem(state, head=None):
 
 def reuse_comment(issue, rnd, prev, pid, verdict, pr=None, head=""):
     result = "通過" if verdict.get("review") == "pass" else "退回修正"
-    lines = [f"第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
+    lines = [f"結論：第 {rnd} 輪審查沿用第 {prev} 輪的結果：PR diff（merge-base..head）的 patch-id 與第 {prev} 輪相同"
              f"（{pid[:12]}），內容沒有改變（例如只 merge 了基底分支或只改了 commit 訊息），不重開 reviewer 與 tester。",
              "", f"沿用的結果：{result}。內容一有變動，下一輪就照每輪重啟以全新 agent 重審。",
              "", f"<!-- herdr-tracks:review-reuse:{rnd} pr={pr or 0} from={prev} patch={pid} -->"]
