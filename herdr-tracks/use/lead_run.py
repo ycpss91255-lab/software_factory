@@ -366,6 +366,10 @@ def _remerge_snapshot(worktree, sha):
     return {"remerge_paths": paths, "remerge_blobs": blobs}
 
 
+class IncompleteSnapshot(RuntimeError):
+    pass
+
+
 def _pull_rows(io, repo, pr, head, key, fields):
     owner, name = repo.split("/")
     query = """query($owner:String!, $name:String!, $number:Int!, $after:String) {
@@ -398,12 +402,12 @@ def _pull_rows(io, repo, pr, head, key, fields):
                 break
             cursor = page["pageInfo"]["endCursor"]
             if not cursor or cursor in seen:
-                raise RuntimeError(f"{key} 分頁中斷，已讀 {len(rows)}/{total}，缺 {total - len(rows)} 筆")
+                raise IncompleteSnapshot(f"{key} 分頁中斷，已讀 {len(rows)}/{total}，缺 {total - len(rows)} 筆")
             seen.add(cursor)
         except (KeyError, TypeError) as exc:
             raise RuntimeError(f"{key} 分頁資料不完整") from exc
     if len(rows) != total:
-        raise RuntimeError(f"{key} 已讀 {len(rows)}/{total}，差 {abs(total - len(rows))} 筆")
+        raise IncompleteSnapshot(f"{key} 已讀 {len(rows)}/{total}，差 {abs(total - len(rows))} 筆")
     return rows
 
 
@@ -1838,7 +1842,8 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             if lead_io.transient(e):
                 raise Waiting("running", f"等待 PR 快照：{e}") from e
-            return f"合併前讀取 PR #{pr} 快照失敗（{type(e).__name__}），無法重檢交接留言或提交狀態，不合併"
+            detail = str(e) if isinstance(e, IncompleteSnapshot) else type(e).__name__
+            return f"合併前讀取 PR #{pr} 快照失敗（{detail}），無法重檢交接留言或提交狀態，不合併"
         g = pr_gates.gate_handoff(snap, cfg)
         if g["status"] == "fail":
             return f"合併前重檢交接留言未通過：{g['name']} {g['detail']}"
