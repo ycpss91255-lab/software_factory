@@ -56,6 +56,16 @@ class WatchStructureTest(unittest.TestCase):
                 result = self.run_hook(command)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_heredoc_is_data_when_running_a_script_file(self):
+        for command, options, expected in (
+            ("bash report.sh <<'EOF'\nit's R&D, watch it\nEOF", {}, 0),
+            ("bash report.sh <<'EOF'\nwatch the report\nEOF", {"run_in_background": True}, 0),
+            (f"bash -s <<< '{POLL}' &", {}, 2),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook(command, **options)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_foreground_script_accepts_trailing_c_flag(self):
         result = self.run_hook("bash report.sh -c")
         self.assertEqual(result.returncode, 0, result.stderr)
