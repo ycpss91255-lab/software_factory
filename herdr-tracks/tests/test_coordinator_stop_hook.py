@@ -245,6 +245,30 @@ echo probe_ok=1
             with self.subTest(recorded=label):
                 self.assertEqual(self.discuss(ask, *ran(command, output="https://github.com/o/r/issues/858#issuecomment-1"))[0], "")
 
+    def test_record_requires_matching_success_url(self):
+        self.empty_queue()
+        comment = "gh issue comment 858 -R o/r --body-file note.md"
+        url = "https://github.com/o/r/issues/858#issuecomment-1"
+        for command, result, failed, recorded in (
+            (f"cd work; GH_TOKEN=$(gh auth token --user lead) {comment} | tail -1", url, False, True),
+            ('gh issue create -R o/r --title "A & B" --body-file note.md', "https://github.com/o/r/issues/859", False, True),
+            (comment, "https://github.com/o/r/pull/884#issuecomment-2", False, True),
+            (comment, url.replace("o/r", "o/other"), False, False),
+            (comment, url, True, False),
+            (comment, "ok", False, False),
+            ("cat note.md", url, False, False),
+        ):
+            with self.subTest(command=command, result=result, failed=failed):
+                out, _ = self.discuss(
+                    ("user", "請更新優先順序"),
+                    ("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}]),
+                    ("user", [{"type": "tool_result", "tool_use_id": "t1", "is_error": failed, "content": result}]))
+                if recorded:
+                    self.assertEqual(out, "")
+                else:
+                    self.assertTrue(out, "缺少討論記錄提醒")
+                    self.assertEqual(json.loads(out)["decision"], "block")
+
     def test_discussion_reminder_does_not_call_a_model(self):
         self.empty_queue()
         models = ("claude", "codex", "agy")
