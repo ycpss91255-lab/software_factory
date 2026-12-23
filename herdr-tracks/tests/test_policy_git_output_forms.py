@@ -10,7 +10,7 @@ ALLOW = ("allow", 0)
 
 
 class GitOutputFormsTest(unittest.TestCase):
-    def check(self, command, expected, cwd="/w/ws", role="reviewer"):
+    def check(self, command, expected, cwd="/w/ws", role="reviewer", hint=None):
         with self.subTest(command=command, cwd=cwd, role=role):
             result = subprocess.run(
                 [sys.executable, "-I", str(POLICY), "check-command",
@@ -18,7 +18,18 @@ class GitOutputFormsTest(unittest.TestCase):
                  "--worktree", "/w/ws/worktree/1/x", command],
                 capture_output=True, text=True,
             )
-            self.assertEqual((result.stdout.strip(), result.returncode), expected, result.stderr)
+            actual = (result.stdout.strip(), result.returncode)
+            if expected is None:
+                self.assertIn(actual, (DENY, ("uncovered", 3)), result.stderr)
+            else:
+                self.assertEqual(actual, expected, result.stderr)
+            if hint:
+                self.assertRegex(result.stderr, hint)
+
+    def test_unlisted_writers_are_not_read_only(self):
+        for verb in ("annotate", "whatchanged", "reflog", "shortlog", "range-diff",
+                     "format-patch", "archive"):
+            self.check(f"git {verb} --output=/w/ws/other HEAD", None)
 
     def test_output_checked_after_pickaxe_options(self):
         for verb in ("diff", "log", "show"):
@@ -120,12 +131,4 @@ class GitOutputFormsTest(unittest.TestCase):
     def test_expansion_denial_suggests_quoted_form(self):
         for verb in ("diff", "log", "show"):
             command = f"git {verb} --format=$fmt HEAD"
-            with self.subTest(command=command):
-                result = subprocess.run(
-                    [sys.executable, "-I", str(POLICY), "check-command",
-                     "--role", "reviewer", "--cwd", "/w/ws", "--ws", "/w/ws", "--box", "/w/ws/.box",
-                     "--worktree", "/w/ws/worktree/1/x", command],
-                    capture_output=True, text=True,
-                )
-                self.assertEqual((result.stdout.strip(), result.returncode), DENY, result.stderr)
-                self.assertRegex(result.stderr, r'="\$\{?\w+\}?"')
+            self.check(command, DENY, hint=r'="\$(?:\w+|\{\w+\})"')
