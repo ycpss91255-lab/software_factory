@@ -429,3 +429,13 @@ class Digest(unittest.TestCase):
         self.assertIn(ROOT, evidence)
         self.assertIn(RELATED, evidence)
         self.assertNotIn(QUESTION, evidence)
+
+    def test_review_unknown_item(self):
+        self.review_report(ROOT)
+        self.prepare({"kind": "return", "items": [99]})
+        _, out, err = self.call("resolve")
+        self.assertEqual(len(self.models), 2)
+        self.assertIn("coordinator", out + err + str(self.forge_io.posted))
+        self.assertFalse(self.decisions() or self.leads)
+        self.forge_io.add_label.assert_not_called()
+        self.assertIn("review_cap", " ".join(self.models[0]))
