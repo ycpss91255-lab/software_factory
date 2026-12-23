@@ -140,9 +140,12 @@ def _default_plan(state, name, event, reasons):
     settings = tomllib.loads(config)
     if name != roles.coordinator_session(settings, options.get("ws")):
         return {}
-    reminder = _discussion(event, settings.get("forge", {}).get("repo"))
-    if reminder:
-        reasons.append(reminder)
+    try:
+        reminder = _discussion(event, settings.get("forge", {}).get("repo"))
+        if reminder:
+            reasons.append(reminder)
+    except Exception as exc:  # noqa: BLE001
+        print(f"coordinator_stop：討論檢查失敗（{type(exc).__name__}）", file=sys.stderr)
     key = hashlib.sha256(json.dumps([queue, config], sort_keys=True).encode()).hexdigest()
     cache = Path(state).with_suffix(".stop.json")
     try:
