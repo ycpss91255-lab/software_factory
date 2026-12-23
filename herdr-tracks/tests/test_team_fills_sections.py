@@ -28,6 +28,16 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_parent_after_blank_line_rejects_alternative(self):
+        for continuation in ("或 #42", "  或 #42"):
+            with self.subTest(continuation=continuation):
+                body = GOOD_ISSUE.replace("- 上層：#1", "- 上層 #41\n\n" + continuation)
+                result, drive, io = verify(body, "", branch="feat")
+                self.assertFalse(io.records)
+                self.assertFalse(drive.calls)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+                self.assertIn("- 上層", result.get("blocker", ""))
+
     def test_unsupported_criteria_stop_with_format_hint(self):
         for criteria in ("純文字", "- 匯出\n其他文字", "- 匯出\n~~~text\n輸出",
                          "* 匯出", "+ 匯出", "1. 匯出", "- 匯出\n2. 匯入"):
