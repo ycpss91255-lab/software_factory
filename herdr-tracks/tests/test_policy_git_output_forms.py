@@ -44,6 +44,16 @@ class GitOutputFormsTest(unittest.TestCase):
                 self.check(command, DENY, role=role)
             self.check("git log\t-5 HEAD\n", ALLOW, role=role)
 
+    def test_git_output_path_characters(self):
+        for role in ("reviewer", "builder"):
+            for separator in ("=", " "):
+                for name in (r"\$d/x", "a b", "a'b", "a*b"):
+                    self.check(f'git diff --output{separator}"/w/ws/.box/{name}" HEAD',
+                               DENY, role=role, hint="特殊字元|真實路徑")
+                for target in ("/w/ws/.box/報告.txt", "'/w/ws/.box/a_1@%+,:=-.txt'",
+                               '"/w/ws/.box/報告.txt"'):
+                    self.check(f"git diff --output{separator}{target} HEAD", ALLOW, role=role)
+
     def test_fixed_git_arguments(self):
         for command in (
             "git log -5 2>&1 | head -20",
