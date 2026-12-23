@@ -384,7 +384,7 @@ class Digest(unittest.TestCase):
         self.check_routine_return(f"問題：{QUESTION}\n根因：{ROOT}\n依據：herdr-tracks/gates/body_lint.py:1")
 
     def test_resolve_decision_basis_cites_path(self):
-        self.check_routine_return(self.forge_io.records[-1]["body"], f"{RELATED} .github/workflows/ci.yml:1")
+        self.check_routine_return(self.forge_io.records[-1]["body"], f"{RELATED} herdr-tracks/gates/body_lint.py:1")
 
     def test_resolve_reserved_word_in_title(self):
         self.report["title"] = "權限報表缺少空輸入案例"
