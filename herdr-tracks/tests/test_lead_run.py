@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 import sys
 import unittest
@@ -390,8 +391,8 @@ class SnapshotTest(unittest.TestCase):
         class G:
             def gh(self, *a):
                 calls.append(a)
-                if a[:2] == ("pr", "view"):
-                    return json.dumps({"title": "T", "body": "B", "comments": [{"body": "c"}],
+                if a[:2] in (("pr", "view"), ("api", "graphql")):
+                    return snapshot_reply(a, {"title": "T", "body": "B", "comments": [{"body": "c"}],
                                        "commits": [{"oid": "abc", "messageHeadline": "feat: x", "messageBody": "本文"}],
                                        "files": [{"path": "a.py", "additions": 1, "deletions": 0}]})
                 return json.dumps({"commit": {"message": "feat: x\n\n本文"},
