@@ -2575,11 +2575,15 @@ def main(argv=None, run=None, home=None):
         return 0
     os.makedirs(box, exist_ok=True)
     with open(Path(box) / f"lead-{a.issue}.lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(json.dumps({"status": "waiting", "reason": "running"}))
-            return 4
+        for attempt in range(3):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if attempt == 2:
+                    print(json.dumps({"status": "waiting", "reason": "running"}))
+                    return 4
+                time.sleep(0.05)
         return run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reason, repo)
 
 
