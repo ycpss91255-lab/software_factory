@@ -150,6 +150,19 @@ def _is_escalation(body, task_hash):
     return bool(b and not handoff.validate(b) and b["status"] == "blocked" and b["task_hash"] == task_hash)
 
 
+def _current_round(io, issue, recs):
+    trusted = set(getattr(io, "decision_authors", None) or ())
+    after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0] if trusted else -1
+    for i in range(len(recs) - 1, after, -1):
+        if recs[i]["author"] != getattr(io, "gh_user", None):
+            continue
+        block = handoff.parse(recs[i]["body"])
+        if (block and not handoff.validate(block) and block["issue"] == issue
+                and block["role"] == "supervisor" and block["phase"] == "review" and block["status"] == "ok"):
+            return recs[i + 1:]
+    return recs[after + 1:]
+
+
 class LeadIO:
     def __init__(self, repo, gh_user, run=None, sleep=None, clock=None, merge_timeout=900, poll_s=10,
                  verifier=None, fixer=None, cleaner=None, box=None):
@@ -526,12 +539,8 @@ class LeadIO:
         return label in names or (label == "needs-decision" and any(n in report.LEGACY_LABELS for n in names))
 
     def has_comment(self, issue, task_hash):
-        trusted = set(getattr(self, "decision_authors", None) or ())
-        if trusted:
-            recs = recorded_comments(self, issue)
-            after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0]
-            return any(_is_escalation(r["body"], task_hash) for r in recs[after + 1:])
-        return any(_is_escalation(c, task_hash) for c in recorded_comments(self, issue, bodies=True))
+        recs = _current_round(self, issue, recorded_comments(self, issue))
+        return any(_is_escalation(r["body"], task_hash) for r in recs)
 
     def escalation_comment_url(self, issue, task_hash):
         out = self._gh("issue", "view", str(issue), "-R", self.repo, "--json", "comments",
@@ -539,9 +548,7 @@ class LeadIO:
         data = _parse_json(out or "[]", "gh issue view")
         recs = [{"author": str(c.get("author") or ""), "body": str(c.get("body") or ""), "url": str(c.get("url") or "")}
                 for c in data if isinstance(c, dict)] if isinstance(data, list) else []
-        trusted = set(getattr(self, "decision_authors", None) or ())
-        after = (decisions.trusted_decisions(recs, trusted) or [(-1,)])[-1][0] if trusted else -1
-        hits = [r["url"] for r in recs[after + 1:] if _is_escalation(r["body"], task_hash)]
+        hits = [r["url"] for r in _current_round(self, issue, recs) if _is_escalation(r["body"], task_hash)]
         return hits[-1] if hits else ""
 
     def remove_label(self, issue, label):
