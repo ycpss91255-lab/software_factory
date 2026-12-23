@@ -63,6 +63,8 @@ class BaseReturnRoundsTest(unittest.TestCase):
 
             def git(argv, timeout=None):
                 if "fetch" in argv and "origin" in argv and HEADS[step] in rows and remote is not None:
+                    if remote[step] is None:
+                        return 128, "fatal: unable to access origin"
                     local[step] = remote[step]
                     return 0, ""
                 if "rev-list" in argv and "--count" in argv:
@@ -179,6 +181,9 @@ class BaseReturnRoundsTest(unittest.TestCase):
         first = returned(ISSUE_825, reasons=["behind_base"])
         reviews, count, merged = self.run_lead((first, FINAL_PASS), behind=(0, 0), remote=(1, 0))
         self.assertEqual((reviews[4:], count, merged), ([f"{FINAL}-r2"], 0, True))
+
+    def test_fetch_failure_cannot_confirm_cached_behind_count(self):
+        self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), remote=(None, 0))
 
     def test_unverified_behind_base_counts_as_defect(self):
         self.assert_full_retry(returned(ISSUE_825, reasons=["behind_base"]), behind=(0, 0, 0))
