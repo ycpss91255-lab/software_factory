@@ -29,6 +29,17 @@ class ResultScreens(QueryScreens):
 
 
 class GithubResultTest(ApprovalCase):
+    def test_forbidden_compare_with_timeout_url_escalates_without_waiting(self):
+        self.screen.failures = {"compare": 1}
+        self.screen.error = "HTTP 403: Forbidden (https://api.github.com/repos/o/r/compare/agent...feat/timeout)"
+        rc, result = self.cli(self.tmp)
+        self.assertEqual(self.screen.waits, [])
+        self.assertEqual(rc, 2, result)
+        self.assertIn("ready-for-human", result["report"])
+        self.assertEqual(self.screen.failed, ["compare"])
+        self.assertEqual(self.screen.attempts, 0)
+        self.assertEqual(self.screen.events, [])
+
     def test_confirmed_merge_resets_budget_before_issue_lookup(self):
         self.screen.accept_first = True
         self.screen.failures = {"issue state": 61}
