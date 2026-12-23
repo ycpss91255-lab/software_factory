@@ -264,6 +264,15 @@ class DecisionAfterTestsWrongTest(unittest.TestCase):
         self.assertIn("needs_decision", task)
         self.assertIn("第三次一律上報", task)
 
+    def test_first_denied_report_reopens_writers_after_the_decision(self):
+        res, d = self.run_once([self.wrong("permission")])
+        self.assertEqual(res["reason"], "coordinator_decision")
+        self.assertEqual(len(self.writers(d)), 2)
+        self.io.records.append({"author": "lead-acct", "body": DECISION})
+        res, d = self.run_once([ok(GOOD_BUILD)])
+        self.assertEqual(res.get("review"), "pass", res)
+        self.assertEqual(names(d)[:3], ["i7-codex-test-writer-r3", "i7-claude-test-writer-r4", "i7-codex-builder"])
+
     def test_strike_count_restarts_after_the_decision(self):
         self.run_once([self.wrong(), self.wrong("permission")])
         self.io.records.append({"author": "lead-acct", "body": DECISION})
