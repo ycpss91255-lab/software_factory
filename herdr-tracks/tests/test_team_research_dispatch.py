@@ -35,6 +35,16 @@ class ResearchDispatchTest(unittest.TestCase):
                 self.assertTrue(all("research" in name for name in names(drive)), names(drive))
                 self.assertTrue(result.get("blocker") or result.get("decision"), result)
 
+    def test_all_missing_sections_are_filled_before_writer(self):
+        result, drive, io = verify(GOOD_ISSUE.replace(SEAM, ""), ROOT + EXAMPLE + SEAM)
+        self.assertNotIn("decision", result)
+        order = names(drive)
+        self.assertIn("research", order[0])
+        self.assertTrue(any("test-writer" in name for name in order), order)
+        posted = "\n".join(record["body"] for record in io.records)
+        for section in (ROOT, EXAMPLE, SEAM):
+            self.assertIn(section.strip(), posted)
+
 
 if __name__ == "__main__":
     unittest.main()
