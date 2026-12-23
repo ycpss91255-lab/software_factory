@@ -257,43 +257,82 @@ def space_denial(command):
     return None
 
 
-def commit_denial(command, cwd, ctx, depth=0):
-    if depth > MAX_SHELL_DEPTH:
-        return "Shell 指令巢狀層數超過檢查上限"
-    for segment in _split(command):
-        words = shlex.split(segment)
-        if any(re.match(r"GIT_\w+=", word) for word in words):
-            return "禁止以環境變數改寫 Git 執行環境"
+COMMIT_USAGE = ("請在自己的工作樹使用固定文字指令，只以 && 連接：git add <paths>、"
+                "python3 -I <ws>/.herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <file>、"
+                "python3 -I <ws>/.herdr-tracks/app/use/merge_base.py --worktree <worktree>")
+COMMIT_SCRIPTS = {"commit_tdd.py", "merge_base.py"}
+
+
+def commit_denial(command, cwd, ctx):
+    segments, separators, _ = policy._scan_seps(_mask_data(command))
+    try:
+        parts = [shlex.split(segment) for segment in segments]
+    except ValueError:
+        return "指令無法解析。提交時" + COMMIT_USAGE
+
+    for segment in segments:
         tokens = _unwrap(_canon_tokens(segment))
+        while tokens and tokens[0] in SHELL_PREFIXES:
+            tokens = _unwrap(_canon_tokens(shlex.join(tokens[1:])))
         if not tokens:
             continue
-        inner = shell_command(tokens)
-        if inner:
-            denial = commit_denial(inner, cwd, ctx, depth + 1)
-            if denial:
-                return denial
+        prog = os.path.basename(tokens[0])
+        if prog == "git" and _git_args(tokens[1:])[:1] == ["add"]:
+            break
+        if prog in COMMIT_SCRIPTS:
+            break
+        if re.fullmatch(r"python[\d.]*", prog):
+            script = next((t for t in tokens[1:] if not t.startswith("-")), "")
+            if os.path.basename(script) in COMMIT_SCRIPTS:
+                break
+        if (shell_command(tokens) or prog == "eval" or "$(" in segment or "`" in segment) and re.search(
+                r"\bgit\s+(?:-C\s+\S+\s+)?add\b|\b(?:commit_tdd|merge_base)\.py\b", segment):
+            break
+    else:
+        return None
+
+    if (not ctx.get("worktree") or any(sep != "&&" for sep in separators)
+            or not re.fullmatch(r"""[\w./:=+@,% '"\t&-]+""", command)
+            or any("&" in segment for segment in segments)):
+        return COMMIT_USAGE
+    wt = Path(ctx["worktree"]).resolve()
+    base = Path(cwd)
+    if parts[0][:1] == ["cd"]:
+        cd = parts.pop(0)
+        if len(cd) != 2 or not cd[1] or cd[1].startswith("-") or (base / cd[1]).resolve() != wt:
+            return COMMIT_USAGE
+        base = wt
+    for words in parts:
+        if words[:1] == ["git"]:
+            directory = base
+            args = words[1:]
+            if len(args) >= 2 and args[0] == "-C":
+                directory = base / args[1]
+                args = args[2:]
+            if len(args) < 2 or args[0] != "add" or directory.resolve() != wt:
+                return COMMIT_USAGE
             continue
-        if os.path.basename(tokens[0]) == "git" and _git_args(tokens[1:])[:1] == ["add"]:
-            if (tokens[1] != "add" or not ctx.get("worktree")
-                    or not Path(cwd).resolve().is_relative_to(Path(ctx["worktree"]).resolve())):
-                return "git add 只能在本次工作樹執行"
-        script = tokens[0]
-        if re.fullmatch(r"python[\d.]*", os.path.basename(script)):
-            script = next((word for word in tokens[1:] if not word.startswith("-")), "")
-        name = os.path.basename(script)
-        if name in {"commit_tdd.py", "merge_base.py"}:
-            if (not ctx.get("ws") or (Path(cwd) / script).resolve()
-                    != Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use" / name):
-                return f"提交只能使用工作區安裝的 {name}"
-            targets = []
-            for i, word in enumerate(tokens):
-                if word == "--worktree":
-                    targets.extend(tokens[i + 1:i + 2])
-                elif word.startswith("--worktree="):
-                    targets.append(word.split("=", 1)[1])
-            if (len(targets) != 1 or not ctx.get("worktree")
-                    or (Path(cwd) / targets[0]).resolve() != Path(ctx["worktree"]).resolve()):
-                return f"{name} 必須指定本次工作樹且只能指定一次"
+        if len(words) < 4 or words[:2] != ["python3", "-I"] or not ctx.get("ws"):
+            return COMMIT_USAGE
+        name = os.path.basename(words[2])
+        installed = Path(ctx["ws"]).resolve() / ".herdr-tracks/app/use" / name
+        if name not in COMMIT_SCRIPTS or (base / words[2]).resolve() != installed:
+            return COMMIT_USAGE
+        required = {"--worktree"}
+        if name == "commit_tdd.py":
+            required.add("--message-file")
+        args = iter(words[3:])
+        for arg in args:
+            flag, equals, value = arg.partition("=")
+            if flag not in required:
+                return COMMIT_USAGE
+            required.remove(flag)
+            if not equals:
+                value = next(args, "")
+            if not value or value.startswith("-") or (flag == "--worktree" and (base / value).resolve() != wt):
+                return COMMIT_USAGE
+        if required:
+            return COMMIT_USAGE
     return None
 
 
@@ -303,7 +342,7 @@ def command_policy(command, cwd, denial):
     ctx = {key: os.environ["HERDR_TRACKS_" + key.upper()]
            for key in ("ws", "box", "worktree", "issue", "repo") if os.environ.get("HERDR_TRACKS_" + key.upper())}
     rules = policy.load(os.environ.get("HERDR_TRACKS_POLICY"))
-    denial = denial or commit_denial(command, cwd, ctx)
+    denial = commit_denial(command, cwd, ctx) or denial
     if denial:
         result = "reject", denial, "contract", "guard"
     else:
