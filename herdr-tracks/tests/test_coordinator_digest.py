@@ -366,6 +366,26 @@ class Digest(unittest.TestCase):
         self.remote.write_text(json.dumps(data), encoding="utf-8")
         self.check_failed_resolution("遭拒")
 
+    def test_unverified_finding_stays_unresolved(self):
+        self.serve_review("可能漏掉空清單")
+        self.check_failed_resolution("未驗證")
+
+    def test_edited_report_stays_unresolved(self):
+        self.serve_review(ROOT)
+        run = self.run_command
+
+        def edit_report(argv):
+            result = run(argv)
+            if self.is_model(argv):
+                data = json.loads(self.remote.read_text(encoding="utf-8"))
+                comment, = data["issue"]["comments"]
+                comment["body"] = comment["body"].replace(ROOT, "請補測空清單")
+                self.remote.write_text(json.dumps(data), encoding="utf-8")
+            return result
+
+        self.run_command = edit_report
+        self.check_failed_resolution("上報")
+
     def test_gate_only_cap(self):
         import lead
         from test_lead import BAD, FakeIO as Source
