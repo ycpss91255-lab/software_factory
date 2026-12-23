@@ -294,6 +294,24 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertIn("原路徑缺檔", result.get("blocker", ""), result)
         self.h.check(("fail",))
 
+    def test_missing_path_and_unconfirmed_file_share_the_first_writer_task(self):
+        self.h.start_merge()
+        self.h.put("a = 5\n", history.OTHER)
+        self.h.git("rm", "-f", history.PATH)
+        merged = self.h.commit("bld-acct", "Merge branch 'agent' into feature")
+        blocked = dict(WROTE, status="blocked_real", blockers=["原路徑缺檔，無法核對"], red_commits=[])
+        self.drive.on("test-writer", ok(blocked))
+        runner = self.resumed()
+        result = self.settle(runner)
+        self.assertEqual(names(self.drive), self.writers())
+        self.assertEqual(len(self.writers()), 1, result)
+        task = self.drive.tasks[self.writers()[0]][0]
+        self.assertIn(f"Merge-Proof: {merged} {self.h.blob(merged, history.OTHER)} {history.OTHER}", task)
+        self.assertIn(history.PATH, task, "任務缺少原路徑")
+        self.assertIn("原路徑缺檔", result.get("blocker", ""), result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("fail",))
+
     def test_deleted_test_routes_to_writer(self):
         self.check_missing_path(None)
 
