@@ -305,8 +305,9 @@ def _run_issue(issue, io, max_failures):
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
-    cause = "review_cap" if "cap_feedback" in act else "other"
-    return _escalate(issue, io, act["escalation"], review_items=res.get("review_items"), cause=cause)
+    review_items = res.get("review_items")
+    cause = "review_cap" if "cap_feedback" in act and review_items else "other"
+    return _escalate(issue, io, act["escalation"], review_items=review_items, cause=cause)
 
 
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
