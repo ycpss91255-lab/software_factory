@@ -362,6 +362,7 @@ def resolve_all(cfg, ws=None):
     return {
         "full_suite_ci_account": ci_account.strip() if ci_account else None,
         "full_suite_ci_check": check.strip(),
+        "test": (cfg or {}).get("test", {}),
         "roles": load_roles(cfg),
         "coordinator": coordinator_session(cfg, ws),
         "accounts": resolve_accounts(cfg),

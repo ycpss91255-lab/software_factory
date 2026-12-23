@@ -9,6 +9,7 @@ from unittest import mock
 import _paths
 import lead_run
 import test_lead_run as tlr
+from _snapshot_gh import snapshot_reply
 from test_approvals import CLAUDE_READ_SCREEN
 from test_approve_policy import write_custom_policy
 from test_session_message import BASE_CFG
@@ -70,12 +71,16 @@ class Screens(tlr.FakeHerdr):
                   baseRefName="agent", state="OPEN")
         if cmd == ["pr", "list"]:
             return json.dumps([pr] if self.built else [])
-        if cmd == ["pr", "view"]:
+        if cmd == ["api", "repos/o/r/commits/" + head]:
+            return json.dumps(dict(commit=dict(message="docs(x): 文件（#7）"), files=[]))
+        if cmd in (["pr", "view"], ["api", "graphql"]):
             if self.reviewed:
                 block = dict(phase="review", role="reviewer", issue=7, pr=12, head_sha=self.final_head,
                              status="ok", decisions=[], blockers=[], next="合併", task_hash="abcdef0123456789")
                 pr["comments"] = [dict(author=dict(login="fin"), body="```json\n" + json.dumps(block) + "\n```")]
                 pr["state"] = "MERGED"
+            if cmd == ["api", "graphql"]:
+                return snapshot_reply(args, dict(pr, commits=[dict(oid=head)]))
             return json.dumps(pr)
         raise AssertionError(args)
 

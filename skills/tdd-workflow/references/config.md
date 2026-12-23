@@ -2,6 +2,26 @@
 
 範例：`config.example.toml`。設定檔只存名稱與路徑，不存任何 token，可放進 git。
 
+### 排除放在 test 或 tests 下的執行程式與文件（#885）
+
+由使用者在目標 repo 外的工作區設定檔加入下列內容。已有 `[test]` 時只加入鍵，保留原本的 `command`。
+
+```toml
+[test]
+not_tests = ["script/test/", "doc/test/"]
+```
+
+每項都從 repo 根目錄起算，區分大小寫，以 `/` 結尾，不能含空路徑段、`.`、`..`、反斜線或萬用字元。使用前檢查會列出有效的 `not_tests`，格式錯誤時以結束碼 6 擋下。省略此鍵沿用原判定。
+
+宣告涵蓋子目錄。檔名符合 `test_*`、`*_test.*` 或 `*.bats` 的檔案仍受保護，例如 `script/test/drivers/test_name_backtick.sh`。不能單獨豁免檔案。
+
+- **宣告後新增的 PR** 由寫測試的 tester 在紅燈提交測試，builder 在綠燈修改 `script/test/test.sh` 或同步 `doc/test/unit.md`。目標分支刪改清單的其他段落時，`merge_base.py` 可直接合併。若同一段落發生文字衝突，會回報 `conflicts`，由 builder 解決。
+- **宣告前已修改清單的 PR** 若紅燈提交已包含 `doc/test/unit.md`，新增宣告不會解除鎖定。合併因清單刪改遭拒時，仍由寫測試的 tester 以 `premise` 提交同步清單，再由 builder 重試合併。
+
+`refactor_check.py` 回傳 0 表示通過，1 表示重構修改了測試檔。若 `HERDR_TRACKS_CONFIG` 指向不存在或無法讀取的設定檔，會在標準錯誤輸出說明原因並回傳 2。請確認路徑與讀取權限後重跑。
+
+只列出已核對的最小目錄。若混有檔名不符合上述規則的測試，builder 也能修改它們。請先分開存放，避免用符號連結或改名搬移測試。
+
 ```toml
 [roles]                 # 誰負責什麼：claude / codex / agy
 coding    = "codex"     # 實作

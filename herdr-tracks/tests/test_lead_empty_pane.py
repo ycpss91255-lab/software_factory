@@ -34,6 +34,11 @@ def command():
             print(json.dumps([pr]))
         elif key == "pr view":
             print(json.dumps(pr))
+        elif key == "api graphql":
+            from _snapshot_gh import snapshot_reply
+            print(snapshot_reply(args, dict(pr, commits=[dict(oid=pr["headRefOid"])])))
+        elif key == "api repos/o/r/commits/" + pr["headRefOid"]:
+            print(json.dumps(dict(commit=dict(message="docs(x): 文件（#7）"), files=[])))
         elif key == "pr diff":
             print("")
         else:
