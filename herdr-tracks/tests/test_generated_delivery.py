@@ -30,6 +30,16 @@ class GeneratedDelivery(unittest.TestCase):
                 io = FakeIO([reported])
                 self.assert_delivered(io, lead.run_issue(7, io))
 
+    def test_closing_handoff_is_posted_whatever_the_reason_or_known_issues(self):
+        for name, outcome, pr, sha, extra in (
+                ("plain", "abandoned", None, None, {"reason": "需求取消"}),
+                ("guess_reason", "abandoned", None, None, {"reason": "需求可能重複"}),
+                ("filler_reason", "abandoned", None, None, {"reason": "需求取消，謝謝"}),
+                ("known_issue", "merged", 12, "ab" * 20, {"pre_existing": ["test_x 逾時，可能是網路中斷"]})):
+            with self.subTest(case=name):
+                io = FakeIO([])
+                self.assert_delivered(io, lead.close_team(7, io, outcome, pr, sha, False, **extra))
+
 
 if __name__ == "__main__":
     unittest.main()
