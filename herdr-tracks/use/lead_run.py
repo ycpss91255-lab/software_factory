@@ -1559,7 +1559,7 @@ class Runner:
         if "head" in cap:
             self.ctx["cap"] = cap
 
-    def _research_sections(self, text, titles):
+    def _research_sections(self, text, titles, feedback=""):
         kind = self.roles["research"]
         name = herdr_space.agent_name(self.code, self.n, "research") if self.code else f"i{self.n}-{kind}-research"
         task = self._rules() + f"""
@@ -1572,49 +1572,9 @@ class Runner:
 
 【issue 內文】
 {text}"""
+        if feedback:
+            task += f"\n請修正以下用語後重新提供全部指定段落：{feedback}"
         return self._step(name, kind, self.acct["researcher"], "research", task, RESEARCH_SCHEMA)
-
-    @staticmethod
-    def _list_supplement(text, title):
-        span = body_lint._sections(text, (title,)).get(title)
-        if not span:
-            return None
-        begin, content, end = span
-        original = text[begin:end]
-        if any(token in original for token in ("<!--", "-->", "```", "~~~")):
-            return None
-        checklist = title == "驗收標準"
-        edits = []
-        offset = content - begin
-        for raw in text[content:end].splitlines(keepends=True):
-            start = offset
-            offset += len(raw)
-            line = raw.rstrip("\r\n")
-            if not line.strip() or (checklist and edits and line.startswith("  ")):
-                continue
-            if not line.startswith("- "):
-                return None
-            if checklist:
-                item = line[2:].lstrip()
-                if not item or item.startswith("["):
-                    return None
-                edits.append((start + 2, "", "[ ] "))
-            elif "上層" in line:
-                match = re.fullmatch(r"- 上層( ?)#[0-9]+(?:｜關聯(?:[：:]| )?#[0-9]+(?:、#[0-9]+)*)?", line)
-                if edits or not match:
-                    return None
-                edits.append((start + match.start(1), match[1], "："))
-        if not edits:
-            return None
-        result = original
-        for pos, before, after in reversed(edits):
-            result = result[:pos] + after + result[pos + len(before):]
-        restored = result
-        for pos, before, after in edits:
-            if not restored.startswith(after, pos):
-                return None
-            restored = restored[:pos] + before + restored[pos + len(after):]
-        return result if restored.encode() == original.encode() else None
 
     def _complete_sections(self, issue, text, research):
         kind = "bug" if self.branch.startswith("fix/") else "feature"
@@ -1633,11 +1593,13 @@ class Runner:
         if not problems:
             return None
         sections = []
+        quoted = []
         unsupported_list = False
         for title in ("驗收標準", "相關"):
             if any(e.startswith((f"{title}需要", f"「{title}」段落是空的")) for e in problems):
-                supplement = self._list_supplement(text, title)
+                supplement = lead_io.list_supplement(text, title)
                 if supplement:
+                    quoted.append(title)
                     sections.append(supplement)
                 else:
                     unsupported_list = True
@@ -1667,21 +1629,37 @@ class Runner:
             hint = ("請以 ## 段落標題提供非空白內容。驗收標準使用「- 項目」，文字不可由 [ 開頭，續行至少縮排兩格。"
                     "相關使用「- 上層 #N」或「- 上層 #N｜關聯：#A、#B」，編號用半形數字。兩段均不可含註解或程式碼圍欄。")
             return self._stop("；".join(other) + "。" + hint, "coordinator_decision")
-        if titles:
-            result = self._research_sections(text, titles)
+        feedback = ""
+        while titles:
+            result = self._research_sections(text, titles, feedback)
             if result["status"] != "done":
                 reason = "coordinator_decision" if result["status"] == "blocked_real" else "unrecoverable"
                 return self._stop("；".join(result["blockers"]) or result["summary"] or result["status"], reason)
+            privacy = body_lint._privacy(result["summary"])
+            if privacy:
+                return self._stop("；".join(privacy), "coordinator_decision")
+            answers = []
+            wording = []
             for title in titles:
                 body = body_lint._section(result["summary"], title)
                 if body:
-                    sections.append(f"## {title}\n{body}")
+                    wording.extend(lead_io.research_wording(title, body))
+                    answers.append(f"## {title}\n{body}")
+            if not wording:
+                sections.extend(answers)
+                break
+            if feedback:
+                return self._stop("；".join(wording), "coordinator_decision")
+            feedback = "；".join(wording)
         supplement = "\n\n".join(sections)
         remaining = errors(body_lint.with_supplements(text, [supplement]))
         if remaining:
             return self._stop("補件仍缺資料：" + "；".join(remaining), "coordinator_decision")
         opening = f"結論：補充 #{issue} 缺漏段落，待重新檢查。依據：https://github.com/{self.repo}/issues/{issue}"
-        lead_io.send_generated(self.io, issue, f"{opening}\n\n{supplement}")
+        try:
+            lead_io.send_generated(self.io, issue, f"{opening}\n\n{supplement}", source=(text, quoted))
+        except ValueError as exc:
+            return self._stop(str(exc), "coordinator_decision")
         remaining = errors(self.issue_text(issue))
         if remaining:
             return self._stop("補件留言未通過檢查：" + "；".join(remaining), "coordinator_decision")
