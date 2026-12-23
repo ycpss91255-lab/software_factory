@@ -83,8 +83,7 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertRegex(result.get("blocker", ""), r"- (?!\[)")
 
     def test_checklist_only_inserts_boxes_in_original_bytes(self):
-        for detail in (" <!-- 一般文字 -->", "\n```html\n<!-- 預期輸出 -->\n```",
-                       "\n<!--\n- 註解內的範例\n-->", "\n  續行  "):
+        for detail in ("\n  續行  ", "\n\n  - 子項目\n   `文字`"):
             with self.subTest(detail=detail):
                 criteria = "## 驗收標準\n- 匯出" + detail + "\n- 匯入  \n\n"
                 body = GOOD_ISSUE.replace("## 驗收標準\n- [ ] demo 可用\n\n", criteria)
@@ -165,21 +164,20 @@ class TeamSectionsTest(unittest.TestCase):
                 self.assertFalse(io.records)
                 self.assertEqual(result.get("reason"), "coordinator_decision")
 
-    def test_checklist_preserves_continuation_and_code(self):
-        detail = "\n  保留欄名\n  ```text\n  - 原始資料\n  ```"
-        body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出" + detail + "\n- 匯入")
-        result, drive, io = verify(body, "", branch="feat")
-        posted = "\n".join(r["body"] for r in io.records)
-        self.assertIn("- [ ] 匯出" + detail + "\n- [ ] 匯入", posted)
-        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+    def assert_supplement_stopped(self, body, hint):
+        result, drive, io = verify(body, ROOT + EXAMPLE)
+        self.assertEqual(names(drive), [])
+        self.assertFalse(io.records)
+        self.assertEqual(result.get("reason"), "coordinator_decision")
+        self.assertRegex(result.get("blocker", ""), hint)
 
-    def test_checklist_preserves_unindented_code_block(self):
-        block = "\n```text\n- 原始資料\n```\n"
-        body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出" + block + "- 匯入")
-        result, drive, io = verify(body, "", branch="feat")
-        posted = "\n".join(r["body"] for r in io.records)
-        self.assertIn("- [ ] 匯出" + block + "- [ ] 匯入", posted)
-        self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+    def test_checklist_rejects_comments_and_blocks(self):
+        for detail in (" <!-- 一般文字 -->", "\n```html\n<!-- 預期輸出 -->\n```",
+                       "\n<!--\n- 註解內的範例\n-->", "\n  保留欄名\n  ```text\n  - 原始資料\n  ```",
+                       "\n```text\n- 原始資料\n```"):
+            with self.subTest(detail=detail):
+                body = GOOD_ISSUE.replace("- [ ] demo 可用", "- 匯出" + detail + "\n- 匯入")
+                self.assert_supplement_stopped(body, r"- (?!\[)")
 
     def test_parent_without_colon_requires_valid_posted_parent(self):
         body = GOOD_ISSUE.replace("上層：#1", "上層 #42")
