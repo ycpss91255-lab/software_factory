@@ -28,6 +28,21 @@ def verify(body, summary, status="done", branch="fix"):
 
 
 class TeamSectionsTest(unittest.TestCase):
+    def test_parent_followed_by_plain_text_is_not_filled(self):
+        for following in ("\n或 #42", "\n其他文字", "\n\n其他文字"):
+            with self.subTest(following=following):
+                body = GOOD_ISSUE.replace("- 上層：#1", "- 上層 #41" + following)
+                result, drive, io = verify(body, "", branch="feat")
+                self.assertFalse(io.records)
+                self.assertFalse(drive.calls)
+                self.assertEqual(result.get("reason"), "coordinator_decision")
+        for following in ("\n\n- 參考：#11", "\n\n## 備註\n其他文字"):
+            with self.subTest(following=following):
+                body = GOOD_ISSUE.replace("- 上層：#1", "- 上層 #41" + following)
+                result, drive, io = verify(body, "", branch="feat")
+                self.assertTrue(any("- 上層：#41" in row["body"] for row in io.records), result)
+                self.assertTrue(names(drive) and "test-writer" in names(drive)[0], result)
+
     def test_unsupported_criteria_stop_before_research(self):
         for criteria in ("* 匯出", "- 匯出\n其他文字", "說明文字\n- 匯出"):
             with self.subTest(criteria=criteria):
