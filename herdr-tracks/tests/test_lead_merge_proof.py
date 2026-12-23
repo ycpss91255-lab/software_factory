@@ -260,6 +260,35 @@ class LeadMergeProofTest(unittest.TestCase):
         self.assertEqual(runner.fix_rounds(), 0)
         self.h.check(("pass",))
 
+    def test_interruption_without_result_dispatches_the_writer_again(self):
+        self.merged = self.h.merge("a = 5\n")
+        confirm = self.dispatch
+        broken = [(5, {"status": "running", "agent_status": "idle"}),
+                  (4, {"status": "failed", "error": "agent 已不存在"})]
+
+        def interrupted(argv):
+            if "test-writer" in val(argv, "--name") and broken:
+                self.drive(argv)
+                code, data = broken.pop(0)
+                return code, json.dumps(data)
+            return confirm(argv)
+
+        self.dispatch = interrupted
+        self.cache_results()
+        with self.assertRaises(lead_run.Waiting):
+            self.resumed().verify(7)
+        stopped = self.resumed().verify(7)
+        self.assertIn("agent 已不存在", stopped.get("blocker", ""), stopped)
+        self.assertEqual(self.h.git("rev-parse", "HEAD"), self.merged)
+        self.assertEqual(names(self.drive), self.writers())
+        self.h.check(("fail",))
+        runner = self.resumed()
+        result = runner.verify(7)
+        self.assertEqual(len(self.writers()), 3, result)
+        self.assertEqual(result.get("review"), "pass", result)
+        self.assertEqual(runner.fix_rounds(), 0)
+        self.h.check(("pass",))
+
     def test_new_decision_after_writer_blocked_reaches_the_writer(self):
         self.merged = self.h.merge("a = 5\n")
         confirm = self.dispatch
