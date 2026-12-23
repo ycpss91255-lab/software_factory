@@ -4,6 +4,21 @@
 
 **啟動：** 工作區有代號時，以 `claude -n <代號>-coordinator` 啟動，例如 `claude -n sf-coordinator`。lead 會向這個名稱上報。可省略 `[coordinator] name`，若名稱不同，預檢與派工會提示移除或修正設定。無代號時必填 `[coordinator] name`，並以 `claude -n <name>` 啟動。coordinator 與 lead 暫定限 claude（`[coordinator] cli`、`[roles] supervise` 不是 claude 就是設定錯誤，#380）。使用者只與 coordinator 和各 issue 的 lead 互動，不直接操作 builder、tester、reviewer、researcher 的 pane；下層需要人介入一律是規則或工具缺陷，lead 以 `needs-coordinator` 上報，由 coordinator 修正規則或工具。
 
+## 單一上報的摘要與決定（#874）
+
+在工作區根目錄沿用 dispatch 的狀態檔。以下以第 874 號議題為例。
+
+```sh
+python3 -I .herdr-tracks/app/use/coordinator.py brief --issue 874 --state .box/coord/state.json
+python3 -I .herdr-tracks/app/use/coordinator.py resolve --issue 874 --state .box/coord/state.json
+```
+
+`brief` 從 GitHub 讀取 lead 最新的待決上報，輸出含問題、依據、相關決定標記與連結的 JSON，不呼叫模型。輸出最多 6,000 字元，優先縮短依據。若 `truncated` 為真，請從 links 第一個網址查閱原文。沒有待決上報時以非零結束。
+
+`resolve` 使用 dispatch 保存的 lead 指令。每則上報在同一狀態檔旁只登記一次。一般事項以 Claude 的全新對話判讀摘要，停用工具與對話保存。使用 `--bare`，須有該模式支援的認證（例如 ANTHROPIC_API_KEY，無法沿用 OAuth）。格式錯誤只重試一次。決定為 return 或 approve 時，先用 decide 記錄，再重跑原指令。
+
+重大操作（如刪除遠端資源）、使用者保留事項、放寬閘門或安全修改一律交給使用者。程式檢查上報和決定文字，命中保留詞或模型要求轉交時加上 `needs-decision`，並在標準輸出通知上報網址。文字檢查無法辨識所有同義表述，遇到這些事項請直接交給使用者。資訊不足、兩次格式不符或執行失敗時，coordinator 依輸出核對原留言與已記錄的決定後接手，避免重複決定。
+
 ## 派工與監控
 
 持續監看派工只用下列指令（#731）。在工作區根目錄以 Monitor 單獨執行，`--state` 沿用派工時的檔案。init 安裝的 PreToolUse hook 也檢查背景 Bash，不得自行寫監看迴圈或串接其他指令。
