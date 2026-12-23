@@ -3,7 +3,7 @@ from pathlib import Path
 
 import test_not_tests_commit as declared
 from test_commit_roles import TW, TW_EMAIL, RoleBase
-from test_commit_tdd import RED
+from test_commit_tdd import GREEN, RED
 
 RUNNER = "script/test/執行.sh"
 
@@ -34,3 +34,10 @@ class ChineseNames(declared.unittest.TestCase):
         self.env.update(GIT_AUTHOR_NAME=TW, GIT_COMMITTER_NAME=TW,
                         GIT_AUTHOR_EMAIL=TW_EMAIL, GIT_COMMITTER_EMAIL=TW_EMAIL)
         self.assert_refused(*self.commit(RED, "red.txt"))
+
+    def test_builder_cannot_change_locked_chinese_file(self):
+        self.git(self.wt, "update-ref", "refs/remotes/origin/agent", "HEAD")
+        self.stage("exit 1\n")
+        self.git(self.wt, "commit", "-qm", RED)
+        self.stage("exit 0\n")
+        self.assert_refused(*self.commit(GREEN, "green.txt"))
