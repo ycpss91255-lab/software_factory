@@ -89,3 +89,14 @@ class RemoteSuite(unittest.TestCase):
                 self.assertIn("Ran 17 tests", result.stderr)
                 self.assertIn(head, result.stdout)
                 self.assertRegex(result.stdout.replace("remote-output", ""), "runner|remote|遠端")
+
+    def test_remote_unavailable(self):
+        for mode, reason in (("offline", "refused|連線|unreachable"),
+                             ("busy", "資源|記憶體|resource|memory|capacity"),
+                             ("missing", "mount|工具|tool")):
+            with self.subTest(mode=mode):
+                result, rows, _ = self.execute(mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(rows[0]["state"], "error")
+                self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+                self.assertRegex(result.stderr.lower(), reason)
