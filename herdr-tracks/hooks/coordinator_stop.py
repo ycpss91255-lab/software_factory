@@ -188,6 +188,10 @@ def _default_plan(state, name, event, reasons):
     try:
         saved = json.loads(cache.read_text(encoding="utf-8"))
         if saved["key"] == key and 0 <= time.time() - saved["time"] < 60:
+            if saved.get("ready"):
+                import resources
+                if resources.dispatch_pids_low(settings, options.get("machine")):
+                    return {}
             return saved
     except (OSError, ValueError, KeyError, TypeError):
         pass

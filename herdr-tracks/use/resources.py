@@ -13,6 +13,7 @@ DEFAULT_PER_JOB_CORES = 2
 DEFAULT_PER_JOB_MEM_MB = 4096
 DEFAULT_SSH_TIMEOUT = 10
 DEFAULT_INTERVAL = 30
+PIDS_PER_TEAM = 128
 MONITOR_DEFAULTS = {"cpu_busy_high": 80, "cpu_busy_recover": 65, "mem_available_low": 15, "mem_available_recover": 25,
                     "psi_cpu_high": 40, "psi_cpu_recover": 30, "psi_mem_high": 10, "psi_mem_recover": 5,
                     "sustain_samples": 3}
@@ -22,9 +23,11 @@ CONDITIONS = (("cpu_busy", "cpu_busy_pct", "cpu_busy_high", "cpu_busy_recover", 
               ("psi_mem", "psi_mem_some_avg10", "psi_mem_high", "psi_mem_recover", "high"))
 LOCAL_NAME = "local"
 FORMULA = ("recommended_parallel = max(0, min(floor(max(0, cpu_cores - load_1m) / per_job_cores), "
-           "floor(mem_available_mb / per_job_mem_mb))); remote without docker -> 0")
+           "floor(mem_available_mb / per_job_mem_mb))); remote without docker -> 0; "
+           f"when limited, cap at floor(pids_remaining / {PIDS_PER_TEAM})")
 METRICS = ("cpu_cores", "load_1m", "mem_total_mb", "mem_available_mb", "disk_free_mb", "gpu_count", "gpu_models", "docker",
-           "cpu_busy_pct", "mem_available_pct", "psi_cpu_some_avg10", "psi_mem_some_avg10")
+           "cpu_busy_pct", "mem_available_pct", "psi_cpu_some_avg10", "psi_mem_some_avg10",
+           "pids_remaining", "pids_status")
 
 PROBE = r"""
 echo "cpu_cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)"
@@ -50,8 +53,22 @@ for R in cpu memory; do
     awk -v r="$R" '/^some/{for(i=2;i<=NF;i++) if ($i ~ /^avg10=/) {sub(/^avg10=/, "", $i); print "psi_" r "_some_avg10=" $i}}' "/proc/pressure/$R"
   fi
 done
-echo probe_ok=1
 """
+PIDS_PROBE = r"""
+while IFS= read -r line; do
+  case "$line" in
+    0::/*)
+      group="/sys/fs/cgroup${line#0::}"
+      for field in max current; do
+        if IFS= read -r value 2>/dev/null < "$group/pids.$field"; then
+          printf 'pids_%s=%s\n' "$field" "$value"
+        fi
+      done
+      break ;;
+  esac
+done 2>/dev/null < /proc/self/cgroup
+"""
+PROBE += PIDS_PROBE + "echo probe_ok=1\n"
 
 
 class ConfigError(ValueError):
@@ -99,6 +116,30 @@ def per_job_from_config(cfg, cores=None, mem_mb=None):
     return {"cores": c, "mem_mb": m}
 
 
+def _pids(kv):
+    if kv.get("pids_max") == "max":
+        return None, "unlimited"
+    try:
+        limit, current = int(kv["pids_max"]), int(kv["pids_current"])
+    except (KeyError, ValueError):
+        return None, "unavailable"
+    if min(limit, current) < 0:
+        return None, "unavailable"
+    return max(0, limit - current), "limited"
+
+
+def dispatch_pids_low(cfg, machine):
+    for host in hosts_from_config(cfg):
+        if host["name"] == (machine or LOCAL_NAME):
+            timeout = (cfg.get("resources") or {}).get("ssh_timeout", DEFAULT_SSH_TIMEOUT)
+            argv = _ssh_argv(host, timeout) if host["ssh_target"] else ["sh", "-s"]
+            rc, output, _ = _run(argv, PIDS_PROBE, timeout)
+            if rc == 0:
+                remaining, _ = _pids(dict(line.split("=", 1) for line in output.splitlines() if "=" in line))
+                return remaining is not None and remaining < PIDS_PER_TEAM
+    return False
+
+
 def parse_probe(text):
     kv, gpus = {}, []
     for line in text.splitlines():
@@ -123,7 +164,9 @@ def parse_probe(text):
     if not cores or total is None or avail is None:
         return None
     disk = num("disk_free_kb", int)
+    remaining, status = _pids(kv)
     return {"cpu_cores": cores, "load_1m": num("load_1m", float), "mem_total_mb": total // 1024,
+            "pids_remaining": remaining, "pids_status": status,
             "mem_available_mb": avail // 1024, "disk_free_mb": disk // 1024 if disk is not None else None,
             "gpu_count": len(gpus), "gpu_models": gpus, "docker": kv.get("docker") == "1",
             "cpu_busy_pct": num("cpu_busy_pct", float),
@@ -135,7 +178,9 @@ def recommend(metrics, per_job):
     avail_cores = max(0.0, metrics["cpu_cores"] - (metrics.get("load_1m") or 0.0))
     by_cpu = math.floor(avail_cores / per_job["cores"])
     by_mem = math.floor(metrics["mem_available_mb"] / per_job["mem_mb"])
-    return max(0, min(by_cpu, by_mem))
+    slots = max(0, min(by_cpu, by_mem))
+    remaining = metrics.get("pids_remaining")
+    return slots if remaining is None else min(slots, remaining // PIDS_PER_TEAM)
 
 
 def _reason(rc, stderr):
@@ -273,8 +318,14 @@ def monitor_thresholds(cfg):
     return th
 
 
+def pids_low(h):
+    return h.get("pids_remaining") is not None and h["pids_remaining"] < PIDS_PER_TEAM
+
+
 def overload_reasons(h, th):
     out = []
+    if pids_low(h):
+        out.append("pids")
     for name, key, hi, _, direction in CONDITIONS:
         v = h.get(key)
         if v is None:
@@ -285,6 +336,8 @@ def overload_reasons(h, th):
 
 
 def _recovered(h, th):
+    if pids_low(h):
+        return False
     for _, key, _, rec, direction in CONDITIONS:
         v = h.get(key)
         if v is None:
@@ -332,6 +385,8 @@ def can_admit(host_sample, cfg, running=None):
     if not h.get("reachable"):
         return False, f"unreachable:{h.get('reason') or 'unknown'}"
     reasons = overload_reasons(h, monitor_thresholds(cfg))
+    if "pids" in reasons:
+        return False, "pids"
     if reasons:
         return False, "overloaded:" + ",".join(reasons)
     if h.get("state") == "overloaded":
