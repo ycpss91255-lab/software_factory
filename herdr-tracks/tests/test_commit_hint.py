@@ -151,6 +151,20 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("FAIL: test_old (test_old.Prices.test_old)", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
 
+    def test_hint_excludes_same_module_name_in_subpackage(self):
+        nested = self.case.parent / "sub"
+        nested.mkdir()
+        (nested / "__init__.py").write_text("", encoding="utf-8")
+        (nested / self.case.name).write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/sub")
+        self.git(self.wt, "commit", "-qm", "package")
+        command = "python3 -I -m unittest discover -s tests -k Prices.test_total"
+        output = self.submit(self.source.replace("2, 2", "2, 3"), command)
+        self.assertIn("Ran 2 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+        self.assertIn("Ran 1 test", report)
+
     def test_same_name_in_undiscovered_directory_gives_no_hint(self):
         nested = self.case.parent / "sub"
         nested.mkdir()
