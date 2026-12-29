@@ -172,6 +172,14 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertFalse((self.root / "alive").exists(), "背景程序仍持有鎖")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_missing_tmp_parent(self):
+        self.base = self.root / "missing" / "runs"
+        result = self.execute("print('unexpected run')", started=None)
+        self.assertFalse(self.base.parent.exists(), result.stderr)
+        self.assertFalse((self.root / "ready").exists())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, r"上層|上一層|父目錄|父資料夾|parent")
+
     def test_existing_directory(self):
         self.base.mkdir()
         self.execute("pass")
