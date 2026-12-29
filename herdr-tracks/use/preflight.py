@@ -7,7 +7,7 @@ import bounded_run  # noqa: E402
 import ghscan  # noqa: E402
 import policy  # noqa: E402
 import push_branch  # noqa: E402
-import remote_test  # noqa: E402
+import remote_suite as remote_test  # noqa: E402
 import roles  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402

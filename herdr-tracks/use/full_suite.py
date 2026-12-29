@@ -8,7 +8,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import remote_test  # noqa: E402
+import remote_suite as remote_test  # noqa: E402
 
 CONTEXT = "full-suite"
 CI_ACCOUNT = "github-actions[bot]"
