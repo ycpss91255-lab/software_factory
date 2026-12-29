@@ -36,6 +36,10 @@ class AgyFixedWidthTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.check_screen(NARROW.format(command=command), "escalate", [])
 
+    def test_wide_character_with_one_column_left_requires_escalation(self):
+        first = "git status ".ljust(WIDTH - 3 - 1, "a")
+        self.check_screen(NARROW.format(command=f"{first}\n文.txt"), "escalate", [])
+
     def test_partly_indented_line_is_not_joined(self):
         for indent in (" ", "  "):
             with self.subTest(indent=len(indent)):
