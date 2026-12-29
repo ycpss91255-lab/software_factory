@@ -120,7 +120,7 @@ class RemoteLifecycle(unittest.TestCase):
         if drop:
             (root / "drop").touch()
         config = root / "config.toml"
-        settings = dict(fixtures.REMOTE, tmp_dir=str(self.base))
+        settings = dict(fixtures.REMOTE, tmp_dir=str(self.base), max_parallel=4, min_parallel=1)
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
         use = Path(_paths.__file__).resolve().parents[1] / "use"
