@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -20,24 +21,32 @@ def run_drive(visible_from_start, max_fixes):
     schema.write_text('{"type":"object"}')
     argv = ["drive", "--kind", "agy", "--name", "builder", "--use-pane", "p9",
             "--task-file", str(task), "--schema-file", str(schema), "--box", str(root / "box"),
-            "--max-fixes", str(max_fixes)]
+            "--max-fixes", str(max_fixes), "--gh-user", "test"]
     sent = []
+    started = False
+    real_run = subprocess.run
 
-    def visible(*args):
-        return SCREEN if visible_from_start or sent else ""
-
-    def herdr(*args, **kwargs):
-        if args[:2] == ("agent", "prompt"):
+    def run_command(args, **kwargs):
+        nonlocal started
+        if args[0] != "herdr":
+            return real_run(args, **kwargs)
+        command = args[1:3]
+        out = "{}"
+        if command == ["agent", "start"]:
+            started = True
+        elif command == ["agent", "prompt"]:
             sent.append(args)
-        if args[:2] == ("agent", "wait"):
-            return {"result": {"agent": {"agent_status": "done"}}}
-        return {"raw": visible()}
+        elif command == ["agent", "read"]:
+            out = SCREEN if visible_from_start or sent else ""
+        elif command in (["agent", "get"], ["agent", "wait"]):
+            if not started:
+                return subprocess.CompletedProcess(args, 1, "", "agent not found")
+            out = json.dumps({"result": {"agent": {"agent_status": "done", "pane_id": "p9"}}})
+        return subprocess.CompletedProcess(args, 0, out, "")
 
     output, code = io.StringIO(), None
-    with mock.patch.object(sys, "argv", argv), mock.patch.object(drive, "ensure_agent"), \
-            mock.patch.object(drive, "herdr", side_effect=herdr), \
-            mock.patch.object(drive, "screen", side_effect=visible), \
-            mock.patch.object(drive, "agent_status", return_value="done"), \
+    with mock.patch.object(sys, "argv", argv), \
+            mock.patch.object(subprocess, "run", side_effect=run_command), \
             mock.patch.object(drive.time, "sleep"), redirect_stdout(output):
         try:
             drive.main()
