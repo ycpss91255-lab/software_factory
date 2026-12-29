@@ -88,6 +88,14 @@ class Probe(unittest.TestCase):
     def test_jobs_limit(self):
         self.assertEqual(self.peak_overlap(4, "--jobs", "2"), 2)
 
+    def test_remote_parallel_and_jobs_precedence(self):
+        for limit, args, expected in (("1", ("--jobs", "2"), 2), ("2", (), 2), ("1", (), 1)):
+            for marker in self.suites[0].iterdir():
+                if marker.suffix in {".begin", ".span"}:
+                    marker.unlink()
+            with patch.dict(os.environ, HERDR_REMOTE_PARALLEL=limit):
+                self.assertEqual(self.peak_overlap(2, *args), expected, (limit, args))
+
     def test_default_jobs_parallel(self):
         self.enterContext(patch.dict(os.environ))
         os.environ.pop("HERDR_REMOTE_PARALLEL", None)
