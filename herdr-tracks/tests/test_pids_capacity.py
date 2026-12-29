@@ -85,6 +85,20 @@ class PidsCapacity(test_expand.Env):
                 else:
                     self.assertEqual(plan["ready"], [7])
 
+    def test_expand_reports_host_not_admitted_when_pids_low(self):
+        self.CAP = 0
+        self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
+        rc, out, err = self.batch("7")
+        self.assertEqual(rc, 0, out + err)
+        for maximum, admitted in [("max", True), (None, True), (6000, True), (4915, False)]:
+            with self.subTest(maximum=maximum):
+                sample = self.sample(maximum)
+                self.resources = lambda cfg, **kw: expand.capacity(cfg, collect=lambda _: sample, **kw)
+                rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+                self.assertEqual(rc, 0, out + err)
+                hosts = self.summary(out)["capacity"]["hosts"]
+                self.assertEqual([(h["name"], h["admit"]) for h in hosts], [("local", admitted)])
+
     def program(self, folder, name, body):
         path = folder / name
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
