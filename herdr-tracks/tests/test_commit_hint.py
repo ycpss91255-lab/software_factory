@@ -258,3 +258,25 @@ class Taxes(Prices):
         report = self.execute(self.suggested(output))
         self.assertIn("Ran 1 test", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
+    def check_forms(self, forms, module="test_old"):
+        failure = f"FAIL: test_total ({module}.Prices.test_total)"
+        for index, form in enumerate(forms):
+            discover = f"python3 -I -m unittest discover {form}"
+            with self.subTest(form=form, scope="broad"):
+                command = f"{discover} -k Prices"
+                output = self.submit(self.source.replace("2, 2", f"2, {3 + 2 * index}"), command)
+                self.assertIn("Ran 2 tests", self.execute(command))
+                report = self.execute(self.suggested(output))
+                self.assertIn("Ran 1 test", report)
+                self.assertIn(failure, report)
+            with self.subTest(form=form, scope="exact"):
+                command = f"{discover} -k {module}.Prices.test_total"
+                output = self.submit(self.source.replace("2, 2", f"2, {4 + 2 * index}"), command)
+                report = self.execute(command)
+                self.assertIn("Ran 1 test", report)
+                self.assertIn(failure, report)
+                self.assertNotIn("unittest", output)
+
+    def test_start_option_spellings_follow_unittest(self):
+        self.check_forms(("-s=tests", "--start-directory=tests", "--start=tests", "-vstests"))
