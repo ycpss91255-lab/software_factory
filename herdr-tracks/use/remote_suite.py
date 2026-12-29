@@ -26,14 +26,15 @@ RUN_PREFIX = "ht-remote-"
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
 
 STALE_CLEANUP_PY = r"""
-import os, sys, time
+import os, re, sys, time
 base, prefix, age = sys.argv[1], sys.argv[2], float(sys.argv[3])
 if not os.path.isdir(base):
     sys.exit(0)
 cutoff = time.time() - age
 candidates = {}
+run_name = re.compile(re.escape(prefix) + r"[0-9a-f]{12}")
 for entry in os.scandir(base):
-    if not entry.name.startswith(prefix) or not entry.is_dir(follow_symlinks=False):
+    if not run_name.fullmatch(entry.name) or not entry.is_dir(follow_symlinks=False):
         continue
     try:
         info = entry.stat(follow_symlinks=False)
