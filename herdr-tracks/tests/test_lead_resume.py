@@ -214,7 +214,7 @@ class RunnerResumeTest(unittest.TestCase):
         self.assertFalse(r.resume_state(7)["reported"])
 
     def test_closed_unmerged_pr_resumes_at_team_close_not_blocked(self):
-        r, *_ = self.mk(dict(OPEN, state="CLOSED"))
+        r, *_ = self.mk(dict(OPEN, state="CLOSED"), [_comment(_block("builder", "build"))])
         st = r.resume_state(7)
         self.assertEqual(st, {"stage": "closed", "pr": 12, "head_sha": "abc1234def56", "reported": False})
         self.assertEqual(r.ctx["pr"], 12)
