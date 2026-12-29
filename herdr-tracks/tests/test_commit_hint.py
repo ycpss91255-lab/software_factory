@@ -198,6 +198,21 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("FAIL: test_total (sub.test_old.Prices.test_total)", report)
         self.assertIn("Ran 1 test", report)
 
+    def test_class_filter_running_inherited_methods_suggests_the_changed_one(self):
+        source = self.source + """
+class Taxes(Prices):
+    def test_tax(self):
+        self.assertEqual(3, 3)
+"""
+        self.case.write_text(source, encoding="utf-8")
+        self.git(self.wt, "commit", "-qam", "taxes")
+        command = "python3 -I -m unittest discover -s tests -p test_old.py -k Taxes"
+        output = self.submit(source.replace("3, 3", "3, 4"), command)
+        self.assertIn("Ran 3 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_tax (test_old.Taxes.test_tax)", report)
+
     def test_same_name_in_undiscovered_directory_gives_no_hint(self):
         nested = self.case.parent / "sub"
         nested.mkdir()
