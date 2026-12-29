@@ -74,6 +74,30 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(self.poll(101, forge=reports.get), "")
                 self.assertCountEqual(self.herdr.closes(), expected)
 
+    def test_dispatch_during_tab_close_stays_watched(self):
+        herdr = StatefulHerdr(*world())
+        close = ["tab", "close", "t7"]
+
+        def dispatch_on_close(argv):
+            result = herdr(argv)
+            if herdr.calls[-1] == close:
+                table = coordinator.StatusTable.load(self.state)
+                table.dispatched(9, 100)
+                table.save(self.state)
+            return result
+
+        self.herdr = dispatch_on_close
+        reports = {7: {"kind": "done"}}
+        first = self.poll(100, forge=reports.get)
+        self.assertRegex(first, r"(?m)^#7 完成.*已關閉")
+        self.assertEqual(herdr.closes(), [close])
+        herdr.tabs.append({"tab_id": "t7", "label": "i7"})
+        reports[9] = {"kind": "needs-coordinator"}
+        second = self.poll(101, forge=reports.get)
+        self.assertEqual(herdr.closes(), [close])
+        self.assertIn("#9 需 coordinator 決定", second)
+        self.assertNotIn("目前沒有進行中的派工", first)
+
     def test_done_retries_residual_on_next_watch(self):
         self.herdr = StatefulHerdr(*world(), never={"t7"})
         self.report = {"kind": "done"}
