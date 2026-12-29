@@ -671,7 +671,10 @@ def check_ssh_key(add, key_cfg, key_exists, login_ok):
 def check_remote_test(add, cfg, run, which):
     if "remote_test" not in cfg or cfg["remote_test"] is None:
         return
-    rcfg, errors = remote_test.parse_config(cfg)
+    if not which("ssh"):
+        add(False, "遠端測試機 SSH 用戶端", "找不到 ssh", "安裝 OpenSSH 用戶端")
+        return
+    rcfg, errors = remote_test.parse_config(cfg, run=run)
     if errors:
         for key, msg in errors:
             add(False, f"遠端測試機設定：{key}", msg, f"在設定檔 [remote_test] 補齊或修正 {key}")
@@ -679,9 +682,6 @@ def check_remote_test(add, cfg, run, which):
     add(True, "遠端測試機設定",
         f"（min_parallel={rcfg['min_parallel']}、max_parallel={rcfg['max_parallel']}、"
         f"tmpfs_mb={rcfg['tmpfs_mb']}、memory_mb={rcfg['memory_mb']}）")
-    if not which("ssh"):
-        add(False, "遠端測試機 SSH 用戶端", "找不到 ssh", "安裝 OpenSSH 用戶端")
-        return
     rc, out, err = run([*remote_test.ssh_base(rcfg, connect_timeout=8), remote_test.tool_check_command(rcfg)])
     out = remote_test.tool_output(rcfg, out)
     mask = remote_test.output_mask(rcfg)

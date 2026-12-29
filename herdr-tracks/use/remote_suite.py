@@ -250,7 +250,13 @@ class RemoteCleanupError(RemoteTestError):
     pass
 
 
-def parse_config(cfg):
+def _local_ssh_config(cmd):
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=5, env=ssh_env())
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def parse_config(cfg, run=_local_ssh_config):
     if "remote_test" not in cfg or cfg["remote_test"] is None:
         return None, []
     raw = cfg["remote_test"]
@@ -266,15 +272,18 @@ def parse_config(cfg):
                 or "\n" in ssh_target or "\r" in ssh_target
                 or len(ssh_target.split()) != 1 or ssh_target.strip().startswith("-")):
             errors.append(("ssh_target", "ssh_target 必須是單一非空主機名稱且不得以 - 開頭"))
-        elif ssh_target.strip().lower().startswith("ssh://"):
+        else:
+            ssh_target = ssh_target.strip()
             try:
-                uri = urlsplit(ssh_target.strip())
-                if not uri.hostname or uri.port == 0 or uri.path not in ("", "/") or uri.query or uri.fragment:
+                rc, output, _ = run(["ssh", "-F", os.devnull, "-G", "--", ssh_target])
+                if rc or not re.search(r"^hostname[ \t]+\S+", output, re.MULTILINE):
                     raise ValueError
-                if "[" in uri.netloc:
-                    subprocess.run(["ssh", "-G", "-F", os.devnull, ssh_target.strip()],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=5, check=True)
+                if ssh_target.lower().startswith("ssh://"):
+                    uri = urlsplit(ssh_target)
+                    if uri.path not in ("", "/") or uri.query or uri.fragment:
+                        raise ValueError
+            except FileNotFoundError:
+                errors.append(("ssh_target", "本機找不到 ssh，請安裝 OpenSSH 用戶端"))
             except (ValueError, OSError, subprocess.SubprocessError):
                 errors.append(("ssh_target", "ssh_target 無法解析為本機 SSH 目標，請檢查主機名稱與連接埠"))
     tmp_dir = raw.get("tmp_dir")
@@ -300,7 +309,7 @@ def parse_config(cfg):
         return None, [("min_parallel", "min_parallel 不得大於 max_parallel")]
     parsed = {
         "min_parallel": minimum,
-        "ssh_target": ssh_target.strip(),
+        "ssh_target": ssh_target,
         "tmp_dir": tmp_dir.strip(),
         "max_parallel": raw["max_parallel"],
         "tmpfs_mb": raw["tmpfs_mb"],
