@@ -115,6 +115,24 @@ class Probe(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, output)
         self.assertIn("test_probe.py", output)
 
+    def test_count_exceeds_collected(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_probe.py").write_text("""
+import unittest
+
+class Probe(unittest.TestCase):
+    def test_repeated(self):
+        pass
+
+    def run(self, result=None):
+        super().run(result)
+        return super().run(result)
+""")
+        result = self.run_script()
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("test_probe.py", output)
+
     def test_failure_details(self):
         self.fixture(self.suites[1], True)
         (self.suites[0] / "test_probe.py").write_text("""
