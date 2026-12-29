@@ -413,6 +413,14 @@ class RemotePreflight(unittest.TestCase):
         config = dict(REMOTE, tmp_dir=_paths.tmpdir(), min_parallel=17)
         self.assertIn("min_parallel", self.failures(config))
 
+    def test_preflight_privacy(self):
+        config = dict(REMOTE, tmp_dir=_paths.tmpdir())
+        rows = self.collect({"remote_test": config})
+        details = "\n".join(str(row) for row in rows if "遠端測試機" in row[1])
+        self.assertTrue(details)
+        self.assertNotIn(config["ssh_target"], details)
+        self.assertNotIn(config["tmp_dir"], details)
+
     def test_remote_ready(self):
         baseline = self.collect({})
         rows = self.collect({"remote_test": dict(REMOTE, tmp_dir=_paths.tmpdir())})
