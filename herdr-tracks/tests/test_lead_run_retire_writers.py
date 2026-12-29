@@ -11,7 +11,7 @@ from fake_herdr import FakeHerdr  # noqa: E402
 from test_lead_run import GOOD_BUILD, FakeDrive, FakeIO, finding, make, ok  # noqa: E402
 from test_red_by_tester_chain import CHAIN, WROTE  # noqa: E402
 
-WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["test_a 的預期值與 issue 不符"]))
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["test_a 的預期值與 issue 不符"]))
 WRITERS = ("tester#2", "tester#3", "tester#4", "tester#5")
 
 

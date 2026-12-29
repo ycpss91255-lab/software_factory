@@ -48,7 +48,7 @@ class FakeIO:
         return self.has
 
     def has_label(self, issue, label):
-        return False
+        return ("label", issue, label) in self.log
 
     def escalation_comment_url(self, issue, thash):
         return self.existing
