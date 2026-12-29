@@ -40,6 +40,12 @@ class AgyFixedWidthTest(unittest.TestCase):
         first = "git status ".ljust(WIDTH - 3 - 1, "a")
         self.check_screen(NARROW.format(command=f"{first}\n文.txt"), "escalate", [])
 
+    def test_continuation_that_would_have_fit_is_still_approved(self):
+        for left, last in ((1, "b.txt"), (2, "文.txt")):
+            with self.subTest(left=left, last=last):
+                first = "git status ".ljust(WIDTH - 3 - left, "a")
+                self.check_screen(NARROW.format(command=f"{first}\n{last}"), "approved", [("p9", "1")], f"{first} {last}")
+
     def test_partly_indented_line_is_not_joined(self):
         for indent in (" ", "  "):
             with self.subTest(indent=len(indent)):
