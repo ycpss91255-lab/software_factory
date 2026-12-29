@@ -677,16 +677,17 @@ def check_remote_test(add, cfg, run, which):
             add(False, f"遠端測試機設定：{key}", msg, f"在設定檔 [remote_test] 補齊或修正 {key}")
         return
     add(True, "遠端測試機設定",
-        f"{rcfg['ssh_target']}（tmp_dir={rcfg['tmp_dir']}、max_parallel={rcfg['max_parallel']}、"
+        f"（min_parallel={rcfg['min_parallel']}、max_parallel={rcfg['max_parallel']}、"
         f"tmpfs_mb={rcfg['tmpfs_mb']}、memory_mb={rcfg['memory_mb']}）")
     if not which("ssh"):
         add(False, "遠端測試機 SSH 用戶端", "找不到 ssh", "安裝 OpenSSH 用戶端")
         return
     rc, out, err = run([*remote_test.ssh_base(rcfg, connect_timeout=8), remote_test.tool_check_command()])
+    mask = remote_test.output_mask(rcfg)
     if rc != 0:
-        add(False, "遠端測試機連線與工具檢查", err or out or f"退出碼 {rc}", "確認 SSH 免密碼登入與遠端網路連線")
+        add(False, "遠端測試機連線與工具檢查", mask(err or out or f"退出碼 {rc}"), "確認 SSH 免密碼登入與遠端網路連線")
         return
-    missing = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    missing = [mask(line.strip()) for line in (out or "").splitlines() if line.strip()]
     if missing:
         add(False, "遠端測試機必要工具", f"缺少：{', '.join(missing)}", f"在遠端測試機安裝：{', '.join(missing)}")
     else:

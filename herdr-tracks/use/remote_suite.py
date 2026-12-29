@@ -13,6 +13,7 @@ import tarfile
 import threading
 import tomllib
 import uuid
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resources  # noqa: E402
@@ -462,20 +463,33 @@ def parse_count(stdout, stderr):
     return int(totals[-1]) if totals else 0
 
 
-def run_remote(worktree, command, rcfg, timeout=1800):
+def output_mask(rcfg, name=None):
     target = rcfg["ssh_target"]
     account, _, host = target.rpartition("@")
+    if target.lower().startswith("ssh://"):
+        uri = urlsplit(target)
+        account, host = uri.username, uri.hostname
     base = rcfg["tmp_dir"].rstrip("/") or "/"
-    name = RUN_PREFIX + uuid.uuid4().hex[:12]
-    run_dir = base.rstrip("/") + "/" + name
-    labels = {host: "遠端測試機", target: "遠端測試機", base: "遠端暫存目錄",
-              run_dir: "遠端執行目錄", name: "遠端執行目錄"}
+    labels = {target: "遠端測試機", base: "遠端暫存目錄"}
+    if host:
+        labels[host] = "遠端測試機"
+    if name:
+        labels[base.rstrip("/") + "/" + name] = labels[name] = "遠端執行目錄"
     if account:
         labels[account] = "遠端帳號"
-    pattern = re.compile("|".join(map(re.escape, sorted(labels, key=len, reverse=True))))
+    keys = sorted(labels, key=len, reverse=True)
+    pattern = re.compile("|".join(f"({re.escape(key)})" for key in keys), re.IGNORECASE)
 
     def mask(value):
-        return pattern.sub(lambda match: labels[match.group()], value)
+        return pattern.sub(lambda match: labels[keys[match.lastindex - 1]], value)
+
+    return mask
+
+
+def run_remote(worktree, command, rcfg, timeout=1800):
+    name = RUN_PREFIX + uuid.uuid4().hex[:12]
+    run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + name
+    mask = output_mask(rcfg, name)
 
     try:
         result = _run_remote(worktree, command, rcfg, timeout, run_dir)
