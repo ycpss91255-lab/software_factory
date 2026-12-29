@@ -19,6 +19,14 @@ def fix(issue, value="none"):
 
 
 class FinalReturnTest(unittest.TestCase):
+    def test_unusable_fixes_escalate_summary_after_one_rewrite(self):
+        for items in ([], [fix(" ", "scope"), fix("\t")]):
+            with self.subTest(items=items):
+                result, prompts = self.drive(items, ["full_suite"] * len(items))
+                self.assertEqual(len(prompts), 2)
+                self.assertIn("重寫", prompts[1])
+                self.assert_summary(result)
+
     def test_final_object_dispatches_only_actionable_issue(self):
         items = [fix("  ", "scope"), fix("補上空值檢查")]
         result, prompts = self.drive(items, ["defect", "defect"])
