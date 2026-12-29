@@ -318,6 +318,10 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         row["state"], row["diff"], row["fingerprint"], row["paths"] = st.state, st.diff, st.fingerprint, list(st.paths)
         if row["action"] == "applied":
             row["detail"] = st.detail
+    if any(r["name"] == "trust" and r["action"] == "applied" for r in rows):
+        for item, row in zip(chosen, rows):
+            if item.name == "ws-harness" and row["state"] == "done":
+                row["detail"] = evaluate(item, ctx).detail
     nxt = _next_marker(prev, rows, now)
     plan["marker"]["changed"] = _marker_changed(prev, nxt)
     if plan["marker"]["changed"]:
