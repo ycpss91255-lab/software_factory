@@ -81,6 +81,7 @@ agy 的指令提示畫面取自 #932，按鍵欄列出 `approvals.py` 的設定�
 - codex 一律帶 `-c check_for_update_on_startup=false`（#659）：有新版時啟動會先停在「Update available」選單，派工因此停住。只影響派工啟動的 codex，不改 `~/.codex/config.toml`。實測（codex-cli 0.177.3，可更新到 0.178.0，2026-12-17）：不帶時出現選單，帶了直接進入輸入畫面。codex 日後改名或移除該設定時測試抓不到，以此方式重驗。
 - agy 未帶 `--add-dir` 時，寫入工作區外（例如 `<ws>/.box`）會跳「Reason: outside workspace／Allow creation of this file?」；帶 `--add-dir <dir>` 後寫入該目錄不再提示（1.5.25 實測，#410）。
 - agy 指令提示（#932）以 `Command` 開頭，下方可有分隔線與空行。沒有 `Reason:` 時理由留空。`approvals.py` 讀取 `Requesting permission for:` 與 `Run this command?` 之間的指令，略過指令前後的空行。指令中間有空行、出現省略記號、提示標題或問題重複，或缺少 `4. No, cancel` 時，上報且不送鍵。
+- 畫面顯示指令標題與問句時，即使狀態為 `done`，也停止派送或補送任務。四個選項尚未完整顯示，或游標未選中 `1. Yes, run command` 時，上報且不送鍵。
 - 依 [agy 1.6.5 的兩欄畫面](https://github.com/ycpss91255-lab/software_factory/pull/951#issuecomment-8198023445)判讀縮排。首行須以三個空格開頭。後續行只要有縮排就上報，包括另起一行的指令與縮排不足三格的情況。無縮排的接續行以一個空格接回，不要求加寬 pane。若前行已達分隔線寬度，或以 `/`、`-` 結尾，無法確認是否切斷單字，上報且不送鍵。
 - 完整指令依政策單次批准（`1`）、拒絕（`Esc`）或上報，並留下稽核紀錄。上報附 pane 位置、提示理由與可完整辨識的指令。實測畫面與按鍵見 [PR #951](https://github.com/ycpss91255-lab/software_factory/pull/951#issuecomment-8197453100)。
 
