@@ -492,6 +492,144 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_patterns_without_star_match_unittest_wildcards(self):
+        for pattern in ("test_[i]ncrement", "test_?ncrement"):
+            with self.subTest(pattern=pattern):
+                r = ReplayRepo(self)
+                source = TEST_CALC.format(a=1, b=2, want=3).replace("test_add", "test_increment")
+                r.write("tests/test_calc.py", source, r.wt)
+                red = r.commit(red_message(f"{DISCOVER} -k '{pattern}'", "FAIL: test_increment"), r.wt)
+                r.green(red)
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0, out)
+                self.assertIn("FAIL: test_increment", out)
+                self.assertRegex(out, r"實跑：.*-k .*CalcTest\.test_increment")
+
+
+    def test_multiple_commands_require_at_least_one_intersection(self):
+        for second, expected in (("test_double", 0), ("CalcTest.test_add", 1)):
+            with self.subTest(second=second):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                r.write("calc.py", "def add(a, b): return 0\ndef double(n): return 0\n", r.wt)
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                r.commit("chore: 建立既有相加案例（#1）", r.wt)
+                r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+                commands = f"{DISCOVER} -k test_add\n  {DISCOVER} -k {second}"
+                red = r.commit(red_message(commands, f"FAIL: {second.split('.')[-1]}"), r.wt)
+                if expected == 0:
+                    r.green(red, body="def add(a, b): return 0\ndef double(n): return n * 2\n")
+                else:
+                    r.green(red)
+
+                status, out = r.replay()
+
+                self.assertEqual(status, expected, out)
+                self.assertIn("-k test_add", out)
+                self.assertIn(f"-k {second}", out)
+                if expected == 0:
+                    self.assertIn("沒有選到這筆改到的測試", out)
+                    self.assertIn("FAIL: test_double", out)
+                    self.assertIn("綠 退出碼 0", out)
+                else:
+                    self.assertRegex(out, r"交集.*空|沒有選到這筆改到的測試")
+
+
+    def test_attached_filter_without_matches_explains_empty_intersection(self):
+        r = ReplayRepo(self)
+        command = f"{DISCOVER} -kNoMatch"
+        r.write("tests/test_calc.py", TWO_CALC.format(double=""), r.wt)
+        red = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn(command, out)
+        self.assertIn("Ran 0 tests", out)
+        self.assertRegex(out, r"交集.*空|無相符|沒有相符|未命中")
+        self.assertRegex(out, r"(未|沒有|無法|不)縮小")
+
+    def test_empty_filter_intersection_runs_original_but_cannot_pass(self):
+        r = ReplayRepo(self)
+        path = "tests/test_calc.py"
+        r.write(path, TWO_CALC.format(double=""), r.wt)
+        r.commit("chore: 建立既有相加案例（#1）", r.wt)
+        command = f"{DISCOVER} -k test_add"
+        r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+        red = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+        r.green(red)
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertIn(command, out)
+        self.assertIn("FAIL: test_add", out)
+        self.assertIn("綠 退出碼 0", out)
+        self.assertRegex(out, r"交集.*空|無相符|沒有相符|未命中")
+        self.assertRegex(out, r"(未|沒有|無法|不)縮小")
+
+
+    def test_class_filter_replays_every_changed_match_and_excludes_other_reds(self):
+        for fixed in (True, False):
+            with self.subTest(fixed=fixed):
+                r = ReplayRepo(self)
+                command = f"{DISCOVER} -k CalcTest."
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+                extra = DOUBLE.replace("test_double", "test_zero").replace("double(2), 4", "double(0), 0")
+                excluded = "\nclass Other(unittest.TestCase):\n    def test_other(self):\n        self.fail()\n"
+                r.write(path, TWO_CALC.format(double=DOUBLE + extra) + excluded, r.wt)
+                second = r.commit(red_message(command, "ERROR: test_double"), r.wt)
+                green1 = r.green(first)
+                result = "a * 2" if fixed else "4"
+                green2 = r.green(second, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0 if fixed else 1, out)
+                self.assertRegex(out, rf"紅 {first[:12]}\S* 綠 {green1[:12]}\S*：通過")
+                verdict = "通過" if fixed else "不通過"
+                self.assertRegex(out, rf"紅 {second[:12]}\S* 綠 {green2[:12]}\S*：{verdict}")
+                runs = [line for line in out.splitlines() if "實跑：" in line]
+                self.assertEqual(len(runs), 2, out)
+                for method in ("test_add", "test_double", "test_zero"):
+                    self.assertEqual(sum(method in line for line in runs), 1, out)
+                self.assertNotIn("test_other", "".join(runs))
+
+    def test_filters_intersect_changed_tests_with_unittest_matching_rules(self):
+        extra = DOUBLE.replace("test_double", "test_zero").replace("double(2), 4", "double(0), 0")
+        for filters, selected in (
+            ("-k test_add -k test_double", {"test_double"}),
+            ("-ktest_add -ktest_double", {"test_double"}),
+            ("-k test_add -ktest_double", {"test_double"}),
+            ("-k '*.CalcTest.test_[ad]*'", {"test_double"}),
+            ("-k test_calc.CalcTest.", {"test_double", "test_zero"}),
+        ):
+            with self.subTest(filters=filters):
+                r = ReplayRepo(self)
+                command = f"{DISCOVER} {filters}"
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+                r.write(path, TWO_CALC.format(double=DOUBLE + extra), r.wt)
+                second = r.commit(red_message(command, "ERROR: test_double"), r.wt)
+                r.green(first)
+                r.green(second, body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0, out)
+                runs = [line for line in out.splitlines() if "實跑：" in line]
+                self.assertEqual(len(runs), 2, out)
+                for line, expected in zip(runs, ({"test_add"}, selected)):
+                    methods = {name for name in ("test_add", "test_double", "test_zero") if name in line}
+                    self.assertEqual(methods, expected, line)
+
+
     def test_other_author_removing_restored_test_invalidates_earlier_retraction(self):
         r = ReplayRepo(self)
         path = "tests/test_calc.py"
