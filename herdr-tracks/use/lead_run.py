@@ -15,7 +15,6 @@ __doc__ = """issue lead 的命令列入口（#164）：把 lead.run_issue 需要
         7 沙箱預檢擋下（#280；stdout JSON 的 report 為上報行）。
 """
 import argparse
-import errno
 import functools
 import hashlib
 import json
@@ -65,6 +64,7 @@ import pr_gates  # noqa: E402
 import full_suite  # noqa: E402
 import roles  # noqa: E402
 import round_restart  # noqa: E402
+import final_queue  # noqa: E402
 import sandbox  # noqa: E402
 import seams  # noqa: E402
 import use_check  # noqa: E402
@@ -2830,6 +2830,7 @@ class Runner:
         lock = self.ctx.pop("final_lock", None)
         if lock:
             lock.close()
+            round_restart.update_state(self.box, self.n, remove=("active_final",))
 
     @staticmethod
     def _serve_final(lock, pr):
@@ -2846,42 +2847,23 @@ class Runner:
                 except OSError:
                     continue
 
-    def _acquire_final(self):
+    def _acquire_final(self, head=None):
         if "final_lock" in self.ctx:
             return
         key = hashlib.sha256(f"{self.repo.lower()}:{self.base}".encode()).hexdigest()
-        address = b"\0herdr-final-" + key.encode()
         lock = socket.socket(socket.AF_UNIX)
-        self.ctx["final_lock"] = lock
-        waiting = None
         try:
-            while True:
-                try:
-                    lock.bind(address)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EADDRINUSE:
-                        raise
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.settimeout(1)
-                    try:
-                        client.connect(address)
-                        owner = client.recv(32)
-                    except OSError:
-                        owner = b""
-                if owner.isdigit() and owner != waiting:
-                    waiting = owner
-                    round_restart.update_state(self.box, self.n, waiting_for_pr=int(owner), waiting_pid=os.getpid())
-                time.sleep(0.2)
-            lock.listen()
+            final_queue.acquire(lock, key, self.box, self.n, self.ctx["pr"], head)
             lock.settimeout(0.2)
             threading.Thread(target=self._serve_final, args=(lock, self.ctx["pr"]), daemon=True).start()
-        finally:
-            round_restart.update_state(self.box, self.n, waiting_for_pr=None, waiting_pid=None)
+        except BaseException:
+            lock.close()
+            raise
+        self.ctx["final_lock"] = lock
 
     def _enter_final(self, head):
         if head and hasattr(self.io, "require_current_base"):
-            self._acquire_final()
+            self._acquire_final(head)
             self.io.require_current_base(self.ctx["pr"], self.base, head, retry_transient=True)
 
     def _final_review(self, step, rnd, results, o, head):
