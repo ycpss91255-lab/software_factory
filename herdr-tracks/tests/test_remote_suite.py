@@ -28,6 +28,7 @@ if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
     (root / "started").touch()
 private = mode.startswith("private-")
 target = "fixtureacct@node.invalid" if private else "runner"
+details = ""
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 if private:
@@ -65,7 +66,7 @@ if b"probe_ok=" in data:
           "mem_available_kb=" + ("0" if mode == "busy" else "30000000"),
           "docker=1", "probe_ok=1", sep="\\n")
 elif mode == "missing":
-    print("mount: command not found", file=sys.stderr)
+    print("mount: command not found", details, file=sys.stderr)
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
@@ -81,7 +82,7 @@ elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("Ran 17 tests in 0.1s", file=sys.stderr)
     sys.exit(int(mode))
 elif mode == "cleanup" and "python3 -I -c" in sys.argv[-1]:
-    print("cleanup denied", file=sys.stderr)
+    print("cleanup denied", details, file=sys.stderr)
     sys.exit(1)
 elif mode.startswith("no-") and "command -v" in sys.argv[-1]:
     os.environ["PATH"] = (root / "remote-path").read_text()
@@ -151,7 +152,7 @@ class RemoteSuite(unittest.TestCase):
         self.assertNotIn("local-output", result.stdout)
         if mode.startswith("no-"):
             self.assertFalse((root / "started").exists(), "缺工具仍送出建立目錄或執行測試的指令")
-        if mode.startswith("private-") and mode != "private-offline":
+        if mode.startswith("private-") and mode[8:] not in ("offline", "missing", "cleanup"):
             self.assertNotIn(Path((root / "run-path").read_text()).name, result.stdout + result.stderr)
         return result, json.loads(log.read_text()), head
 
@@ -172,6 +173,19 @@ class RemoteSuite(unittest.TestCase):
                     self.assertIn("destination 遠端測試機", result.stdout)
                 output = result.stdout + result.stderr + json.dumps(rows)
                 for value in ("fixtureacct@node.invalid", "fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
+                    self.assertNotIn(value, output)
+
+    def test_remote_error_privacy(self):
+        for mode, marker in (("missing", "mount: command not found"),
+                             ("cleanup", "cleanup denied"),
+                             ("dropped", "Connection closed")):
+            with self.subTest(mode=mode):
+                result, rows, _ = self.execute("private-" + mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(rows[0]["state"], "error")
+                self.assertIn(marker, result.stderr)
+                output = result.stdout + result.stderr + json.dumps(rows)
+                for value in ("fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
                     self.assertNotIn(value, output)
 
     def test_remote_result(self):
