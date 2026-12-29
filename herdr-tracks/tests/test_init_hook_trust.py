@@ -101,3 +101,16 @@ class HookTrustTest(WsCase):
         self.assertEqual(self.records(), expected)
         for digest in expected.values():
             self.assertIn(digest, preview)
+
+    def test_hooks_about_to_be_installed_are_listed_before_the_same_confirmation(self):
+        both = ("trust", "ws-harness")
+        before = snapshot(self.tmp)
+        preview = self.interact("n", only=both)
+        self.assertEqual(snapshot(self.tmp), before)
+        self.interact(only=both)
+        expected = codex_hook_records(self.ws)
+        self.assertTrue(expected)
+        self.assertIn(str(self.hooks), preview)
+        for digest in expected.values():
+            self.assertIn(digest, preview)
+        self.assertEqual(self.records(), expected)
