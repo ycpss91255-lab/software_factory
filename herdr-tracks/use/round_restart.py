@@ -338,16 +338,22 @@ def _problem_key(problem):
     return (*problem[:-1], cause_key(problem[-1]))
 
 
+def _verdict_source(rec):
+    if "final" not in rec.get("stages", {}):
+        return rec.get("reused_from")
+    return None
+
+
 def repeated_problems(state, rnd, previous_review=None):
     current = round_record(state, rnd)
     problems = current.get("problems", [])
-    if not problems or current.get("reused_from") is not None:
+    if not problems or _verdict_source(current) is not None:
         return []
     fixed = set()
     for number, previous in _previous(state, rnd):
         if (previous.get("fix") or {}).get("done"):
             fixed.add(number)
-        source = previous.get("reused_from")
+        source = _verdict_source(previous)
         if source is not None:
             if number in fixed:
                 fixed.add(source)
@@ -423,11 +429,9 @@ def two_stage_problem(state, head=None):
     if not done:
         return f"沒有 head {str(head or '')[:12]} 的審查紀錄，第一段與最後把關都未通過，不合併"
     rnd, seen = done[0], set()
-    while round_record(state, rnd).get("reused_from") is not None and rnd not in seen:
-        if "final" in round_record(state, rnd).get("stages", {}):
-            break
+    while rnd not in seen and (source := _verdict_source(round_record(state, rnd))) is not None:
         seen.add(rnd)
-        rnd = round_record(state, rnd)["reused_from"]
+        rnd = source
     rec = round_record(state, rnd)
     st = rec.get("stages") if isinstance(rec.get("stages"), dict) else {}
     if (rec.get("verdict") or {}).get("review") == "pass" and st.get("code_review") == "pass" and st.get("final") == "pass":
