@@ -3823,6 +3823,9 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 time.sleep(2)
                 continue
             if not wait_for_github(detail):
+                sync = round_restart.read_state(box, a.issue).get("pending_sync")
+                if isinstance(sync, dict) and not sync.get("reported"):
+                    round_restart.update_state(box, a.issue, pending_sync=dict(sync, blocked=True, reported=False))
                 reason = f"GitHub 連續失敗，已等待 {lead_io.RATE_LIMIT_TIMEOUT} 秒：{herdr_drive.redact(detail)}"
                 res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": reason})
                 emit_result(with_escalations({**res, "detail": reason}, runner.audit_file))
