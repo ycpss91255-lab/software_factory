@@ -65,6 +65,10 @@ class FindConditionTest(Base):
                 result = self.cls(f"find {option} {self.outside} -name VERSION", "reviewer", self.wt)
                 self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_name_pattern_is_not_expanded_to_worktree_entries(self):
+        result = self.cls("find . -name 'l*'", "reviewer", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+
 
 class AutoAllowTest(Base):
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
