@@ -148,18 +148,29 @@ def _agy_command(lines, width):
     return command
 
 
+def _agy_options_ready(options):
+    if not options or options[0] != "> 1. Yes, run command":
+        return False
+    rows = [s for s in options if re.match(r"^(?:> )?[1-4]\. ", s)]
+    return (len(rows) == 4 and rows[1].startswith("2. Yes, and always allow")
+            and rows[2].startswith("3. Yes, and always allow") and rows[3] == "4. No, cancel")
+
+
 def _agy_prompt(lines):
     clean = [line.strip() for line in lines]
-    for i in reversed(range(len(clean) - 1)):
-        if clean[i] != "Run this command?" or clean[i + 1] != "> 1. Yes, run command":
+    marker = "Requesting permission for:"
+    for i in reversed(range(len(clean))):
+        if clean[i] != "Run this command?":
+            continue
+        options = clean[i + 1:]
+        if marker not in clean[:i] and options[:1] != ["> 1. Yes, run command"]:
             continue
         prompt = {"type": "command", "agy": True, "command": "", "reason": ""}
-        marker = "Requesting permission for:"
         if clean[:i].count(marker) != 1:
             return prompt
         start = clean.index(marker)
         header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
-        if header is None or "4. No, cancel" not in clean[i + 2:]:
+        if header is None:
             return prompt
         details = [s for s in clean[header + 1:start] if s and not re.fullmatch("─+", s)]
         if details and not details[0].startswith("Reason:"):
@@ -167,6 +178,8 @@ def _agy_prompt(lines):
         prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
         width = next((len(s) for s in clean[header + 1:start] if re.fullmatch("─+", s)), None)
         prompt["command"] = _agy_command(lines[start + 1:i], width)
+        if not _agy_options_ready(options):
+            prompt["pending_options"] = True
         return prompt
 
 

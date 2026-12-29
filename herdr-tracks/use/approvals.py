@@ -107,6 +107,8 @@ def _quote_head(text):
 
 def classify_prompt(pol, role, prompt, ctx, cwd=None):
     t = prompt.get("type")
+    if prompt.get("pending_options"):
+        return "escalate", "核准選項不完整或未選中單次批准", "major", "unverifiable"
     if prompt.get("agy") and not prompt["command"]:
         return "escalate", "agy 提示不完整或換行有歧義，請放大 pane 後重讀", "major", "ambiguous"
     if t == "terminal_input":
@@ -329,7 +331,7 @@ def reject_superseded(herdr, agent, role=None, audit_file=None, now=None):
     if not pane:
         return None
     prompt = parse_prompt(herdr_drive.strip_input_box(_read_screen(herdr, pane)))
-    if prompt is None or prompt.get("type") not in ("command", "edit", "terminal_input"):
+    if prompt is None or prompt.get("pending_options") or prompt.get("type") not in ("command", "edit", "terminal_input"):
         return None
     _send(herdr, pane, REJECT_KEY)
     target = prompt.get("command") or prompt.get("path") or " ".join(prompt.get("paths") or [])
