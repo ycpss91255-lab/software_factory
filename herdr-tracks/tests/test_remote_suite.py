@@ -327,6 +327,10 @@ class RemotePreflight(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
 
+    def test_min_parallel_limit(self):
+        config = dict(REMOTE, tmp_dir=_paths.tmpdir(), min_parallel=17)
+        self.assertIn("min_parallel", self.failures(config))
+
     def test_remote_ready(self):
         baseline = self.collect({})
         rows = self.collect({"remote_test": dict(REMOTE, tmp_dir=_paths.tmpdir())})
