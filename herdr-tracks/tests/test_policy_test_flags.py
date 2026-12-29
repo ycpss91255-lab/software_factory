@@ -38,3 +38,10 @@ class TestPythonFlags(unittest.TestCase):
             for prefix in ("-", "-I -", "-B -", "-IB", "-B -I -"):
                 cmd = f"python3 {prefix}{option} -m unittest discover -s tests -p test_a.py"
                 self.check_command(cmd, expected, "reject")
+
+    def test_pytest_and_environment_prefix_accept_flags(self):
+        for flags in ("-B", "-IB", "-BI", "-I -B"):
+            for cmd in (f"python3 {flags} -m pytest tests/test_a.py",
+                        f"PYTHONPATH=lib python3 {flags} -m unittest discover -s tests -p test_a.py"):
+                self.check_command(cmd, "allow", "approve")
+                self.check_command(f"set -o pipefail; {cmd} 2>&1 | tail -n 5", "allow", "approve")
