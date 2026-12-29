@@ -428,6 +428,13 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertTrue((self.root / "proc-hidden").exists(), "清除指令未在無程序資訊的環境執行")
         self.assertTrue(stale.exists(), "無法確認程序時仍刪除資料夾")
 
+    def test_keep_manual_directory(self):
+        manual = self.base / "ht-remote-manual"
+        manual.mkdir(parents=True)
+        os.utime(manual, (0, 0))
+        self.execute("pass")
+        self.assertTrue(manual.is_dir(), "誤刪 ht-remote-manual")
+
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
