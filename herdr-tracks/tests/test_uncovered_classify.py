@@ -69,6 +69,11 @@ class FindConditionTest(Base):
         result = self.cls("find . -name 'l*'", "reviewer", self.wt)
         self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
 
+    def test_find_name_value_does_not_hide_newer_reference(self):
+        cmd = f"find {self.wt} -name -newer -newer {self.outside}/ref"
+        result = self.cls(cmd, "reviewer", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
     def test_find_reference_file_conditions_are_checked(self):
         for condition in ("-newer", "-anewer", "-cnewer", "-samefile"):
             with self.subTest(condition=condition, reference="readable"):
