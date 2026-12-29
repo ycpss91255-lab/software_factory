@@ -280,3 +280,6 @@ class Taxes(Prices):
 
     def test_start_option_spellings_follow_unittest(self):
         self.check_forms(("-s=tests", "--start-directory=tests", "--start=tests", "-vstests"))
+
+    def test_positional_pattern_and_top_follow_unittest(self):
+        self.check_forms(("tests test_old.py", "tests test_old.py tests"))
