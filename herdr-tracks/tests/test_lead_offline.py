@@ -93,6 +93,54 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual([r.get("session_message") for r in (offline, first, again)], [None, notice, notice])
         self.assertEqual(len(comments), 1)
 
+    def reporting(self, comments, labels, lose=lambda op: False):
+        @issue_views
+        def forge(cmd, env=None, stdin=None):
+            op = cmd[1:3]
+            if self.online and op in (["issue", "comment"], ["issue", "edit"]) and lose(op[1]):
+                self.online = False
+            if self.online:
+                if op == ["issue", "comment"]:
+                    url = f"https://github.com/org/repo/issues/788#issuecomment-{len(comments) + 1}"
+                    comments.append(dict(author="lead", body=stdin, url=url))
+                    return 0, url
+                if op == ["issue", "edit"]:
+                    labels.append(cmd[cmd.index("--add-label") + 1])
+                    return 0, ""
+                if op == ["issue", "view"] and "comments" in cmd:
+                    return 0, json.dumps(comments)
+                if op == ["issue", "view"] and "labels" in cmd:
+                    return 0, json.dumps(labels)
+            return self.gh(cmd, env, stdin)
+
+        client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box), sleep=self.waits.append,
+                                verifier=lambda n: dict(blocker="請確認範圍", reason="coordinator_decision"))
+        client.decision_authors = {"owner"}
+        return client
+
+    def test_connection_lost_during_replay_notifies_after_recovery(self):
+        for lost in ("comment", "edit"):
+            with self.subTest(lost=lost), tempfile.TemporaryDirectory() as box:
+                self.box = Path(box)
+                comments, labels = [], []
+                self.online = True
+                self.reporting(comments, labels).issue_comment_records(788)
+                self.online = False
+                lead.run_issue(788, self.reporting(comments, labels))
+                self.online = True
+                try:
+                    interrupted = lead.run_issue(788, self.reporting(comments, labels, lambda op: op == lost))
+                except lead_io.GhError as exc:
+                    self.assertTrue(lead_io.transient(exc))
+                    interrupted = {}
+                self.assertFalse(self.online)
+                self.assertIsNone(interrupted.get("session_message"))
+                self.online = True
+                recovered = lead.run_issue(788, self.reporting(comments, labels))
+                self.assertEqual(recovered.get("session_message"),
+                                 "needs-coordinator #788 https://github.com/org/repo/issues/788#issuecomment-1")
+                self.assertEqual(len(comments), 1)
+
     def test_uncached_offline_record_does_not_duplicate_remote_marker(self):
         for name, record in (
             ("lint-exempt", lambda c: c.record_lint_exempt(788, 900)),
