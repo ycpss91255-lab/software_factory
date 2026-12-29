@@ -177,17 +177,28 @@ def changed_lines(repo, red, where):
     return lines
 
 
-def changed_tests(repo, red, path, touched=None):
+def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
     try:
         tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
     except (ValueError, SyntaxError):
         if touched is None:
             raise ValueError(f"{red} 無法解析 {path}")
         return []
-    return [f"*.{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
-            for item in node.body
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
-            and (touched is None or touched & set(range(item.lineno, item.end_lineno + 1)))]
+    classes = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        methods = {}
+        if include_inherited:
+            for base in node.bases:
+                if isinstance(base, ast.Name):
+                    methods.update(classes.get(base.id, {}))
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                methods[item.name] = item
+        classes[node.name] = methods
+    return [f"*.{cls}.{item.name}" for cls, methods in classes.items() for item in methods.values()
+            if touched is None or touched & set(range(item.lineno, item.end_lineno + 1))]
 
 
 def discover_options(argv):
@@ -309,7 +320,7 @@ def commit_hints(repo, sha, message):
             if any(str(Path(start) / parent / "__init__.py") not in paths for parent in parents if parent.parts):
                 continue
             try:
-                names = changed_tests(repo, sha, path)
+                names = changed_tests(repo, sha, path, include_inherited=True)
             except ValueError:
                 continue
             selected = selected_tests(names, path, top, opts["k"])
