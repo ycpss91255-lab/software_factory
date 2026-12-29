@@ -84,7 +84,7 @@ class RemoteLead(unittest.TestCase):
                     self.assertIn("逾時", forge.posted[-1])
                     resumed_at.append(len(attempts))
                     continue
-                if rc != 4 and len(attempts) == restart:
+                if restart and rc != 4 and len(attempts) == restart:
                     restart = 0
                 elif rc != 4:
                     break
