@@ -17,6 +17,10 @@ from test_team_close import CFG
 from test_wtlayout import GIT_ENV
 
 
+ISSUE = GOOD_ISSUE + ("\n## Root cause\ndemo.py:12 直接讀取空清單的第一筆資料。\n"
+                      "\n## 最小範例\ntests/test_demo.py:8 呼叫 demo([]) 時拋出 IndexError。\n")
+
+
 def setUpModule():
     fake_gh_login()
 
@@ -35,6 +39,15 @@ class FirstDispatch(unittest.TestCase):
         self.effects = []
         self.prs = []
         self.comments = []
+        self.src = self.ws / "src"
+        origin = _paths.tmpdir()
+        for args in (["init", "-q", "--bare", "-b", "agent", origin], ["clone", "-q", origin, str(self.src)]):
+            subprocess.run(["git", *args], check=True, env=GIT_ENV, capture_output=True)
+        self.in_src("commit", "-qm", "initial", "--allow-empty")
+        self.in_src("push", "-q", "origin", "HEAD:agent")
+
+    def in_src(self, *args):
+        subprocess.run(["git", *args], cwd=self.src, check=True, env=GIT_ENV, capture_output=True)
 
     def command(self, argv, **kwargs):
         cmd = list(map(str, argv))
@@ -46,7 +59,7 @@ class FirstDispatch(unittest.TestCase):
         elif cmd[:3] == ["gh", "api", "user"]:
             out = "lead-acct"
         elif cmd[:3] == ["gh", "issue", "view"]:
-            out = json.dumps(dict(body=GOOD_ISSUE, labels=[], comments=self.comments))
+            out = json.dumps(dict(body=ISSUE,labels=[], comments=self.comments))
         elif cmd[:3] == ["gh", "pr", "list"]:
             out = json.dumps(self.prs)
         elif cmd[:3] in (["gh", "issue", "edit"], ["gh", "issue", "comment"],
@@ -55,15 +68,53 @@ class FirstDispatch(unittest.TestCase):
             out = "https://example.invalid/o/r/issues/7#issuecomment-1"
         elif any(arg.endswith("cleanup.py") for arg in cmd):
             self.effects.append("cleanup")
+        elif any(arg.endswith("worktree-add.sh") for arg in cmd):
+            self.effects.append("worktree")
+            return self.git(["git", "worktree", "add", "-q", "-b", self.branch, str(self.ws / "worktree/7/demo")],
+                            cwd=self.src, capture_output=True, text=True)
+        elif "--task-file" in cmd:
+            self.effects.append("agent")
+            raise KeyboardInterrupt
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     git = staticmethod(subprocess.run)
 
     def existing_branch(self):
-        src = self.ws / "src"
-        subprocess.run(["git", "init", "-q", "-b", "agent", str(src)], check=True)
-        subprocess.run(["git", "commit", "-qm", "initial", "--allow-empty"], cwd=src, check=True, env=GIT_ENV)
-        subprocess.run(["git", "branch", self.branch], cwd=src, check=True)
+        self.in_src("branch", self.branch)
+
+    def handoff(self, role, phase, number):
+        body = _comment(_block(role, phase, pr=number))
+        self.comments = [{"author": {"login": "bld" if role == "builder" else "tw"}, "body": body}]
+
+    def reaches(self, *effects, dispatch=False):
+        self.effects.clear()
+        rc, message = self.invoke(dispatch)
+        self.assertEqual(self.effects, list(effects), (rc, message))
+        return rc
+
+    def test_first_launch_without_conflict_starts_the_team(self):
+        self.reaches("worktree", "agent")
+
+    def test_first_dispatch_without_conflict_launches_the_lead(self):
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
+
+    def test_rerun_after_interruption_before_any_handoff_continues(self):
+        self.reaches("worktree", "agent")
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
+        self.reaches("agent")
+
+    def test_rerun_with_tester_handoff_and_no_pr_continues(self):
+        self.in_src("worktree", "add", "-q", "-b", self.branch, str(self.ws / "worktree/7/demo"))
+        self.handoff("tester", "test", None)
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
+        self.reaches("agent")
+
+    def test_own_closed_pr_still_closes_the_team(self):
+        self.existing_branch()
+        self.handoff("builder", "build", 12)
+        self.prs = [pr(12, "CLOSED", self.branch)]
+        self.assertEqual(self.reaches("launch", dispatch=True), 0)
+        self.assertEqual(self.reaches("cleanup", "cleanup", ["issue", "comment"]), 0)
 
     def test_existing_branch_without_pr_is_rejected(self):
         self.existing_branch()
@@ -80,7 +131,10 @@ class FirstDispatch(unittest.TestCase):
                 args = ["dispatch", *self.args, "--state", str(self.ws / "state.json")]
                 rc = coordinator.main(args, launcher=self.launch)
             else:
-                rc = lead_run.main(self.args, home=self.home)
+                try:
+                    rc = lead_run.main(self.args, home=self.home)
+                except KeyboardInterrupt:
+                    rc = 130
         return rc, buf.getvalue()
 
     def rejected(self, *details, dispatch=False):
