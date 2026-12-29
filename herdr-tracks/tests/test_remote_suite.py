@@ -157,3 +157,6 @@ class RemotePreflight(unittest.TestCase):
 
     def test_remote_tools(self):
         self.assertIn("mount", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="mount"))
+
+    def test_remote_namespace(self):
+        self.assertIn("unshare", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="unshare"))
