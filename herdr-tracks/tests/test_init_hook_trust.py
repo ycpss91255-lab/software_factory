@@ -8,7 +8,7 @@ import sys
 import tomllib
 
 from init_helpers import WsCase, codex_hook_records, init, install_harness, snapshot, trust_codex_hooks, trust_home
-from test_init_interact_cli import run_pty
+from test_init_interact_cli import env_with, run_pty
 import use_check
 
 
@@ -181,3 +181,15 @@ class HookTrustTest(WsCase):
         for (key, digest), hook in zip(remaining.items(), (hooks[0], hooks[-1])):
             with self.subTest(hook=hook["command"]):
                 self.assertTrue(any(name in output for name in (key, digest, hook["command"])), output)
+
+    def test_init_stays_incomplete_while_product_hooks_are_not_consented(self):
+        self.interact()
+        install_harness(self.ws)
+        before = snapshot(self.home)
+        args = ["--ws", self.ws, "--home", self.home, "--only", "trust"]
+        piped = subprocess.run([sys.executable, "-I", init.__file__, *args, "--apply", "--yes"],
+                               env=env_with(), input="y\n", capture_output=True, text=True, timeout=20)
+        for name, (rc, output) in (("declined", run_pty(args, "n\n")), ("piped", (piped.returncode, piped.stdout))):
+            with self.subTest(name=name):
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual(rc, 3, output)
