@@ -361,6 +361,12 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
         )
 
 
+def _anonymous_member(member):
+    member.uname = member.gname = ""
+    member.uid = member.gid = 0
+    return member
+
+
 def pack_worktree(worktree):
     root = os.path.abspath(worktree)
     listed = subprocess.run(
@@ -381,7 +387,7 @@ def pack_worktree(worktree):
             full = os.path.join(root, rel)
             if not os.path.lexists(full):
                 continue
-            archive.add(full, arcname=rel, recursive=False)
+            archive.add(full, arcname=rel, recursive=False, filter=_anonymous_member)
     return buf.getvalue()
 
 
