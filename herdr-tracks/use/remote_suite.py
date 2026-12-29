@@ -480,45 +480,35 @@ def run_remote(worktree, command, rcfg, timeout=1800):
     in_thread.start()
     interrupted = []
     installed = {}
+    main_error = None
+    returncode = None
     if threading.current_thread() is threading.main_thread():
         def handle_signal(signum, _frame):
-            interrupted.append(signum)
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-            _terminate_group(proc)
-            raise KeyboardInterrupt(signum)
+            if not interrupted:
+                interrupted.append(signum)
+                raise KeyboardInterrupt(signum)
         for sig in (signal.SIGINT, signal.SIGTERM):
             installed[sig] = signal.getsignal(sig)
             signal.signal(sig, handle_signal)
-    main_error = None
-    returncode = None
     try:
         returncode = proc.wait(timeout=timeout + 30)
     except subprocess.TimeoutExpired:
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
         _terminate_group(proc)
         main_error = RemoteTestError(f"遠端測試逾時（{timeout} 秒）")
     except KeyboardInterrupt:
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
         _terminate_group(proc)
         sig = interrupted[0] if interrupted else signal.SIGINT
         main_error = RemoteTestError(f"遠端測試被訊號終止（{sig}）")
     finally:
         for sig, prev in installed.items():
             signal.signal(sig, prev)
+        if proc.poll() is None:
+            _terminate_group(proc)
+        in_thread.join(timeout=5)
         try:
             proc.stdin.close()
         except OSError:
             pass
-        in_thread.join(timeout=5)
         out_thread.join(timeout=5)
         err_thread.join(timeout=5)
         try:
