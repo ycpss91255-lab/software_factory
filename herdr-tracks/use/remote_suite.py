@@ -18,7 +18,7 @@ import resources  # noqa: E402
 
 REQUIRED_KEYS = ("ssh_target", "tmp_dir", "max_parallel", "tmpfs_mb", "memory_mb")
 POSITIVE_INT_KEYS = ("max_parallel", "tmpfs_mb", "memory_mb")
-REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git")
+REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat")
 RUN_PREFIX = "ht-remote-"
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
 
