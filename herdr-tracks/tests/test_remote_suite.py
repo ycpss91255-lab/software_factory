@@ -526,6 +526,39 @@ class RemotePreflight(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
 
+    def check_target(self, target):
+        local = fixtures.fake_run()
+        probes = []
+
+        def run(cmd, *args, **kwargs):
+            if cmd[0] != "ssh":
+                return local(cmd, *args, **kwargs)
+            if "-G" in cmd:
+                self.assertEqual(cmd, ["ssh", "-F", "/dev/null", "-G", "--", target])
+                result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                return result.returncode, result.stdout, result.stderr
+            probes.append(cmd)
+            return 0, "", ""
+
+        cfg = dict(fixtures.CFG, remote_test=dict(REMOTE, ssh_target=target))
+        rows = preflight.collect(cfg, run=run, scan_root=_paths.tmpdir(),
+                                 settings_files=fixtures.SETTINGS, which=lambda cli: "/bin/" + cli)
+        errors = "\n".join(" ".join(map(str, row[1:])) for row in rows if not row[0])
+        return errors, probes
+
+    def test_local_ssh_targets(self):
+        for target in ("ssh://@node.invalid", "ssh://fixture@[::1]:9", "@fixture-host",
+                       "ssh://fixture@node.invalid:99999", "fixture@"):
+            with self.subTest(target=target):
+                errors, probes = self.check_target(target)
+                self.assertIn("ssh_target", errors)
+                self.assertFalse(probes)
+        for target in ("fixture@node.invalid", "ssh://fixture@node.invalid:22", "node.invalid"):
+            with self.subTest(target=target):
+                errors, probes = self.check_target(target)
+                self.assertFalse(errors)
+                self.assertTrue(probes)
+
     def test_reject_unparseable_target(self):
         errors = self.failures(dict(REMOTE, ssh_target="ssh://fixture@[::1]:9"))
         self.assertIn("ssh_target", errors)
