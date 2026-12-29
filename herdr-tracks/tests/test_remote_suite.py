@@ -12,7 +12,7 @@ import preflight
 import test_suite_integration as suite
 
 
-REMOTE = dict(ssh_target="runner", tmp_dir="/tmp/suites", max_parallel=4,
+REMOTE = dict(ssh_target="runner", tmp_dir="/tmp/suites", max_parallel=16,
               tmpfs_mb=1024, memory_mb=512)
 
 SSH = """#!/usr/bin/env python3
