@@ -1,0 +1,132 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+
+import _paths
+import test_remote_suite as fixtures
+
+
+NAMESPACE = ["unshare", "-rm", "--pid", "--fork", "--kill-child", "--mount-proc"]
+
+SSH = r"""#!/usr/bin/env python3
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+
+root = Path(__file__).parent
+cmd = sys.argv[-1]
+if cmd == "sh -s":
+    sys.stdin.read()
+    print("cpu_cores=8\nload_1m=0\nmem_total_kb=8000000\nmem_available_kb=6000000\nprobe_ok=1")
+    sys.exit(0)
+if "suite.py" not in cmd:
+    os.execlp("sh", "sh", "-c", cmd)
+
+ready = root / "ready"
+drop = (root / "drop").exists()
+proc = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE if drop else None)
+if drop:
+    def forward():
+        while data := os.read(0, 65536):
+            proc.stdin.write(data)
+            proc.stdin.flush()
+
+    threading.Thread(target=forward, daemon=True).start()
+    while not ready.exists() and proc.poll() is None:
+        time.sleep(0.02)
+    proc.stdin.close()
+rc = proc.wait()
+if ready.exists():
+    with ready.open() as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            (root / "alive").touch()
+sys.exit(rc)
+"""
+
+DRIVER = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+limit = int(sys.argv.pop(1))
+import full_suite
+run = full_suite.remote_test.run_remote
+
+def limited(*args, **kwargs):
+    kwargs["timeout"] = limit
+    return run(*args, **kwargs)
+
+full_suite.remote_test.run_remote = limited
+try:
+    sys.exit(full_suite.main())
+except ValueError as error:
+    sys.exit(str(error))
+"""
+
+
+class RemoteLifecycle(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("unshare"):
+            self.skipTest("缺少 unshare")
+        probe = subprocess.run([*NAMESPACE, *NAMESPACE, "true"], capture_output=True, text=True)
+        if probe.returncode:
+            self.skipTest("不支援巢狀 unshare：" + probe.stderr)
+        self.root = Path(_paths.tmpdir()).resolve()
+        self.base = self.root / "runs"
+
+    def execute(self, body, limit=15, drop=False):
+        root = self.root
+        repo = root / "repo"
+        repo.mkdir()
+        env = {**os.environ, "HOME": str(root), "PATH": str(root) + os.pathsep + os.environ["PATH"]}
+        for key in list(env):
+            if key.startswith("GIT_"):
+                del env[key]
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
+
+        git("init", "-q")
+        git("config", "user.name", "fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        (repo / "suite.py").write_text(
+            "import fcntl, os, time\n"
+            f"ready = open({str(root / 'ready')!r}, 'w')\n"
+            "fcntl.flock(ready, fcntl.LOCK_EX)\n"
+            "print('tests=1', flush=True)\n" + body)
+        git("add", "suite.py")
+        git("commit", "-qm", "fixture")
+        head = git("rev-parse", "HEAD")
+        for name, source in (("gh", fixtures.suite.GH), ("ssh", SSH)):
+            tool = root / name
+            tool.write_text(source)
+            tool.chmod(0o755)
+        (root / "statuses.json").write_text("[]")
+        (root / "account.json").write_text(json.dumps([head, "fin-acct"]))
+        if drop:
+            (root / "drop").touch()
+        config = root / "config.toml"
+        settings = dict(fixtures.REMOTE, tmp_dir=str(self.base))
+        config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
+                          "".join(f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
+        use = Path(_paths.__file__).resolve().parents[1] / "use"
+        result = subprocess.run([*NAMESPACE, sys.executable, "-I", "-c", DRIVER, use, str(limit),
+                                 "--worktree", repo, "--config", config, "--head", head,
+                                 "--pr", "12", "--account", "fin-acct"],
+                                env=env, capture_output=True, text=True, timeout=25)
+        self.assertTrue((root / "ready").exists(), result.stderr)
+        return result
+
+    def test_success(self):
+        result = self.execute("pass")
+        self.assertNotIn("RESIDUE_PIDS", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tests=1", result.stdout)
