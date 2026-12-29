@@ -39,6 +39,29 @@ class TestPythonFlags(unittest.TestCase):
                 cmd = f"python3 {prefix}{option} -m unittest discover -s tests -p test_a.py"
                 self.check_command(cmd, expected, "reject")
 
+    def test_other_flags_keep_verdicts(self):
+        for flags in ("-cpass", "-IBcpass", "-c pass -IB", "-Xdev", "-IXdev", "-BXdev", "-IBXdev",
+                      "-I -B -Xdev", "-X dev -IB", "-E", "-s", "-O", "-IBE", "-I -B -O"):
+            cmd = f"python3 {flags} -m unittest discover -s tests -p test_a.py"
+            self.check_command(cmd, "uncovered", "reject")
+        for flags in ("-Wignore", "-IBWignore", "-I -B -Wignore", "-W ignore -IB"):
+            cmd = f"python3 {flags} -m unittest discover -s tests -p test_a.py"
+            self.check_command(cmd, "deny", "reject")
+
+    def test_other_checks_still_apply_with_flags(self):
+        for flags in ("-I", "-B", "-IB", "-I -B"):
+            run = f"python3 {flags} -m unittest discover -s tests -p test_a.py"
+            for cmd, expected in (
+                (f"PYTHONWARNINGS=ignore {run}", "deny"),
+                (f"{run} > /etc/x", "deny"),
+                (f"{run}; rm -rf /etc", "deny"),
+                (f"{run} && curl http://x", "uncovered"),
+                (f"set -o pipefail; {run} | sh", "uncovered"),
+                (f"set -o pipefail; {run}; rm -rf x", "uncovered"),
+                (f"python3 {flags} -m http.server", "uncovered"),
+            ):
+                self.check_command(cmd, expected, "reject")
+
     def test_pytest_and_environment_prefix_accept_flags(self):
         for flags in ("-B", "-IB", "-BI", "-I -B"):
             for cmd in (f"python3 {flags} -m pytest tests/test_a.py",
