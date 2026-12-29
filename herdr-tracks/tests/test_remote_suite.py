@@ -27,13 +27,14 @@ mode = (root / "mode").read_text()
 if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
     (root / "started").touch()
 private = mode.startswith("private-")
-target = "fixtureacct@node.invalid" if private else "runner"
+account = (root / "remote-account").read_text()
+target = account + "@node.invalid" if private else "runner"
 details = ""
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 if private:
     mode = mode.removeprefix("private-")
-    details = target + " node.invalid fixtureacct /tmp/suites"
+    details = f"{target} node.invalid {account} /tmp/suites"
     if mode == "offline":
         print("Connection refused", details, file=sys.stderr)
         sys.exit(255)
@@ -91,7 +92,7 @@ elif mode.startswith("no-") and "command -v" in sys.argv[-1]:
 
 
 class RemoteSuite(unittest.TestCase):
-    def execute(self, mode):
+    def execute(self, mode, account="fixtureacct"):
         root = Path(_paths.tmpdir())
         repo = root / "repo"
         repo.mkdir()
@@ -121,12 +122,13 @@ class RemoteSuite(unittest.TestCase):
         log = root / "statuses.json"
         log.write_text("[]")
         (root / "mode").write_text(mode)
+        (root / "remote-account").write_text(account)
         if mode.startswith("no-"):
             (root / "remote-path").write_text(RemotePreflight.remote_path(mode[3:]))
         config = root / "config.toml"
         settings = REMOTE.copy()
         if mode.startswith("private-"):
-            settings["ssh_target"] = "fixtureacct@node.invalid"
+            settings["ssh_target"] = account + "@node.invalid"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{key} = {json.dumps(value)}\n" for key, value in settings.items()))
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
@@ -187,6 +189,16 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr + json.dumps(rows)
                 for value in ("fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
                     self.assertNotIn(value, output)
+
+    def test_privacy_keeps_count(self):
+        for account in ("test", "tests"):
+            for code, state in ((0, "success"), (7, "failure")):
+                with self.subTest(account=account, code=code):
+                    result, rows, _ = self.execute(f"private-{code}", account)
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(rows[0]["state"], state)
+                    self.assertIn(f"(exit {code}) tests=17", rows[0]["description"])
+                    self.assertNotIn("node.invalid", result.stdout + result.stderr)
 
     def test_remote_result(self):
         for code, state in ((0, "success"), (7, "failure")):
