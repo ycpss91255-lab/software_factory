@@ -11,6 +11,11 @@ from unittest import mock
 import _paths
 import herdr_drive
 import lead_run
+import test_lead_needs_decision as decisions
+
+
+def fix(issue, value="none"):
+    return dict(issue=issue, needs_decision=value)
 
 
 class FinalReturnTest(unittest.TestCase):
@@ -68,7 +73,7 @@ class FinalReturnTest(unittest.TestCase):
         return json.loads(out.getvalue())["result"], prompts
 
     def test_restart_before_rewrite_resends_task(self):
-        result, prompts = self.drive(["落後", "測試失敗"], ["behind_base"],
+        result, prompts = self.drive([fix("落後"), fix("測試失敗")], ["behind_base"],
                                      rewritten_reasons=["behind_base", "full_suite"], restart=True)
         self.assertIn("重寫", prompts[1])
         self.assertEqual(len(prompts), 3)
@@ -76,32 +81,39 @@ class FinalReturnTest(unittest.TestCase):
         self.assertEqual(result["return_reasons"], ["behind_base", "full_suite"])
 
     def test_idle_without_rewrite_does_not_accept_old_result(self):
-        result, prompts = self.drive(["落後", "測試失敗"], ["behind_base"],
+        result, prompts = self.drive([fix("落後"), fix("測試失敗")], ["behind_base"],
                                      rewritten_reasons=["behind_base", "full_suite"], unwritten=True)
         self.assertEqual(len(prompts), 3)
         self.assertIn("重寫", prompts[2])
         self.assertEqual(result["return_reasons"], ["behind_base", "full_suite"])
 
     def test_object_reason_requires_one_rewrite(self):
-        result, prompts = self.drive(["缺少案例"], [{}], rewritten_reasons=["defect"])
+        result, prompts = self.drive([fix("缺少案例")], [{}], rewritten_reasons=["defect"])
         self.assertEqual(len(prompts), 2)
         self.assertIn("重寫", prompts[1])
-        self.assertEqual(result["fixes"], ["缺少案例"])
+        self.assertEqual(result["fixes"], [fix("缺少案例")])
         self.assertEqual(result["return_reasons"], ["defect"])
+
+    def assert_summary(self, result):
+        self.assertEqual(result["return_reasons"], ["defect"])
+        case = decisions.NeedsDecisionTest()
+        code = case.run_lead(decisions.FIRST, resolved=decisions.TWO, finals=[result])
+        self.assertEqual(code, 2)
+        self.assertEqual(case.fixes("缺少驗收證據"), 0)
+        self.assertIn("缺少驗收證據（needs_decision=缺少欄位）", case.io.issue_comments(7)[-1])
 
     def test_empty_fixes_keeps_summary_as_one_defect(self):
         for reasons in ([], ["behind_base"]):
             with self.subTest(reasons=reasons):
                 result, _ = self.drive([], reasons)
-                self.assertEqual(result["fixes"], ["缺少驗收證據"])
-                self.assertEqual(result["return_reasons"], ["defect"])
+                self.assert_summary(result)
 
     def test_blank_fixes_keep_summary_as_one_defect(self):
-        result, _ = self.drive([" \t "], ["behind_base"])
-        self.assertEqual((result["fixes"], result["return_reasons"]), (["缺少驗收證據"], ["defect"]))
+        result, _ = self.drive([fix(" \t ")], ["behind_base"])
+        self.assert_summary(result)
 
     def test_repeated_mismatch_keeps_all_fixes_as_defects(self):
-        fixes = ["落後主線", "測試失敗", "缺少案例"]
+        fixes = [fix("落後主線"), fix("測試失敗"), fix("缺少案例", "scope")]
         result, prompts = self.drive(fixes, ["behind_base", "full_suite"])
         self.assertEqual(len(prompts), 2)
         self.assertIn("重寫", prompts[1])
