@@ -14,8 +14,12 @@ from test_agy_prompt import COMMAND, PROMPT
 SCREEN = PROMPT.format(command=COMMAND)
 
 
-def run_drive(visible_from_start, max_fixes):
+def run_drive(visible_from_start, max_fixes, *, superseded=False):
     root = Path(_paths.tmpdir())
+    if superseded:
+        (root / "box").mkdir()
+        prior = {"hash": "0123456789abcdef", "phase": "submitted", "fixes": 0}
+        (root / "box" / "builder.state.json").write_text(json.dumps(prior))
     task, schema = root / "task.md", root / "schema.json"
     task.write_text("test")
     schema.write_text('{"type":"object"}')
@@ -31,27 +35,34 @@ def run_drive(visible_from_start, max_fixes):
         if args[0] != "herdr":
             return real_run(args, **kwargs)
         command = args[1:3]
+        if superseded and command[1] == "send-keys":
+            raise AssertionError(args)
         out = "{}"
         if command == ["agent", "start"]:
             started = True
         elif command == ["agent", "prompt"]:
             sent.append(args)
-        elif command == ["agent", "read"]:
+        elif command == ["agent", "list"]:
+            out = json.dumps({"result": {"agents": [{"name": "builder", "pane_id": "p9"}]}})
+        elif command in (["agent", "read"], ["pane", "read"]):
             out = SCREEN if visible_from_start or sent else ""
         elif command in (["agent", "get"], ["agent", "wait"]):
             if not started:
                 return subprocess.CompletedProcess(args, 1, "", "agent not found")
-            out = json.dumps({"result": {"agent": {"agent_status": "done", "pane_id": "p9"}}})
+            status = "blocked" if superseded else "done"
+            out = json.dumps({"result": {"agent": {"agent_status": status, "pane_id": "p9"}}})
         return subprocess.CompletedProcess(args, 0, out, "")
 
     output, code = io.StringIO(), None
     with mock.patch.object(sys, "argv", argv), \
-            mock.patch.object(subprocess, "run", side_effect=run_command), \
+            mock.patch.object(subprocess, "run", side_effect=run_command) as subprocess_calls, \
             mock.patch.object(drive.time, "sleep"), redirect_stdout(output):
         try:
             drive.main()
         except SystemExit as end:
             code = end.code
+    if superseded and not any(call.args[0][1:3] == ["pane", "read"] for call in subprocess_calls.call_args_list):
+        raise AssertionError("未讀取舊任務的 pane")
     return code, json.loads(output.getvalue()), len(sent)
 
 
