@@ -126,6 +126,16 @@ class CommitHintScopeTest(unittest.TestCase):
                 self.assertIn("Ran 1 test", report)
                 self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
 
+    def test_filter_only_matching_unchanged_method(self):
+        command = "python3 -I -m unittest discover -s tests -p test_old.py -k Prices.test_old"
+        output = self.submit(self.source.replace("2, 2", "2, 3"), command)
+        original = self.execute(command)
+        self.assertIn("Ran 1 test", original)
+        self.assertIn("OK", original)
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
     def test_suggestion_keeps_every_changed_method_and_drops_the_rest(self):
         command = "python3 -I -m unittest discover -s tests -p test_old.py -k Prices"
         both = self.source.replace("1, 1", "1, 5").replace("2, 2", "2, 5")
