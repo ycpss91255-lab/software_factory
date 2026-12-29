@@ -52,6 +52,13 @@ name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 cla
 # 僅在佇列確實對合併結果執行完整測試時啟用，否則落後的 PR 可能在合併結果未經測試時就合入。
 queue_runs_tests = false
 
+# 可省略；測試執行器設定（#946）
+# [test]
+# 執行環境沒有安裝 go 或需要由工作區包裝腳本執行 Go 測試時指定；來源僅限設定檔，不得寫在紅燈訊息內。
+# 省略時直接執行 go test；重跑與執行時將 go test 之後的參數原樣附加於後，目前目錄為工作樹根或 cd 指定的子目錄。
+# 範例：["just", "test", "go-path"] 或 ["bash", "<workdir>/.track/go_test.sh"]
+# go_command = ["bash", "<workdir>/.track/go_test.sh"]
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"

@@ -22,6 +22,22 @@ not_tests = ["script/test/", "doc/test/"]
 
 只列出已核對的最小目錄。若混有檔名不符合上述規則的測試，builder 也能修改它們。請先分開存放，避免用符號連結或改名搬移測試。
 
+### Go 測試包裝指令（#946）
+
+目標 repo 使用 Go、但執行環境未安裝 `go` 或需經工作區腳本執行單一 Go 測試時，可在工作區設定檔的 `[test]` 區塊指定 `go_command`（可為指令前綴或絕對路徑腳本）：
+
+```toml
+[test]
+go_command = ["just", "test", "go-path"]
+# 或：
+# go_command = ["bash", "<workdir>/.track/go_test.sh"]
+```
+
+- **來源與參數**：`go_command` 僅由設定檔載入，不接受紅燈訊息直接指定包裝腳本；紅燈訊息仍寫 `go test ...`（Go module 不在根目錄時可以 `cd <repo 內相對目錄> &&` 開頭）。重跑時將 `go test` 之後的參數原樣附加於 `go_command` 後方，目前目錄為受測 worktree／重跑快照根目錄或 `cd` 指定的子目錄。
+- **允許範圍**：僅允許 repo 內相對套件路徑（`.`、`./...`）與 `-run`、`-count`、`-v`、`-timeout`、`-race`、`-tags`（支援等號寫法）；`-exec`、`-toolexec`、`-o`、環境變數前綴與 repo 外套件路徑一律拒絕。政策只對 `test_writer`、`builder`、`tester` 放行合法的 `go test` 與設定檔指定的 `go_command`。
+- **輸出與重跑**：包裝指令須原樣保留 `go test` 的結束碼與輸出（`--- FAIL: TestX`、`--- FAIL: TestX/子案例`、`*_test.go:行:欄: undefined: 名稱` 搭配 `[build failed]`）。未設定 `go_command` 時直接執行 `go test`；環境找不到 `go` 且未設定 `go_command` 時，重跑不通過並回報缺少執行檔。
+- **與其他語言隔離**：`go_command` 與 `[test] command` 各自獨立；只設 `go_command` 不影響 Python 與 Bats 重播，同時設定 `[test] command` 時 Go 重播仍使用 `go` 或 `go_command`。
+
 ```toml
 [roles]                 # 誰負責什麼：claude / codex / agy
 coding    = "codex"     # 實作
