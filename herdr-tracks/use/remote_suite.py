@@ -265,7 +265,8 @@ def ssh_base(rcfg, connect_timeout=10):
 
 def tool_check_command():
     tools = " ".join(REQUIRED_TOOLS)
-    return f'for t in {tools}; do command -v "$t" >/dev/null 2>&1 || printf "%s\\n" "$t"; done'
+    return (f'for t in {tools}; do command -v "$t" >/dev/null 2>&1 || printf "%s\\n" "$t"; done; '
+            'command -v getconf >/dev/null 2>&1 || command -v nproc >/dev/null 2>&1 || echo "getconf 或 nproc"')
 
 
 def probe_remote(rcfg, timeout=30):
