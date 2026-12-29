@@ -137,18 +137,26 @@ def _agy_prompt(lines):
         if clean[i] != "Run this command?" or clean[i + 1] != "> 1. Yes, run command":
             continue
         prompt = {"type": "command", "agy": True, "command": "", "reason": ""}
-        start = next((j for j in reversed(range(i)) if clean[j] == "Requesting permission for:"), None)
-        if start is None:
+        marker = "Requesting permission for:"
+        if clean[:i].count(marker) != 1:
             return prompt
+        start = clean.index(marker)
         header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
-        if header is None or not clean[header + 1].startswith("Reason:"):
+        if header is None or "4. No, cancel" not in clean[i + 2:]:
             return prompt
-        prompt["reason"] = " ".join(clean[header + 1:start]).removeprefix("Reason:").strip()
-        block = lines[start + 1:i]
-        if not block or not all(line.strip() for line in block) or "4. No, cancel" not in clean[i + 2:]:
+        details = [s for s in clean[header + 1:start] if s and not re.fullmatch("─+", s)]
+        if details and not details[0].startswith("Reason:"):
             return prompt
-        command, ambiguous = _join_command(block)
-        if not ambiguous and not _DOLLAR.match(block[0]) and not re.search(r"…|\.\.\.", command):
+        prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
+        block = "\n".join(clean[start + 1:i]).strip().splitlines()
+        if not block or not all(block) or "Run this command?" in block or _DOLLAR.match(block[0]):
+            return prompt
+        command = " ".join(block)
+        if re.search(r"…|\.\.\.", command):
+            return prompt
+        if len(block) > 1:
+            prompt.update(ambiguous=True, visible=command)
+        else:
             prompt["command"] = command
         return prompt
 
