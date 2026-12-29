@@ -144,7 +144,7 @@ def _agy_command(lines, width):
             return ""
     block[0] = block[0][3:]
     command = " ".join(block)
-    if "Run this command?" in block or re.search(r"…|\.\.\.", command):
+    if "Command" in block or "Run this command?" in block or re.search(r"…|\.\.\.", command):
         return ""
     return command
 
@@ -171,13 +171,20 @@ def _agy_prompt(lines):
             return prompt
         start = clean.index(marker)
         header = next((j for j in reversed(range(start)) if clean[j] == "Command"), None)
-        if header is None:
+        if header is None or any(lines[j].rstrip() != clean[j] for j in (header, start, i)):
             return prompt
-        details = [s for s in clean[header + 1:start] if s and not re.fullmatch("─+", s)]
-        if details and not details[0].startswith("Reason:"):
+        details = [line.rstrip() for line in lines[header + 1:start]]
+        width = None
+        if details and re.fullmatch("─+", details[0]):
+            if len(details) < 2 or details[1]:
+                return prompt
+            width = len(details[0])
+            details = [s for s in details[2:] if s]
+        elif not details:
+            return prompt
+        if details and not details[0].startswith("Reason: "):
             return prompt
         prompt["reason"] = " ".join(details).removeprefix("Reason:").strip()
-        width = next((len(s) for s in clean[header + 1:start] if re.fullmatch("─+", s)), None)
         prompt["command"] = _agy_command(lines[start + 1:i], width)
         if not _agy_options_ready(options):
             prompt["pending_options"] = True
