@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -84,6 +85,13 @@ class Probe(unittest.TestCase):
 
     def test_jobs_limit(self):
         self.assertEqual(self.peak_overlap(4, "--jobs", "2"), 2)
+
+    def test_default_jobs_parallel(self):
+        meminfo = Path("/proc/meminfo")
+        memory = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo.read_text(), re.M) if meminfo.exists() else None
+        if (os.cpu_count() or 1) < 2 or not memory or int(memory[1]) < 4 * 1024 ** 2:
+            self.skipTest("需要 2 核與 4 GiB 可用記憶體，才能確認預設值會同時執行")
+        self.assertEqual(self.peak_overlap(2), 2)
 
     def test_split_long_file(self):
         self.fixture(self.suites[1], True)
