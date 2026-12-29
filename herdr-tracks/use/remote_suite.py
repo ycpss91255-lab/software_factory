@@ -321,10 +321,29 @@ def ssh_base(rcfg, connect_timeout=10):
     return cmd
 
 
-def tool_check_command():
+def tool_check_command(rcfg):
     tools = " ".join(REQUIRED_TOOLS)
+    base = os.path.normpath("/" + rcfg["tmp_dir"].lstrip("/"))
     return (f'for t in {tools}; do command -v "$t" >/dev/null 2>&1 || printf "%s\\n" "$t"; done; '
-            'command -v getconf >/dev/null 2>&1 || command -v nproc >/dev/null 2>&1 || echo "getconf 或 nproc"')
+            'command -v getconf >/dev/null 2>&1 || command -v nproc >/dev/null 2>&1 || echo "getconf 或 nproc"; '
+            f'base={shlex.quote(base)}; ' + r"""
+suffix=
+while [ ! -d "$base" ] && [ "$base" != / ]; do
+  suffix="/${base##*/}$suffix"
+  base=${base%/*}
+  base=${base:-/}
+done
+cd -P "$base" 2>/dev/null && physical=$(pwd -P) || exit 1
+printf '\000%s%s\000' "${physical%/}" "$suffix"
+""")
+
+
+def tool_output(rcfg, stdout):
+    tools, _, data = (stdout or "").partition("\0")
+    physical, end, _ = data.partition("\0")
+    if end and physical.startswith("/"):
+        rcfg["physical_dir"] = physical
+    return tools
 
 
 def probe_remote(rcfg, timeout=30):
@@ -366,7 +385,7 @@ def probe_remote(rcfg, timeout=30):
 def check_tools(rcfg, timeout=20):
     try:
         proc = subprocess.run(
-            [*ssh_base(rcfg), tool_check_command()],
+            [*ssh_base(rcfg), tool_check_command(rcfg)],
             stdin=subprocess.DEVNULL,
             env=ssh_env(),
             capture_output=True,
@@ -379,12 +398,13 @@ def check_tools(rcfg, timeout=20):
         raise RemoteUnavailableError("遠端測試機工具檢查逾時") from None
     except FileNotFoundError:
         raise RemoteUnavailableError("本機找不到 ssh 指令") from None
+    tools = tool_output(rcfg, proc.stdout)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = (proc.stderr or tools).strip()
         if proc.returncode == 255 or proc.returncode < 0:
             raise RemoteUnavailableError(f"遠端測試機連線失敗：{detail}")
         raise RemoteTestError(f"遠端測試機缺少必要工具或無法執行檢查（退出碼 {proc.returncode}）：{detail}")
-    missing = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    missing = [line.strip() for line in tools.splitlines() if line.strip()]
     if missing:
         raise RemoteTestError(f"遠端測試機缺少必要工具：{', '.join(missing)}")
 
@@ -534,12 +554,17 @@ def output_mask(rcfg, name=None):
     if target.lower().startswith("ssh://"):
         uri = urlsplit(target)
         account, host = uri.username, uri.hostname
-    base = rcfg["tmp_dir"].rstrip("/") or "/"
-    labels = {target: "遠端測試機", base: "遠端暫存目錄"}
+    raw = rcfg["tmp_dir"]
+    bases = {raw, raw.rstrip("/") or "/", os.path.normpath("/" + raw.lstrip("/"))}
+    if physical := rcfg.get("physical_dir"):
+        bases.add(physical)
+    labels = {target: "遠端測試機"}
+    for base in bases:
+        labels[base] = "遠端暫存目錄"
+        if name:
+            labels[base.rstrip("/") + "/" + name] = labels[name] = "遠端執行目錄"
     if host:
         labels[host] = "遠端測試機"
-    if name:
-        labels[base.rstrip("/") + "/" + name] = labels[name] = "遠端執行目錄"
     if account:
         labels[account] = "遠端帳號"
     if key := rcfg.get("ssh_key"):
@@ -556,14 +581,16 @@ def output_mask(rcfg, name=None):
 def run_remote(worktree, command, rcfg, timeout=1800):
     name = RUN_PREFIX + uuid.uuid4().hex[:12]
     run_dir = rcfg["tmp_dir"].rstrip("/") + "/" + name
-    mask = output_mask(rcfg, name)
+    rcfg = rcfg.copy()
 
     try:
         result = _run_remote(worktree, command, rcfg, timeout, run_dir)
     except RemoteTestError as exc:
+        mask = output_mask(rcfg, name)
         raise type(exc)(mask(str(exc)), stdout=mask(exc.stdout), stderr=mask(exc.stderr)) from None
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RemoteTestError(mask(str(exc))) from None
+        raise RemoteTestError(output_mask(rcfg, name)(str(exc))) from None
+    mask = output_mask(rcfg, name)
     result["count"] = parse_count(result["stdout"], result["stderr"])
     result["stdout"] = mask(result["stdout"])
     result["stderr"] = mask(result["stderr"])

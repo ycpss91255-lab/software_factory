@@ -682,7 +682,8 @@ def check_remote_test(add, cfg, run, which):
     if not which("ssh"):
         add(False, "遠端測試機 SSH 用戶端", "找不到 ssh", "安裝 OpenSSH 用戶端")
         return
-    rc, out, err = run([*remote_test.ssh_base(rcfg, connect_timeout=8), remote_test.tool_check_command()])
+    rc, out, err = run([*remote_test.ssh_base(rcfg, connect_timeout=8), remote_test.tool_check_command(rcfg)])
+    out = remote_test.tool_output(rcfg, out)
     mask = remote_test.output_mask(rcfg)
     if rc != 0:
         add(False, "遠端測試機連線與工具檢查", mask(err or out or f"退出碼 {rc}"), "確認 SSH 免密碼登入與遠端網路連線")
