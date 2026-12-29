@@ -1038,10 +1038,15 @@ def run():
         if schema.get("x-equal-length") == ["fixes", "return_reasons"]:
             format_schema = {k: v for k, v in schema.items() if k not in ("x-equal-length", "if", "then")}
             if not validate(data, format_schema) and data.get("verdict") == "fixes" and state.get("hash") == h:
-                items = [x for x in data["fixes"] if x.strip()]
+                items = [x for x in data["fixes"] if (x["issue"] if isinstance(x, dict) else x).strip()]
                 if length_mismatch(data, schema) or not items:
                     if state.get("rewrite_lengths"):
                         if not items:
+                            item_schema = (schema.get("properties") or {}).get("fixes", {}).get("items") or {}
+                            if item_schema.get("type") == "object":
+                                data["fixes"] = []
+                                data["return_reasons"] = ["defect"]
+                                return data, None
                             summary = data["summary"].strip()
                             data["fixes"] = [summary or "最後把關未通過"]
                         data["return_reasons"] = ["defect"] * len(data["fixes"])
