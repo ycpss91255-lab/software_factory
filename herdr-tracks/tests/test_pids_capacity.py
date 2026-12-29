@@ -4,10 +4,10 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import _paths  # noqa: F401
 import resources
-import expand
 import test_expand
 from test_coordinator_stop_hook import HOOK
 from test_expand import setUpModule  # noqa: F401
@@ -72,6 +72,17 @@ class PidsCapacity(test_expand.Env):
             self.assertGreaterEqual(host["pids_remaining"], left[0] - 500)
             self.assertLessEqual(host["pids_remaining"], left[1] + 500)
 
+    def probe_shell(self, folder, maximum):
+        pids = "" if maximum is None else f"echo pids_max={maximum}\necho pids_current=4901\n"
+        self.program(folder, "sh", "echo cpu_cores=16\necho load_1m=0\necho mem_total_kb=32823296\n"
+                                   f"echo mem_available_kb=20887552\necho cpu_busy_pct=5\n{pids}echo probe_ok=1\n")
+
+    def dry_run(self, maximum):
+        self.probe_shell(Path(self.tmp), maximum)
+        self.resources = None
+        with patch.dict(os.environ, PATH=self.tmp + os.pathsep + os.environ["PATH"]):
+            return self.call("expand", "--state", self.state, "--dry-run")
+
     def test_expand_defers_for_pids_only_when_limited(self):
         self.CAP = 0
         self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
@@ -79,9 +90,7 @@ class PidsCapacity(test_expand.Env):
         self.assertEqual(rc, 0, out + err)
         for maximum in ("max", None, 6000, 4915):
             with self.subTest(maximum=maximum):
-                sample = self.sample(maximum)
-                self.resources = lambda cfg, **kw: expand.capacity(cfg, collect=lambda _: sample, **kw)
-                rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+                rc, out, err = self.dry_run(maximum)
                 self.assertEqual(rc, 0, out + err)
                 plan = self.summary(out)
                 if maximum == 4915:
@@ -91,18 +100,19 @@ class PidsCapacity(test_expand.Env):
                     self.assertEqual(plan["ready"], [7])
 
     def test_expand_reports_host_not_admitted_when_pids_low(self):
+        with open(self.cfg, "a", encoding="utf-8") as config:
+            config.write("[resources]\nper_job_cores=16\n")
         self.CAP = 0
         self.gh = test_expand.FakeGh({7: test_expand.issue(7)})
         rc, out, err = self.batch("7")
         self.assertEqual(rc, 0, out + err)
         for maximum, admitted in [("max", True), (None, True), (6000, True), (4915, False)]:
             with self.subTest(maximum=maximum):
-                sample = self.sample(maximum)
-                self.resources = lambda cfg, **kw: expand.capacity(cfg, collect=lambda _: sample, **kw)
-                rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+                rc, out, err = self.dry_run(maximum)
                 self.assertEqual(rc, 0, out + err)
                 hosts = self.summary(out)["capacity"]["hosts"]
                 self.assertEqual([(h["name"], h["admit"]) for h in hosts], [("local", admitted)])
+                self.assertEqual(hosts[0]["slots"], 1 if admitted else 0)
 
     def program(self, folder, name, body):
         path = folder / name
@@ -119,9 +129,7 @@ class PidsCapacity(test_expand.Env):
                 folder.mkdir()
                 self.program(folder, "gh", 'case "$1 $2" in\n"auth token") echo dummy ;;\n"api user") echo lead-acct ;;\n'
                                            f"\"api graphql\") echo '{reply}' ;;\n*) exit 1 ;;\nesac\n")
-                pids = "" if maximum is None else f"echo pids_max={maximum}\necho pids_current=4901\n"
-                self.program(folder, "sh", "echo cpu_cores=16\necho load_1m=0\necho mem_total_kb=32823296\n"
-                                           f"echo mem_available_kb=20887552\necho cpu_busy_pct=5\n{pids}echo probe_ok=1\n")
+                self.probe_shell(folder, maximum)
                 state = folder / "state.json"
                 state.write_text("{}", encoding="utf-8")
                 state.with_suffix(".queue.json").write_text(json.dumps(queue), encoding="utf-8")
