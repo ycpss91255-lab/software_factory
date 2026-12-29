@@ -207,6 +207,10 @@ def discover_options(argv):
     opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
     while i < len(toks):
         tok = toks[i]
+        cluster = re.fullmatch(r"-([vqfcb]+)(k.*)", tok)
+        if cluster:
+            keep.append("-" + cluster[1])
+            tok = toks[i] = "-" + cluster[2]
         if tok.startswith("-k") and tok != "-k":
             toks[i:i + 1] = ["-k", tok[2:].removeprefix("=")]
             tok = "-k"
