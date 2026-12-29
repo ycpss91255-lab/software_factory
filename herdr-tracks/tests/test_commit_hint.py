@@ -221,6 +221,14 @@ class Taxes(Prices):
         self.assertIn("Ran 1 test", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
 
+    def test_attached_start_directory_suggests_only_the_changed_method(self):
+        command = "python3 -I -m unittest discover -stests -k Prices"
+        output = self.submit(self.source.replace("2, 2", "2, 3"), command)
+        self.assertIn("Ran 2 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
     def test_same_name_in_undiscovered_directory_gives_no_hint(self):
         nested = self.case.parent / "sub"
         nested.mkdir()
