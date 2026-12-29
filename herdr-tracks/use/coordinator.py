@@ -737,6 +737,15 @@ def run_pause(a):
     return 0
 
 
+def _cleanly_closed(row):
+    closed = (row or {}).get("closed")
+    return isinstance(closed, dict) and bool(closed) and not closed.get("residual")
+
+
+def _is_live(row):
+    return bool(row) and row.get("state") in LIVE_STATES and not _cleanly_closed(row)
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
@@ -747,9 +756,10 @@ def expand_plan(state, gh=None, resources=None):
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     rows = StatusTable.load(state).rows
-    live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    live = {n for n, r in rows.items() if _is_live(r)}
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
-    held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
+    held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
+            else "in_progress" if r.get("state") in LIVE_STATES else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
     return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
 
@@ -1108,7 +1118,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             import expand
             try:
                 if expand.test_hosts(cfg):
-                    running = sum(row.get("state") in LIVE_STATES for row in t.rows.values())
+                    running = sum(_is_live(row) for row in t.rows.values())
                     cap = (resources or expand.capacity)(cfg, running=running, machine=a.machine)
                     slots = cap["test_slots"]
                     test_host = next((name for name, count in slots.items() if count > 0), None)
