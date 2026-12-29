@@ -81,6 +81,18 @@ def default_jobs():
     return max(1, min(cpu_limit, by_mem))
 
 
+def resolve_jobs(cli_jobs):
+    if cli_jobs is not None:
+        return cli_jobs
+    raw = os.environ.get("HERDR_REMOTE_PARALLEL", "").strip()
+    if raw:
+        try:
+            return positive_int(raw)
+        except (ValueError, argparse.ArgumentTypeError) as exc:
+            raise SystemExit(f"invalid HERDR_REMOTE_PARALLEL={raw!r}: {exc}") from None
+    return default_jobs()
+
+
 def remove_tree(path):
     if not path.exists():
         return
@@ -466,7 +478,7 @@ def main(argv=None):
         return collect_suite_main(root, args.collect_suite, args.report)
     if args.worker_suite:
         return worker_main(root, args.worker_suite, args.worker_file, args.worker_task, args.report)
-    jobs = args.jobs if args.jobs is not None else default_jobs()
+    jobs = resolve_jobs(args.jobs)
     return run_all(root, jobs, args.timeout)
 
 
