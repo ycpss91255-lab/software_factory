@@ -113,6 +113,22 @@ class NoEditInstructionTest(unittest.TestCase):
         self.assertEqual(edit_requests(task), [])
         self.assertIn("留言", task)
 
+    def review_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, _, _ = make(tmp)
+            runner.ctx.update(pr=12, round=2, head="a" * 40)
+            tasks = {axis: runner.review_task(axis, 12) for axis in ("spec", "standards", "tester")}
+            tasks["final"] = runner.final_task(2, [], {})
+            return tasks
+
+    def test_reviewers_accept_complete_pr_comments_after_creation(self):
+        for role, task in self.review_tasks().items():
+            with self.subTest(role=role):
+                self.assertRegex(task, r"PR\s*描述[^。\n]*建立後[^。\n]*(?:不得|不可|禁止)編輯")
+                for item in ("對照表", "缺口", "項數"):
+                    self.assertRegex(task, rf"{item}[^。\n]*以\s*PR\s*留言為準")
+                self.assertRegex(task, r"留言(?:齊全|完整|補齊)[^。\n]*(?:視為|算|即|就)完成")
+
     def test_review_tasks_do_not_ask_to_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
             r, _, _ = make(tmp)
