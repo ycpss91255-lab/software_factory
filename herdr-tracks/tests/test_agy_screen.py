@@ -81,6 +81,10 @@ class AgyScreenTest(unittest.TestCase):
         pane = ReflowPane(SCREEN, command, f"{first} {tests} -t\n{last}")
         self.check_screen(pane, "approved", [("p9", "1")], f"{first} {tests} -t {last}")
 
+    def test_missing_first_indent(self):
+        screen = SCREEN.replace("   {command}", "{command}")
+        self.check_screen(FakeHerdr(screen.format(command="git status")), "escalate", [])
+
     def test_confirmed_wrap(self):
         first = "git status -- " + "a" * 180
         command = first + "\nfile.txt"
