@@ -113,7 +113,7 @@ class InitTemplatesTest(unittest.TestCase):
 
     def test_refuses_to_write_to_the_default_branch(self):
         out = self.run_tool("--apply", "--branch", "main", expect=2)
-        self.assertIn("default branch", out)
+        self.assertRegex(out, "拒絕寫入預設分支 main|Refusing to write to default branch main")
         self.assertFalse(os.path.exists(os.path.join(self.src, ".github")))
 
     def test_on_a_work_branch_writes_in_place_without_new_worktree(self):
@@ -128,7 +128,7 @@ class InitTemplatesTest(unittest.TestCase):
     def test_existing_branch_name_is_an_error_not_a_reuse(self):
         git(self.src, "branch", "chore/herdr-tracks-templates")
         out = self.run_tool("--apply", expect=2)
-        self.assertIn("already exists", out)
+        self.assertRegex(out, "chore/herdr-tracks-templates (已存在|already exists)")
 
     def test_not_a_git_repo_is_an_error(self):
         p = subprocess.run([sys.executable, "-I", TOOL, "--target", self.tmp], capture_output=True, text=True)
