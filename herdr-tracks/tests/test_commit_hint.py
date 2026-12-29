@@ -165,6 +165,39 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
         self.assertIn("Ran 1 test", report)
 
+    def test_only_subpackage_copy_changed_suggests_that_copy(self):
+        nested = self.case.parent / "sub"
+        nested.mkdir()
+        (nested / "__init__.py").write_text("", encoding="utf-8")
+        copy = nested / self.case.name
+        copy.write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/sub")
+        self.git(self.wt, "commit", "-qm", "package")
+        copy.write_text(self.source.replace("2, 2", "2, 3"), encoding="utf-8")
+        self.git(self.wt, "add", "tests/sub/test_old.py")
+        command = "python3 -I -m unittest discover -s tests -k Prices.test_total"
+        message = f"""test(prices): red — 計算總價（#303）
+
+指令：
+  {command}
+
+失敗輸出摘要：
+  FAIL: test_total (sub.test_old.Prices.test_total)
+
+為何因預期原因失敗：
+  總價與預期不同。
+
+對應 seam：Prices
+"""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, out = self.commit(message, "red.txt")
+        self.assertEqual(rc, 0, out + err.getvalue())
+        self.assertIn("Ran 2 tests", self.execute(command))
+        report = self.execute(self.suggested(out + err.getvalue()))
+        self.assertIn("FAIL: test_total (sub.test_old.Prices.test_total)", report)
+        self.assertIn("Ran 1 test", report)
+
     def test_same_name_in_undiscovered_directory_gives_no_hint(self):
         nested = self.case.parent / "sub"
         nested.mkdir()
