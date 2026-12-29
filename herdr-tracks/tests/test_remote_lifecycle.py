@@ -431,7 +431,7 @@ class RemoteLifecycle(unittest.TestCase):
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
-        stale, recent, filled = (self.base / (name[:-1] + end) for end in "xyz")
+        stale, recent, filled = (self.base / (name[:-1] + end) for end in "abc")
         other = self.base / "other-tool"
         for path in (stale, recent, filled, other):
             path.mkdir(parents=True)
