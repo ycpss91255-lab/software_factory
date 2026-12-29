@@ -173,13 +173,16 @@ def flatten_suite(suite):
     return cases
 
 
-def collect_suite_main(root, suite_rel, report_path):
+def collect_suite_main(root, suite_rel, report_path, progress_path=None):
     suite_dir = (root / suite_rel).resolve()
     sys.path.insert(0, str(suite_dir))
     loader = unittest.TestLoader()
     files_info = []
     empty_files = []
+    progress = Path(progress_path) if progress_path else None
     for file_rel, mod_name in find_test_files(suite_dir):
+        if progress is not None:
+            progress.write_text(f"{suite_rel}/{file_rel}", encoding="utf-8")
         try:
             module = importlib.import_module(mod_name)
             loaded = loader.loadTestsFromModule(module, pattern="test*.py")
@@ -206,6 +209,8 @@ def collect_suite_main(root, suite_rel, report_path):
             "expected": len(ids),
             "splittable": splittable,
         })
+    if progress is not None:
+        progress.write_text("", encoding="utf-8")
     write_json_atomic(Path(report_path), {"files": files_info, "empty": empty_files})
     return 0
 
@@ -249,9 +254,19 @@ def worker_env(temp_dir):
     return env
 
 
+def read_progress(progress_path, fallback):
+    if progress_path.is_file():
+        current = progress_path.read_text(encoding="utf-8", errors="replace").strip()
+        if current:
+            return current
+    return fallback
+
+
 def run_collector(script, root, suite_rel, control_dir, timeout):
-    report_path = control_dir / f"collect-{suite_rel.replace('/', '_')}.json"
-    log_path = control_dir / f"collect-{suite_rel.replace('/', '_')}.log"
+    slug = suite_rel.replace("/", "_")
+    report_path = control_dir / f"collect-{slug}.json"
+    log_path = control_dir / f"collect-{slug}.log"
+    progress_path = control_dir / f"collect-{slug}.progress"
     collect_tmp = Path(tempfile.mkdtemp(prefix="test-all-collect-"))
     cmd = [
         sys.executable,
@@ -261,6 +276,8 @@ def run_collector(script, root, suite_rel, control_dir, timeout):
         suite_rel,
         "--report",
         str(report_path),
+        "--progress",
+        str(progress_path),
     ]
     proc = None
     try:
@@ -277,13 +294,15 @@ def run_collector(script, root, suite_rel, control_dir, timeout):
             rc = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_process_group(proc)
-            return None, f"TIMEOUT: {suite_rel} (collection timed out after {timeout}s)", log_path
+            target = read_progress(progress_path, suite_rel)
+            return None, f"TIMEOUT: {target} (collection timed out after {timeout}s)", log_path
     finally:
         if proc is not None and proc.poll() is None:
             kill_process_group(proc)
         remove_tree(collect_tmp)
     if rc != 0 or not report_path.is_file():
-        return None, f"FAIL: {suite_rel} (collection failed with code {rc})", log_path
+        target = read_progress(progress_path, suite_rel)
+        return None, f"FAIL: {target} (collection failed with code {rc})", log_path
     try:
         data = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -468,6 +487,7 @@ def parse_args(argv):
     parser.add_argument("--worker-file", help=argparse.SUPPRESS)
     parser.add_argument("--worker-task", help=argparse.SUPPRESS)
     parser.add_argument("--report", help=argparse.SUPPRESS)
+    parser.add_argument("--progress", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -475,7 +495,7 @@ def main(argv=None):
     args = parse_args(argv)
     root = Path(__file__).resolve().parent
     if args.collect_suite:
-        return collect_suite_main(root, args.collect_suite, args.report)
+        return collect_suite_main(root, args.collect_suite, args.report, args.progress)
     if args.worker_suite:
         return worker_main(root, args.worker_suite, args.worker_file, args.worker_task, args.report)
     jobs = resolve_jobs(args.jobs)
