@@ -26,11 +26,15 @@ class MajorDeliveryTest(fixtures.ApprovalCase):
             hook = subprocess.run([sys.executable, "-I", str(GUARD)], input=json.dumps(payload), text=True,
                                   capture_output=True, cwd=wt, env=env)
             self.assertEqual(hook.returncode, code, hook.stdout + hook.stderr)
+        wt.rmdir()
         self.screen = AuditDriver(self.audit)
         rc, result = self.cli(tmp)
-        self.assertEqual(rc, 4, result)
+        self.assertEqual(rc, 0, self.screen.comments[-1:])
         self.assertFalse(self.screen.reads)
-        output = json.dumps(result, ensure_ascii=False)
+        self.assertTrue(self.screen.reviewed)
+        self.assertEqual([step for step, _ in self.screen.launches], [1])
+        output = self.screen.launches[0][1]
+        self.assertEqual(output.count("sudo ls"), 1)
         self.assertNotIn("git status", output)
         self.assertNotIn("git commit -m skip", output)
         self.assertIn("sudo ls", output)
