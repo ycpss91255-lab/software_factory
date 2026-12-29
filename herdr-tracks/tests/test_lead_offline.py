@@ -118,6 +118,21 @@ class OfflineLead(unittest.TestCase):
         client.decision_authors = {"owner"}
         return client
 
+    def test_uncached_offline_report_preserves_existing_remote_report(self):
+        comments, labels = [], []
+        self.online = True
+        lead.run_issue(788, self.reporting(comments, labels))
+        marker = lead.escalation_hash("coordinator_decision", "請確認範圍")
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
+        self.box = self.box / "fresh"
+        self.online = False
+        lead.run_issue(788, self.reporting(comments, labels))
+        self.online = True
+        lead.run_issue(788, self.reporting(comments, labels))
+        self.reporting(comments, labels).flush()
+        self.assertEqual(sum(marker in comment["body"] for comment in comments), 1)
+
     def test_uncached_offline_report_replayed_once(self):
         comments, labels = [], []
         for _ in range(2):
