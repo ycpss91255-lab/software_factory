@@ -215,6 +215,7 @@ class Probe(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, output)
                 self.assertIn("test_probe.py", output)
                 self.assertIn("early-exit", output)
+                self.assertIn("Probe.test_exit", output)
 
     def test_empty_file(self):
         for suite in self.suites:
