@@ -69,6 +69,15 @@ class FindConditionTest(Base):
         result = self.cls("find . -name 'l*'", "reviewer", self.wt)
         self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
 
+    def test_find_reference_file_conditions_are_checked(self):
+        for condition in ("-newer", "-anewer", "-cnewer", "-samefile"):
+            with self.subTest(condition=condition, reference="readable"):
+                result = self.cls(f"find {self.wt} -name VERSION {condition} {self.wt}/ref", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
+            with self.subTest(condition=condition, reference="outside"):
+                result = self.cls(f"find {self.wt} -type d {condition} ref", "reviewer", self.ws)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
 
 class AutoAllowTest(Base):
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
