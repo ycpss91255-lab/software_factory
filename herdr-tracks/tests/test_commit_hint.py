@@ -259,7 +259,7 @@ class Taxes(Prices):
         self.assertIn("Ran 1 test", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
 
-    def check_forms(self, forms, module="test_old"):
+    def check_forms(self, forms, module="test_old", exact="test_old.Prices.test_total"):
         failure = f"FAIL: test_total ({module}.Prices.test_total)"
         for index, form in enumerate(forms):
             discover = f"python3 -I -m unittest discover {form}"
@@ -271,7 +271,7 @@ class Taxes(Prices):
                 self.assertIn("Ran 1 test", report)
                 self.assertIn(failure, report)
             with self.subTest(form=form, scope="exact"):
-                command = f"{discover} -k {module}.Prices.test_total"
+                command = f"{discover} -k {exact}"
                 output = self.submit(self.source.replace("2, 2", f"2, {4 + 2 * index}"), command)
                 report = self.execute(command)
                 self.assertIn("Ran 1 test", report)
@@ -283,3 +283,10 @@ class Taxes(Prices):
 
     def test_positional_pattern_and_top_follow_unittest(self):
         self.check_forms(("tests test_old.py", "tests test_old.py tests"))
+
+    def test_pattern_option_spellings_exclude_other_files(self):
+        self.case.with_name("test_other.py").write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/test_other.py")
+        self.git(self.wt, "commit", "-qm", "other")
+        self.check_forms(("-s tests -ptest_old.py", "-s tests -p=test_old.py", "-s tests --pattern=test_old.py",
+                          "-s tests --pat test_old.py", "-s tests -vp test_old.py"), exact="Prices.test_total")
