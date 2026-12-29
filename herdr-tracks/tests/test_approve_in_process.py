@@ -23,6 +23,7 @@ class Screens(tlr.FakeHerdr):
         self.changed = changed
         self.keys = []
         self.comments = []
+        self.issue_labels = set()
         self.polls = 0
         self.final_head = "a" * 40
         self.built = self.reviewed = False
@@ -57,10 +58,17 @@ class Screens(tlr.FakeHerdr):
         if cmd == ["api", "user"]:
             return env["GH_TOKEN"]
         if cmd == ["issue", "view"]:
-            return json.dumps(dict(body=tlr.GOOD_ISSUE, labels=[], comments=[], state="CLOSED" if self.reviewed else "OPEN"))
+            labels = [dict(name=name) for name in sorted(self.issue_labels)]
+            return json.dumps(dict(body=tlr.GOOD_ISSUE, labels=labels, comments=[], state="CLOSED" if self.reviewed else "OPEN"))
+        if cmd == ["issue", "edit"]:
+            if "--add-label" in args:
+                self.issue_labels.add(args[args.index("--add-label") + 1])
+            if "--remove-label" in args:
+                self.issue_labels.discard(args[args.index("--remove-label") + 1])
+            return ""
         if cmd == ["issue", "comment"]:
             return f"https://github.com/{self.repo}/issues/7#issuecomment-123"
-        if cmd in (["issue", "edit"], ["pr", "diff"]):
+        if cmd == ["pr", "diff"]:
             return ""
         if args[0] == "api" and any("/compare/" in arg for arg in args):
             return json.dumps(dict(behind_by=0))

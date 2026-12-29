@@ -10,7 +10,8 @@ from test_lead_run import GOOD_BUILD, FakeDrive, finding, make, ok
 from test_red_by_tester_chain import CHAIN, DECISION, WROTE, RecordsIO, chain_drive, names, val
 
 RUNNING = (5, {"status": "running", "agent_status": "working"})
-WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["題目清單已變更"]))
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["題目清單已變更"]))
+DENIED = ok(dict(WRONG[1]["result"], needs_decision="permission"))
 OLD_TEST = ("import unittest\nfrom impl import questions\n\n\n"
             "class Questions(unittest.TestCase):\n"
             "    def test_list(self): self.assertEqual(questions, [1])\n")
@@ -208,7 +209,7 @@ class RerunStashTest(StashFixture):
 
 class ReopenedWriterStashTest(StashFixture):
     def test_writers_reopened_by_a_decision_also_see_head_and_the_builder_gets_it_back(self):
-        first = self.runner(chain_drive(builder=[WRONG, WRONG])).verify(7)
+        first = self.runner(chain_drive(builder=[WRONG, DENIED])).verify(7)
         self.assertEqual(first["reason"], "coordinator_decision", first)
         self.io.records.append({"author": "lead-acct", "body": DECISION})
         result = self.runner(chain_drive(builder=[ok(GOOD_BUILD)])).verify(7)

@@ -9,7 +9,7 @@ from test_two_stage_review import FINAL_PASS, TWO
 
 
 BUILD = "i7-codex-builder"
-WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺少回歸案例"]))
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["缺少回歸案例"]))
 DONE = ok(GOOD_BUILD)
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
@@ -110,7 +110,8 @@ class ReviewWriterRoundsTest(unittest.TestCase):
                 self.assert_passed(flow)
 
     def test_first_report_after_assigned_writers_escalates(self):
-        flow = Flow([DONE, WRONG, DONE], [[problem("漏報", role="test_writer")]])
+        denied = ok(dict(WRONG[1]["result"], needs_decision="permission"))
+        flow = Flow([DONE, denied, DONE], [[problem("漏報", role="test_writer")]])
         self.assertEqual(flow.fix(self.returned(flow), "b"), [*writers(3), BUILD])
         self.assertEqual(flow.runner.verify(7).get("reason"), "coordinator_decision")
 

@@ -8,7 +8,8 @@ class ReportedGraceTest(ScriptedCase):
         tmp = _paths.tmpdir()
         self.screen = UnknownScreens(recover=False)
         for attempt in (1, 2):
-            self.escalated(tmp)
+            result = self.escalated(tmp)
             self.assertEqual(self.screen.waited, 90 * attempt)
-            self.assertEqual(self.screen.labels, ["needs-coordinator"] * attempt)
+            self.assertEqual(self.screen.issue_labels, {"needs-coordinator"})
+            self.assertIn("needs-coordinator", result.get("session_message") or "")
             self.assertEqual(self.screen.events, [])
