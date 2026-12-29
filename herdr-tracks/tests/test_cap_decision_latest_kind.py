@@ -10,5 +10,5 @@ class LatestKindCapTest(CapScenario):
         self.reach_cap()
         first = names(self.run_lead())
         self.assertEqual(first[-1:], [BUILDER], first)
-        self.io.comment(7, decisions.forwarded_comment("coordinator", LATER, "2026-12-20"))
+        self.io.comment(7, decisions.forwarded_comment("coordinator", LATER, "2026-12-20", "https://example.org/issues/7"))
         self.assertEqual(names(self.run_lead()), [])

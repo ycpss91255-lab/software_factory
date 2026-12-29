@@ -6,6 +6,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
 import handoff  # noqa: E402
 import herdr_drive  # noqa: E402
 import lead_io  # noqa: E402
@@ -70,7 +71,7 @@ def prompt(issue, config_path, cmd=None, coordinator=None):
     return (f"你是 issue #{issue} 的 lead。依 tdd-workflow skill 的 references/lead.md，用設定檔 {config_path} "
             f"全權負責這個 issue 到完成：驅動 builder／tester、請 reviewer 審、依閘門判斷通過或退回、經 lead_run 合併（--merge；不自己下 gh pr merge，政策會擋）、清理。"
             f"只有需要使用者決定、無法恢復的阻礙、跨 issue 衝突才上報（issue 依原因加 needs-decision／needs-info／ready-for-human／needs-coordinator 並留決策請求）；"
-            f"完成時留最終交接留言。{notify}{NO_RETURN}")
+            f"完成時留最終交接留言。留言請遵循 references/writing.md。{notify}{NO_RETURN}")
 
 
 def require_ws_cwd(cwd):
@@ -91,7 +92,7 @@ def _soft(herdr):
 
 
 def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, effort=None, sleep=None, cmd=None, box=None,
-           coordinator=None):
+           coordinator=None, test_host=None):
     import roles
     coordinator = roles.require_coordinator(coordinator)
     cwd = require_ws_cwd(cwd)
@@ -111,14 +112,20 @@ def launch(issue, config_path, workspace, cwd, gh_user, herdr=None, model=None, 
         table["coordinator_pane"] = os.environ["HERDR_PANE_ID"]
         team_layout.save_table(box, issue, table)
     herdr_drive.wait_shell_ready(_soft(herdr), pane, lambda m: herdr_drive.pane_init_cmd(gh_user, cwd, issue=issue, marker=m))
+    if cmd:
+        herdr("pane", "run", pane, cmd)
+        return name
     herdr_drive.start_with_retry(lambda: herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
                                                "--", *herdr_drive.start_args("claude", name, model, effort)),
                                  new_pane=bool(got.get("created")), sleep=sleep,
                                  settle=lambda: herdr_drive.settle_shell(_soft(herdr), pane, close=bool(got.get("created"))),
-                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(_soft(herdr), pane)))
+                                 inspect_pane=lambda: herdr_drive.process_info(_soft(herdr), pane))
+    brief = prompt(issue, config_path, cmd, coordinator)
+    if test_host:
+        brief = f"測試用主機代稱：{test_host}。\n{brief}"
     sent = herdr_drive.prompt_agent(lambda argv: herdr(*argv),
                                     lambda: herdr_drive.read_text(herdr("agent", "read", name, "--source", "visible")),
-                                    name, prompt(issue, config_path, cmd, coordinator))
+                                    name, brief)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {name} 未送出：agent_blocked（{sent['waiting']}，#356）")
     return name
@@ -204,28 +211,57 @@ def merge_base_feedback(err, command=None):
             f"1. 在 PR 分支執行 git fetch origin 後，以固定入口合併 origin/{base}：{cmd}\n"
             f"   它做的是 git merge --no-edit origin/{base} 的同等合併並以 merge commit 提交（不 rebase、不 force push、不改寫已推送的歷史）；"
             "不直接 git commit，commit_tdd 也不建立 Merge commit。\n"
-            "2. 有文字衝突時它以結束碼 3 列出衝突檔：用 CLI 內建的編輯功能解完、git add 這些檔案，再執行同一指令；"
-            "紅燈測試檔維持本分支的版本，不夾帶合併以外的修改。\n"
+            "2. 結束碼 3 時先看 status。若為 red_conflict，保留 merge，不改任何檔案，回報 red_conflict 並將 files 填入 blockers。"
+            "寫測試的 tester 交接後，重跑固定入口。若為 conflicts，用 CLI 內建的編輯功能解開其餘衝突，git add 後再執行同一指令。\n"
             "3. 合併後跑完測試與 commit_lint，原有測試不得刪除或弱化；push 到同一個 PR 分支，head 改變後依規則重新驗收與審查。\n"
-            "4. 它拒絕時（例如 base 也改了紅燈測試檔）以 git merge --abort 還原，回報 blocked_real，blockers 列出拒絕理由與檔案，由 lead 上報。")
+            "4. 固定入口拒絕時（例如無衝突刪改紅燈測試檔）以 git merge --abort 還原，回報 blocked_real，blockers 列出拒絕理由與檔案，由 lead 上報。")
 
 
 def run_issue(issue, io, max_failures=MAX_FAILURES):
+    try:
+        return _run_issue(issue, io, max_failures)
+    finally:
+        _hook(io, "release_final", None)
+
+
+def _run_issue(issue, io, max_failures):
     rs = _hook(io, "resume_state", {"stage": "start"}, issue) or {"stage": "start"}
     if rs["stage"] == "blocked":
         return _escalate(issue, io, {"kind": "unrecoverable", "question": rs.get("reason") or "PR 狀態無法續跑"})
     if rs["stage"] == "wrapup":
-        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
+        return close_team(issue, io, "merged", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")), resumed=True)
     if rs["stage"] == "closed":
         return close_team(issue, io, "closed", rs.get("pr"), rs.get("head_sha"), bool(rs.get("reported")))
-    failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
+    failures = None
+    syncs = _hook(io, "sync_rounds", 0, issue)
     recorded = False
     stale_head = None
     while True:
-        res = io.verify(issue)
+        try:
+            res = io.verify(issue)
+        except lead_io.MergeConflictError as exc:
+            _hook(io, "release_final", None)
+            feedback = merge_base_feedback(exc, _hook(io, "merge_base_command", None, issue))
+            if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
+                _hook(io, "record_cap", None, feedback, True)
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": feedback}, cause="sync_cap")
+            getattr(io, "sync_base", io.fix)(issue, feedback)
+            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
+            continue
+        except lead_io.GhError as exc:
+            if lead_io.transient(exc):
+                raise
+            return _escalate(issue, io, {"kind": "unrecoverable", "question": f"驗收失敗：{exc}"})
+        if failures is None:
+            failures = int(_hook(io, "fix_rounds", 0, issue) or 0)
         act = judge(res, failures, max_failures)
+        if act["action"] != "merge":
+            _hook(io, "release_final", None)
         if "cap_feedback" in act:
-            _hook(io, "record_cap", None, act["cap_feedback"])
+            if _hook(io, "local_fix", False, act["cap_feedback"]):
+                act = judge(res, 0, 1)
+            else:
+                _hook(io, "record_cap", None, act["cap_feedback"])
         if act["action"] == "return":
             before = _hook(io, "fix_rounds", None, issue)
             io.fix(issue, act["feedback"])
@@ -247,6 +283,7 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 recorded = True
             m = io.merge(issue, act["binding"]) if act.get("binding") else io.merge(issue)
         except lead_io.StaleVerificationError as e:
+            _hook(io, "release_final", None)
             failures += 1
             if failures >= max_failures:
                 act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
@@ -254,16 +291,17 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
                 break
             continue
         except lead_io.MergeConflictError as e:
+            _hook(io, "release_final", None)
             if isinstance(e, lead_io.StaleBaseError):
                 stale_head = act["binding"]["head_sha"]
-            if failures >= max_failures:
-                act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question":
-                       f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {failures} 次未通過，達上限 {max_failures}，未合併：{e}"}}
-                break
-            before = _hook(io, "fix_rounds", None, issue)
-            io.fix(issue, merge_base_feedback(e, _hook(io, "merge_base_command", None, issue)))
-            after = _hook(io, "fix_rounds", None, issue)
-            failures += max(0, int(after) - int(before)) if before is not None and after is not None else 1
+            feedback = merge_base_feedback(e, _hook(io, "merge_base_command", None, issue))
+            if syncs >= max_failures and not _hook(io, "local_fix", False, feedback, True):
+                _hook(io, "record_cap", None, feedback, True)
+                question = (f"PR 與 base 衝突或落後，已退回 builder 合併 base 後累計 {syncs} 次未通過，"
+                            f"達上限 {max_failures}，未合併：{e}")
+                return _escalate(issue, io, {"kind": "coordinator_decision", "question": question}, cause="sync_cap")
+            getattr(io, "sync_base", io.fix)(issue, feedback)
+            syncs = _hook(io, "sync_rounds", syncs + 1, issue)
             continue
         except lead_io.ChecksPendingError as e:
             act = {"action": "escalate", "escalation": {"kind": "coordinator_decision", "question": f"必要 CI 未跑完，未合併：{e}"}}
@@ -271,24 +309,38 @@ def run_issue(issue, io, max_failures=MAX_FAILURES):
         except lead_io.ClosedUnmergedError as e:
             return close_team(issue, io, "closed", e.pr, "", False)
         except lead_io.GhError as e:
+            if lead_io.transient(e):
+                raise
             act = {"action": "escalate", "escalation": {"kind": "unrecoverable", "question": f"合併失敗：{e}"}}
             break
+        _hook(io, "release_final", None)
         return close_team(issue, io, "merged", m.get("pr"), m.get("head_sha"), False,
                           decisions=[d.get("summary", "") for d in act["decisions"]],
                           pre_existing=act.get("pre_existing", ()))
-    return _escalate(issue, io, act["escalation"])
+    review_items = res.get("review_items")
+    cause = "review_cap" if "cap_feedback" in act and review_items else "other"
+    return _escalate(issue, io, act["escalation"], review_items=review_items, cause=cause)
 
 
 TEAM_SCOPE = "issue team（非 lead 的 agent 與 pane、worktree、信任記錄、位置表）"
 
 
-def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=()):
+def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=(), pre_existing=(), resumed=False):
     _hook(io, "begin_close", None, outcome, pr)
     stop = outcome != "merged"
     incomplete = []
     steps = [("close_agents", lambda: _hook(io, "close_agents", None, issue))]
     steps += [(f"hook:{name}", (lambda f=fn: f(issue, io))) for name, fn in CLEANUP_HOOKS]
-    steps.append(("cleanup", lambda: io.cleanup(issue)))
+    def cleanup():
+        for attempt in range(3):
+            try:
+                return io.cleanup(issue)
+            except lead_io.GhError as exc:
+                if "PR 狀態為 UNKNOWN" not in str(exc) or attempt == 2:
+                    raise
+                time.sleep(1 + attempt)
+
+    steps.append(("cleanup", cleanup))
     details = []
     for name, fn in steps:
         try:
@@ -305,6 +357,8 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if details:
         return _escalate(issue, io, {"kind": "unrecoverable", "question":
             f"PR #{pr} 已合併，但收尾未完成（{'；'.join(details)}），未回報完成；排除後重跑同一個指令，只補做收尾，不會再合併"})
+    if resumed and not incomplete:
+        _hook(io, "clear_escalation", None, "ready-for-human")
     url = None
     if not reported:
         if outcome == "merged":
@@ -315,18 +369,23 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
             prose = (f"issue #{issue} 已放棄（原因：{reason}）；" + (f"對應的 PR #{pr} 已關閉未合併" if pr else "尚無 PR") +
                      f"，lead 已整組關閉 {TEAM_SCOPE}。")
         prose += "清理完成。" if "cleanup" not in incomplete else "清理未完成。"
-        if pre_existing:
-            prose += ("\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n" +
-                      "\n".join(f"- {x}" for x in pre_existing))
         prose += _audit_text(io, issue)
+        if getattr(io, "usage_section", None):
+            try:
+                prose += "\n\n" + io.usage_section(issue)
+            except Exception:  # noqa: BLE001
+                prose += "\n\n警告：無法統計本機模型用量。"
         if incomplete:
             prose += ("\n\n未完成項：" + "、".join(incomplete) +
                       "。已記錄，需要人工補做；重跑同一個指令只會補做收尾，不會再合併。")
         nxt = "無" if not incomplete else "補做未完成項：" + "、".join(incomplete)
         if pre_existing:
             nxt = ("" if nxt == "無" else nxt + "；") + f"為 {len(pre_existing)} 項既有問題開後續 issue"
-        block = _block(issue, "ok", pr, head_sha, list(decisions), [], nxt)
-        url = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+        source = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
+        prose = f"結論：{prose}\n\n依據：{source}"
+        block = _block(issue, "ok", pr, head_sha, [f"{item}（{source}）" for item in decisions], [], nxt)
+        summary = {"merged": "已合併", "closed": "已關閉未合併", "abandoned": "已放棄"}[outcome]
+        url = _step("comment", lambda: post_handoff(io, issue, prose, block, source, summary, pre_existing), incomplete)
     if not url:
         url = _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     line = report.format_report({"status": "done", "issue": issue, "handoff_url": url})
@@ -334,6 +393,35 @@ def close_team(issue, io, outcome, pr, head_sha, reported, reason="", decisions=
     if incomplete:
         res["incomplete"] = incomplete
     return res
+
+
+def post_handoff(io, issue, prose, block, source, summary, pre_existing=()):
+    original = {"prose": prose, "block": block, "pre_existing": list(pre_existing)}
+    notice = f"此項未通過格式檢查，詳情見 lead 本機紀錄（{source}）"
+    errors = []
+
+    def checked(item, field):
+        problems = lead_io.item_errors(item, field, source)
+        if problems:
+            errors.extend(problems)
+            return notice
+        return item
+
+    block = dict(block)
+    for field in ("decisions", "blockers"):
+        block[field] = [checked(item, field) for item in block[field]]
+    if pre_existing:
+        prose += "\n\n## 既有問題（base 已重現，不擋本 PR；需開後續 issue）\n"
+        prose += "\n".join("- " + checked(item, "既有問題") for item in pre_existing)
+    if errors:
+        _keep_original(issue, io, original, "；".join(errors))
+
+    def minimal(error):
+        if not errors:
+            _keep_original(issue, io, original, error)
+        return handoff.render(f"結論：issue #{issue} {summary}。\n\n依據：{source}", block)
+
+    return lead_io.send_generated(io, issue, handoff.render(prose, block), "handoff", recover=minimal)
 
 
 def _step(name, fn, incomplete):
@@ -370,11 +458,47 @@ def _keep_original(issue, io, original, error):
         print(f"警告：#{issue} 上報原文未寫入本機紀錄：{type(oe).__name__}", file=sys.stderr)
 
 
-def _escalate(issue, io, escalation, *, url=None):
+def _review_blockers(items, escalation):
+    url = escalation["url"]
+
+    def problems(text):
+        return (lead_io.item_errors(f"{text}（{url}）", "blockers", url)
+                + report.validate_escalation(dict(escalation, question=text)))
+
+    def public_line(value):
+        line = " ".join(herdr_drive.redact(value).splitlines())
+        for name, pattern in report.PRIVACY.items():
+            line = pattern.sub(f"〈已遮蔽{name}〉", line)
+        return line
+
+    blockers = []
+    for source, text in _redacted(items, public_line):
+        if evidence.GUESS.search(text):
+            text = "（轉述，未驗證）" + text
+        item = f"{text}（{url}）"
+        errors = problems(text)
+        if errors:
+            location = evidence.FILE_LINE.search(text)
+            if location and location[0] not in source and not problems(location[0]):
+                source += " " + location[0]
+            if problems(source):
+                source = "審查來源已遮蔽"
+            item = f"{source} 未通過格式檢查：{'；'.join(dict.fromkeys(errors))}（{url}）"
+        blockers.append(item)
+    return blockers
+
+
+def _escalate(issue, io, escalation, *, url=None, review_items=None, cause="other"):
     incomplete = []
     url = url or _step("issue_url", lambda: io.issue_url(issue), incomplete) or ""
     original = report.fill_escalation_defaults({**escalation, "issue": issue, "url": url})
     e = _redacted(original)
+    blockers = []
+    if review_items:
+        _keep_original(issue, io, dict(original, review_items=review_items), "逐項檢查審查發現")
+        blockers = _review_blockers(review_items, e)
+        e["question"] = e["question"].partition("\n\n")[0] + "\n\n" + root_cause_report(
+            "\n" + "\n".join("- " + item for item in blockers))
     status = "needs-decision" if e["kind"] == "needs_decision" else "blocked"
     date = time.strftime("%Y-%m-%d")
     try:
@@ -387,9 +511,11 @@ def _escalate(issue, io, escalation, *, url=None):
     thash = escalation_hash(e["kind"], question)
     nxt = ("等待 owner 決定" if status == "needs-decision" else
            "等待 coordinator 依 contract 決定" if e["kind"] == "coordinator_decision" else "等待排除阻礙")
-    block = _block(issue, "blocked", None, "", [], [question], nxt, thash)
+    prose = f"結論：{nxt}（{url}）\n\n{prose}"
+    block = _block(issue, "blocked", None, "", [], blockers or [f"{question}（{url}）"], nxt, thash)
+    block["cause"] = cause
     if not _already(io, "has_comment", False, issue, thash):
-        curl = _step("comment", lambda: io.comment(issue, handoff.render(prose, block)), incomplete)
+        curl = _step("comment", lambda: post_handoff(io, issue, prose, block, url, nxt), incomplete)
     else:
         curl = _step("comment_url", lambda: _hook(io, "escalation_comment_url", "", issue, thash), [])
     try:
@@ -404,7 +530,9 @@ def _escalate(issue, io, escalation, *, url=None):
     except ValueError:
         line = f"{label} #{issue} {url}".strip()
     res = {"status": status, "report": line}
-    msg = session_message(label, issue, curl)
+    lead_io.invalidate_issue_if_cached(io, issue)
+    confirmed = "label" not in incomplete and _already(io, "has_label", False, issue, label)
+    msg = session_message(label, issue, curl) if confirmed else None
     if msg:
         res["session_message"] = msg
     if incomplete:
@@ -430,6 +558,8 @@ def _guarded(issue, io, fn, passthrough=(), err=None):
     except passthrough:
         raise
     except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, lead_io.GhError) and lead_io.transient(exc):
+            return {"status": "waiting", "reason": "running", "detail": f"等待 GitHub 恢復：{exc}"}
         print(f"lead 未預期的例外：{type(exc).__name__}: {exc}", file=err)
         res = _escalate(issue, io, {
             "kind": "coordinator_decision",

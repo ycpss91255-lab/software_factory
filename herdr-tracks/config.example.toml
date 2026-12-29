@@ -47,6 +47,18 @@ name = "example-coordinator"   # 換成 coordinator 的 session 名稱；與 cla
 # base_image     = "proj:devel"       # repo 的 devel stage 建出的本機映像；enabled = true 時必填
 # extra_packages = []                 # 外包一層時額外安裝的套件名稱（不含 docker、ssh）
 
+[merge]
+# queue_runs_tests 只接受布林值，預設為 false。設為 true 且目標分支有 merge queue 時，會略過落後檢查。
+# 僅在佇列確實對合併結果執行完整測試時啟用，否則落後的 PR 可能在合併結果未經測試時就合入。
+queue_runs_tests = false
+
+# 可省略；測試執行器設定（#946）
+# [test]
+# 執行環境沒有安裝 go 或需要由工作區包裝腳本執行 Go 測試時指定；來源僅限設定檔，不得寫在紅燈訊息內。
+# 省略時直接執行 go test；重跑與執行時將 go test 之後的參數原樣附加於後，目前目錄為工作樹根或 cd 指定的子目錄。
+# 範例：["just", "test", "go-path"] 或 ["bash", "<workdir>/.track/go_test.sh"]
+# go_command = ["bash", "<workdir>/.track/go_test.sh"]
+
 [forge]
 type = "github"          # github | gitlab（gitlab 尚未實作）
 host = "github.com"
@@ -94,6 +106,12 @@ reviewer       = "example-reviewer"        # PR review；必須與 builder 不�
 # <ws>/.herdr-tracks/settings/issue_lint_since.json；建議值是 repo 目前最大的 issue／PR 編號加一，由使用者在終端機確認，agent 不得修改。
 # 編號小於它的既有 issue 一併豁免 Test seams 與格式檢查；沒設定就不豁免（程式內沒有預設門檻）。
 # 這份設定檔若還留著舊的 [gates] issue_lint_since，lead 與 coordinator 會拒絕並要求移除。
+
+[codex.approval]
+builder = "policy"
+tester = "on-request"
+test_writer = "policy"
+reviewer = "policy"
 
 # 可省略；操作邊界政策檔（#161）。沒填就用隨 skill 提供的預設政策 policy.default.toml
 # [policy]

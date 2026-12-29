@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from policy_guard import space_denial
+import rm_guard
 
 SUBS = ("api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|secret|variable|cache|"
         "codespace|org|status|browse|alias|extension|ssh-key|gpg-key")
@@ -79,6 +80,8 @@ def main():
     cmd = args.get("command") if isinstance(args, dict) else None
     reason = denial(cmd) if isinstance(cmd, str) else None
     if not reason:
+        if isinstance(cmd, str):
+            rm_guard.guard(data)
         return 0
     print(reason, file=sys.stderr)
     return 2

@@ -89,6 +89,25 @@ class Repo(unittest.TestCase):
                               capture_output=True, text=True).returncode == 0
 
 
+class ExistingTestConflictTest(Repo):
+    def check_handoff(self, message):
+        path = "tests/test_existing.py"
+        self.advance_base(path, "x = 0\n")
+        self.git(self.wt, "merge", "--no-edit", "origin/agent")
+        self.put(self.wt, path, "x = 1\n")
+        self.commit(self.wt, message)
+        self.advance_base(path, "x = 2\n")
+        rc, result, output = self.main()
+        self.assertEqual((rc, result.get("status"), result.get("files")),
+                         (3, "red_conflict", [path]), output)
+
+    def test_premise_only_conflict_goes_to_writer(self):
+        self.check_handoff("test(x): premise — 調整前提（#582）\n\n原因：更新資料")
+
+    def test_existing_test_conflict_without_writer_commit_goes_to_writer(self):
+        self.check_handoff("chore: 同步資料（#582）")
+
+
 class CleanMergeTest(Repo):
     def test_clean_merge_creates_a_merge_commit_with_the_fixed_subject_and_recorded_identity(self):
         self.advance_base("b.txt", "b1\nb2\n")
@@ -176,13 +195,18 @@ class ConflictTest(ConflictRepo):
 
 
 class RedTestLockTest(Repo):
-    def test_base_side_change_to_a_red_test_file_is_refused_before_merging(self):
-        self.advance_base("tests/test_x.py", "x = 2\n")
+    def test_clean_base_deletion_in_a_red_test_file_is_refused_before_merging(self):
+        path = "tests/test_guard.py"
+        self.advance_base(path, "assert True\nx = 0\ny = 0\n")
+        self.git(self.wt, "merge", "--no-ff", "--no-edit", "origin/agent")
+        self.put(self.wt, path, "assert True\nx = 0\ny = 1\n")
+        self.commit(self.wt, RED_MSG)
+        self.advance_base(path, "x = 0\ny = 0\n")
         before = self.head()
         rc, res, text = self.main()
         self.assertEqual(rc, 2, text)
         self.assertEqual(res["status"], "refused")
-        self.assertIn("tests/test_x.py", res["reason"])
+        self.assertIn(path, res["reason"])
         self.assertIn("紅燈", res["reason"])
         self.assertIn("blocked_real", res["reason"])
         self.assertFalse(self.merging())
@@ -283,8 +307,8 @@ class RedTestUnionTest(Repo):
         self.advance_base("tests/test_moved.py", self.common)
         self.assert_refused()
 
-    def test_unresolved_red_test_conflict_is_refused(self):
-        self.advance_base(self.path, self.common + self.theirs)
+    def test_clean_base_replacement_with_new_tests_is_refused(self):
+        self.advance_base(self.path, self.theirs + self.common.replace("1 == 1", "True"))
         self.assert_refused()
 
     def test_staged_conflict_markers_among_additions_are_refused(self):

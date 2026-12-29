@@ -357,7 +357,7 @@ def _rel(text, ws):
 
 
 def render_comment(issue, pr, head_sha, result, ws):
-    lines = [f"workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
+    lines = [f"結論：workflow 完成後的清理結果（issue #{issue}，{f'PR #{pr}' if pr else '尚無 PR'}）。"]
     names = {"worktree": "本機 worktree 與分支", "tab": "herdr tab", "pane": "herdr pane／agent",
              "trust": "資料夾信任記錄", "layout": "issue team 位置表", "remote_box": "遠端暫存檔", "remote_worktree": "遠端 worktree", "remote_issue_dir": "遠端空的 issue 資料夾", "local_files": "driver 狀態與結果檔", "herdr_list": "herdr 清單查詢"}
     failed = [r for r in result["results"] if r["status"] == "failed"]

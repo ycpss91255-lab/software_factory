@@ -53,6 +53,22 @@ lead 只在以下四種情況上報。
 
 lead 依原因在 issue 加上標籤並留下決策請求：`needs-decision`（需要決定）、`needs-info`（規格或資訊不足，例如 Test seams 缺漏）、`ready-for-human`（需要人處理，例如重大清單、登入、外部權限、人工測試）、`needs-coordinator`（coordinator 依 contract 決定，不問人）；原因與標籤的對應表見 [escalation.md](../skills/tdd-workflow/references/escalation.md)。同一 issue 只留一個狀態標籤（套用時一併移除 `needs-triage`）。需要使用者決定時，留言列出選項、影響和建議。lead 將 issue 編號與留言連結交給 coordinator，收到轉達的決定後記錄於 issue，再移除標籤。
 
+## 查詢本機模型用量
+
+在已安裝的工作區根目錄執行。預設列出 Markdown 表格，最終交接也會附表。統計失敗時交接只顯示警告。
+
+```sh
+python3 -I .herdr-tracks/app/use/usage.py --ws . --issue 843
+python3 -I .herdr-tracks/app/use/usage.py --ws . --issue 843 --since 2026-12-22T00:00:00Z --until 2026-12-23T00:00:00Z --json
+python3 -I .herdr-tracks/app/use/usage.py --ws . --median
+```
+
+時間採 ISO 8601，含起點、不含終點，省略時區視為 UTC。`--median` 計算範圍內有用量的各 issue 總量中位數。
+
+指令唯讀掃描 `~/.claude/projects` 和 `~/.codex/sessions`，依紀錄中的工作目錄篩選工作區。若已有 `.box/usage-sessions.jsonl`，每行以 `kind` 與 `session_id` 對應 `issue` 和 `role`。沒有對應時依任務檔名、Claude 自訂名稱或 worktree 編號歸類。無法辨識角色時列為「未歸類」。無 issue 的用量與 coordinator 分別另計。只有 agy 派工紀錄的角色顯示「沒有資料」。
+
+每列列出有呼叫的 session 數和呼叫次數。Claude 依訊息編號去重，非快取輸入含寫快取。Codex 逐筆扣除前次累計，包含範圍開始前的基準，重複累計不算呼叫。平均輸入以每次呼叫的非快取輸入加讀快取計算，平均開場只取每個 session 在範圍內的首次輸入。總量為兩類輸入加輸出。損毀行會略過，統計只涵蓋本機可讀紀錄，無法核對供應商帳單。
+
 ## References 索引
 
 - 起步與環境：[安裝](../skills/tdd-workflow-init/references/install.md)、[設定](../skills/tdd-workflow/references/config.md)、[初始化與設定項目](../skills/tdd-workflow-init/references/init-settings.md)、[啟動前檢查](../skills/tdd-workflow/references/preflight.md)、[遠端 Windows](../skills/tdd-workflow/references/remote-windows.md)。

@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 from pathlib import Path
 import subprocess
@@ -23,8 +24,8 @@ class G:
 
     def gh(self, *a):
         self.calls.append(a)
-        if a[:2] == ("pr", "view"):
-            return json.dumps({"title": "T", "body": "B", "comments": [], "files": [],
+        if a[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(a, {"title": "T", "body": "B", "comments": [], "files": [],
                                "commits": [{"oid": A}, {"oid": M}]})
         if a[:2] == ("pr", "diff"):
             return ""
@@ -101,8 +102,8 @@ class WorktreeMergeTest(unittest.TestCase):
         self.merge = self.git("rev-parse", "HEAD")
 
     def gh(self, *args):
-        if args[:2] == ("pr", "view"):
-            return json.dumps({"title": "T", "body": "Closes #7", "headRefOid": self.merge,
+        if args[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(args, {"title": "T", "body": "Closes #7", "headRefOid": self.merge,
                                "files": [{"path": self.path}], "commits": [{"oid": self.own}, {"oid": self.merge}]})
         if args[:2] == ("pr", "diff"):
             return ""

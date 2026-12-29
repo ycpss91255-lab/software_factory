@@ -103,6 +103,7 @@ def _run_suite(cmd):
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--account")
     parser.add_argument("--head", required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--config", default=os.environ.get("HERDR_TRACKS_CONFIG"))
@@ -111,9 +112,16 @@ def main():
     if args.pr < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
         parser.error("需要正整數 PR 編號與完整 head SHA")
     command = _suite_command(args.config)
+    if args.account:
+        token = _run(["gh", "auth", "token", "--user", args.account])
+        if token.returncode or not token.stdout.strip():
+            raise ValueError("取不到完整測試帳號的 token")
+        os.environ["GH_TOKEN"] = token.stdout.strip()
     os.chdir(args.worktree)
     repo = _verify(args.pr, head)
     account = _gh("api", "user", "--jq", ".login")
+    if args.account and account.lower() != args.account.lower():
+        raise ValueError("完整測試帳號不符")
     previous = latest(statuses(_gh, repo, head), head, account)
     if passed(previous):
         print(head, CONTEXT, "success", previous["description"])

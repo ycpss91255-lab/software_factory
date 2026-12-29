@@ -56,6 +56,62 @@ class Base(unittest.TestCase):
         return pane
 
 
+class FullRightColumnTest(Base):
+    def assert_refusal_preserves_reviewers(self, height, extra, requested):
+        roles = ("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final")
+        self.history(roles + extra, height=height)
+        self.block("reviewer-final")
+        tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final"], run=self.fh)
+        before = self.table()["slots"]
+
+        with self.assertRaisesRegex(tl.TeamLayoutError, f"{requested} 未建立"):
+            self.ens_key(requested)
+
+        self.assertEqual(self.live(), set(before.values()))
+        self.assertEqual(self.table()["slots"], before)
+
+    def test_blocked_final_keeps_finished_left_reviewer_when_right_full(self):
+        self.assert_refusal_preserves_reviewers(64, ("tester#2",), "tester#3")
+
+    def test_blocked_final_keeps_finished_left_reviewer_when_both_full(self):
+        self.assert_refusal_preserves_reviewers(48, (), "tester#2")
+
+
+class ReclaimOnlyUsefulSlotsTest(Base):
+    def full_right_column(self):
+        self.history(("builder", "tester", "reviewer-spec", "reviewer-standards", "reviewer-final", "tester#2"),
+                     height=64)
+        return dict(self.table()["slots"])
+
+    def test_retiring_a_writer_leaves_left_reviewer_when_final_is_blocked(self):
+        before = self.full_right_column()
+        self.block("reviewer-final")
+        tl.mark_finished("i7", self.box, ["reviewer-spec", "reviewer-final", "tester#2"], run=self.fh)
+
+        created = self.ens("tester", instance=3)["pane_id"]
+
+        slots = self.table()["slots"]
+        self.assertEqual(slots["tester#3"], created)
+        self.assertIn(created, self.live())
+        self.assertNotIn("tester#2", slots)
+        self.assertNotIn(before["tester#2"], self.live())
+        for key in ("reviewer-spec", "reviewer-final"):
+            self.assertEqual(slots.get(key), before[key])
+            self.assertIn(before[key], self.live())
+
+    def test_finished_writer_stays_when_retiring_it_still_cannot_fit_after_shrink(self):
+        before = self.full_right_column()
+        self.fh.h = 48
+        tl.mark_finished("i7", self.box, ["tester#2"], run=self.fh)
+
+        with self.assertRaisesRegex(tl.TeamLayoutError, "tester#3 未建立"):
+            self.ens("tester", instance=3)
+
+        self.assertIn(before["tester#2"], self.live())
+        self.assertEqual(self.table()["slots"], before)
+        self.assertEqual(self.live(), set(before.values()))
+
+
 class PilotHistoryTest(Base):
     def test_pilot_a_reviewer_fits_before_next_right_slot_retires_finished_writers(self):
         self.history(PILOT_A, height=80)

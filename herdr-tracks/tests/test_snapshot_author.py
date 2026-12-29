@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import unittest
 
 import _paths  # noqa: F401
@@ -12,8 +13,8 @@ class G:
         self.author = author
 
     def gh(self, *a):
-        if a[:2] == ("pr", "view"):
-            return json.dumps({"title": "T", "body": "B", "comments": [], "files": [],
+        if a[:2] in (("pr", "view"), ("api", "graphql")):
+            return snapshot_reply(a, {"title": "T", "body": "B", "comments": [], "files": [],
                                "commits": [{"oid": "abc", "messageHeadline": "x", "messageBody": ""}]})
         if a[:2] == ("pr", "diff"):
             return ""

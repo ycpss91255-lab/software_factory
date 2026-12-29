@@ -1,15 +1,19 @@
 import argparse
 import json
+import fcntl
 import os
 import re
 import shlex
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import bounded_run  # noqa: E402
+import evidence  # noqa: E402
 import herdr_space  # noqa: E402
 import name_conflicts  # noqa: E402
 import team_layout  # noqa: E402
@@ -26,7 +30,8 @@ STATE_BY_LABEL = {"needs-coordinator": NEEDS_COORDINATOR, "ready-for-human": NEE
 STUCK_APPROVAL = "疑似卡住（核准提示）"
 NOTIFY_STATES = ("完成", "被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
 KEEP_STATES = ("被擋", "需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN, "疑似卡住", STUCK_APPROVAL, "疑似異常")
-LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL)
+QUOTA_WAIT = "等待額度"
+LIVE_STATES = ("進行中", "疑似卡住", STUCK_APPROVAL, QUOTA_WAIT)
 ESCALATED_STATES = ("需要決定", NEEDS_COORDINATOR, NEEDS_HUMAN)
 STATE_BY_FORGE = {"done": "完成", "needs-decision": "需要決定", "needs-info": "需要決定", **STATE_BY_LABEL}
 STATE_BY_AGENT = {"blocked": "被擋", "working": "進行中", "idle": "進行中", "unknown": "進行中"}
@@ -74,9 +79,10 @@ def dispatch(n, run, cwd, machine=None, kind="claude", workspace=None, box=None)
     herdr_drive.start_with_retry(start, new_pane=bool(got.get("created")),
                                  settle=lambda: herdr_drive.settle_shell(call, pane, remote=bool(machine),
                                                                          close=bool(got.get("created"))),
-                                 idle=lambda: herdr_drive.idle_shell(herdr_drive.process_info(read, pane)))
+                                 inspect_pane=lambda: herdr_drive.process_info(read, pane))
     import lead
-    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。{lead.NO_RETURN}", run, machine, kind, box)
+    sent = _prompt_lead(n, f"你是 issue #{n} 的 lead，依設定檔執行該 issue 的 workflow。"
+                         f"留言請遵循 references/writing.md。{lead.NO_RETURN}", run, machine, kind, box)
     if "waiting" in sent:
         raise RuntimeError(f"herdr agent prompt {lead_name(n, box)} 未送出：agent_blocked（{sent['waiting']}，#356）")
 
@@ -119,6 +125,18 @@ def parse_escalation(line):
     return label, int(parts[1][1:]), parts[2]
 
 
+def _notification(n, row):
+    return f"#{n} {row['state']}" + (f" {row['handoff_url']}" if row.get("handoff_url") else "")
+
+
+def _new_watch_report(row, message):
+    key = row.get("handoff_url") or message
+    if row.get("watch_report") == key:
+        return False
+    row["watch_report"] = key
+    return True
+
+
 class StatusTable:
     def __init__(self):
         self.rows = {}
@@ -129,9 +147,11 @@ class StatusTable:
         changed = row["state"] != state
         row["state"], row["updated"] = state, now
         if url:
+            if state in ESCALATED_STATES and url != row.get("handoff_url"):
+                changed = True
             row["handoff_url"] = url
         if changed and state in NOTIFY_STATES:
-            self._pending.append(f"#{n} {state}" + (f" {row['handoff_url']}" if row["handoff_url"] else ""))
+            self._pending.append(_notification(n, row))
 
     def dispatched(self, n, now, config=None, box=None):
         prev = self.rows.get(n) or {}
@@ -170,9 +190,11 @@ class StatusTable:
             return
         self._set(n, state, now)
 
-    def on_closed(self, n, now, items, residual):
+    def on_closed(self, n, now, items, residual, done=False):
         row = self.rows.setdefault(n, {"state": None, "handoff_url": None, "updated": None})
         row["closed"] = {"at": now, "items": list(items), "residual": list(residual)}
+        if done and not residual and row["state"] != "完成":
+            row["state"], row["updated"] = "完成", now
 
     def lead_gone(self, n, now):
         self._set(n, "疑似異常", now)
@@ -199,6 +221,11 @@ class StatusTable:
             return None
         probe, verdict = stuck.evaluate(row.get("probe"), obs, now, lim)
         row["probe"] = probe
+        if obs.get("quota_until", 0) > now and verdict != STUCK_APPROVAL:
+            self._set(n, QUOTA_WAIT, now)
+            return None
+        if row["state"] == QUOTA_WAIT:
+            self._set(n, "進行中", now)
         if verdict is None:
             if probe.get("progress") == now and "agents" in probe and probe["agents"]:
                 row["updated"] = now
@@ -276,7 +303,21 @@ def stale_final(row, fs):
     return isinstance(since, (int, float)) and isinstance(at, (int, float)) and at < since
 
 
-def refresh(n, run, machine, table, now, forge=None, box=None):
+def lead_running(box, n):
+    if not box:
+        return False
+    try:
+        with open(os.path.join(box, f"lead-{n}.lock"), "rb") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except FileNotFoundError:
+        return False
+    return False
+
+
+def refresh(n, run, machine, table, now, forge=None, box=None, show_pending=False):
     row = table.rows.get(n)
     if row and row["state"] == "完成":
         return "skipped"
@@ -303,9 +344,27 @@ def refresh(n, run, machine, table, now, forge=None, box=None):
         agents = None
     if agents is None:
         return "unknown"
+    if show_pending:
+        import herdr_drive
+        for agent in agents:
+            if agent.get("agent_status") != "blocked":
+                continue
+            name = agent.get("name") or ""
+            if herdr_space.box_code(box):
+                if not team_layout.registered(box, n, agent):
+                    continue
+            elif not name.startswith(f"i{n}-"):
+                continue
+            try:
+                rc, screen = run(_h(machine, ["agent", "read", name, "--source", "visible"]))
+            except Exception:  # noqa: BLE001
+                continue
+            prompt = herdr_drive.parse_prompt(herdr_drive.strip_input_box(screen)) if not rc else None
+            if prompt and prompt.get("command"):
+                print(f"#{n} {name} 等待核准：{herdr_drive.redact(prompt['command'])}")
     mine = next((a for a in agents if a.get("name") == lead_name(n, box)), None)
-    if mine:
-        table.on_agent_status(n, mine.get("agent_status"), now)
+    if mine or lead_running(box, n):
+        table.on_agent_status(n, mine.get("agent_status") if mine else "working", now)
         return "alive"
     if not row or row["state"] != "疑似異常":
         table.lead_gone(n, now)
@@ -371,17 +430,27 @@ def lead_run_command(config, issue, slug, ws, cwd, base=None, branch_type=None, 
     return " ".join(parts)
 
 
-def decide(io, target, n, kind, basis, text, date=None, by="coordinator"):
+def decide(io, target, n, kind, basis, text, date=None, by="coordinator", acceptance="", return_target=None):
     import decisions
+    import lead_io
     errs = report._scan(str(text or "")) + report._scan(str(basis or ""))
+    errs += evidence.check_decision(str(text or ""), str(basis or ""))
+    errs += report._scan(acceptance)
     if errs:
         raise ValueError("決定內容未通過檢查：" + "；".join(sorted(set(errs))))
-    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"))
-    if target == "pr":
-        return io.pr_comment(n, body)
-    if target != "issue":
+    if not re.search(r"https://[\w.-]+", basis):
+        cited = evidence.ISSUE.search(basis)
+        repo = re.search(r"([\w.-]+/[\w.-]+)$", basis[:cited.start()], re.ASCII) if cited else None
+        link = (f"https://github.com/{repo[1]}/issues/{cited[0][1:]}" if repo
+                else io.issue_url(int(cited[0][1:]) if cited else n))
+        basis = f"{basis} {link}"
+    body = decisions.decision_comment(by, kind, basis, text, date or time.strftime("%Y-%m-%d"),
+                                      acceptance=acceptance)
+    if target not in ("issue", "pr"):
         raise ValueError(f"target 只能是 issue 或 pr：{target!r}")
-    return io.comment(n, body)
+    if target == "issue" and kind == "return" and return_target:
+        body += f"退回對象：{return_target}\n"
+    return lead_io.send_generated(io, n, body, pr=target == "pr")
 
 
 BLOCKED_EXIT = 5
@@ -410,7 +479,7 @@ def recorded_targets(n, run, machine, box):
     if problem:
         raise RuntimeError(problem)
     if not table:
-        return []
+        return None
     if table.get("machine") != machine or not table.get("tab_id"):
         raise RuntimeError("位置表與目標機器或分頁不符")
     h = team_layout.Herdr(run, machine, table.get("workspace"))
@@ -424,67 +493,57 @@ def recorded_targets(n, run, machine, box):
     return [("pane", pane) for pane in sorted(live & recorded)]
 
 
-def close_issue_resources(n, run, machine=None, box=None):
-    if herdr_space.box_code(box):
-        closed = []
-        for kind, target in recorded_targets(n, run, machine, box):
-            rc, _ = run(_h(machine, [kind, "close", target]))
-            if rc == 0:
-                closed.append(f"{kind} {target}")
-        return closed
+def _live_team(n, run, machine, box, code):
     def listing(kind, key):
         rc, out = run(_h(machine, [kind, "list"]))
         if rc != 0:
             raise RuntimeError(f"herdr {kind} list 失敗（結束碼 {rc}），不關閉任何 tab 或 pane")
         return json.loads(out)["result"][key]
     agents, tabs = listing("agent", "agents"), listing("tab", "tabs")
-    code = herdr_space.box_code(box)
+    if code:
+        workspace = herdr_space.configured_id(Path(box).resolve().parent) or os.environ.get("HERDR_WORKSPACE_ID", "w1")
+        tabs = [t for t in tabs if t.get("workspace_id", t["tab_id"].partition(":")[0]) == workspace]
     live_tabs = {t["tab_id"] for t in tabs}
     mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
-            and (not code or a.get("tab_id") in live_tabs)]
-    closed, closed_panes = [], set()
+            and (not code or (a.get("tab_id") in live_tabs and a.get("workspace_id", workspace) == workspace))]
+    owned = []
     for t in tabs:
         if not _owned_label(n, t.get("label")):
             continue
         inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
         if (code and not inside) or any(a not in mine for a in inside):
             continue
-        run(_h(machine, ["tab", "close", t["tab_id"]]))
-        closed.append(f"tab {t['tab_id']}")
-        closed_panes.update(a["pane_id"] for a in inside)
-    for a in mine:
-        if a["pane_id"] in closed_panes:
-            continue
-        run(_h(machine, ["pane", "close", a["pane_id"]]))
-        closed.append(f"pane {a['pane_id']}")
+        owned.append(t["tab_id"])
+    return mine, owned
+
+
+def close_issue_resources(n, run, machine=None, box=None):
+    code = herdr_space.box_code(box)
+    targets = recorded_targets(n, run, machine, box) if code else None
+    if targets is None:
+        mine, tabs = _live_team(n, run, machine, box, code)
+        targets = [("tab", tab) for tab in tabs]
+        targets.extend(("pane", a["pane_id"]) for a in mine if a.get("tab_id") not in tabs)
+    closed = []
+    for kind, target in targets:
+        rc, _ = run(_h(machine, [kind, "close", target]))
+        if rc == 0:
+            closed.append(f"{kind} {target}")
     return closed
 
 
 def residual_resources(n, run, machine=None, box=None):
     try:
-        if herdr_space.box_code(box):
-            return [f"{kind} {target}" for kind, target in recorded_targets(n, run, machine, box)]
-        out = []
-        rc, txt = run(_h(machine, ["agent", "list"]))
-        if rc != 0:
-            return ["無法確認：herdr agent list 失敗"]
-        agents = json.loads(txt)["result"]["agents"]
-        rc, txt = run(_h(machine, ["tab", "list"]))
-        if rc != 0:
-            return ["無法確認：herdr tab list 失敗"]
-        tabs = json.loads(txt)["result"]["tabs"]
+        code = herdr_space.box_code(box)
+        targets = recorded_targets(n, run, machine, box) if code else None
+        if targets is not None:
+            return [f"{kind} {target}" for kind, target in targets]
+        mine, tabs = _live_team(n, run, machine, box, code)
+        return [f"agent {a['name']}" for a in mine] + [f"tab {tab}" for tab in tabs]
+    except RuntimeError as exc:
+        return [f"無法確認：{exc}"]
     except Exception:  # noqa: BLE001
         return ["無法確認：herdr 輸出無法解析"]
-    code = herdr_space.box_code(box)
-    live_tabs = {t["tab_id"] for t in tabs}
-    mine = [a for a in agents if (a.get("name") or "").startswith(herdr_space.prefix(code, n))
-            and (not code or a.get("tab_id") in live_tabs)]
-    out += [f"agent {a['name']}" for a in mine]
-    for t in tabs:
-        inside = [a for a in agents if a.get("tab_id") == t["tab_id"]]
-        if _owned_label(n, t.get("label")) and (inside or not code) and all(a in mine for a in inside):
-            out.append(f"tab {t['tab_id']}")
-    return out
 
 
 def close_verified(n, run, machine=None, box=None):
@@ -592,7 +651,7 @@ def _warn_state_in_worktree(state):
     import herdr_drive
     if herdr_drive.box_in_worktree(os.path.dirname(os.path.abspath(state))):
         print("警告：狀態表存檔位置在 git 工作樹內（src 或 worktree 會被弄髒）；"
-              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/state.json）", file=sys.stderr)
+              "請改放 <ws>/.box 之類的非 git 資料夾（--state <ws>/.box/coord/state.json）", file=sys.stderr)
 
 
 def _team_box(a, row=None):
@@ -632,19 +691,77 @@ def _default_gh(cfg):
     return io.gh
 
 
+@contextmanager
+def queue_lock(state):
+    import fcntl
+    directory = os.open(Path(state).parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
+def run_pause(a):
+    import expand
+    queue = expand.load_queue(a.state)
+    issues = queue["issues"]
+    if a.cmd == "pauses":
+        rows = []
+        if expand.paused(queue, queue=True):
+            rows.append({"queue": True, **queue["pause"]})
+        rows.extend({"issue": n, **entry["pause"]} for n, entry in sorted(issues.items()) if expand.paused(entry))
+        _emit(rows)
+        return 0
+    if a.queue:
+        target = queue
+        scope = {"queue": True}
+    else:
+        if a.issue not in issues and a.issue not in StatusTable.load(a.state).rows:
+            _emit({"error": f"狀態表與佇列都沒有 #{a.issue}"})
+            return 1
+        target = issues.setdefault(a.issue, {})
+        scope = {"issue": a.issue}
+    if a.cmd == "pause":
+        pause = {"reason": a.reason.strip()}
+        if a.basis.strip():
+            pause["basis"] = a.basis.strip()
+        target["pause"] = pause
+        if not expand.paused(target, queue=a.queue):
+            _emit({"error": "暫停須有原因，整個佇列暫停另須依據"})
+            return 1
+    else:
+        target.pop("pause", None)
+        if not a.queue and not target:
+            del issues[a.issue]
+    expand.save_queue(a.state, queue)
+    _emit({**scope, "pause": target.get("pause")})
+    return 0
+
+
+def _cleanly_closed(row):
+    closed = (row or {}).get("closed")
+    return isinstance(closed, dict) and bool(closed) and not closed.get("residual")
+
+
+def _is_live(row):
+    return bool(row) and row.get("state") in LIVE_STATES and not _cleanly_closed(row)
+
+
 def expand_plan(state, gh=None, resources=None):
     import expand
     q = expand.load_queue(state)
-    if not any(e.get("status") == "queued" for e in q["issues"].values()):
+    if expand.paused(q, queue=True) or not any(e.get("status") == "queued" for e in q["issues"].values()):
         return {"ready": [], "deferred": [], "skipped": [], "capacity": None}, q
     import tomllib
     with open(q["options"]["config"], "rb") as f:
         cfg = tomllib.load(f)
     gh = gh or _default_gh(cfg)
     rows = StatusTable.load(state).rows
-    live = {n for n, r in rows.items() if r.get("state") in LIVE_STATES}
+    live = {n for n, r in rows.items() if _is_live(r)}
     cap = (resources or expand.capacity)(cfg, running=len(live), machine=q["options"].get("machine"))
-    held = {n: "in_progress" if r.get("state") in LIVE_STATES else "done" if r.get("state") == "完成" else "kept"
+    held = {n: "done" if r.get("state") == "完成" or _cleanly_closed(r)
+            else "in_progress" if r.get("state") in LIVE_STATES else "kept"
             for n, r in rows.items() if r.get("state") in LIVE_STATES + KEEP_STATES + ("完成",)}
     return expand.plan(q, live, lambda n: expand.relations(gh, cfg["forge"]["repo"], n), cap, held), q
 
@@ -676,6 +793,8 @@ def run_expand(a, run, launcher, ts, gh, resources):
         if p["skipped"]:
             expand.save_queue(a.state, q)
         o = q["options"]
+        assignments = (name for name, count in (p["capacity"] or {}).get("test_slots", {}).items()
+                       for _ in range(count))
         for n, slug, files in p["ready"]:
             argv = ["dispatch", "--config", o["config"], "--issue", str(n), "--slug", slug, "--ws", o["ws"], "--cwd", o["cwd"],
                     "--state", a.state]
@@ -683,7 +802,7 @@ def run_expand(a, run, launcher, ts, gh, resources):
                 if o.get(k) is not None:
                     argv += ["--" + k.replace("_", "-"), o[k]]
             try:
-                rc = main(argv, run=run, launcher=launcher, now=ts)
+                rc = main(argv, run=run, launcher=launcher, now=ts, test_host=next(assignments, None))
             except Exception as e:  # noqa: BLE001
                 _emit({"error": str(e)[:300], "blocked": n})
                 rc = 1
@@ -707,7 +826,12 @@ def run_decide(a, io=None):
                 raise ValueError("設定缺少 forge.repo 或 lead 帳號")
             io = lead_io.LeadIO(cfg["forge"]["repo"], lead)
         target, n = ("pr", a.pr) if a.pr is not None else ("issue", a.issue)
-        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by)
+        return_target = None
+        if target == "issue" and a.kind == "return":
+            import decisions
+            return_target = decisions.return_target(io.open_return_pr(n))
+        url = decide(io, target, n, a.kind, a.basis, a.text, by=a.by, acceptance=a.acceptance,
+                     return_target=return_target)
     except Exception as e:  # noqa: BLE001
         _emit({"error": f"decide 失敗：{str(e)[:300]}"})
         return 1
@@ -715,8 +839,21 @@ def run_decide(a, io=None):
     return 0
 
 
+def _waiting_for_final(state):
+    pid = state.get("waiting_pid")
+    if not state.get("waiting_for_pr") or type(pid) is not int or pid <= 0:
+        return False
+    try:
+        return Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[-1][:1] not in (b"Z", b"X")
+    except OSError:
+        return False
+
+
 def watch_all(a, run, now, git, forge, readers):
+    import expand
+    import round_restart
     import stuck
+    sessions = {}
     try:
         limits = stuck.limits(dict(stuck.parse_limit(x) for x in a.stuck_after))
         limits["approval"] = 120
@@ -728,48 +865,78 @@ def watch_all(a, run, now, git, forge, readers):
         table = StatusTable.load(a.state)
         original = {n: dict(row) for n, row in table.rows.items()}
         alerts = {}
-        for n, row in sorted(table.rows.items()):
-            if row.get("closed") or row["state"] == "完成":
-                continue
+        issues = expand.load_queue(a.state)["issues"]
+        active = {n: row for n, row in table.rows.items() if not row.get("closed")
+                  and row["state"] != "完成" and not expand.paused(issues.get(n, {}))}
+        if forge is None:
+            import watch_remote
+            reports = watch_remote.poll(a.state, active, readers, sessions,
+                                        lambda n: current_branch(_team_box(a, active[n]), n))
+        for n, row in sorted(active.items()):
             box = _team_box(a, row)
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
-            reader = forge if forge is not None else readers(row)
             def report(*args, **kwargs):
-                return reader(*args, **kwargs) or {}
-            refresh(n, run, a.machine, table, ts, forge=report if reader else None, box=box)
+                if forge is None:
+                    return reports.get(n)
+                return forge(*args, **kwargs) or {}
+            refresh(n, run, a.machine, table, ts, forge=report, box=box)
             if original[n]["state"] in ESCALATED_STATES and row["state"] in LIVE_STATES:
                 row.pop("probe", None)
                 row["handoff_url"] = None
+            elif box and _waiting_for_final(round_restart.read_state(box, n)):
+                row.pop("probe", None)
             elif row["state"] in LIVE_STATES:
                 obs = stuck.observe(n, run, a.machine, ws=a.ws, box=box, git=git)
                 table.check_stuck(n, obs, ts, limits)
-            if row["state"] not in KEEP_STATES:
+            if row["state"] not in NOTIFY_STATES:
                 row.pop("watch_alert", None)
                 continue
-            message = f"#{n} {row['state']}"
-            if row.get("handoff_url"):
-                message += " " + row["handoff_url"]
+            message = _notification(n, row)
             last = row.get("watch_alert", {})
-            if last.get("message") != message or ts - last["at"] >= 300:
-                alerts[n] = message
-                row["watch_alert"] = {"message": message, "at": ts}
+            if row["state"] in ESCALATED_STATES:
+                if not _new_watch_report(row, message):
+                    continue
+            elif last.get("message") == message and ts - last["at"] < 300:
+                continue
+            alerts[n] = message
+            row["watch_alert"] = {"message": message, "at": ts}
         current = StatusTable.load(a.state)
+        finished = False
         for n, row in table.rows.items():
             if current.rows.get(n) == original[n]:
                 current.rows[n] = row
                 if n in alerts:
                     print(alerts[n], flush=True)
+                    if row["state"] == "完成":
+                        finished = True
         current.save(a.state)
+        if finished and all(row["state"] == "完成" for row in current.rows.values()):
+            print("目前沒有進行中的派工", flush=True)
         if a.once:
             return 0
         time.sleep(30)
 
 
-def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None):
+def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resources=None, forge=None, decide_io=None,
+         test_host=None):
     ap = argparse.ArgumentParser(description="coordinator：派工、狀態表、轉述；不讀 issue 內文與 PR diff")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for action in ("brief", "resolve"):
+        parser = sub.add_parser(action)
+        parser.add_argument("--issue", type=int, required=True)
+        parser.add_argument("--state", default=".box/coord/state.json")
+    for action in ("pause", "resume", "pauses"):
+        parser = sub.add_parser(action)
+        parser.add_argument("--state", required=True)
+        if action != "pauses":
+            scope = parser.add_mutually_exclusive_group(required=True)
+            scope.add_argument("--issue", type=int)
+            scope.add_argument("--queue", action="store_true")
+        if action == "pause":
+            parser.add_argument("--reason", default="")
+            parser.add_argument("--basis", default="")
     d = sub.add_parser("dispatch", help="開 i<n> tab 並啟動 lead")
     d.add_argument("--config", required=True)
     one = d.add_mutually_exclusive_group(required=True)
@@ -834,12 +1001,21 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     tgt.add_argument("--pr", type=int)
     dc.add_argument("--kind", required=True, help="決定類型（decisions.KINDS）")
     dc.add_argument("--basis", required=True, help="依據（規則、issue、contract 位置）")
+    dc.add_argument("--acceptance", default="", help="驗收條件（未填時標示不變）")
     dc.add_argument("--by", choices=("coordinator", "owner"), default="coordinator",
                     help="實際決定者；預設 coordinator，使用者在對話中親自決定的才給 owner")
     dc.add_argument("text", help="決定")
     import dashboard
     dashboard.add_args(sub.add_parser("dashboard", help="長時間運行的只讀看板：定期刷新、狀態變化主動通知、效能指標（#324）"))
     a = ap.parse_args(argv)
+    if a.cmd in ("brief", "resolve"):
+        import escalation_digest
+        try:
+            row = StatusTable.load(a.state).rows.get(a.issue, {})
+            return escalation_digest.execute(a, row, forge, decide_io, run, decide)
+        except Exception as exc:  # noqa: BLE001
+            _emit({"coordinator": str(exc)[:300]})
+            return 1
     if a.cmd == "dashboard":
         return dashboard.main(a, run=run, now=now, git=git, forge=forge)
     if a.cmd == "decide":
@@ -855,13 +1031,22 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": str(e)[:300]})
             return 1
         return 0
+    if a.cmd in ("pause", "resume", "pauses"):
+        if not Path(a.state).parent.is_dir():
+            _emit({"error": "找不到狀態檔所在目錄"})
+            return 1
+        if a.cmd == "pauses":
+            return run_pause(a)
+        with queue_lock(a.state):
+            return run_pause(a)
     if a.cmd == "dispatch" and a.issue is not None and not a.slug:
         ap.error("--issue 需要 --slug")
     if a.cmd == "dispatch" and a.issues and (a.no_behavior or a.skip_issue_lint is not None):
         ap.error("--no-behavior、--skip-issue-lint 只適用單一 --issue（各 issue 不同，批次不轉傳）")
     ts = now if now is not None else time.time()
     if a.cmd == "expand" or (a.cmd == "dispatch" and a.issues):
-        return run_expand(a, run, launcher, ts, gh, resources)
+        with queue_lock(a.state):
+            return run_expand(a, run, launcher, ts, gh, resources)
     if a.cmd == "report":
         _emit({"error": "report 已移除（#371）：lead 不回傳 coordinator，狀態以 forge 為準；請用 status --refresh "
                         "（從 forge 讀交接留言與狀態標籤，done 時整組關閉）"})
@@ -870,7 +1055,22 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     if a.cmd == "watch" and a.all:
         if not a.stuck:
             ap.error("watch --all 需要 --stuck")
-        return watch_all(a, run or _herdr_run, now, git, forge, readers)
+        import fcntl
+        a.state = str(Path(a.state).resolve())
+        with open(a.state + ".watch.lock", "a+", encoding="ascii") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.seek(0)
+                print(f"監看已在執行，PID {lock.read().strip()}")
+                return 1
+            lock.truncate(0)
+            print(os.getpid(), file=lock, flush=True)
+            return watch_all(a, run or _herdr_run, now, git, forge, readers)
+    if a.cmd == "watch":
+        import expand
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
     t = StatusTable.load(a.state)
     if forge is None and (a.cmd == "watch" or (a.cmd == "status" and a.refresh)):
         warn_missing_config({n: r for n, r in t.rows.items() if a.cmd != "watch" or n == a.issue}, getattr(a, "config", None))
@@ -916,6 +1116,21 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         if a.machine:
             _emit({"error": MACHINE_UNSUPPORTED})
             return 1
+        if test_host is None:
+            import expand
+            try:
+                if expand.test_hosts(cfg):
+                    running = sum(_is_live(row) for row in t.rows.values())
+                    cap = (resources or expand.capacity)(cfg, running=running, machine=a.machine)
+                    slots = cap["test_slots"]
+                    test_host = next((name for name, count in slots.items() if count > 0), None)
+                    if not cap["slots"] or test_host is None:
+                        reason = "capacity" if test_host else "capacity:" + ",".join(slots)
+                        _emit({"blocked": a.issue, "reason": reason})
+                        return 1
+            except Exception:  # noqa: BLE001
+                _emit({"blocked": a.issue, "error": "無法計算名額，請檢查資源設定與取樣"})
+                return 1
         if launcher is None:
             import lead
             use_check.warn_space_fallback(pre)
@@ -923,6 +1138,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         _warn_state_in_worktree(a.state)
         cmd = lead_run_command(a.config, a.issue, a.slug, a.ws, a.cwd, a.base,
                                a.branch_type, a.no_behavior, skip_issue_lint=a.skip_issue_lint)
+        if test_host:
+            cmd += " --test-host=" + shlex.quote(test_host)
         try:
             workspace = pre.get("herdr_workspace_id", a.workspace)
             code = herdr_space.code_for(a.ws)
@@ -935,7 +1152,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                     _emit({"blocked": a.issue, "error": str(exc)})
                     return name_conflicts.EXIT
             name = launcher(a.issue, a.config, workspace, a.ws, gh_user, cmd=cmd, box=_team_box(a),
-                            coordinator=coord)
+                            coordinator=coord, **({"test_host": test_host} if test_host else {}))
         except Exception as e:  # noqa: BLE001
             reason, hint = classify_failure(str(e))
             try:
@@ -956,21 +1173,30 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
                 print(m)
             return BLOCKED_EXIT
         t.dispatched(a.issue, ts, config=a.config, box=_team_box(a))
+        t.rows[a.issue]["lead_command"] = cmd
+        if test_host:
+            t.rows[a.issue]["test_host"] = test_host
+        else:
+            t.rows[a.issue].pop("test_host", None)
         t.save(a.state)
         _emit({"dispatched": a.issue, "agent": name})
         return 0
 
     if a.cmd == "sweep":
         run = run or _herdr_run
-        extra = [int(x) for x in a.done.split(",") if x.strip().isdigit()]
+        extra = list(dict.fromkeys(int(x) for x in a.done.split(",") if x.strip().isdigit()))
+        done_set = set(extra)
         found = sweep(t, run, a.machine, extra, _team_box(a))
         _emit({"orphans": found})
         if a.close:
-            for o in found:
-                n = o["issue"]
+            targets = [o["issue"] for o in found]
+            seen = set(targets)
+            targets.extend(n for n in extra if n not in seen and n in t.rows
+                           and (t.rows[n].get("state") != "完成" or not _cleanly_closed(t.rows[n])))
+            for n in targets:
                 res = close_verified(n, run, a.machine, _team_box(a, t.rows.get(n)))
                 if n in t.rows:
-                    t.on_closed(n, ts, res["closed"], res["residual"])
+                    t.on_closed(n, ts, res["closed"], res["residual"], done=n in done_set)
                 print(close_summary(n, res))
             t.save(a.state)
         return 0
@@ -983,6 +1209,8 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             _emit({"error": "無法辨識工作區，請指定 --ws 或 --box"})
             return 1
         rc, out = watch(a.issue, run, a.machine, a.timeout_ms, box)
+        if expand.paused(expand.load_queue(a.state)["issues"].get(a.issue, {})):
+            return 0
         try:
             status = json.loads(out)["result"]["agent"]["agent_status"] if rc == 0 else None
         except (ValueError, KeyError, TypeError):
@@ -992,6 +1220,11 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
         else:
             t.on_agent_status(a.issue, status, ts)
         notes = _flush_notifications(t)
+        row = t.rows.get(a.issue)
+        if row and row["state"] in ESCALATED_STATES:
+            message = _notification(a.issue, row)
+            if message in notes and not _new_watch_report(row, message):
+                notes.remove(message)
         t.save(a.state)
         _emit({"issue": a.issue, "agent_status": status})
         for m in notes:
@@ -1014,7 +1247,7 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
             if unresolved_team(n, run, a.machine, box):
                 _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
                 return 1
-            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box)
+            refresh(n, run, a.machine, t, ts, forge=forge_for(n), box=box, show_pending=True)
         for n in sorted(t.rows):
             res = close_and_record(n, run, a.machine, t, ts, _team_box(a, t.rows[n]))
             if res is not None:
@@ -1030,6 +1263,13 @@ def main(argv=None, run=None, launcher=None, now=None, git=None, gh=None, resour
     notes = _flush_notifications(t)
     t.save(a.state)
     print(t.render(), end="")
+    boxes = {_team_box(a, row) for row in t.rows.values()} or {_team_box(a)}
+    for box in sorted(filter(None, boxes)):
+        pending = sorted((Path(box) / "outbox").glob("*/*.json"), key=lambda p: p.name)
+        if pending:
+            oldest = pending[0].stem.split("-")[0]
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(oldest) / 1e9)) if oldest.isdigit() else "未知"
+            print(f"outbox：{len(pending)} 筆，最早建立於 {stamp}")
     for m in notes:
         print(m)
     return 0

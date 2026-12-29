@@ -17,6 +17,7 @@ import push_branch  # noqa: E402
 
 PR_URL = re.compile(r"https://\S+/pull/\d+")
 TITLE_MAX = 256
+BRANCH_LABELS = {"feat": "enhancement", "fix": "bug", "docs": "documentation"}
 
 
 class Refused(Exception):
@@ -114,8 +115,16 @@ def open_pr(argv, run, environ):
     if found:
         return {"status": "exists", "repo": repo, "base": base, "head": branch, "url": found[0].get("url"),
                 "reason": "這個分支已有開啟中的 PR，不重開；描述檔沒有送出"}, 0
+    kind, suffix = branch.split("/", 1)
+    label = BRANCH_LABELS.get(kind)
+    if not label:
+        issue = suffix.split("-", 1)[0]
+        data = json.loads(_gh(run, env, "issue", "view", issue, "-R", repo, "--json", "labels"))
+        label = next((item["name"] for item in data.get("labels", []) if item.get("name")), None)
+        if not label:
+            raise Refused(f"分支類型 {kind} 無對應標籤，issue #{issue} 也沒有標籤，不開 PR")
     out = _gh(run, env, "pr", "create", "-R", repo, "--base", base, "--head", branch, "--title", title,
-              "--body-file", a.body_file)
+              "--body-file", a.body_file, "--label", label)
     urls = PR_URL.findall(out)
     if not urls:
         raise Failed(f"gh pr create 沒有回傳 PR 網址：{out.strip()[:300]}")

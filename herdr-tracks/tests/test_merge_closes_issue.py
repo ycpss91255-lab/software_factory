@@ -6,13 +6,16 @@ import lead_io  # noqa: E402
 from test_merge_binding import BIND, io_for, view  # noqa: E402
 
 
+STATE_VIEW = ["gh", "issue", "view", "7", "-R", "org/repo", "--json", "state"]
+
+
 def state(s):
     return 0, json.dumps({"state": s})
 
 
 def merged_with_issue(*states, close_rc=0):
     io, r = io_for([view(), view(state="MERGED")])
-    r.rules.insert(0, {"prefix": ["gh", "issue", "view", "7"], "rc": 0, "out": "", "seq": list(states)})
+    r.rules.insert(0, {"prefix": STATE_VIEW, "rc": 0, "out": "", "seq": list(states)})
     r.rules.insert(0, {"prefix": ["gh", "issue", "close", "7"], "rc": close_rc, "out": "", "seq": None})
     return io, r
 
@@ -43,7 +46,7 @@ class CloseLinkedIssueTest(unittest.TestCase):
 
     def test_a_pr_found_already_merged_still_confirms_the_issue(self):
         io, r = io_for([view(state="MERGED")])
-        r.rules.insert(0, {"prefix": ["gh", "issue", "view", "7"], "rc": 0, "out": "", "seq": [state("OPEN"), state("CLOSED")]})
+        r.rules.insert(0, {"prefix": STATE_VIEW, "rc": 0, "out": "", "seq": [state("OPEN"), state("CLOSED")]})
         self.assertEqual(io.merge(7, BIND)["pr"], 12)
         self.assertEqual(len(calls(r, "gh", "issue", "close", "7")), 1)
 

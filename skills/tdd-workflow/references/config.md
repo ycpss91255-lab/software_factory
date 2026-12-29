@@ -2,6 +2,42 @@
 
 範例：`config.example.toml`。設定檔只存名稱與路徑，不存任何 token，可放進 git。
 
+### 排除放在 test 或 tests 下的執行程式與文件（#885）
+
+由使用者在目標 repo 外的工作區設定檔加入下列內容。已有 `[test]` 時只加入鍵，保留原本的 `command`。
+
+```toml
+[test]
+not_tests = ["script/test/", "doc/test/"]
+```
+
+每項都從 repo 根目錄起算，區分大小寫，以 `/` 結尾，不能含空路徑段、`.`、`..`、反斜線或萬用字元。使用前檢查會列出有效的 `not_tests`，格式錯誤時以結束碼 6 擋下。省略此鍵沿用原判定。
+
+宣告涵蓋子目錄。檔名符合 `test_*`、`*_test.*` 或 `*.bats` 的檔案仍受保護，例如 `script/test/drivers/test_name_backtick.sh`。不能單獨豁免檔案。
+
+- **宣告後新增的 PR** 由寫測試的 tester 在紅燈提交測試，builder 在綠燈修改 `script/test/test.sh` 或同步 `doc/test/unit.md`。目標分支刪改清單的其他段落時，`merge_base.py` 可直接合併。若同一段落發生文字衝突，會回報 `conflicts`，由 builder 解決。
+- **宣告前已修改清單的 PR** 若紅燈提交已包含 `doc/test/unit.md`，新增宣告不會解除鎖定。合併因清單刪改遭拒時，仍由寫測試的 tester 以 `premise` 提交同步清單，再由 builder 重試合併。
+
+`refactor_check.py` 回傳 0 表示通過，1 表示重構修改了測試檔。若 `HERDR_TRACKS_CONFIG` 指向不存在或無法讀取的設定檔，會在標準錯誤輸出說明原因並回傳 2。請確認路徑與讀取權限後重跑。
+
+只列出已核對的最小目錄。若混有檔名不符合上述規則的測試，builder 也能修改它們。請先分開存放，避免用符號連結或改名搬移測試。
+
+### Go 測試包裝指令（#946）
+
+目標 repo 使用 Go、但執行環境未安裝 `go` 或需經工作區腳本執行單一 Go 測試時，可在工作區設定檔的 `[test]` 區塊指定 `go_command`（可為指令前綴或絕對路徑腳本）：
+
+```toml
+[test]
+go_command = ["just", "test", "go-path"]
+# 或：
+# go_command = ["bash", "<workdir>/.track/go_test.sh"]
+```
+
+- **來源與參數**：`go_command` 僅由設定檔載入，不接受紅燈訊息直接指定包裝腳本；紅燈訊息仍寫 `go test ...`（Go module 不在根目錄時可以 `cd <repo 內相對目錄> &&` 開頭）。重跑時將 `go test` 之後的參數原樣附加於 `go_command` 後方，目前目錄為受測 worktree／重跑快照根目錄或 `cd` 指定的子目錄。
+- **允許範圍**：僅允許 repo 內相對套件路徑（`.`、`./...`）與 `-run`、`-count`、`-v`、`-timeout`、`-race`、`-tags`（支援等號寫法）；`-exec`、`-toolexec`、`-o`、環境變數前綴與 repo 外套件路徑一律拒絕。政策只對 `test_writer`、`builder`、`tester` 放行合法的 `go test` 與設定檔指定的 `go_command`。
+- **輸出與重跑**：包裝指令須原樣保留 `go test` 的結束碼與輸出（`--- FAIL: TestX`、`--- FAIL: TestX/子案例`、`*_test.go:行:欄: undefined: 名稱` 搭配 `[build failed]`）。未設定 `go_command` 時直接執行 `go test`；環境找不到 `go` 且未設定 `go_command` 時，重跑不通過並回報缺少執行檔。
+- **與其他語言隔離**：`go_command` 與 `[test] command` 各自獨立；只設 `go_command` 不影響 Python 與 Bats 重播，同時設定 `[test] command` 時 Go 重播仍使用 `go` 或 `go_command`。
+
 ```toml
 [roles]                 # 誰負責什麼：claude / codex / agy
 coding    = "codex"     # 實作
@@ -40,8 +76,8 @@ test_writer = "..."     # 必填（#428）：寫測試的 tester（#414）；與
 acceptance     = "..."  # 必填（#432）：驗收 tester（#414）；與 builder 不同帳號；沒設定時 use 預檢擋下
 final_reviewer = "..."  # 必填（#432）：最後把關（#414）；與 builder、lead 不同帳號；沒設定時 lead_run 拒絕執行（含 --dry-run）
 # tester     = "..."    # 可選：獨立測試；必須與 builder 不同帳號
-# reviewer   = "..."    # 可選：PR review；未設定時回退到 supervisor
-# researcher = "..."    # 可選：研究留言；未設定時回退到 supervisor
+# reviewer   = "..."    # 可選：PR review；未設定時回退到舊欄位 supervisor
+# researcher = "..."    # 可選：研究留言；未設定時回退到舊欄位 supervisor
 
 [forge.min_permission]  # 可省略；各角色對 repo 的最低權限（NONE<READ<TRIAGE<WRITE<MAINTAIN<ADMIN）
 # admin      = "MAINTAIN" # 預設
@@ -151,6 +187,12 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 
 一個 workflow 一個 issue、一個 worktree、一條 feature branch；佈局與用法見 `worktree.md`。`[workspace]` 只負責「預檢要不要檢查、檢查哪個 ws」；workflow 的 `ws`、`wtAdd`、`wtPrune` 由啟動時的 args 帶入（`wtDir` 固定為 `worktree`）。
 
+## 合併前的基底檢查（#835）
+
+`[merge]` 的 `queue_runs_tests` 預設為 `false`，只接受 TOML 布林值。填入字串或數字會阻止合併。即使目標分支有 merge queue，預設仍會比較 PR head 與目標分支。落後時須先同步並重新驗收，無法取得有效比較結果時也會停止合併。
+
+只有確認佇列會對合併結果執行完整測試，且測試失敗會阻止合併，才可設為 `true`。此時目標分支有佇列就略過比較，沒有佇列仍會比較。程式信任這項宣告，不查核工作流程。若測試停用或只驗證 PR head，請將設定改回 `false`，避免未驗證的合併結果進入目標分支。
+
 ## forge 帳號
 
 - 無 CI 時，`[forge] full_suite_command` 應涵蓋 repo 的全部測試。腳本從 `--config` 讀取設定，省略時使用 `HERDR_TRACKS_CONFIG`。預設測試目錄為 `tests`，其他佈局請指定完整指令。腳本在工作樹根目錄拆分引數後直接執行，不經 shell。多個測試目錄可由 repo 提供一支腳本彙總，任一失敗就回傳非零。測試數取自 stderr 最後一筆符合 `Ran N tests in …` 的摘要，沒有摘要時取 stdout 最後一筆獨立的 `tests=N`。只有退出碼為零且測試數為正才會寫入成功。
@@ -158,7 +200,7 @@ Dockerfile 的 devel stage 與 glibc 基底由 `tests/test_sf_devel_dockerfile.p
 - **每個角色都能指定帳號**：`admin`、`lead`、`supervisor`（lead 的舊別名）、`builder`、`tester`、`reviewer`、`researcher`。只設 `supervisor`、沒設 `lead` 時，lead 沿用該帳號；`lead` 不回退到其他角色。未設定時，`reviewer`、`researcher` 回退到 `supervisor` 的帳號；`admin`、`lead`、`builder` 不回退；`tester` 沒設就不啟用。
 - **立場相對的角色必須用不同帳號**（例如 test 對 build、review 對 build、批准者不能是被批准者）。預設相對組：`builder≠tester`、`builder≠reviewer`、`builder≠supervisor`、`builder≠lead`、`lead≠reviewer`，以及新鏈路（#414）的 `builder≠test_writer`、`builder≠acceptance`、`builder≠final_reviewer`、`lead≠final_reviewer`（三個新帳號鍵不回退，皆必填：test_writer（#428）、acceptance 與 final_reviewer（#432）；寫測試的 tester 不論幾位共用 `test_writer`，code reviewer 沿用 `reviewer`），`[forge] separation = [[角色A, 角色B], …]` **只能加嚴**：自訂配對與預設合併，不能移除預設配對（空清單也一樣）；角色名稱不分大小寫，未知角色、自己配自己都是設定錯誤。帳號比對不分大小寫（GitHub 帳號不分大小寫）。回退與舊別名造成的相同也會被偵測（例如 supervisor 與 builder 同帳號，reviewer 回退過去；或只設 supervisor、沒設 lead 與 reviewer 時，lead 沿用、reviewer 回退成同一帳號，`lead≠reviewer` 違規，需另設 reviewer 或 lead）。tester 與 reviewer 都是檢查 builder 的一方、彼此不批准，不是相對角色，可以共用帳號。lead_run 啟動時執行同一檢查，違規即結束碼 1。預檢逐組輸出「帳號分離：A≠B」，違規為 ✗ 並說明哪兩個角色共用了哪個帳號。
 - **可 import 的介面**（供 workflow 使用）：`use/roles.py` 的 `resolve_accounts(cfg)` 回傳 `{角色: 帳號}`（含回退，未解析到的角色不在結果內）；`check_separation(cfg)` 回傳違規清單 `[(角色A, 角色B, 共用帳號)]`；`ACCOUNT_ROLES`、`DEFAULT_SEPARATION` 為常數。未知的帳號角色丟 `ValueError`。workflow 以 `GH_TOKEN=$(gh auth token --user <resolve_accounts 的帳號>)` 為各角色取 token。
-- agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <supervisor>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <supervisor>)`，由遠端自己的 gh 取得）。
+- agent 在 herdr pane 的帳號：啟動前在 pane 內 `export GH_TOKEN=$(gh auth token --user <角色帳號>)`（遠端為 PowerShell：`$env:GH_TOKEN=(gh auth token --user <角色帳號>)`，由遠端自己的 gh 取得）。
 - 目前只支援 GitHub。GitLab（`glab`）需抽象層、每角色以 `GITLAB_TOKEN`／`GITLAB_HOST` 在單一行程內指定、PR 改稱 MR、sub-issue 為 work item／epic（#91，尚未實作）。
 
 ## 給 workflow 的解析結果

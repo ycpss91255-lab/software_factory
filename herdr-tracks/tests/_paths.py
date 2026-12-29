@@ -15,6 +15,8 @@ if not os.environ.get("HERDR_TRACKS_TEST_LANG_CONFIG"):
         del os.environ[_k]
     _cfg_dir = tempfile.mkdtemp(prefix="ht-lang-")
     atexit.register(shutil.rmtree, _cfg_dir, True)
+    os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(_cfg_dir, ".claude")
+    os.environ["CODEX_HOME"] = os.path.join(_cfg_dir, ".codex")
     _cfg = os.path.join(_cfg_dir, "config.toml")
     with open(_cfg, "w", encoding="utf-8") as _f:
         _f.write('[init]\nlang = "en"\n')

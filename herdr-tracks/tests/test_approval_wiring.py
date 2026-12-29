@@ -160,9 +160,17 @@ class RunnerWiringTest(unittest.TestCase):
 
 
 class MainOutputTest(unittest.TestCase):
-    def test_waiting_json_has_approve_cmd(self):
-        src = open(os.path.join(HERE, "..", "use", "lead_run.py"), encoding="utf-8").read()
-        self.assertIn('"approve_cmd"', src)
+    def test_escalation_reports_builder_and_command(self):
+        from test_approve_in_process import ApprovalCase
+
+        case = ApprovalCase()
+        tmp = case.scenario({"builder": ["sudo ls"]})
+        rc, result = case.cli(tmp)
+        self.assertEqual((rc, result["status"]), (2, "blocked"))
+        self.assertEqual(case.screen.keys, [])
+        report = case.screen.comments[-1]
+        self.assertIn("i7-codex-builder", report)
+        self.assertIn("sudo ls", report)
 
 
 if __name__ == "__main__":

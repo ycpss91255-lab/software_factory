@@ -35,7 +35,7 @@ main session（coordinator）與 lead 一律在 `<name>_ws` 啟動（#620），s
 ## 範圍
 
 - 不寫入 `~/.claude/`（skill、`settings.json`、hook 都不動）；全域殘留只由預檢提示，由使用者移除。
-- 必要的 hook（`gh_explicit_account.py`）由 repo 的 `.claude/settings.json` 提供（#402），不要加進全域 `~/.claude/settings.json`；全域也有註冊時預檢只警告，由使用者自行移除。其他 hook 範本（`<clone>/herdr-tracks/hooks/`）不自動安裝，由使用者決定（見 tdd-workflow skill 的 `references/hooks.md`）。
+- init 的 `ws-harness` 會在 `<ws>/.claude/settings.json` 和 `<ws>/.codex/hooks.json` 註冊 `gh_explicit_account.py` 與 `no_edit_guard.py`。請勿在全域 `~/.claude/settings.json` 重複註冊。預檢發現帳號檢查重複時只會警告，請自行移除全域的重複項目。詳見 tdd-workflow 的 `references/hooks.md`。
 - 設定檔 `herdr-tracks.toml` 放在使用的專案內，只存帳號名稱，不存 token（見 tdd-workflow skill 的 `references/config.md`）。
 
 ## 安裝後確認

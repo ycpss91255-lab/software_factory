@@ -107,6 +107,33 @@ class CommandPromptTest(unittest.TestCase):
         ctx = {"worktree": self.wt, "box": self.box, "ws": self.ws, "agent": AGENT, "result_hash": HASH}
         return approvals.classify_prompt(policy.load(), role, {"type": "command", "command": cmd}, ctx, self.wt)
 
+    def test_separated_read_only_gh_commands_remain_approved(self):
+        gh = "GH_TOKEN=$(gh auth token --user tw) gh issue view 7"
+        for separator in (" && ", "\n"):
+            with self.subTest(separator=separator):
+                verdict, why, _, _ = self.prompt(f"{gh}{separator}{gh} --comments")
+                self.assertEqual(verdict, "approve", why)
+
+    def test_joined_gh_commands_without_account_say_to_split(self):
+        cmd = "gh issue view 7 gh issue view 7 --comments"
+        verdict, why, _, _ = self.prompt(cmd)
+        self.assertEqual(verdict, "reject", why)
+        self.assertIn("請拆成單一指令", why)
+
+    def test_gh_commands_joined_by_a_space_are_rejected_with_split_instructions(self):
+        gh = "GH_TOKEN=$(gh auth token --user tw) gh issue view 7"
+        self.assertEqual(self.prompt(gh)[0], "approve")
+        verdict, why, _, _ = self.prompt(f"{gh} --comments {gh}")
+        self.assertEqual(verdict, "reject", why)
+        self.assertIn("請拆成單一指令", why)
+
+    def test_other_rejected_multiple_command_prompts_say_to_split_them(self):
+        for cmd in ("ls src && rm src/impl.py", "ls src\nrm src/impl.py"):
+            with self.subTest(cmd=cmd):
+                verdict, why, _, _ = self.prompt(cmd)
+                self.assertEqual(verdict, "reject", why)
+                self.assertIn("請拆成單一指令", why)
+
     def test_codex_test_writer_command_prompts_writing_implementation_files_are_rejected(self):
         for cmd in ("rm src/impl.py", "mv tests/test_a.py src/impl.py", "mv src/impl.py tests/test_b.py",
                     "cp tests/test_a.py src/impl.py", "touch src/new.py"):

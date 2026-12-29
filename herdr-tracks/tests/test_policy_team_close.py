@@ -16,7 +16,7 @@ CLOSE_BYPASS = ['herdr "tab" close i243', "herdr 'pane' close w4:pA", "herdr   t
                 "env A=1 herdr pane close w4:pA", "bash -c 'herdr pane close w4:pA'", "git status; herdr tab close i243",
                 "cd /w/demo_ws/worktree/243/x && herdr tab close i243"]
 STILL_OK = ["herdr tab list", "herdr pane list", "herdr agent list", "herdr agent read i243-claude-builder",
-            "herdr pane read w4:pA", "herdr agent prompt i243-claude-lead 'next'", "herdr tab rename w4:tH i243"]
+            "herdr pane read w4:pA", "herdr agent prompt i243-claude-lead 'next https://github.com/org/repo/issues/243'", "herdr tab rename w4:tH i243"]
 
 
 def check(cmd, role):

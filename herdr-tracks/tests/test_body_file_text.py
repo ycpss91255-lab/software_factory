@@ -14,12 +14,20 @@ TOK = "GH_TOKEN=$(gh auth token --user a) "
 
 
 class SubmitMessageCommentFileTest(unittest.TestCase):
-    def test_names_round_comment_file_and_body_file(self):
+    def test_names_round_comment_and_result_files(self):
         msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", RESULT)
         self.assertIn(COMMENT, msg)
-        self.assertIn(f"--body-file {COMMENT}", msg)
-        self.assertIn("--body／-b", msg)
         self.assertIn(RESULT, msg)
+
+    def test_comment_file_is_not_paired_with_a_send_flag(self):
+        remote = "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.result.json"
+        cases = {"local": (RESULT, COMMENT),
+                 "remote": (remote, "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.comment.md")}
+        for name, (result, comment) in cases.items():
+            with self.subTest(ref=name):
+                msg = hd.submit_message("/ws/.box/a.task.md", "/ws/.box/a.schema.json", result)
+                self.assertIn(comment, msg)
+                self.assertNotIn(f"--body-file {comment}", msg)
 
     def test_remote_result_ref_keeps_same_base(self):
         ref = "C:/Users/<user>/ws/.box/i9-codex-builder.0123456789abcdef.result.json"
@@ -49,11 +57,11 @@ class LeadRunTaskTextTest(unittest.TestCase):
                 self.assertIn("--body-file", t)
                 self.assertIn("不得用 --body／-b", t)
 
-    def test_review_steps_post_with_body_file(self):
+    def test_review_steps_write_comment_file(self):
         for axis in ("spec", "standards"):
             with self.subTest(axis=axis):
-                self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.review_task(axis, 12))
-        self.assertIn("gh pr review --comment --body-file <留言檔>", self.r.final_task(2, [], {}))
+                self.assertIn("留言檔", self.r.review_task(axis, 12))
+        self.assertIn("留言檔", self.r.final_task(2, [], {}))
         self.assertNotRegex(self.r.final_task(2, [], {}), r"gh pr review --comment 送出")
 
 

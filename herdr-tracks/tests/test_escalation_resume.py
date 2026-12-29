@@ -15,7 +15,8 @@ import lead_run  # noqa: E402
 from fake_herdr import FakeHerdr  # noqa: E402
 from test_lead_run import GOOD_BUILD, GOOD_ISSUE, RESOLVED, SNAP, finding  # noqa: E402
 
-BLOCKED = dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋 docker compose"])
+BLOCKED = dict(GOOD_BUILD, status="blocked_real", pr="", blockers=["政策未涵蓋 docker compose"],
+               needs_decision="rule")
 ESCALATION = ("決策請求（2026-01-01）\n\n問題：builder 無法完成：政策未涵蓋 docker compose\n\n"
               "```json\n" + json.dumps({"phase": "report", "role": "supervisor", "issue": 7, "pr": None, "head_sha": "",
                                         "status": "blocked", "decisions": [], "blockers": ["builder 無法完成：政策未涵蓋 docker compose"],
@@ -49,6 +50,7 @@ class DriveHarness:
         code = None
         with mock.patch.object(sys, "argv", ["herdr_drive.py", *argv[3:]]), \
                 mock.patch.object(hd, "ensure_agent"), \
+                mock.patch.object(hd, "screen", return_value=""), \
                 mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
                 mock.patch.object(hd, "agent_status", return_value="idle"), \
                 mock.patch.object(hd, "box_in_worktree", return_value=False), \
@@ -126,7 +128,9 @@ class ResumeAfterDecisionTest(unittest.TestCase):
         self.drive.results["i7-codex-builder"] = BLOCKED
         for name, axis in (("i7-claude-review-spec", "spec"), ("i7-claude-review-standards", "standards"),
                            ("i7-claude-tester", "tester")):
-            self.drive.results[name] = finding(axis)
+            result = finding(axis)
+            result["checks"] = [dict(check, needs_decision="none") for check in result["checks"]]
+            self.drive.results[name] = result
 
     def builds(self):
         return [n for n in self.drive.prompts if n.endswith("-builder")]
@@ -153,7 +157,7 @@ class ResumeAfterDecisionTest(unittest.TestCase):
 
     def test_rerun_with_trusted_decision_redispatches_builder_with_decision(self):
         io = self.blocked_once([{"author": "lead-acct", "body": decision("允許改用 docker run", "owner-1a2b3c")}])
-        self.drive.results["i7-codex-builder"] = GOOD_BUILD
+        self.drive.results["i7-codex-builder"] = dict(GOOD_BUILD, needs_decision="none")
         r, res = self.run_lead(io)
         self.assertEqual(self.builds(), ["i7-codex-builder", "i7-codex-builder"], "有新決策仍重用舊 blocked 結果")
         self.assertNotIn("blocker", res)
@@ -300,7 +304,8 @@ class CommentRecordsTest(unittest.TestCase):
         run.on("gh", "issue", "view", out=json.dumps([{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}]))
         io_, _ = mk(run)
         self.assertEqual(io_.issue_comment_records(7), [{"author": "lead-acct", "body": "a"}, {"author": "bld", "body": "b"}])
-        self.assertIn(".author.login", " ".join(run.cmds()[-1]))
+        cmd = run.cmds()[-1]
+        self.assertIn("comments", cmd[cmd.index("--json") + 1].split(","))
         self.assertIsInstance(io_, lead_io.LeadIO)
 
 
@@ -355,6 +360,9 @@ class RecordDecisionTest(unittest.TestCase):
     def test_apply_decision_reports_errors(self):
         class Ok:
             gh_user = "lead-acct"
+
+            def issue_url(self, issue):
+                return f"https://example.test/issues/{issue}"
 
             def issue_comment_records(self, issue):
                 return []

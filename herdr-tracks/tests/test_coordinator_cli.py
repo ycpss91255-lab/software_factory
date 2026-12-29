@@ -69,7 +69,7 @@ class DispatchTest(Env):
 
         home = _paths.tmpdir()
         ws = os.path.join(home, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, home=home)
         with patch.dict(os.environ, HOME=home):
             rc, out = cli(["dispatch", "--config", self.cfg, "--issue", "7", "--slug", "demo",
                            "--ws", "~/p_ws", "--cwd", self.tmp, "--state", self.state], launcher=launcher, now=1)

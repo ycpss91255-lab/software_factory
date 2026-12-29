@@ -358,6 +358,50 @@ class MinRowsTest(Base):
 
 
 class IdempotentTest(Base):
+    def assert_reused(self, role, pane):
+        result = self.ens(role)
+        self.assertFalse(result["created"])
+        self.assertEqual(result["pane_id"], pane)
+        self.assertNotIn("未建立", "".join(result["warnings"]))
+
+    def test_narrow_tab_reuses_lead_and_builder(self):
+        self.fh = FakeHerdr(width=200, height=54)
+        panes = self.team(("builder",))
+        self.fh.w = 120
+        for role in ("lead", "builder"):
+            with self.subTest(role=role):
+                self.assert_reused(role, panes[role])
+
+    def test_narrow_tab_reuses_reviewer(self):
+        panes = self.team()
+        self.fh.w = 120
+        self.assert_reused("reviewer-spec", panes["reviewer-spec"])
+
+    def test_narrow_tab_reuses_builder_after_table_loss(self):
+        panes = self.team(("builder",))
+        self.fh.add_agent("i7-codex-builder", panes["builder"])
+        os.remove(tl.table_path(self.box, 7))
+        self.fh.w = 120
+        self.assert_reused("builder", panes["builder"])
+
+    def test_short_tab_reuses_reviewer_over_capacity(self):
+        panes = self.team()
+        self.fh.h = 32
+        self.assert_reused("reviewer-standards", panes["reviewer-standards"])
+
+    def test_narrow_tab_distinguishes_unadjustable_from_not_created(self):
+        self.fh = FakeHerdr(width=200, height=54)
+        panes = self.team(("builder",))
+        self.fh.w = 120
+        with self.assertRaises(tl.TeamLayoutError) as cm:
+            self.ens("tester")
+        self.assertIn("未建立", str(cm.exception))
+        result = self.ens("lead")
+        self.assertEqual(result["pane_id"], panes["lead"])
+        message = "".join(result["warnings"])
+        self.assertIn("既有位置無法調整", message)
+        self.assertNotIn("未建立", message)
+
     def test_same_role_twice_returns_same_pane_no_extra_split(self):
         self.ens("lead")
         a = self.ens("builder")
@@ -602,6 +646,59 @@ class CliTest(Base):
         self.assertTrue(out["created"])
         rc, out = self.run_cli("ensure", "--tab", "i7", "--role", "builder", "--box", self.box, "--ratio", "0.4")
         self.assertEqual(rc, 0)
+
+    def test_ensure_ratio_controls_first_split_with_minimum_width(self):
+        for n, ratio in enumerate(("0.3", "0.2", "0.8", "0", "1"), start=7):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=240, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                rc, lead = self.run_cli(*args, "lead")
+                self.assertEqual(rc, 0, lead)
+                rc, builder = self.run_cli(*args, "builder", "--ratio", ratio)
+                if ratio in ("0", "1"):
+                    self.assertEqual(rc, 1)
+                    self.assertIn("ratio", builder["error"])
+                    self.assertEqual(len(self.fh.rects(self.tid(tab))[0]), 1)
+                    continue
+                self.assertEqual(rc, 0, builder)
+                rects = self.fh.rects(self.tid(tab))[0]
+                widths = tuple(rects[p["pane_id"]]["width"] for p in (lead, builder))
+                self.assertGreaterEqual(min(widths), 62)
+                if ratio == "0.3":
+                    self.assertEqual(widths, (72, 168))
+
+    def test_ensure_ratio_survives_later_ensure_calls(self):
+        for n, ratio, expected in ((7, "0.3", (72, 168)), (8, "0.7", (168, 72))):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=240, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                panes = {}
+                for role, extra in (("lead", ()), ("builder", ("--ratio", ratio)), ("tester", ()),
+                                    ("reviewer-spec", ("--ratio", "0.4"))):
+                    rc, out = self.run_cli(*args, role, *extra)
+                    self.assertEqual(rc, 0, out)
+                    panes[role] = out["pane_id"]
+                rects = self.fh.rects(self.tid(tab))[0]
+                left = (rects[panes["lead"]]["width"], rects[panes["reviewer-spec"]]["width"])
+                right = (rects[panes["builder"]]["width"], rects[panes["tester"]]["width"])
+                self.assertEqual((left, right), ((expected[0],) * 2, (expected[1],) * 2))
+
+    def test_ensure_ratio_allows_exactly_minimum_column_width(self):
+        for n, ratio, expected in ((7, "0.25", (62, 186)), (8, "0.75", (186, 62)), (9, "0.2", (124, 124))):
+            with self.subTest(ratio=ratio):
+                self.fh = FakeHerdr(width=248, height=64)
+                tab = f"i{n}"
+                args = ("ensure", "--tab", tab, "--box", self.box, "--role")
+                panes = {}
+                for role, extra in (("lead", ()), ("builder", ("--ratio", ratio)), ("tester", ())):
+                    rc, out = self.run_cli(*args, role, *extra)
+                    self.assertEqual(rc, 0, out)
+                    panes[role] = out["pane_id"]
+                rects = self.fh.rects(self.tid(tab))[0]
+                widths = tuple(rects[panes[role]]["width"] for role in ("lead", "builder", "tester"))
+                self.assertEqual(widths, (expected[0], expected[1], expected[1]))
 
     def test_ensure_cli_non_issue_tab_exit_1(self):
         rc, out = self.run_cli("ensure", "--tab", "seggpt", "--role", "builder", "--box", self.box)

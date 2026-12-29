@@ -58,7 +58,10 @@ class CleanupCommentRedactTest(unittest.TestCase):
         self.assertIn("資料夾信任記錄 worktree/7/demo：失敗", body)
 
     def test_clean_comment_is_posted_unchanged(self):
-        text = "workflow 完成後的清理結果\n- 已清理 worktree/7/demo"
+        result = {"results": [{"kind": "worktree", "status": "done", "output": "已刪除：worktree/7/demo"}],
+                  "skipped": []}
+        body = cleanup.render_comment(7, 12, "a" * 40, result, self.d.name)
+        text = body.replace("```json", "依據：https://github.com/o/r/issues/7\n\n```json", 1)
         self.assertEqual(self.run_cleanup(text, rc=0), [text])
 
 

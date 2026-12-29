@@ -21,10 +21,12 @@ import glob
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 
 ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer")
+GO_TEST_ROLES = frozenset({"test_writer", "builder", "tester"})
 TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
@@ -32,7 +34,21 @@ DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
 POLICY_HINT = ("不要請人手動核准單一指令：改用政策允許的寫法，或在回報中指出政策檔"
                "（預設 herdr-tracks/policy.default.toml，或設定檔 [policy] file）要補哪一條規則")
 _TOKEN_SUBST = re.compile(r"\$\(\s*gh\s+auth\s+token\s+--user\s+[\w.@-]+\s*\)")
-_ASSIGN = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)+")
+_ASSIGN = re.compile(
+    r"""([A-Za-z_][A-Za-z_0-9]*)=(?:<tok>|'[^']*'|"\$[A-Za-z_][A-Za-z_0-9]*"|"""
+    r""""[^"$\x60\\]*"|[^\s'"$\x60\\<>~*?{}\[\]()]*)(?:[ \t]+|$)"""
+)
+
+
+def _assignments(seg):
+    names = []
+    pos = 0
+    while match := _ASSIGN.match(seg, pos):
+        names.append(match[1])
+        pos = match.end()
+    return names, seg[pos:]
+
+
 _GH_RESOURCE = re.compile(r"^gh\s+(?:api|pr|issue|repo|release|run|workflow|label|gist|project|ruleset|search|"
                           r"secret|variable|cache|codespace|org|status)\b")
 
@@ -66,6 +82,13 @@ def _rules(table, kind):
 def config_file(cfg):
     pf = (cfg.get("policy") or {}).get("file")
     return os.path.abspath(os.path.expanduser(pf)) if pf else None
+
+
+COMMON_CHECKS = ["scope", "gates", "reversible", "external_writes"]
+LEAD_CHECKS = {
+    "strengthen_tests": COMMON_CHECKS + ["tests_only", "test_count", "assertions", "skip", "red_names", "replay"],
+    "stash_builder": COMMON_CHECKS + ["worktree", "restore", "no_push"],
+}
 
 
 def load(path=None):
@@ -112,7 +135,12 @@ def load(path=None):
         if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
             raise ValueError(f"[trust_remove].{role} 必須是字串清單")
     cmds = raw.get("commands", {})
-    return {"version": 1, "source": path, "herdr": hcfg,
+    rules = raw.get("lead_whitelist", {})
+    if not isinstance(rules, dict):
+        raise ValueError("lead_whitelist 必須是表")
+    whitelist = {name: rule for name, rule in rules.items()
+                 if name in LEAD_CHECKS and rule == {"script": "lead_decision.py", "checks": LEAD_CHECKS[name]}}
+    return {"version": 1, "source": path, "herdr": hcfg, "lead_whitelist": whitelist,
             "paths": {k: list(paths.get(k, [])) for k in ("write", "read", "deny", "deny_write")},
             "trust": {k: list(v) for k, v in trust.items()},
             "trust_remove": {k: list(v) for k, v in trust_rm.items()},
@@ -251,14 +279,37 @@ def _scan_seps(cmd):
     return segs, seps, q is None and not subst
 
 
-_HEREDOC = re.compile(r"<<-?\s*'(\w+)'([^\n]*)\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
-_CAT_HEREDOC = re.compile(r"\$\(\s*cat\s+<<-?\s*'(\w+)'\n.*?\n[ \t]*\1[ \t]*\n\s*\)", re.S)
+_HEREDOC = re.compile(
+    r"""((?:[^#'"\\<\x60]|'[^']*'|"[^"\\$\x60]*")*?)"""
+    r"""(("?)\$\(cat[ \t]+)?<<(-?)[ \t]*'(\w+)'([ \t][^<\n]*)?\n"""
+)
+
+
+def _mask_heredoc(cmd):
+    header = _HEREDOC.match(cmd)
+    if not header:
+        return cmd
+    prefix, message, quote, dash, marker, suffix = header.groups()
+    _, balanced = _scan(_TOKEN_SUBST.sub("<tok>", prefix))
+    if not balanced or (message and suffix):
+        return cmd
+    indent = r"\t*" if dash else ""
+    end = re.compile(rf"^{indent}{marker}$", re.M).search(cmd, header.end())
+    if not end:
+        return cmd
+    rest = cmd[end.end():]
+    if message:
+        close = re.match(r"\n[ \t]*\)", rest)
+        if not close:
+            return cmd
+        return prefix + quote + "<msg>" + rest[close.end():]
+    return prefix + " HEREDOC" + (suffix or "") + rest
 
 
 def _mask_data(cmd):
-    cmd = _TOKEN_SUBST.sub("<tok>", cmd)
-    cmd = _CAT_HEREDOC.sub("<msg>", cmd)
-    return _HEREDOC.sub(lambda m: "<<heredoc" + m.group(2), cmd)
+    if "<<" in cmd:
+        cmd = _mask_heredoc(cmd)
+    return _TOKEN_SUBST.sub("<tok>", cmd)
 
 
 def _split(cmd):
@@ -266,7 +317,7 @@ def _split(cmd):
 
 
 _PIPEFAIL = re.compile(r"^\s*set\s+-o\s+pipefail[ \t]*(?:;|&&|\n)\s*(?=\S)")
-_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-I)?\s+-m\s+(?:unittest|pytest)|pytest)\b")
+_TEST_RUN = re.compile(r"^(?:python3?(?:\s+-[IB]+)*\s+-m\s+(?:unittest|pytest)|pytest)\b")
 _TEST_FILTER = re.compile(r"^(?:rg|grep|tail)\b")
 
 
@@ -279,8 +330,7 @@ def strip_pipefail(cmd):
     segs = [x.strip() for x in segs]
     if not balanced or not all(segs) or any(x != "|" for x in seps):
         return cmd
-    assign = _ASSIGN.match(segs[0])
-    if not _TEST_RUN.match(segs[0][assign.end():] if assign else segs[0]):
+    if not _TEST_RUN.match(_assignments(segs[0])[1]):
         return cmd
     if not all(_TEST_FILTER.match(x) for x in segs[1:]):
         return cmd
@@ -413,6 +463,21 @@ def creates_space(words, depth=0):
     return args[:1] == ["workspace"] and len(args) > 1 and re.split(r"[<>]", args[1])[0] == "create"
 
 
+def _prompt_args(tokens):
+    args = []
+    remaining = iter(tokens)
+    for token in remaining:
+        if token == "--wait":
+            continue
+        if token in ("--until", "--timeout"):
+            value = next(remaining, "")
+            if not value or value.startswith("-"):
+                return []
+        else:
+            args.append(token)
+    return args
+
+
 def _herdr(pol, role, toks, ctx):
     cfg = pol["herdr"]
     if role in cfg["unrestricted"]:
@@ -430,9 +495,18 @@ def _herdr(pol, role, toks, ctx):
     own_ids = set(ctx.get("herdr_ids") or ())
     import herdr_space
     code = herdr_space.code_for(ctx.get("ws"))
+    if toks[1:3] == ["agent", "prompt"]:
+        toks = toks[:3] + _prompt_args(toks[3:])
     no_return = _no_coordinator_message(toks, issue, own_ids, code)
     if no_return:
         return "deny", f"{scope}；{no_return}"
+    if toks[1:3] == ["agent", "prompt"]:
+        args = toks[3:]
+        if len(args) != 2 or args[1].splitlines() != [args[1]]:
+            return "deny", "agent prompt 須將訊息寫成單行、單一參數"
+        if not re.search(r"(?<![\w/])https://(?:github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)"
+                         r"|gitlab\.com/(?:[\w.-]+/){2,}-/(?:issues|merge_requests))/\d+\b", args[1]):
+            return "deny", "agent prompt 須附 GitHub 或 GitLab 的 issue、PR 或留言連結"
     own = foreign = 0
     for t in toks[2:]:
         if re.search(r"[$`]", t) and not re.search(r"\s", t):
@@ -609,18 +683,247 @@ def _interactive_git(toks):
     return None
 
 
-def _segment(pol, role, seg, ctx, cwd, env_has_token):
+_GIT_SINGLE = r"'[^']*'"
+_GIT_DOUBLE = r'"(?:[^"$`\\]|\\[^\n]|\$(?="))*"'
+_GIT_WRAPPER = re.compile(rf"""(?:{_GIT_SINGLE}|"[^"\\]*"|\\[^\n]|[^'"\\])+""")
+_GIT_BARE = r"[\w./:@%+=,^-]|\\[^\n]|(?<=[\w^~}])~|[@^]\{(?![^}]*\.\.)[\w./:+-]*\}"
+_GIT_FIXED = re.compile(rf"(?:\d*(?:>>?|<)(?:&\d)?)?(?:{_GIT_BARE}|{_GIT_SINGLE}|{_GIT_DOUBLE})*")
+_GIT_VAR = r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"
+_GIT_VALUE = rf'(?:[^"$`\\\n]|{_GIT_VAR}|\$(?="))*'
+_GIT_OPTION = r"--?[A-Za-z][\w-]*="
+_GIT_SCALAR = re.compile(rf'(?:{_GIT_OPTION}"|"{_GIT_OPTION}){_GIT_VALUE}"')
+
+
+def _git_expansion_error(raw, word=""):
+    raw = raw.strip(" \t")
+    if "<msg>" not in raw and "<tok>" not in raw:
+        if _GIT_FIXED.fullmatch(raw):
+            return None
+        if word and not word.startswith("--output=") and _GIT_SCALAR.fullmatch(raw):
+            return None
+    if "\\\n" in raw:
+        return "git 指令不可使用續行，請寫成一行"
+    if raw.endswith("$"):
+        return '請用雙引號保留行尾錨點，例如 --grep="fix$"'
+    if re.search(r"[*?\[]", raw):
+        return '請替萬用字元樣式加上引號，例如 "*.py"'
+    return 'git 參數含不安全的展開，請使用固定文字或 --format="$fmt" 等雙引號純量變數'
+
+
+def _git_words(body):
+    lexer = shlex.shlex(body, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    start = 0
+    for word in lexer:
+        end = lexer.instream.tell()
+        yield word, body[start:end].strip(" \t")
+        start = end
+
+
+def _git_plain_path(target, raw):
+    return (re.fullmatch(r"[\w./@%+,:=-]+", target)
+            and raw in (target, f"'{target}'", f'"{target}"'))
+
+
+def _git_output(pol, role, toks, ctx, body, outer_error):
+    if not toks or os.path.basename(toks[0]) != "git":
+        return None
+    words = _git_words(body)
+    for word, _ in words:
+        if word == toks[0]:
+            break
+    verb, verb_raw = next(words, ("", ""))
+    while verb == "-C":
+        _, directory_raw = next(words, ("", ""))
+        outer_error = outer_error or _git_expansion_error(directory_raw)
+        verb, verb_raw = next(words, ("", ""))
+    if not re.fullmatch(r"[a-z-]+", verb_raw):
+        return "deny", "請直接寫出 Git 子命令，不使用引號、展開或重新導向"
+    if verb == "stash":
+        action, action_raw = next(words, (None, None))
+        if action is None:
+            return None
+        if not re.fullmatch(r"[a-z-]+", action_raw):
+            return "deny", "請直接寫出 git stash 動作，不使用引號、展開或重新導向"
+        if action not in ("show", "list"):
+            return None
+    elif not re.match(r"^(?:diff|log|show|rev-list|blame)(?:-|$)", verb):
+        return None
+    if outer_error:
+        return "deny", outer_error
+    hint = "請指定可寫的明確路徑；搜尋樣式可用 --grep=--output=…，檔名可用 ./--output=…"
+    args = list(words)
+    for i, (arg, raw) in enumerate(args):
+        error = _git_expansion_error(raw, arg)
+        if error and not arg.startswith("--output="):
+            return "deny", error
+        if arg == "--output":
+            target, target_raw = args[i + 1] if i + 1 < len(args) else ("", "")
+            if re.match(r"^\d*(?:>|<|&>)", target_raw):
+                return "deny", "輸出選項後不可緊接重新導向，請改用 --output=<路徑>"
+        elif arg.startswith("--output="):
+            target = arg.partition("=")[2]
+            if raw in (f"'{arg}'", f'"{arg}"'):
+                target_raw = target
+            else:
+                target_raw = raw.removeprefix("--output=")
+        else:
+            continue
+        if not target:
+            return "deny", f"git --output：{hint}"
+        if not _git_plain_path(target, target_raw):
+            return "deny", "git --output 請改用不含特殊字元的真實路徑"
+        if target != os.path.realpath(target):
+            return "deny", "git --output 只接受絕對路徑，請改用解析後的真實路徑"
+        verdict, why = decide_path(pol, target, "write", ctx)
+        if verdict != "allow":
+            return "deny", f"{why}；{hint}"
+        if ctx.get("box") and _under(_real(target), _real(ctx["box"])):
+            continue
+        if not any(r["rx"].match("touch x") and (r["roles"] is None or role in r["roles"])
+                   for r in pol["commands"]["allow"]):
+            return "deny", f"角色 {role} 只能將 git --output 寫入 .box"
+    return None
+
+
+def _repo_command(seg, ctx, cwd):
+    if not cwd or not ctx.get("worktree"):
+        return False
+    root = _real(ctx["worktree"])
+    if not _under(_real(cwd), root):
+        return False
+    node = re.fullmatch(r"node\s+(?:--test\s+)?([\w./-]+)", seg)
+    if node:
+        path = node[1]
+        target = os.path.realpath(os.path.join(cwd, path))
+        return (not path.startswith("-") and _under(target, root)
+                and os.path.isfile(target)
+                and re.fullmatch(r"(?:test[-_].+|.+[._-](?:test|spec)|test)\.[cm]?js",
+                                 os.path.basename(target)) is not None)
+    if not re.fullmatch(r"git\s+(?:fetch|ls-remote)(?:\s+[\w./-]+)+", seg):
+        return False
+    _, action, *args = seg.split()
+    flags = {"-q", "--quiet"}
+    if action == "fetch":
+        flags.update({"-p", "--prune", "--tags", "--no-tags", "--dry-run"})
+    else:
+        flags.update({"-h", "--heads", "--branches", "--tags", "--refs", "--exit-code"})
+    while args and args[0] in flags:
+        args.pop(0)
+    if not args or any(arg.startswith("-") for arg in args):
+        return False
+    remote = args[0]
+    if not re.fullmatch(r"[\w][\w.-]*", remote):
+        return False
+    try:
+        result = subprocess.run(["git", "remote", "get-url", remote], cwd=cwd,
+                                capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def _configured_go_command():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        return go_runner.configured_go_command()
+    except (OSError, ValueError):
+        return None
+
+
+def _go_shell_expansion(body):
+    quote = None
+    chars = iter(body)
+    for ch in chars:
+        if ch == quote:
+            quote = None
+        elif quote == "'":
+            continue
+        elif ch == "\\":
+            next(chars, None)
+        elif ch in "$`":
+            return True
+        elif not quote:
+            if ch in "'\"":
+                quote = ch
+            elif ch in "{}*?[<>":
+                return True
+    return False
+
+
+def _go_test_decision(role, names, body, cwd, worktree):
+    try:
+        raw_toks = shlex.split(body)
+    except ValueError:
+        return None
+    if raw_toks[-1:] == ["2>&1"]:
+        raw_toks = raw_toks[:-1]
+        body = body.rstrip().removesuffix("2>&1")
+    if not raw_toks:
+        return None
+    go_cmd = _configured_go_command()
+    if raw_toks[:2] == ["go", "test"]:
+        args = raw_toks[2:]
+    elif go_cmd and raw_toks[:len(go_cmd)] == go_cmd:
+        args = raw_toks[len(go_cmd):]
+    else:
+        return None
+    if role not in GO_TEST_ROLES:
+        return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
+    if names:
+        return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
+    if _go_shell_expansion(body):
+        return "deny", "Go 測試與包裝指令不得使用 shell 展開，正規表示式請用單引號"
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        packages = go_runner.validate_go_test_args(args)
+    except ValueError as exc:
+        return "deny", str(exc)
+    root = _real(worktree) if worktree else None
+    if not cwd or not root or not _under(_real(cwd), root):
+        return "deny", "Go 測試須在該 issue 的 worktree 內執行"
+    for package in packages:
+        if not _under(_real(os.path.join(cwd, package)), root):
+            return "deny", f"Go 套件超出 worktree：{package}"
+    return "allow", ""
+
+
+def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
+        outer_error = "git 指令含控制字元，請移除後再執行"
     plain = _TOKEN_SUBST.sub("<tok>", seg)
-    m = _ASSIGN.match(plain)
-    body = plain[m.end():] if m else plain
-    has_token = env_has_token or bool(m and "GH_TOKEN=" in m.group(0))
+    names, body = _assignments(plain)
+    has_token = env_has_token or "GH_TOKEN" in names
     canon = _canon(plain)
+    normalized = "".join(f"{name}= " for name in names) + body
     for r in pol["commands"]["deny"]:
-        if (r["roles"] is None or role in r["roles"]) and _deny_hit(r, plain, canon, ctx, cwd):
+        if r["roles"] is not None and role not in r["roles"]:
+            continue
+        if _deny_hit(r, plain, canon, ctx, cwd) or (names and _deny_hit(r, normalized, body, ctx, cwd)):
             return "deny", r["reason"]
     redirected = _redirect(pol, seg, ctx, cwd)
     if redirected:
         return redirected
+    if re.match(r"^[A-Za-z_]\w*=", body):
+        remaining = body
+        try:
+            for _, raw in _git_words(body):
+                if not re.match(r"^[A-Za-z_]\w*=", raw):
+                    break
+                has_token = has_token or raw.startswith("GH_TOKEN=")
+                remaining = remaining[len(raw):].lstrip(" \t")
+        except ValueError:
+            remaining = ""
+        if remaining and remaining != body:
+            result = _segment(pol, role, remaining, ctx, cwd, has_token, outer_error)
+            if result[0] == "deny":
+                return result
+        return "uncovered", "環境變數請使用固定文字或完整單引號"
     if _GH_RESOURCE.match(body) and not has_token:
         return "deny", "gh 指令必須明確帶帳號：GH_TOKEN=$(gh auth token --user <帳號>) gh …，不依賴 active 帳號"
     cd = re.match(r"^cd\s+(\S+)$", body)
@@ -630,7 +933,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
         if cwd and any(_under(_real(tgt), r) for r in _roots(pol["paths"]["write"], ctx)):
             return "allow", ""
         return "uncovered", f"cd 只允許切到可寫範圍內的路徑：{cd.group(1)[:80]}；請上報"
-    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body)
+    wrapped = re.match(r"^(?:\S*/)?(?:ba|da|z)?sh\s+-\w*c\w*\s+(\S.*)$", body, re.S)
     if wrapped:
         try:
             toks = shlex.split(wrapped.group(1))
@@ -638,7 +941,15 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             return "uncovered", "shell -c 的指令字串無法解析，視為禁止，請上報"
         if len(toks) != 1:
             return "uncovered", "shell -c 後面有多餘參數，視為禁止，請上報"
-        return decide_command(pol, role, toks[0], ctx, cwd, has_token)
+        if names:
+            ctx = dict(ctx, repo_commands_blocked=True)
+        raw = wrapped.group(1)
+        error = outer_error or _git_expansion_error(raw)
+        if "\\" in raw and not _GIT_WRAPPER.fullmatch(raw):
+            error = "雙引號包裝的指令不可含反斜線，請改用單引號包裝或直接執行"
+            result = decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
+            return result if result[0] == "deny" else ("uncovered", error)
+        return decide_command(pol, role, toks[0], ctx, cwd, has_token, error)
     inside_wt = bool(cwd) and any(_under(_real(cwd), r) for r in _roots(pol["paths"]["write"], ctx))
     if re.match(r"^git\s+(?:reset\s+--hard|clean\s+-\w*[fdx])", body) and not inside_wt:
         return "deny", "git reset --hard 與 git clean 只允許在該 issue 的 worktree 內執行（不得動 src 或其他位置）"
@@ -654,6 +965,15 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
             if why:
                 return "deny", why
     htoks = _canon_tokens(body)
+    output = _git_output(pol, role, htoks, ctx, body, outer_error)
+    if output:
+        return output
+    if re.match(r"^(?:node\b|git\s+(?:fetch|ls-remote)\b)", body):
+        command = re.sub(r"[ \t]+2>&1\Z", "", seg)
+        if ctx.get("repo_commands_blocked") or not _repo_command(command, ctx, cwd):
+            return "deny", "node 只允許庫內測試檔，Git 查詢與擷取只允許已設定的遠端名稱和指定選項"
+    if re.match(r"^git\s+remote\b", body) and not re.fullmatch(r"git\s+remote\s+-v(?:[ \t]+2>&1)?", body):
+        return "deny", "只允許 git remote -v 列出遠端"
     if creates_space(htoks):
         return "deny", SPACE_CONSENT
     interactive = _interactive_git(htoks)
@@ -661,10 +981,15 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token):
         return "deny", interactive
     if htoks is None and re.match(r"^herdr\b", body):
         return "deny", "herdr 指令無法解析，視為禁止"
+    if htoks is None:
+        return "uncovered", "請補齊引號或移除結尾的反斜線"
     if htoks and htoks[0] == "herdr":
         scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
             return scoped
+    go_decision = _go_test_decision(role, names, body, ctx.get("go_cwd", cwd), ctx.get("worktree"))
+    if go_decision:
+        return go_decision
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
@@ -683,20 +1008,40 @@ def _compound_deny(pol, role, segs):
     return None
 
 
-def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False):
+def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_error=None):
     if role not in ROLES:
         raise ValueError(f"未知角色：{role!r}（可用：{', '.join(ROLES)}）")
     cmd = strip_pipefail(cmd)
     worst = ("allow", "")
     rank = {"allow": 0, "uncovered": 1, "deny": 2}
-    segs, balanced = _scan(_mask_data(cmd))
+    masked = _mask_data(cmd)
+    parts, seps, balanced = _scan_seps(masked)
+    segs = [s.strip() for s in parts if s.strip()]
     if not balanced:
         worst = ("uncovered", "指令的引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束，無法逐段判斷；視為禁止，請上報")
+    if "<<" in masked:
+        worst = ("uncovered", "請分開執行並使用單一 heredoc，結束標記單獨一行")
     compound = _compound_deny(pol, role, segs) if len(segs) > 1 else None
     if compound:
         return "deny", compound
-    for seg in segs:
-        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token)
+    for i, part in enumerate(parts):
+        seg = part.strip(" \t")
+        if not seg:
+            continue
+        v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
+        if re.match(r"^cd\s", _assignments(seg)[1]):
+            go_cwd = ctx.get("go_cwd", cwd)
+            target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
+            chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
+            if chained and go_cwd and target and target[2] != "-":
+                ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
+            else:
+                ctx = dict(ctx, go_cwd=None)
+            cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
+            if chained and cd:
+                cwd = cd[1]
+            else:
+                ctx = dict(ctx, repo_commands_blocked=True)
         if rank[v] > rank[worst[0]]:
             worst = (v, why)
         if v == "deny":
@@ -726,4 +1071,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, HERE)
     sys.exit(main())

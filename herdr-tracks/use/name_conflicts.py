@@ -25,6 +25,11 @@ def check(code, issue, workspace, box, run, names, *, dispatch=False, repair=Tru
     allowed = {coord: caller} if caller else {}
     for key, pane in slots.items():
         allowed[team_layout.slot_name(code, issue, key)] = pane
+    for name in expected:
+        base, _, rnd = name.rpartition("-r")
+        role = base.removeprefix(herdr_space.prefix(code, issue))
+        if rnd.isdigit() and base in allowed and (role == "tester" or role.startswith("review-")):
+            allowed[name] = allowed[base]
 
     def registered(row):
         return bool(row.get("pane_id") and row.get("workspace_id") == workspace and table and table.get("tab_id")

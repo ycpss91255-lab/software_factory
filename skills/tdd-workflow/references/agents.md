@@ -2,6 +2,20 @@
 
 實測日期 2026-12-03，herdr 0.9.5，本機 WSL2。方法：在臨時 tab 的三個 pane 各啟動一種 agent，只送無副作用的 prompt，用 `herdr agent start / prompt --wait / wait / read / send-keys` 觀察；測完關閉自己開的 pane。未修改任何 agent 的設定檔，批准只選「單次」。
 
+## claude 下游工具（#853）
+
+本機與遠端共用 `herdr-tracks/use/herdr_drive.py` 的 `CLAUDE_WORKER_TOOLS`。要讓某個角色多用一項工具，在該列的 tuple 加入工具名稱即可。輪次尾碼不影響選擇。
+
+| 角色 | 表鍵 | 工具 |
+|---|---|---|
+| 實作 | builder | Bash、Read、Write、Edit |
+| 寫測試 | test_writer | Bash、Read、Write、Edit |
+| 驗收 | tester | Bash、Read、Write、Edit |
+| 規格與規範審查 | reviewer | Bash、Read、Write、Edit |
+| 最後把關 | reviewer-final | Bash、Read、Write、Edit |
+
+表內角色以 `--tools` 指定清單，並加上 `--strict-mcp-config` 與 `--disable-slash-commands`。最後把關可用背景 Bash 等待完整測試。既有權限模式、hook 與 SendMessage 禁令維持原樣。lead 與研究角色沿用原設定，未知下游角色沿用原設定並在標準錯誤輸出警告。
+
 ## 對照表
 
 | 項目 | claude | codex | agy |

@@ -8,8 +8,9 @@ from test_red_by_tester_chain import names
 
 class RepairedGateIO(CapIO):
     def pr_snapshot(self, pr):
-        snap = super().pr_snapshot(pr)
-        return SNAP if self.head == "c" * 40 else snap
+        if self.head == "c" * 40:
+            self.snap = SNAP
+        return super().pr_snapshot(pr)
 
 
 class RepairedGateCapTest(CapScenario):

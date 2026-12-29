@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
 import handoff  # noqa: E402
 import target  # noqa: E402
 import tool_paths  # noqa: E402
@@ -87,7 +88,14 @@ def coordinator_id(text):
     return decision_id("coordinator", text)
 
 
-def decision_comment(by, kind, basis, text, date, reason=""):
+def _heading(by, date, text, basis):
+    errors = evidence.check_decision(text, basis)
+    if errors:
+        raise ValueError("；".join(errors))
+    return f"結論：{text.splitlines()[0]}\n\n{by} 決定（{date}）"
+
+
+def decision_comment(by, kind, basis, text, date, reason="", acceptance=""):
     text, basis = str(text or "").strip(), str(basis or "").strip()
     if not basis:
         raise ValueError("決定必須寫依據（--basis）")
@@ -95,24 +103,35 @@ def decision_comment(by, kind, basis, text, date, reason=""):
     errs = check_decision({"id": did, "kind": kind, "by": DECIDERS[by][0], "summary": text})
     if errs:
         raise ValueError("；".join(errs))
-    lines = [f"{by} 決定（{date}）", "", f"決定：{text}", f"類型：{kind}"]
+    lines = [_heading(by, date, text, basis), "", f"決定：{text}", f"類型：{kind}"]
     if reason:
         lines.append(f"理由：{reason}")
     lines.append(f"依據：{basis}")
+    lines.append(f"驗收條件：{acceptance.strip() or '不變'}")
     if by == "owner":
         lines.append("記錄：coordinator 依使用者在對話中的決定記錄")
     lines += ["", marker(did)]
     return "\n".join(lines) + "\n"
 
 
+def return_target(pr):
+    if not pr or pr.get("state") != "OPEN":
+        return "尚無開啟的 PR"
+    if not pr.get("headRefOid"):
+        raise ValueError("記錄退回決定時無法確認 PR head")
+    return f"PR #{pr['number']} @ {pr['headRefOid']}"
+
+
 def coordinator_comment(kind, basis, text, date, reason=""):
     return decision_comment("coordinator", kind, basis, text, date, reason)
 
 
-def forwarded_comment(by, text, date):
+def forwarded_comment(by, text, date, source=""):
     text = str(text or "").strip()
+    if not text or not re.fullmatch(r"https://[\w.-]+/\S+", source or ""):
+        raise ValueError("轉述決定須附內容與來源連結")
     src = "使用者" if by == "owner" else "coordinator"
-    return (f"{by} 決定（{date}）\n\n決定：{text}\n\n"
+    return (f"{_heading(by, date, text, source)}\n\n決定：{text}\n依據：{source}\n\n"
             f"記錄：lead 依 coordinator 轉述的{src}決定記錄；重跑 lead_run 時會移除上報標籤，並依此決定重新派工。\n\n"
             f"{marker(decision_id(by, text))}\n")
 
@@ -122,7 +141,7 @@ def format_comment(d, date, basis="", reason=""):
     if errs:
         raise ValueError("；".join(errs))
     who = _TITLE_WHO.get(d["by"], d["by"])
-    lines = [f"{who} 決定（{date}）", "", f"決定：{d['summary']}"]
+    lines = [_heading(who, date, d["summary"], basis or ""), "", f"決定：{d['summary']}"]
     if reason:
         lines.append(f"理由：{reason}")
     if basis:

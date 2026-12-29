@@ -22,13 +22,16 @@ agy 不認結束碼：`<ws>/.agents/hooks.json` 的指令帶 `--agy`（#629）�
 agy 的寫檔範圍（#637）：`<ws>/.agents/hooks.json` 對 `write_file`、`edit_file` 各掛 `edit_scope_guard.py --agy`。範圍來自 pane 環境 `HERDR_TRACKS_EDIT_GUARD`（lead_run 對 agy 的 test_writer 與重播角色傳 `--edit-guard`，herdr_drive 在 pane 初始化時 export；其他 agent 一律 export 為空，重用的 pane 不會留著前一個範圍）。沒有 `HERDR_TRACKS_AGENT=1` 或範圍為空時不輸出；有範圍時以 `toolCall.args.Path` 套用與 claude 相同的寫入判定，未知工具、輸入壞掉、範圍內容不完整或判定出錯一律 deny。agy 只在 cwd 或 `--add-dir` 的目錄找 `.agents/hooks.json`，所以 worker 必須以 `--add-dir <ws>` 啟動（herdr_drive 已帶）。真實 agy 1.5.26 實測：範圍外的 `write_file`、`edit_file` 與測試檔以外的寫入被擋，範圍內照常；子 agent（`invoke_subagent`）的寫入同樣被擋。builder 與遠端（`[machine]`）的 agy 不在此範圍。
 
 ## 註冊位置（`<ws>/.claude/settings.json`，#402、#622）
-init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
+init 的 `ws-harness` 項目把下列 Bash 設定（節錄）寫在 `<ws>/.claude/settings.json`（#622）；路徑是 init 安裝在 `<ws>/.herdr-tracks/app/hooks/` 的絕對路徑，從 `<ws>`、`src` 或任何 worktree 啟動都指向同一份 hook（#624）：
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" } ] }
+      { "matcher": "Bash", "hooks": [
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/gh_explicit_account.py" },
+        { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py" }
+      ] }
     ]
   }
 }
@@ -68,40 +71,41 @@ init 的 `ws-harness` 項目把下列設定寫在 `<ws>/.claude/settings.json`�
 | 新增留言、建立 issue／PR、標籤與指派、唯讀查詢、非 Bash 工具 | 放行 |
 | 輸入不是合法 JSON、Bash 指令不是字串、含 `gh` 但無法解析 | 擋下（**fail-closed**，與 `gh_explicit_account.py` 的 fail-open 相反） |
 
-## 安裝（由你自己做）
-在 `settings.json` 的 `hooks.PreToolUse`（matcher `Bash`）加一筆 command：`python3 -I <ws>/.herdr-tracks/app/hooks/no_edit_guard.py`，可與其他 hook 並存。與 `gh_explicit_account.py` 不同，它**不看** `HERDR_TRACKS_AGENT`：裝在哪個 session 就在哪個 session 生效（包含使用者的主 session）。擋下時結束碼 2、原因寫到 stderr。
+## 安裝與生效範圍
+init 會在 `<ws>/.claude/settings.json` 和 `<ws>/.codex/hooks.json` 的 `PreToolUse`（matcher `Bash`）註冊 `no_edit_guard.py`，請勿重複加入。這支 hook 不檢查 `HERDR_TRACKS_AGENT`，在載入它的所有 session 都生效，包含使用者的主 session。擋下時結束碼為 2，原因寫到 stderr。
 
 ## 限制
 - 以指令文字判斷：腳本內部、別名、拼接出來的 gh 呼叫看不到；`bash -c`、`eval` 與巢狀只解包到有限層數。
 - 只攔 Bash 工具；網頁介面或其他工具的編輯不在範圍。
 - 真正的保護是規則加政策檔（`policy.default.toml` 的 deny 規則，供 approvals 與預檢使用）；hook 是輔助。
 
-# hook 範本：coordinator_stop 仍有可展開的 issue 時不允許停下（#317）
+# coordinator_stop 仍有可展開的 issue 時不允許停下（#317、#771）
 
-`hooks/coordinator_stop.py` 是 Claude Code 的 Stop hook，只裝在 coordinator 的 session。判斷與 `coordinator.py expand --dry-run` 相同（相依、檔案重疊、資源名額，見 `coordinator.md`「以 token 換時間」）：
+`hooks/coordinator_stop.py` 先比對事件的 `session_name`，缺少時從 `transcript_path` 讀取同一 session 的 custom-title 或 agent-name。名稱須符合工作區代號加上 `-coordinator`，沒有代號時使用 `[coordinator] name`。其他 session 在查詢 GitHub 前放行。派工判斷沿用 `coordinator.py expand --dry-run`。
 
 | 情況 | 結果 |
 |---|---|
 | 佇列中有現在能開工的 issue | 擋下：輸出 `{"decision": "block", "reason": "…先執行 coordinator.py expand --state <檔>…"}` |
 | 沒有能開工的 issue（全部相依未解、檔案重疊、名額已滿或佇列為空） | 放行 |
 | `stop_hook_active` 為 true | 放行（上一次已擋下並提示 `expand`；避免把 session 困在迴圈），原因寫到 stderr |
-| stdin 不是合法 JSON | 照樣判斷 |
+| 無法辨識 session 或缺少佇列 | 放行 |
+| 有佇列但尚未建立狀態表 | 依空狀態表判斷是否可派工 |
 | 沒給 `--state`、或計算失敗（設定、gh） | 放行，原因寫到 stderr（不把 session 困住） |
 
-## 安裝（由你自己做）
-在 coordinator session 使用的 `settings.json` 加入：
+## init 自動安裝
+init 產生的 `<ws>/.claude/settings.json` 包含下列設定，重跑時沿用同一份來源。
 
 ```json
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py --state <ws>/.box/state.json" } ] }
+      { "hooks": [ { "type": "command", "command": "python3 -I <ws>/.herdr-tracks/app/hooks/coordinator_stop.py --state <ws>/.box/coord/state.json" } ] }
     ]
   }
 }
 ```
 
-`--state` 與 `dispatch`、`expand` 用同一個狀態表路徑。只是範本，不會自動安裝。
+`--state` 與 `dispatch`、`expand` 共用狀態表。佇列與設定內容不變時，hook 在 60 秒內重用同目錄的 `state.stop.json`，包含空結果。期間資源或 GitHub 相依關係的變化可能延後反映。
 
 # hook：edit_scope_guard 限制 claude 寫測試者的檔案編輯與 shell 寫檔（#428、#433）
 

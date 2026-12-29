@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -35,6 +36,40 @@ class BusyHerdr(SlowShellHerdr):
 
     def starts(self):
         return len(self.times("agent", "start"))
+
+
+class NewPaneHerdr(BusyHerdr):
+    def __call__(self, *args, check=True):
+        if args[:2] == ("pane", "layout"):
+            pane = {"pane_id": "pA", "rect": {"width": 80, "height": 40}}
+            return {"result": {"layout": {"panes": [pane]}}}
+        if args[:2] == ("tab", "create"):
+            return {"result": {"tab": {"tab_id": "t"}, "root_pane": {"pane_id": "pL"}}}
+        if args[:2] == ("agent", "get"):
+            return {"error": "agent not found"}
+        return super().__call__(*args, check=check) or {"result": {}}
+
+
+def start_worker(fake):
+    def run(argv, **kwargs):
+        if argv[0] != "herdr":
+            raise AssertionError(argv)
+        rc, out = raw(fake)(argv[1:])
+        return subprocess.CompletedProcess(argv, rc, out, "")
+
+    with mock.patch.object(subprocess, "run", side_effect=run), \
+            mock.patch.object(hd.time, "sleep", side_effect=fake.sleep):
+        hd.ensure_agent(drive_args(cwd="."))
+
+
+def start_lead(fake):
+    with tempfile.TemporaryDirectory() as box:
+        lead.launch(7, "cfg.toml", "ws1", "/w_ws", "acct", coordinator="coord-main", herdr=fake, sleep=fake.sleep, box=box)
+
+
+def dispatch_lead(fake):
+    with tempfile.TemporaryDirectory() as box, mock.patch.object(hd.time, "sleep", side_effect=fake.sleep):
+        coordinator.dispatch(7, raw(fake), cwd="/w_ws", box=box)
 
 
 def raw(fake):
@@ -114,6 +149,29 @@ class DispatchPaneBusyTest(unittest.TestCase):
 
 
 class DrivePaneBusyTest(unittest.TestCase):
+    def test_exhausted_busy_error_lists_foreground_processes(self):
+        class OccupiedPane(NewPaneHerdr):
+            def __call__(self, *args, check=True):
+                if args[:2] == ("pane", "process-info"):
+                    return {"result": {"process_info": {
+                        "shell_pid": 10,
+                        "foreground_processes": [
+                            {"pid": 10, "name": "fish"},
+                            {"pid": 11, "name": "log-writer"},
+                            {"pid": 12, "name": "sync-helper"},
+                        ],
+                    }}}
+                return super().__call__(*args, check=check)
+
+        fake = OccupiedPane([BUSY] * 50)
+        with self.assertRaises(RuntimeError) as cm:
+            start_worker(fake)
+        self.assertEqual(fake.starts(), hd.START_ATTEMPTS)
+        message = str(cm.exception)
+        self.assertEqual(hd.herdr_code(message), BUSY)
+        for name in ("log-writer", "sync-helper"):
+            self.assertIn(name, message)
+
     def test_new_split_pane_briefly_busy_still_starts(self):
         fake = BusyHerdr([BUSY, BUSY])
         run_ensure(fake)

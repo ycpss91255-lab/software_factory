@@ -1,4 +1,5 @@
 import json
+from _snapshot_gh import snapshot_reply
 import os
 import sys
 import unittest
@@ -78,7 +79,16 @@ class FakeIO:
 
     def pr_snapshot(self, pr):
         self.calls.append(("snapshot", pr))
-        return self.snap
+        if "head_sha" in self.snap or not hasattr(self, "pr_binding"):
+            return self.snap
+        return dict(self.snap, head_sha=self.pr_binding(pr)["head_sha"])
+
+    def gh(self, *args):
+        if not any("/statuses" in str(arg) for arg in args):
+            raise AssertionError(args)
+        return json.dumps([[{"context": "full-suite", "state": "success", "creator": {"login": login},
+                             "description": "test --all (exit 0) tests=1"}
+                            for login in ("tst", "acc-acct", "fin-acct")]])
 
     def comment(self, issue, body):
         self.calls.append(("comment", issue))
@@ -91,6 +101,19 @@ def make(tmp, **kw):
 
     def sh(argv, timeout=None):
         cmds.append(list(argv))
+        if "--replay" in argv:
+            return 0, "紅綠重跑通過（1 組）"
+        if argv[:4] == ["git", "-C", r.wt_path, "--git-dir=.git"]:
+            if argv[4:] == ["status", "--porcelain"]:
+                return 0, ""
+            if argv[4:] == ["branch", "--show-current"]:
+                return 0, r.branch
+            if argv[4:] == ["rev-parse", "HEAD"]:
+                if hasattr(io, "local_head"):
+                    return 0, io.local_head
+                return 0, io.pr_binding(r.ctx["pr"])["head_sha"]
+            if argv[4] == "fetch" and hasattr(io, "fetch_error"):
+                return 1, io.fetch_error
         return 0, ""
     cfg = dict(resolved=RESOLVED, issue=7, slug="demo", repo="o/r", ws=os.path.join(tmp, "p_ws"), cwd=tmp,
                box=os.path.join(tmp, "box"), driver="/t/herdr_drive.py", workspace="w1", base="agent",
@@ -390,8 +413,8 @@ class SnapshotTest(unittest.TestCase):
         class G:
             def gh(self, *a):
                 calls.append(a)
-                if a[:2] == ("pr", "view"):
-                    return json.dumps({"title": "T", "body": "B", "comments": [{"body": "c"}],
+                if a[:2] in (("pr", "view"), ("api", "graphql")):
+                    return snapshot_reply(a, {"title": "T", "body": "B", "comments": [{"body": "c"}],
                                        "commits": [{"oid": "abc", "messageHeadline": "feat: x", "messageBody": "本文"}],
                                        "files": [{"path": "a.py", "additions": 1, "deletions": 0}]})
                 return json.dumps({"commit": {"message": "feat: x\n\n本文"},
@@ -444,7 +467,7 @@ class MainTest(unittest.TestCase):
         home = _paths.tmpdir()
         cfg = self.write_cfg(home)
         ws = os.path.join(home, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, home=home)
         buf = io.StringIO()
         with patch.dict(os.environ, HOME=home), redirect_stdout(buf):
             rc = lead_run.main(["--config", cfg, "--issue", "7", "--slug", "demo",
@@ -460,7 +483,7 @@ class MainTest(unittest.TestCase):
         home = _paths.tmpdir()
         cfg = self.write_cfg(home)
         ws = os.path.join(home, "p_ws")
-        complete_marker(ws)
+        complete_marker(ws, home=home)
         settings = os.path.join(ws, ".herdr-tracks", "settings")
         os.makedirs(settings, exist_ok=True)
         with open(os.path.join(settings, "issue_lint_since.json"), "w", encoding="utf-8") as f:

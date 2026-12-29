@@ -39,6 +39,90 @@ class StandaloneConflictCheck(DispatchCase):
     def check(self):
         return name_conflicts.main(["--ws", self.ws, "--issue", "7"])
 
+    def check_empty_slot(self, issue, rnd, label, *, slot="tester", workspace="w7",
+                         tab="t1", pane="p3", duplicate=False, table_issue=None):
+        owner = table_issue or issue
+        table = team_layout.new_table(owner, "t1", workspace, None, False, 0.5)
+        table["slots"] = {"lead": "p1", slot: "p3"}
+        team_layout.save_table(str(Path(self.ws, ".box")), owner, table)
+        self.panes = [{"workspace_id": "w7", "tab_id": tab, "pane_id": pane, "label": label}]
+        if duplicate:
+            self.panes.append(dict(self.panes[0], pane_id="p4"))
+        self.err.seek(0)
+        self.err.truncate()
+        return name_conflicts.main(["--ws", self.ws, "--issue", str(issue), "--round", str(rnd)])
+
+    def test_round_label_requires_own_empty_slot(self):
+        label = "sf-i708-tester-r11"
+        for mismatch in ({"slot": "builder"}, {"table_issue": 709}, {"pane": "p4"},
+                         {"tab": "t2"}, {"workspace": "w8"}, {"duplicate": True}):
+            with self.subTest(**mismatch):
+                rc = self.check_empty_slot(708, 11, label, **mismatch)
+                self.assertEqual(rc, 8, self.err.getvalue())
+                report = self.err.getvalue().strip().splitlines()[-1]
+                self.assertIn("名稱衝突", report)
+                foreign = "p4" if mismatch.get("duplicate") else mismatch.get("pane", "p3")
+                self.assertIn(f"{label} @ w7 ({foreign})", report)
+                if mismatch.get("duplicate"):
+                    self.assertNotIn("(p3)", report)
+        self.assertEqual(self.check_empty_slot(708, 11, label), 0, self.err.getvalue())
+
+    def test_empty_reviewer_slot_after_failed_start(self):
+        rc = self.check_empty_slot(682, 8, "sf-i682-review-standards-r8", slot="reviewer-standards")
+        self.assertEqual(rc, 0, self.err.getvalue())
+
+    def test_writer_r3_empty_pane_matches_only_registered_instance(self):
+        table = team_layout.new_table(806, "t1", "w7", None, False, 0.5)
+        table["slots"] = {"lead": "p1", "tester#2": "p2", "tester#4": "p4"}
+        team_layout.save_table(str(Path(self.ws, ".box")), 806, table)
+        label = "sf-i806-test-writer-r3"
+        args = ["--ws", self.ws, "--issue", "806", "--writers", "3"]
+        self.panes = [{"workspace_id": "w7", "tab_id": "t1", "pane_id": "p4", "label": label}]
+        self.assertEqual(name_conflicts.main(args), 0, self.err.getvalue())
+        self.panes[0]["pane_id"] = "p2"
+        self.assertEqual(name_conflicts.main(args), 8, self.err.getvalue())
+        self.assertIn(f"{label} @ w7 (p2)", self.err.getvalue())
+
+    def check_slots(self, slots, labels):
+        table = team_layout.new_table(708, "t1", "w7", None, False, 0.5)
+        table["slots"] = dict(slots, lead="p1")
+        team_layout.save_table(str(Path(self.ws, ".box")), 708, table)
+        self.panes = [{"workspace_id": "w7", "tab_id": "t1", "pane_id": pane, "label": label}
+                      for pane, label in labels.items()]
+        self.err.seek(0)
+        self.err.truncate()
+        rc = name_conflicts.main(["--ws", self.ws, "--issue", "708", "--round", "11"])
+        return rc, self.err.getvalue().strip().splitlines()[-1]
+
+    def test_slot_registered_only_by_another_issue_is_foreign(self):
+        label = "sf-i708-tester-r11"
+        self.assertIsNone(team_layout.load_table(str(Path(self.ws, ".box")), 708)[0])
+        rc = self.check_empty_slot(708, 11, label, table_issue=709)
+        self.assertEqual(rc, 8, self.err.getvalue())
+        self.assertIn(f"{label} @ w7 (p3)", self.err.getvalue())
+        rc, report = self.check_slots({"tester": "p3"}, {"p3": label})
+        self.assertEqual(rc, 0, report)
+
+    def test_tester_round_label_on_writer_slot_is_foreign(self):
+        slots = {"tester": "p3", "tester#2": "p4"}
+        label = "sf-i708-tester-r11"
+        rc, report = self.check_slots(slots, {"p3": label, "p4": "sf-i708-test-writer"})
+        self.assertEqual(rc, 0, report)
+        rc, report = self.check_slots(slots, {"p3": label, "p4": label})
+        self.assertEqual(rc, 8, report)
+        self.assertIn(f"{label} @ w7 (p4)", report)
+        self.assertNotIn("(p3)", report)
+
+    def test_review_round_labels_match_only_their_own_axis(self):
+        slots = {"reviewer-spec": "p3", "reviewer-final": "p4"}
+        spec, final = "sf-i708-review-spec-r11", "sf-i708-review-final-r11"
+        rc, report = self.check_slots(slots, {"p3": spec, "p4": final})
+        self.assertEqual(rc, 0, report)
+        rc, report = self.check_slots(slots, {"p3": final, "p4": spec})
+        self.assertEqual(rc, 8, report)
+        self.assertIn(f"{final} @ w7 (p3)", report)
+        self.assertIn(f"{spec} @ w7 (p4)", report)
+
     def test_recorded_coordinator_in_another_workspace_is_allowed(self):
         box = str(Path(self.ws, ".box"))
         table, _ = team_layout.load_table(box, 7)

@@ -42,11 +42,13 @@ def dead_reason(cmd):
         tokens = shlex.split(cmd)
     except ValueError:
         return "cannot be parsed"
-    for t in tokens:
+    for i, t in enumerate(tokens):
         if "/" not in t and os.sep not in t:
             continue
         if not os.path.isabs(t):
             return f"uses the relative path {t}"
+        if i == 4 and tokens[3] == "--state" and os.path.basename(tokens[2]) == "coordinator_stop.py":
+            continue
         if not os.path.exists(t):
             return f"points at the missing program {t}"
     return None
@@ -120,7 +122,10 @@ def warnings(home, ws):
     if lacking:
         out.append("Missing folder trust records: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in lacking.items())
                    + "; rerun init (item trust)")
-    if not ws_harness.codex_hook_trusted(home, ws):
-        out.append("codex has not trusted the <ws> hooks yet: in a terminal run "
-                   f"{ws_harness.codex_trust_command(ws)}, then choose Trust all (agents never do this)")
     return out
+
+
+def codex_hook_problem(home, ws):
+    if not ws_harness.codex_hook_trusted(home, ws):
+        return ("codex has not trusted the <ws> hooks yet: in a terminal run "
+                f"{ws_harness.codex_trust_command(ws)}, then choose Trust all (agents never do this)")

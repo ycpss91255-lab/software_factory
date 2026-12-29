@@ -49,7 +49,7 @@ class ExpansionTest(unittest.TestCase):
                 self.assertEqual(self.d(cmd)[0], "deny")
 
     def test_herdr_text_argument_with_dollar_not_a_target(self):
-        self.assertEqual(self.d("herdr agent prompt i254-claude-lead 'check $HOME later'")[0], "allow")
+        self.assertEqual(self.d("herdr agent prompt i254-claude-lead 'check $HOME later https://github.com/org/repo/issues/254'")[0], "allow")
 
 
 if __name__ == "__main__":

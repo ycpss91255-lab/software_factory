@@ -19,6 +19,10 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "use"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import evidence  # noqa: E402
+from path_rules import is_test_path, merge_test_paths  # noqa: E402
+from decisions import DECIDERS  # noqa: E402
 import handoff  # noqa: E402
 import full_suite  # noqa: E402
 import no_comment_lint  # noqa: E402
@@ -44,7 +48,6 @@ DEFAULTS = {
 CLOSES_RX = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 REFACTOR_RX = re.compile(r"(?:（REFACTOR）|\(REFACTOR\))")
 DOC_RX = re.compile(r"(?:^|/)(?:README\.md|LICENSE|\.gitignore|skills/[^/]+/SKILL\.md|skills/[^/]+/references/[^/]+\.md)$")
-TEST_RX = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$)")
 CODE_RX = re.compile(r"\.(?:py|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|pl|php|lua|c|h|cc|cpp|hpp|java|kt|swift)$")
 
 PRIVACY = {
@@ -67,18 +70,19 @@ def _paths(files):
     return (p for f in files for p in (f["path"], f.get("previous_filename")) if p)
 
 
-def is_behavior_change(pr):
+def is_behavior_change(pr, cfg=None):
     paths = list(_paths(pr.get("files", [])))
     if all(DOC_RX.search(p) for p in paths):
         return False
-    if not all(TEST_RX.search(p) for p in paths):
+    if not all(is_test_path(p, cfg) for p in paths):
         return True
     own = _own_commits(pr)
     if not own or any(_commit_lint().kind(_full(c)) != "premise" for c in own):
         return True
-    if any(not TEST_RX.search(p) for c in own for p in _paths(c.get("files", []))):
+    if any(not is_test_path(p, cfg) for c in own for p in _paths(c.get("files", []))):
         return True
-    return any(len(c["parents"]) != 2 or _merge_extras(pr, c) for c in pr.get("commits", []) if is_merge(c))
+    return any(len(c["parents"]) != 2 or _unconfirmed_extras(pr, c, cfg or {})
+               for c in pr.get("commits", []) if is_merge(c))
 
 
 def _section(body, title):
@@ -94,6 +98,8 @@ def gate_closes(pr):
 
 
 SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+DECISION_PREFIXES = "|".join(re.escape(prefix) for _, prefix in DECIDERS.values())
+DECISION_ID = re.compile(rf"(?<![0-9A-Za-z_-])(?:{DECISION_PREFIXES})[0-9a-f]{{10}}(?![0-9A-Za-z])")
 DESC_SECTIONS = ("事件", "Commit 對照表", "Test seams", "未涵蓋", "檢查結果")
 EVIDENCE_HEAD_RX = re.compile(r"^##\s*(?:Red|Green) evidence\b", re.I | re.M)
 
@@ -119,9 +125,9 @@ def _find(ref, commits):
 NO_RED = "文件或研究 issue（--no-behavior 或 research 標籤），不要求紅燈"
 
 
-def code_files(pr):
+def code_files(pr, cfg=None):
     return sorted({f["path"] for f in pr.get("files", [])
-                   if CODE_RX.search(f["path"]) and not TEST_RX.search(f["path"])})
+                   if CODE_RX.search(f["path"]) and not is_test_path(f["path"], cfg)})
 
 
 def _merge_extras(pr, c):
@@ -134,14 +140,34 @@ def _merge_extras(pr, c):
     return (touched - inherited) | (touched & unexplained)
 
 
+def _unconfirmed_extras(pr, merge, cfg):
+    extras = _merge_extras(pr, merge)
+    blobs = merge.get("remerge_blobs") or {}
+    if not blobs or len(merge["parents"]) != 2:
+        return extras
+    writers = {a.lower() for a in cfg.get("test_writer_accounts") or () if a}
+    writers.discard(str(cfg.get("builder_account") or "").lower())
+    commits = pr["commits"]
+    for c in commits[commits.index(merge) + 1:]:
+        if is_merge(c) or commit_author(c) not in writers or _commit_lint().kind(_full(c)) != "premise":
+            continue
+        for line in c.get("body", "").splitlines():
+            match = re.fullmatch(r"Merge-Proof: ([0-9a-f]{40}) ([0-9a-f]{40}) (.+)", line)
+            if match:
+                sha, blob, path = match.groups()
+                if sha == merge["sha"] and is_test_path(path, cfg) and blobs.get(path) == blob and blob != "0" * 40:
+                    extras.discard(path)
+    return extras
+
+
 def gate_chain(pr, cfg=None):
     if not (cfg or {}).get("require_red", True):
-        code = code_files(pr)
+        code = code_files(pr, cfg)
         if code:
             return _res("commit_chain", "gate", "fail",
                         "no-behavior／research PR 不可改程式，請拆出行為 issue：" + "、".join(code))
         return _res("commit_chain", "gate", "skip", NO_RED)
-    if not is_behavior_change(pr):
+    if not is_behavior_change(pr, cfg):
         return _res("commit_chain", "gate", "skip", "只改文件或只有測試調整，不需要紅綠鏈")
     cl = _commit_lint()
     commits, kinds = pr.get("commits", []), _kinds(pr)
@@ -182,7 +208,8 @@ def gate_chain(pr, cfg=None):
 def gate_description_shas(pr):
     shas = [c.get("sha", "") for c in pr.get("commits", [])]
     bad = []
-    for t in SHA_TOKEN.findall(pr.get("body", "")):
+    body = DECISION_ID.sub(" ", pr.get("body", ""))
+    for t in SHA_TOKEN.findall(body):
         if (any(ch.isdigit() for ch in t) and any(ch in "abcdef" for ch in t)) or len(t) == 40:
             if not any(s.lower().startswith(t) for s in shas):
                 bad.append(t)
@@ -227,11 +254,11 @@ def warn_evidence_in_description(pr):
                 "描述不重貼測試證據；證據在 commit 訊息，補充驗證用留言" if hit else "描述沒有重貼證據")
 
 
-def gate_refactor(pr):
+def gate_refactor(pr, cfg=None):
     rcs = [c for c in pr.get("commits", []) if REFACTOR_RX.search(c["subject"])]
     if not rcs:
         return _res("refactor_no_test_change", "gate", "skip", "沒有 REFACTOR commit")
-    bad = [f["path"] for c in rcs for f in c.get("files", []) if TEST_RX.search(f["path"])]
+    bad = [p for c in rcs for p in _paths(c.get("files", [])) if is_test_path(p, cfg)]
     return _res("refactor_no_test_change", "gate", "fail" if bad else "pass",
                 ("REFACTOR 動到測試檔：" + "、".join(sorted(set(bad)))) if bad else
                 "REFACTOR 未動測試檔（檔案層級的代理判斷；斷言層級仍由 reviewer 檢查）")
@@ -252,8 +279,8 @@ def _own_commits(pr):
 
 def _check_test_roles(pr, cfg):
     return cfg.get("require_red", True) or any(
-        any(TEST_RX.search(p) for p in _merge_extras(pr, c)) if is_merge(c) else
-        _commit_lint().kind(_full(c)) == "premise" or any(TEST_RX.search(p) for p in _paths(c.get("files", [])))
+        any(is_test_path(p, cfg) for p in _merge_extras(pr, c)) if is_merge(c) else
+        _commit_lint().kind(_full(c)) == "premise" or any(is_test_path(p, cfg) for p in _paths(c.get("files", [])))
         for c in pr.get("commits", []))
 
 
@@ -316,18 +343,28 @@ def gate_builder_tests(pr, cfg):
     cl = _commit_lint()
     locked = _red_locked(pr)
     bad = set()
+    missing = []
     for c in pr.get("commits", []):
         if is_merge(c):
-            for p in _merge_extras(pr, c):
-                if p in locked or TEST_RX.search(p):
-                    bad.add(f"{c.get('sha', '')[:7]}:{p}")
+            for p in sorted(merge_test_paths(_unconfirmed_extras(pr, c, cfg), locked, cfg)):
+                blob = c.get("remerge_blobs", {}).get(p)
+                missing.append(f"Merge-Proof: {c['sha']} {blob} {p}" if blob else f"{c['sha']}:{p} 缺少合併後檔案或快照")
             continue
         if cl.kind(_full(c)) in cl.WRITER_KINDS:
             continue
         for f in c.get("files", []):
             for p in _paths([f]):
-                if p in locked or (TEST_RX.search(p) and _existing_test_change(f)):
+                if p in locked or (is_test_path(p, cfg) and _existing_test_change(f)):
                     bad.add(f"{c.get('sha', '')[:7]}:{p}")
+    if missing:
+        result = _res("builder_no_red_test_change", "gate", "fail",
+                    "缺少 tester 確認。請 test_writer 核對後將記錄寫入測試目錄的確認檔，"
+                    "git add <確認檔> 並在 premise 本文逐行補上相同記錄，以 "
+                    "python3 -I .herdr-tracks/app/use/commit_tdd.py --worktree <worktree> --message-file <訊息檔> 提交：\n"
+                    + "\n".join(missing))
+        result["merge_proofs"] = [line for line in missing if line.startswith("Merge-Proof: ")]
+        result["missing_merge_files"] = [line for line in missing if not line.startswith("Merge-Proof: ")]
+        return result
     return _res("builder_no_red_test_change", "gate", "fail" if bad else "pass",
                 ("builder 修改了紅燈或既有測試檔：" + "、".join(sorted(bad))) if bad else "builder 未修改紅燈或既有測試檔")
 
@@ -339,7 +376,7 @@ def gate_red_tests_only(pr, cfg):
         return _res("red_tests_only", "gate", "skip", "沒有設定 test_writer 帳號")
     cl = _commit_lint()
     bad = sorted({f"{c.get('sha', '')[:7]}:{p}" for c in _own_commits(pr) if cl.kind(_full(c)) in cl.WRITER_KINDS
-                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not TEST_RX.search(p)})
+                  for f in c.get("files", []) for p in (f["path"], f.get("previous_filename")) if p and not is_test_path(p, cfg)})
     return _res("red_tests_only", "gate", "fail" if bad else "pass",
                 ("紅燈或測試調整修改了測試檔以外的檔案：" + "、".join(bad)) if bad else "紅燈與測試調整只修改測試檔")
 
@@ -367,10 +404,14 @@ def _latest_handoffs(pr, cfg):
     return [(a, raw, bodies[(a, raw)]) for a, raw in handoff.latest_per_author_role(items)]
 
 
+def _handoff_errors(raw, body):
+    return handoff.check_raw(raw) + evidence.check_comment(body)
+
+
 def handoff_failures(pr, cfg):
     out = []
     for author, raw, body in _latest_handoffs(pr, cfg):
-        errs = handoff.check_raw(raw)
+        errs = _handoff_errors(raw, body)
         if errs:
             try:
                 data = json.loads(raw)
@@ -462,14 +503,14 @@ def _legacy_suite_snapshot(pr, cfg):
 
 
 def gate_handoff(pr, cfg):
-    blocks = [raw for _, raw, _ in _latest_handoffs(pr, cfg)]
+    blocks = _latest_handoffs(pr, cfg)
     if not blocks:
         if cfg["require_handoff"]:
             return _res("handoff_schema", "gate", "fail", "要求交接留言，但沒有找到 JSON 區塊")
         return _res("handoff_schema", "gate", "skip", "沒有交接留言，且未要求")
     errs = []
-    for i, raw in enumerate(blocks):
-        errs += [f"區塊 {i}：{e}" for e in handoff.check_raw(raw)]
+    for i, (_, raw, body) in enumerate(blocks):
+        errs += [f"區塊 {i}：{e}" for e in _handoff_errors(raw, body)]
     return _res("handoff_schema", "gate", "fail" if errs else "pass", "；".join(errs) or f"{len(blocks)} 個區塊通過")
 
 
@@ -510,7 +551,7 @@ def evaluate(pr, config=None):
     cfg = dict(DEFAULTS)
     cfg.update(config or {})
     gates = [gate_closes(pr), gate_description_format(pr), gate_chain(pr, cfg), gate_description_shas(pr), gate_table(pr),
-             gate_messages(pr), gate_refactor(pr), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
+             gate_messages(pr), gate_refactor(pr, cfg), gate_privacy(pr), gate_handoff(pr, cfg), gate_no_comments(pr),
              gate_red_author(pr, cfg), gate_builder_tests(pr, cfg),
              gate_red_tests_only(pr, cfg)]
     if cfg.get("require_full_suite"):

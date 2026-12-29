@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bounded_run  # noqa: E402
 from approval_prompt import parse_prompt  # noqa: E402
 import team_layout  # noqa: E402
+import tool_paths  # noqa: E402
 
 def default_box(ws=None):
     if not ws:
@@ -131,7 +133,26 @@ def herdr_code(text):
     return (m.group(1) or m.group(2)) if m else None
 
 
-def classify_block(text):
+HOOK_REVIEW = re.compile(
+    r"^Hooks need review\n.*?^›? ?1\. Review hooks\n›? ?2\. Trust all and continue"
+    r"(?:\n›? ?3\. Continue without trusting \(hooks\s+won't run\))?"
+    r"(?:\nenter confirm · esc skip)?\Z"
+    r"|^(?:⚠️? ?)?\d+ hooks? needs? review before (?:it|they) can run\.?\n.*?"
+    r"^(?:(?:space/enter toggle|t trust|Managed \(always on\)) · esc back|t trust all · enter review · esc close)\Z",
+    re.I | re.M | re.S)
+
+
+def is_hook_review(text):
+    lines = (" ".join(line.split()) for line in (text or "").splitlines())
+    return HOOK_REVIEW.search("\n".join(line for line in lines if line)) is not None
+
+
+def classify_block(text, ws=None):
+    if is_hook_review(text):
+        import ws_harness
+        command = ws_harness.codex_trust_command(ws or "<ws>")
+        return {"reason": "codex_hook_review",
+                "hint": f"needs-coordinator：請使用者在終端機執行 {command}，選 Trust all and continue 後重跑派工"}
     text = strip_input_box(text)
     p = parse_prompt(text)
     if p and p["type"] in ("command", "edit", "terminal_input"):
@@ -185,6 +206,14 @@ def ssh_run(cmd, stdin=None, timeout=None):
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
+def length_mismatch(data, schema):
+    fields = schema.get("x-equal-length")
+    if not fields or not isinstance(data, dict):
+        return False
+    left, right = (data.get(key) for key in fields)
+    return isinstance(left, list) and isinstance(right, list) and len(left) != len(right)
+
+
 def validate(v, s, path="$"):
     errs = []
     t = s.get("type")
@@ -196,12 +225,19 @@ def validate(v, s, path="$"):
     if "enum" in s and v not in s["enum"]:
         errs.append(f"{path}: 值 {v!r} 不在 {s['enum']}")
     if t == "object":
+        if length_mismatch(v, s):
+            left, right = s["x-equal-length"]
+            errs.append(f"{path}: {left} 與 {right} 筆數必須相同")
+        if "if" in s and "then" in s and not validate(v, s["if"], path):
+            errs += validate(v, s["then"], path)
         for k in s.get("required", []):
             if k not in v:
                 errs.append(f"{path}: 缺少欄位 {k}")
         for k, sub in s.get("properties", {}).items():
             if k in v:
                 errs += validate(v[k], sub, f"{path}.{k}")
+    if t == "array" and len(v) < s.get("minItems", 0):
+        errs.append(f"{path}: 至少需要 {s['minItems']} 個項目")
     if t == "array" and "items" in s:
         for i, item in enumerate(v):
             errs += validate(item, s["items"], f"{path}[{i}]")
@@ -263,16 +299,19 @@ CLEAR_INPUT_KEY = {"claude": "ctrl+u"}
 
 
 _RULE = re.compile(r"^\s*─{20,}\s*$")
+_NAMED_TOP = re.compile(r"^\s*(?=─.{19,})─+ [A-Za-z0-9][A-Za-z0-9._-]{0,63} ─\s*$")
 _INPUT = re.compile(r"^\s*[❯>](?!\s*\d+\.)")
 INPUT_MAX_LINES = 40
 CLEAR_MAX = 30
 CLEAR_PAUSE_S = 0.5
+RETRY_POLLS = 10
+RETRY_INTERVAL_S = 0.5
 
 
 def _input_spans(lines):
     spans, i = [], 0
     while i < len(lines):
-        if _RULE.match(lines[i]) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
+        if (_RULE.match(lines[i]) or _NAMED_TOP.match(lines[i])) and i + 1 < len(lines) and _INPUT.match(lines[i + 1]):
             end = next((k for k in range(i + 2, min(len(lines), i + 2 + INPUT_MAX_LINES)) if _RULE.match(lines[k])), None)
             if end is not None:
                 spans.append((i, end))
@@ -293,7 +332,18 @@ def input_box(text):
     return [x.strip() for x in body if x.strip()]
 
 
-def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
+def matches_draft(scr, message):
+    for line in input_box(scr) or []:
+        if not message.startswith(line):
+            return False
+        message = message[len(line):].lstrip()
+    return not message
+
+
+def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None, on_stall=None):
+    def send_key(value):
+        call(["agent", "send-keys", target, value])
+
     key = CLEAR_INPUT_KEY.get(kind)
     if key:
         sleep = sleep or time.sleep
@@ -309,10 +359,13 @@ def prompt_agent(call, read, target, text, *opts, kind="claude", sleep=None):
                 break
             if n >= CLEAR_MAX:
                 return {"waiting": "input_not_cleared"}
-            call(["agent", "send-keys", target, key])
+            send_key(key)
             n += 1
             sleep(CLEAR_PAUSE_S)
-    return {"result": call(["agent", "prompt", target, text, *opts])}
+    result = call(["agent", "prompt", target, text, *opts])
+    if on_stall and "agent_prompt_stalled" in json.dumps(result):
+        on_stall(lambda: send_key("enter"))
+    return {"result": result}
 
 
 def read_text(r):
@@ -342,6 +395,13 @@ def turn_start_error(text):
 
 PROMPT_UNTIL = ("--until", "working", "--until", "idle", "--until", "done", "--until", "blocked")
 WORKER_DISALLOWED = ("SendMessage",)
+CLAUDE_WORKER_TOOLS = {
+    "builder": ("Bash", "Read", "Write", "Edit"),
+    "test_writer": ("Bash", "Read", "Write", "Edit"),
+    "tester": ("Bash", "Read", "Write", "Edit"),
+    "reviewer": ("Bash", "Read", "Write", "Edit"),
+    "reviewer-final": ("Bash", "Read", "Write", "Edit"),
+}
 
 
 EDIT_TOOLS_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
@@ -440,8 +500,55 @@ def upload_guard_settings(a, edit_guard, shell_guard):
     return f"{a.remote_home}/{a.remote_box}/{name}"
 
 
+def codex_role(name):
+    if re.search(r"-test-writer(?:-r\d+)?$", name or ""):
+        return "test_writer"
+    slot = team_layout.role_of_agent(name)
+    if slot and slot.startswith("reviewer-"):
+        return "reviewer"
+    return slot if slot in ("builder", "tester") else None
+
+
+POLICY_FILES = ("hooks/policy_guard.py", "policy.default.toml", "shared/command_approval.py",
+                "shared/path_rules.py", "shared/policy.py", "shared/uncovered.py",
+                "use/approvals.py", "use/herdr_drive.py", "use/report.py",
+                "shared/target.py", "shared/tool_paths.py", "shared/herdr_space.py")
+
+
+def policy_network(ws, role, config=None):
+    config = config or os.environ.get("HERDR_TRACKS_CONFIG")
+    if not ws or not role or not config:
+        return False
+    try:
+        with open(config, "rb") as f:
+            modes = tomllib.load(f).get("codex", {}).get("approval", {})
+        if modes.get(role) != "policy":
+            return False
+        app = Path(ws).resolve() / tool_paths.APP_REL
+        source = tool_paths.source_root()
+        if not source or app == Path(source).resolve():
+            return False
+        for rel in POLICY_FILES:
+            installed = app / rel
+            if (not installed.is_file() or installed.resolve() != installed
+                    or installed.read_bytes() != (Path(source) / rel).read_bytes()):
+                return False
+        target = app / "hooks/policy_guard.py"
+        groups = json.loads((Path(ws) / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        for group in groups:
+            if group.get("matcher") != "Bash" or group.get("disabled"):
+                continue
+            for hook in group["hooks"]:
+                if (hook.get("type") == "command" and not hook.get("async") and not hook.get("disabled")
+                        and hook.get("command") == shlex.join(["python3", "-I", str(target)])):
+                    return True
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return False
+    return False
+
+
 def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False, edit_guard=None, shell_guard=None,
-               settings_file=None, ws=None):
+               settings_file=None, ws=None, config=None, cwd=None):
     ws = None if MACHINE else ws
     if kind == "claude":
         deny = ["--disallowedTools", ",".join(WORKER_DISALLOWED)] if worker else []
@@ -450,9 +557,23 @@ def start_args(kind, name, model=None, effort=None, add_dirs=None, worker=False,
         if ws and add_dirs:
             add_dirs = [d for d in add_dirs if d and not inside(d, ws)]
         base = ["--permission-mode", "auto", *deny, "-n", name, *hooks]
+        if worker:
+            slot = team_layout.role_of_agent(name)
+            role = "reviewer" if slot in ("reviewer-spec", "reviewer-standards") else slot
+            if re.fullmatch(r"(?:[a-z0-9]{1,5}-i\d+|i\d+-[a-z0-9]+)-test-writer(?:-r\d+)?", name or ""):
+                role = "test_writer"
+            if role in CLAUDE_WORKER_TOOLS:
+                base.extend(["--tools", ",".join(CLAUDE_WORKER_TOOLS[role]),
+                             "--strict-mcp-config", "--disable-slash-commands"])
+            elif slot is None:
+                print(f"警告：無法辨識 claude 下游角色 {name!r}，保留原工具設定", file=sys.stderr)
     elif kind == "codex":
         base = ["-s", "workspace-write", "-a", "on-request", "--no-daemon",
                 *(["-c", CODEX_MARKERS] if ws else []), "-c", CODEX_NO_UPDATE]
+        if worker and policy_network(ws, codex_role(name), config):
+            base += ["-c", "sandbox_workspace_write.network_access=true"]
+            if add_dirs and codex_role(name) in ("builder", "test_writer"):
+                add_dirs = writer_roots(ws, cwd, add_dirs)
     elif kind == "agy":
         base = ["--add-dir", ws] if ws else []
     else:
@@ -465,10 +586,7 @@ def submit_message(task_ref, schema_ref, result_ref, extra=""):
     return (f"請完整閱讀並執行 {task_ref}。完成後把結果以 JSON 寫到 {result_ref}（直接寫入；這是唯一合法的路徑與寫法："
             f"用 CLI 內建的編輯功能，codex 為 apply_patch、claude 為 Write；不得先寫到 worktree 或其他位置再複製），"
             f"必須符合 JSON Schema {schema_ref}。"
-            f"GitHub 留言、review 與開 PR 時要送出的文字，先以同樣的方式存成 {comment_ref}，"
-            f"再以 --body-file {comment_ref} 送出（路徑照抄字面值）；不得用 --body／-b 或 stdin 帶行內文字（政策拒絕，#530）。"
-            f"送出 PR review 一律用任務指定的 post_review.py --pr <n> --head <審查對象 SHA> --body-file {comment_ref}；"
-            f"不要把 gh pr review 與其他指令串接（&&、||、;、管線，政策拒絕，#558）。"
+            f"交接留言與 review 只寫入 {comment_ref}，由 lead 排入佇列送出。不要自行發布。"
             f"指令避免過長的單一字詞（核准提示換行時會被硬切而無法判讀；gh api 改用 -f／-F 帶欄位或環境變數，#547）。"
             f"{extra}最後只回覆 DONE。")
 
@@ -490,7 +608,8 @@ def issue_from_tab(label):
 EDIT_GUARD_ENV = "HERDR_TRACKS_EDIT_GUARD"
 
 
-def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None, edit_guard=None):
+def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, marker=None, edit_guard=None,
+                  policy_env=None):
     if marker is not None and not re.fullmatch(r"[A-Za-z0-9_]+", marker):
         raise ValueError(f"marker 只能是英數與底線：{marker!r}")
     if issue is not None and not (isinstance(issue, (int, str)) and re.fullmatch(r"\d+", str(issue))):
@@ -506,14 +625,29 @@ def pane_init_cmd(gh_user, cwd, remote=False, git_identity=None, issue=None, mar
             ident = " " + " ".join(f"{k}={shlex.quote(v)}" for k, v in zip(keys, vals))
     if remote:
         iss = f"$env:HERDR_TRACKS_ISSUE={int(issue)}; " if issue is not None else ""
+        for key in ("AGENT_NAME", "WS"):
+            value = (policy_env or {}).get(key)
+            if value:
+                iss += f"$env:HERDR_TRACKS_{key}='" + value.replace("'", "''") + "'; "
         return (f"$env:GH_TOKEN=(gh auth token --user {gh_user}); $env:GH_PROMPT_DISABLED=1; "
                 f'$env:HERDR_TRACKS_AGENT=1; $env:{NO_SUGGEST_ENV}="false"; {iss}{ident}cd {cwd}{_mark(marker, True)}')
     iss = f" HERDR_TRACKS_ISSUE={int(issue)}" if issue is not None else ""
     guard = f" {EDIT_GUARD_ENV}={shlex.quote(edit_guard or '')}"
+    for key, value in (policy_env or {}).items():
+        guard += f" HERDR_TRACKS_{key}={shlex.quote(value or '')}"
     return f"{QUIET_PROMPT}; export GH_TOKEN=$(gh auth token --user {gh_user}) GH_PROMPT_DISABLED=1 HERDR_TRACKS_AGENT=1 {NO_SUGGEST_ENV}=false{iss}{ident}{guard}; cd {cwd}{_mark(marker, False)}"
 
 
-QUIET_PROMPT = ("[ -n \"$FISH_VERSION\" ] && eval 'function fish_prompt; printf \"%s\" \"> \"; end; "
+QUIET_PROMPT = (" [ -n \"$FISH_VERSION\" ] && eval 'begin; "
+                "for handler in (functions --handlers-type generic | "
+                "string replace -rf \"^fish_(?:pre|post)exec +\" \"\"); "
+                "functions --erase -- \"$handler\"; end; "
+                "set -g fish_history \"\"; "
+                "set -l children /proc/$fish_pid/task/$fish_pid/children; "
+                "if test -r $children; for attempt in (seq 100); "
+                "read -lz pending < $children; or break; command sleep 0.02; end; end; "
+                "command true; end; "
+                "function fish_prompt; printf \"%s\" \"> \"; end; "
                 "function fish_right_prompt; end'")
 
 
@@ -600,13 +734,22 @@ def start_retryable(text, new_pane=False):
     return code in RETRYABLE_CODES if code else bool(_RETRYABLE_TEXT.search(text))
 
 
-def idle_shell(info):
-    pi = (info.get("result") or {}).get("process_info") if isinstance(info, dict) else None
+def _foreground(info):
+    result = info.get("result") if isinstance(info, dict) else None
+    pi = result.get("process_info") if isinstance(result, dict) else None
     if not isinstance(pi, dict):
-        return False
+        return []
     fg = pi.get("foreground_processes")
     if not isinstance(fg, list) or not all(isinstance(p, dict) for p in fg):
+        return []
+    return fg
+
+
+def idle_shell(info):
+    fg = _foreground(info)
+    if not fg:
         return False
+    pi = info["result"]["process_info"]
     shell = [p for p in fg if p.get("pid") == pi.get("shell_pid")]
     return bool(shell) and all(p.get("name") == shell[0].get("name") for p in fg)
 
@@ -615,15 +758,22 @@ def process_info(call, pane):
     return call("pane", "process-info", "--pane", pane)
 
 
-def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, idle=None):
+def start_with_retry(start, new_pane=False, exists=None, sleep=None, settle=None, inspect_pane=None):
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
             return start()
         except RuntimeError as e:
-            owned = new_pane or (idle is not None and _pane_busy(str(e)) and idle())
-            if attempt == START_ATTEMPTS or not start_retryable(str(e), owned):
+            busy = _pane_busy(str(e))
+            if attempt == START_ATTEMPTS:
+                if busy and inspect_pane is not None:
+                    names = [p["name"] for p in _foreground(inspect_pane()) if p.get("name")]
+                    if names:
+                        raise RuntimeError(f"{e}（前景程序：{', '.join(names)}）") from e
                 raise
-            if settle is not None and _pane_busy(str(e)):
+            owned = new_pane or (busy and inspect_pane is not None and idle_shell(inspect_pane()))
+            if not start_retryable(str(e), owned):
+                raise
+            if settle is not None and busy:
                 settle()
         (sleep or time.sleep)(START_RETRY_S)
         if exists is not None and exists():
@@ -646,10 +796,37 @@ def reject_superseded_prompt(name, role=None, audit_file=None, sleep=None):
     return p
 
 
+def writer_roots(ws, cwd, dirs):
+    import target
+    common = Path(target.path(ws)).absolute() / ".git"
+    roots = [d for d in dirs if Path(d).resolve() != common.resolve()]
+    if len(roots) == len(dirs) or not cwd or common.resolve() != common:
+        return roots
+    wt = Path(cwd).resolve()
+    marker = wt / ".git"
+    try:
+        if marker.is_symlink() or not wt.is_relative_to(Path(ws).resolve() / "worktree"):
+            return roots
+        prefix, _, path = marker.read_text().strip().partition(": ")
+        own = (wt / path).resolve(strict=True)
+        if prefix != "gitdir" or own.parent != common / "worktrees":
+            return roots
+        if Path((own / "gitdir").read_text().strip()).resolve() != marker:
+            return roots
+        shared = [common / rel for rel in ("objects", "refs/heads", "logs/refs/heads")]
+        if any(root.resolve() != root for root in shared):
+            return roots
+    except (OSError, ValueError, RuntimeError):
+        return roots
+    return roots + [str(root) for root in (own, *shared)]
+
+
 def worker_args(a, settings_file=None):
+    dirs = getattr(a, "add_dirs", None)
     return start_args(a.kind, a.name, _opt(a, "model"), _opt(a, "effort"),
-                      getattr(a, "add_dirs", None), worker=True, edit_guard=_opt(a, "edit_guard"),
-                      shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"))
+                      dirs, worker=True, edit_guard=_opt(a, "edit_guard"),
+                      shell_guard=_opt(a, "shell_guard"), settings_file=settings_file, ws=_opt(a, "ws"),
+                      config=_opt(a, "config"), cwd=_opt(a, "cwd"))
 
 
 def dispatched_worker(a, pane):
@@ -657,6 +834,11 @@ def dispatched_worker(a, pane):
     expected = worker_args(a)
     identity = _identity(a)
     required = {"HERDR_TRACKS_AGENT": "1"}
+    if a.kind == "codex" and _opt(a, "worktree"):
+        required["HERDR_TRACKS_WORKTREE"] = a.worktree
+    if "sandbox_workspace_write.network_access=true" in expected:
+        required["HERDR_TRACKS_ROLE"] = codex_role(a.name)
+        required["HERDR_TRACKS_REPO"] = _opt(a, "repo") or ""
     if identity:
         for role in ("AUTHOR", "COMMITTER"):
             required[f"GIT_{role}_NAME"], required[f"GIT_{role}_EMAIL"] = identity
@@ -719,8 +901,19 @@ def ensure_agent(a):
         target, direction = pick_pane(a.split_in)
         pane = herdr("pane", "split", "--pane", target, "--direction", direction,
                      "--cwd", a.cwd, "--no-focus")["result"]["pane"]["pane_id"]
+    policy_env = {}
+    if a.kind == "codex" and not MACHINE:
+        role = codex_role(a.name)
+        policy_env = {"ROLE": role, "WS": _opt(a, "ws"), "BOX": _opt(a, "box"),
+                      "REPO": _opt(a, "repo"),
+                      "WORKTREE": _opt(a, "worktree") or (a.cwd if role in ("builder", "test_writer") else None),
+                      "POLICY": _opt(a, "policy")}
+    policy_env.update(AGENT_NAME=a.name, WS=_opt(a, "ws"))
+    if not MACHINE and _opt(a, "config"):
+        policy_env["CONFIG"] = os.path.abspath(a.config)
     wait_shell_ready(lambda *x: herdr(*x, check=False), pane,
                      lambda m: pane_init_cmd(a.gh_user, a.cwd, remote=bool(MACHINE), git_identity=_identity(a),
+                                             policy_env=policy_env,
                                              issue=issue_from_tab(getattr(a, "tab", None)), marker=m,
                                              edit_guard=guards[0] if a.kind == "agy" else None),
                      close=not a.use_pane)
@@ -730,7 +923,7 @@ def ensure_agent(a):
                          new_pane=new_pane, exists=lambda: agent_status(a.name) is not None,
                          settle=lambda: settle_shell(lambda *x: herdr(*x, check=False), pane, remote=bool(MACHINE),
                                                      close=new_pane),
-                         idle=lambda: idle_shell(process_info(lambda *x: herdr(*x, check=False), pane)))
+                         inspect_pane=lambda: process_info(lambda *x: herdr(*x, check=False), pane))
         return True
     except RuntimeError as e:
         if "not_ready" not in str(e) and "blocked during startup" not in str(e):
@@ -742,7 +935,7 @@ def ensure_agent(a):
         if _blank(text):
             text = _pane_text("--source", "recent-unwrapped", "--lines", "80")
         text = redact(text)
-        c = classify_block(text)
+        c = classify_block(text, _opt(a, "ws") or a.cwd)
         raise StartBlocked(c["reason"], c["hint"], text)
 
 
@@ -767,6 +960,10 @@ def run():
     g.add_argument("--split-in", help="在這個 pane 所在的 tab 切出新 pane")
     g.add_argument("--tab", help="放進 issue team 的 `i<n>` tab（位置由 team_layout 決定，tab 不存在就建立），例如 i35")
     ap.add_argument("--role", choices=team_layout.ROLES, help="issue team 版面角色；預設由 agent 名稱 i<n>-<cli>-<role> 推得")
+    ap.add_argument("--config")
+    ap.add_argument("--repo")
+    ap.add_argument("--worktree")
+    ap.add_argument("--policy")
     ap.add_argument("--audit-role", help="稽核紀錄的角色（與 approvals 相同：builder、tester、test_writer、reviewer，#535）")
     ap.add_argument("--instance", type=int, default=1, help="同一版面角色的第幾位（tester#<n>），預設 1")
     ap.add_argument("--research", action="store_true", help="研究類 issue：版面含 researcher 位")
@@ -827,15 +1024,37 @@ def run():
                   "error": f"{a.name} 無法開始回合（codex：{reason}）；codex 以啟動當下的權限設定比對，"
                            f"重送任務不會成功，需重新啟動此 agent（#604）", "screen": redact(scr)}, 4)
 
-    def check_result():
+    def check_result(*, submitting_retry=False):
         if MACHINE:
-            scp_get(os.path.basename(result_path), result_path)
+            if scp_get(os.path.basename(result_path), result_path):
+                comment = result_path.removesuffix(".result.json") + ".comment.md"
+                scp_get(os.path.basename(comment), comment)
         if not os.path.exists(result_path):
             return None, "結果檔不存在"
         try:
             data = json.load(open(result_path, encoding="utf-8"))
         except json.JSONDecodeError as e:
             return None, f"不是合法 JSON：{e}"
+        if schema.get("x-equal-length") == ["fixes", "return_reasons"]:
+            format_schema = {k: v for k, v in schema.items() if k not in ("x-equal-length", "if", "then")}
+            if not validate(data, format_schema) and data.get("verdict") == "fixes" and state.get("hash") == h:
+                items = [x for x in data["fixes"] if (x["issue"] if isinstance(x, dict) else x).strip()]
+                if length_mismatch(data, schema) or not items:
+                    if state.get("rewrite_lengths"):
+                        if not items:
+                            item_schema = (schema.get("properties") or {}).get("fixes", {}).get("items") or {}
+                            if item_schema.get("type") == "object":
+                                data["fixes"] = []
+                                data["return_reasons"] = ["defect"]
+                                return data, None
+                            summary = data["summary"].strip()
+                            data["fixes"] = [summary or "最後把關未通過"]
+                        data["return_reasons"] = ["defect"] * len(data["fixes"])
+                    else:
+                        if submitting_retry:
+                            state["rewrite_lengths"] = True
+                        if not validate(data, schema):
+                            return None, "$: fixes 至少需要 1 個非空白項目"
         errs = validate(data, schema)
         return (data, None) if not errs else (None, "；".join(errs))
 
@@ -855,6 +1074,11 @@ def run():
     schema_ref = f"{rbase}/{os.path.basename(a.schema_file)}" if MACHINE else a.schema_file
     result_ref = f"{rbase}/{os.path.basename(result_path)}" if MACHINE else result_path
 
+    def check_hook_review(scr, unsent=lambda: None):
+        if a.kind == "codex" and is_hook_review(scr):
+            unsent()
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+
     def submit(extra="", unsent=lambda: None):
         if MACHINE:
             rb = a.remote_box.replace("/", "\\")
@@ -862,24 +1086,48 @@ def run():
             scp_put(a.task_file, os.path.basename(a.task_file))
             scp_put(a.schema_file, os.path.basename(a.schema_file))
         msg = submit_message(task_ref, schema_ref, result_ref, extra)
+
+        def on_stall(send_enter):
+            for poll in range(RETRY_POLLS + 1):
+                if poll:
+                    time.sleep(RETRY_INTERVAL_S)
+                activity = agent_status(a.name)
+                scr = screen(a.name)
+                check_hook_review(scr, unsent)
+                pending = activity in ("idle", "done", "blocked") and matches_draft(scr, msg)
+                if activity == "blocked" or parse_prompt(strip_input_box(scr)):
+                    if pending:
+                        unsent()
+                    emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": redact(scr)}, 3)
+                if poll and activity == "working":
+                    return
+                if not poll:
+                    if not pending:
+                        break
+                    send_enter()
+                elif poll == RETRY_POLLS and pending:
+                    unsent()
+            fail_if_turn_not_started(scr)
+            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+
         sent = prompt_agent(lambda argv: herdr(*argv, check=False),
                             lambda: read_text(herdr("agent", "read", a.name, "--source", "visible", check=False)),
-                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind)
+                            a.name, msg, "--wait", *PROMPT_UNTIL, "--timeout", "600000", kind=a.kind,
+                            on_stall=on_stall)
         if "waiting" in sent:
             unsent()
             scr = redact(screen(a.name))
-            c = {"reason": "input_not_cleared", "hint": INPUT_HINT} if sent["waiting"] == "input_not_cleared" else classify_block(scr)
+            c = ({"reason": "input_not_cleared", "hint": INPUT_HINT}
+                 if sent["waiting"] == "input_not_cleared" else classify_block(scr, a.ws or a.cwd))
             emit({"status": "blocked", **c, "screen": scr}, 3)
         r = sent["result"]
         if isinstance(r, dict) and herdr_code(str(r.get("error") or "")) == "agent_blocked":
             unsent()
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
-        if "agent_prompt_stalled" in json.dumps(r):
-            scr = screen(a.name)
-            fail_if_turn_not_started(scr)
-            emit({"status": "failed", "error": "交派後 agent 沒有開始動作", "screen": scr}, 4)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
+    if a.kind == "codex":
+        check_hook_review(screen(a.name))
     if state.get("hash") != h or (started is True and data is None):
         if state.get("hash") and agent_status(a.name) == "blocked":
             issue = issue_from_tab(a.tab)
@@ -893,7 +1141,7 @@ def run():
         submit(unsent=lambda: restore_state(state_path, prior))
     elif agent_status(a.name) == "blocked":
         scr = redact(screen(a.name))
-        emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+        emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
 
     deadline = time.time() + min(a.timeout_s, a.poll_s)
     while time.time() < deadline:
@@ -905,16 +1153,23 @@ def run():
         status = (st.get("result") or {}).get("agent", {}).get("agent_status") or agent_status(a.name)
         if status == "blocked":
             scr = redact(screen(a.name))
-            emit({"status": "blocked", **classify_block(scr), "screen": scr}, 3)
+            emit({"status": "blocked", **classify_block(scr, a.ws or a.cwd), "screen": scr}, 3)
         if status in ("idle", "done"):
-            data, err = check_result()
+            data, err = check_result(submitting_retry=True)
             if data is not None:
                 state["phase"] = "done"
                 json.dump(state, open(state_path, "w"))
                 emit({"status": "ok", "result": data, "cached": False}, 0)
-            fail_if_turn_not_started(screen(a.name))
+            scr = screen(a.name)
+            check_hook_review(scr)
+            fail_if_turn_not_started(scr)
             if state["fixes"] >= a.max_fixes:
                 emit({"status": "failed", "error": f"結果檔仍不合格：{err}", "screen": screen(a.name)}, 4)
+            if os.path.exists(result_path):
+                os.remove(result_path)
+            if MACHINE:
+                rb = a.remote_box.replace("/", "\\")
+                ssh_run(f'if exist "{rb}\\{os.path.basename(result_path)}" del /f /q "{rb}\\{os.path.basename(result_path)}"')
             state["fixes"] += 1
             json.dump(state, open(state_path, "w"))
             submit(f"（上一次結果不合格：{err}。請修正後重寫結果檔。）")

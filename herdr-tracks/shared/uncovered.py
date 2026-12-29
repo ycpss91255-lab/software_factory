@@ -61,7 +61,25 @@ _GIT_REWRITE = {"rebase", "filter-branch", "filter-repo", "replace"}
 _GH_SETTINGS = {"repo", "ruleset", "secret", "variable", "label", "release", "workflow", "run", "cache", "project",
                 "gist", "extension", "alias", "config", "org"}
 _GH_SPEND = {"codespace", "auth", "ssh-key", "gpg-key", "attestation"}
-_FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+_FIND_BAD = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls", "-files0-from"}
+_FIND_LEAD_OPTS = {"-H", "-L", "-P"}
+_FIND_OPT_O = re.compile(r"^-O\d+$")
+_FIND_FILE_TESTS = {"-newer", "-anewer", "-cnewer", "-samefile"}
+_FIND_NEWER_XY = re.compile(r"^-newer[aBcm][aBcm]$")
+_FIND_NEWER_XT = re.compile(r"^-newer[aBcm]t$")
+_FIND_VALUE_TESTS = {
+    "-amin", "-atime", "-cmin", "-context", "-ctime", "-fstype", "-gid", "-group",
+    "-ilname", "-iname", "-inum", "-ipath", "-iregex", "-iwholename", "-links", "-lname",
+    "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-path", "-perm", "-printf",
+    "-regex", "-regextype", "-size", "-type", "-uid", "-used", "-user", "-wholename", "-xtype",
+}
+_FIND_NOARG_TESTS = {
+    "!", ",", "-a", "-and", "-d", "-daystart", "-depth", "-empty", "-executable", "-false",
+    "-follow", "-help", "--help", "-ignore_readdir_race", "-ls", "-mount", "-noignore_readdir_race",
+    "-nogroup", "-noleaf", "-not", "-nouser", "-nowarn", "-o", "-or", "-print", "-print0",
+    "-prune", "-quit", "-readable", "-true", "-version", "--version", "-warn", "-writable", "-xdev",
+}
+_FIND_EXPANSION = re.compile(r"[$`]|\{.*(?:,|\.\.).*\}", re.S)
 _REDIR_W = {">", ">>", ">|", "&>", "&>>", ">&"}
 _REDIR_R = {"<", "<&"}
 _DATA = {"<<", "<<-", "<<<"}
@@ -196,14 +214,91 @@ def _check_paths(pol, role, ctx, reads, writes, cwd):
     return worst
 
 
-def _targets(toks, prog, strict=True):
-    reads, writes, pos = [], [], []
+def _find_reads(args):
+    for t in args:
+        if _FIND_EXPANSION.search(t):
+            return [], f"find 參數含變數或大括號展開：{t[:80]}"
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t in _FIND_LEAD_OPTS or _FIND_OPT_O.fullmatch(t):
+            i += 1
+        elif t == "-D":
+            if i + 1 >= len(args):
+                return [], "find 選項 -D 缺少參數"
+            i += 2
+        elif t == "--":
+            i += 1
+            break
+        else:
+            break
+    reads = []
+    while i < len(args):
+        t = args[i]
+        if (t.startswith("-") and t != "-") or t == "!":
+            break
+        reads.append(t)
+        i += 1
+    if not reads:
+        reads.append(".")
+    while i < len(args):
+        t = args[i]
+        if t in _FIND_BAD:
+            return reads, "find 帶 -exec／-delete／-fprint 等動作"
+        if t in _FIND_FILE_TESTS or _FIND_NEWER_XY.fullmatch(t):
+            if i + 1 >= len(args):
+                return reads, f"find 條件 {t[:40]} 缺少參數"
+            reads.append(args[i + 1])
+            i += 2
+            continue
+        if t in _FIND_VALUE_TESTS or _FIND_NEWER_XT.fullmatch(t):
+            if i + 1 >= len(args):
+                return reads, f"find 條件 {t[:40]} 缺少參數"
+            i += 2
+            continue
+        if t in _FIND_NOARG_TESTS:
+            i += 1
+            continue
+        return reads, f"find 含未知或未涵蓋的條件：{t[:40]}"
+    return reads, None
+
+
+_FIND_TOKEN = re.compile(
+    r"""[();<>|&]+|(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^ \t\r\n();<>|&"'\\])+""",
+    re.DOTALL,
+)
+
+
+def _find_redirects(body, toks):
+    words = list(_FIND_TOKEN.finditer(body))
+    if len(words) != len(toks):
+        return None
+    args = words[1:]
+    redirects = set()
+    for i, word in enumerate(args):
+        raw = word.group()
+        if raw in _REDIR_W | _REDIR_R | _DATA:
+            redirects.add(i)
+            if i and raw.startswith(("<", ">")) and args[i - 1].end() == word.start():
+                if re.fullmatch("[0-9]+", args[i - 1].group()):
+                    redirects.add(i - 1)
+        elif raw[0] in "();<>|&":
+            return None
+    return redirects
+
+
+def _targets(toks, prog, strict=True, redirects=frozenset()):
+    reads, writes, pos, raw_args = [], [], [], []
     i = 0
     while i < len(toks):
         t = toks[i]
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         if t in ("(", ")", "<(", ">(") or t.endswith("(") or t.startswith(")"):
             return reads, writes, "子 shell 或行程替換"
+        if prog == "find" and i not in redirects:
+            raw_args.append(t)
+            i += 1
+            continue
         if t in _DATA:
             i += 2
             continue
@@ -216,6 +311,9 @@ def _targets(toks, prog, strict=True):
             (writes if t in _REDIR_W else reads).append(nxt)
             i += 2
             continue
+        if re.fullmatch(r"\d+", t) and (prog == "find" or nxt in _REDIR_W | _REDIR_R):
+            i += 1
+            continue
         if t.startswith("-") and t != "-":
             if "=" in t and "/" in t.split("=", 1)[1]:
                 reads.append(t.split("=", 1)[1])
@@ -227,11 +325,14 @@ def _targets(toks, prog, strict=True):
                 writes.append(t.split("=", 1)[1])
             i += 1
             continue
-        if re.fullmatch(r"\d+", t) and nxt in _REDIR_W | _REDIR_R:
-            i += 1
-            continue
         pos.append(t)
         i += 1
+    if prog == "find":
+        if strict and re.search(r"://", " ".join(raw_args)):
+            return reads, writes, "參數含網址"
+        find_reads, problem = _find_reads(raw_args)
+        reads += find_reads
+        return reads, writes, problem
     if strict and re.search(r"://", " ".join(pos)):
         return reads, writes, "參數含網址"
     if prog == "chmod" and pos:
@@ -255,10 +356,10 @@ def _targets(toks, prog, strict=True):
     return reads, writes, None
 
 
-def _foreign_repo(toks, repo):
-    if not repo:
+def _foreign_repo(toks, repo, require_repo=False):
+    if not repo and not require_repo:
         return None
-    want = repo.lower()
+    want = (repo or "").lower()
     for i, t in enumerate(toks):
         got = None
         if t in ("-R", "--repo") and i + 1 < len(toks):
@@ -375,7 +476,10 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         return _major("unverifiable", "指令前有環境變數設定（可改變程式行為）")
     prog = os.path.basename(toks[0])
     known = prog if prog in READ_ONLY | LOCAL_WRITE else ""
-    reads, writes, problem = _targets(toks[1:], known, strict=not policy_allowed)
+    redirects = _find_redirects(body, toks) if known == "find" else set()
+    if redirects is None:
+        return _major("unverifiable", "find 重新導向無法解析")
+    reads, writes, problem = _targets(toks[1:], known, strict=not policy_allowed, redirects=redirects)
     if problem:
         return _major("unverifiable", problem)
     if policy_allowed:
@@ -393,6 +497,33 @@ def _local(pol, role, body, ctx, cwd, policy_allowed, assigned=False):
         "auto", "local", f"自動放行（#305）：{prog} 只影響本 issue 的 worktree 或 <box>，可還原、無對外寫入")
 
 
+def _foreign_gh_env(segs, repo):
+    exported = {}
+    for seg in segs:
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            continue
+        env = exported if tokens[:1] == ["export"] else exported.copy()
+        for token in tokens:
+            if token in ("env", "export"):
+                continue
+            if re.match(r"^[A-Za-z_]\w*=", token):
+                key, value = token.split("=", 1)
+                if key in ("GH_HOST", "GH_REPO"):
+                    env[key] = value.lower()
+                continue
+            if os.path.basename(token) == "gh":
+                host = env.get("GH_HOST")
+                target = env.get("GH_REPO", "").rstrip("/")
+                if host and host != "github.com":
+                    return "GH_HOST"
+                if target and target.removeprefix("github.com/") != (repo or "").lower():
+                    return "GH_REPO"
+            break
+    return None
+
+
 def classify(pol, role, cmd, ctx, cwd):
     cmd = policy.strip_pipefail(cmd)
     v, why = policy.decide_command(pol, role, cmd, ctx, cwd)
@@ -405,6 +536,10 @@ def classify(pol, role, cmd, ctx, cwd):
         worst = _major("unverifiable", "引號不平衡、含指令展開（$( ) 或反引號）或 heredoc 未結束")
     if not segs:
         return _major("unverifiable", "空白指令")
+    if balanced and ("GH_REPO" in cmd or "GH_HOST" in cmd):
+        foreign = _foreign_gh_env(segs, ctx.get("repo"))
+        if foreign:
+            return _major("external_repo", f"{foreign} 指向本 issue 以外的 repo")
     here = cwd
     for seg in segs:
         r = _segment(pol, role, seg, ctx, here)
@@ -423,8 +558,7 @@ def _segment(pol, role, seg, ctx, cwd):
     if v == "deny":
         return _res("deny", "policy", why)
     plain = policy._TOKEN_SUBST.sub("<tok>", seg)
-    m = policy._ASSIGN.match(plain)
-    body = plain[m.end():] if m else plain
+    names, body = policy._assignments(plain)
     cd = re.match(r"^cd\s+(\S+)$", body)
     if cd:
         paths = _resolve(cd.group(1).strip("'\""), cwd)
@@ -439,12 +573,19 @@ def _segment(pol, role, seg, ctx, cwd):
     if any(t in ("<(", ">(") or t.endswith("(") for t in raw):
         return _major("unverifiable", "行程替換 <( ) 或子 shell 會執行其他指令")
     if v == "allow":
+        inner = policy.shell_command(ctoks)
+        if inner:
+            nested = classify(pol, role, inner, ctx, cwd)
+            if nested["verdict"] not in ("allow", "auto"):
+                return nested
         if ctoks and os.path.basename(ctoks[0]) == "gh":
-            other = _foreign_repo(raw, ctx.get("repo"))
+            writing = (len(ctoks) >= 3 and ctoks[1] in ("issue", "pr")
+                       and ctoks[2] in ("comment", "review", "create", "edit", "close", "merge"))
+            other = _foreign_repo(raw, ctx.get("repo"), require_repo=writing)
             if other:
                 return _major("external_repo", f"指向 {other}，不是本 issue 的 repo")
         return _local(pol, role, body, ctx, cwd, True) or _res("allow", "policy")
     r, _prog = _program(pol, role, body, ctx)
     if r:
         return r
-    return _local(pol, role, body, ctx, cwd, False, assigned=bool(m))
+    return _local(pol, role, body, ctx, cwd, False, assigned=bool(names))

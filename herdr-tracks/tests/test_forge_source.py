@@ -351,7 +351,7 @@ class PolicyTest(unittest.TestCase):
                     self.assertIn("#371", why)
 
     def test_prompt_to_own_issue_agents_still_allowed(self):
-        for cmd in ("herdr agent prompt i7-codex-builder 'next'", "herdr agent prompt w4:pA hi"):
+        for cmd in ("herdr agent prompt i7-codex-builder 'next https://github.com/org/repo/issues/7'", "herdr agent prompt w4:pA 'hi https://github.com/org/repo/issues/7'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.d(cmd)[0], "allow")
 

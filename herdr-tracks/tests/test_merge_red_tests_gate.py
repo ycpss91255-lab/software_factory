@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gates"))
 import pr_gates  # noqa: E402
-from test_red_by_tester_gates import CFG, G, green, red, snap, status  # noqa: E402
+from test_red_by_tester_gates import CFG, G, green, premise, red, snap, status  # noqa: E402
 
 BASE_TIP = "f" * 40
 
@@ -14,6 +14,58 @@ def fake_merge(files=("tests/test_a.py",), parents=None):
     if parents is not None:
         c["parents"] = parents
     return c
+
+
+class MergeProofTest(unittest.TestCase):
+    path = "tests/test_a.py"
+    blob = "b" * 40
+    merge_sha = "d" * 40
+
+    def history(self, premise_only=False):
+        commits = [premise()] if premise_only else [red(), green()]
+        merge = fake_merge(files=(), parents=[commits[-1]["sha"], BASE_TIP])
+        merge.update(remerge_paths=[self.path], remerge_blobs={self.path: self.blob})
+        return [*commits, merge]
+
+    def proof(self, author="tw-acct", sha=merge_sha, path=path, blob=blob):
+        record = premise(author=author)
+        record.update(sha="e" * 40, files=[], body=(
+            f"原因：確認測試衝突解法\n\nMerge-Proof: {sha} {blob} {path}"))
+        return record
+
+    def check_gate(self, commits, expected):
+        result = pr_gates.gate_builder_tests(snap(commits), CFG)
+        self.assertEqual(result["status"], expected, result)
+        return result["detail"]
+
+    def test_only_matching_writer_proof_unlocks_red_merge(self):
+        history = self.history()
+        for invalid in (self.proof(author="bld-acct"), self.proof(sha="d" * 39 + "1"),
+                        self.proof(blob="b" * 39 + "1"), self.proof(path="tests/test_b.py")):
+            with self.subTest(record=invalid):
+                self.check_gate([*history, invalid], "fail")
+        self.check_gate([*history, self.proof()], "pass")
+
+    def test_retroactive_premise_proof_covers_only_the_resolved_version(self):
+        history = self.history(premise_only=True)
+        self.check_gate(history, "fail")
+        confirmed = [*history, self.proof()]
+        for change in ({"path": self.path, "status": "modified"},
+                       {"path": self.path, "status": "removed"},
+                       {"path": "src/a.py", "previous_filename": self.path, "status": "renamed"}):
+            with self.subTest(change=change):
+                edit = green()
+                edit["files"] = [change]
+                self.check_gate([*confirmed, edit], "fail")
+        self.check_gate(confirmed, "pass")
+
+    def test_missing_proof_explains_how_to_confirm(self):
+        detail = self.check_gate(self.history(), "fail")
+        self.assertIn(self.path, detail)
+        self.assertRegex(detail, "tester|test_writer")
+        self.assertIn("確認", detail)
+        self.assertRegex(detail, r"python3? |git ")
+        self.assertNotIn("builder 修改", detail)
 
 
 class FakeMergeSubjectTest(unittest.TestCase):

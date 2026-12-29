@@ -123,6 +123,41 @@ class ReplayRepo:
                        "--box", self.box, *extra])
 
 
+class BatsReplayTest(unittest.TestCase):
+    def test_bats_replay_matches_literal_failed_case_without_number_or_timing(self):
+        path = "test/bats/unit/run_sh_spec.bats"
+        command = f"just test bats-path {path}"
+        for summary, output, expected in (
+            ("opens", "not ok 1 opens", 0),
+            ("opens (", "not ok 3 opens (", 0),
+            ("opens in 50ms", "not ok 2 opens in 7ms", 0),
+            ("opens #1 in debug in 50ms # timeout after 1s",
+             "not ok 2 opens #1 in debug in 7ms # timeout after 1s", 0),
+            ("opens #1 in debug in 50ms # timeout after 1s",
+             "not ok 2 opens #2 in debug in 7ms # timeout after 1s", 1),
+            ("opens", "not ok 1 opens another", 1),
+            ("opens", "ok 1 opens\nnot ok 2 closes", 1),
+            ("opens .", "not ok 1 opens x", 1),
+        ):
+            with self.subTest(summary=summary, output=output):
+                r = ReplayRepo(self)
+                r.write(path, '@test "opens" { true; }\n', r.wt)
+                red = r.commit(red_message(command, f"not ok 1 {summary}"), r.wt)
+                r.green(red, rel="fixed", body="done\n")
+                r.write("just", (
+                    "#!/bin/sh\n"
+                    f'[ "$*" = "test bats-path {path}" ] || exit 2\n'
+                    "if [ -f fixed ]; then echo 'ok 1 opens'; exit 0; fi\n"
+                    f"echo '{output}'\nexit 1\n"
+                ), r.root)
+                Path(r.root, "just").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": r.root + os.pathsep + os.environ["PATH"]}):
+                    status, log = r.replay()
+                self.assertIn("紅 退出碼 1", log)
+                self.assertIn("綠 退出碼 0", log)
+                self.assertEqual(status, expected, log)
+
+
 class ReplayPassTest(unittest.TestCase):
     def test_premise_after_base_sync_skips_replay_only_without_extra_code(self):
         for extra in (False, True):
@@ -328,6 +363,36 @@ class ReplayOutputTest(unittest.TestCase):
 
 
 class ReplayRedReasonTest(unittest.TestCase):
+    def test_python_replay_ignores_tap_in_mixed_summary(self):
+        for runner, failure in (
+            ("unittest", "FAIL: test_demo"),
+            ("pytest", "FAILED tests/test_calc.py::test_demo"),
+        ):
+            for output, expected, reason in (
+                (failure, 0, "符合"),
+                ("not ok 1 opens", 1, "不符"),
+            ):
+                with self.subTest(runner=runner, output=output):
+                    r = ReplayRepo(self)
+                    r.write("tests/test_calc.py", "def test_demo(): assert False\n", r.wt)
+                    command = f"python3 -I -m {runner}"
+                    red = r.commit(red_message(command, f"{failure}\n  not ok 1 opens"), r.wt)
+                    r.green(red, rel="fixed", body="done\n")
+                    r.write("python3", (
+                        "#!/bin/sh\n"
+                        f'[ "$*" = "-I -m {runner}" ] || exit 2\n'
+                        "if [ -f fixed ]; then exit 0; fi\n"
+                        f"echo '{output}'\nexit 1\n"
+                    ), r.root)
+                    stub = Path(r.root, "python3")
+                    stub.chmod(0o755)
+                    with mock.patch.object(sys, "executable", str(stub)):
+                        status, log = r.replay()
+                    self.assertIn("紅 退出碼 1", log)
+                    self.assertIn("綠 退出碼 0", log)
+                    self.assertEqual(status, expected, log)
+                    self.assertRegex(log, rf"紅燈原因：{reason}.*test_demo")
+
     def red_with_summary(self, r, summary):
         r.write("tests/test_calc.py", TEST_CALC.format(a=1, b=2, want=3), r.wt)
         red = r.commit(red_message(DISCOVER, summary), r.wt)
@@ -427,6 +492,141 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_other_author_removing_restored_test_invalidates_earlier_retraction(self):
+        r = ReplayRepo(self)
+        path = "tests/test_calc.py"
+        original = TWO_CALC.format(double=DOUBLE)
+        removed = TWO_CALC.format(double="")
+        r.write(path, removed, r.wt)
+        add = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+        r.write(path, original, r.wt)
+        double = r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt)
+        r.write(path, removed, r.wt)
+        r.commit("test(calc): premise — 撤回倍增案例（#1）\n\n原因：暫停倍增需求。", r.wt)
+        r.write(path, original, r.wt)
+        r.commit("test(calc): premise — 恢復倍增案例（#1）\n\n原因：確認保留倍增需求。", r.wt)
+        r.write(path, removed, r.wt)
+        r.git("commit", "-qam", "chore(calc): 整理案例（#1）",
+              "--author=other <other@users.noreply.github.com>", cwd=r.wt)
+        green = r.green(add, double, body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 1, out)
+        self.assertNotIn("已由 premise 撤回", out)
+        self.assertRegex(out, rf"紅 {double[:12]}\S* 綠 {green[:12]}\S*：不通過")
+        self.assertRegex(out, rf"紅 {add[:12]}\S* 綠 {green[:12]}\S*：通過")
+
+    def test_earlier_retraction_does_not_cover_a_later_removal_that_is_not_a_writer_premise(self):
+        other = "--author=other <other@users.noreply.github.com>"
+        renamed = DOUBLE.replace("test_double", "test_twice")
+        for name, final, message, author in (
+            ("other_premise", "", "test(calc): premise — 刪除倍增案例（#1）\n\n原因：暫停倍增需求。", (other,)),
+            ("other_rename", renamed, "chore(calc): 整理案例（#1）", (other,)),
+            ("writer_ordinary", "", "chore(calc): 整理案例（#1）", ()),
+        ):
+            with self.subTest(name=name):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                original = TWO_CALC.format(double=DOUBLE)
+                removed = TWO_CALC.format(double="")
+                r.write(path, removed, r.wt)
+                add = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+                r.write(path, original, r.wt)
+                double = r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt)
+                r.write(path, removed, r.wt)
+                r.commit("test(calc): premise — 撤回倍增案例（#1）\n\n原因：暫停倍增需求。", r.wt)
+                r.write(path, original, r.wt)
+                r.commit("test(calc): premise — 恢復倍增案例（#1）\n\n原因：確認保留倍增需求。", r.wt)
+                r.write(path, TWO_CALC.format(double=final), r.wt)
+                r.git("commit", "-qam", message, *author, cwd=r.wt)
+                green = r.green(add, double,
+                                body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 1, out)
+                self.assertNotIn("已由 premise 撤回", out)
+                self.assertRegex(out, rf"紅 {double[:12]}\S* 綠 {green[:12]}\S*：不通過")
+                self.assertRegex(out, rf"紅 {add[:12]}\S* 綠 {green[:12]}\S*：通過")
+
+    def test_premise_retraction_requires_the_red_writer_and_a_surviving_pair(self):
+        for rename, writer, remaining, broken in (
+            (True, True, True, False),
+            (False, True, True, False),
+            (True, False, True, False),
+            (False, True, False, False),
+            (True, True, True, True),
+        ):
+            with self.subTest(rename=rename, writer=writer, remaining=remaining, broken=broken):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                first = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+                revised = TEST_CALC.format(a=0, b=0, want=0)
+                if rename:
+                    revised = revised.replace("test_add", "test_zero")
+                else:
+                    revised = revised.split("    def test_add")[0] + "    pass\n"
+                r.write(path, revised, r.wt)
+                premise = "test(calc): premise — 撤回相加案例（#1）\n\n原因：取消相加需求。"
+                if writer:
+                    change = r.commit(premise, r.wt)
+                else:
+                    r.git("commit", "-qam", premise, "--author=other <other@users.noreply.github.com>", cwd=r.wt)
+                    change = r.git("rev-parse", "HEAD", cwd=r.wt)
+                reds = [first]
+                if remaining:
+                    r.write(path, revised + DOUBLE, r.wt)
+                    reds.append(r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt))
+                result = "a" if broken else "a * 2"
+                green = r.green(*reds, body=f"def add(a, b):\n    return a + b\n\ndef double(a):\n    return {result}\n")
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0 if writer and remaining and not broken else 1, out)
+                if writer:
+                    self.assertIn("已由 premise 撤回", out)
+                    self.assertIn(change[:7], out)
+                else:
+                    self.assertNotIn("已由 premise 撤回", out)
+                if remaining:
+                    verdict = "不通過" if broken else "通過"
+                    self.assertRegex(out, rf"紅 {reds[1][:12]}\S* 綠 {green[:12]}\S*：{verdict}")
+
+    def test_writer_premise_does_not_retract_a_test_that_another_account_removes_in_an_ordinary_commit(self):
+        builder = ("-c", "user.name=other", "-c", "user.email=other@users.noreply.github.com")
+        for rename in (True, False):
+            with self.subTest(rename=rename):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                red_add = r.commit(red_message(FULL_SUITE, "FAIL: test_add"), r.wt)
+                r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+                red_double = r.commit(red_message(FULL_SUITE, "ERROR: test_double"), r.wt)
+                renamed = TWO_CALC.replace("test_add", "test_zero")
+                r.write(path, renamed.format(double=DOUBLE), r.wt)
+                premise = r.commit("test(calc): premise — 改名相加案例（#1）\n\n原因：相加案例改由零值名稱追蹤。", r.wt)
+                red_sub = r.red(f"cd sub && {DISCOVER}", rel="sub/tests/test_calc.py")
+
+                dropped = DOUBLE.replace("test_double", "test_twice") if rename else ""
+                r.write(path, renamed.format(double=dropped), r.wt)
+                r.git("add", "-A", cwd=r.wt)
+                r.git(*builder, "commit", "-q", "-m", "chore(calc): 整理案例（#1）", cwd=r.wt)
+                r.write("calc.py", "def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n", r.wt)
+                r.write("sub/calc.py", "def add(a, b):\n    return a + b\n", r.wt)
+                r.git("add", "-A", cwd=r.wt)
+                r.git(*builder, "commit", "-q", "-m", green_message(red_add, red_double, red_sub), cwd=r.wt)
+                green = r.git("rev-parse", "HEAD", cwd=r.wt)
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 1, out)
+                self.assertIn("已由 premise 撤回", out)
+                self.assertIn(premise[:7], out)
+                self.assertRegex(out, rf"紅 {red_double[:12]}\S* 綠 {green[:12]}\S*：不通過")
+                self.assertRegex(out, rf"紅 {red_sub[:12]}\S* 綠 {green[:12]}\S*：通過")
+
     def test_full_suite_red_is_replayed_on_its_own_tests_so_interleaved_reds_do_not_block_earlier_greens(self):
         r = ReplayRepo(self)
         r.write("calc.py", "def add(a, b):\n    return 0\n\n\ndef double(a):\n    return 0\n", r.wt)

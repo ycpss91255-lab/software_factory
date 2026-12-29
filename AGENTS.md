@@ -57,13 +57,13 @@
 
 ## Workspace 佈局
 
-- 佈局為 `<name>_ws/src/` 加 `<name>_ws/.worktree/<branch>/`；目錄名預設 `.worktree`，在腳本與設定中是單一可覆寫的值（#25、#26）。
+- 佈局為 `<name>_ws/src/` 加 `<name>_ws/worktree/<issue編號>/<slug>/`。以下 worktree 佈局、命名與清理規則依 #238，取代 #25、#26 的對應條文。
 - agent（coordinator 與 lead）一律從 `<name>_ws` 啟動；不在此位置啟動時要提醒使用者。此條依 #620，取代較早 #25 的「從 `<name>_ws/src` 啟動」（#620）。
 - `<name>_ws/src`（init 時選定的目標目錄）只放 repo 本身的內容；harness（skill、hook 設定、給 agent 的 AGENTS／CLAUDE 指示、`.box`、`.herdr-tracks`）放在 `<name>_ws` 這層，由 init 安裝，不 commit 進 repo。software_factory 視同一般目標 repo：skill 原始碼在 `skills/`，執行時用 init 裝在 `<name>_ws` 的版本（#620、#648）。
 - `src` 追進行中的整合分支：目前是預設分支 `agent`，#46 實作後改追進行中的 milestone branch，沒有進行中的 milestone branch 時暫指向 `main`；此條依 #46，取代較早 #25 的「src 恆為最新 main」（#46）。
-- 不在 `src` 直接修改或 commit；所有分支／PR 的修改都在 `.worktree/` 底下進行，也不在 `<name>_ws/` 之外建立 worktree（#25、#26）。
-- worktree 一律以分支名命名，分支名的 `/` 轉為 `-`，不使用 PR 號；轉換後目錄名衝突時報錯，不自動處理（#25、#26）。
-- 分支合併後刪除對應 worktree；有未提交或未推送的內容時不刪（#25）。
+- 不在 `src` 直接修改或 commit。所有分支／PR 的修改都在 `<name>_ws/worktree/` 下進行，禁止在工作區外建立 worktree（#238）。
+- 第一層目錄用 issue 編號，第二層用 slug 區分同一 issue 的不同用途。即使只有一棵 worktree 也保留兩層，例如 `docs/701-worktree-docs` 對應 `worktree/701/worktree-docs/`（#238）。
+- 合併後以整個 issue 資料夾為清理單位，逐一保留分支尚未合併或有未提交、未推送內容的 worktree。資料夾清空後才移除（#25、#238）。
 
 ## 語言
 

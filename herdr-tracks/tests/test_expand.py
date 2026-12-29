@@ -221,6 +221,103 @@ class BypassTest(Env):
 
 
 class OverlapAndCapacityTest(Env):
+    def test_legacy_clean_close_frees_slot_and_file(self):
+        self.CAP = 1
+        self.gh = FakeGh({n: issue(n, body="use/a.py") for n in (7, 10)})
+        rc, out, err = self.batch("7,10")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            state = json.load(f)
+        row = state["rows"]["7"]
+        self.assertEqual(row["state"], "進行中")
+        row["closed"] = {"at": 101, "items": ["tab t7"], "residual": []}
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        self.assertEqual(plan["ready"], [10], plan)
+
+    def test_legacy_close_with_residual_still_holds_slot_and_file(self):
+        self.CAP = 2
+        self.gh = FakeGh({n: issue(n, body=f"use/{name}.py")
+                          for n, name in [(7, "a"), (8, "b"), (10, "a"), (11, "b"), (12, "c")]})
+        rc, out, err = self.batch("7,8,10,11,12")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7, 8])
+        with open(self.state, encoding="utf-8") as f:
+            state = json.load(f)
+        state["rows"]["7"]["closed"] = {"at": 101, "items": ["tab t7"], "residual": []}
+        state["rows"]["8"]["closed"] = {"at": 101, "items": [], "residual": ["tab t8"]}
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        deferred = {x["issue"]: (x["reason"], x["blockers"]) for x in plan["deferred"]}
+        self.assertEqual(deferred[11], ("file_overlap", [8]))
+        self.assertEqual((plan["ready"], deferred.get(12)), ([10], ("capacity", [])))
+
+    def test_sweep_releases_only_clean_done_issue(self):
+        from test_close_agents import StatefulHerdr, world
+
+        self.gh = FakeGh({n: issue(n, body=f"use/{name}.py")
+                          for n, name in [(7, "a"), (8, "b"), (9, "c"), (10, "a")]})
+        rc, out, err = self.batch("7,8,9,10")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
+        self.herdr = StatefulHerdr(*world(), never={"t8", "p8a"})
+        rc, out, err = self.call("sweep", "--state", self.state, "--done", "7,8", "--close")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            rows = json.load(f)["rows"]
+        self.assertIn("tab t8", rows["8"]["closed"]["residual"])
+        self.assertNotEqual(rows["8"]["state"], "完成")
+        self.assertEqual(rows["9"]["state"], "進行中")
+        self.assertNotIn("closed", rows["9"])
+        self.assertEqual(rows["7"]["closed"]["residual"], [])
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((rows["7"]["state"], self.summary(out)["ready"]), ("完成", [10]))
+
+    def test_redispatch_after_sweep_is_in_progress_and_blocks_again(self):
+        from test_close_agents import StatefulHerdr, world
+
+        self.gh = FakeGh({n: issue(n, body="use/a.py") for n in (7, 10)})
+        rc, out, err = self.batch("7,10")
+        self.assertEqual(rc, 0, out + err)
+        self.herdr = StatefulHerdr(*world())
+        rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rows"]["7"]["closed"]["residual"], [])
+        rc, out, err = self.call("dispatch", "--config", self.cfg, "--issue", "7", "--slug", "again", "--ws", self.ws,
+                                 "--cwd", self.tmp, "--state", self.state)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7, 7])
+        with open(self.state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rows"]["7"]["state"], "進行中")
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        self.assertEqual(plan["ready"], [])
+        self.assertEqual([(x["issue"], x["reason"], x["blockers"]) for x in plan["deferred"]],
+                         [(10, "file_overlap", [7])])
+
+    def test_sweep_releases_done_issue_whose_resources_are_already_gone(self):
+        self.gh = FakeGh({n: issue(n, body=f"use/{name}.py") for n, name in [(7, "a"), (9, "c"), (10, "a")]})
+        rc, out, err = self.batch("7,9,10")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
+        rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            rows = json.load(f)["rows"]
+        self.assertEqual(rows["9"]["state"], "進行中")
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((rows["7"]["state"], self.summary(out)["ready"]), ("完成", [10]))
+
     def test_predicted_files_overlapping_in_progress_issue_defer(self):
         self.gh = FakeGh({1: issue(1, body="改 `use/coordinator.py`"), 2: issue(2, body="也改 herdr-tracks/use/coordinator.py"),
                           3: issue(3, body="改 use/lead.py")})

@@ -68,7 +68,7 @@ class UseCheckAccountsTest(WsCase):
         complete_marker(self.ws)
 
     def gate(self, cfg, **kw):
-        return use_check.gate(self.ws, cfg, err=io.StringIO(), home=_paths.tmpdir(), env={}, **kw)
+        return use_check.gate(self.ws, cfg, err=io.StringIO(), home=self.home, env={}, **kw)
 
     def test_complete_chain_accounts_pass(self):
         rc, res = self.gate(chain_cfg())
