@@ -196,12 +196,16 @@ def discover_options(argv):
     opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
     while i < len(toks):
         tok = toks[i]
+        if tok.startswith("-k") and tok != "-k":
+            toks[i:i + 1] = ["-k", tok[2:].removeprefix("=")]
+            tok = "-k"
         if tok in DISCOVER_VALUE:
             if i + 1 >= len(toks):
                 return None
             key = DISCOVER_VALUE[tok]
             if key == "k":
-                opts.setdefault("k", []).append(toks[i + 1])
+                pattern = toks[i + 1]
+                opts.setdefault("k", []).append(pattern if "*" in pattern else f"*{pattern}*")
             else:
                 opts[key] = toks[i + 1]
             if key not in ("pattern", "k"):
@@ -221,8 +225,7 @@ def discover_options(argv):
 def selected_tests(names, path, top, filters):
     module = os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
     return [name for name in names
-            if any(fnmatch.fnmatchcase(module + name[1:], pattern) if "*" in pattern
-                   else pattern in module + name[1:] for pattern in filters)]
+            if any(fnmatch.fnmatchcase(module + name[1:], pattern) for pattern in filters)]
 
 
 def shown(where, env, argv):
