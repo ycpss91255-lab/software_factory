@@ -154,6 +154,10 @@ class FirstDispatch(unittest.TestCase):
         self.in_src("push", "-q", "origin", f"agent:refs/heads/{self.branch}")
         self.rejected_everywhere()
 
+    def test_old_pr_that_belongs_to_another_issue_is_rejected(self):
+        self.prs = [pr(2824, "CLOSED", self.branch, body="Closes #99")]
+        self.rejected_everywhere("2824")
+
     def test_unowned_closed_pr_is_rejected(self):
         self.prs = [pr(2824, "CLOSED", self.branch)]
         self.rejected("2824")
