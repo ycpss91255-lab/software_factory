@@ -32,6 +32,17 @@ target = account + "@node.invalid" if private else "runner"
 details = ""
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
+cores = "16"
+if (root / "remote-path").exists():
+    import shutil
+    path = (root / "remote-path").read_text()
+    if not any(shutil.which(tool, path=path) for tool in ("getconf", "nproc")):
+        cores = ""
+    if mode.startswith("without-"):
+        if "command -v" in sys.argv[-1]:
+            os.environ["PATH"] = path
+            os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
+        mode = "0"
 if private:
     mode = mode.removeprefix("private-")
     details = f"{target} node.invalid {account} /tmp/suites"
@@ -71,7 +82,7 @@ data = os.read(0, 65536) if "suite.py" in " ".join(sys.argv) else sys.stdin.buff
 if b"probe_ok=" in data:
     load = "22" if mode.startswith("loaded") else "0"
     memory = {"busy": "0", "loaded-small": "2097152"}.get(mode, "30000000")
-    print("cpu_cores=16", "load_1m=" + load, "mem_total_kb=33554432",
+    print("cpu_cores=" + cores, "load_1m=" + load, "mem_total_kb=33554432",
           "mem_available_kb=" + memory,
           "docker=1", "probe_ok=1", sep="\\n")
 elif mode == "missing":
@@ -135,8 +146,8 @@ class RemoteSuite(unittest.TestCase):
         log.write_text("[]")
         (root / "mode").write_text(mode)
         (root / "remote-account").write_text(account)
-        if mode.startswith("no-"):
-            (root / "remote-path").write_text(RemotePreflight.remote_path(mode[3:]))
+        if mode.startswith(("no-", "without-")):
+            (root / "remote-path").write_text(RemotePreflight.remote_path(mode.split("-", 1)[1]))
         config = root / "config.toml"
         settings = dict(REMOTE, **overrides)
         if mode.startswith("private-"):
@@ -305,6 +316,18 @@ class RemoteSuite(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "error")
         self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
 
+    def test_core_tools(self):
+        for tool in ("getconf", "nproc"):
+            with self.subTest(missing=tool):
+                result, rows, _ = self.execute("without-" + tool)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(rows[0]["state"], "success")
+        known, _, _ = self.execute("no-cut")
+        result, rows, _ = self.execute("no-getconf,nproc")
+        self.assertEqual(rows[0]["state"], "error")
+        self.assertEqual(result.returncode, known.returncode, result.stderr)
+        self.assertRegex(result.stderr, r"\b(getconf|nproc)\b")
+
     def test_cleanup_error(self):
         result, rows, _ = self.execute("cleanup")
         self.assertNotIn("remote-output", result.stdout)
@@ -345,11 +368,12 @@ class RemotePreflight(unittest.TestCase):
     def remote_path(missing):
         tools = Path(_paths.tmpdir()) / "bin"
         tools.mkdir()
-        for name in {"mount", "unshare"} - {missing}:
+        absent = set(missing.split(","))
+        for name in {"mount", "unshare"} - absent:
             (tools / name).write_text("#!/bin/sh\nexit 0\n")
             (tools / name).chmod(0o755)
         for tool in [*Path("/usr/bin").iterdir(), *Path("/bin").iterdir()]:
-            if tool.name != missing and not os.path.lexists(tools / tool.name):
+            if tool.name not in absent and not os.path.lexists(tools / tool.name):
                 (tools / tool.name).symlink_to(tool)
         return str(tools)
 
@@ -412,6 +436,13 @@ class RemotePreflight(unittest.TestCase):
             with self.subTest(tool=tool):
                 errors = self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing=tool)
                 self.assertRegex(errors, rf"\b{tool}\b")
+
+    def test_core_tools(self):
+        config = dict(REMOTE, tmp_dir=_paths.tmpdir())
+        for tool in ("getconf", "nproc"):
+            with self.subTest(missing=tool):
+                self.assertNotRegex(self.failures(config, missing=tool), "getconf|nproc")
+        self.assertRegex(self.failures(config, missing="getconf,nproc"), r"\b(getconf|nproc)\b")
 
     def test_remote_namespace(self):
         self.assertIn("unshare", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="unshare"))
