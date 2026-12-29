@@ -17,6 +17,7 @@ REMOTE = dict(ssh_target="runner", tmp_dir="/tmp/suites", max_parallel=4,
 SSH = """#!/usr/bin/env python3
 import os
 from pathlib import Path
+import re
 import sys
 
 root = Path(__file__).parent
@@ -34,7 +35,7 @@ if b"probe_ok=" in data:
 elif mode == "missing":
     print("mount: command not found", file=sys.stderr)
     sys.exit(127)
-elif "suite.py" in " ".join(sys.argv) or b"suite.py" in data:
+elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
     print("Ran 17 tests in 0.1s", file=sys.stderr)
     sys.exit(int(mode))
