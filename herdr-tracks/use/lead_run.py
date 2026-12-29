@@ -1548,7 +1548,8 @@ class Runner:
             return
         cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
         round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                   writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None, local_counts={})
+                                   writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
+        self._sync_local_counts(key)
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -1847,6 +1848,14 @@ class Runner:
 
     LOCAL_LIMITS = {"review": 1, "check": 1, "tests_wrong": 1, "sync": 1, "handoff": 1}
 
+    def _sync_local_counts(self, key):
+        if not key:
+            return
+        state = round_restart.read_state(self.box, self.n)
+        if state.get("local_counts_decision") == key:
+            return
+        round_restart.update_state(self.box, self.n, local_counts={}, local_counts_decision=key)
+
     def _local_decision(self, category, feedback, source):
         limit = self.LOCAL_LIMITS.get(source, 0)
         if not limit:
@@ -1961,10 +1970,16 @@ class Runner:
                        if did.startswith(round_restart.EXTERNAL_DECISION_PREFIXES)), "")
         kinds = [line.removeprefix("類型：").strip() for line in latest.splitlines() if line.startswith("類型：")]
         changed = kinds == ["return"] and self.return_target_changed(state, pr, key, latest)
+        active_pr = bool(pr) and pr.get("state") not in ("CLOSED", "MERGED")
+        cap_pending = active_pr and bool(cap) and cap["pr"] == pr["number"] and key != cap["decision"]
+        if key and not changed and (not pr or active_pr) and (
+            not cap_pending or kinds == ["approve"] or (kinds == ["return"] and bool(pr.get("headRefOid")))
+        ):
+            self._sync_local_counts(key)
         if not pr:
             self.remember_return(found)
             return
-        if pr.get("state") in ("CLOSED", "MERGED"):
+        if not active_pr:
             return
         if cap and cap["pr"] == pr["number"] and state.get("tests_wrong_hold") and key == cap["decision"]:
             self._hold("測試退回已達上限，須有新的決定並明列類型：return 或 approve", "coordinator_decision")
@@ -1987,7 +2002,7 @@ class Runner:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
                 round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                           cap=approved, tests_wrong_hold=None, local_counts={}, **changes,
+                                           cap=approved, tests_wrong_hold=None, **changes,
                                            writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
@@ -2009,7 +2024,7 @@ class Runner:
                 if saved and saved["phase"] == "restoring":
                     changes["writers_done"] = cycle
             round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                       cap=cap, local_counts={}, **changes)
+                                       cap=cap, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
 
