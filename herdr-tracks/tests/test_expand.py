@@ -260,6 +260,20 @@ class OverlapAndCapacityTest(Env):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((rows["7"]["state"], self.summary(out)["ready"]), ("完成", [10]))
 
+    def test_sweep_releases_done_issue_whose_resources_are_already_gone(self):
+        self.gh = FakeGh({n: issue(n, body=f"use/{name}.py") for n, name in [(7, "a"), (9, "c"), (10, "a")]})
+        rc, out, err = self.batch("7,9,10")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.summary(out)["deferred"][0]["blockers"], [7])
+        rc, out, err = self.call("sweep", "--state", self.state, "--done", "7", "--close")
+        self.assertEqual(rc, 0, out + err)
+        with open(self.state, encoding="utf-8") as f:
+            rows = json.load(f)["rows"]
+        self.assertEqual(rows["9"]["state"], "進行中")
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((rows["7"]["state"], self.summary(out)["ready"]), ("完成", [10]))
+
     def test_predicted_files_overlapping_in_progress_issue_defer(self):
         self.gh = FakeGh({1: issue(1, body="改 `use/coordinator.py`"), 2: issue(2, body="也改 herdr-tracks/use/coordinator.py"),
                           3: issue(3, body="改 use/lead.py")})
