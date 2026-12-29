@@ -149,5 +149,11 @@ class RemotePreflight(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
 
+    def test_remote_ready(self):
+        baseline = self.collect({})
+        rows = self.collect({"remote_test": dict(REMOTE, tmp_dir=_paths.tmpdir())})
+        self.assertEqual([row for row in rows if not row[0]], [row for row in baseline if not row[0]])
+        self.assertGreater(len(rows), len(baseline))
+
     def test_remote_tools(self):
         self.assertIn("mount", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="mount"))
