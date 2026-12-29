@@ -337,6 +337,11 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
         raise RemoteUnavailableError(
             f"遠端啟動前清除舊空資料夾時連線失敗（ssh 退出碼 {proc.returncode}）：{proc.stderr.strip()}"
         )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RemoteUnavailableError(
+            f"遠端啟動前清除舊空資料夾失敗（退出碼 {proc.returncode}）：{detail}"
+        )
 
 
 def pack_worktree(worktree):
