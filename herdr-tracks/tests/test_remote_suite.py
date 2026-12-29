@@ -528,6 +528,9 @@ class RemotePreflight(unittest.TestCase):
         self.assertIn("ssh_target", errors)
         self.assertNotIn("Connection refused", errors)
 
+    def test_reject_root_tmp_dir(self):
+        self.assertIn("tmp_dir", self.failures(dict(REMOTE, tmp_dir="/")))
+
     def test_min_parallel_limit(self):
         config = dict(REMOTE, tmp_dir=_paths.tmpdir(), min_parallel=17)
         self.assertIn("min_parallel", self.failures(config))
