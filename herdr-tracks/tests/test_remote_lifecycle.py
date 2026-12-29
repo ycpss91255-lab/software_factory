@@ -243,6 +243,12 @@ class RemoteLifecycle(unittest.TestCase):
                 self.execute("ready.write(os.environ['HERDR_REMOTE_PARALLEL'])")
                 self.assertIn(int((self.root / "ready").read_text()), allowed)
 
+    def commit_suite(self, repo):
+        for args in (("add", "suite.py"),
+                     ("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+
     def test_overlapping_runs_preserve_old_active_mount(self):
         repo = self.root / "repo"
         subprocess.run(["git", "init", "-q", repo], check=True)
@@ -267,6 +273,7 @@ class RemoteLifecycle(unittest.TestCase):
             "    assert data.read_text() == 'active'\n"
             "else:\n"
             "    assert not (Path(sys.argv[2]) / sys.argv[3]).exists()\n")
+        self.commit_suite(repo)
 
         def run(*args):
             cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
@@ -315,6 +322,7 @@ class RemoteLifecycle(unittest.TestCase):
             "Path(sys.argv[1]).touch()\n"
             "while not Path(sys.argv[2]).exists():\n"
             "    time.sleep(0.02)\n")
+        self.commit_suite(repo)
         cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
         releases = [self.root / f"release-{name}" for name in ("first", "second")]
 
@@ -360,7 +368,7 @@ class RemoteLifecycle(unittest.TestCase):
                 "while not Path(sys.argv[2]).exists():\n"
                 "    time.sleep(0.02)\n"
                 "assert data.read_text() == 'active'\n")
-            subprocess.run(["git", "add", "suite.py"], cwd=repo, check=True)
+            self.commit_suite(repo)
             (self.root / "ssh").write_text(SSH)
             (self.root / "ssh").chmod(0o755)
         config, ready, release = (self.root / f"{name}-{part}" for part in ("config", "ready", "release"))
