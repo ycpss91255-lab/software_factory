@@ -131,6 +131,12 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tests=1", result.stdout)
 
+    def test_eof(self):
+        result = self.execute("time.sleep(5)\nready.write('finished')", drop=True)
+        self.assertEqual((self.root / "ready").read_text(), "", "關閉輸入後仍跑到結尾")
+        self.assertFalse((self.root / "alive").exists())
+        self.assertNotEqual(result.returncode, 0)
+
     def test_timeout(self):
         result = self.execute("time.sleep(12)", limit=2)
         self.assertEqual(result.returncode, 124, result.stderr)
