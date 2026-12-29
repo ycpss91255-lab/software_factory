@@ -74,6 +74,12 @@ class FindConditionTest(Base):
         result = self.cls(cmd, "reviewer", self.wt)
         self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
 
+    def test_find_rejects_shell_expansions_after_condition(self):
+        for expansion in ("${X:--delete}", "{-delete,-print}", "$'-delete'"):
+            with self.subTest(expansion=expansion):
+                result = self.cls(f"find {self.wt} -type f {expansion}", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", "unverifiable"))
+
     def test_find_reference_file_conditions_are_checked(self):
         for condition in ("-newer", "-anewer", "-cnewer", "-samefile"):
             with self.subTest(condition=condition, reference="readable"):
