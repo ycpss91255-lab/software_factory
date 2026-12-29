@@ -492,6 +492,22 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_patterns_without_star_match_unittest_wildcards(self):
+        for pattern in ("test_[i]ncrement", "test_?ncrement"):
+            with self.subTest(pattern=pattern):
+                r = ReplayRepo(self)
+                source = TEST_CALC.format(a=1, b=2, want=3).replace("test_add", "test_increment")
+                r.write("tests/test_calc.py", source, r.wt)
+                red = r.commit(red_message(f"{DISCOVER} -k '{pattern}'", "FAIL: test_increment"), r.wt)
+                r.green(red)
+
+                status, out = r.replay()
+
+                self.assertEqual(status, 0, out)
+                self.assertIn("FAIL: test_increment", out)
+                self.assertRegex(out, r"實跑：.*-k .*CalcTest\.test_increment")
+
+
     def test_multiple_commands_require_at_least_one_intersection(self):
         for second, expected in (("test_double", 0), ("CalcTest.test_add", 1)):
             with self.subTest(second=second):
