@@ -333,8 +333,10 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
         )
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
         raise RemoteUnavailableError(f"遠端啟動前清除舊空資料夾失敗：{exc}") from None
-    if proc.returncode == 255:
-        raise RemoteUnavailableError(f"遠端啟動前清除舊空資料夾時連線失敗：{proc.stderr.strip()}")
+    if proc.returncode == 255 or proc.returncode < 0:
+        raise RemoteUnavailableError(
+            f"遠端啟動前清除舊空資料夾時連線失敗（ssh 退出碼 {proc.returncode}）：{proc.stderr.strip()}"
+        )
 
 
 def pack_worktree(worktree):
@@ -531,9 +533,9 @@ def run_remote(worktree, command, rcfg, timeout=1800):
         main_error.stdout = main_error.stdout or stdout
         main_error.stderr = main_error.stderr or stderr
         raise main_error
-    if returncode == 255:
+    if returncode == 255 or returncode < 0:
         raise RemoteDisconnectError(
-            f"遠端測試機連線中斷（ssh 退出碼 255）：{stderr.strip()}",
+            f"遠端測試機連線中斷（ssh 退出碼 {returncode}）：{stderr.strip()}",
             stdout=stdout,
             stderr=stderr,
         )
