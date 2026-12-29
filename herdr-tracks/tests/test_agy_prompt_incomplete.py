@@ -6,10 +6,17 @@ import _paths
 import approvals
 import policy
 from test_agy_prompt import PROMPT
+from test_agy_screen import SCREEN
 from test_approvals import CTX, CWD, FakeHerdr
 
 
 class AgyIncompleteCommandTest(unittest.TestCase):
+    def test_unconfirmed_line_break(self):
+        for template in (PROMPT, SCREEN):
+            for first in ("git status", "git status -- " + "a" * 180):
+                with self.subTest(first_length=len(first), legacy=template == PROMPT):
+                    self.check_escalates_without_keys(template.format(command=first + "\nsudo ls"))
+
     def check_escalates_without_keys(self, screen):
         pane = FakeHerdr(screen)
         audit = Path(_paths.tmpdir()) / "audit.jsonl"
