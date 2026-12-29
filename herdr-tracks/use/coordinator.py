@@ -570,7 +570,7 @@ def close_verified(n, run, machine=None, box=None):
 
 def close_and_record(n, run, machine, table, now, box=None):
     row = table.rows.get(n)
-    if not row or row["state"] != "完成" or row.get("closed"):
+    if not row or row["state"] != "完成" or _cleanly_closed(row):
         return None
     res = close_verified(n, run, machine, box)
     table.on_closed(n, now, res["closed"], res["residual"])
@@ -906,6 +906,14 @@ def watch_all(a, run, now, git, forge, readers):
         finished = False
         for n, row in table.rows.items():
             if current.rows.get(n) == original[n]:
+                if row["state"] == "完成" and not _cleanly_closed(row) and not expand.paused(issues.get(n, {})):
+                    box = _team_box(a, row)
+                    if n not in active and unresolved_team(n, run, a.machine, box):
+                        _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
+                        return 1
+                    res = close_and_record(n, run, a.machine, table, ts, box)
+                    if n in alerts:
+                        alerts[n] += " " + close_summary(n, res)
                 current.rows[n] = row
                 if n in alerts:
                     print(alerts[n], flush=True)
