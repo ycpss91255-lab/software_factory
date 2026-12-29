@@ -143,3 +143,20 @@ class HookTrustTest(WsCase):
         self.assertEqual(self.records(), expected)
         for digest in pending.values():
             self.assertIn(digest, output)
+
+    def test_personal_hook_listed_first_and_existing_user_settings_are_left_alone(self):
+        install_harness(self.ws)
+        product = set(codex_hook_records(self.ws).values())
+        data = json.loads(self.hooks.read_text())
+        personal = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo personal-hook"}]}
+        data["hooks"]["PreToolUse"].insert(0, personal)
+        self.hooks.write_text(json.dumps(data))
+        expected = {k: v for k, v in codex_hook_records(self.ws).items() if v in product}
+        self.assertEqual(len(expected), len(product))
+        other = {"/elsewhere/.codex/hooks.json:stop:0:0": "sha256:" + "1" * 64}
+        key, digest = next(iter(other.items()))
+        self.config.parent.mkdir()
+        self.config.write_text(f'model = "mine"\n\n[hooks.state."{key}"]\ntrusted_hash = "{digest}"\n')
+        self.interact()
+        self.assertEqual(tomllib.loads(self.config.read_text())["model"], "mine")
+        self.assertEqual(self.records(), {**other, **expected})
