@@ -4,7 +4,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 import _paths
 import test_remote_suite as fixtures
@@ -235,6 +237,62 @@ class RemoteLifecycle(unittest.TestCase):
                 (self.root / "load").write_text(f"{load} {memory}")
                 self.execute("ready.write(os.environ['HERDR_REMOTE_PARALLEL'])")
                 self.assertIn(int((self.root / "ready").read_text()), allowed)
+
+    def test_overlapping_runs_preserve_old_active_mount(self):
+        repo = self.root / "repo"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        ssh = self.root / "ssh"
+        ssh.write_text(SSH)
+        ssh.chmod(0o755)
+        config = self.root / "config.toml"
+        settings = dict(fixtures.REMOTE, tmp_dir=str(self.base))
+        config.write_text("[remote_test]\n" + "".join(
+            f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
+        ready = self.root / "started"
+        release = self.root / "release"
+        (repo / "suite.py").write_text(
+            "from pathlib import Path\n"
+            "import sys, time\n"
+            "if sys.argv[1] == 'first':\n"
+            "    data = Path.cwd() / 'data'\n"
+            "    data.write_text('active')\n"
+            "    Path(sys.argv[2]).touch()\n"
+            "    while not Path(sys.argv[3]).exists():\n"
+            "        time.sleep(0.02)\n"
+            "    assert data.read_text() == 'active'\n"
+            "else:\n"
+            "    assert not Path(sys.argv[2]).exists()\n")
+
+        def run(*args):
+            cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
+            return subprocess.run(
+                [sys.executable, "-I", cli, "--config", config, "--worktree", repo,
+                 "--timeout", "30", "--", "python3", "-I", "suite.py", *args],
+                env=dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
+                capture_output=True, text=True, timeout=45)
+
+        with ThreadPoolExecutor(1) as pool:
+            first = pool.submit(run, "first", ready, release)
+            try:
+                deadline = time.monotonic() + 10
+                while not ready.exists() and not first.done() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                if not ready.exists():
+                    self.fail(first.result().stderr if first.done() else "第一次執行未就緒")
+                active, = self.base.iterdir()
+                stale = self.base / (active.name[:-1] + ("1" if active.name.endswith("0") else "0"))
+                stale.mkdir()
+                for path in (active, stale):
+                    os.utime(path, (0, 0))
+                second = run("second", stale)
+                remaining = list(self.base.iterdir()) if self.base.exists() else []
+            finally:
+                release.touch()
+            result = first.result()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(remaining, [active])
+        self.assertFalse(self.base.exists())
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
