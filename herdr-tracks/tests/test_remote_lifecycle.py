@@ -261,7 +261,7 @@ class RemoteLifecycle(unittest.TestCase):
             "        time.sleep(0.02)\n"
             "    assert data.read_text() == 'active'\n"
             "else:\n"
-            "    assert not Path(sys.argv[2]).exists()\n")
+            "    assert not (Path(sys.argv[2]) / sys.argv[3]).exists()\n")
 
         def run(*args):
             cli = Path(_paths.__file__).resolve().parents[1] / "use" / "remote_suite.py"
@@ -284,7 +284,7 @@ class RemoteLifecycle(unittest.TestCase):
                 stale.mkdir()
                 for path in (active, stale):
                     os.utime(path, (0, 0))
-                second = run("second", stale)
+                second = run("second", self.base, stale.name)
                 remaining = list(self.base.iterdir()) if self.base.exists() else []
             finally:
                 release.touch()
