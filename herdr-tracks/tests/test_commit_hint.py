@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import shlex
 import subprocess
 import unittest
@@ -71,3 +72,56 @@ class Prices(unittest.TestCase):
         report = result.stdout + result.stderr
         self.assertIn("Ran 1 test", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
+
+class CommitHintScopeTest(unittest.TestCase):
+    git = tdd.RealGitTest.git
+    commit = tdd.RealGitTest.commit
+    setUp = CommitHintTest.setUp
+
+    def execute(self, command):
+        argv = shlex.split(command)
+        self.assertEqual((argv[0], "unittest" in argv), ("python3", True), command)
+        result = subprocess.run(argv, cwd=self.wt, env=self.env, capture_output=True, text=True)
+        return result.stdout + result.stderr
+
+    def submit(self, source, command):
+        self.case.write_text(source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/test_old.py")
+        message = f"""test(prices): red — 計算總價（#303）
+
+指令：
+  {command}
+
+失敗輸出摘要：
+  FAIL: test_total (test_old.Prices.test_total)
+
+為何因預期原因失敗：
+  總價與預期不同。
+
+對應 seam：Prices
+"""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, out = self.commit(message, "red.txt")
+        self.assertEqual(rc, 0, out + err.getvalue())
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "committed")
+        self.assertEqual(self.git(self.wt, "show", "HEAD:tests/test_old.py"), source)
+        return out + err.getvalue()
+
+    def suggested(self, output):
+        self.assertIn("python3 ", output)
+        return output[output.index("python3 "):].splitlines()[0].rstrip("`")
+
+    def test_every_broad_filter_form_suggests_only_the_changed_method(self):
+        discover = "python3 -I -m unittest discover -s tests -p test_old.py"
+        exact = self.submit(self.source.replace("2, 2", "2, 3"), f"{discover} -kPrices.test_total")
+        self.assertNotIn("unittest", exact)
+        for expected, option in enumerate(("-kPrices", "-k '*Prices.test_*'",
+                                           "-k Prices.test_total -k Prices.test_old"), 4):
+            with self.subTest(option=option):
+                output = self.submit(self.source.replace("2, 2", f"2, {expected}"), f"{discover} {option}")
+                self.assertIn("Ran 2 tests", self.execute(f"{discover} {option}"))
+                report = self.execute(self.suggested(output))
+                self.assertIn("Ran 1 test", report)
+                self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
