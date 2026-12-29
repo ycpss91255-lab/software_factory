@@ -40,3 +40,27 @@ class HookTrustTest(WsCase):
         )
         self.assertIn("trust", result.stdout.lower(), result.stderr)
         self.assertEqual(snapshot(self.home), before, "piped consent changed HOME")
+
+    def records(self):
+        data = tomllib.loads(self.config.read_text()) if self.config.exists() else {}
+        return {k: v["trusted_hash"] for k, v in data.get("hooks", {}).get("state", {}).items()}
+
+    def gate(self):
+        accounts = {role: role for role in ("lead", "builder", "test_writer", "acceptance", "final_reviewer")}
+        cfg = {"roles": {"coding": "codex"}, "forge": {"accounts": accounts}}
+        return use_check.gate(self.ws, cfg, home=self.home, env={}, logged_in=lambda a, h: True)
+
+    def test_one_confirmation_clears_hook_block_until_content_changes(self):
+        self.interact(only=("trust", "ws-harness"))
+        expected = codex_hook_records(self.ws)
+        self.assertTrue(expected)
+        self.assertNotIn("hook_problem", self.gate()[1])
+        self.assertEqual(self.records(), expected)
+        data = json.loads(self.hooks.read_text())
+        data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] += " --changed"
+        self.hooks.write_text(json.dumps(data))
+        rc, result = self.gate()
+        self.assertEqual(rc, 6)
+        self.assertTrue(result["hook_problem"])
+        self.interact()
+        self.assertEqual(self.records(), expected)
