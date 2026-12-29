@@ -18,6 +18,7 @@ SSH = """#!/usr/bin/env python3
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 
 root = Path(__file__).parent
@@ -37,6 +38,8 @@ elif mode == "missing":
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
+    if mode == "killed":
+        os.kill(os.getpid(), signal.SIGKILL)
     if mode == "dropped":
         print("Connection closed by remote host", file=sys.stderr)
         sys.exit(255)
@@ -115,6 +118,13 @@ class RemoteSuite(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("success", [row["state"] for row in rows])
         self.assertNotEqual(rows[0]["state"], "pending")
+
+    def test_ssh_sigkill(self):
+        result, rows, _ = self.execute("killed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(rows[0]["state"], "error", result.returncode)
+        self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+        self.assertRegex(result.stderr.lower(), "連線|中斷|connection|disconnect")
 
     def test_remote_disconnect(self):
         result, rows, _ = self.execute("dropped")
