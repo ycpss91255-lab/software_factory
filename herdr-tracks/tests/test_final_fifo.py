@@ -62,3 +62,24 @@ class FinalFIFO(unittest.TestCase):
         self.stop(original)
         restarted = self.enqueue(41)
         self.check_order(owner, {41: restarted, 42: later})
+
+    def test_fixed_return_joins_tail(self):
+        returned = self.hold("return")
+        _, owner = self.enqueue(51)
+        returned.send("continue")
+        self.assertEqual(self.receive(returned), "builder")
+        self.assertEqual(self.receive(owner), "final")
+        first, earlier = self.enqueue(52)
+        returned.send("continue")
+        self.assertEqual(self.receive(returned), "spec")
+        self.assertFalse(returned.poll(0.35))
+        os.kill(first.pid, signal.SIGSTOP)
+        try:
+            self.finish(owner)
+            premature = returned.poll(0.6)
+        finally:
+            os.kill(first.pid, signal.SIGCONT)
+        self.assertFalse(premature, "修正後的 PR 超過已排隊的 #52")
+        self.assertEqual(self.receive(earlier), "final")
+        self.finish(earlier)
+        self.assertEqual(self.receive(returned), "final")
