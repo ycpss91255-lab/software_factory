@@ -1788,7 +1788,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
-        if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, "tests_wrong")):
+        if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, "tests_wrong", f"cycle:{cycle}")):
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             note = ("已等待新的決定" if held else
                     "需要決策或缺少決策分類" if decision_value(r) != "none" else
@@ -1854,15 +1854,19 @@ class Runner:
         state = round_restart.read_state(self.box, self.n)
         if state.get("local_counts_decision") == key:
             return
-        round_restart.update_state(self.box, self.n, local_counts={}, local_counts_decision=key)
+        round_restart.update_state(self.box, self.n, local_counts={}, local_events={}, local_counts_decision=key)
 
-    def _local_decision(self, category, feedback, source):
+    def _local_decision(self, category, feedback, source, event):
         limit = self.LOCAL_LIMITS.get(source, 0)
-        if not limit:
+        if not limit or not event:
             return False
         state = round_restart.read_state(self.box, self.n)
         counts = dict(state.get("local_counts") or {})
-        used = int(counts.get(source, 0))
+        events = dict(state.get("local_events") or {})
+        seen = list(events.get(source) or [])
+        if event in seen:
+            return True
+        used = max(int(counts.get(source, 0)), len(seen))
         if used >= limit:
             return False
         body = (f"結論：由 lead 退回處理，完成後重新驗收。\n\n類別：{category}\n"
@@ -1874,8 +1878,10 @@ class Runner:
                 return False
         except Exception:  # noqa: BLE001
             return False
+        seen.append(event)
+        events[source] = seen
         counts[source] = used + 1
-        changes = dict(local_counts=counts, local_records=state.get("local_records", []) + [record])
+        changes = dict(local_counts=counts, local_events=events, local_records=state.get("local_records", []) + [record])
         if category == "測試前提":
             changes["premise_pending"] = True
         round_restart.update_state(self.box, self.n, **changes)
@@ -1887,9 +1893,10 @@ class Runner:
             pid = self.ctx.get("patch_id")
             if not pid or state.get("sync_patch") != pid or state.get("sync_head") == self.ctx.get("head"):
                 return False
-            return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync")
+            return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync",
+                                        f"sync:{self.ctx.get('head') or ''}:{pid}")
         if self.ctx.get("gate_redo"):
-            return self._local_decision("交接格式", feedback, "handoff")
+            return self._local_decision("交接格式", feedback, "handoff", self.ctx.get("gate_key"))
         rnd = self.ctx.get("verdict_round")
         if not rnd:
             return False
@@ -1903,8 +1910,8 @@ class Runner:
             bool(items) and all(src == "check" for src, _ in items)
         )
         if is_check:
-            return self._local_decision("程式檢查", feedback, "check")
-        return self._local_decision("測試前提" if writer else "審查退回", feedback, "review")
+            return self._local_decision("程式檢查", feedback, "check", f"round:{rnd}")
+        return self._local_decision("測試前提" if writer else "審查退回", feedback, "review", f"round:{rnd}")
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
