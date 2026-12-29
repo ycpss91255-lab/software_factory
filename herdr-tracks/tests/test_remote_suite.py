@@ -51,6 +51,12 @@ if private:
     elif mode == "residue" and (root / "run-path").exists():
         print("cleanup denied", details, file=sys.stderr)
         sys.exit(1)
+if mode == "residue":
+    if "suite.py" in sys.argv[-1]:
+        (root / "run-path").touch()
+    elif (root / "run-path").exists():
+        print("cleanup denied", file=sys.stderr)
+        sys.exit(1)
 if mode == "offline":
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
@@ -76,8 +82,8 @@ elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
         import shlex
         print("workers", shlex.split(sys.argv[-1])[9])
         mode = "0"
-    print("remote-output")
-    if mode.startswith("no-") or mode == "cleanup":
+    print("remote-output", flush=True)
+    if mode.startswith("no-") or mode in ("cleanup", "residue"):
         sys.exit(0)
     if mode == "killed":
         os.kill(os.getpid(), signal.SIGKILL)
@@ -255,6 +261,14 @@ class RemoteSuite(unittest.TestCase):
                 result, rows, _ = self.execute(mode)
                 self.assertEqual(rows[0]["state"], "error")
                 self.assertNotIn(result.returncode, (0, failure.returncode))
+
+    def test_running_environment_exit(self):
+        for mode in ("residue", "dropped", "killed"):
+            with self.subTest(mode=mode):
+                result, rows, _ = self.execute(mode)
+                self.assertIn("remote-output", result.stdout)
+                self.assertEqual(rows[0]["state"], "error")
+                self.assertNotIn(result.returncode, (0, 1))
 
     def test_remote_unavailable(self):
         for mode, reason in (("offline", "refused|連線|unreachable"),
