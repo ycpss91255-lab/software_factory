@@ -69,17 +69,15 @@ class DecisionCountTest(unittest.TestCase):
 
         runner.sh = run
         runner.bind(self.io)
-        if interrupt and self.source != "handoff":
-            action = "sync_base" if self.source == "sync" else "fix"
-            dispatch_fix = getattr(self.io, action)
+        action = "sync_base" if self.source == "sync" else "fix"
+        dispatch_fix = getattr(self.io, action)
 
-            def stop_at_limit(issue, feedback):
-                if self.io.head == "c" * 40:
-                    raise lead_run.Waiting("running")
-                return dispatch_fix(issue, feedback)
+        def stop_at_limit(issue, feedback):
+            if interrupt and self.source != "handoff" and self.io.head == "c" * 40:
+                raise lead_run.Waiting("running")
+            return dispatch_fix(issue, feedback)
 
-            setattr(self.io, action, stop_at_limit)
-        with patch.object(BehindIO, "gh", statuses):
+        with patch.object(BehindIO, "gh", statuses), patch.object(self.io, action, stop_at_limit):
             result = lead.run_issue(7, self.io, max_failures=1)
         return lead_run.exit_code(result["status"]), names(drive).count(BUILDER)
 
