@@ -854,7 +854,7 @@ def _go_shell_expansion(body):
     return False
 
 
-def _go_test_decision(role, names, body):
+def _go_test_decision(role, names, body, cwd, worktree):
     try:
         raw_toks = shlex.split(body)
     except ValueError:
@@ -881,9 +881,15 @@ def _go_test_decision(role, names, body):
         sys.path.insert(0, HERE)
     import go_runner
     try:
-        go_runner.validate_go_test_args(args)
+        packages = go_runner.validate_go_test_args(args)
     except ValueError as exc:
         return "deny", str(exc)
+    root = _real(worktree) if worktree else None
+    if not cwd or not root or not _under(_real(cwd), root):
+        return "deny", "Go 測試須在該 issue 的 worktree 內執行"
+    for package in packages:
+        if not _under(_real(os.path.join(cwd, package)), root):
+            return "deny", f"Go 套件超出 worktree：{package}"
     return "allow", ""
 
 
@@ -981,7 +987,7 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
             return scoped
-    go_decision = _go_test_decision(role, names, body)
+    go_decision = _go_test_decision(role, names, body, ctx.get("go_cwd", cwd), ctx.get("worktree"))
     if go_decision:
         return go_decision
     for r in pol["commands"]["allow"]:
@@ -1024,8 +1030,15 @@ def decide_command(pol, role, cmd, ctx, cwd=None, env_has_token=False, outer_err
             continue
         v, why = _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error)
         if re.match(r"^cd\s", _assignments(seg)[1]):
+            go_cwd = ctx.get("go_cwd", cwd)
+            target = re.fullmatch(r"""cd\s+(['"]?)([\w./-]+)\1""", seg)
+            chained = v == "allow" and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i])
+            if chained and go_cwd and target and target[2] != "-":
+                ctx = dict(ctx, go_cwd=os.path.normpath(os.path.join(go_cwd, target[2])))
+            else:
+                ctx = dict(ctx, go_cwd=None)
             cd = re.fullmatch(r"cd\s+(/[\w./-]+)", seg)
-            if v == "allow" and cd and seps[i:i+1] == ["&&"] and all(s == "&&" for s in seps[:i]):
+            if chained and cd:
                 cwd = cd[1]
             else:
                 ctx = dict(ctx, repo_commands_blocked=True)

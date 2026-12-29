@@ -48,6 +48,7 @@ def _validate_pkg(pkg):
 
 
 def validate_go_test_args(args):
+    packages = []
     i = 0
     while i < len(args):
         tok = args[i]
@@ -77,7 +78,9 @@ def validate_go_test_args(args):
         if tok.startswith("-"):
             raise ValueError(f"go test 不允許參數 {tok}")
         _validate_pkg(tok)
+        packages.append(tok)
         i += 1
+    return packages
 
 
 def configured_go_command(config=None):
