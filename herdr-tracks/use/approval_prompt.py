@@ -139,7 +139,8 @@ def _agy_command(lines, width):
     for previous, continuation in zip(block, block[1:]):
         if not continuation or continuation[0].isspace() or previous.endswith(("-", "/")):
             return ""
-        if width and sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in previous) >= width:
+        if width and sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                         for c in previous + continuation[0]) > width:
             return ""
     block[0] = block[0][3:]
     command = " ".join(block)
