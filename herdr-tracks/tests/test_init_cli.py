@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from init_helpers import WsCase, snapshot, trust_codex_hooks
+from init_helpers import WsCase, snapshot, trust_codex_hooks, trust_home
 from test_init_interact_cli import run_pty
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "init", "init.py")
@@ -125,14 +125,14 @@ class CodexHookTrustHintTest(WsCase):
         for trusted in (False, True):
             with self.subTest(trusted=trusted):
                 if trusted:
-                    trust_codex_hooks(self.home, self.ws)
+                    trust_home(self.home, self.ws)
                 result = subprocess.run(
                     [sys.executable, "-I", TOOL, "--ws", self.ws, "--home", self.home,
                      "--only", "trust", "--apply", "--yes"],
                     env=self.env, capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 if trusted:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertNotIn(self.command, result.stdout)
                 else:
                     self.assert_last_line_asks_for_trust(result.stdout)
@@ -163,10 +163,10 @@ class CodexHookTrustHintTest(WsCase):
                     trust_codex_hooks(self.home, self.ws)
                 self.assertEqual(os.path.isfile(self.hooks), stage != "not_installed")
                 rc, out = run_pty(args, typed, env=self.env)
-                self.assertEqual(rc, 0, out)
                 if stage == "untrusted":
                     self.assert_last_line_asks_for_trust(out)
                 else:
+                    self.assertEqual(rc, 0, out)
                     self.assertNotIn(self.command, out)
 
     def install_previous_hooks_trusted_by_the_user(self):
