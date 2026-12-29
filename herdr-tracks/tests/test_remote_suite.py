@@ -26,8 +26,29 @@ root = Path(__file__).parent
 mode = (root / "mode").read_text()
 if re.search(r"(?m)^\\s*mkdir\\s", sys.argv[-1]) or "suite.py" in sys.argv[-1]:
     (root / "started").touch()
-if "runner" not in sys.argv or os.getenv("GH_TOKEN"):
+private = mode.startswith("private-")
+target = "fixtureacct@node.invalid" if private else "runner"
+if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
+if private:
+    mode = mode.removeprefix("private-")
+    details = target + " node.invalid fixtureacct /tmp/suites"
+    if mode == "offline":
+        print("Connection refused", details, file=sys.stderr)
+        sys.exit(255)
+    if "suite.py" in sys.argv[-1]:
+        import shlex
+        run = shlex.split(sys.argv[-1])[5]
+        (root / "run-path").write_text(run)
+        print("destination", details, run)
+        if mode == "7":
+            print("Traceback (most recent call last):", file=sys.stderr)
+        print("File", run + "/suite.py", details, file=sys.stderr)
+        if mode == "residue":
+            sys.exit(0)
+    elif mode == "residue" and (root / "run-path").exists():
+        print("cleanup denied", details, file=sys.stderr)
+        sys.exit(1)
 if mode == "offline":
     print("Connection refused", file=sys.stderr)
     sys.exit(255)
@@ -102,8 +123,11 @@ class RemoteSuite(unittest.TestCase):
         if mode.startswith("no-"):
             (root / "remote-path").write_text(RemotePreflight.remote_path(mode[3:]))
         config = root / "config.toml"
+        settings = REMOTE.copy()
+        if mode.startswith("private-"):
+            settings["ssh_target"] = "fixtureacct@node.invalid"
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
-                          "".join(f"{key} = {json.dumps(value)}\n" for key, value in REMOTE.items()))
+                          "".join(f"{key} = {json.dumps(value)}\n" for key, value in settings.items()))
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
         command = [sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
                                  "use/full_suite.py", "--worktree", repo, "--config", config,
@@ -127,7 +151,28 @@ class RemoteSuite(unittest.TestCase):
         self.assertNotIn("local-output", result.stdout)
         if mode.startswith("no-"):
             self.assertFalse((root / "started").exists(), "缺工具仍送出建立目錄或執行測試的指令")
+        if mode.startswith("private-") and mode != "private-offline":
+            self.assertNotIn(Path((root / "run-path").read_text()).name, result.stdout + result.stderr)
         return result, json.loads(log.read_text()), head
+
+    def test_remote_output_privacy(self):
+        for mode, state, marker in (("0", "success", "Ran 17 tests"),
+                                    ("7", "failure", "Traceback"),
+                                    ("offline", "error", "Connection refused"),
+                                    ("residue", "error", "cleanup denied")):
+            with self.subTest(mode=mode):
+                result, rows, _ = self.execute("private-" + mode)
+                self.assertEqual(rows[0]["state"], state)
+                self.assertIn(marker, result.stderr)
+                if state == "error":
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, int(mode))
+                    self.assertIn("tests=17", rows[0]["description"])
+                    self.assertIn("destination 遠端測試機", result.stdout)
+                output = result.stdout + result.stderr + json.dumps(rows)
+                for value in ("fixtureacct@node.invalid", "fixtureacct", "node.invalid", REMOTE["tmp_dir"]):
+                    self.assertNotIn(value, output)
 
     def test_remote_result(self):
         for code, state in ((0, "success"), (7, "failure")):
