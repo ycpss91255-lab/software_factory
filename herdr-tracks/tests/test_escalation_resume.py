@@ -49,6 +49,7 @@ class DriveHarness:
         code = None
         with mock.patch.object(sys, "argv", ["herdr_drive.py", *argv[3:]]), \
                 mock.patch.object(hd, "ensure_agent"), \
+                mock.patch.object(hd, "screen", return_value=""), \
                 mock.patch.object(hd, "herdr", side_effect=fake_herdr), \
                 mock.patch.object(hd, "agent_status", return_value="idle"), \
                 mock.patch.object(hd, "box_in_worktree", return_value=False), \
