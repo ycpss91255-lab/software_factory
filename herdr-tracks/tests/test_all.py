@@ -34,6 +34,25 @@ class TestAll(unittest.TestCase):
             ["./test-all", *args], cwd=self.root, capture_output=True, text=True, timeout=30
         )
 
+    def test_isolated_worker_reports_all_tests(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_isolated.py").write_text(f"""
+import sys
+import unittest
+
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+import isolation
+isolation.install()
+
+class Probe(unittest.TestCase):
+    def test_guard(self):
+        self.assertTrue(isolation.installed())
+""", encoding="utf-8")
+        with patch.dict(os.environ, TMPDIR="/tmp"):
+            result = self.run_script("-j", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tests=2", result.stdout.splitlines())
+
     def test_parallel_final_gates(self):
         self.fixture(self.suites[1], True)
         for module, case in (("test_lead_grace", "GraceTest"),
