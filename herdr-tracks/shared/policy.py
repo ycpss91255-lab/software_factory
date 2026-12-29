@@ -26,6 +26,7 @@ import sys
 import tomllib
 
 ROLES = ("coordinator", "admin", "lead", "supervisor", "builder", "tester", "reviewer", "researcher", "test_writer")
+GO_TEST_ROLES = frozenset({"test_writer", "builder", "tester"})
 TRUST_ROLES = ("init",) + ROLES
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.path.join(HERE, "..", "policy.default.toml")
@@ -823,6 +824,46 @@ def _repo_command(seg, ctx, cwd):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+def _configured_go_command():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        return go_runner.configured_go_command()
+    except (OSError, ValueError):
+        return None
+
+
+def _go_test_decision(role, names, body):
+    try:
+        raw_toks = shlex.split(body)
+    except ValueError:
+        return None
+    if raw_toks[-1:] == ["2>&1"]:
+        raw_toks = raw_toks[:-1]
+    if not raw_toks:
+        return None
+    go_cmd = _configured_go_command()
+    if raw_toks[:2] == ["go", "test"]:
+        args = raw_toks[2:]
+    elif go_cmd and raw_toks[:len(go_cmd)] == go_cmd:
+        args = raw_toks[len(go_cmd):]
+    else:
+        return None
+    if role not in GO_TEST_ROLES:
+        return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
+    if names:
+        return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import go_runner
+    try:
+        go_runner.validate_go_test_args(args)
+    except ValueError as exc:
+        return "deny", str(exc)
+    return "allow", ""
+
+
 def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", seg):
         outer_error = "git 指令含控制字元，請移除後再執行"
@@ -917,6 +958,9 @@ def _segment(pol, role, seg, ctx, cwd, env_has_token, outer_error=None):
         scoped = _herdr(pol, role, htoks, ctx)
         if scoped:
             return scoped
+    go_decision = _go_test_decision(role, names, body)
+    if go_decision:
+        return go_decision
     for r in pol["commands"]["allow"]:
         if (r["roles"] is None or role in r["roles"]) and r["rx"].match(body):
             return "allow", ""
