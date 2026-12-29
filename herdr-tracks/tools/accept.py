@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 import commit_lint  # noqa: E402
 from file_runner import check_execution, configured_command, file_command  # noqa: E402
-from go_runner import configured_go_command, go_red_markers  # noqa: E402
+from go_runner import configured_go_command, go_red_markers, validate_go_test_args  # noqa: E402
 from path_rules import configured_paths, is_test_path  # noqa: E402
 from pr_gates import PRIVACY  # noqa: E402
 from red_message import bats_failure_names, replay_commands, summary_failure_details  # noqa: E402
@@ -315,17 +315,23 @@ def replay_pairs(repo, base, target):
     return pairs, premises, bool(premises) and premise_only
 
 
-def run_at(clone, tmp, sha, commands, runner):
+def run_at(clone, tmp, sha, commands, runner, go_runner=None):
     git_in(clone, "checkout", "-q", "--detach", "-f", sha)
     git_in(clone, "clean", "-qfdx")
     clone_root = Path(clone).resolve()
     code, outputs = 0, []
     for _, (where, env, argv) in commands:
-        if runner:
-            argv = file_command(runner, clone, argv[-1])
         run_cwd = Path(clone, where).resolve() if where else clone_root
         if not run_cwd.is_relative_to(clone_root):
             raise ValueError(f"無法執行：目錄超出快照範圍（{where}）")
+        if argv[:2] == ["go", "test"]:
+            for package in validate_go_test_args(argv[2:]):
+                if not (run_cwd / package).resolve().is_relative_to(clone_root):
+                    raise ValueError(f"無法執行：Go 套件超出快照範圍（{package}）")
+            if go_runner:
+                argv = [*go_runner, *argv[2:]]
+        elif runner:
+            argv = file_command(runner, clone, argv[-1])
         try:
             result = run_command(argv, cwd=str(run_cwd), extra={**env, "TMPDIR": tmp},
                                  merge=True, timeout=REPLAY_TIMEOUT, hermetic=True)
@@ -438,11 +444,13 @@ def replay(args):
                 print(f"{head}：不通過\n  無法重跑：{exc}")
                 continue
             results = []
-            active_runner = None if is_go else runner
             for sha in (red, green):
                 key = (sha, tuple(line for line, _ in runs))
                 if key not in cache:
-                    cache[key] = run_at(clone, tmp, sha, runs, active_runner)
+                    if is_go:
+                        cache[key] = run_at(clone, tmp, sha, commands, None, go_runner)
+                    else:
+                        cache[key] = run_at(clone, tmp, sha, runs, runner)
                 results.append(cache[key])
             (red_code, red_out), (green_code, green_out) = results
             matched, reason = red_reason(message, red_out)
