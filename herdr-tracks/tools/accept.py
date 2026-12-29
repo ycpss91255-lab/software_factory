@@ -175,7 +175,7 @@ def changed_lines(repo, red, where):
     return lines
 
 
-def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
+def changed_tests(repo, red, path, touched=None, *, for_hint=False):
     try:
         tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
     except (ValueError, SyntaxError):
@@ -188,7 +188,7 @@ def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
         if not isinstance(node, ast.ClassDef):
             continue
         methods = {}
-        if include_inherited:
+        if for_hint:
             if all(isinstance(base, ast.Name) and base.id in mixins for base in node.bases):
                 mixins.add(node.name)
             for base in reversed(node.bases):
@@ -198,9 +198,15 @@ def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
                 methods[item.name] = item
         classes[node.name] = methods
+
+    def first_line(item):
+        if for_hint and item.decorator_list:
+            return item.decorator_list[0].lineno
+        return item.lineno
+
     return [f"*.{cls}.{item.name}" for cls, methods in classes.items() if cls not in mixins
             for item in methods.values()
-            if touched is None or touched & set(range(item.lineno, item.end_lineno + 1))]
+            if touched is None or touched & set(range(first_line(item), item.end_lineno + 1))]
 
 
 class DiscoveryParser(argparse.ArgumentParser):
@@ -270,7 +276,7 @@ def narrow(repo, red, commands, runner, *, qualify_module=False):
                 base = os.path.basename(path)
                 if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
                     continue
-                names = changed_tests(repo, red, path, touched, include_inherited=qualify_module)
+                names = changed_tests(repo, red, path, touched, for_hint=qualify_module)
                 if "k" in opts:
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
@@ -327,7 +333,7 @@ def commit_hints(repo, sha, message):
             if any(str(Path(start) / parent / "__init__.py") not in paths for parent in parents if parent.parts):
                 continue
             try:
-                names = changed_tests(repo, sha, path, include_inherited=True)
+                names = changed_tests(repo, sha, path, for_hint=True)
             except ValueError:
                 continue
             selected = selected_tests(names, path, top, opts["k"])
