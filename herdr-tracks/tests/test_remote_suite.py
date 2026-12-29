@@ -106,16 +106,36 @@ class RemoteSuite(unittest.TestCase):
 
 
 class RemotePreflight(unittest.TestCase):
-    def failures(self, config):
+    def remote_path(self, missing):
+        tools = Path(_paths.tmpdir()) / "bin"
+        tools.mkdir()
+        for name in {"mount", "unshare"} - {missing}:
+            (tools / name).write_text("#!/bin/sh\nexit 0\n")
+            (tools / name).chmod(0o755)
+        for tool in [*Path("/usr/bin").iterdir(), *Path("/bin").iterdir()]:
+            if tool.name != missing and not os.path.lexists(tools / tool.name):
+                (tools / tool.name).symlink_to(tool)
+        return str(tools)
+
+    def collect(self, extra, missing=""):
         local = fixtures.fake_run()
 
         def run(cmd, *args, **kwargs):
-            if cmd[0] == "ssh":
-                return 127, "", "mount: command not found"
-            return local(cmd, *args, **kwargs)
+            if cmd[0] != "ssh":
+                return local(cmd, *args, **kwargs)
+            if "runner" not in cmd:
+                return 255, "", "unknown host"
+            command = " ".join(cmd[cmd.index("runner") + 1:])
+            stdin = next((arg for arg in args if isinstance(arg, str)), kwargs.get("input") or "")
+            result = subprocess.run(["/bin/sh", "-c", command], input=stdin, capture_output=True, text=True, timeout=20,
+                                    env=dict(PATH=self.remote_path(missing), HOME=_paths.tmpdir()))
+            return result.returncode, result.stdout.strip(), result.stderr.strip()
 
-        rows = preflight.collect(dict(fixtures.CFG, remote_test=config), run=run, scan_root=_paths.tmpdir(),
+        return preflight.collect(dict(fixtures.CFG, **extra), run=run, scan_root=_paths.tmpdir(),
                                  settings_files=fixtures.SETTINGS, which=lambda cli: "/bin/" + cli)
+
+    def failures(self, config, missing=""):
+        rows = self.collect({"remote_test": dict(config)}, missing)
         return "\n".join(" ".join(map(str, row[1:])) for row in rows if not row[0])
 
     def test_remote_settings(self):
@@ -130,4 +150,4 @@ class RemotePreflight(unittest.TestCase):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
 
     def test_remote_tools(self):
-        self.assertIn("mount", self.failures(REMOTE.copy()))
+        self.assertIn("mount", self.failures(dict(REMOTE, tmp_dir=_paths.tmpdir()), missing="mount"))
