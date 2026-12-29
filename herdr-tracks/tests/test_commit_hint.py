@@ -140,3 +140,14 @@ class CommitHintScopeTest(unittest.TestCase):
         self.assertIn("Ran 2 tests", report)
         self.assertIn("FAIL: test_old (test_old.Prices.test_old)", report)
         self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
+
+    def test_filter_matching_an_unchanged_file_suggests_only_the_changed_test(self):
+        self.case.with_name("test_other.py").write_text(self.source, encoding="utf-8")
+        self.git(self.wt, "add", "tests/test_other.py")
+        self.git(self.wt, "commit", "-qm", "other")
+        command = "python3 -I -m unittest discover -s tests -k Prices.test_total"
+        output = self.submit(self.source.replace("2, 2", "2, 3"), command)
+        self.assertIn("Ran 2 tests", self.execute(command))
+        report = self.execute(self.suggested(output))
+        self.assertIn("Ran 1 test", report)
+        self.assertIn("FAIL: test_total (test_old.Prices.test_total)", report)
