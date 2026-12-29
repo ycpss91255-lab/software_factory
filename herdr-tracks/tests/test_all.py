@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 class TestAll(unittest.TestCase):
@@ -88,6 +89,8 @@ class Probe(unittest.TestCase):
         self.assertEqual(self.peak_overlap(4, "--jobs", "2"), 2)
 
     def test_default_jobs_parallel(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("HERDR_REMOTE_PARALLEL", None)
         meminfo = Path("/proc/meminfo")
         memory = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo.read_text(), re.M) if meminfo.exists() else None
         if (os.cpu_count() or 1) < 2 or not memory or int(memory[1]) < 4 * 1024 ** 2:

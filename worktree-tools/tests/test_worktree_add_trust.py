@@ -32,7 +32,8 @@ class WorktreeAddTrustTest(WsCase):
 
     def test_no_call_without_config(self):
         tp, log, _ = self.fake_trust()
-        p = self.script("worktree-add.sh", self.ws, "fix/10-none", env={"TRUST_PY": tp})
+        p = self.script("worktree-add.sh", self.ws, "fix/10-none",
+                        env={"TRUST_PY": tp, "HERDR_TRACKS_CONFIG": ""})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(os.path.exists(log))
 
