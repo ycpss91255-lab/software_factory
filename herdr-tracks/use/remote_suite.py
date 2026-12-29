@@ -45,6 +45,8 @@ if ! ulimit -v "$mem_kb" 2>&1; then
   printf 'remote_test: ulimit -v %s failed\n' "$mem_kb" >&2
   exit 125
 fi
+printf '1' >&5 2>/dev/null || true
+exec 5>&-
 exec "$@"
 """
 
@@ -96,8 +98,9 @@ git -C "$run/repo" commit -q --allow-empty -m snapshot || {
   exit 125
 }
 cd "$run/repo" || exit 125
-unshare -U --map-user="$uid" --map-group="$gid" sh -c "$user_script" _ "$mem_kb" "$@" </dev/null 3<&- &
+unshare -U --map-user="$uid" --map-group="$gid" sh -c "$user_script" _ "$mem_kb" "$@" </dev/null 3<&- 4>&- &
 t=$!
+exec 4>&- 5>&-
 ( cat <&3 >/dev/null; kill -KILL "$t" ) 2>/dev/null &
 wait "$t"
 exit $?
@@ -140,9 +143,18 @@ trap '' HUP PIPE
 trap 'exit 143' TERM
 trap 'exit 130' INT
 exec 3<&0
-timeout -k 3 "$limit" unshare -rm --pid --fork --kill-child --mount-proc \
-  sh -c "$ns_script" _ "$run" "$tmpfs_mb" "$mem_kb" "$parallel" "$(id -u)" "$(id -g)" "$user_script" "$@"
+exec 4>&1
+started=$(
+  timeout -k 3 "$limit" unshare -rm --pid --fork --kill-child --mount-proc \
+    sh -c "$ns_script" _ "$run" "$tmpfs_mb" "$mem_kb" "$parallel" "$(id -u)" "$(id -g)" "$user_script" "$@" \
+    5>&1 1>&4
+)
 rc=$?
+exec 4>&-
+if [ -z "$started" ] && [ "$rc" -ne 0 ]; then
+  printf 'remote_test: setup failed (exit %s)\n' "$rc" >&2
+  exit 125
+fi
 exit "$rc"
 """
 
