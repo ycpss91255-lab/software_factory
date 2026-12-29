@@ -73,6 +73,26 @@ class Case{index}(unittest.TestCase):
         markers = [p for p in self.suites[0].glob("test_preflight.*") if p.suffix[1:].isdigit()]
         self.assertGreaterEqual(len(markers), 2)
 
+    def test_split_single_class(self):
+        self.fixture(self.suites[1], True)
+        source = """
+import os, unittest
+from pathlib import Path
+
+class Case(unittest.TestCase):
+"""
+        for index in range(100):
+            source += f"""
+    def test_{index}(self):
+        Path(__file__).with_suffix('.' + str(os.getpid())).touch()
+"""
+        (self.suites[0] / "test_preflight.py").write_text(source)
+        result = self.run_script("--jobs", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tests=101", result.stdout.splitlines())
+        markers = [p for p in self.suites[0].glob("test_preflight.*") if p.suffix[1:].isdigit()]
+        self.assertGreaterEqual(len(markers), 2)
+
     def test_count_mismatch(self):
         self.fixture(self.suites[1], True)
         (self.suites[0] / "test_probe.py").write_text("""
