@@ -229,6 +229,16 @@ class RemoteSuite(unittest.TestCase):
                 self.assertIn(f"workers {expected}\n", result.stdout)
                 self.assertRegex(result.stdout, rf"parallel={expected}\b")
 
+    def test_environment_exit(self):
+        failure, rows, _ = self.execute("1")
+        self.assertEqual(rows[0]["state"], "failure")
+        self.assertEqual(failure.returncode, 1)
+        for mode in ("offline", "busy", "missing", "cleanup"):
+            with self.subTest(mode=mode):
+                result, rows, _ = self.execute(mode)
+                self.assertEqual(rows[0]["state"], "error")
+                self.assertNotIn(result.returncode, (0, failure.returncode))
+
     def test_remote_unavailable(self):
         for mode, reason in (("offline", "refused|連線|unreachable"),
                              ("busy", "資源|記憶體|resource|memory|capacity"),
