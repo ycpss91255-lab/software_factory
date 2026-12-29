@@ -324,11 +324,15 @@ def parse_config(cfg, run=_local_ssh_config):
     minimum = raw.get("min_parallel", min(8, raw["max_parallel"]))
     if minimum > raw["max_parallel"]:
         return None, [("min_parallel", "min_parallel 不得大於 max_parallel")]
+    try:
+        rc, output, _ = run(["ssh", "-G", "--", ssh_target])
+        effective = _ssh_identity(output) if rc == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        effective = {}
     parsed = {
         "min_parallel": minimum,
         "ssh_target": ssh_target,
-        "ssh_hostname": resolved["hostname"],
-        "ssh_user": resolved.get("user"),
+        "ssh_identities": (resolved, effective),
         "tmp_dir": tmp_dir.strip(),
         "max_parallel": raw["max_parallel"],
         "tmpfs_mb": raw["tmpfs_mb"],
@@ -601,10 +605,11 @@ def output_mask(rcfg, name=None):
     if physical := rcfg.get("physical_dir"):
         bases.add(physical)
     labels = {target: "遠端測試機"}
-    if resolved_host := rcfg.get("ssh_hostname"):
-        labels[resolved_host] = "遠端測試機"
-    if resolved_user := rcfg.get("ssh_user"):
-        labels[resolved_user] = "遠端帳號"
+    for identity in rcfg.get("ssh_identities", ()):
+        if resolved_host := identity.get("hostname"):
+            labels[resolved_host] = "遠端測試機"
+        if resolved_user := identity.get("user"):
+            labels[resolved_user] = "遠端帳號"
     for base in bases:
         labels[base] = "遠端暫存目錄"
         if name:
