@@ -45,6 +45,55 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
         return out.getvalue().strip()
 
+    def test_prompt_requires_blocked_when_status_available(self):
+        for status in ("blocked", None, "working"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                name = "i7-codex-builder" if status == "blocked" else "i7-claude-lead"
+                self.herdr = FakeHerdr({"i7-claude-lead": WORK, "i7-codex-builder": WORK})
+                self.herdr.screens[name] = APPROVAL
+                self.herdr.statuses[name] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                out = self.poll(221)
+                if status == "working":
+                    self.assertNotIn("核准提示", out)
+                else:
+                    self.assertIn("#7 疑似卡住（核准提示）", out)
+
+    def test_blocked_without_prompt_screen_does_not_report_approval(self):
+        self.herdr.statuses["i7-codex-builder"] = "blocked"
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(219), "")
+        self.assertNotIn("核准提示", self.poll(221))
+
+    def test_prompt_screen_still_reports_approval_for_idle_done_or_unknown(self):
+        for status in ("idle", "done", "unknown"):
+            with self.subTest(status=status):
+                running().save(self.state)
+                self.herdr = FakeHerdr({"i7-claude-lead": APPROVAL, "i7-codex-builder": WORK})
+                self.herdr.statuses["i7-claude-lead"] = status
+                self.assertEqual(self.poll(100), "")
+                self.assertEqual(self.poll(219), "")
+                self.assertIn("#7 疑似卡住（核准提示）", self.poll(221))
+
+    def test_quoted_prompt_keeps_role_stall_limit(self):
+        self.herdr.screens["i7-claude-lead"] = APPROVAL
+        self.herdr.statuses["i7-claude-lead"] = "working"
+        self.assertEqual(self.poll(100), "")
+        out = self.poll(3700)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertNotIn("核准提示", out)
+
+    def test_quoted_prompt_lead_still_counts_toward_team_stall(self):
+        self.herdr.screens["i7-claude-lead"] = APPROVAL
+        self.herdr.statuses["i7-claude-lead"] = "working"
+        self.assertEqual(self.poll(100), "")
+        self.assertEqual(self.poll(2300), "")
+        out = self.poll(2600)
+        self.assertIn("#7 疑似卡住", out)
+        self.assertNotIn("核准提示", out)
+
     def test_done_with_handoff_once_across_watch_restarts(self):
         url = "https://example.invalid/o/r/issues/7#issuecomment-10"
         self.assertEqual(self.poll(100), "")
