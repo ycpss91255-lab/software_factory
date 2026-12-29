@@ -42,6 +42,22 @@ class HookTrustTest(WsCase):
         self.assertNotIn(os.path.join(self.ws, "src"), projects)
         self.assertIn(f"claude: {project}", preview)
 
+    def test_item_by_item_confirmation_trusts_selected_repo_and_hooks(self):
+        project = Path(self.ws, "project")
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        items = ("target-repo", "trust", "ws-harness")
+        answers = "project\ne\ny\nproject\ny\n"
+        preview = self.interact(answers + "n", only=items)
+        self.assertFalse(self.hooks.exists())
+        self.interact(answers + "y", only=items)
+        expected = codex_hook_records(self.ws)
+        self.assertTrue(expected)
+        self.assertEqual(self.records(), expected)
+        projects = json.loads(Path(self.home, ".claude.json").read_text())["projects"]
+        self.assertTrue(projects[str(project)]["hasTrustDialogAccepted"])
+        self.assertNotIn(os.path.join(self.ws, "src"), projects)
+        self.assertIn(f"claude: {project}", preview)
+
     def test_skipping_harness_still_trusts_workspace(self):
         self.interact("e\ny\nn\ny", only=("trust", "ws-harness"))
         self.assertFalse(self.hooks.exists())
