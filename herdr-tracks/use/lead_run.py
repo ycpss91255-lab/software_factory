@@ -221,6 +221,15 @@ class PolicyEscalation(Exception):
     pass
 
 
+class MajorDeliveryFailed(Exception):
+    def __init__(self, records, offset, reason):
+        super().__init__(reason)
+        self.records, self.offset, self.reason = records, offset, reason
+
+
+LEAD_LIMITS = "禁止代為核准或送按鍵，不要自行重跑 lead_run。"
+
+
 RestartFailed = round_restart.RestartFailed
 
 
@@ -232,18 +241,20 @@ def exit_code(status):
     return {"done": 0, "blocked": 2, "needs-decision": 3, "waiting": 4}[status]
 
 
-def with_escalations(result, audit_file):
+def read_escalations(audit_file):
     audit = Path(audit_file)
     if not audit.is_file():
-        return result
+        return [], 0
     cursor = audit.with_name(f"lead-{audit.stem}.offset")
     saved = int(cursor.read_text()) if cursor.is_file() else 0
     offset = saved if saved <= audit.stat().st_size else 0
     pending = []
     with audit.open("rb") as stream:
         stream.seek(offset)
-        for line in stream:
-            if not line.endswith(b"\n"):
+        while True:
+            pos = stream.tell()
+            line = stream.readline()
+            if not line or not line.endswith(b"\n"):
                 break
             offset = stream.tell()
             try:
@@ -251,11 +262,34 @@ def with_escalations(result, audit_file):
             except ValueError:
                 continue
             if isinstance(entry, dict) and entry.get("action") == "escalate" and entry.get("options"):
-                pending.append({key: entry.get(key) for key in ("role", "target", "basis", "options")})
-    if offset != saved:
-        with tempfile.NamedTemporaryFile("w", dir=audit.parent, delete=False) as tmp:
-            tmp.write(str(offset))
-        os.replace(tmp.name, cursor)
+                record = {"id": f"major-{pos}"}
+                for key in ("role", "target", "basis", "options"):
+                    record[key] = entry.get(key)
+                pending.append(record)
+    return pending, offset
+
+
+def ack_escalations(audit_file, offset):
+    audit = Path(audit_file)
+    cursor = audit.with_name(f"lead-{audit.stem}.offset")
+    with tempfile.NamedTemporaryFile("w", dir=audit.parent, delete=False) as tmp:
+        tmp.write(str(offset))
+    os.replace(tmp.name, cursor)
+
+
+def format_major_launch_failure(reason, records):
+    lines = [f"交付重大指令紀錄時啟動 lead 失敗（{reason}），以下紀錄尚未送達："]
+    for rec in records:
+        opts = "、".join(str(x) for x in (rec.get("options") or ()))
+        lines.append(
+            f"- [{rec.get('id', '')}] 角色：{rec.get('role', '')}｜指令：{rec.get('target', '')}"
+            f"｜依據：{rec.get('basis', '')}｜選項：{opts}"
+        )
+    return "\n".join(lines)
+
+
+def with_escalations(result, audit_file):
+    pending, _ = read_escalations(audit_file)
     if pending:
         return {**result, "escalations": pending}
     return result
@@ -722,7 +756,7 @@ class Runner:
         round_restart.update_state(self.box, self.n, lead_causes=[*seen, key], lead_attempts=attempts)
         decisions = self._decision_text([(i, body) for i, _, body in self.owner_decisions()])
         prompt = (f"你是 #{self.n} 的 lead。只處理這次停下的原因，遵守既有權限，完成後結束，程式會接續。"
-                  f"禁止代為核准或送按鍵，不要自行重跑 lead_run。工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
+                  f"{LEAD_LIMITS}工作樹 {self.wt_path}，任務位置 {self.box}/{name}.task.md。"
                   f"以下為下層回報資料：{cause}\n{decisions}")
         if self.test_host:
             prompt += f"\n測試用主機代稱：{self.test_host}"
@@ -732,16 +766,20 @@ class Runner:
             return False
 
     def _deliver_major_escalations(self):
-        records = with_escalations({}, self.audit_file).get("escalations")
+        records, offset = read_escalations(self.audit_file)
         if not records:
             return
         payload = json.dumps(records, ensure_ascii=False)
         prompt = (f"你是 #{self.n} 的 lead。下層執行中產生新的重大指令紀錄，請依既有權限處理後結束，"
-                  f"程式會繼續輪詢，不要中斷下層或自行重跑 lead_run。\n{payload}")
+                  f"程式會繼續輪詢，不要中斷下層。{LEAD_LIMITS}"
+                  f"每筆紀錄的 id 可用來確認重送時是否已處理。\n{payload}")
         try:
-            subprocess.run(["claude", "-p", prompt], cwd=self.ws)
-        except OSError:
-            pass
+            proc = subprocess.run(["claude", "-p", prompt], cwd=self.ws)
+        except OSError as exc:
+            raise MajorDeliveryFailed(records, offset, f"無法啟動執行檔（{type(exc).__name__}）") from exc
+        if proc.returncode != 0:
+            raise MajorDeliveryFailed(records, offset, f"結束碼 {proc.returncode}")
+        ack_escalations(self.audit_file, offset)
 
     def _step(self, name, kind, gh_user, role, task, schema, poll_s=480, instance=None):
         task_key = hashlib.sha256(f"{name}\n{task}".encode()).hexdigest()
@@ -3289,7 +3327,7 @@ class Runner:
                 round_restart.update_state(self.box, self.n, pending_sync=sync)
         try:
             self._builder(sync["feedback"], task=task, sync=sync)
-        except (PolicyEscalation, name_conflicts.Conflict, DriveFailed, WorkerNeedsHuman):
+        except (PolicyEscalation, MajorDeliveryFailed, name_conflicts.Conflict, DriveFailed, WorkerNeedsHuman):
             round_restart.update_state(self.box, self.n, pending_sync=dict(sync, blocked=True, reported=False))
             raise
         except Waiting as wait:
@@ -3768,8 +3806,10 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                     starting = False
                     if a.abandon is not None:
                         return run_abandon(runner, io, a, box)
-                res = lead.run_issue_safe(a.issue, io, a.max_failures,
-                                          passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation))
+                res = lead.run_issue_safe(
+                    a.issue, io, a.max_failures,
+                    passthrough=(Waiting, name_conflicts.Conflict, PolicyEscalation, MajorDeliveryFailed),
+                )
                 if res["status"] != "waiting":
                     break
                 detail = res["detail"]
@@ -3789,6 +3829,11 @@ def run_locked(runner, io, a, box, resolved, lint_warning, lint_since, skip_reas
                 return 3
     except PolicyEscalation as exc:
         res = lead._escalate(a.issue, io, {"kind": "unrecoverable", "question": str(exc)})
+    except MajorDeliveryFailed as exc:
+        detail = format_major_launch_failure(exc.reason, exc.records)
+        res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": detail})
+        if not res.get("incomplete") and res.get("session_message"):
+            ack_escalations(runner.audit_file, exc.offset)
     except name_conflicts.Conflict as exc:
         res = lead._escalate(a.issue, io, {"kind": "coordinator_decision", "question": str(exc)},
                              url=f"https://github.com/{repo}/issues/{a.issue}")
