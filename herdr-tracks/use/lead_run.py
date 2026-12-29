@@ -2533,10 +2533,14 @@ class Runner:
                 o = review_outcome(results, [c.get("sha", "") for c in snap.get("commits", [])],
                                    need_rerun=pr_gates.is_behavior_change(snap, self.gate_config()) and not self.no_red())
                 if final:
-                    round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                     clean = bool(o["ok"] and not o["suggestions"] and not o["pre_existing"] and not o["minor"]
                                  and not any(r.get("findings") for r in results if r))
-                    round_restart.record_stage(self.box, self.n, rnd, "first_stage", {"round": rnd, "clean": clean})
+                    first_stage = {"round": rnd, "clean": clean}
+                    for key in ("suggestions", "pre_existing"):
+                        if o[key]:
+                            first_stage[key] = o[key]
+                    round_restart.record_stage(self.box, self.n, rnd, "first_stage", first_stage)
+                    round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass" if o["ok"] else "return")
                 if o["ok"] and final:
                     suite_head = head if "head_sha" in snap or "full_suite_ci_check" in self.R else None
                     o = self._final_review(final, rnd, results, o, suite_head)

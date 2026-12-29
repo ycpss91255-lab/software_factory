@@ -286,6 +286,10 @@ def reusable_verdict(state, rnd, pr, pid, decision=None):
         verdict = rec.get("verdict")
         if verdict is None and (rec.get("stages") or {}).get("code_review") == "pass":
             verdict = {"review": "pending_final"}
+            first = rec["stages"].get("first_stage") or {}
+            for key in ("suggestions", "pre_existing"):
+                if first.get(key):
+                    verdict[key] = first[key]
         elif not isinstance(verdict, dict):
             continue
         if (rec.get("pr") == pr and rec.get("patch_id") == pid and rec.get("decision") == decision
