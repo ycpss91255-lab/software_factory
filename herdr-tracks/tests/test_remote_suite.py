@@ -37,6 +37,9 @@ elif mode == "missing":
     sys.exit(127)
 elif "suite.py" in " ".join(sys.argv) or re.search(rb"suite\\.py(?!\\0)", data):
     print("remote-output")
+    if mode == "dropped":
+        print("Connection closed by remote host", file=sys.stderr)
+        sys.exit(255)
     print("Ran 17 tests in 0.1s", file=sys.stderr)
     sys.exit(int(mode))
 """
@@ -103,6 +106,13 @@ class RemoteSuite(unittest.TestCase):
                 self.assertEqual(rows[0]["state"], "error")
                 self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
                 self.assertRegex(result.stderr.lower(), reason)
+
+    def test_remote_disconnect(self):
+        result, rows, _ = self.execute("dropped")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(rows[0]["state"], "error")
+        self.assertFalse(any(row["state"] in ("success", "failure") for row in rows))
+        self.assertRegex(result.stderr.lower(), "closed|連線|中斷")
 
 
 class RemotePreflight(unittest.TestCase):
