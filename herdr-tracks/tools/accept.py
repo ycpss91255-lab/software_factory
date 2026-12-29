@@ -253,7 +253,7 @@ def shown(where, env, argv):
     return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
 
 
-def narrow(repo, red, commands, runner):
+def narrow(repo, red, commands, runner, *, qualify_module=False):
     runs = []
     tests = set()
     unmatched = []
@@ -274,8 +274,10 @@ def narrow(repo, red, commands, runner):
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
                     tests.update((path, name) for name in names)
-                    module = discovery_module(path, top)
-                    ks = [part for name in names for part in ("-k", module + "[.*]" + name[2:])]
+                    if qualify_module:
+                        module = discovery_module(path, top)
+                        names = [module + "[.*]" + name[2:] for name in names]
+                    ks = [part for name in names for part in ("-k", name)]
                     if runner:
                         narrowed.append(("", env, [*runner, path]))
                     else:
@@ -307,10 +309,10 @@ def commit_hints(repo, sha, message):
         if not found or "k" not in found[0]:
             continue
         opts, keep = found
-        runs, changed, _ = narrow(repo, sha, [command], None)
+        runs, changed, _ = narrow(repo, sha, [command], None, qualify_module=True)
         if not changed:
             discovery = [*argv[:5], *keep, "-p", opts.get("pattern", "test*.py")]
-            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None)
+            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None, qualify_module=True)
         if not changed:
             continue
         start = os.path.normpath(os.path.join(where, opts["start"]))
