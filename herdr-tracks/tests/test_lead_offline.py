@@ -54,6 +54,44 @@ class OfflineLead(unittest.TestCase):
     def pending(self):
         return [p for p in (self.box / "outbox").rglob("*") if p.is_file()]
 
+    def test_first_reconnect_notifies_once(self):
+        labels = []
+        comments = []
+        url = "https://github.com/org/repo/issues/788#issuecomment-81"
+
+        @issue_views
+        def forge(cmd, env=None, stdin=None):
+            if self.online:
+                if cmd[1:3] == ["issue", "comment"]:
+                    comments.append(dict(author="lead", body=stdin, url=url))
+                    return 0, url
+                if cmd[1:3] == ["issue", "edit"]:
+                    labels.append(cmd[cmd.index("--add-label") + 1])
+                    return 0, ""
+                if cmd[1:3] == ["issue", "view"]:
+                    if "comments" in cmd:
+                        return 0, json.dumps(comments)
+                    if "labels" in cmd:
+                        return 0, json.dumps(labels)
+            return self.gh(cmd, env, stdin)
+
+        def connect():
+            client = lead_io.LeadIO("org/repo", "lead", run=forge, box=str(self.box),
+                                    sleep=self.waits.append, verifier=lambda n: dict(
+                                        blocker="請確認範圍", reason="coordinator_decision"))
+            client.decision_authors = {"owner"}
+            return client
+
+        self.online = True
+        connect().issue_comment_records(788)
+        self.online = False
+        offline = lead.run_issue(788, connect())
+        self.online = True
+        first = lead.run_issue(788, connect())
+        again = lead.run_issue(788, connect())
+        self.assertEqual([r.get("session_message") for r in (offline, first, again)],
+                         [None, f"needs-coordinator #788 {url}", None])
+
     def test_pending_record_restart(self):
         for offline in (False, True):
             with self.subTest(offline=offline):
