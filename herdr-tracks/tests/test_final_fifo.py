@@ -83,3 +83,33 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(earlier), "final")
         self.finish(earlier)
         self.assertEqual(self.receive(returned), "final")
+
+    def test_status_shows_positions_and_active_pr(self):
+        import contextlib
+        import io
+        from pathlib import Path
+        import coordinator
+
+        self.hold()
+        front, _ = self.enqueue(62)
+        self.enqueue(61)
+        state = str(Path(self.ws, "status.json"))
+        box = str(Path(self.ws, ".box"))
+        table = coordinator.StatusTable()
+        for n in (90, 62, 61):
+            table.dispatched(n, 100, box=box)
+        table.save(state)
+
+        def status():
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = coordinator.main(["status", "--state", state, "--box", box], now=101)
+            self.assertEqual(code, 0, output.getvalue())
+            return output.getvalue()
+
+        report = status()
+        self.assertRegex(report, r"(?i)PR\s*#?95\b")
+        for n, rank in ((62, 1), (61, 2)):
+            self.assertRegex(report, rf"(?m)^(?=.*#{n}\b).*(?<!\d){rank}(?!\d)")
+        self.stop(front)
+        self.assertRegex(status(), r"(?m)^(?=.*#61\b).*(?<!\d)1(?!\d)")
