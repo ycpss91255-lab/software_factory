@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_suite as remote_test  # noqa: E402
 
 CONTEXT = "full-suite"
+REMOTE_RETRY = 75
+REMOTE_ERROR = 78
 CI_ACCOUNT = "github-actions[bot]"
 
 
@@ -142,6 +144,13 @@ def main():
         code, count = _run_suite(command, head=head, worktree=os.getcwd(), remote_cfg=remote_cfg)
         if _verify(args.pr, head) != repo:
             raise ValueError("驗證期間 repo 已變更")
+    except remote_test.RemoteTestError as exc:
+        code = REMOTE_RETRY if isinstance(exc, remote_test.RemoteUnavailableError) else REMOTE_ERROR
+        _publish(repo, head, "error", code, 0)
+        print(exc.stdout, end="")
+        print(exc.stderr, end="", file=sys.stderr)
+        print(exc, file=sys.stderr)
+        return code
     except (ValueError, OSError, subprocess.TimeoutExpired):
         _publish(repo, head, "error", 1, 0)
         raise

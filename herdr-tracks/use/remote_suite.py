@@ -322,10 +322,12 @@ def check_tools(rcfg, timeout=20):
         raise RemoteUnavailableError("本機找不到 ssh 指令") from None
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
-        raise RemoteUnavailableError(f"遠端測試機缺少必要工具或無法執行檢查（退出碼 {proc.returncode}）：{detail}")
+        if proc.returncode == 255 or proc.returncode < 0:
+            raise RemoteUnavailableError(f"遠端測試機連線失敗：{detail}")
+        raise RemoteTestError(f"遠端測試機缺少必要工具或無法執行檢查（退出碼 {proc.returncode}）：{detail}")
     missing = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
     if missing:
-        raise RemoteUnavailableError(f"遠端測試機缺少必要工具：{', '.join(missing)}")
+        raise RemoteTestError(f"遠端測試機缺少必要工具：{', '.join(missing)}")
 
 
 def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
@@ -345,14 +347,14 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
             timeout=timeout,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
-        raise RemoteUnavailableError(f"遠端啟動前清除舊空資料夾失敗：{exc}") from None
+        raise RemoteCleanupError(f"遠端啟動前清除舊空資料夾失敗：{exc}") from None
     if proc.returncode == 255 or proc.returncode < 0:
         raise RemoteUnavailableError(
             f"遠端啟動前清除舊空資料夾時連線失敗（ssh 退出碼 {proc.returncode}）：{proc.stderr.strip()}"
         )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
-        raise RemoteUnavailableError(
+        raise RemoteCleanupError(
             f"遠端啟動前清除舊空資料夾失敗（退出碼 {proc.returncode}）：{detail}"
         )
 
@@ -492,7 +494,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
     if not command or not all(isinstance(arg, str) for arg in command):
         raise RemoteTestError("測試指令不得為空")
     check_tools(rcfg)
-    parallel, metrics = probe_remote(rcfg)
+    parallel, _ = probe_remote(rcfg)
     cleanup_stale_empty(rcfg, max_age=timeout)
     archive = pack_worktree(worktree)
     mem_kb = rcfg["memory_mb"] * 1024
@@ -580,7 +582,7 @@ def _run_remote(worktree, command, rcfg, timeout, run_dir):
             stderr=stderr,
         )
     if returncode == 125 and "remote_test:" in stderr:
-        raise RemoteUnavailableError(
+        raise RemoteTestError(
             f"遠端測試環境設定失敗（退出碼 125）：{stderr.strip()}",
             stdout=stdout,
             stderr=stderr,

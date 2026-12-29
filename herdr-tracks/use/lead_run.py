@@ -2440,6 +2440,16 @@ class Runner:
             rc, out = self.sh(cmd, timeout=2100)
             self._check_review_head(head)
             row = self._suite_result(head, account)
+            if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
+                detail = out.strip()[-1500:]
+                if rc == full_suite.REMOTE_RETRY:
+                    now = time.time()
+                    if "remote_wait" not in stages:
+                        round_restart.record_stage(self.box, self.n, rnd, "remote_wait", now)
+                    if now - stages.get("remote_wait", now) < ROUND_POLL_S:
+                        raise Waiting("running", f"等待遠端測試機恢復：{detail}")
+                    raise DriveFailed(f"等待遠端測試機逾時：{detail}")
+                raise DriveFailed(f"遠端測試環境異常：{detail}")
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
             raise Waiting("running", "等待完整測試狀態")
         if "suite" not in data:
