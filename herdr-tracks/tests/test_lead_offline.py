@@ -89,8 +89,9 @@ class OfflineLead(unittest.TestCase):
         self.online = True
         first = lead.run_issue(788, connect())
         again = lead.run_issue(788, connect())
-        self.assertEqual([r.get("session_message") for r in (offline, first, again)],
-                         [None, f"needs-coordinator #788 {url}", None])
+        notice = f"needs-coordinator #788 {url}"
+        self.assertEqual([r.get("session_message") for r in (offline, first, again)], [None, notice, notice])
+        self.assertEqual(len(comments), 1)
 
     def test_uncached_offline_record_does_not_duplicate_remote_marker(self):
         for name, record in (
