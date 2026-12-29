@@ -105,6 +105,15 @@ class HookTrustTest(WsCase):
         self.interact()
         self.assertEqual(self.records(), expected)
 
+    def test_completed_init_no_longer_asks_to_trust_hooks_in_codex(self):
+        rc, output = run_pty(["--ws", self.ws, "--home", self.home, "--only", "trust", "--only", "ws-harness"], "y\n")
+        self.assertEqual(rc, 0, output)
+        expected = codex_hook_records(self.ws)
+        self.assertTrue(expected)
+        self.assertEqual(self.records(), expected)
+        self.assertNotIn("hook_problem", self.gate()[1])
+        self.assertNotIn("Trust all", output)
+
     def test_preview_identifies_new_and_changed_hooks_before_consent(self):
         install_harness(self.ws)
         expected = codex_hook_records(self.ws)
