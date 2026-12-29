@@ -92,6 +92,32 @@ class OfflineLead(unittest.TestCase):
         self.assertEqual([r.get("session_message") for r in (offline, first, again)],
                          [None, f"needs-coordinator #788 {url}", None])
 
+    def test_uncached_offline_record_does_not_duplicate_remote_marker(self):
+        for name, record in (
+            ("lint-exempt", lambda c: c.record_lint_exempt(788, 900)),
+            ("skip-issue-lint", lambda c: c.record_skip_issue_lint(788, "舊格式")),
+        ):
+            with self.subTest(name=name):
+                self.sent.clear()
+                self.online = True
+                record(lead_io.LeadIO("org/repo", "lead", run=self.gh, box=str(self.box / name)))
+                self.assertEqual(len(self.sent), 1)
+                self.online = False
+                with tempfile.TemporaryDirectory() as fresh:
+                    def connect():
+                        return lead_io.LeadIO("org/repo", "lead", run=self.gh, box=fresh,
+                                              sleep=self.waits.append)
+
+                    connect().comment(788, "待送留言")
+                    try:
+                        record(connect())
+                    except lead_io.GhError as exc:
+                        self.assertTrue(lead_io.transient(exc))
+                    self.online = True
+                    connect().flush()
+                    record(connect())
+                    self.assertEqual(sum(f"herdr-tracks:{name}:" in body for body in self.sent), 1)
+
     def test_pending_record_restart(self):
         for offline in (False, True):
             with self.subTest(offline=offline):
