@@ -12,6 +12,7 @@ from init_helpers import complete_marker, fake_gh_login
 from test_lead_pr_branch import pr
 from test_lead_run import GOOD_ISSUE
 from test_team_close import CFG
+from test_wtlayout import GIT_ENV
 
 
 def setUpModule():
@@ -35,6 +36,8 @@ class FirstDispatch(unittest.TestCase):
 
     def command(self, argv, **kwargs):
         cmd = list(map(str, argv))
+        if cmd[0] == "git":
+            return self.git(argv, **kwargs)
         out = ""
         if cmd[:3] == ["gh", "auth", "token"]:
             out = "fake"
@@ -51,6 +54,18 @@ class FirstDispatch(unittest.TestCase):
         elif any(arg.endswith("cleanup.py") for arg in cmd):
             self.effects.append("cleanup")
         return subprocess.CompletedProcess(argv, 0, out, "")
+
+    git = staticmethod(subprocess.run)
+
+    def existing_branch(self):
+        src = self.ws / "src"
+        subprocess.run(["git", "init", "-q", "-b", "agent", str(src)], check=True)
+        subprocess.run(["git", "commit", "-qm", "initial", "--allow-empty"], cwd=src, check=True, env=GIT_ENV)
+        subprocess.run(["git", "branch", self.branch], cwd=src, check=True)
+
+    def test_existing_branch_without_pr_is_rejected(self):
+        self.existing_branch()
+        self.rejected()
 
     def invoke(self):
         buf = io.StringIO()
