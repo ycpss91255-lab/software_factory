@@ -269,6 +269,41 @@ class Probe(unittest.TestCase):
         time.sleep(max(0, begin + 5.5 - time.monotonic()))
         self.assertFalse((self.suites[0] / "finished").exists(), result.stdout + result.stderr)
 
+    def test_sigterm_stops_worker_and_cleans_temp(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_probe.py").write_text("""
+import os, tempfile, time, unittest
+from pathlib import Path
+
+class Probe(unittest.TestCase):
+    def test_wait(self):
+        marker = Path(__file__).with_name('worker')
+        marker.write_text(f'{os.getpid()} {tempfile.gettempdir()}')
+        marker.rename(marker.with_name('ready'))
+        time.sleep(15)
+""")
+        shutil.copy2(Path(__file__).resolve().parents[2] / "test-all", self.root)
+        ready = self.suites[0] / "ready"
+        with subprocess.Popen(
+            ["./test-all", "--jobs", "1"], cwd=self.root,
+            env=dict(os.environ, TMPDIR=str(self.root)),
+        ) as runner:
+            try:
+                deadline = time.monotonic() + 10
+                while not ready.exists() and runner.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists())
+                pid, directory = ready.read_text().split(" ", 1)
+                self.assertTrue(Path(directory).is_dir())
+                runner.terminate()
+                self.assertNotEqual(runner.wait(timeout=5), 0)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid), 0)
+                self.assertFalse(Path(directory).exists())
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+
     def test_abnormal_end_cleans_temp(self):
         for ending in ("os._exit(17)", "time.sleep(5)"):
             with self.subTest(ending=ending):
