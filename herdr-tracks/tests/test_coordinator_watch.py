@@ -74,6 +74,22 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(self.poll(101, forge=reports.get), "")
                 self.assertCountEqual(self.herdr.closes(), expected)
 
+    def test_done_retries_residual_on_next_watch(self):
+        self.herdr = StatefulHerdr(*world(), never={"t7"})
+        self.report = {"kind": "done"}
+        first = self.poll(100)
+        attempts = self.herdr.closes()
+        self.herdr.never.clear()
+        self.herdr.calls.clear()
+        self.report = None
+        self.poll(101)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+        self.assertIn(["tab", "close", "t7"], attempts)
+        self.assertRegex(first, r"(?m)^#7 完成.*殘留.*(?:t7|i7|[1-9]\d*\s*項)")
+        self.herdr.tabs.append({"tab_id": "t7", "label": "i7"})
+        self.poll(102)
+        self.assertEqual(self.herdr.closes(), [["tab", "close", "t7"]])
+
     def test_idle_notice_once_when_last_dispatch_finishes(self):
         table = running()
         table.dispatched(8, 0)
