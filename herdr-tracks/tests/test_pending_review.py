@@ -9,6 +9,14 @@ import test_final_gate_queue as queue
 
 
 class PendingReviewTest(unittest.TestCase):
+    def test_incomplete_previous_round_blocks_older_pending_review(self):
+        shared = dict(pr=12, patch_id="p1", decision="d1")
+        state = {"rounds": {
+            "1": dict(shared, head="a" * 40, stages={"code_review": "pass"}),
+            "2": dict(shared, head="b" * 40, stages={}),
+        }}
+        self.assertIsNone(round_restart.reusable_verdict(state, 3, 12, "p1", decision="d1"))
+
     def test_only_matching_passed_first_stage_is_reusable(self):
         rec = dict(pr=12, head="a" * 40, patch_id="p1", decision="d1", stages={"code_review": "pass"})
         for change in [dict(pr=13), dict(head=None), dict(patch_id=None), dict(patch_id="p2"),
