@@ -92,6 +92,10 @@ class FindConditionTest(Base):
                 result = self.cls(f"find . {args}", "builder", self.wt)
                 self.assertEqual((result["verdict"], result["rule"]), ("auto", "local"))
 
+    def test_find_numeric_debug_value_before_redirection_does_not_hide_location(self):
+        result = self.cls(f"find -D 2 > {self.box}/o {self.outside} -name x", "builder", self.wt)
+        self.assertEqual((result["verdict"], result["rule"]), ("deny", "outside_read"))
+
     def test_find_condition_name_as_value_is_not_a_condition(self):
         for args in (
             "-iname -newer -newer {ref}",
