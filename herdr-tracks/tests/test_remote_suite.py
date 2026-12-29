@@ -38,6 +38,14 @@ if mode == "case-offline":
 if target not in sys.argv or os.getenv("GH_TOKEN"):
     sys.exit("unexpected target or credential")
 cores = "16"
+if mode == "physical":
+    if "suite.py" in sys.argv[-1]:
+        import shlex
+        run = shlex.split(sys.argv[-1])[5]
+        print("destination", run, os.path.realpath(run), os.path.realpath(os.path.dirname(run)))
+        mode = "0"
+    elif "pwd -P" in sys.argv[-1]:
+        os.execl("/bin/sh", "sh", "-c", sys.argv[-1])
 if (root / "remote-path").exists():
     import shutil
     path = (root / "remote-path").read_text()
@@ -246,6 +254,23 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr
                 self.assertRegex(output, "連線|Connection refused")
                 self.assertNotRegex(output.lower(), r"node\.invalid|fixtureacct")
+
+    def test_path_alias_privacy(self):
+        with self.subTest(kind="normalized"):
+            result, _, _ = self.execute("private-offline", direct=True, tmp_dir="/tmp//./suites/")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Connection refused", result.stderr)
+            self.assertNotIn("/tmp/suites", result.stdout + result.stderr)
+        with self.subTest(kind="physical"):
+            base = Path(_paths.tmpdir())
+            actual = base / "physical"
+            actual.mkdir()
+            link = base / "alias"
+            link.symlink_to(actual)
+            result, _, _ = self.execute("physical", direct=True, tmp_dir=str(link))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("destination 遠端執行目錄 遠端執行目錄 遠端暫存目錄", result.stdout)
+            self.assertNotIn(str(base), result.stdout + result.stderr)
 
     def test_direct_privacy(self):
         for mode, marker in (("0", "Ran 17 tests"), ("7", "Traceback"),
