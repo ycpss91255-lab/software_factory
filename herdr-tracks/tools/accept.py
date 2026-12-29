@@ -33,8 +33,6 @@ COMMIT_PRIVACY = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
-                  "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
@@ -201,39 +199,38 @@ def changed_tests(repo, red, path, touched=None, *, include_inherited=False):
             if touched is None or touched & set(range(item.lineno, item.end_lineno + 1))]
 
 
+class DiscoveryParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
 def discover_options(argv):
     if argv[2:5] != ["-m", "unittest", "discover"]:
         return None
-    opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
-    while i < len(toks):
-        tok = toks[i]
-        cluster = re.fullmatch(r"-([vqfcb]+)(k.*)", tok)
-        if cluster:
-            keep.append("-" + cluster[1])
-            tok = toks[i] = "-" + cluster[2]
-        if tok.startswith("-k") and tok != "-k":
-            toks[i:i + 1] = ["-k", tok[2:].removeprefix("=")]
-            tok = "-k"
-        if tok in DISCOVER_VALUE:
-            if i + 1 >= len(toks):
-                return None
-            key = DISCOVER_VALUE[tok]
-            if key == "k":
-                pattern = toks[i + 1]
-                opts.setdefault("k", []).append(pattern if "*" in pattern else f"*{pattern}*")
-            else:
-                opts[key] = toks[i + 1]
-            if key not in ("pattern", "k"):
-                keep += toks[i:i + 2]
-            i += 2
-            continue
-        if not tok.startswith("-"):
-            positional.append(tok)
-        keep.append(tok)
-        i += 1
-    if len(positional) > 1:
+    parser = DiscoveryParser(add_help=False, argument_default=argparse.SUPPRESS)
+    parser.add_argument("-s", "--start-directory", dest="start")
+    parser.add_argument("-p", "--pattern")
+    parser.add_argument("-t", "--top-level-directory", dest="top")
+    for key in ("start", "pattern", "top"):
+        parser.add_argument(key, nargs="?")
+    parser.add_argument("-k", action="append")
+    parser.add_argument("--durations")
+    for flag in ("verbose", "quiet", "failfast", "catch", "buffer"):
+        short = "-" + flag[0]
+        parser.add_argument(short, "--" + flag, dest="flags", action="append_const", const=short)
+    parser.add_argument("--locals", dest="flags", action="append_const", const="--locals")
+    try:
+        opts = vars(parser.parse_args(argv[5:]))
+    except (ValueError, argparse.ArgumentError):
         return None
-    opts.setdefault("start", positional[0] if positional else ".")
+    if "k" in opts:
+        opts["k"] = [p if "*" in p else f"*{p}*" for p in opts["k"]]
+    opts.setdefault("start", ".")
+    keep = ["-s", opts["start"], *opts.pop("flags", [])]
+    if "top" in opts:
+        keep.extend(["-t", opts["top"]])
+    if "durations" in opts:
+        keep.extend(["--durations", opts["durations"]])
     return opts, keep
 
 
