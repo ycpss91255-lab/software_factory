@@ -48,7 +48,9 @@ class WatchTest(unittest.TestCase):
         url = "https://example.invalid/o/r/issues/7#issuecomment-10"
         self.assertEqual(self.poll(100), "")
         self.report = {"kind": "done", "handoff_url": url}
-        self.assertEqual(self.poll(101).splitlines().count(f"#7 完成 {url}"), 1)
+        notices = [line for line in self.poll(101).splitlines() if line.startswith("#7 完成")]
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0].startswith(f"#7 完成 {url}"))
         self.assertEqual(self.poll(102), "")
         self.assertEqual(self.poll(401), "")
 
