@@ -296,8 +296,12 @@ def commit_hints(repo, sha, message):
         start = os.path.normpath(os.path.join(where, opts["start"]))
         top = os.path.join(where, opts["top"]) if "top" in opts else start
         files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", start)
-        for path in files.split("\0"):
+        paths = set(files.split("\0"))
+        for path in sorted(paths):
             if not path.endswith(".py") or not fnmatch.fnmatchcase(os.path.basename(path), opts.get("pattern", "test*.py")):
+                continue
+            parents = Path(path).relative_to(start).parents
+            if any(str(Path(start) / parent / "__init__.py") not in paths for parent in parents if parent.parts):
                 continue
             try:
                 names = changed_tests(repo, sha, path)
