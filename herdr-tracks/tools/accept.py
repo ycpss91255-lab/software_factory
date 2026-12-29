@@ -222,8 +222,12 @@ def discover_options(argv):
     return opts, keep
 
 
+def discovery_module(path, top):
+    return os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
+
+
 def selected_tests(names, path, top, filters):
-    module = os.path.splitext(os.path.relpath(path, top))[0].replace(os.sep, ".")
+    module = discovery_module(path, top)
     return [name for name in names
             if any(fnmatch.fnmatchcase(module + name[1:], pattern) for pattern in filters)]
 
@@ -255,7 +259,8 @@ def narrow(repo, red, commands, runner):
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
                     tests.update((path, name) for name in names)
-                    ks = [part for name in names for part in ("-k", name)]
+                    module = discovery_module(path, top)
+                    ks = [part for name in names for part in ("-k", module + "[.*]" + name[2:])]
                     if runner:
                         narrowed.append(("", env, [*runner, path]))
                     else:
