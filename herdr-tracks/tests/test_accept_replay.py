@@ -492,6 +492,35 @@ class ReplayMessageLayoutTest(unittest.TestCase):
 
 
 class ReplayNarrowTest(unittest.TestCase):
+    def test_multiple_commands_require_at_least_one_intersection(self):
+        for second, expected in (("test_double", 0), ("CalcTest.test_add", 1)):
+            with self.subTest(second=second):
+                r = ReplayRepo(self)
+                path = "tests/test_calc.py"
+                r.write("calc.py", "def add(a, b): return 0\ndef double(n): return 0\n", r.wt)
+                r.write(path, TWO_CALC.format(double=""), r.wt)
+                r.commit("chore: 建立既有相加案例（#1）", r.wt)
+                r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+                commands = f"{DISCOVER} -k test_add\n  {DISCOVER} -k {second}"
+                red = r.commit(red_message(commands, f"FAIL: {second.split('.')[-1]}"), r.wt)
+                if expected == 0:
+                    r.green(red, body="def add(a, b): return 0\ndef double(n): return n * 2\n")
+                else:
+                    r.green(red)
+
+                status, out = r.replay()
+
+                self.assertEqual(status, expected, out)
+                self.assertIn("-k test_add", out)
+                self.assertIn(f"-k {second}", out)
+                if expected == 0:
+                    self.assertIn("沒有選到這筆改到的測試", out)
+                    self.assertIn("FAIL: test_double", out)
+                    self.assertIn("綠 退出碼 0", out)
+                else:
+                    self.assertRegex(out, r"交集.*空|沒有選到這筆改到的測試")
+
+
     def test_attached_filter_without_matches_explains_empty_intersection(self):
         r = ReplayRepo(self)
         command = f"{DISCOVER} -kNoMatch"
