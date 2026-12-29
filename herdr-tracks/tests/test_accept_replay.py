@@ -552,6 +552,21 @@ class ReplayNarrowTest(unittest.TestCase):
         self.assertRegex(out, r"交集.*空|無相符|沒有相符|未命中")
         self.assertRegex(out, r"(未|沒有|無法|不)縮小")
 
+    def test_combined_vk_preserves_replay_when_pattern_matches_only_existing_test(self):
+        r = ReplayRepo(self)
+        path = "tests/test_calc.py"
+        r.write(path, TWO_CALC.format(double=""), r.wt)
+        r.commit("chore: 建立既有相加案例（#1）", r.wt)
+        command = f"{DISCOVER} -vk test_add"
+        r.write(path, TWO_CALC.format(double=DOUBLE), r.wt)
+        red = r.commit(red_message(command, "FAIL: test_add"), r.wt)
+        r.green(red, body="def add(a, b):\n    return a + b\n\ndef double(a):\n    return a * 2\n")
+
+        status, out = r.replay()
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("綠 退出碼 0", out)
+
     def test_empty_filter_intersection_runs_original_but_cannot_pass(self):
         r = ReplayRepo(self)
         path = "tests/test_calc.py"
