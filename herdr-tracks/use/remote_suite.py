@@ -17,8 +17,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resources  # noqa: E402
 
 REQUIRED_KEYS = ("ssh_target", "tmp_dir", "max_parallel", "tmpfs_mb", "memory_mb")
-POSITIVE_INT_KEYS = ("max_parallel", "tmpfs_mb", "memory_mb")
-REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat")
+POSITIVE_INT_KEYS = ("min_parallel", "max_parallel", "tmpfs_mb", "memory_mb")
+REQUIRED_TOOLS = ("sh", "unshare", "mount", "tar", "timeout", "python3", "git", "cat",
+                  "mkdir", "rmdir", "sleep", "id", "awk", "cut", "nice")
 RUN_PREFIX = "ht-remote-"
 SAFE_ENV_KEYS = {"HOME", "PATH", "LANG", "USER", "TZ", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK"}
 
@@ -145,7 +146,7 @@ trap 'exit 130' INT
 exec 3<&0
 exec 4>&1
 started=$(
-  timeout -k 3 "$limit" unshare -rm --pid --fork --kill-child --mount-proc \
+  nice -n 10 timeout -k 3 "$limit" unshare -rm --pid --fork --kill-child --mount-proc \
     sh -c "$ns_script" _ "$run" "$tmpfs_mb" "$mem_kb" "$parallel" "$(id -u)" "$(id -g)" "$user_script" "$@" \
     5>&1 1>&4
 )
@@ -221,7 +222,11 @@ def parse_config(cfg):
         errors.append(("ssh_key", "ssh_key 必須是單行路徑字串"))
     if errors:
         return None, errors
+    minimum = raw.get("min_parallel", 8)
+    if minimum > raw["max_parallel"]:
+        return None, [("min_parallel", "min_parallel 不得大於 max_parallel")]
     parsed = {
+        "min_parallel": minimum,
         "ssh_target": ssh_target.strip(),
         "tmp_dir": tmp_dir.strip(),
         "max_parallel": raw["max_parallel"],
@@ -292,13 +297,9 @@ def probe_remote(rcfg, timeout=30):
             f"遠端測試機可用記憶體不足：可用 {avail_mem} MB，需要 tmpfs {tmpfs_mb} MB 與程序 {memory_mb} MB"
         )
     avail_cores = max(0.0, metrics["cpu_cores"] - (metrics.get("load_1m") or 0.0))
-    by_cpu = math.floor(avail_cores)
+    by_cpu = max(rcfg["min_parallel"], math.floor(avail_cores))
     by_mem = proc_mem // memory_mb
     parallel = min(rcfg["max_parallel"], by_cpu, by_mem)
-    if parallel < 1:
-        raise RemoteUnavailableError(
-            f"遠端測試機資源不足：可用核心 {avail_cores:.1f}、可用記憶體 {avail_mem} MB"
-        )
     return parallel, metrics
 
 
@@ -455,8 +456,8 @@ def run_remote(worktree, command, rcfg, timeout=1800):
         raise RemoteTestError(f"工作樹不存在：{worktree}")
     if not command or not all(isinstance(arg, str) for arg in command):
         raise RemoteTestError("測試指令不得為空")
-    parallel, metrics = probe_remote(rcfg)
     check_tools(rcfg)
+    parallel, metrics = probe_remote(rcfg)
     cleanup_stale_empty(rcfg, max_age=timeout)
     archive = pack_worktree(worktree)
     run_id = uuid.uuid4().hex[:12]
@@ -580,6 +581,7 @@ def main(argv=None):
     if rcfg is None:
         raise RemoteTestError("設定檔未設定 [remote_test]")
     result = run_remote(args.worktree, command, rcfg, timeout=args.timeout)
+    print(f"遠端測試機 parallel={result['parallel']}")
     print(result["stdout"], end="")
     print(result["stderr"], end="", file=sys.stderr)
     return result["returncode"]
