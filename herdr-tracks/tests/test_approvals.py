@@ -204,10 +204,14 @@ class HandleTest(unittest.TestCase):
 
 
 class SendGuardTest(unittest.TestCase):
-    def test_only_three_keys_can_be_sent(self):
-        self.assertEqual(set(approvals.ALLOWED_KEYS), {"y", "4", "esc"})
+    def test_only_single_approval_and_cancel_keys_can_be_sent(self):
+        allowed = {"y", "4", "esc"}
+        if "agy" in approvals.APPROVE_KEY:
+            self.assertIn(approvals.APPROVE_KEY["agy"], ("1", "enter"))
+            allowed.add(approvals.APPROVE_KEY["agy"])
+        self.assertEqual(set(approvals.ALLOWED_KEYS), allowed)
         h = FakeHerdr("")
-        for bad in ("p", "1", "2", "enter", "ctrl-c"):
+        for bad in {"p", "1", "2", "3", "enter", "ctrl-c"} - allowed:
             with self.assertRaises(ValueError):
                 approvals._send(h, "p9", bad)
         self.assertEqual(h.keys(), [])
