@@ -280,6 +280,32 @@ def narrow(repo, red, commands, runner):
     return actual, tests, unmatched
 
 
+def commit_hints(repo, sha, message):
+    for command in replay_commands(message):
+        _, (where, _, argv) = command
+        found = discover_options(argv)
+        if not found or "k" not in found[0]:
+            continue
+        runs, changed, _ = narrow(repo, sha, [command], None)
+        if not changed:
+            continue
+        opts, _ = found
+        start = os.path.normpath(os.path.join(where, opts["start"]))
+        top = os.path.join(where, opts["top"]) if "top" in opts else start
+        files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", start)
+        for path in files.split("\0"):
+            if not path.endswith(".py") or not fnmatch.fnmatchcase(os.path.basename(path), opts.get("pattern", "test*.py")):
+                continue
+            try:
+                names = changed_tests(repo, sha, path)
+            except ValueError:
+                continue
+            selected = selected_tests(names, path, top, opts["k"])
+            if any((path, name) not in changed for name in selected):
+                yield from (line for line, _ in runs)
+                break
+
+
 def snapshot_tests(repo, sha, paths):
     files = git_in(repo, "ls-tree", "-r", "--name-only", "-z", sha, "--", *sorted(paths))
     return {(path, name) for path in files.split("\0") if path in paths
