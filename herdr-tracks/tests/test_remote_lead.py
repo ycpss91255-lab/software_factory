@@ -13,7 +13,7 @@ from test_two_stage_review import LeadIO, called, two_stage
 
 
 class RemoteLead(unittest.TestCase):
-    def exercise(self, *modes):
+    def exercise(self, *modes, resume=False):
         suites = [remote.RemoteSuite().execute(mode) for mode in modes]
         head = suites[0][2]
         s = two_stage()
@@ -36,6 +36,7 @@ class RemoteLead(unittest.TestCase):
         forge.verify = lambda n: forge._verifier(n)
         forge.fix = lambda n, feedback: forge._fixer(n, feedback)
         attempts = []
+        resumed_at = []
         now = [time.time()]
 
         def advance(seconds):
@@ -44,6 +45,10 @@ class RemoteLead(unittest.TestCase):
         forge.gh = lambda *args: json.dumps([current()[1]] if attempts else [])
 
         def current():
+            if resumed_at:
+                return suites[-1] if len(attempts) > resumed_at[0] + 1 else suites[0]
+            if resume:
+                return suites[0]
             return suites[min(len(attempts), len(suites)) - 1]
 
         def shell(argv, **kwargs):
@@ -71,6 +76,11 @@ class RemoteLead(unittest.TestCase):
                 with contextlib.redirect_stdout(out):
                     rc = lead_run.main(args)
                 outputs.append(out.getvalue())
+                if resume and rc != 4 and attempts:
+                    resume = False
+                    self.assertIn("逾時", forge.posted[-1])
+                    resumed_at.append(len(attempts))
+                    continue
                 if rc != 4:
                     break
                 advance(600)
@@ -107,6 +117,13 @@ class RemoteLead(unittest.TestCase):
                 self.assertFalse(any("review-spec-r2" in n for n in called(s)))
                 self.assertTrue(any(item[0] == "label" for item in log), log)
                 self.assertRegex(s.io.posted[-1], "清除|殘留" if mode == "residue" else "連線|中斷")
+
+    def test_resume_after_remote_timeout(self):
+        s, attempts, outputs, log = self.exercise("offline", "0", resume=True)
+        self.assertTrue(any(item[0] == "label" for item in log), log)
+        self.assertEqual(called(s)[-1], "i7-claude-review-final", outputs)
+        self.assertGreater(attempts[-1], attempts[-2])
+        self.assertEqual(s.io.fix_rounds(), 0)
 
     def test_recovery_continues_same_round(self):
         for mode in ("offline", "busy"):
