@@ -13,7 +13,7 @@ from test_two_stage_review import LeadIO, called, two_stage
 
 
 class RemoteLead(unittest.TestCase):
-    def exercise(self, *modes, resume=False):
+    def exercise(self, *modes, resume=False, restart=0):
         suites = [remote.RemoteSuite().execute(mode) for mode in modes]
         head = suites[0][2]
         s = two_stage()
@@ -84,7 +84,9 @@ class RemoteLead(unittest.TestCase):
                     self.assertIn("逾時", forge.posted[-1])
                     resumed_at.append(len(attempts))
                     continue
-                if rc != 4:
+                if rc != 4 and len(attempts) == restart:
+                    restart = 0
+                elif rc != 4:
                     break
                 advance(600)
         self.assertTrue(attempts, (outputs, called(s), forge.posted[-1:]))
@@ -127,6 +129,15 @@ class RemoteLead(unittest.TestCase):
         self.assertEqual(called(s)[-1], "i7-claude-review-final", outputs)
         self.assertGreater(attempts[-1], attempts[-2])
         self.assertEqual(s.io.fix_rounds(), 0)
+
+    def test_wait_restarts_after_escalation(self):
+        for mode in ("missing", "cleanup"):
+            with self.subTest(mode=mode):
+                s, attempts, outputs, log = self.exercise("offline", mode, "offline", "0", restart=2)
+                self.assertEqual(len(attempts), 4, s.io.posted[-1])
+                self.assertTrue(any(item[0] == "label" for item in log), log)
+                self.assertEqual(called(s)[-1], "i7-claude-review-final", outputs)
+                self.assertEqual(s.io.fix_rounds(), 0)
 
     def test_recovery_continues_same_round(self):
         for mode in ("offline", "busy"):
