@@ -238,6 +238,26 @@ class OverlapAndCapacityTest(Env):
         plan = self.summary(out)
         self.assertEqual(plan["ready"], [10], plan)
 
+    def test_legacy_close_with_residual_still_holds_slot_and_file(self):
+        self.CAP = 2
+        self.gh = FakeGh({n: issue(n, body=f"use/{name}.py")
+                          for n, name in [(7, "a"), (8, "b"), (10, "a"), (11, "b"), (12, "c")]})
+        rc, out, err = self.batch("7,8,10,11,12")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.launched, [7, 8])
+        with open(self.state, encoding="utf-8") as f:
+            state = json.load(f)
+        state["rows"]["7"]["closed"] = {"at": 101, "items": ["tab t7"], "residual": []}
+        state["rows"]["8"]["closed"] = {"at": 101, "items": [], "residual": ["tab t8"]}
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        rc, out, err = self.call("expand", "--state", self.state, "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        plan = self.summary(out)
+        deferred = {x["issue"]: (x["reason"], x["blockers"]) for x in plan["deferred"]}
+        self.assertEqual(deferred[11], ("file_overlap", [8]))
+        self.assertEqual((plan["ready"], deferred.get(12)), ([10], ("capacity", [])))
+
     def test_sweep_releases_only_clean_done_issue(self):
         from test_close_agents import StatefulHerdr, world
 
