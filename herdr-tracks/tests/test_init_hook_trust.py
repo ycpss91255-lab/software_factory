@@ -7,7 +7,8 @@ import subprocess
 import sys
 import tomllib
 
-from init_helpers import WsCase, codex_hook_records, init, install_harness, snapshot, trust_home
+from init_helpers import WsCase, codex_hook_records, init, install_harness, snapshot, trust_codex_hooks, trust_home
+from test_init_interact_cli import run_pty
 import use_check
 
 
@@ -160,3 +161,23 @@ class HookTrustTest(WsCase):
         self.interact()
         self.assertEqual(tomllib.loads(self.config.read_text())["model"], "mine")
         self.assertEqual(self.records(), {**other, **expected})
+
+    def test_items_still_untrusted_after_consent_are_listed_and_keep_dispatch_blocked(self):
+        install_harness(self.ws)
+        trust_codex_hooks(self.home, self.ws)
+        trusted = self.records()
+        data = json.loads(self.hooks.read_text())
+        hooks = data["hooks"]["PreToolUse"][0]["hooks"]
+        hooks[0]["command"] += " --changed"
+        hooks.append({"type": "command", "command": "echo personal-hook"})
+        self.hooks.write_text(json.dumps(data))
+        remaining = {k: v for k, v in codex_hook_records(self.ws).items() if trusted.get(k) != v}
+        self.assertEqual(len(remaining), 2)
+        _, output = run_pty(["--ws", self.ws, "--home", self.home, "--only", "trust"], "y\n")
+        self.assertEqual(self.records(), trusted)
+        rc, result = self.gate()
+        self.assertEqual(rc, 6)
+        self.assertTrue(result["hook_problem"])
+        for (key, digest), hook in zip(remaining.items(), (hooks[0], hooks[-1])):
+            with self.subTest(hook=hook["command"]):
+                self.assertTrue(any(name in output for name in (key, digest, hook["command"])), output)
