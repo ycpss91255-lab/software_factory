@@ -109,6 +109,21 @@ class DecideTest(unittest.TestCase):
                 coordinator.decide(io, "issue", 7, "return", URL, text)
                 self.assertIn("決定：" + text, io.posted[0][2])
 
+    def test_decide_rejects_edits_with_intervening_words(self):
+        for text in (
+            "請在 PR 描述中補齊對照表",
+            "PR 描述的對照表補齊",
+            "PR 描述的項數更新為 25",
+            "更新 PR #972 的描述",
+            "PR 描述要更新",
+            "issue 描述一併修改",
+        ):
+            with self.subTest(text=text):
+                io = FakeIO()
+                with self.assertRaisesRegex(ValueError, "以留言補充"):
+                    coordinator.decide(io, "issue", 7, "return", URL, text)
+                self.assertEqual(io.posted, [])
+
     def test_decide_comment_includes_acceptance(self):
         for acceptance in (None, "", "重跑兩次皆通過"):
             with self.subTest(acceptance=acceptance):
