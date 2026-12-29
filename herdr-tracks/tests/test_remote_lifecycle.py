@@ -401,6 +401,13 @@ class RemoteLifecycle(unittest.TestCase):
                 self.assertTrue(kept, "同一目錄的另一種寫法使執行中的資料夾被刪除")
                 self.assertEqual((second.returncode, first.returncode), (0, 0), errors)
 
+    def test_alias_removes_created_base(self):
+        first, finish_first = self.start("first", str(self.base))
+        second, finish_second = self.start("second", f"{self.base}//")
+        errors = finish_first(), finish_second()
+        self.assertEqual((first.returncode, second.returncode), (0, 0), errors)
+        self.assertFalse(self.base.exists(), "兩次都結束後仍留下暫存目錄")
+
     def test_unverifiable_directory_kept(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
         name = (self.root / "ready").read_text()
