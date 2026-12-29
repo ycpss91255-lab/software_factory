@@ -22,13 +22,15 @@ class DispatchSameIssue(DispatchCase):
         self.configure("project")
         self.agents = [{"name": "base-i7-lead", "workspace_id": "w1", "tab_id": "t8", "pane_id": "p8"}]
         self.panes = [{"label": "sf-i7-lead", "workspace_id": "w1", "tab_id": "t9", "pane_id": "p9"}]
-        self.starts = []
+        self.events = []
         run = subprocess.run
 
         def fake(argv, *args, **kwargs):
             if isinstance(argv, list) and Path(argv[0]).name == "herdr":
                 if argv[1:3] == ["agent", "start"]:
-                    self.starts.append(argv[3])
+                    self.events.append(argv[1:4])
+                if argv[1:3] == ["pane", "run"] and "lead_run.py" in argv[-1]:
+                    self.events.append(argv[1:4])
                 if argv[1:3] in (["agent", "list"], ["pane", "list"]):
                     data = {"agents": self.agents, "panes": self.panes}
                     return subprocess.CompletedProcess(argv, 0, json.dumps({"result": data}), "")
@@ -39,7 +41,9 @@ class DispatchSameIssue(DispatchCase):
     def test_other_workspace_same_issue_does_not_block_lead(self):
         rc = self.dispatch()
         self.assertEqual(rc, 0, self.out.getvalue() + self.err.getvalue())
-        self.assertEqual(self.starts, ["sf-i7-lead"])
+        self.assert_workspace("w7")
+        self.assertEqual(json.loads(self.out.getvalue())["agent"], "sf-i7-lead")
+        self.assertEqual(self.events, [["pane", "run", "p1"]])
 
     def test_dispatch_replaces_legacy_lead_without_closing_team_tab(self):
         self.assert_legacy_lead_replaced()
@@ -63,13 +67,12 @@ class DispatchSameIssue(DispatchCase):
         table.update(slots={"lead": old, "builder": builder}, column=["builder"])
         team_layout.save_table(str(Path(self.ws, ".box")), 7, table)
         run = subprocess.run
-        events = []
 
         def fake(argv, *args, **kwargs):
             if isinstance(argv, list) and Path(argv[0]).name == "herdr":
                 op = argv[1:3]
-                if op in (["pane", "close"], ["tab", "close"], ["agent", "start"]):
-                    events.append(argv[1:4])
+                if op in (["pane", "close"], ["tab", "close"]):
+                    self.events.append(argv[1:4])
                 if op == ["agent", "list"] or (argv[1] in ("pane", "tab") and argv[2] in
                         ("list", "close", "create", "split", "layout", "swap", "resize")):
                     rc, data = herdr(argv[1:])
@@ -79,5 +82,8 @@ class DispatchSameIssue(DispatchCase):
         with patch.object(subprocess, "run", fake):
             rc = self.dispatch()
         self.assertEqual(rc, 0, self.out.getvalue() + self.err.getvalue())
-        self.assertEqual(events, [["pane", "close", old], ["agent", "start", "sf-i7-lead"]])
+        self.assertEqual(json.loads(self.out.getvalue())["agent"], "sf-i7-lead")
         self.assertIn(builder, herdr.rects(tab)[0])
+        panes = set(herdr.rects(tab)[0]) - {builder}
+        self.assertEqual(len(panes), 1)
+        self.assertEqual(self.events, [["pane", "close", old], ["pane", "run", panes.pop()]])
