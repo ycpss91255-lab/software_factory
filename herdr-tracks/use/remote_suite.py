@@ -281,7 +281,7 @@ def parse_config(cfg):
         errors.append(("ssh_key", "ssh_key 必須是單行路徑字串"))
     if errors:
         return None, errors
-    minimum = raw.get("min_parallel", 8)
+    minimum = raw.get("min_parallel", min(8, raw["max_parallel"]))
     if minimum > raw["max_parallel"]:
         return None, [("min_parallel", "min_parallel 不得大於 max_parallel")]
     parsed = {
