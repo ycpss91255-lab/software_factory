@@ -11,6 +11,7 @@ import forge_state
 import handoff
 import session_message
 import team_layout
+from test_close_agents import StatefulHerdr, world
 from test_ws_code_names import configure_code
 from test_coordinator_stuck import APPROVAL, WORK, FakeGit, FakeHerdr, running
 
@@ -53,6 +54,25 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(notices[0].startswith(f"#7 完成 {url}"))
         self.assertEqual(self.poll(102), "")
         self.assertEqual(self.poll(401), "")
+
+    def test_done_closes_once_and_keeps_human_issues(self):
+        for kind in ("needs-decision", "ready-for-human", "needs-coordinator", "needs-info"):
+            with self.subTest(kind=kind):
+                table = running()
+                table.dispatched(8, 0)
+                table.save(self.state)
+                agents, tabs = world()
+                agents[0]["tab_id"] = "t9"
+                self.herdr = StatefulHerdr(agents, tabs)
+                reports = {7: {"kind": "done"}, 8: {"kind": kind}}
+                output = self.poll(100, forge=reports.get)
+                expected = [["pane", "close", "p7a"], ["tab", "close", "t7"]]
+                self.assertCountEqual(self.herdr.closes(), expected)
+                self.assertRegex(output, r"(?m)^#7 完成.*已關閉")
+                self.herdr.agents.append(agents[0])
+                self.herdr.tabs.append(tabs[0])
+                self.assertEqual(self.poll(101, forge=reports.get), "")
+                self.assertCountEqual(self.herdr.closes(), expected)
 
     def test_idle_notice_once_when_last_dispatch_finishes(self):
         table = running()
