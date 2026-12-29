@@ -433,7 +433,7 @@ class RemotePreflight(unittest.TestCase):
             if cmd[0] != "ssh":
                 return local(cmd, *args, **kwargs)
             if "runner" not in cmd:
-                return 255, "", "unknown host"
+                return 255, "", "Connection refused: node.invalid FIXTUREACCT fixtureacct /tmp/suites"
             command = " ".join(cmd[cmd.index("runner") + 1:])
             stdin = next((arg for arg in args if isinstance(arg, str)), kwargs.get("input") or "")
             result = subprocess.run(["/bin/sh", "-c", command], input=stdin, capture_output=True, text=True, timeout=20,
@@ -469,6 +469,13 @@ class RemotePreflight(unittest.TestCase):
         self.assertTrue(details)
         self.assertNotIn(config["ssh_target"], details)
         self.assertNotIn(config["tmp_dir"], details)
+
+    def test_preflight_error_privacy(self):
+        for target in ("fixtureacct@NODE.INVALID", "ssh://fixtureacct@node.invalid:2222"):
+            with self.subTest(target=target):
+                errors = self.failures(dict(REMOTE, ssh_target=target))
+                self.assertIn("Connection refused", errors)
+                self.assertNotRegex(errors.lower(), r"node\.invalid|fixtureacct|/tmp/suites")
 
     def test_remote_ready(self):
         baseline = self.collect({})
