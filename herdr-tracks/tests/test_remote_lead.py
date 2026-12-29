@@ -142,6 +142,21 @@ class RemoteLead(unittest.TestCase):
                           "missing": "工具|mount", "cleanup": "清除|清理|殘留"}
                 self.assertRegex(s.io.posted[-1], reason[mode])
 
+    def test_ssh_configuration_error(self):
+        for mode in ("bad-target", "absent-ssh", "parser-timeout"):
+            with self.subTest(mode=mode, entry="lead"):
+                s, attempts, outputs, log = self.exercise(mode)
+                self.assertEqual(sum("builder" in n for n in called(s)), 1, outputs)
+                self.assertEqual(s.io.fix_rounds(), 0)
+                self.assertEqual(len(attempts), 1)
+                self.assertTrue(any(item[0] == "label" for item in log), log)
+                self.assertIn("ssh", s.io.posted[-1].lower())
+            with self.subTest(mode=mode, entry="full_suite"):
+                result, rows, _ = remote.RemoteSuite().execute(mode)
+                self.assertEqual(result.returncode, 78, result.stderr)
+                self.assertTrue(rows)
+                self.assertEqual(rows[0]["state"], "error")
+
     def test_running_environment_keeps_round(self):
         for mode in ("residue", "dropped"):
             with self.subTest(mode=mode):

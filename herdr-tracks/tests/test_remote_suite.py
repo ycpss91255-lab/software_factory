@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -24,6 +25,9 @@ import sys
 
 root = Path(__file__).parent
 if "-G" in sys.argv:
+    if (root / "mode").read_text() == "parser-timeout":
+        import time
+        time.sleep(12)
     os.environ["PATH"] = os.environ["PATH"].removeprefix(str(root) + os.pathsep)
     os.execvp("ssh", ["ssh", *sys.argv[1:]])
 (root / "contacted").touch()
@@ -173,6 +177,8 @@ class RemoteSuite(unittest.TestCase):
             self.assertIn("?? .env", git("status", "--porcelain"))
         head = git("rev-parse", "HEAD")
         for name, source in (("gh", suite.GH), ("ssh", SSH)):
+            if mode == "absent-ssh" and name == "ssh":
+                continue
             tool = root / name
             tool.write_text(source)
             tool.chmod(0o755)
@@ -185,6 +191,8 @@ class RemoteSuite(unittest.TestCase):
             (root / "remote-path").write_text(RemotePreflight.remote_path(mode.split("-", 1)[1]))
         config = root / "config.toml"
         settings = dict(REMOTE, **overrides)
+        if mode == "bad-target":
+            settings["ssh_target"] = "fixture@"
         if mode == "case-offline":
             (root / "destination").write_text(settings["ssh_target"])
         if mode.startswith("private-"):
@@ -192,6 +200,10 @@ class RemoteSuite(unittest.TestCase):
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{key} = {json.dumps(value)}\n" for key, value in settings.items()))
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
+        if mode == "absent-ssh":
+            (root / "python3").symlink_to(sys.executable)
+            (root / "git").symlink_to(shutil.which("git"))
+            env["PATH"] = str(root)
         command = [sys.executable, "-I", Path(_paths.__file__).resolve().parents[1] /
                                  "use/full_suite.py", "--worktree", repo, "--config", config,
                                  "--pr", "12", "--account", "fin-acct", "--head", head]
