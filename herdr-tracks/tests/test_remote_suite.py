@@ -37,6 +37,8 @@ details = ""
 if mode == "case-offline":
     if (root / "destination").read_text() not in sys.argv:
         sys.exit("unexpected target")
+    if "fixture%61cct" in (root / "destination").read_text():
+        print("fixture%61cct FIXTURE%61CCT", file=sys.stderr)
     print("Connection refused: node.invalid FIXTUREACCT fixtureacct", file=sys.stderr)
     sys.exit(255)
 if target not in sys.argv or os.getenv("GH_TOKEN"):
@@ -263,6 +265,14 @@ class RemoteSuite(unittest.TestCase):
                 output = result.stdout + result.stderr
                 self.assertRegex(output, "連線|Connection refused")
                 self.assertNotRegex(output.lower(), r"node\.invalid|fixtureacct")
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                target = "ssh://fixture%61cct@node.invalid:2222"
+                result, _, _ = self.execute("case-offline", direct=direct, ssh_target=target)
+                self.assertNotEqual(result.returncode, 0)
+                output = result.stdout + result.stderr
+                self.assertIn("Connection refused", output)
+                self.assertNotRegex(output.lower(), r"node\.invalid|fixture%61cct|fixtureacct")
 
     def test_path_alias_privacy(self):
         with self.subTest(kind="normalized"):
