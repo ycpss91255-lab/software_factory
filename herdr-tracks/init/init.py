@@ -285,7 +285,9 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
             raise InitError(tr("init.items_not_found", names=", ".join(unknown)))
         chosen = [i for i in chosen if i.name in only]
     ctx = Context(ws, home or os.path.expanduser("~"), consent, dict(options or {}))
+    ctx.options["plan_harness"] = any(i.name == "ws-harness" for i in chosen)
     rows = [_row(i, evaluate(i, ctx)) for i in chosen]
+    ctx.options["plan_harness"] = False
     now = now or _now()
     prev = load_marker(ws)
     plan = {"applied": False, "ws": ws, "items": rows, "skill_version": skill_version(),
@@ -296,7 +298,7 @@ def run(ws, dry_run=True, consent=None, registry=None, home=None, options=None, 
         return plan
     require_consent(consent)
     plan["applied"], plan["failed"] = True, False
-    for item, row in zip(chosen, rows):
+    for item, row in sorted(zip(chosen, rows), key=lambda pair: pair[0].name == "trust"):
         if row["state"] != "missing" or item.questions or item.manual_only:
             continue
         if item.interactive_only and apply_only is None:
@@ -441,7 +443,7 @@ def interact(ws, inp, out, home=None, registry=None, only=None, env=None, option
         answer = raw.strip().lower()
         out.write("\n")
         if raw != "" and answer in ("", "y", "yes"):
-            options = dict(options or {}, interactive=True)
+            options = dict(options or {}, interactive=True, approved_plan=plan)
             ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
@@ -533,7 +535,7 @@ def interact_all(ws, inp, out, home=None, registry=None, only=None, env=None, op
             return interact(ws, inp, out, home=home, registry=registry, only=only, env=env, options=options, now=now,
                             config=config)
         if answer in ("y", "yes"):
-            options = dict(options or {}, interactive=True)
+            options = dict(options or {}, interactive=True, approved_plan=plan)
             ctx = Context(ws, home, True, options)
             if answers:
                 guided.write_answers(ctx, answers)
@@ -574,6 +576,13 @@ def print_hook_reminder(plan, home):
     ws = plan["ws"]
     if (os.path.isfile(os.path.join(ws, ws_harness.CODEX_HOOKS))
             and not ws_harness.codex_hook_trusted(home, ws)):
+        try:
+            state = ws_harness.codex_hook_state(home)
+            for key, digest in ws_harness.codex_hook_hashes(ws):
+                if state.get(key, {}).get("trusted_hash") != digest:
+                    print(f"  [codex] {key}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print(tr("items.trust_conflict", error=e))
         print(tr("harness.codex_dispatch", command=ws_harness.codex_trust_command(ws)))
 
 

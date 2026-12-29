@@ -17,6 +17,7 @@ import init_templates
 import policy
 import target
 import trust
+import ws_harness
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gates"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
@@ -49,19 +50,62 @@ def _changes(ctx):
     return out
 
 
+def _hook_changes(ctx):
+    planned = False
+    installing = False
+    if ctx.options.get("plan_harness"):
+        conflicts, todo = ws_harness.inspect(ctx.ws)
+        installing = not conflicts
+        planned = installing and any(rel == ws_harness.CODEX_HOOKS and kind in ("file", "update")
+                                     for rel, kind, _ in todo)
+    if not planned and not os.path.isfile(os.path.join(ctx.ws, ws_harness.CODEX_HOOKS)):
+        return {}
+    source = ws_harness.product_hook_hashes(ctx.ws, installing)
+    actual = source if planned else dict(ws_harness.codex_hook_hashes(ctx.ws))
+    state = ws_harness.codex_hook_state(ctx.home)
+    remaining = list(source.values())
+    changes = {}
+    for key, digest in actual.items():
+        if digest in remaining:
+            remaining.remove(digest)
+            if state.get(key, {}).get("trusted_hash") != digest:
+                changes[key] = digest
+    return changes
+
+
+def _detail(ctx, ch, hooks):
+    lines = [f"{c['kind']}: {c['path']}" for c in ch]
+    if hooks:
+        state = ws_harness.codex_hook_state(ctx.home)
+        for key, digest in hooks.items():
+            label = tr("items.hook_changed" if key in state else "items.hook_new")
+            lines.append(f"{label} {key} {digest}")
+    return "; ".join(lines)
+
+
 def trust_check(ctx):
     try:
         ch = _changes(ctx)
+        hooks = _hook_changes(ctx)
     except (ValueError, init.InitError) as e:
         return init.Status("conflict", tr("items.trust_conflict", error=e))
-    if not ch:
+    if not ch and not hooks:
         return init.Status("done", tr("items.trust_done"), paths=tuple(_targets(ctx.ws)))
     diff = "\n".join(f"{c['file']}: {c['preview'].replace(chr(10), ' / ')}" for c in ch)
-    return init.Status("missing", "; ".join(f"{c['kind']}: {c['path']}" for c in ch), diff)
+    return init.Status("missing", _detail(ctx, ch, hooks), diff)
 
 
 def trust_apply(ctx):
-    trust.apply(ctx.home, _changes(ctx), backup_dir=trust.backup_dir(ctx.ws))
+    ch = _changes(ctx)
+    hooks = _hook_changes(ctx)
+    plan = ctx.options.get("approved_plan")
+    if plan:
+        approved = next(r["detail"] for r in plan["items"] if r["name"] == "trust")
+        if approved != _detail(ctx, ch, hooks):
+            raise init.InitError(tr("items.trust_changed"))
+    backup = trust.backup_dir(ctx.ws)
+    trust.apply(ctx.home, ch, backup_dir=backup)
+    trust.apply_hooks(ctx.home, hooks, backup)
 
 
 TEMPLATES = os.path.abspath(init_templates.DEFAULT_TEMPLATES)
