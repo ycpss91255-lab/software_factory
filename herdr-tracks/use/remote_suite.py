@@ -276,7 +276,8 @@ def parse_config(cfg, run=_local_ssh_config):
             ssh_target = ssh_target.strip()
             try:
                 rc, output, _ = run(["ssh", "-F", os.devnull, "-G", "--", ssh_target])
-                if rc or not re.search(r"^hostname[ \t]+\S+", output, re.MULTILINE):
+                resolved = dict(re.findall(r"^(user|hostname)[ \t]+(\S+)", output, re.MULTILINE))
+                if rc or not resolved.get("hostname"):
                     raise ValueError
                 if ssh_target.lower().startswith("ssh://"):
                     uri = urlsplit(ssh_target)
@@ -310,6 +311,8 @@ def parse_config(cfg, run=_local_ssh_config):
     parsed = {
         "min_parallel": minimum,
         "ssh_target": ssh_target,
+        "ssh_hostname": resolved["hostname"],
+        "ssh_user": resolved.get("user"),
         "tmp_dir": tmp_dir.strip(),
         "max_parallel": raw["max_parallel"],
         "tmpfs_mb": raw["tmpfs_mb"],
@@ -582,6 +585,10 @@ def output_mask(rcfg, name=None):
     if physical := rcfg.get("physical_dir"):
         bases.add(physical)
     labels = {target: "遠端測試機"}
+    if resolved_host := rcfg.get("ssh_hostname"):
+        labels[resolved_host] = "遠端測試機"
+    if resolved_user := rcfg.get("ssh_user"):
+        labels[resolved_user] = "遠端帳號"
     for base in bases:
         labels[base] = "遠端暫存目錄"
         if name:
