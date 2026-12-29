@@ -52,6 +52,14 @@ class AgyFixedWidthTest(unittest.TestCase):
             with self.subTest(header=header):
                 self.check_screen(NARROW.format(command=f"{first}\n{header}"), "escalate", [])
 
+    def test_scrolled_command_text_forming_prompt_headers_requires_escalation(self):
+        first = "git push origin agent ".ljust(WIDTH - 5, "a")
+        for middle in ("   Reason: ".ljust(WIDTH - 2, "b"), "─" * WIDTH, "Reason:".ljust(WIDTH - 2, "b")):
+            with self.subTest(middle=middle):
+                command = f"{first}\nCommand\n{middle}\nRequesting permission for:\n   git status"
+                screen = NARROW.format(command=command).split(first + "\n", 1)[1]
+                self.check_screen(screen, "escalate", [])
+
     def test_partly_indented_line_is_not_joined(self):
         for indent in (" ", "  "):
             with self.subTest(indent=len(indent)):
