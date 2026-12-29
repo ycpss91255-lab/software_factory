@@ -184,6 +184,13 @@ class SyncReviewTest(unittest.TestCase):
             with self.subTest(behind=behind):
                 self.assertIn("邊界輸入崩潰", self.merge_with_finding(behind))
 
+    def test_first_stage_known_issue_reaches_closing_note_after_reuse(self):
+        proof = dict(reproduces=True, command="python3 -I x.py", output="KeyError", sha="0f1e2d3c4b5a")
+        for behind in (0, 1):
+            with self.subTest(behind=behind):
+                self.merge_with_finding(behind, base=proof)
+                self.assertIn("邊界輸入崩潰", self.forge.messages[-1])
+
 
 class RemoteForge(queue.GitForge):
     def __init__(self, ws):
