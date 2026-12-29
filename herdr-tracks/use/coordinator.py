@@ -570,7 +570,7 @@ def close_verified(n, run, machine=None, box=None):
 
 def close_and_record(n, run, machine, table, now, box=None):
     row = table.rows.get(n)
-    if not row or row["state"] != "完成" or row.get("closed"):
+    if not row or row["state"] != "完成" or _cleanly_closed(row):
         return None
     res = close_verified(n, run, machine, box)
     table.on_closed(n, now, res["closed"], res["residual"])
@@ -902,17 +902,29 @@ def watch_all(a, run, now, git, forge, readers):
                 continue
             alerts[n] = message
             row["watch_alert"] = {"message": message, "at": ts}
+        for n, row in table.rows.items():
+            if row["state"] != "完成" or _cleanly_closed(row) or expand.paused(issues.get(n, {})):
+                continue
+            box = _team_box(a, row)
+            if n not in active and unresolved_team(n, run, a.machine, box):
+                _emit({"error": f"#{n} 無法辨識工作區，請指定 --ws 或 --box"})
+                return 1
+            if StatusTable.load(a.state).rows.get(n) != original[n]:
+                continue
+            res = close_and_record(n, run, a.machine, table, ts, box)
+            if n in alerts:
+                alerts[n] += " " + close_summary(n, res)
         current = StatusTable.load(a.state)
-        finished = False
+        notices = []
         for n, row in table.rows.items():
             if current.rows.get(n) == original[n]:
                 current.rows[n] = row
                 if n in alerts:
-                    print(alerts[n], flush=True)
-                    if row["state"] == "完成":
-                        finished = True
+                    notices.append(n)
         current.save(a.state)
-        if finished and all(row["state"] == "完成" for row in current.rows.values()):
+        for n in notices:
+            print(alerts[n], flush=True)
+        if notices and all(row["state"] == "完成" for row in current.rows.values()):
             print("目前沒有進行中的派工", flush=True)
         if a.once:
             return 0
