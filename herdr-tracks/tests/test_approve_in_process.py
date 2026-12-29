@@ -115,6 +115,8 @@ class Screens(tlr.FakeHerdr):
 
 
 class ApprovalCase(unittest.TestCase):
+    repo = None
+
     def scenario(self, prompts, changed=None):
         self.screen = Screens(prompts, changed)
         tmp = _paths.tmpdir()
@@ -129,7 +131,7 @@ class ApprovalCase(unittest.TestCase):
         config = BASE_CFG % f'code_review="{review}"\n[workspace]\ndefault_branch="agent"\n'
         if Path(tmp, "custom.toml").exists():
             config += f'[policy]\nfile="{tmp}/custom.toml"\n'
-        self.screen.repo = f"o/r-{Path(tmp).name}"
+        self.screen.repo = self.repo or f"o/r-{Path(tmp).name}"
         cfg.write_text(config.replace('repo="o/r"', f'repo="{self.screen.repo}"'))
         tlr.complete_marker(ws, home=home)
         out = io.StringIO()

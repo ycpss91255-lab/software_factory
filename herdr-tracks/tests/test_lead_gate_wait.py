@@ -1,4 +1,5 @@
 import threading
+from pathlib import Path
 
 import _paths
 from test_approve_in_process import ApprovalCase
@@ -10,7 +11,8 @@ class GateHeld(BaseException):
 
 
 class OtherTeam(ApprovalCase):
-    def gate_free(self):
+    def gate_free(self, repo):
+        self.repo = repo
         self.screen = QueryScreens()
         self.screen.failures = {}
         self.blocked_polls = 0
@@ -33,14 +35,16 @@ class GateWaitTest(ApprovalCase):
         if self.screen.failed:
             self.screen.waits.append(seconds)
             if seconds == 60 and len(self.screen.waits) == 1:
-                self.free_while_waiting = OtherTeam().gate_free()
+                self.free_while_waiting = OtherTeam().gate_free(self.repo)
         super().wait(seconds)
 
     def test_outage_after_final_review_holds_gate_until_limit(self):
         self.free_while_waiting = None
         self.screen = QueryScreens()
         self.screen.failures = {"reviewed pr": 62}
-        rc, result = self.cli(_paths.tmpdir())
+        tmp = _paths.tmpdir()
+        self.repo = f"o/r-{Path(tmp).name}"
+        rc, result = self.cli(tmp)
         self.assertEqual(self.screen.waits, [60] * 61)
         self.assertIs(self.free_while_waiting, False)
         self.assertEqual(rc, 3, result)
@@ -49,4 +53,4 @@ class GateWaitTest(ApprovalCase):
         self.assertEqual(self.screen.repeated, [])
         self.assertEqual(self.screen.attempts, 0)
         self.assertEqual(self.screen.events, [])
-        self.assertTrue(OtherTeam().gate_free())
+        self.assertTrue(OtherTeam().gate_free(self.repo))
