@@ -1541,7 +1541,7 @@ class Runner:
             return
         cycle = (st.get("writer_cycle") if isinstance(st.get("writer_cycle"), int) else 1) + 1
         round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                   writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None)
+                                   writer_cycle=cycle, writer_base=cycle, tests_wrong_hold=None, local_counts={})
 
     def restore_writers(self):
         if "writer_cycle" in self.ctx:
@@ -1780,7 +1780,7 @@ class Runner:
             round_restart.update_state(self.box, self.n, strengthened_cycle=cycle)
             self._builder((feedback or "") + "\n加強測試已驗證並留證，請依現有測試繼續實作。", sync=sync)
             return
-        if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, [why])):
+        if not allowed or strikes > 2 or (strikes == 2 and not self._local_decision("測試前提", why, "tests_wrong")):
             context = f"\n前次回報：{previous}" if previous and previous != why else ""
             note = ("已等待新的決定" if held else
                     "需要決策或缺少決策分類" if decision_value(r) != "none" else
@@ -1838,13 +1838,16 @@ class Runner:
     def _held(self):
         return self._stop(self.ctx["blocker"], self.ctx["blocker_reason"])
 
-    def _local_decision(self, category, feedback, reasons):
-        if not reasons:
+    LOCAL_LIMITS = {"review": 1, "check": 1, "tests_wrong": 1, "sync": 1, "handoff": 1}
+
+    def _local_decision(self, category, feedback, source):
+        limit = self.LOCAL_LIMITS.get(source, 0)
+        if not limit:
             return False
         state = round_restart.read_state(self.box, self.n)
-        used = [round_restart.cause_key(reason) for reason in state.get("local_causes", [])]
-        keys = sorted({round_restart.cause_key(reason) for reason in reasons})
-        if not all(keys) or set(keys).intersection(used):
+        counts = dict(state.get("local_counts") or {})
+        used = int(counts.get(source, 0))
+        if used >= limit:
             return False
         body = (f"結論：由 lead 退回處理，完成後重新驗收。\n\n類別：{category}\n"
                 f"依據：{self.issue_link()}\n{feedback}")
@@ -1855,9 +1858,11 @@ class Runner:
                 return False
         except Exception:  # noqa: BLE001
             return False
-        round_restart.update_state(self.box, self.n, local_causes=used + keys,
-                                   local_records=state.get("local_records", []) + [record],
-                                   premise_pending=category == "測試前提")
+        counts[source] = used + 1
+        changes = dict(local_counts=counts, local_records=state.get("local_records", []) + [record])
+        if category == "測試前提":
+            changes["premise_pending"] = True
+        round_restart.update_state(self.box, self.n, **changes)
         return True
 
     def local_fix(self, feedback, sync=False):
@@ -1866,9 +1871,9 @@ class Runner:
             pid = self.ctx.get("patch_id")
             if not pid or state.get("sync_patch") != pid or state.get("sync_head") == self.ctx.get("head"):
                 return False
-            return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", ["分支落後"])
+            return self._local_decision("分支落後", f"patch-id {pid} 相同。{feedback.splitlines()[0]}", "sync")
         if self.ctx.get("gate_redo"):
-            return self._local_decision("交接格式", feedback, ["handoff_schema"])
+            return self._local_decision("交接格式", feedback, "handoff")
         rnd = self.ctx.get("verdict_round")
         if not rnd:
             return False
@@ -1877,10 +1882,13 @@ class Runner:
         values = rec.get("verdict", {}).get("needs_decision")
         if not values or any(value != "none" for value in values) or (writer and not self.writes_red()):
             return False
-        reasons = [item[-1] for item in rec.get("problems", [])]
-        if rec.get("stages", {}).get("final") == "fixes":
-            reasons = [text for _, text in rec.get("review_items", [])]
-        return self._local_decision("測試前提" if writer else "審查退回", feedback, reasons)
+        items = rec.get("review_items") or []
+        is_check = bool(rec.get("stages", {}).get("check_failure")) or (
+            bool(items) and all(src == "check" for src, _ in items)
+        )
+        if is_check:
+            return self._local_decision("程式檢查", feedback, "check")
+        return self._local_decision("測試前提" if writer else "審查退回", feedback, "review")
 
     def record_cap(self, feedback, sync=False):
         if self.ctx["pr"]:
@@ -1972,7 +1980,7 @@ class Runner:
                 approved = {"pr": cap["pr"], "feedback": cap["feedback"], "decision": key}
                 changes = {"sync_rounds": 0} if cap.get("sync") else {}
                 round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                           cap=approved, tests_wrong_hold=None, **changes,
+                                           cap=approved, tests_wrong_hold=None, local_counts={}, **changes,
                                            writer_feedback=None, writers_done=None, writer_base=state.get("writer_cycle", 1))
                 return
             if kinds != ["return"]:
@@ -1994,7 +2002,7 @@ class Runner:
                 if saved and saved["phase"] == "restoring":
                     changes["writers_done"] = cycle
             round_restart.update_state(self.box, self.n, remove=("premise_pending", "premise_base"),
-                                       cap=cap, **changes)
+                                       cap=cap, local_counts={}, **changes)
         if "head" in cap:
             self.ctx["cap"] = cap
 
@@ -2325,13 +2333,11 @@ class Runner:
             final = next((s for s in steps if s["axis"] == round_restart.FINAL), None)
             steps = [s for s in steps if s["axis"] != round_restart.FINAL]
             failure = self._prepare_review(snap, gates, rnd)
-            if failure:
-                return dict(gates_ok=False, review="return", feedback=failure)
-            o = None
-            if not final and self.ctx.get("packet"):
+            o = self._check_outcome(failure) if failure else None
+            if o is None and not final and self.ctx.get("packet"):
                 suite_failure = self._verify_suite(head, self.account_of("tester"), rnd)
                 if suite_failure:
-                    o = self._suite_outcome(suite_failure)
+                    o = self._check_outcome(suite_failure)
             if o is None:
                 tasks = {s["name"]: self.review_task(s["axis"], self.ctx["pr"]) for s in steps}
                 results = self._collect_round(steps, tasks, rnd)
@@ -2689,7 +2695,7 @@ class Runner:
             if failure:
                 round_restart.record_stage(self.box, self.n, rnd, "code_fixes", [])
                 round_restart.record_stage(self.box, self.n, rnd, "full_suite", "failure")
-                return self._suite_outcome(failure, o)
+                return self._check_outcome(failure, o)
             round_restart.record_stage(self.box, self.n, rnd, "full_suite", "success")
             self._check_review_head(head)
             self._read_packet()
@@ -2716,17 +2722,11 @@ class Runner:
                     problems=[["最後把關", " ".join(x["issue"].split())] for x in code])
 
     @staticmethod
-    def _suite_problems(failure):
-        names = re.findall(r"^(?:(?:FAIL|ERROR): .+|(?:FAILED|ERROR) \S+::.+)$", failure, re.M)
-        items = sorted({" ".join(name.split()) for name in names}) or [failure.splitlines()[0].strip()]
-        return [["full-suite", item] for item in items]
-
-    @classmethod
-    def _suite_outcome(cls, failure, base=None):
+    def _check_outcome(failure, base=None):
         return {**(base or dict(suggestions=[], pre_existing=[])),
                 "ok": False, "feedback": failure, "needs_decision": ["none"],
-                "review_items": [["full-suite", failure]],
-                "problems": cls._suite_problems(failure)}
+                "review_items": [["check", failure]],
+                "problems": []}
 
     @staticmethod
     def _code_fixes(fixes):
@@ -3031,13 +3031,14 @@ class Runner:
             return self._stop(vendor, "coordinator_decision")
         rnd, steps = self.start_round(rnd, final_only=True)
         failure = self._prepare_review(snap, self.ctx["review_gates"], rnd)
-        if failure:
-            return dict(gates_ok=False, review="return", feedback=failure)
-        round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
         head = self.ctx["head"]
-        o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
-                 pre_existing=v.get("pre_existing") or [], problems=[])
-        o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
+        if failure:
+            o = self._check_outcome(failure)
+        else:
+            round_restart.record_stage(self.box, self.n, rnd, "code_review", "pass")
+            o = dict(ok=True, feedback="", suggestions=v.get("suggestions") or [],
+                     pre_existing=v.get("pre_existing") or [], problems=[])
+            o = self._final_review(steps[0], rnd, [dict(reused_from=prev, code_review="pass")], o, head)
         round_restart.record_verdict(self.box, self.n, rnd, self.ctx["pr"], self.ctx["patch_id"], o["ok"], o["feedback"],
                                      suggestions=o["suggestions"], pre_existing=o["pre_existing"], head=head,
                                      decision=self.ctx.get("decision"), problems=o["problems"],
