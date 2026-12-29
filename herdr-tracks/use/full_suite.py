@@ -12,7 +12,7 @@ import remote_suite as remote_test  # noqa: E402
 
 CONTEXT = "full-suite"
 REMOTE_RETRY = 75
-REMOTE_ERROR = 78
+REMOTE_ERROR = remote_test.RemoteConfigError.exit_code
 CI_ACCOUNT = "github-actions[bot]"
 
 
@@ -93,7 +93,7 @@ def _load_settings(config):
         raise ValueError("forge.full_suite_command 必須是非空的單行指令")
     remote_cfg, errors = remote_test.parse_config(data)
     if errors:
-        raise ValueError("；".join(msg for _, msg in errors))
+        raise remote_test.RemoteConfigError("；".join(msg for _, msg in errors))
     return shlex.split(command), remote_cfg
 
 
@@ -124,7 +124,7 @@ def main():
     head = args.head
     if args.pr < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
         parser.error("需要正整數 PR 編號與完整 head SHA")
-    command, remote_cfg = _load_settings(args.config)
+    config = os.path.abspath(args.config) if args.config else None
     if args.account:
         token = _run(["gh", "auth", "token", "--user", args.account])
         if token.returncode or not token.stdout.strip():
@@ -135,6 +135,12 @@ def main():
     account = _gh("api", "user", "--jq", ".login")
     if args.account and account.lower() != args.account.lower():
         raise ValueError("完整測試帳號不符")
+    try:
+        command, remote_cfg = _load_settings(config)
+    except remote_test.RemoteConfigError as exc:
+        _publish(repo, head, "error", REMOTE_ERROR, 0)
+        print(exc, file=sys.stderr)
+        return REMOTE_ERROR
     previous = latest(statuses(_gh, repo, head), head, account)
     if passed(previous):
         print(head, CONTEXT, "success", previous["description"])

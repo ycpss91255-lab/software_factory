@@ -239,6 +239,10 @@ class RemoteTestError(ValueError):
         self.stderr = stderr
 
 
+class RemoteConfigError(RemoteTestError):
+    exit_code = 78
+
+
 class RemoteUnavailableError(RemoteTestError):
     pass
 
@@ -286,6 +290,8 @@ def parse_config(cfg, run=_local_ssh_config):
                         raise ValueError
             except FileNotFoundError:
                 errors.append(("ssh_target", "本機找不到 ssh，請安裝 OpenSSH 用戶端"))
+            except subprocess.TimeoutExpired:
+                errors.append(("ssh_target", "本機 ssh 解析逾時"))
             except (ValueError, OSError, subprocess.SubprocessError):
                 errors.append(("ssh_target", "ssh_target 無法解析為本機 SSH 目標，請檢查主機名稱與連接埠"))
     tmp_dir = raw.get("tmp_dir")
@@ -331,7 +337,7 @@ def load_config(path):
         cfg = tomllib.load(stream)
     parsed, errors = parse_config(cfg)
     if errors:
-        raise RemoteTestError("；".join(msg for _, msg in errors))
+        raise RemoteConfigError("；".join(msg for _, msg in errors))
     return parsed
 
 
@@ -762,6 +768,9 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except RemoteConfigError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(exc.exit_code)
     except (RemoteTestError, OSError, tomllib.TOMLDecodeError) as exc:
         if isinstance(exc, RemoteTestError):
             if exc.stdout:
