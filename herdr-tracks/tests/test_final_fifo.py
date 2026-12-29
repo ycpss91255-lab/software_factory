@@ -1,6 +1,8 @@
 import multiprocessing
 from multiprocessing.connection import wait
 import os
+from pathlib import Path
+import re
 import signal
 import unittest
 
@@ -54,6 +56,34 @@ class FinalFIFO(unittest.TestCase):
         queue = {n: self.enqueue(n) for n in (24, 12, 36, 17, 29)}
         self.stop(front)
         self.check_order(owner, queue)
+
+    def test_reused_pid_does_not_keep_dead_front_in_queue(self):
+        owner = self.hold()
+        front, _ = self.enqueue(71)
+        first = self.enqueue(73)
+        second = self.enqueue(72)
+        for waiter, _ in (first, second):
+            os.kill(waiter.pid, signal.SIGSTOP)
+            os.waitpid(waiter.pid, os.WUNTRACED)
+        records = {Path(self.ws, ".box", "lead-71.state.json")}
+        proc = Path("/proc", str(front.pid))
+        for info in (proc / "fdinfo").iterdir():
+            try:
+                if "FLOCK" in info.read_text():
+                    records.add((proc / "fd" / info.name).readlink())
+            except FileNotFoundError:
+                continue
+        self.stop(front)
+        for record in records:
+            if not record.is_file():
+                continue
+            data = record.read_bytes()
+            pattern = rb'(?i)(\b(?:waiting_)?pid\b["\s:=]+)' + str(front.pid).encode() + rb'\b'
+            updated = re.sub(pattern, lambda match: match[1] + str(second[0].pid).encode(), data)
+            if updated != data:
+                record.write_bytes(updated)
+        os.kill(second[0].pid, signal.SIGCONT)
+        self.check_order(owner, {73: first, 72: second})
 
     def test_same_head_keeps_position(self):
         owner = self.hold()
