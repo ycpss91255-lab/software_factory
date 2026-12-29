@@ -39,6 +39,24 @@ class Base(unittest.TestCase):
         return approvals.decide(self.pol, role, {"type": "command", "command": cmd}, self.ctx, cwd or self.wt)[0]
 
 
+class FindConditionTest(Base):
+    def test_find_condition_values_are_not_paths(self):
+        for condition in ("-name VERSION", "-type f"):
+            with self.subTest(condition=condition):
+                result = self.cls(f"find {self.wt} {condition}", "reviewer", self.ws)
+                self.assertEqual(result["verdict"], "auto", result["rule"])
+
+        for args, rule in (
+            (f"{self.outside} -type f", "outside_read"),
+            (f"-name VERSION -newer {self.outside}/ref", "outside_read"),
+            ("-type f -exec echo {} +", "unverifiable"),
+            ("-name VERSION -delete", "unverifiable"),
+        ):
+            with self.subTest(args=args):
+                result = self.cls(f"find {self.wt} {args}", "reviewer", self.wt)
+                self.assertEqual((result["verdict"], result["rule"]), ("deny", rule))
+
+
 class AutoAllowTest(Base):
     LOCAL = ("chmod +x scripts/run.sh", "find . -name '*.py'", "jq . a.json > {box}/b.json", "chmod -R u+w sub",
              "cd sub && realpath x", "ln a.txt sub/b.txt", "cut -d, -f1 data.csv > {box}/out.csv")
