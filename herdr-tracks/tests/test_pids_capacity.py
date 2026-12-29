@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -142,3 +143,28 @@ class PidsCapacity(test_expand.Env):
                     response = json.loads(done.stdout)
                     self.assertEqual(response["decision"], "block")
                     self.assertIn("#7", response["reason"])
+
+    def test_stop_rechecks_low_pids_with_cached_ready_issue(self):
+        event = json.dumps({"hook_event_name": "Stop", "session_name": "coord-main", "stop_hook_active": False})
+        queue = {"options": {"config": self.cfg}, "issues": {"7": {"status": "queued", "slug": "demo"}}}
+        reply = json.dumps({"data": {"repository": {"issue": test_expand.issue(7)}}})
+        folder = Path(self.tmp) / "stop-cached"
+        folder.mkdir()
+        self.program(folder, "gh", 'case "$1 $2" in\n"auth token") echo dummy ;;\n"api user") echo lead-acct ;;\n'
+                                   f"\"api graphql\") echo '{reply}' ;;\n*) exit 1 ;;\nesac\n")
+        state = folder / "state.json"
+        state.write_text("{}", encoding="utf-8")
+        state.with_suffix(".queue.json").write_text(json.dumps(queue), encoding="utf-8")
+        outputs = []
+        start = time.monotonic()
+        for maximum in (6000, 4915):
+            self.probe_shell(folder, maximum)
+            done = subprocess.run([sys.executable, "-I", HOOK, "--state", str(state)], input=event,
+                                  capture_output=True, text=True, env=dict(os.environ, PATH=str(folder)), timeout=60)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            outputs.append(done.stdout)
+        self.assertLess(time.monotonic() - start, 60)
+        response = json.loads(outputs[0])
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("#7", response["reason"])
+        self.assertEqual(outputs[1], "")
