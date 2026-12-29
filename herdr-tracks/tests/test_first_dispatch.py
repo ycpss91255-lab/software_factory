@@ -7,9 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _paths  # noqa: F401
+import coordinator
 import lead_run
 from init_helpers import complete_marker, fake_gh_login
 from test_lead_pr_branch import pr
+from test_lead_resume import _block, _comment
 from test_lead_run import GOOD_ISSUE
 from test_team_close import CFG
 from test_wtlayout import GIT_ENV
@@ -27,7 +29,7 @@ class FirstDispatch(unittest.TestCase):
         self.home = _paths.tmpdir()
         complete_marker(str(self.ws), home=self.home)
         config = self.ws / "c.toml"
-        config.write_text(CFG, encoding="utf-8")
+        config.write_text(CFG + '\n[coordinator]\nname="coord-main"\n', encoding="utf-8")
         self.args = ["--config", str(config), "--issue", "7", "--slug", "demo",
                      "--branch-type", "fix", "--ws", str(self.ws), "--cwd", str(self.ws)]
         self.effects = []
@@ -67,14 +69,22 @@ class FirstDispatch(unittest.TestCase):
         self.existing_branch()
         self.rejected()
 
-    def invoke(self):
+    def launch(self, *args, **kwargs):
+        self.effects.append("launch")
+        return "lead"
+
+    def invoke(self, dispatch=False):
         buf = io.StringIO()
         with redirect_stdout(buf), redirect_stderr(buf), patch("subprocess.run", self.command):
-            rc = lead_run.main(self.args, home=self.home)
+            if dispatch:
+                args = ["dispatch", *self.args, "--state", str(self.ws / "state.json")]
+                rc = coordinator.main(args, launcher=self.launch)
+            else:
+                rc = lead_run.main(self.args, home=self.home)
         return rc, buf.getvalue()
 
-    def rejected(self, *details):
-        rc, message = self.invoke()
+    def rejected(self, *details, dispatch=False):
+        rc, message = self.invoke(dispatch)
         self.assertNotEqual(rc, 0, (message, self.effects))
         self.assertEqual(self.effects, [], message)
         for detail in (self.branch, "--slug", *details):
@@ -87,3 +97,22 @@ class FirstDispatch(unittest.TestCase):
     def test_unowned_merged_pr_is_rejected(self):
         self.prs = [pr(2824, "MERGED", self.branch)]
         self.rejected("2824")
+
+    def test_dispatch_rejects_existing_branch_before_launch_but_allows_resume(self):
+        self.existing_branch()
+        with self.subTest(first=True):
+            self.rejected(dispatch=True)
+        self.effects.clear()
+        self.comments = [{"author": {"login": "bld"}, "body": _comment(_block("builder", "build"))}]
+        self.prs = [pr(12, "OPEN", self.branch)]
+        rc, message = self.invoke(dispatch=True)
+        self.assertEqual(rc, 0, message)
+        self.assertEqual(self.effects, ["launch"])
+
+    def test_dispatch_rejects_closed_pr_before_launch(self):
+        self.prs = [pr(2824, "CLOSED", self.branch)]
+        self.rejected("2824", dispatch=True)
+
+    def test_dispatch_rejects_merged_pr_before_launch(self):
+        self.prs = [pr(2824, "MERGED", self.branch)]
+        self.rejected("2824", dispatch=True)
