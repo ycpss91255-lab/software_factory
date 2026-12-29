@@ -33,6 +33,8 @@ COMMIT_PRIVACY = (
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"),
 )
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+DISCOVER_VALUE = {"-s": "start", "--start-directory": "start", "-p": "pattern", "--pattern": "pattern",
+                  "-t": "top", "--top-level-directory": "top", "-k": "k", "--durations": "durations"}
 RED_LINE = re.compile(r"^Red:\s*([0-9a-f]{7,40})\s*$", re.M)
 REPLAY_DIR = "replay"
 REPLAY_TIMEOUT = 1800
@@ -175,7 +177,52 @@ def changed_lines(repo, red, where):
     return lines
 
 
-def changed_tests(repo, red, path, touched=None, *, for_hint=False):
+def changed_tests(repo, red, path, touched=None):
+    try:
+        tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
+    except (ValueError, SyntaxError):
+        if touched is None:
+            raise ValueError(f"{red} 無法解析 {path}")
+        return []
+    return [f"*.{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
+            for item in node.body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")
+            and (touched is None or touched & set(range(item.lineno, item.end_lineno + 1)))]
+
+
+def discover_options(argv):
+    if argv[2:5] != ["-m", "unittest", "discover"]:
+        return None
+    opts, positional, keep, toks, i = {}, [], [], argv[5:], 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok.startswith("-k") and tok != "-k":
+            toks[i:i + 1] = ["-k", tok[2:].removeprefix("=")]
+            tok = "-k"
+        if tok in DISCOVER_VALUE:
+            if i + 1 >= len(toks):
+                return None
+            key = DISCOVER_VALUE[tok]
+            if key == "k":
+                pattern = toks[i + 1]
+                opts.setdefault("k", []).append(pattern if "*" in pattern else f"*{pattern}*")
+            else:
+                opts[key] = toks[i + 1]
+            if key not in ("pattern", "k"):
+                keep += toks[i:i + 2]
+            i += 2
+            continue
+        if not tok.startswith("-"):
+            positional.append(tok)
+        keep.append(tok)
+        i += 1
+    if len(positional) > 1:
+        return None
+    opts.setdefault("start", positional[0] if positional else ".")
+    return opts, keep
+
+
+def hint_tests(repo, red, path, touched=None):
     try:
         tree = ast.parse(git_in(repo, "show", f"{red}:{path}"))
     except (ValueError, SyntaxError):
@@ -188,19 +235,18 @@ def changed_tests(repo, red, path, touched=None, *, for_hint=False):
         if not isinstance(node, ast.ClassDef):
             continue
         methods = {}
-        if for_hint:
-            if all(isinstance(base, ast.Name) and base.id in mixins for base in node.bases):
-                mixins.add(node.name)
-            for base in reversed(node.bases):
-                if isinstance(base, ast.Name):
-                    methods.update(classes.get(base.id, {}))
+        if all(isinstance(base, ast.Name) and base.id in mixins for base in node.bases):
+            mixins.add(node.name)
+        for base in reversed(node.bases):
+            if isinstance(base, ast.Name):
+                methods.update(classes.get(base.id, {}))
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
                 methods[item.name] = item
         classes[node.name] = methods
 
     def first_line(item):
-        if for_hint and item.decorator_list:
+        if item.decorator_list:
             return item.decorator_list[0].lineno
         return item.lineno
 
@@ -214,7 +260,7 @@ class DiscoveryParser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def discover_options(argv):
+def hint_options(argv):
     if argv[2:5] != ["-m", "unittest", "discover"]:
         return None
     parser = DiscoveryParser(add_help=False, argument_default=argparse.SUPPRESS)
@@ -260,13 +306,15 @@ def shown(where, env, argv):
     return (f"cd {shlex.quote(where)} && " if where else "") + shlex.join(words)
 
 
-def narrow(repo, red, commands, runner, *, qualify_module=False):
+def narrow(repo, red, commands, runner, *, for_hint=False):
+    parse_options = hint_options if for_hint else discover_options
+    collect_tests = hint_tests if for_hint else changed_tests
     runs = []
     tests = set()
     unmatched = []
     fallback = []
     for line, (where, env, argv) in commands:
-        found = discover_options(argv)
+        found = parse_options(argv)
         narrowed = []
         if found:
             opts, keep = found
@@ -276,12 +324,12 @@ def narrow(repo, red, commands, runner, *, qualify_module=False):
                 base = os.path.basename(path)
                 if not fnmatch.fnmatchcase(base, opts.get("pattern", "test*.py")):
                     continue
-                names = changed_tests(repo, red, path, touched, for_hint=qualify_module)
+                names = collect_tests(repo, red, path, touched)
                 if "k" in opts:
                     names = selected_tests(names, path, top, opts["k"])
                 if names:
                     tests.update((path, name) for name in names)
-                    if qualify_module:
+                    if for_hint:
                         module = discovery_module(path, top)
                         names = [module + "[.*]" + name[2:] for name in names]
                     ks = [part for name in names for part in ("-k", name)]
@@ -312,14 +360,14 @@ def narrow(repo, red, commands, runner, *, qualify_module=False):
 def commit_hints(repo, sha, message):
     for command in replay_commands(message):
         line, (where, env, argv) = command
-        found = discover_options(argv)
+        found = hint_options(argv)
         if not found or "k" not in found[0]:
             continue
         opts, keep = found
-        runs, changed, _ = narrow(repo, sha, [command], None, qualify_module=True)
+        runs, changed, _ = narrow(repo, sha, [command], None, for_hint=True)
         if not changed:
             discovery = [*argv[:5], *keep, "-p", opts.get("pattern", "test*.py")]
-            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None, qualify_module=True)
+            runs, changed, _ = narrow(repo, sha, [(line, (where, env, discovery))], None, for_hint=True)
         if not changed:
             continue
         start = os.path.normpath(os.path.join(where, opts["start"]))
@@ -333,7 +381,7 @@ def commit_hints(repo, sha, message):
             if any(str(Path(start) / parent / "__init__.py") not in paths for parent in parents if parent.parts):
                 continue
             try:
-                names = changed_tests(repo, sha, path, for_hint=True)
+                names = hint_tests(repo, sha, path)
             except ValueError:
                 continue
             selected = selected_tests(names, path, top, opts["k"])
