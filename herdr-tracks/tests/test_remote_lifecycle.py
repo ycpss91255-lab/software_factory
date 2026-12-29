@@ -107,7 +107,8 @@ class RemoteLifecycle(unittest.TestCase):
         use = Path(_paths.__file__).resolve().parents[1] / "use"
         if limit is not None:
             timer = root / "timeout"
-            timer.write_text(f'#!/bin/sh\nshift 3\nexec /usr/bin/timeout -k 3 {limit} "$@"\n')
+            timer.write_text('#!/bin/sh\n[ "$3" -gt 0 ] && [ "$3" -le 1800 ] || exit 99\n'
+                             f'shift 3\nexec /usr/bin/timeout -k 3 {limit} "$@"\n')
             timer.chmod(0o755)
         result = subprocess.run([*NAMESPACE, *identity, sys.executable, "-I", use / "full_suite.py",
                                  "--worktree", repo, "--config", config, "--head", head,
