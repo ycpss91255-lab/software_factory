@@ -328,6 +328,27 @@ class RemoteSuite(unittest.TestCase):
         self.assertEqual(result.returncode, known.returncode, result.stderr)
         self.assertRegex(result.stderr, r"\b(getconf|nproc)\b")
 
+    def test_cleanup_timeout_privacy(self):
+        from unittest.mock import patch
+        import remote_suite
+
+        root = Path(_paths.tmpdir())
+        config = root / "config.toml"
+        config.write_text("[remote_test]\n" + "".join(
+            f"{k} = {json.dumps(v)}\n" for k, v in REMOTE.items()))
+        metrics = "cpu_cores=8\nload_1m=0\nmem_total_kb=8000000\nmem_available_kb=6000000\nprobe_ok=1"
+
+        def ssh(cmd, **kwargs):
+            self.assertEqual(cmd[0], "ssh")
+            if "python3 -I -c" in cmd[-1]:
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            return subprocess.CompletedProcess(cmd, 0, metrics if cmd[-1] == "sh -s" else "", "")
+
+        with patch.object(subprocess, "run", ssh), self.assertRaises(remote_suite.RemoteTestError) as error:
+            remote_suite.main(["--config", str(config), "--worktree", str(root), "--", "true"])
+        self.assertIn("清除", str(error.exception))
+        self.assertNotIn("python3 -I -c", str(error.exception))
+
     def test_cleanup_error(self):
         result, rows, _ = self.execute("cleanup")
         self.assertNotIn("remote-output", result.stdout)
