@@ -81,6 +81,17 @@ class AgyScreenTest(unittest.TestCase):
         pane = ReflowPane(SCREEN, command, f"{first} {tests} -t\n{last}")
         self.check_screen(pane, "approved", [("p9", "1")], f"{first} {tests} -t {last}")
 
+    def test_scrolled_prompt_with_indented_headers(self):
+        command = "git push origin agent\n   Command\n   Requesting permission for:\n   git status"
+        screen = SCREEN.format(command=command).split("git push origin agent\n", 1)[1]
+        self.check_screen(FakeHerdr(screen), "escalate", [])
+
+    def test_each_header_requires_column_one(self):
+        for header in ("Command", "Requesting permission for:", "Run this command?"):
+            with self.subTest(header=header):
+                screen = SCREEN.format(command="git status").replace(header, "   " + header)
+                self.check_screen(FakeHerdr(screen), "escalate", [])
+
     def test_missing_first_indent(self):
         screen = SCREEN.replace("   {command}", "{command}")
         self.check_screen(FakeHerdr(screen.format(command="git status")), "escalate", [])
