@@ -82,7 +82,7 @@ class RemoteLifecycle(unittest.TestCase):
         self.root = Path(_paths.tmpdir()).resolve()
         self.base = self.root / "runs"
 
-    def execute(self, body, limit=15, drop=False):
+    def execute(self, body, limit=15, drop=False, identity=()):
         root = self.root
         repo = root / "repo"
         repo.mkdir()
@@ -118,7 +118,7 @@ class RemoteLifecycle(unittest.TestCase):
         config.write_text('[forge]\nfull_suite_command = "python3 -I suite.py"\n[remote_test]\n' +
                           "".join(f"{k} = {json.dumps(v)}\n" for k, v in settings.items()))
         use = Path(_paths.__file__).resolve().parents[1] / "use"
-        result = subprocess.run([*NAMESPACE, sys.executable, "-I", "-c", DRIVER, use, str(limit),
+        result = subprocess.run([*NAMESPACE, *identity, sys.executable, "-I", "-c", DRIVER, use, str(limit),
                                  "--worktree", repo, "--config", config, "--head", head,
                                  "--pr", "12", "--account", "fin-acct"],
                                 env=env, capture_output=True, text=True, timeout=25)
@@ -169,6 +169,17 @@ class RemoteLifecycle(unittest.TestCase):
                 self.base = self.root / "runs"
                 self.execute(body, **options)
                 self.assertFalse(self.base.exists(), "本次建立的暫存目錄未移除")
+
+    def regular_user(self):
+        identity = ["unshare", "-U", "--map-user=1234", "--map-group=1234"]
+        probe = subprocess.run([*NAMESPACE, *identity, *NAMESPACE, "true"], capture_output=True, text=True)
+        if probe.returncode:
+            self.skipTest("不支援對應使用者的 unshare：" + probe.stderr)
+        return identity
+
+    def test_regular_user(self):
+        result = self.execute("pass", identity=self.regular_user())
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_stale_directories(self):
         self.execute(f"ready.write(os.listdir({str(self.base)!r})[0])")
