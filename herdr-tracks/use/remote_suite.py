@@ -348,8 +348,10 @@ def cleanup_stale_empty(rcfg, max_age=1800, timeout=20):
             errors="replace",
             timeout=timeout,
         )
-    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
-        raise RemoteCleanupError(f"遠端啟動前清除舊空資料夾失敗：{exc}") from None
+    except subprocess.TimeoutExpired:
+        raise RemoteCleanupError(f"遠端啟動前清除舊空資料夾逾時（{timeout} 秒）") from None
+    except FileNotFoundError:
+        raise RemoteCleanupError("本機找不到 ssh，無法清除舊空資料夾") from None
     if proc.returncode == 255 or proc.returncode < 0:
         raise RemoteUnavailableError(
             f"遠端啟動前清除舊空資料夾時連線失敗（ssh 退出碼 {proc.returncode}）：{proc.stderr.strip()}"
