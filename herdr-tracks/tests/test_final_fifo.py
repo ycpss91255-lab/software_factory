@@ -21,8 +21,8 @@ class FinalFIFO(unittest.TestCase):
         self.assertEqual(self.receive(owner), "final")
         return owner
 
-    def enqueue(self, n):
-        proc, channel = self.start(n)
+    def enqueue(self, n, ws=None):
+        proc, channel = self.start(n, ws=ws)
         self.assertFalse(channel.poll(0.35), f"#{n} 提前派工")
         return proc, channel
 
@@ -89,6 +89,11 @@ class FinalFIFO(unittest.TestCase):
         self.stop_and_reuse_pid(front, 71, second[0])
         os.kill(second[0].pid, signal.SIGCONT)
         self.check_order(owner, {73: first, 72: second})
+
+    def test_waiters_share_queue_across_workspaces(self):
+        owner = self.hold()
+        queue = {n: self.enqueue(n, ws) for n, ws in ((83, _paths.tmpdir()), (81, None), (82, _paths.tmpdir()))}
+        self.check_order(owner, queue)
 
     def test_same_head_keeps_position(self):
         owner = self.hold()
