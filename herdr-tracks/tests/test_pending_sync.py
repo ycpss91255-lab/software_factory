@@ -91,6 +91,10 @@ esac""")):
                 self.events.append("sync")
                 self.tasks.append(task)
                 action = next(replies)
+                if action == "permission":
+                    denied = dict(queue.GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺少同步案例"],
+                                  needs_decision=action)
+                    return 0, json.dumps(queue.ok(denied)[1])
                 if action in ("tests_wrong", "red_conflict"):
                     if action == "red_conflict":
                         proc = subprocess.run([sys.executable, "-I", Path(lead_run.__file__).with_name("merge_base.py"),
@@ -98,7 +102,7 @@ esac""")):
                         self.assertEqual(proc.returncode, 3, (proc.stdout, proc.stderr))
                         self.assertEqual(json.loads(proc.stdout)["status"], action)
                     reason = self.file if action == "red_conflict" else "缺少同步案例"
-                    wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=[reason])
+                    wrong = dict(queue.GOOD_BUILD, status=action, pr="", blockers=[reason], needs_decision="none")
                     return 0, json.dumps(queue.ok(wrong)[1])
                 if action == "approval":
                     screen = "Would you like to run the following command?\n\n  $ git status\n\n› 1. Yes, proceed (y)\n"
@@ -222,7 +226,7 @@ esac""")):
 
     def test_new_decision_after_second_tests_wrong_reopens_writers_before_sync(self):
         self.prepare()
-        code, result = self.execute("tests_wrong", "tests_wrong")
+        code, result = self.execute("tests_wrong", "permission")
         self.assertEqual(code, 2, result)
         text = "補上同步案例後再重新合併"
         self.forge.decision = (f"coordinator 決定（2026-12-23）\n\n決定：{text}\n類型：approve\n\n"

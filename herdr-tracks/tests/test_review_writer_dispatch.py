@@ -9,7 +9,8 @@ from test_two_stage_review import TWO
 
 
 BUILD = "i7-codex-builder"
-WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", blockers=["缺少回歸案例"]))
+WRONG = ok(dict(GOOD_BUILD, status="tests_wrong", pr="", needs_decision="none", blockers=["缺少回歸案例"]))
+DENIED = ok(dict(WRONG[1]["result"], needs_decision="permission"))
 DONE = ok(GOOD_BUILD)
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
@@ -70,7 +71,7 @@ class ReviewWriterDispatchTest(unittest.TestCase):
         self.assertEqual(result.get("review"), "pass", result)
 
     def test_resume_same_fix_keeps_first_report(self):
-        order, result = self.returned([DONE, WRONG, RUNNING, WRONG, DONE], resume=True)
+        order, result = self.returned([DONE, WRONG, RUNNING, DENIED, DONE], resume=True)
         self.assertEqual(order, [BUILD, "i7-codex-test-writer-r3", "i7-claude-test-writer-r4", BUILD, BUILD])
         self.assertEqual(result.get("reason"), "coordinator_decision", result)
 
@@ -85,7 +86,7 @@ class ReviewWriterDispatchTest(unittest.TestCase):
         self.assertEqual(result.get("review"), "pass", result)
 
     def test_second_report_in_same_fix_escalates(self):
-        order, result = self.returned([WRONG, DONE, WRONG, WRONG, DONE])
+        order, result = self.returned([WRONG, DONE, WRONG, DENIED, DONE])
         self.assertEqual(order, [BUILD, "i7-codex-test-writer-r5", "i7-claude-test-writer-r6", BUILD])
         self.assertEqual(result.get("reason"), "coordinator_decision", result)
         self.assertIn("第 2 次回報測試有誤", result["blocker"])
