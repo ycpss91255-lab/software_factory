@@ -53,7 +53,8 @@ class ResumeTest(ApprovalCase):
         self.assertEqual(rc, 0)
 
     def test_unknown_reaches_deadline_in_one_run(self):
-        self.assertEqual(self.run_events(["git status", 0, 89, 1]), 2)
+        self.assertEqual(self.run_events(["git status"] + [0] * 91), 2)
+        self.assertEqual(self.screen.waited, 90)
         self.check_approvals(1)
 
     def changing_screens(self, count):
@@ -115,8 +116,12 @@ class ResumeTest(ApprovalCase):
 
     def test_unknown_then_denied_command(self):
         rc = self.run_events(["git status", 0, "git status", "git push origin HEAD"])
-        self.assertEqual(rc, 4)
-        self.check_approvals(2)
+        self.assertEqual(rc, 0)
+        self.assertTrue(self.screen.reviewed)
+        self.assertEqual(self.screen.keys, [("i7-codex-builder", key) for key in ("y", "y", "esc")])
+        entries = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual([(e["action"], e["target"]) for e in entries],
+                         [("approved", "git status")] * 2 + [("rejected", "git push origin HEAD")])
 
     def test_changed_screen_allows_same_command_again(self):
         self.assertEqual(self.run_events(["git status"] * 2), 0)
