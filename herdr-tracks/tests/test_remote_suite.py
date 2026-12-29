@@ -526,7 +526,7 @@ class RemotePreflight(unittest.TestCase):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, self.failures(dict(REMOTE, **{key: value})))
 
-    def check_target(self, target):
+    def check_target(self, target, missing_ssh=False):
         local = fixtures.fake_run()
         probes = []
 
@@ -535,6 +535,8 @@ class RemotePreflight(unittest.TestCase):
                 return local(cmd, *args, **kwargs)
             if "-G" in cmd:
                 self.assertEqual(cmd, ["ssh", "-F", "/dev/null", "-G", "--", target])
+                if missing_ssh:
+                    raise FileNotFoundError("ssh")
                 result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
                 return result.returncode, result.stdout, result.stderr
             probes.append(cmd)
@@ -545,6 +547,12 @@ class RemotePreflight(unittest.TestCase):
                                  settings_files=fixtures.SETTINGS, which=lambda cli: "/bin/" + cli)
         errors = "\n".join(" ".join(map(str, row[1:])) for row in rows if not row[0])
         return errors, probes
+
+    def test_missing_ssh_parser(self):
+        errors, probes = self.check_target("node.invalid", missing_ssh=True)
+        self.assertIn("找不到 ssh", errors)
+        self.assertNotIn("無法解析", errors)
+        self.assertFalse(probes)
 
     def test_local_ssh_targets(self):
         for target in ("ssh://@node.invalid", "ssh://fixture@[::1]:9", "@fixture-host",
