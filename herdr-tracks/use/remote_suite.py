@@ -160,14 +160,13 @@ exit "$rc"
 
 VERIFY_CLEAN_SCRIPT = r"""
 run=$1
-if [ -e "$run" ]; then
-  rmdir "$run" 2>/dev/null || true
-fi
-if [ -e "$run" ]; then
-  printf 'RESIDUE_DIR=%s\n' "$run"
-  exit 1
-fi
-exit 0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  [ ! -e "$run" ] && exit 0
+  sleep 0.1
+done
+[ ! -e "$run" ] && exit 0
+printf 'RESIDUE_DIR=%s\n' "$run"
+exit 1
 """
 
 
