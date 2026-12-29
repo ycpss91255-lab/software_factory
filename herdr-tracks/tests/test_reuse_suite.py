@@ -18,7 +18,8 @@ class ReturnedPatchTest(unittest.TestCase):
     def second_review(self, final=False, changed=False):
         from test_review_writer_rounds import BUILD, DONE, Flow, problem
 
-        fixes = dict(verdict="fixes", summary=BUG, fixes=[dict(issue=BUG, needs_decision="none")])
+        fixes = dict(verdict="fixes", summary=BUG, fixes=[dict(issue=BUG, needs_decision="none")],
+                     return_reasons=["defect"])
         flow = Flow([DONE], reviews=[] if final else [[problem(BUG, needs_decision="none")]] * 2,
                     finals=[fixes, fixes] if final else [])
         runner, _, _ = make(flow.tmp, drive=flow.drive, resolved=TWO, io=flow.io,
@@ -36,17 +37,22 @@ class ReturnedPatchTest(unittest.TestCase):
         code = lead_run.exit_code(lead.run_issue(7, io, max_failures=0)["status"])
         return called(flow)[before:], code, io.log, "\n".join(io.comments)
 
-    def assert_reused(self, final):
-        names, _, log, feedback = self.second_review(final)
-        self.assertEqual(names, [])
-        self.assertEqual(len([x for x in log if x[0] == "fix" and BUG in x[1]]), 1, feedback)
+    def assert_reviewed_again(self, final):
+        names, code, log, feedback = self.second_review(final)
+        self.assertIn("i7-codex-review-spec-r2", names)
+        self.assertIn("i7-codex-review-standards-r2", names)
+        if final:
+            self.assertIn("i7-claude-review-final-r2", names)
+        self.assertEqual(code, 2, feedback)
+        self.assertIn("同一問題第二次審查退回", feedback)
+        self.assertFalse(any(x[0] == "fix" for x in log))
         self.assertNotIn("merge", log)
 
-    def test_reused_finding_is_not_a_second_return(self):
-        self.assert_reused(False)
+    def test_new_head_same_patch_rechecks_finding(self):
+        self.assert_reviewed_again(False)
 
-    def test_reused_final_fix_is_not_a_second_return(self):
-        self.assert_reused(True)
+    def test_new_head_same_patch_rechecks_final_fix(self):
+        self.assert_reviewed_again(True)
 
     def test_fresh_review_repeats_finding_fixed_in_reused_round(self):
         from test_review_writer_rounds import BUILD, DONE, Flow, problem
@@ -59,7 +65,6 @@ class ReturnedPatchTest(unittest.TestCase):
         first = runner.verify(7)
         self.assertEqual(first.get("review"), "return", first)
         self.assertIn(BUG, first["feedback"])
-        flow.head = "b" * 40
         before = len(called(flow))
         reused = runner.verify(7)
         self.assertEqual(called(flow)[before:], [])
@@ -88,9 +93,13 @@ class ReturnedPatchTest(unittest.TestCase):
 class ReuseSuiteTest(unittest.TestCase):
     def sync(self, fixes):
         passed = dict(FINAL_PASS, return_reasons=[])
-        reasons = [code for item, code in ((BUG, "defect"), (FAILURE, "full_suite")) if item in fixes]
-        first = dict(verdict="fixes", summary="需修正", fixes=fixes, return_reasons=reasons) if BUG in fixes else passed
-        s = two_stage(final=(first, dict(first, fixes=[BUG], return_reasons=["defect"]) if BUG in fixes else passed))
+        fixes = [x if isinstance(x, dict) else dict(issue=x, needs_decision="none") for x in fixes]
+        issues = [x["issue"] for x in fixes]
+        bugs = [x for x in fixes if x["issue"] == BUG]
+        reasons = ["defect" if item == BUG else "full_suite" for item in issues]
+        first = dict(verdict="fixes", summary="需修正", fixes=fixes, return_reasons=reasons) if bugs else passed
+        second = dict(first, fixes=bugs, return_reasons=["defect"]) if bugs else passed
+        s = two_stage(final=(first, second))
         runner, _, _ = make(s.tmp, drive=s.drive, io=s.io, herdr_run=s.fh, resolved=TWO,
                             patch_id_fn=lambda: "72d530d0613f")
         rows = {}
@@ -115,7 +124,6 @@ class ReuseSuiteTest(unittest.TestCase):
                 record()
 
         def record():
-            issues = [item["issue"] if isinstance(item, dict) else item for item in fixes]
             failed = head == HEAD_A and issues == [FAILURE]
             rows[head] = dict(context="full-suite", creator={"login": "fin-acct"},
                               state="failure" if failed else "success",
