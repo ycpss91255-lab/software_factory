@@ -222,6 +222,10 @@ class RemoteLifecycle(unittest.TestCase):
         self.assertRegex(result.stderr, "殘留|清除", "遠端仍在執行卻回報已清除")
         self.assertEqual(len(list(self.base.iterdir())), 1, "執行中的資料夾被移除")
 
+    def test_remote_nice(self):
+        self.execute("ready.write(str(os.nice(0)))")
+        self.assertGreater(int((self.root / "ready").read_text()), os.nice(0))
+
     def test_parallel(self):
         for name, load, memory, allowed in (("cap", 0, 6000000, {4}), ("load", 6, 6000000, {1, 2}),
                                             ("memory", 0, 2600000, {1, 2})):
