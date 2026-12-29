@@ -139,6 +139,21 @@ class Probe(unittest.TestCase):
         self.assertIn("tests=2", result.stdout.splitlines())
         self.assertIn("test_empty.py", result.stdout + result.stderr)
 
+    def test_worker_timeout(self):
+        self.fixture(self.suites[1], True)
+        (self.suites[0] / "test_probe.py").write_text("""
+import os, sys, time, unittest
+
+class Probe(unittest.TestCase):
+    def test_slow(self):
+        time.sleep(3)
+""")
+        result = self.run_script("--timeout", "1")
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("test_probe.py", output)
+        self.assertRegex(output.lower(), "timeout|timed out|逾時")
+
     def test_total_includes_both_suites(self):
         self.fixture(self.suites[0], True)
         self.fixture(self.suites[1], True, True)
