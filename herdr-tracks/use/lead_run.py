@@ -2793,11 +2793,14 @@ class Runner:
             if row.get("state") == "error" and rc in (full_suite.REMOTE_RETRY, full_suite.REMOTE_ERROR):
                 detail = out.strip()[-1500:]
                 if rc == full_suite.REMOTE_RETRY:
-                    now = time.time()
-                    if "remote_wait" not in stages:
-                        round_restart.record_stage(self.box, self.n, rnd, "remote_wait", now)
-                    if now - stages.get("remote_wait", now) < ROUND_POLL_S:
+                    now = self.clock()
+                    wait = round_restart.read_state(self.box, self.n).get("remote_wait") or {}
+                    if wait.get("round") != rnd or wait.get("head") != head:
+                        wait = dict(round=rnd, head=head, start=now)
+                        round_restart.update_state(self.box, self.n, remote_wait=wait)
+                    if now - wait["start"] < ROUND_POLL_S:
                         raise Waiting("running", f"等待遠端測試機恢復：{detail}")
+                    round_restart.update_state(self.box, self.n, remove=("remote_wait",))
                     raise DriveFailed(f"等待遠端測試機逾時：{detail}")
                 raise DriveFailed(f"遠端測試環境異常：{detail}")
         if (row.get("state") == "pending" and rc in (0, 124)) or (ci and not row):
