@@ -834,6 +834,26 @@ def _configured_go_command():
         return None
 
 
+def _go_shell_expansion(body):
+    quote = None
+    chars = iter(body)
+    for ch in chars:
+        if ch == quote:
+            quote = None
+        elif quote == "'":
+            continue
+        elif ch == "\\":
+            next(chars, None)
+        elif ch in "$`":
+            return True
+        elif not quote:
+            if ch in "'\"":
+                quote = ch
+            elif ch in "{}*?[<>":
+                return True
+    return False
+
+
 def _go_test_decision(role, names, body):
     try:
         raw_toks = shlex.split(body)
@@ -841,6 +861,7 @@ def _go_test_decision(role, names, body):
         return None
     if raw_toks[-1:] == ["2>&1"]:
         raw_toks = raw_toks[:-1]
+        body = body.rstrip().removesuffix("2>&1")
     if not raw_toks:
         return None
     go_cmd = _configured_go_command()
@@ -854,6 +875,8 @@ def _go_test_decision(role, names, body):
         return "deny", f"角色 {role} 不可執行 Go 測試或設定的 Go 包裝指令"
     if names:
         return "deny", "Go 測試與包裝指令不得帶環境變數前綴"
+    if _go_shell_expansion(body):
+        return "deny", "Go 測試與包裝指令不得使用 shell 展開，正規表示式請用單引號"
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import go_runner
