@@ -6,6 +6,8 @@ import _paths
 import decisions
 import lead
 import lead_run
+import test_lead_local_decisions as local
+import test_lead_local_premise as premise
 from test_cap_decision import BUILDER
 from test_lead_run import GOOD_BUILD, SNAP, finding, make, ok
 from test_lead_run_sync_limit import BehindIO
@@ -30,10 +32,10 @@ class DecisionCountTest(unittest.TestCase):
     def failed_head(self, text):
         return any(head * 40 in text for head in self.bad)
 
-    def run_lead(self, failures, bad, builds=None):
+    def run_lead(self, failures, bad, builds=None, interrupt=False):
         self.bad = bad if self.source == "suite" else ""
         self.io.conflicts = failures if self.source == "sync" else 0
-        count = dict(review=failures, suite=int(failures == 3), sync=0)[self.source]
+        count = dict(review=failures, suite=int(failures == 3), sync=0, handoff=int(bool(failures)))[self.source]
         reviews = [finding("spec", [dict(problem(REASON, needs_decision="none"), file=f"{self.io.head[0]}{i}.py")])
                    for i in range(count)]
         drive = chain_drive(builds)
@@ -41,6 +43,10 @@ class DecisionCountTest(unittest.TestCase):
         drive.on("review-spec", *[ok(item) for item in reviews], ok(finding("spec")))
 
         def dispatch(argv):
+            if self.source == "handoff" and self.io.head == "c" * 40 and "review-spec" in val(argv, "--name"):
+                if interrupt:
+                    return 5, json.dumps({"status": "running", "agent_status": "working"})
+                self.io.corrected = True
             response = drive(argv)
             if val(argv, "--name") == BUILDER:
                 self.io.head = next(self.heads) * 40
@@ -63,9 +69,58 @@ class DecisionCountTest(unittest.TestCase):
 
         runner.sh = run
         runner.bind(self.io)
+        if interrupt and self.source != "handoff":
+            action = "sync_base" if self.source == "sync" else "fix"
+            dispatch_fix = getattr(self.io, action)
+
+            def stop_at_limit(issue, feedback):
+                if self.io.head == "c" * 40:
+                    raise lead_run.Waiting("running")
+                return dispatch_fix(issue, feedback)
+
+            setattr(self.io, action, stop_at_limit)
         with patch.object(BehindIO, "gh", statuses):
             result = lead.run_issue(7, self.io, max_failures=1)
         return lead_run.exit_code(result["status"]), names(drive).count(BUILDER)
+
+    def test_interrupted_event_counts_once(self):
+        for source in ("review", "suite", "sync", "handoff", "handoff_bad", "tests_wrong"):
+            with self.subTest(source=source):
+                if source == "tests_wrong":
+                    case = premise.LocalPremiseTest()
+                    self.addCleanup(case.doCleanups)
+                    case.interrupt = True
+                    with self.assertRaises(lead_run.Waiting):
+                        case.by_builder()
+                    runner, _, _ = make(case.tmp, drive=case.dispatch, io=case.io, resolved=CHAIN,
+                                        patch_id_fn=lambda: case.io.head)
+                    runner.sh = case.shell
+                    runner.bind(case.io)
+                    result = lead.run_issue(7, case.io, max_failures=1)
+                    self.assertEqual(lead_run.exit_code(result["status"]), 0, result)
+                    self.assertEqual(names(case.drive).count(BUILDER), 3)
+                    continue
+                handoff = source.startswith("handoff")
+                self.start("handoff" if handoff else source)
+                if handoff:
+                    snap = self.io.snap
+                    self.io = local.FormatIO()
+                    self.io.snap = snap
+                    self.io.body_at_limit = SNAP["body"]
+                    self.io.redone = (dict(local.BAD, next="補交後仍缺欄位") if source == "handoff_bad"
+                                      else dict(local.GOOD, task_hash="spec-r1"))
+                with self.assertRaises(lead_run.Waiting):
+                    self.run_lead(3 if source == "suite" else 2, "c", interrupt=True)
+                self.assertEqual(names(self.drive).count(BUILDER), 2)
+                records = [body for body in self.io.issue_comments(7) if "[decision:lead-" in body]
+                self.assertEqual(len(records), 1)
+                code, builds = self.run_lead(int(source == "sync"), "c")
+                if handoff:
+                    self.assertTrue(self.io.corrected, (code, self.io.held))
+                self.assertEqual(builds, int(not handoff), (code, self.io.held))
+                self.assertEqual([body for body in self.io.issue_comments(7) if "[decision:lead-" in body], records)
+                self.assertEqual(code, 2 if source == "handoff_bad" else 0)
+                self.assertEqual("needs-coordinator" in self.io.held, source == "handoff_bad")
 
     def test_decision_resets_once_after_blocked_builder(self):
         good = ok(GOOD_BUILD)
