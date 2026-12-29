@@ -1422,6 +1422,9 @@ class Runner:
                 "退出碼與輸出末行，結束碼 0 全部通過、1 有不通過。照原樣單獨執行這一行；不要自己用 mktemp、git worktree add、"
                 "git archive 建快照或串成多行 shell（政策拒絕）。某組印出「無法重跑」就照實回報該組，不改用其他方式重跑。\n")
 
+    _description_rule = ("PR 描述建立後不得編輯（#224）。對照表、缺口與項數的補充以 PR 留言為準，"
+                         "留言齊全就視為完成，不得因描述未更新而退回。建立時仍須檢查必要欄位。\n")
+
     def review_task(self, axis, pr):
         acct = self.account_of(axis)
         common = (f"{self._rules(self.reviewer_name(axis, self.ctx['round']))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的 "
@@ -1464,7 +1467,7 @@ class Runner:
                     "結果、指令與輸出（個資用佔位）寫入留言檔，不編輯任何既有留言或描述。"
                     "另試至少三個 builder 沒涵蓋的邊界或反例；只讀不改。axis 填 tester，checks 填空陣列。\n" + self._replay())
         tester = axis == "tester"
-        common += self._suite_task(axis, pr)
+        common += self._description_rule + self._suite_task(axis, pr)
         return self._with_handoff(common + duty, "test" if tester else "review", "tester" if tester else "reviewer", pr,
                                   self.ctx.get("head") or "", round_restart.identity(axis, self.ctx["round"]))
 
@@ -3059,7 +3062,7 @@ class Runner:
 
     def final_task(self, rnd, results, o):
         pr, acct = self.ctx["pr"], self.account_of(round_restart.FINAL)
-        suite = self._suite_task(round_restart.FINAL, pr)
+        suite = self._description_rule + self._suite_task(round_restart.FINAL, pr)
         ident = round_restart.identity(round_restart.FINAL, rnd)
         task = (f"{self._rules(self.reviewer_name(round_restart.FINAL, rnd))}\n\n你是 PR #{pr}（issue #{self.n}，repo {self.repo}）的最後把關，帳號 {acct}（不是 builder 的帳號）。"
                 f"第 {rnd} 輪審查的第二段：第一段審查（Spec、Standards）與驗收 tester 都已通過，你是本輪新啟動的 agent（識別 {ident}），"
